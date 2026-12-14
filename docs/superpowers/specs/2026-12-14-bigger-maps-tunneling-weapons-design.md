@@ -43,7 +43,7 @@ export const MAP_SIZE_PRESETS: Record<MapSizeId, {
 
 ### Dynamic Dimension Propagation
 - **`VoxelGrid(sizeX = 128, sizeY = 64, sizeZ = 128)`:** Stores flat `Uint8Array(sizeX * sizeY * sizeZ)` indexed by `(y * sizeZ + z) * sizeX + x`, with `chunksX = sizeX / 16`, `chunksZ = sizeZ / 16` (`64 / 144 / 256` chunks). `y >= sizeY` always returns `AIR`; `y < 0` returns `BEDROCK`; `y = 0` is unbreakable `BEDROCK`.
-- **`IslandGenerator`:** Reads `grid.sizeX / sizeY / sizeZ` dynamically, scales island lobe count, atoll radii, mesa plateaus, border water margin (`Math.round(sizeX * 0.055)`), and peak heights (`~30 / ~42 / ~54`) with thicker underground rock layers for deep tunneling. Restricts 3D overhang noise strictly to the solid subsurface band (`y ∈ [minArchY .. topY - 3]`, skipping ~85% of voxels so Large `256×80×256` generation finishes in `< 90ms`).
+- **`IslandGenerator`:** Accepts `waterLevel` (`6.0 / 7.0 / 8.0`, defaulting to `6.0`) via `generateIsland(grid, { seed, preset, biome, waterLevel })` and reads `grid.sizeX / sizeY / sizeZ` dynamically, scaling beach/sand coastlines around `waterLevel`, island lobe count, atoll radii, mesa plateaus, border water margin (`Math.round(sizeX * 0.055)`), and peak heights (`~30 / ~42 / ~54`) with thicker underground rock layers for deep tunneling. Restricts 3D overhang noise strictly to the solid subsurface band (`y ∈ [minArchY .. topY - 3]`, skipping ~85% of voxels so Large `256×80×256` generation finishes in `< 90ms`).
 - **`SpawnValidator`:** Reads `grid.sizeX / sizeY / sizeZ` dynamically (`y <= grid.sizeY - 8`, dynamic border inset) and bounds greedy farthest-point spread to a playable tactical radius (`Math.min(grid.sizeX * 0.72, 165)`) so 2-ball teams on Large maps don't spawn 220 voxels apart at opposite ocean corners.
 - **`PhysicsStepper`:** `isOutOfBoard(pos, grid)` checks against `grid.sizeX` and `grid.sizeZ` (`BOARD_OUT_MARGIN = 12`).
 - **`FogOfWar` & `FogTextureController`:**
@@ -87,7 +87,7 @@ export type ActiveToolState =
 - **Helper `hasRoofOverhead(grid, pos)`:** Scans upward from `Math.floor(pos.y + 2)` to `Math.min(grid.sizeY - 1, Math.floor(pos.y + 26))`; returns `true` if any solid voxel blocks overhead.
 - **FPS (`[V]`) & Behind-the-Ball (`[C]`):** Navigate directly inside carved `4`-voxel tunnels (`camera.near = 0.15`, padded occlusion raycast + `35%` opacity fade).
 - **Tabletop Orbit Local Roof-Cutaway (`FogShader.ts` / `VoxelMesher.ts`):**
-  - Adds `uCutawayEnabled (0..1)` and `uCutawayPos (vec3)` uniforms to `VoxelMesher`'s terrain shader (enabled automatically when in `tabletop` mode and active visible unit has `hasRoofOverhead === true`).
+  - Adds `uCutawayEnabled (0..1)` and `uCutawayPos (vec3)` uniforms to `VoxelMesher`'s terrain shader. Strictly sets `uCutawayEnabled = 0.0` in **FPS** and **Behind-the-Ball** modes so tunnel ceilings stay solid when navigating inside tunnels; enables cutaway (`1.0`) ONLY in **Tabletop Orbit** mode when the active visible unit has `hasRoofOverhead(grid, active.pos) === true`.
   - Inside a `10.5`-voxel horizontal cylinder above `uCutawayPos.y + 2.8`, applies a `4×4` Bayer ordered dither cutout (~`85%` transparent ghost roof with subtle warm rim highlight at `y ≈ uCutawayPos.y + 2.8`) AND gently boosts ambient brightness (`+0.18`) for tunnel interior fragments below `uCutawayPos.y + 2.8` so carved tunnels never turn pitch-dark under directional roof shadows!
 
 ---
@@ -115,13 +115,14 @@ Existing 8 weapons stay intact (with **Bazooka** `maxSpeed` raised `42 → 48 v/
 | **Precision** | `bat` | Baseball Bat | `∞` | Melee `4.4` reach, `30` dmg + `34` knockback. |
 | **Utility** | `blowtorch` | Blowtorch | `3` | Tunnel along aim (`[-32°, +32°]`), `R=2.0`, `2.6s`, `15` burn dmg/pulse. |
 | **Utility** | `drill` | Pneumatic Drill | `3` | Bore straight down, `R=2.2`, `2.6s`, bedrock/water/open-air auto-stop. |
-| **Utility** | `jetpack` | Jetpack | `2` | `100%` fuel (`4.5s` thrust, max 1 use/turn). `[Space]`/`[J]` thrusts upward, `[WASD]` glides; resets `fallStartY` while `vy >= -4` for soft landings; `[Esc]`/`[X]` or empty fuel detaches back to normal `ACTING` (suppressing fire until `[Space]` released) so you can still fire a weapon that turn! |
-| **Utility** | `teleport` | Teleport | `2` | Click explored/visible dry ground (`> waterLevel + 0.5`, `3`-voxel headroom) — cyan valid ring / red invalid ring — beams countryball cleanly and enters `TURN_END`. |
+| **Utility** | `jetpack` | Jetpack | `2` | `100%` fuel (`4.5s` thrust, max 1 use/turn). `[Space]`/`[J]` thrusts upward, `[WASD]` glides; resets `fallStartY` while `vy >= -4` for soft landings; `[X]` (or clicking the active Jetpack pill) or empty fuel detaches back to normal `ACTING` (suppressing fire until `[Space]` released) so you can still fire a weapon that turn! `[Esc]` remains reserved strictly for Pause Menu / Charge Cancel. |
+| **Utility** | `teleport` | Teleport | `2` | Click explored/visible dry ground validated directly at the raycast hit top face (`hit.normal.y > 0.5`, `gy >= waterLevel + 0.5`, solid voxel beneath, `3` clear `AIR` voxels above — NOT `grid.getSurfaceY()`, so open cave floors work cleanly) — cyan valid ring / red invalid ring — beams countryball cleanly and enters `TURN_END`. |
 
-### Categorized Worms Weapon Drawer (`MatchHud.ts`)
+### Categorized Worms Weapon Drawer & Unified Placement Controls (`MatchHud.ts`, `main.ts`)
 - Bottom bar displays an 8-slot Quick Bar (`Bazooka, Grenade, Shotgun, Sniper, Mortar, Blowtorch, Drill, Jetpack`) plus a prominent **`[Tab] Arsenal (18)`** toggle button!
 - Pressing **`[Tab]`** (or clicking `Arsenal`) toggles a crisp translucent **4-category drawer** (*Artillery*, *Explosives & Chaos*, *Precision & Melee*, *Digging & Mobility*) showing all 18 weapons/tools with category colors, ammo badges, disabled states, and hover/active tips; selecting any weapon closes the drawer and blurs cleanly.
-- Displays live **Fuel Bar** (for Jetpack) or **Dig Timer Bar** (for Blowtorch/Drill) in place of the Charge Bar when an active tool is running, plus contextual top-center prompts for Homing lock-on and Teleport placement.
+- Displays live **Fuel Bar** (for Jetpack, with prompt `JETPACK FUEL 78% · [Space]/[J] thrust · [WASD] steer · [X] detach`) or **Dig Timer Bar** (for Blowtorch/Drill) in place of the Charge Bar when an active tool is running, plus contextual top-center prompts for Homing lock-on and Teleport placement.
+- Replaces `isAirstrikePlacementActive()` in `src/main.ts` with a unified `getPlacementMode(): 'airstrike' | 'homing' | 'teleport' | null` helper: a short left-click places/fires while dragging still orbits freely; selecting `airstrike` or `teleport` auto-switches to Tabletop Orbit, whereas `homing` allows lock-on in any camera mode.
 
 ### VFX, Audio & CPU AI
 - **New `SimEvent`s:** `HOLY_CHOIR` (triggers 4-voice *"Hallelujah!"* synth chord + golden radiant ring), `TOOL_TICK` (torch flame cone / drill dust / jetpack twin plumes + continuous looped synth noise), `TELEPORT` (cyan particle column + sci-fi warp chime), `SNIPER_TRACE` (crisp crimson-white beam + high-powered rifle crack), `POLAND_ROCKET_APEX` (black sputter smoke + `"oh kurwa..."` speech bubble).

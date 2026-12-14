@@ -1,0 +1,460 @@
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
+import * as THREE from 'three';
+import { ROSTER } from '../../src/sim/game/Roster';
+import { EyeState, UNIT_COLLISION_RADIUS, UnitState } from '../../src/sim/game/Types';
+import {
+  getBoxFlagMaterials,
+  getFlatFlagTexture,
+  getMiniFlagDataUrl,
+  getSphereFlagTexture,
+  getToonGradientMap,
+} from '../../src/render/FlagCanvas';
+import {
+  CountryballMesh,
+  createBeveledBoxGeometry,
+  createSmoothOutlineMesh,
+} from '../../src/render/CountryballMesh';
+import { NameplateSprite } from '../../src/render/NameplateSprite';
+
+interface RecordedCanvasOp {
+  op: string;
+  fillStyle?: string;
+  args: unknown[];
+}
+
+interface MockCanvasElement {
+  width: number;
+  height: number;
+  ops: RecordedCanvasOp[];
+  getContext(kind: string): CanvasRenderingContext2D | null;
+  toDataURL(type?: string): string;
+}
+
+function createMockCanvasElement(): MockCanvasElement {
+  const ops: RecordedCanvasOp[] = [];
+  const state = {
+    fillStyle: '#000000',
+    strokeStyle: '#000000',
+    lineWidth: 1,
+    lineJoin: 'miter',
+    font: '10px sans-serif',
+    textAlign: 'left',
+    textBaseline: 'alphabetic',
+  };
+
+  const ctx = {
+    get fillStyle() {
+      return state.fillStyle;
+    },
+    set fillStyle(v: string) {
+      state.fillStyle = v;
+    },
+    get strokeStyle() {
+      return state.strokeStyle;
+    },
+    set strokeStyle(v: string) {
+      state.strokeStyle = v;
+    },
+    get lineWidth() {
+      return state.lineWidth;
+    },
+    set lineWidth(v: number) {
+      state.lineWidth = v;
+    },
+    get lineJoin() {
+      return state.lineJoin;
+    },
+    set lineJoin(v: string) {
+      state.lineJoin = v;
+    },
+    get font() {
+      return state.font;
+    },
+    set font(v: string) {
+      state.font = v;
+    },
+    get textAlign() {
+      return state.textAlign;
+    },
+    set textAlign(v: string) {
+      state.textAlign = v;
+    },
+    get textBaseline() {
+      return state.textBaseline;
+    },
+    set textBaseline(v: string) {
+      state.textBaseline = v;
+    },
+    clearRect: (...args: unknown[]) => ops.push({ op: 'clearRect', args }),
+    fillRect: (...args: unknown[]) => ops.push({ op: 'fillRect', fillStyle: state.fillStyle, args }),
+    beginPath: () => ops.push({ op: 'beginPath', args: [] }),
+    closePath: () => ops.push({ op: 'closePath', args: [] }),
+    moveTo: (...args: unknown[]) => ops.push({ op: 'moveTo', args }),
+    lineTo: (...args: unknown[]) => ops.push({ op: 'lineTo', args }),
+    quadraticCurveTo: (...args: unknown[]) => ops.push({ op: 'quadraticCurveTo', args }),
+    bezierCurveTo: (...args: unknown[]) => ops.push({ op: 'bezierCurveTo', args }),
+    arc: (...args: unknown[]) => ops.push({ op: 'arc', args }),
+    fill: () => ops.push({ op: 'fill', fillStyle: state.fillStyle, args: [] }),
+    stroke: () => ops.push({ op: 'stroke', fillStyle: state.strokeStyle, args: [] }),
+    clip: () => ops.push({ op: 'clip', args: [] }),
+    save: () => ops.push({ op: 'save', args: [] }),
+    restore: () => ops.push({ op: 'restore', args: [] }),
+    translate: (...args: unknown[]) => ops.push({ op: 'translate', args }),
+    rotate: (...args: unknown[]) => ops.push({ op: 'rotate', args }),
+    fillText: (...args: unknown[]) => ops.push({ op: 'fillText', fillStyle: state.fillStyle, args }),
+    strokeText: (...args: unknown[]) => ops.push({ op: 'strokeText', fillStyle: state.strokeStyle, args }),
+  } as unknown as CanvasRenderingContext2D;
+
+  const canvas: MockCanvasElement = {
+    width: 0,
+    height: 0,
+    ops,
+    getContext(kind: string) {
+      return kind === '2d' ? ctx : null;
+    },
+    toDataURL(type = 'image/png') {
+      return `data:${type};base64,MOCK_${canvas.width}x${canvas.height}_${ops.length}`;
+    },
+  };
+  return canvas;
+}
+
+function makeUnitState(nationId: string, overrides: Partial<UnitState> = {}): UnitState {
+  return {
+    id: `unit-${nationId}`,
+    teamIndex: 0,
+    nationId,
+    name: nationId,
+    hp: 100,
+    maxHp: 100,
+    alive: true,
+    pos: { x: 40, y: 20, z: 40 },
+    vel: { x: 0, y: 0, z: 0 },
+    yaw: 0.6,
+    aimYaw: 0.6,
+    aimPitch: 0.25,
+    grounded: true,
+    settled: true,
+    sleepTimer: 0,
+    fallStartY: 20,
+    eyeState: 'idle',
+    hurtTimer: 0,
+    capsuleRadius: 1.2,
+    capsuleHeight: 2.4,
+    ...overrides,
+  };
+}
+
+let createdCanvases: MockCanvasElement[] = [];
+const originalDocument = globalThis.document;
+
+beforeAll(() => {
+  createdCanvases = [];
+  (globalThis as unknown as { document: unknown }).document = {
+    createElement(tag: string) {
+      if (tag === 'canvas') {
+        const c = createMockCanvasElement();
+        createdCanvases.push(c);
+        return c;
+      }
+      throw new Error(`Unexpected tag: ${tag}`);
+    },
+  };
+});
+
+afterAll(() => {
+  (globalThis as unknown as { document: unknown }).document = originalDocument;
+});
+
+describe('FlagCanvas', () => {
+  it('globally caches sphere, box, flat, and mini flags for all 16 nations with SRGBColorSpace', () => {
+    expect(ROSTER).toHaveLength(16);
+
+    for (const nation of ROSTER) {
+      const tex1 = getSphereFlagTexture(nation.id);
+      const tex2 = getSphereFlagTexture(nation.id);
+      expect(tex1).toBe(tex2);
+      expect(tex1.colorSpace).toBe(THREE.SRGBColorSpace);
+
+      const url1 = getMiniFlagDataUrl(nation.id);
+      const url2 = getMiniFlagDataUrl(nation.id);
+      expect(url1).toBe(url2);
+      expect(url1.startsWith('data:image/png;base64,')).toBe(true);
+    }
+
+    for (const boxId of ['israel', 'kazakhstan', 'reichtangle']) {
+      const mats1 = getBoxFlagMaterials(boxId);
+      const mats2 = getBoxFlagMaterials(boxId);
+      expect(mats1).toBe(mats2);
+      expect(mats1).toHaveLength(6);
+      for (const m of mats1) {
+        expect(m).toBeInstanceOf(THREE.MeshToonMaterial);
+        expect(m.map?.colorSpace).toBe(THREE.SRGBColorSpace);
+      }
+    }
+
+    const nepalFlat1 = getFlatFlagTexture('nepal');
+    const nepalFlat2 = getFlatFlagTexture('nepal');
+    expect(nepalFlat1).toBe(nepalFlat2);
+    expect(nepalFlat1.colorSpace).toBe(THREE.SRGBColorSpace);
+
+    expect(() => getSphereFlagTexture('atlantis')).toThrow();
+  });
+
+  it('draws Poland strictly upside-down canon (red #dc143c on top half, white #f8f8f8 bottom)', () => {
+    const polandTex = getSphereFlagTexture('poland');
+    const canvas = polandTex.image as unknown as MockCanvasElement;
+    expect(canvas.width).toBe(512);
+    expect(canvas.height).toBe(256);
+
+    // Background fill is white, then red wobbly rect is drawn across top half (y <= 130)
+    const bgFill = canvas.ops.find((o) => o.op === 'fillRect');
+    expect(bgFill?.fillStyle).toBe('#f8f8f8');
+
+    const redFillIdx = canvas.ops.findIndex((o) => o.op === 'fill' && o.fillStyle === '#dc143c');
+    expect(redFillIdx).toBeGreaterThan(0);
+
+    // Verify all y coordinates of the red polygon stay in the top half (y <= height/2 + jitter)
+    const moveAndLines = canvas.ops
+      .slice(0, redFillIdx)
+      .filter((o) => o.op === 'moveTo' || o.op === 'lineTo');
+    expect(moveAndLines.length).toBeGreaterThan(4);
+    for (const step of moveAndLines) {
+      const y = step.args[1] as number;
+      expect(y).toBeLessThanOrEqual(132);
+    }
+  });
+});
+
+describe('Smooth-normal beveled outlines', () => {
+  it('extrudes beveled boxes with zero split corners across coincident vertices', () => {
+    const beveled = createBeveledBoxGeometry(1.9, 1.9, 1.9, 0.1);
+    expect(beveled.groups).toHaveLength(6);
+
+    const thickness = 0.08;
+    const outline = createSmoothOutlineMesh(beveled, thickness);
+    const srcPos = beveled.getAttribute('position') as THREE.BufferAttribute;
+    const outPos = outline.geometry.getAttribute('position') as THREE.BufferAttribute;
+    expect(outPos.count).toBe(srcPos.count);
+
+    // Group vertices that shared an identical position in the source geometry
+    const groups = new Map<string, number[]>();
+    for (let i = 0; i < srcPos.count; i++) {
+      const key = `${Math.round(srcPos.getX(i) * 1000)},${Math.round(srcPos.getY(i) * 1000)},${Math.round(srcPos.getZ(i) * 1000)}`;
+      let list = groups.get(key);
+      if (!list) {
+        list = [];
+        groups.set(key, list);
+      }
+      list.push(i);
+    }
+
+    // Verify every coincident vertex group remains 100% coincident after smooth-normal extrusion
+    let multiVertexGroups = 0;
+    for (const indices of groups.values()) {
+      if (indices.length > 1) {
+        multiVertexGroups++;
+        const refX = outPos.getX(indices[0]);
+        const refY = outPos.getY(indices[0]);
+        const refZ = outPos.getZ(indices[0]);
+        for (const idx of indices) {
+          expect(outPos.getX(idx)).toBeCloseTo(refX, 5);
+          expect(outPos.getY(idx)).toBeCloseTo(refY, 5);
+          expect(outPos.getZ(idx)).toBeCloseTo(refZ, 5);
+        }
+      }
+      // Verify outward displacement magnitude equals thickness
+      const i0 = indices[0];
+      const dx = outPos.getX(i0) - srcPos.getX(i0);
+      const dy = outPos.getY(i0) - srcPos.getY(i0);
+      const dz = outPos.getZ(i0) - srcPos.getZ(i0);
+      expect(Math.hypot(dx, dy, dz)).toBeCloseTo(thickness, 4);
+    }
+    expect(multiVertexGroups).toBeGreaterThan(20);
+
+    beveled.dispose();
+    outline.geometry.dispose();
+    (outline.material as THREE.Material).dispose();
+  });
+
+  it('extrudes Nepal double-pennant ExtrudeGeometry with zero split corners', () => {
+    const nepal = new CountryballMesh('nepal', '#e63946');
+    const body = nepal.root.getObjectByName('countryball-body') as THREE.Mesh;
+    const outline = body.getObjectByName('ink-outline') as THREE.Mesh;
+    expect(body).toBeDefined();
+    expect(outline).toBeDefined();
+
+    const srcPos = body.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const outPos = outline.geometry.getAttribute('position') as THREE.BufferAttribute;
+    expect(outPos.count).toBe(srcPos.count);
+
+    const groups = new Map<string, number[]>();
+    for (let i = 0; i < srcPos.count; i++) {
+      const key = `${Math.round(srcPos.getX(i) * 1000)},${Math.round(srcPos.getY(i) * 1000)},${Math.round(srcPos.getZ(i) * 1000)}`;
+      let list = groups.get(key);
+      if (!list) {
+        list = [];
+        groups.set(key, list);
+      }
+      list.push(i);
+    }
+
+    let sharedCount = 0;
+    for (const indices of groups.values()) {
+      if (indices.length > 1) {
+        sharedCount++;
+        const refX = outPos.getX(indices[0]);
+        const refY = outPos.getY(indices[0]);
+        const refZ = outPos.getZ(indices[0]);
+        for (const idx of indices) {
+          expect(outPos.getX(idx)).toBeCloseTo(refX, 4);
+          expect(outPos.getY(idx)).toBeCloseTo(refY, 4);
+          expect(outPos.getZ(idx)).toBeCloseTo(refZ, 4);
+        }
+      }
+    }
+    expect(sharedCount).toBeGreaterThan(10);
+
+    nepal.dispose();
+  });
+});
+
+describe('CountryballMesh', () => {
+  it('constructs all 16 canon nations, syncs all EyeStates/opacity/alive, and preserves shared flag textures on dispose', () => {
+    const toonGrad = getToonGradientMap();
+    const gradDisposeSpy = vi.spyOn(toonGrad, 'dispose');
+
+    const eyeStates: EyeState[] = ['idle', 'aiming', 'panic', 'hurt', 'dead'];
+
+    for (const nation of ROSTER) {
+      const mesh = new CountryballMesh(nation.id, '#e63946');
+      const unit = makeUnitState(nation.id);
+
+      // Verify special canon elements
+      if (nation.id === 'israel') {
+        expect(mesh.root.getObjectByName('israel-hypercube-aura')).toBeDefined();
+      }
+      if (nation.id === 'nepal') {
+        expect(mesh.root.getObjectByName('nepal-teeth')).toBeDefined();
+      }
+
+      // Sync across all eye states, active/inactive, moving/airborne, and opacity fade
+      for (let i = 0; i < eyeStates.length; i++) {
+        unit.eyeState = eyeStates[i];
+        unit.vel.x = i % 2 === 0 ? 4.0 : 0;
+        unit.grounded = i !== 2;
+        mesh.sync(unit, i === 0, i * 0.8 + 0.1, i === 3 ? 0.35 : 1.0);
+        expect(mesh.root.visible).toBe(true);
+      }
+
+      // Active diamond toggles cleanly
+      mesh.sync(unit, true, 1.5, 1.0);
+      expect(mesh.root.getObjectByName('active-diamond-indicator')?.visible).toBe(true);
+      mesh.sync(unit, false, 1.6, 1.0);
+      expect(mesh.root.getObjectByName('active-diamond-indicator')?.visible).toBe(false);
+
+      // Feet ground ring aligned with UNIT_COLLISION_RADIUS
+      const ring = mesh.root.getObjectByName('team-ground-ring');
+      expect(ring).toBeDefined();
+      expect(ring!.position.y).toBeCloseTo(-UNIT_COLLISION_RADIUS + 0.06, 5);
+
+      // Hides cleanly when !unit.alive
+      mesh.sync({ ...unit, alive: false }, false, 2.0, 1.0);
+      expect(mesh.root.visible).toBe(false);
+
+      // Spy on shared cached flag texture(s) to guarantee dispose() NEVER disposes them
+      const textureSpies: ReturnType<typeof vi.spyOn>[] = [];
+      if (nation.shape === 'sphere') {
+        textureSpies.push(vi.spyOn(getSphereFlagTexture(nation.id), 'dispose'));
+      } else if (nation.shape === 'pennant') {
+        textureSpies.push(vi.spyOn(getFlatFlagTexture(nation.id), 'dispose'));
+      } else {
+        for (const m of getBoxFlagMaterials(nation.id)) {
+          if (m.map) {
+            textureSpies.push(vi.spyOn(m.map, 'dispose'));
+          }
+        }
+      }
+
+      mesh.dispose();
+      // Double-dispose is safe
+      mesh.dispose();
+
+      for (const spy of textureSpies) {
+        expect(spy).not.toHaveBeenCalled();
+        spy.mockRestore();
+      }
+    }
+
+    expect(gradDisposeSpy).not.toHaveBeenCalled();
+    gradDisposeSpy.mockRestore();
+  });
+
+  it('fades opacity per-instance on duplicate box nations without affecting each other', () => {
+    const israelA = new CountryballMesh('israel', '#e63946');
+    const israelB = new CountryballMesh('israel', '#3a86ff');
+
+    const unitA = makeUnitState('israel', { id: 'israel-a' });
+    const unitB = makeUnitState('israel', { id: 'israel-b' });
+
+    israelA.sync(unitA, true, 1.0, 0.25);
+    israelB.sync(unitB, false, 1.0, 1.0);
+
+    const bodyA = israelA.root.getObjectByName('countryball-body') as THREE.Mesh;
+    const bodyB = israelB.root.getObjectByName('countryball-body') as THREE.Mesh;
+    const matsA = bodyA.material as THREE.MeshToonMaterial[];
+    const matsB = bodyB.material as THREE.MeshToonMaterial[];
+
+    expect(matsA[0]).not.toBe(matsB[0]);
+    expect(matsA[0].map).toBe(matsB[0].map); // Shared cached CanvasTexture!
+    expect(matsA[0].opacity).toBeCloseTo(0.25, 3);
+    expect(matsB[0].opacity).toBeCloseTo(1.0, 3);
+
+    israelA.dispose();
+    israelB.dispose();
+  });
+});
+
+describe('NameplateSprite', () => {
+  it('only re-bakes and disposes previous CanvasTexture when Math.round(hp) or isActive changes', () => {
+    const plate = new NameplateSprite('Poland', 100, '#e63946');
+    const mat = plate.sprite.material as THREE.SpriteMaterial;
+    const initialTex = mat.map as THREE.CanvasTexture;
+    expect(initialTex).toBeInstanceOf(THREE.CanvasTexture);
+    expect(initialTex.colorSpace).toBe(THREE.SRGBColorSpace);
+
+    const initialDisposeSpy = vi.spyOn(initialTex, 'dispose');
+
+    // Fractional HP change that rounds to same integer (100) and same isActive (false) -> NO re-bake!
+    plate.update(100.3, false);
+    plate.update(99.7, false);
+    expect(mat.map).toBe(initialTex);
+    expect(initialDisposeSpy).not.toHaveBeenCalled();
+
+    // Changing isActive -> re-bakes and disposes previous texture
+    plate.update(100, true);
+    const activeTex = mat.map as THREE.CanvasTexture;
+    expect(activeTex).not.toBe(initialTex);
+    expect(initialDisposeSpy).toHaveBeenCalledTimes(1);
+
+    // Changing rounded HP -> re-bakes and disposes previous texture
+    const activeDisposeSpy = vi.spyOn(activeTex, 'dispose');
+    plate.update(74.6, true);
+    const hurtTex = mat.map as THREE.CanvasTexture;
+    expect(hurtTex).not.toBe(activeTex);
+    expect(activeDisposeSpy).toHaveBeenCalledTimes(1);
+
+    // Dispose cleans up final texture and SpriteMaterial
+    const hurtDisposeSpy = vi.spyOn(hurtTex, 'dispose');
+    const matDisposeSpy = vi.spyOn(mat, 'dispose');
+    plate.dispose();
+    expect(hurtDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(matDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(mat.map).toBeNull();
+
+    // Safe no-op after dispose
+    plate.update(50, false);
+    plate.dispose();
+    expect(matDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+});

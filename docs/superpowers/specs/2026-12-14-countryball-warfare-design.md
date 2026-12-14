@@ -98,6 +98,7 @@ src/
   - Units with `speed < 0.08` voxels/s on solid ground for `0.25s` snap to `settled = true` to prevent micro-jitter stalls.
   - Falling more than `9` voxels onto solid ground deals `floor((fallDist - 9) * 2.5)` fall damage (capped at `35`) and ends `ACTING` if suffered by the active ball.
   - Any unit whose center drops below `waterLevel` is immediately drowned (`HP = 0`, splash event, comic drowning quip).
+  - **Non-Unit Water & Gravity Rules:** Projectiles, bomblets, mines, and crates crossing `y < waterLevel` immediately splash and are removed cleanly. Mines and crates also obey gravity/falling physics during `RESOLVING` if ground beneath them is carved away.
 - **Explosion Damage & Knockback:**
   - Radial falloff within `blastRadius`: `damage = round(maxDmg * (1 - 0.85 * (dist / blastRadius)))` (minimum `5` if inside radius).
   - Knockback impulse points radially outward with a `+0.45` upward vertical bias so blasts launch countryballs in classic high Worms arcs.
@@ -132,6 +133,7 @@ src/
 - **Beveled Smooth-Normal Ink Outlines:** Non-spherical meshes use subtle bevels and averaged smooth vertex normals for the inverted-hull black ink pass (extruded along vertex normals, never uniform scaling), guaranteeing unbroken comic outlines with zero split corners.
 - **Upright Wobble Movement:** Moving units preserve upright flag/eye orientation, animating via squash-and-stretch hops and velocity lean while smoothly rotating yaw toward movement/aim direction.
 - **Team Readability & Overlays:** Each team has a bold signature color (`#e63946`, `#3a86ff`, `#ffb703`, `#2ec4b6`) displayed on a subtle ground ring under every ball (pulsing on the active ball), cached canvas `THREE.Sprite` nameplates (`Name + HP`, rebuilt only when HP changes), and the HUD team bars. Speech bubbles are capped at **3 concurrent bubbles** (~2.2s fade, clamped inside the viewport).
+- **GPU Resource Lifecycle & Context Recovery:** `VoxelMesher` disposes replaced chunk `BufferGeometry` objects on every re-mesh and map reset; `FlagCanvas` caches the 16 nation textures once globally for the lifetime of the app; `NameplateSprite` disposes old `CanvasTexture`s when updating or removing units; `DioramaScene` listens for `webglcontextlost` and displays a friendly recovery notice.
 
 ### Procedural Web Audio (`SoundEngine.ts`)
 - Pure Web Audio API synthesis unlocked on first click/keypress, routed through a master `DynamicsCompressorNode` (preventing speaker clipping during Cluster/Airstrike barrages) with voice caps and ±8% pitch variation.
@@ -142,15 +144,15 @@ src/
 ## 5. Turn Loop, Arsenal, Crates, Sudden Death & CPU AI
 
 ### Turn State Machine (`MatchEngine.ts`)
-1. **`TURN_INTRO` (1.2s):** Advance to next alive team's round-robin countryball, update Wind (random 2D horizontal vector `0–100%`), spawn a parachuting crate if scheduled and dry tiles exist, and pan camera to the active unit.
+1. **`CRATE_DROP` (optional, ~1.5s) → `TURN_INTRO` (1.2s):** When scheduled and safe dry tiles exist, a parachuting crate spawns at `landingY + 18` descending at `12 v/s` (~1.5s) before handing off to `TURN_INTRO`. Turns strictly alternate **by team** (each team advancing its own round-robin unit queue independently), update Wind (random 2D horizontal vector `0–100%`), and pan camera to the active unit.
 2. **`ACTING` (default 45s, configurable `30/45/60s`):** Active player/CPU moves, jumps, switches weapon, adjusts fuse, aims, and fires (or skips).
    - **Self-Damage Interrupt:** If the active unit triggers an armed Proximity Mine (brief `1.5s` scramble) or takes fall/explosion damage during `ACTING`, control ends immediately and transitions to `RESOLVING`.
    - **Shotgun 2-Shot Rule:** After Shotgun Shot 1, active weapon locks to Shotgun, waits briefly for knockback/drown settle, and returns to `ACTING` for Shot 2 (or ends turn on Shot 2 / timeout).
 3. **`RETREAT` (Placed Weapons Only):**
    - Triggered by **Dynamite (`5s`)** and **Proximity Mine (`3s`)**. Camera stays on the fleeing active ball while fuses tick in parallel. Any damage to the active ball cancels `RETREAT` immediately into `RESOLVING`.
    - Fired projectiles (**Bazooka, Grenade, Cluster, Airstrike**) and **Baseball Bat** skip `RETREAT` and go directly into `RESOLVING` with action follow-cam.
-4. **`RESOLVING`:** Advances physics until all active projectiles, bomblets, exploding crates, triggered mines, and knocked-back units are settled (or drowned). Enforces a **15s safety timeout** (since last explosion/spawn) that forcefully resolves stuck projectiles/units so turns can never soft-lock.
-5. **`TURN_END` (1.2s):** Commits turn damage summary & stats. When turn order completes a full round (wraps back to first alive team), applies **Sudden Death** water rise if active (smooth `1.0s` ocean rise + simultaneous drowning check for fair Draws). Checks Victory (`1` team alive) or Draw (`0` teams alive) before returning to `TURN_INTRO`.
+4. **`RESOLVING`:** Advances physics until all active projectiles, bomblets, exploding crates, triggered mines (which trigger whenever any alive unit enters `3.2` voxels during `ACTING`, `RETREAT`, or `RESOLVING`), falling mines/crates, and knocked-back units are settled or drowned. Enforces a **15s safety timeout** (since last explosion/spawn) that forcefully resolves stuck projectiles/units so turns can never soft-lock.
+5. **`TURN_END` (1.2s):** Commits turn damage summary & stats. Tracks round completion via `nextAliveTeamIndex <= prevTeamIndex` (independent of whether Team 0 is still alive); on round wrap, applies **Sudden Death** water rise if active (smooth `1.0s` ocean rise + simultaneous drowning check for fair Draws). Checks Victory (`1` team alive) or Draw (`0` teams alive) before advancing.
 
 ### Arsenal (8 Weapons + Dedicated Skip)
 | # | Weapon | Ammo | Behavior & Stats |
@@ -185,7 +187,7 @@ src/
 - **Action Follow-Cam (Automatic in `RESOLVING`):** Tracks projectiles/airstrike zone/launched victims with brief impact hold and subtle camera shake while still allowing user orbit/zoom.
 
 ### Controls & Input Hygiene
-- `[W A S D]` roll/hop relative to camera/aim yaw | `[J]` / `[Shift]` jump | `[Arrows]` aim yaw & elevation (or mouse drag in Behind-Ball mode)
+- `[W A S D]` roll/hop relative to camera/aim yaw (smoothly rotating the ball's facing & aim yaw along motion) | `[J]` / `[Shift]` jump | `[Arrows]` rotate facing + aim yaw in place and adjust elevation pitch (clamped to `[-45°, +85°]` to prevent gimbal flip; mouse drag also rotates aim in Behind-Ball mode)
 - `[Space]` hold to charge, release to fire (holds cleanly at `100%`; auto-releases if turn timer expires; **`[Esc]` or right-click while charging cancels safely**)
 - `[Q/E]` or `[1–8]` weapon | `[F]` fuse (`1–5s`) | `[R]` rotate Airstrike sweep | `[C]` toggle camera | `[Backspace]` skip turn | `[Esc]` pause menu
 - All HUD buttons `.blur()` immediately on click so `Space` never re-triggers UI buttons; `preventDefault()` applies to game keys only when no `<input>` is focused; `window.blur` clears all held keys to prevent stuck movement.

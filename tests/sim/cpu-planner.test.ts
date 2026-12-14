@@ -1,0 +1,463 @@
+import { describe, expect, it } from 'vitest';
+import { CpuPlanner, type CpuCommand } from '../../src/sim/ai/CpuPlanner';
+import { MatchEngine } from '../../src/sim/game/MatchEngine';
+import {
+  FIXED_DT,
+  UNIT_COLLISION_RADIUS,
+  VoxelMaterial,
+  type CpuDifficulty,
+  type MatchConfig,
+  type PlayerInput,
+  type SimEvent,
+} from '../../src/sim/game/Types';
+import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
+
+const IDLE_INPUT: PlayerInput = {
+  moveX: 0,
+  moveZ: 0,
+  jump: false,
+  aimDeltaYaw: 0,
+  aimDeltaPitch: 0,
+  fireHeld: false,
+};
+
+function makeFlatIslandGrid(
+  surfaceY = 16,
+  minX = 12,
+  maxX = 115,
+  minZ = 12,
+  maxZ = 115,
+): VoxelGrid {
+  const grid = new VoxelGrid();
+  for (let z = 0; z < grid.sizeZ; z++) {
+    for (let x = 0; x < grid.sizeX; x++) {
+      grid.set(x, 0, z, VoxelMaterial.BEDROCK);
+      if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) {
+        for (let y = 1; y < surfaceY; y++) {
+          grid.set(x, y, z, VoxelMaterial.DIRT);
+        }
+        grid.set(x, surfaceY, z, VoxelMaterial.GRASS);
+      }
+    }
+  }
+  return grid;
+}
+
+function makeCpuConfig(
+  difficulty: CpuDifficulty = 'normal',
+  overrides: Partial<MatchConfig> = {},
+): MatchConfig {
+  return {
+    seed: `cpu-test-${difficulty}`,
+    preset: 'archipelago',
+    biome: 'temperate',
+    turnSeconds: 45,
+    suddenDeathRound: 0,
+    suddenDeathOneHp: false,
+    crateIntervalTurns: 0,
+    teams: [
+      {
+        name: 'CPU Alpha',
+        color: '#e63946',
+        isCpu: true,
+        cpuDifficulty: difficulty,
+        nations: ['poland', 'usa'],
+      },
+      {
+        name: 'Target Beta',
+        color: '#3a86ff',
+        isCpu: true,
+        cpuDifficulty: difficulty,
+        nations: ['uk', 'france'],
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function advanceToActing(engine: MatchEngine, maxSeconds = 5): void {
+  const maxTicks = Math.ceil(maxSeconds / FIXED_DT);
+  for (let i = 0; i < maxTicks; i++) {
+    if (engine.phase === 'ACTING') return;
+    engine.step(IDLE_INPUT, FIXED_DT);
+    engine.drainEvents();
+  }
+}
+
+function applyCpuCommand(engine: MatchEngine, cmd: CpuCommand): SimEvent[] {
+  if (cmd.triggerSkip) {
+    engine.skipTurn();
+    return engine.drainEvents();
+  }
+  if (cmd.triggerAirstrike) {
+    engine.fireAirstrike(cmd.triggerAirstrike.target, cmd.triggerAirstrike.sweepYaw);
+    return engine.drainEvents();
+  }
+  engine.step(cmd, FIXED_DT);
+  return engine.drainEvents();
+}
+
+describe('CpuPlanner', () => {
+  it('completes time-sliced planning within 25 ticks and fires a valid shot on a CPU turn', () => {
+    const grid = makeFlatIslandGrid(16);
+    const engine = new MatchEngine(makeCpuConfig('normal'), grid);
+    advanceToActing(engine);
+    expect(engine.phase).toBe('ACTING');
+
+    const active = engine.getActiveUnit()!;
+    const enemies = engine.units.filter((u) => u.alive && u.teamIndex !== active.teamIndex);
+    // Position active unit and enemies at realistic mid-range combat distances
+    active.pos = { x: 40.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies[0].pos = { x: 58.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies[1].pos = { x: 66.5, y: 17 + UNIT_COLLISION_RADIUS, z: 72.5 };
+
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+    expect(planner.isThinking()).toBe(true);
+
+    let thinkTicks = 0;
+    const allEvents: SimEvent[] = [];
+
+    // Step through thinking phase and verify time-slicing (multiple ticks, <= 25)
+    while (planner.isThinking() && thinkTicks < 40) {
+      const projCountBefore = engine.projectiles.length;
+      const cmd = planner.tick(engine);
+      expect(engine.projectiles.length).toBe(projCountBefore);
+      allEvents.push(...applyCpuCommand(engine, cmd));
+      thinkTicks++;
+    }
+
+    expect(planner.isThinking()).toBe(false);
+    expect(thinkTicks).toBeGreaterThanOrEqual(2);
+    expect(thinkTicks).toBeLessThanOrEqual(25);
+
+    // Continue stepping until weapon is fired (max 5 seconds)
+    let fired = allEvents.some((e) => e.type === 'WEAPON_FIRED');
+    const maxActionTicks = Math.ceil(5 / FIXED_DT);
+    for (let i = 0; i < maxActionTicks && !fired; i++) {
+      const cmd = planner.tick(engine);
+      const events = applyCpuCommand(engine, cmd);
+      allEvents.push(...events);
+      if (events.some((e) => e.type === 'WEAPON_FIRED')) {
+        fired = true;
+      }
+    }
+
+    expect(fired).toBe(true);
+    expect(engine.stats.shotsFired).toBeGreaterThanOrEqual(1);
+  });
+
+  it('runs away safely during RETREAT after dropping Dynamite near a cliff/water edge without drowning', () => {
+    // Island ends at x = 44 (x >= 45 is open ocean at y = 0!)
+    const grid = makeFlatIslandGrid(16, 12, 44, 12, 115);
+    const engine = new MatchEngine(makeCpuConfig('normal'), grid);
+    advanceToActing(engine);
+
+    const active = engine.getActiveUnit()!;
+    // Place active unit right next to the eastern cliff/water drop at x = 42.5
+    active.pos = { x: 42.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    active.vel = { x: 0, y: 0, z: 0 };
+    active.grounded = true;
+
+    // Place an enemy slightly inland (x = 41.0) so direct vector away from dynamite could tempt cliff side
+    const enemy = engine.units.find((u) => u.teamIndex !== active.teamIndex)!;
+    enemy.pos = { x: 40.8, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+
+    // Drop Dynamite to immediately enter RETREAT
+    engine.selectWeapon('dynamite');
+    engine.step({ ...IDLE_INPUT, fireHeld: true }, FIXED_DT);
+    engine.drainEvents();
+    expect(engine.phase).toBe('RETREAT');
+    expect(engine.projectiles.length).toBe(1);
+
+    const dynamitePos = { ...engine.projectiles[0].pos };
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+
+    // Step through the entire RETREAT phase
+    const maxRetreatTicks = Math.ceil(6 / FIXED_DT);
+    for (let i = 0; i < maxRetreatTicks && engine.phase === 'RETREAT'; i++) {
+      const cmd = planner.tick(engine);
+      engine.step(cmd, FIXED_DT);
+      engine.drainEvents();
+    }
+
+    expect(active.alive).toBe(true);
+    expect(active.pos.y).toBeGreaterThan(engine.waterLevel);
+    // CPU should have moved safely inland (x < 42.5) and gained distance from the dynamite
+    const finalDist = Math.hypot(active.pos.x - dynamitePos.x, active.pos.z - dynamitePos.z);
+    expect(finalDist).toBeGreaterThan(6.5);
+  });
+
+  it('runs away safely during RETREAT after dropping a Proximity Mine without walking into water', () => {
+    // Narrow strip: dry land on x in [20..36], z in [58..70]; water outside
+    const grid = makeFlatIslandGrid(14, 20, 36, 58, 70);
+    const engine = new MatchEngine(makeCpuConfig('hard'), grid);
+    advanceToActing(engine);
+
+    const active = engine.getActiveUnit()!;
+    active.pos = { x: 34.5, y: 15 + UNIT_COLLISION_RADIUS, z: 68.5 };
+    active.vel = { x: 0, y: 0, z: 0 };
+    active.grounded = true;
+
+    engine.selectWeapon('mine');
+    engine.step({ ...IDLE_INPUT, fireHeld: true }, FIXED_DT);
+    engine.drainEvents();
+    expect(engine.phase).toBe('RETREAT');
+    expect(engine.mines.length).toBe(1);
+
+    const minePos = { ...engine.mines[0].pos };
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+
+    const maxTicks = Math.ceil(4 / FIXED_DT);
+    for (let i = 0; i < maxTicks && engine.phase === 'RETREAT'; i++) {
+      const cmd = planner.tick(engine);
+      engine.step(cmd, FIXED_DT);
+      engine.drainEvents();
+    }
+
+    expect(active.alive).toBe(true);
+    expect(active.pos.y).toBeGreaterThan(engine.waterLevel);
+    const distFromMine = Math.hypot(active.pos.x - minePos.x, active.pos.z - minePos.z);
+    expect(distFromMine).toBeGreaterThan(4.5);
+  });
+
+  it('works cleanly across easy, normal, and hard difficulties on generated islands without throwing', () => {
+    const difficulties: CpuDifficulty[] = ['easy', 'normal', 'hard'];
+
+    for (const diff of difficulties) {
+      const engine = new MatchEngine(makeCpuConfig(diff));
+      const planner = new CpuPlanner();
+
+      // Advance into ACTING
+      advanceToActing(engine);
+      expect(engine.phase).toBe('ACTING');
+
+      planner.resetForTurn(engine);
+      let thinkTicks = 0;
+      let firedOrSkipped = false;
+      const maxTicks = Math.ceil(12 / FIXED_DT);
+
+      for (let i = 0; i < maxTicks; i++) {
+        if (engine.phase === 'TURN_END' || engine.phase === 'MATCH_OVER') {
+          break;
+        }
+        const wasThinking = planner.isThinking();
+        const cmd = planner.tick(engine);
+        if (wasThinking) thinkTicks++;
+
+        const events = applyCpuCommand(engine, cmd);
+        if (events.some((e) => e.type === 'WEAPON_FIRED') || cmd.triggerSkip) {
+          firedOrSkipped = true;
+        }
+      }
+
+      expect(thinkTicks).toBeLessThanOrEqual(25);
+      expect(firedOrSkipped).toBe(true);
+    }
+  });
+
+  it('handles Shotgun Shot 2 by re-aiming and firing the second shot', () => {
+    const grid = makeFlatIslandGrid(16);
+    const engine = new MatchEngine(makeCpuConfig('hard'), grid);
+    advanceToActing(engine);
+
+    const active = engine.getActiveUnit()!;
+    const enemies = engine.units.filter((u) => u.alive && u.teamIndex !== active.teamIndex);
+    // Clear line of sight at medium range; disable limited weapons so shotgun is clearly favored
+    active.pos = { x: 40.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies[0].pos = { x: 54.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies[1].pos = { x: 90.5, y: 17 + UNIT_COLLISION_RADIUS, z: 90.5 };
+    engine.teams[active.teamIndex].ammo.airstrike = 0;
+    engine.teams[active.teamIndex].ammo.cluster = 0;
+
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+
+    let shotgunFires = 0;
+    const maxTicks = Math.ceil(14 / FIXED_DT);
+    for (let i = 0; i < maxTicks; i++) {
+      if (engine.phase === 'TURN_END' || engine.phase === 'MATCH_OVER') break;
+      const cmd = planner.tick(engine);
+      const events = applyCpuCommand(engine, cmd);
+      for (const ev of events) {
+        if (ev.type === 'WEAPON_FIRED' && ev.weaponId === 'shotgun') {
+          shotgunFires++;
+        }
+      }
+    }
+
+    expect(shotgunFires).toBe(2);
+  });
+
+  it('uses Baseball Bat or Dynamite at point-blank range and avoids walking into armed mines near crates', () => {
+    const grid = makeFlatIslandGrid(16);
+    const engine = new MatchEngine(makeCpuConfig('hard'), grid);
+    advanceToActing(engine);
+
+    const active = engine.getActiveUnit()!;
+    const ally = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex)!;
+    const enemies = engine.units.filter((u) => u.alive && u.teamIndex !== active.teamIndex);
+    // Position all units explicitly so enemy[0] is point-blank (2.2 voxels away)
+    active.pos = { x: 50.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    ally.pos = { x: 28.5, y: 17 + UNIT_COLLISION_RADIUS, z: 30.5 };
+    enemies[0].pos = { x: 52.7, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies[1].pos = { x: 88.5, y: 17 + UNIT_COLLISION_RADIUS, z: 88.5 };
+
+    // Place a tempting crate nearby, guarded by an armed mine
+    engine.crates.push({
+      id: 'crate_bait',
+      kind: 'health',
+      pos: { x: 45.5, y: 17 + 0.85, z: 64.5 },
+      vel: { x: 0, y: 0, z: 0 },
+      parachuting: false,
+      grounded: true,
+    });
+    engine.mines.push({
+      id: 'mine_guard',
+      ownerId: enemies[0].id,
+      pos: { x: 47.0, y: 17 + 0.55, z: 64.5 },
+      vel: { x: 0, y: 0, z: 0 },
+      armed: true,
+      armTimer: 0,
+      triggered: false,
+      fuseTimer: 1.5,
+      grounded: true,
+    });
+
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+
+    let firedWeapon: string | null = null;
+    let mineTriggered = false;
+    const maxTicks = Math.ceil(6 / FIXED_DT);
+
+    for (let i = 0; i < maxTicks; i++) {
+      if (engine.phase === 'TURN_END' || engine.phase === 'MATCH_OVER') break;
+      const cmd = planner.tick(engine);
+      const events = applyCpuCommand(engine, cmd);
+      for (const ev of events) {
+        if (ev.type === 'WEAPON_FIRED' && !firedWeapon) {
+          firedWeapon = ev.weaponId;
+        }
+        if (ev.type === 'MINE_TRIGGERED') {
+          mineTriggered = true;
+        }
+      }
+      if (firedWeapon) break;
+    }
+
+    expect(mineTriggered).toBe(false);
+    expect(['bat', 'dynamite']).toContain(firedWeapon);
+  });
+
+  it('moves to collect a safe nearby crate during MOVING before aiming and firing', () => {
+    const grid = makeFlatIslandGrid(16);
+    const engine = new MatchEngine(makeCpuConfig('normal'), grid);
+    advanceToActing(engine);
+
+    const active = engine.getActiveUnit()!;
+    const ally = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex)!;
+    const enemies = engine.units.filter((u) => u.alive && u.teamIndex !== active.teamIndex);
+
+    active.pos = { x: 45.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    ally.pos = { x: 25.5, y: 17 + UNIT_COLLISION_RADIUS, z: 30.5 };
+    enemies[0].pos = { x: 70.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies[1].pos = { x: 85.5, y: 17 + UNIT_COLLISION_RADIUS, z: 80.5 };
+
+    // Place a safe grounded health crate 4.5 voxels away
+    engine.crates.push({
+      id: 'crate_safe',
+      kind: 'health',
+      pos: { x: 50.0, y: 17 + 0.85, z: 64.5 },
+      vel: { x: 0, y: 0, z: 0 },
+      parachuting: false,
+      grounded: true,
+    });
+
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+
+    let collectedCrate = false;
+    let fired = false;
+    const maxTicks = Math.ceil(8 / FIXED_DT);
+
+    for (let i = 0; i < maxTicks && !fired; i++) {
+      const cmd = planner.tick(engine);
+      const events = applyCpuCommand(engine, cmd);
+      if (events.some((e) => e.type === 'CRATE_COLLECTED')) collectedCrate = true;
+      if (events.some((e) => e.type === 'WEAPON_FIRED')) fired = true;
+    }
+
+    expect(collectedCrate).toBe(true);
+    expect(fired).toBe(true);
+  });
+
+  it('returns triggerSkip when no enemies remain or unit is sealed inside solid rock with zero safe options', () => {
+    // Case 1: no alive enemies
+    const grid1 = makeFlatIslandGrid(16);
+    const engine1 = new MatchEngine(makeCpuConfig('normal'), grid1);
+    advanceToActing(engine1);
+
+    const active1 = engine1.getActiveUnit()!;
+    for (const u of engine1.units) {
+      if (u.teamIndex !== active1.teamIndex) {
+        u.alive = false;
+        u.hp = 0;
+      }
+    }
+
+    const planner1 = new CpuPlanner();
+    planner1.resetForTurn(engine1);
+
+    let skippedNoEnemies = false;
+    for (let i = 0; i < 30; i++) {
+      const cmd = planner1.tick(engine1);
+      if (cmd.triggerSkip) {
+        skippedNoEnemies = true;
+        break;
+      }
+    }
+    expect(skippedNoEnemies).toBe(true);
+
+    // Case 2: completely enclosed inside a thick rock box with no airstrike ammo
+    const grid2 = makeFlatIslandGrid(16);
+    const engine2 = new MatchEngine(makeCpuConfig('normal'), grid2);
+    advanceToActing(engine2);
+
+    const active2 = engine2.getActiveUnit()!;
+    const enemies2 = engine2.units.filter((u) => u.alive && u.teamIndex !== active2.teamIndex);
+    active2.pos = { x: 50.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies2[0].pos = { x: 75.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies2[1].pos = { x: 85.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    engine2.teams[active2.teamIndex].ammo.airstrike = 0;
+
+    // Seal active unit in a solid rock shell (2 voxels away on every side and roof)
+    for (let y = 17; y <= 23; y++) {
+      for (let z = 62; z <= 67; z++) {
+        for (let x = 48; x <= 53; x++) {
+          const isBoundary =
+            x === 48 || x === 53 || z === 62 || z === 67 || y === 22 || y === 23;
+          if (isBoundary) {
+            grid2.set(x, y, z, VoxelMaterial.ROCK);
+          }
+        }
+      }
+    }
+
+    const planner2 = new CpuPlanner();
+    planner2.resetForTurn(engine2);
+
+    let skippedTrapped = false;
+    for (let i = 0; i < 80; i++) {
+      const cmd = planner2.tick(engine2);
+      if (cmd.triggerSkip) {
+        skippedTrapped = true;
+        break;
+      }
+      applyCpuCommand(engine2, cmd);
+    }
+    expect(skippedTrapped).toBe(true);
+  });
+});

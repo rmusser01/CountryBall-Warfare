@@ -1,0 +1,87 @@
+import type { UnitState, Vec3 } from '../game/Types';
+import type { VoxelGrid } from '../voxel/VoxelGrid';
+import { distanceToUnitCapsule } from './VoxelRaycast';
+
+const UPWARD_KNOCKBACK_BIAS = 0.45;
+const MIN_EXPLOSION_DAMAGE = 5;
+const DAMAGE_FALLOFF_FACTOR = 0.85;
+const KNOCKBACK_FALLOFF_FACTOR = 0.65;
+
+export interface ExplosionHit {
+  unitId: string;
+  damage: number;
+  killed: boolean;
+}
+
+/**
+ * Carves a spherical voxel crater, applies radial falloff damage against unit capsules,
+ * and launches affected units with a +0.45 upward vertical knockback bias.
+ */
+export function applyExplosion(
+  grid: VoxelGrid,
+  units: UnitState[],
+  center: Vec3,
+  radius: number,
+  maxDamage: number,
+  knockbackStrength: number,
+): { carvedCount: number; rubble: Vec3[]; hits: ExplosionHit[] } {
+  if (radius <= 0) {
+    return { carvedCount: 0, rubble: [], hits: [] };
+  }
+
+  const { carvedCount, rubble } = grid.carveCrater(center, radius);
+  const hits: ExplosionHit[] = [];
+
+  for (const unit of units) {
+    if (!unit.alive) continue;
+
+    const dist = distanceToUnitCapsule(center, unit);
+    if (dist > radius) continue;
+
+    const falloffRatio = dist / radius;
+    const damage =
+      maxDamage > 0
+        ? Math.max(MIN_EXPLOSION_DAMAGE, Math.round(maxDamage * (1 - DAMAGE_FALLOFF_FACTOR * falloffRatio)))
+        : 0;
+
+    unit.hp = Math.max(0, unit.hp - damage);
+    const killed = unit.hp === 0;
+    if (killed) {
+      unit.alive = false;
+    }
+
+    const rx = unit.pos.x - center.x;
+    const ry = unit.pos.y - center.y;
+    const rz = unit.pos.z - center.z;
+    const rLen = Math.hypot(rx, ry, rz);
+
+    let kx = rLen > 1e-6 ? rx / rLen : 0;
+    let ky = (rLen > 1e-6 ? ry / rLen : 0) + UPWARD_KNOCKBACK_BIAS;
+    let kz = rLen > 1e-6 ? rz / rLen : 0;
+
+    const kLen = Math.hypot(kx, ky, kz);
+    if (kLen > 1e-6) {
+      kx /= kLen;
+      ky /= kLen;
+      kz /= kLen;
+    } else {
+      kx = 0;
+      ky = 1;
+      kz = 0;
+    }
+
+    const kbMag = (1 - KNOCKBACK_FALLOFF_FACTOR * falloffRatio) * knockbackStrength;
+    unit.vel.x += kx * kbMag;
+    unit.vel.y += ky * kbMag;
+    unit.vel.z += kz * kbMag;
+
+    unit.grounded = false;
+    unit.settled = false;
+    unit.sleepTimer = 0;
+    unit.fallStartY = unit.pos.y;
+
+    hits.push({ unitId: unit.id, damage, killed });
+  }
+
+  return { carvedCount, rubble, hits };
+}

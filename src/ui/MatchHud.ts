@@ -448,14 +448,23 @@ export class MatchHud {
     const activeTeam = engine.teams[engine.activeTeamIndex] ?? null;
     const activeUnit = engine.getActiveUnit();
     const isCpuTurn = Boolean(activeTeam?.isCpu);
+    const viewerTeam = engine.getViewerTeamIndex();
+    const isActiveHiddenByFog =
+      viewerTeam !== null &&
+      activeUnit !== null &&
+      !engine.fog.isUnitVisibleToTeam(viewerTeam, activeUnit);
 
     // Top-left Line 1: <TEAM> · <CountryName> [(CPU)]   HP <hp>
     const teamLabel = activeTeam ? activeTeam.name : 'Team';
-    const unitLabel = activeUnit ? activeUnit.name : '—';
+    const unitLabel = isActiveHiddenByFog ? 'Hidden' : activeUnit ? activeUnit.name : '—';
     const cpuTag = isCpuTurn ? ' (CPU)' : '';
     this.unitNameSpan.textContent = `${teamLabel} · ${unitLabel}${cpuTag}`;
     this.unitNameSpan.style.color = activeTeam ? activeTeam.color : '#ffffff';
-    this.unitHpSpan.textContent = activeUnit ? `HP ${Math.max(0, Math.ceil(activeUnit.hp))}` : '';
+    this.unitHpSpan.textContent = isActiveHiddenByFog
+      ? 'HP ???'
+      : activeUnit
+        ? `HP ${Math.max(0, Math.ceil(activeUnit.hp))}`
+        : '';
 
     // Top-left Line 2 & 3: Weapon details + tip
     const weaponId = engine.selectedWeapon;
@@ -474,8 +483,12 @@ export class MatchHud {
         ? `${engine.shotgunShotsLeft}/${weaponDef.shotsPerTurn} shots`
         : `x${Number.isFinite(ammo) ? ammo : '∞'}`;
 
-    this.weaponLineEl.textContent = `> ${weaponDef.name}${fuseText}   ${ammoText}`;
-    this.tipLineEl.textContent = weaponDef.tip;
+    this.weaponLineEl.textContent = isActiveHiddenByFog
+      ? '> ??? (Shrouded in Fog)'
+      : `> ${weaponDef.name}${fuseText}   ${ammoText}`;
+    this.tipLineEl.textContent = isActiveHiddenByFog
+      ? 'Enemy movement hidden outside your allied vision.'
+      : weaponDef.tip;
 
     // Top-left Line 4: Wind
     const windPct = Math.round(clamp((engine.wind.strength / MAX_WIND_STRENGTH) * 100, 0, 100));

@@ -146,6 +146,7 @@ function bootstrap(): void {
 
   let engine: MatchEngine | null = null;
   let lastMatchConfig: MatchConfig | null = null;
+  let lastViewerTeamIndex: number | null = null;
   let cpuPlanner = new CpuPlanner();
   let wasCpuThinking = false;
   let paused = false;
@@ -256,6 +257,8 @@ function bootstrap(): void {
     generateIsland(previewGrid, params);
     diorama.mesher.syncDirtyChunks(previewGrid);
     diorama.setWaterLevel(INITIAL_WATER_LEVEL, true);
+    diorama.fogTexture.setEnabled(false);
+    diorama.fogTexture.resetImmediate(null);
     previewGridDirty = false;
   };
 
@@ -263,17 +266,25 @@ function bootstrap(): void {
     time: number,
     activeUnitOpacity: number,
     hideActiveIndicators = false,
+    viewerTeam: number | null = null,
   ): void => {
     if (!engine) return;
     for (const unit of engine.units) {
       const visual = unitVisuals.get(unit.id);
       if (!visual) continue;
 
-      const isActive = unit.alive && unit.id === engine.activeUnitId;
+      const visibleByFog = engine.fog.isUnitVisibleToTeam(viewerTeam, unit);
+      if (!unit.alive || !visibleByFog) {
+        visual.mesh.root.visible = false;
+        visual.nameplate.sprite.visible = false;
+        continue;
+      }
+
+      const isActive = unit.id === engine.activeUnitId;
       const opacity = isActive ? activeUnitOpacity : 1.0;
       visual.mesh.sync(unit, isActive, time, opacity, isActive && hideActiveIndicators);
 
-      const showNameplate = unit.alive && !(isActive && hideActiveIndicators);
+      const showNameplate = !(isActive && hideActiveIndicators);
       visual.nameplate.sprite.visible = showNameplate;
       if (showNameplate) {
         visual.nameplate.update(unit.hp, isActive);
@@ -318,13 +329,62 @@ function bootstrap(): void {
     return hit.hit ? hit.point : null;
   };
 
+  const isSimEventVisuallyRevealed = (ev: SimEvent, viewerTeam: number | null): boolean => {
+    if (!engine || viewerTeam === null) return true;
+    switch (ev.type) {
+      case 'EXPLOSION':
+      case 'SPLASH':
+      case 'MINE_TRIGGERED':
+      case 'CRATE_COLLECTED':
+      case 'BOUNCE':
+      case 'JUMP':
+        return engine.fog.isPointVisible(viewerTeam, ev.pos);
+      case 'SHOTGUN_TRACE':
+        return (
+          engine.fog.isPointVisible(viewerTeam, ev.from) ||
+          engine.fog.isPointVisible(viewerTeam, ev.to)
+        );
+      case 'BAT_SWING':
+        return engine.fog.isPointVisible(viewerTeam, ev.pos);
+      case 'UNIT_DAMAGED':
+      case 'UNIT_DROWNED':
+      case 'SPEECH': {
+        const u = engine.units.find((unit) => unit.id === ev.unitId);
+        if (u && u.teamIndex === viewerTeam) return true;
+        return u
+          ? engine.fog.isPointVisible(viewerTeam, u.pos)
+          : ev.type !== 'SPEECH' && engine.fog.isPointVisible(viewerTeam, ev.pos);
+      }
+      default:
+        return true;
+    }
+  };
+
   const processSimEvents = (events: readonly SimEvent[]): void => {
     if (events.length === 0) return;
 
-    effects.handleEvents(events);
+    const viewerTeam = engine ? engine.getViewerTeamIndex() : null;
+    const visibleEvents =
+      viewerTeam === null
+        ? events
+        : events.filter((ev) => isSimEventVisuallyRevealed(ev, viewerTeam));
+
+    effects.handleEvents(visibleEvents);
     sound.handleEvents(events);
 
     for (const ev of events) {
+      if (ev.type === 'TURN_STARTED') {
+        wasCpuThinking = false;
+        airstrikeHoverTarget = null;
+        pendingAimDeltaYaw = 0;
+        pendingAimDeltaPitch = 0;
+        continue;
+      }
+
+      if (!isSimEventVisuallyRevealed(ev, viewerTeam)) {
+        continue;
+      }
+
       switch (ev.type) {
         case 'EXPLOSION': {
           hybridCamera.focusExplosion(ev.pos);
@@ -334,13 +394,6 @@ function bootstrap(): void {
         }
         case 'SPEECH': {
           speechBubbles.push(ev.unitId, ev.text, ev.teamColor);
-          break;
-        }
-        case 'TURN_STARTED': {
-          wasCpuThinking = false;
-          airstrikeHoverTarget = null;
-          pendingAimDeltaYaw = 0;
-          pendingAimDeltaPitch = 0;
           break;
         }
         default:
@@ -424,20 +477,32 @@ function bootstrap(): void {
     // Drain initial turn-start event cleanly
     processSimEvents(engine.drainEvents());
 
+    const viewerTeam = engine.getViewerTeamIndex();
+    lastViewerTeamIndex = viewerTeam;
+    diorama.fogTexture.setEnabled(viewerTeam !== null);
+    diorama.fogTexture.resetImmediate(
+      viewerTeam !== null ? engine.fog.getGrid(viewerTeam) : null,
+    );
+
     hybridCamera.setSetupPreview(false);
     hybridCamera.setMode('tabletop');
     const active = engine.getActiveUnit();
-    if (active) {
+    if (active && engine.fog.isUnitVisibleToTeam(viewerTeam, active)) {
       hybridCamera.recenter(active.pos);
+    } else if (viewerTeam !== null) {
+      const ownUnit = engine.units.find((u) => u.alive && u.teamIndex === viewerTeam);
+      if (ownUnit) {
+        hybridCamera.recenter(ownUnit.pos);
+      }
     }
 
     diorama.setWaterLevel(engine.waterLevel, true);
-    syncAllUnitVisuals(elapsedTime, 1.0);
-    effects.syncEntities(engine, elapsedTime);
+    syncAllUnitVisuals(elapsedTime, 1.0, false, viewerTeam);
+    effects.syncEntities(engine, elapsedTime, false, viewerTeam);
 
     setupOverlay.hide();
     matchHud.show();
-    matchHud.update(engine, hybridCamera.mode, sound.isMuted());
+    matchHud.update(engine, hybridCamera.mode, sound.isMuted(), false);
   };
 
   const restartSameSeed = (): void => {
@@ -908,7 +973,11 @@ function bootstrap(): void {
             const cmd = cpuPlanner.tick(engine);
             const nowThinking = cpuPlanner.isThinking();
             if (nowThinking && !wasCpuThinking && engine.activeUnitId && activeTeam) {
-              speechBubbles.push(engine.activeUnitId, '...', activeTeam.color);
+              const activeCpuUnit = engine.getActiveUnit();
+              const viewer = engine.getViewerTeamIndex();
+              if (activeCpuUnit && engine.fog.isUnitVisibleToTeam(viewer, activeCpuUnit)) {
+                speechBubbles.push(engine.activeUnitId, '...', activeTeam.color);
+              }
             }
             wasCpuThinking = nowThinking;
 
@@ -953,8 +1022,19 @@ function bootstrap(): void {
         !paused && !endOverlay.isOpen() && engine.phase === 'ACTING' && engine.isCharging;
       sound.updateChargeHum(humActive, engine.chargeRatio);
 
-      // Water level & hybrid camera update
+      // Water level, Fog of War GPU texture & hybrid camera update
       diorama.setWaterLevel(engine.waterLevel);
+      const viewerTeam = engine.getViewerTeamIndex();
+      const fogGrid = viewerTeam !== null ? engine.fog.getGrid(viewerTeam) : null;
+      if (viewerTeam !== lastViewerTeamIndex) {
+        lastViewerTeamIndex = viewerTeam;
+        diorama.fogTexture.setEnabled(viewerTeam !== null);
+        diorama.fogTexture.resetImmediate(fogGrid);
+      } else {
+        diorama.fogTexture.setEnabled(viewerTeam !== null);
+        diorama.fogTexture.update(fogGrid, frameDt);
+      }
+
       const { activeUnitOpacity, hideActiveIndicators, fpsActive } = hybridCamera.update(
         diorama.camera,
         engine,
@@ -963,8 +1043,8 @@ function bootstrap(): void {
       );
 
       // Sync countryball meshes, nameplates, projectiles, mines, crates, aim arrow & VFX
-      syncAllUnitVisuals(elapsedTime, activeUnitOpacity, hideActiveIndicators);
-      effects.syncEntities(engine, elapsedTime, fpsActive);
+      syncAllUnitVisuals(elapsedTime, activeUnitOpacity, hideActiveIndicators, viewerTeam);
+      effects.syncEntities(engine, elapsedTime, fpsActive, viewerTeam);
 
       if (isAirstrikePlacementActive()) {
         airstrikeHoverTarget = lastPointerClient
@@ -994,7 +1074,15 @@ function bootstrap(): void {
       matchHud.update(engine, hybridCamera.mode, sound.isMuted(), fpsActive);
       const viewW = diorama.canvas.clientWidth || window.innerWidth || 1;
       const viewH = diorama.canvas.clientHeight || window.innerHeight || 1;
-      speechBubbles.update(paused ? 0 : frameDt, engine.units, diorama.camera, viewW, viewH);
+      const activeEngineRef = engine;
+      speechBubbles.update(
+        paused ? 0 : frameDt,
+        activeEngineRef.units,
+        diorama.camera,
+        viewW,
+        viewH,
+        (u) => activeEngineRef.fog.isUnitVisibleToTeam(viewerTeam, u),
+      );
 
       // Match over modal trigger
       if (engine.phase === 'MATCH_OVER' && !matchOverShown) {

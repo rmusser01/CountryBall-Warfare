@@ -1,3 +1,4 @@
+import { FOG_UNEXPLORED } from '../game/FogOfWar';
 import { MatchEngine } from '../game/MatchEngine';
 import {
   AIM_PITCH_MAX,
@@ -327,6 +328,9 @@ function scoreExplosionImpact(
         : 0;
 
     if (unit.teamIndex !== active.teamIndex) {
+      if (engine.fog.enabled && !engine.fog.isUnitVisibleToTeam(active.teamIndex, unit)) {
+        continue;
+      }
       enemyScore += damage;
       if (damage >= unit.hp) {
         enemyScore += 30;
@@ -460,6 +464,18 @@ export class CpuPlanner {
     this.chosenPlan = null;
 
     if (this.topTargets.length === 0) {
+      const anyEnemyAlive = engine.units.some(
+        (u) => u.alive && u.teamIndex !== active.teamIndex,
+      );
+      if (engine.fog.enabled && anyEnemyAlive) {
+        const scoutPlan = this.buildFogScoutPlan(engine, active);
+        if (scoutPlan) {
+          this.chosenPlan = scoutPlan;
+          this.enterAimingStage(AIM_MIN_TICKS, AIM_MAX_TICKS);
+          return;
+        }
+      }
+
       this.stage = 'FIRING';
       this.chosenPlan = {
         weaponId: 'bazooka',
@@ -525,6 +541,9 @@ export class CpuPlanner {
 
     for (const enemy of engine.units) {
       if (!enemy.alive || enemy.teamIndex === active.teamIndex) continue;
+      if (engine.fog.enabled && !engine.fog.isUnitVisibleToTeam(active.teamIndex, enemy)) {
+        continue;
+      }
 
       let priority = 50 + (150 - enemy.hp) * 0.4;
 
@@ -1196,12 +1215,117 @@ export class CpuPlanner {
     return bestFallback;
   }
 
+  private buildFogScoutPlan(engine: MatchEngine, active: UnitState): ChosenPlan | null {
+    // 1. Prefer remembered last-known enemy positions if any were spotted earlier
+    const remembered = engine.fog.getLastKnownEnemyPositions(active.teamIndex, engine.units);
+    let scoutTarget: Vec3 | null = null;
+    if (remembered.length > 0) {
+      let bestDist = Infinity;
+      for (const mem of remembered) {
+        const d = distance3(active.pos, mem.pos);
+        if (d < bestDist) {
+          bestDist = d;
+          scoutTarget = mem.pos;
+        }
+      }
+    }
+
+    // 2. Otherwise probe the best unexplored dry landmass cell in mid/long range
+    if (!scoutTarget) {
+      let bestScore = -Infinity;
+      for (let z = 12; z < GRID_Z - 12; z += 8) {
+        for (let x = 12; x < GRID_X - 12; x += 8) {
+          if (engine.fog.getCellState(active.teamIndex, x, z) !== FOG_UNEXPLORED) continue;
+          const sy = engine.grid.getSurfaceY(x, z);
+          if (sy < engine.waterLevel + 1) continue;
+          const dist = Math.hypot(x - active.pos.x, z - active.pos.z);
+          if (dist < 14) continue;
+          // Prefer unexplored islands in mid-range (26..64 voxels) + high ground
+          const distScore = 60 - Math.abs(dist - 42);
+          const score = distScore + sy * 0.6 + this.rng() * 12;
+          if (score > bestScore) {
+            bestScore = score;
+            scoutTarget = { x: x + 0.5, y: sy + 1.5, z: z + 0.5 };
+          }
+        }
+      }
+    }
+
+    if (!scoutTarget) {
+      return null;
+    }
+
+    const dx = scoutTarget.x - active.pos.x;
+    const dz = scoutTarget.z - active.pos.z;
+    const horizDist = Math.hypot(dx, dz);
+    const bazDef = WEAPONS.bazooka;
+
+    let bestCand: Candidate | null = null;
+    let bestDist = Infinity;
+
+    for (const pitchDeg of [45, 60, 35, 72]) {
+      const pitchRad = pitchDeg * DEG_TO_RAD;
+      const cosP = Math.max(0.2, Math.cos(pitchRad));
+      for (const power of [0.65, 0.85, 0.45, 0.95]) {
+        const speed = bazDef.minSpeed + (bazDef.maxSpeed - bazDef.minSpeed) * power;
+        const estFlight = clamp(horizDist / (speed * cosP), 0.3, 3.8);
+        const compX = scoutTarget.x - 0.5 * engine.wind.x * estFlight * estFlight;
+        const compZ = scoutTarget.z - 0.5 * engine.wind.z * estFlight * estFlight;
+        const yaw = Math.atan2(compX - active.pos.x, compZ - active.pos.z);
+
+        const cand: Candidate = {
+          weaponId: 'bazooka',
+          targetUnitId: '',
+          aimYaw: yaw,
+          aimPitch: pitchRad,
+          power,
+          fuseSeconds: 0,
+        };
+
+        const impact = this.rolloutProjectileImpact(engine, active, cand);
+        if (!impact) continue;
+
+        const safety = scoreExplosionImpact(
+          engine,
+          active,
+          impact,
+          bazDef.blastRadius,
+          bazDef.maxDamage,
+        );
+        if (safety.selfOrAllyPenalty > 0) continue;
+
+        const d = distance3(impact, scoutTarget);
+        if (d < bestDist) {
+          bestDist = d;
+          bestCand = cand;
+        }
+      }
+    }
+
+    if (!bestCand) {
+      return null;
+    }
+
+    return {
+      weaponId: 'bazooka',
+      targetUnitId: null,
+      aimYaw: bestCand.aimYaw,
+      aimPitch: bestCand.aimPitch,
+      power: bestCand.power,
+      fuseSeconds: 0,
+      skip: false,
+    };
+  }
+
   private findSafeNearbyCrate(engine: MatchEngine, active: UnitState): { id: string; pos: Vec3 } | null {
     let bestCrate: { id: string; pos: Vec3 } | null = null;
     let bestDist = CRATE_SEARCH_DIST;
 
     for (const crate of engine.crates) {
       if (crate.parachuting) continue;
+      if (engine.fog.enabled && !engine.fog.isPointVisible(active.teamIndex, crate.pos)) {
+        continue;
+      }
       if (Math.abs(crate.pos.y - active.pos.y) > 2.5) continue;
       const dist = distance3(active.pos, crate.pos);
       if (dist > bestDist) continue;

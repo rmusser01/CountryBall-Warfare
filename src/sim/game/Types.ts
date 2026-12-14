@@ -201,6 +201,8 @@ export interface MatchConfig {
   suddenDeathRound: number;
   suddenDeathOneHp: boolean;
   crateIntervalTurns: number;
+  fogOfWar?: boolean;
+  fogVisionRadius?: number;
   teams: TeamConfig[];
 }
 

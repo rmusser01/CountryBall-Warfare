@@ -51,6 +51,12 @@ const SUDDEN_DEATH_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
   { value: 0, label: 'Off' },
 ];
 
+const FOG_VISION_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 22, label: 'Tight' },
+  { value: 30, label: 'Standard' },
+  { value: 40, label: 'Wide' },
+];
+
 const SHAPE_BADGES: Partial<Record<NationShape, string>> = {
   cube: 'CUBE',
   brick: 'BRICK',
@@ -149,6 +155,8 @@ export class SetupOverlay {
   private turnSeconds = 45;
   private suddenDeathRound = 10;
   private suddenDeathOneHp = false;
+  private fogOfWar = true;
+  private fogVisionRadius = 30;
   private teams: TeamConfig[] = createQuickPlayTeams();
   private openPickerTeamIndex: number | null = null;
   private seedDebounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -157,8 +165,10 @@ export class SetupOverlay {
   private readonly biomeButtons = new Map<BiomeId, HTMLButtonElement>();
   private readonly timerButtons = new Map<number, HTMLButtonElement>();
   private readonly sdButtons = new Map<number, HTMLButtonElement>();
+  private readonly fogVisionButtons = new Map<number, HTMLButtonElement>();
   private seedInput!: HTMLInputElement;
   private oneHpCheckbox!: HTMLInputElement;
+  private fogCheckbox!: HTMLInputElement;
   private teamListEl!: HTMLDivElement;
   private addTeamBtn!: HTMLButtonElement;
 
@@ -437,6 +447,52 @@ export class SetupOverlay {
     oneHpRow.appendChild(oneHpText);
     section.appendChild(oneHpRow);
 
+    // Fog of War toggle + Vision Range selector
+    const fogRow = document.createElement('label');
+    fogRow.className = 'setup-checkbox-row';
+
+    this.fogCheckbox = document.createElement('input');
+    this.fogCheckbox.type = 'checkbox';
+    this.fogCheckbox.checked = this.fogOfWar;
+    this.fogCheckbox.addEventListener('change', () => {
+      this.fogOfWar = this.fogCheckbox.checked;
+      this.syncMapAndRulesDom();
+    });
+
+    const fogText = document.createElement('span');
+    fogText.textContent = 'Fog of War (shared allied vision + high-ground bonus)';
+
+    fogRow.appendChild(this.fogCheckbox);
+    fogRow.appendChild(fogText);
+    section.appendChild(fogRow);
+
+    const visionField = document.createElement('div');
+    visionField.className = 'setup-field';
+    const visionLabel = document.createElement('span');
+    visionLabel.className = 'setup-label';
+    visionLabel.textContent = 'Vision Range';
+    const visionGroup = document.createElement('div');
+    visionGroup.className = 'pill-group';
+
+    for (const opt of FOG_VISION_OPTIONS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.textContent = opt.label;
+      btn.dataset.fogVision = String(opt.value);
+      btn.addEventListener('click', (e) => {
+        blurTarget(e);
+        this.fogVisionRadius = opt.value;
+        this.syncMapAndRulesDom();
+      });
+      this.fogVisionButtons.set(opt.value, btn);
+      visionGroup.appendChild(btn);
+    }
+
+    visionField.appendChild(visionLabel);
+    visionField.appendChild(visionGroup);
+    section.appendChild(visionField);
+
     return section;
   }
 
@@ -519,6 +575,11 @@ export class SetupOverlay {
       btn.classList.toggle('active', round === this.suddenDeathRound);
     }
     this.oneHpCheckbox.checked = this.suddenDeathOneHp;
+    this.fogCheckbox.checked = this.fogOfWar;
+    for (const [radius, btn] of this.fogVisionButtons) {
+      btn.classList.toggle('active', radius === this.fogVisionRadius);
+      btn.disabled = !this.fogOfWar;
+    }
   }
 
   private renderTeams(): void {
@@ -752,6 +813,8 @@ export class SetupOverlay {
       suddenDeathRound: this.suddenDeathRound,
       suddenDeathOneHp: this.suddenDeathOneHp,
       crateIntervalTurns: DEFAULT_CRATE_INTERVAL_TURNS,
+      fogOfWar: this.fogOfWar,
+      fogVisionRadius: this.fogVisionRadius,
       teams: this.teams.map((t, idx) => ({
         name: t.name.trim() || `Team ${idx + 1}`,
         color: t.color,

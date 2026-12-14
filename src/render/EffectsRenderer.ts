@@ -395,15 +395,25 @@ export class EffectsRenderer {
     return resource;
   }
 
-  syncEntities(engine: MatchEngine, time: number, fpsActive = false): void {
+  syncEntities(
+    engine: MatchEngine,
+    time: number,
+    fpsActive = false,
+    viewerTeamIndex: number | null = null,
+  ): void {
     if (this.disposed) return;
-    this.syncProjectiles(engine.projectiles, time);
-    this.syncMines(engine.mines, time);
-    this.syncCrates(engine.crates, time);
-    this.syncAimIndicator(engine, time, fpsActive);
+    this.syncProjectiles(engine, time, viewerTeamIndex);
+    this.syncMines(engine, time, viewerTeamIndex);
+    this.syncCrates(engine, time, viewerTeamIndex);
+    this.syncAimIndicator(engine, time, fpsActive, viewerTeamIndex);
   }
 
-  private syncProjectiles(projectiles: readonly ProjectileState[], time: number): void {
+  private syncProjectiles(
+    engine: MatchEngine,
+    time: number,
+    viewerTeamIndex: number | null,
+  ): void {
+    const projectiles = engine.projectiles;
     const activeIds = new Set<string>();
 
     for (const proj of projectiles) {
@@ -422,6 +432,13 @@ export class EffectsRenderer {
         this.projectileVisuals.set(proj.id, visual);
         this.projectileGroup.add(visual.group);
       }
+
+      const owner = engine.units.find((u) => u.id === proj.ownerId);
+      const isFriendlyProj = viewerTeamIndex !== null && owner?.teamIndex === viewerTeamIndex;
+      visual.group.visible =
+        viewerTeamIndex === null ||
+        isFriendlyProj ||
+        engine.fog.isPointVisible(viewerTeamIndex, proj.pos);
 
       visual.group.position.set(proj.pos.x, proj.pos.y, proj.pos.z);
 
@@ -580,7 +597,8 @@ export class EffectsRenderer {
     return visual;
   }
 
-  private syncMines(mines: readonly MineState[], time: number): void {
+  private syncMines(engine: MatchEngine, time: number, viewerTeamIndex: number | null): void {
+    const mines = engine.mines;
     const activeIds = new Set<string>();
 
     for (const mine of mines) {
@@ -592,6 +610,13 @@ export class EffectsRenderer {
         this.mineVisuals.set(mine.id, visual);
         this.mineGroup.add(visual.group);
       }
+
+      const owner = engine.units.find((u) => u.id === mine.ownerId);
+      const isFriendlyMine = viewerTeamIndex !== null && owner?.teamIndex === viewerTeamIndex;
+      visual.group.visible =
+        viewerTeamIndex === null ||
+        isFriendlyMine ||
+        engine.fog.isPointVisible(viewerTeamIndex, mine.pos);
 
       // Seat flat cylinder slightly toward ground bottom of MINE_RADIUS (0.55)
       visual.group.position.set(mine.pos.x, mine.pos.y - 0.4, mine.pos.z);
@@ -634,7 +659,8 @@ export class EffectsRenderer {
     return { group, ledMat };
   }
 
-  private syncCrates(crates: readonly CrateState[], time: number): void {
+  private syncCrates(engine: MatchEngine, time: number, viewerTeamIndex: number | null): void {
+    const crates = engine.crates;
     const activeIds = new Set<string>();
 
     for (const crate of crates) {
@@ -649,6 +675,9 @@ export class EffectsRenderer {
         this.crateVisuals.set(crate.id, visual);
         this.crateGroup.add(visual.group);
       }
+
+      visual.group.visible =
+        viewerTeamIndex === null || engine.fog.isPointVisible(viewerTeamIndex, crate.pos);
 
       visual.group.position.set(crate.pos.x, crate.pos.y, crate.pos.z);
       visual.chuteGroup.visible = crate.parachuting;
@@ -751,12 +780,21 @@ export class EffectsRenderer {
     return { group, kind: crate.kind, chuteGroup };
   }
 
-  private syncAimIndicator(engine: MatchEngine, time: number, fpsActive = false): void {
+  private syncAimIndicator(
+    engine: MatchEngine,
+    time: number,
+    fpsActive = false,
+    viewerTeamIndex: number | null = null,
+  ): void {
     const active = engine.getActiveUnit();
+    const activeVisible =
+      active !== null &&
+      (viewerTeamIndex === null || engine.fog.isUnitVisibleToTeam(viewerTeamIndex, active));
     const shouldShow =
       engine.phase === 'ACTING' &&
       active !== null &&
       active.alive &&
+      activeVisible &&
       engine.selectedWeapon !== 'airstrike';
 
     this.aimGroup.visible = shouldShow;

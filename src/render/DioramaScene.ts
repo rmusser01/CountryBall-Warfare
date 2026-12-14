@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GRID_X, GRID_Z, INITIAL_WATER_LEVEL } from '../sim/game/Types';
+import { FogTextureController } from './FogShader';
 import { VoxelMesher } from './VoxelMesher';
 
 const WATER_SEGMENTS = 48;
@@ -24,6 +25,7 @@ export class DioramaScene {
   readonly scene: THREE.Scene;
   readonly camera: THREE.PerspectiveCamera;
   readonly mesher: VoxelMesher;
+  readonly fogTexture: FogTextureController;
   readonly canvas: HTMLCanvasElement;
 
   private readonly container: HTMLElement;
@@ -77,8 +79,12 @@ export class DioramaScene {
     // Studio lighting rig
     this.setupLighting();
 
+    // GPU Fog of War shader texture (disabled by default during Setup preview)
+    this.fogTexture = new FogTextureController();
+
     // Chunked AO voxel terrain group
     this.mesher = new VoxelMesher('temperate');
+    this.fogTexture.applyToMaterial(this.mesher.getMaterial(), 'terrain');
     this.scene.add(this.mesher.group);
 
     // Physical wooden tabletop border frame & seabed slab
@@ -229,6 +235,7 @@ export class DioramaScene {
       opacity: 0.42,
       depthWrite: false,
     });
+    this.fogTexture.applyToMaterial(underMat, 'underwater');
     this.disposables.push(underGeo, underMat);
 
     const underMesh = new THREE.Mesh(underGeo, underMat);
@@ -261,6 +268,7 @@ export class DioramaScene {
       opacity: 0.78,
       depthWrite: false,
     });
+    this.fogTexture.applyToMaterial(waterMat, 'ocean');
     this.disposables.push(waterGeometry, waterMat);
 
     const waterMesh = new THREE.Mesh(waterGeometry, waterMat);
@@ -355,6 +363,7 @@ export class DioramaScene {
     this.contextLostBanner = null;
 
     this.mesher.dispose();
+    this.fogTexture.dispose();
 
     for (const resource of this.disposables) {
       resource.dispose();

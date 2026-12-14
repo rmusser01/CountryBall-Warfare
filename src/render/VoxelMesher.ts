@@ -253,6 +253,10 @@ export class VoxelMesher {
     return this.biome;
   }
 
+  getMaterial(): THREE.MeshLambertMaterial {
+    return this.material;
+  }
+
   /**
    * Re-meshes all dirty chunks in `grid`, disposes any replaced `BufferGeometry`,
    * removes chunks that became empty, and returns the number of dirty chunks processed.

@@ -5,6 +5,7 @@ import { generateIsland } from '../voxel/IslandGenerator';
 import { createRng } from '../voxel/Prng';
 import { findSpawnPoints } from '../voxel/SpawnValidator';
 import { VoxelGrid } from '../voxel/VoxelGrid';
+import { DEFAULT_FOG_VISION_RADIUS, FogOfWar } from './FogOfWar';
 import { getNationDef, pickQuip } from './Roster';
 import {
   AIM_PITCH_MAX,
@@ -119,6 +120,7 @@ function distance3(a: Vec3, b: Vec3): number {
 export class MatchEngine {
   readonly grid: VoxelGrid;
   readonly config: MatchConfig;
+  readonly fog: FogOfWar;
 
   phase: TurnPhase = 'TURN_INTRO';
   roundNumber = 1;
@@ -192,6 +194,12 @@ export class MatchEngine {
     };
 
     this.spawnInitialUnits();
+    this.fog = new FogOfWar(
+      this.teams.length,
+      Boolean(config.fogOfWar),
+      config.fogVisionRadius ?? DEFAULT_FOG_VISION_RADIUS,
+    );
+    this.fog.update(this.units, this.projectiles, this.waterLevel, 0);
     this.rollWind();
 
     const aliveTeams = this.getAliveTeamIndices();
@@ -512,6 +520,10 @@ export class MatchEngine {
     return alive;
   }
 
+  getViewerTeamIndex(): number | null {
+    return this.fog.getViewerTeamIndex(this.teams, this.activeTeamIndex, this.phase);
+  }
+
   step(input: PlayerInput, dt: number = FIXED_DT): void {
     if (this.phase === 'MATCH_OVER' || dt <= 0) {
       return;
@@ -543,6 +555,7 @@ export class MatchEngine {
     }
 
     this.updateUnitEyes(dt);
+    this.fog.update(this.units, this.projectiles, this.waterLevel, dt);
     this.prevFireHeld = input.fireHeld;
   }
 
@@ -858,6 +871,7 @@ export class MatchEngine {
       unitHit.unit.fallStartY = unitHit.unit.pos.y;
 
       const { rubble } = this.grid.carveCrater(unitHit.point, def.blastRadius);
+      this.revealExplosionToTeams(unitHit.point, def.blastRadius, active.teamIndex);
       this.events.push({
         type: 'EXPLOSION',
         pos: { ...unitHit.point },
@@ -1619,6 +1633,8 @@ export class MatchEngine {
         current.knockback,
       );
 
+      this.revealExplosionToTeams(current.pos, current.radius, current.attackerTeamIndex);
+
       this.events.push({
         type: 'EXPLOSION',
         pos: { ...current.pos },
@@ -1653,6 +1669,24 @@ export class MatchEngine {
         next.attackerTeamIndex,
         next.source,
       );
+    }
+  }
+
+  private revealExplosionToTeams(
+    pos: Vec3,
+    radius: number,
+    attackerTeamIndex: number | null,
+  ): void {
+    if (!this.fog.enabled) return;
+    const revealRadius = Math.max(12, radius * 2.2);
+    if (attackerTeamIndex !== null) {
+      this.fog.addTemporaryReveal(attackerTeamIndex, pos, revealRadius);
+    }
+    for (const team of this.teams) {
+      if (team.index === attackerTeamIndex) continue;
+      if (this.fog.isNearVisibleArea(team.index, pos, 16)) {
+        this.fog.addTemporaryReveal(team.index, pos, Math.max(10, radius * 1.8));
+      }
     }
   }
 

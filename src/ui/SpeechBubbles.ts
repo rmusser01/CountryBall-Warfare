@@ -82,6 +82,7 @@ export class SpeechBubbles {
     camera: THREE.PerspectiveCamera,
     width: number,
     height: number,
+    isUnitVisible?: (unit: UnitState) => boolean,
   ): void {
     const safeDt = Math.max(0, dt);
 
@@ -98,6 +99,10 @@ export class SpeechBubbles {
       }
 
       const unit = units.find((u) => u.id === bubble.unitId);
+      if (unit && isUnitVisible && !isUnitVisible(unit)) {
+        bubble.el.style.display = 'none';
+        continue;
+      }
       if (unit) {
         bubble.lastWorldPos = {
           x: unit.pos.x,

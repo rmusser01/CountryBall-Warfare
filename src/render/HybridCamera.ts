@@ -392,7 +392,14 @@ export class HybridCamera {
     this.wasBehindMode = false;
 
     // 5. Tabletop Orbit mode (default, and fallback during CPU turns / TURN_INTRO when FPS is selected)
-    if (engine && active && active.alive && !this.userControlledThisTurn) {
+    const viewerTeam = engine ? engine.getViewerTeamIndex() : null;
+    const activeVisibleToViewer =
+      engine !== null &&
+      active !== null &&
+      active.alive &&
+      engine.fog.isUnitVisibleToTeam(viewerTeam, active);
+
+    if (activeVisibleToViewer && active && !this.userControlledThisTurn) {
       const blend = 1 - Math.exp(-5.5 * safeDt);
       this.target.x += (active.pos.x - this.target.x) * blend;
       this.target.y += (active.pos.y - this.target.y) * blend;
@@ -411,17 +418,25 @@ export class HybridCamera {
   }
 
   private resolveActionFocus(engine: MatchEngine, dt: number): Vec3 | null {
-    // Priority 1: Active projectiles (centroid handles single projectile, cluster bomblets, airstrike)
-    if (engine.projectiles.length > 0) {
+    const viewerTeam = engine.getViewerTeamIndex();
+
+    // Priority 1: Visible active projectiles (friendly shots always visible via scout trail)
+    const visibleProjs = engine.projectiles.filter((p) => {
+      if (viewerTeam === null) return true;
+      const owner = engine.units.find((u) => u.id === p.ownerId);
+      if (owner && owner.teamIndex === viewerTeam) return true;
+      return engine.fog.isPointVisible(viewerTeam, p.pos);
+    });
+    if (visibleProjs.length > 0) {
       let sx = 0;
       let sy = 0;
       let sz = 0;
-      for (const p of engine.projectiles) {
+      for (const p of visibleProjs) {
         sx += p.pos.x;
         sy += p.pos.y;
         sz += p.pos.z;
       }
-      const inv = 1 / engine.projectiles.length;
+      const inv = 1 / visibleProjs.length;
       const centroid: Vec3 = { x: sx * inv, y: sy * inv, z: sz * inv };
       this.lastActionFocus = centroid;
       this.hadActionObject = true;
@@ -429,8 +444,10 @@ export class HybridCamera {
       return centroid;
     }
 
-    // Priority 2: Falling parachuting crate
-    const fallingCrate = engine.crates.find((c) => c.parachuting);
+    // Priority 2: Visible falling parachuting crate
+    const fallingCrate = engine.crates.find(
+      (c) => c.parachuting && engine.fog.isPointVisible(viewerTeam, c.pos),
+    );
     if (fallingCrate) {
       const focus: Vec3 = { ...fallingCrate.pos };
       this.lastActionFocus = focus;
@@ -439,8 +456,10 @@ export class HybridCamera {
       return focus;
     }
 
-    // Priority 3: Triggered proximity mine
-    const triggeredMine = engine.mines.find((m) => m.triggered);
+    // Priority 3: Visible triggered proximity mine
+    const triggeredMine = engine.mines.find(
+      (m) => m.triggered && engine.fog.isPointVisible(viewerTeam, m.pos),
+    );
     if (triggeredMine) {
       const focus: Vec3 = { ...triggeredMine.pos };
       this.lastActionFocus = focus;
@@ -460,16 +479,22 @@ export class HybridCamera {
       return this.lastActionFocus;
     }
 
-    // Fallback: track any moving/airborne unit being knocked back, else active unit
+    // Fallback: track any visible moving/airborne unit being knocked back, else visible active unit
     const flyingUnit = engine.units.find(
-      (u) => u.alive && (!u.settled || Math.hypot(u.vel.x, u.vel.y, u.vel.z) > 1.5),
+      (u) =>
+        u.alive &&
+        engine.fog.isUnitVisibleToTeam(viewerTeam, u) &&
+        (!u.settled || Math.hypot(u.vel.x, u.vel.y, u.vel.z) > 1.5),
     );
     if (flyingUnit) {
       return flyingUnit.pos;
     }
 
     const active = engine.getActiveUnit();
-    return active && active.alive ? active.pos : this.lastActionFocus;
+    if (active && active.alive && engine.fog.isUnitVisibleToTeam(viewerTeam, active)) {
+      return active.pos;
+    }
+    return this.lastActionFocus;
   }
 
   private applyOrbitTransform(

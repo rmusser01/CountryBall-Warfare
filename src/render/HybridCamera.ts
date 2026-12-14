@@ -1,0 +1,392 @@
+import * as THREE from 'three';
+import type { MatchEngine } from '../sim/game/MatchEngine';
+import { GRID_X, GRID_Z, type TurnPhase, type Vec3 } from '../sim/game/Types';
+import { raycastVoxels } from '../sim/physics/VoxelRaycast';
+import type { VoxelGrid } from '../sim/voxel/VoxelGrid';
+
+export type CameraMode = 'tabletop' | 'behind';
+
+const SETUP_CENTER_X = GRID_X * 0.5;
+const SETUP_CENTER_Y = 14;
+const SETUP_CENTER_Z = GRID_Z * 0.5;
+const SETUP_DISTANCE = 92;
+const SETUP_PITCH = (34 * Math.PI) / 180;
+const SETUP_ORBIT_SPEED = 0.14;
+
+const DEFAULT_YAW = 0.65;
+const DEFAULT_PITCH = 0.58;
+const DEFAULT_DISTANCE = 72;
+const MIN_DISTANCE = 22;
+const MAX_DISTANCE = 135;
+const MIN_PITCH = 0.18;
+const MAX_PITCH = 1.38;
+
+const ORBIT_SENSITIVITY = 0.006;
+const PAN_SENSITIVITY = 0.0016;
+
+const BEHIND_ARM_DIST = 11.0;
+const BEHIND_OCCLUSION_PADDING = 0.6;
+const BEHIND_MIN_DIST = 2.4;
+const BEHIND_FADE_THRESHOLD = 3.0;
+const BEHIND_FADE_OPACITY = 0.35;
+
+const EXPLOSION_HOLD_DURATION = 0.8;
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function wrapAngle(a: number): number {
+  let r = a;
+  while (r > Math.PI) r -= Math.PI * 2;
+  while (r < -Math.PI) r += Math.PI * 2;
+  return r;
+}
+
+/**
+ * Hybrid camera rig supporting:
+ * 1. Setup Preview turntable orbit around (64, 14, 64)
+ * 2. Tabletop Orbit (default) with turn-start auto-pan & manual orbit/pan/zoom
+ * 3. Behind-the-Ball Aim ([C] toggle) with padded voxel occlusion raycast & <3.0 opacity fade
+ * 4. Automatic Action Follow-Cam during RESOLVING / CRATE_DROP with explosion hold & trauma shake
+ *
+ * Strictly avoids Pointer Lock.
+ */
+export class HybridCamera {
+  mode: CameraMode = 'tabletop';
+
+  private setupPreview = false;
+  private setupYaw = DEFAULT_YAW;
+
+  private yaw = DEFAULT_YAW;
+  private pitch = DEFAULT_PITCH;
+  private distance = DEFAULT_DISTANCE;
+  private target: Vec3 = { x: GRID_X * 0.5, y: 14, z: GRID_Z * 0.5 };
+
+  private lastActiveUnitId: string | null = null;
+  private lastPhase: TurnPhase | null = null;
+  private userControlledThisTurn = false;
+
+  private behindDist = BEHIND_ARM_DIST;
+  private wasBehindMode = false;
+
+  private lastActionFocus: Vec3 | null = null;
+  private hadActionObject = false;
+  private explosionHoldTimer = 0;
+
+  private shakeTrauma = 0;
+  private shakeClock = 0;
+  private cameraForwardYaw = wrapAngle(DEFAULT_YAW + Math.PI);
+
+  private readonly tmpLookDir = new THREE.Vector3();
+
+  setSetupPreview(enabled: boolean): void {
+    this.setupPreview = enabled;
+  }
+
+  toggleMode(): CameraMode {
+    this.mode = this.mode === 'tabletop' ? 'behind' : 'tabletop';
+    if (this.mode === 'behind') {
+      this.wasBehindMode = false;
+    }
+    return this.mode;
+  }
+
+  recenter(target: Vec3): void {
+    this.target = {
+      x: clamp(target.x, 0, GRID_X),
+      y: clamp(target.y, 2, 56),
+      z: clamp(target.z, 0, GRID_Z),
+    };
+    this.userControlledThisTurn = false;
+  }
+
+  /**
+   * Orbit camera yaw & pitch using pointer drag pixel deltas (no Pointer Lock).
+   */
+  orbit(dx: number, dy: number): void {
+    this.yaw = wrapAngle(this.yaw - dx * ORBIT_SENSITIVITY);
+    this.pitch = clamp(this.pitch + dy * ORBIT_SENSITIVITY, MIN_PITCH, MAX_PITCH);
+    this.userControlledThisTurn = true;
+  }
+
+  /**
+   * Pan tabletop target on the XZ plane using pointer drag pixel deltas.
+   */
+  pan(dx: number, dy: number): void {
+    const scale = this.distance * PAN_SENSITIVITY;
+    const rightX = Math.cos(this.yaw);
+    const rightZ = -Math.sin(this.yaw);
+    const forwardX = -Math.sin(this.yaw);
+    const forwardZ = -Math.cos(this.yaw);
+
+    this.target.x = clamp(
+      this.target.x - rightX * dx * scale + forwardX * dy * scale,
+      0,
+      GRID_X,
+    );
+    this.target.z = clamp(
+      this.target.z - rightZ * dx * scale + forwardZ * dy * scale,
+      0,
+      GRID_Z,
+    );
+    this.userControlledThisTurn = true;
+  }
+
+  /**
+   * Adjust tabletop orbit distance in world units (positive zooms out, negative zooms in).
+   */
+  zoom(delta: number): void {
+    this.distance = clamp(this.distance + delta, MIN_DISTANCE, MAX_DISTANCE);
+  }
+
+  /**
+   * Add trauma-based camera screen shake (e.g. 0.4–1.2 for explosions).
+   */
+  addShake(intensity: number): void {
+    if (intensity <= 0) return;
+    this.shakeTrauma = Math.min(1.5, this.shakeTrauma + intensity);
+  }
+
+  /**
+   * Optional hook to pin the Action Follow-Cam onto a specific explosion position for 0.8s.
+   */
+  focusExplosion(pos: Vec3): void {
+    this.lastActionFocus = { x: pos.x, y: pos.y, z: pos.z };
+    this.explosionHoldTimer = EXPLOSION_HOLD_DURATION;
+  }
+
+  /**
+   * Returns the camera's forward XZ heading angle (radians) where
+   * forward = (sin(yaw), 0, cos(yaw)) for camera-relative WASD movement.
+   */
+  getCameraYaw(): number {
+    return this.cameraForwardYaw;
+  }
+
+  update(
+    camera: THREE.PerspectiveCamera,
+    engine: MatchEngine | null,
+    grid: VoxelGrid,
+    dt: number,
+  ): { activeUnitOpacity: number } {
+    const safeDt = Math.max(0, Math.min(dt, 0.1));
+    this.shakeClock += safeDt;
+
+    // 1. Setup Preview turntable mode
+    if (this.setupPreview) {
+      this.wasBehindMode = false;
+      this.setupYaw = wrapAngle(this.setupYaw + safeDt * SETUP_ORBIT_SPEED);
+      const cosP = Math.cos(SETUP_PITCH);
+      const camX = SETUP_CENTER_X + Math.sin(this.setupYaw) * cosP * SETUP_DISTANCE;
+      const camY = SETUP_CENTER_Y + Math.sin(SETUP_PITCH) * SETUP_DISTANCE;
+      const camZ = SETUP_CENTER_Z + Math.cos(this.setupYaw) * cosP * SETUP_DISTANCE;
+
+      camera.position.set(camX, camY, camZ);
+      camera.lookAt(SETUP_CENTER_X, SETUP_CENTER_Y, SETUP_CENTER_Z);
+      this.updateCameraForwardYaw(camera);
+      return { activeUnitOpacity: 1.0 };
+    }
+
+    // Track turn / active unit transitions
+    if (engine) {
+      const enteredTurnIntro = engine.phase === 'TURN_INTRO' && this.lastPhase !== 'TURN_INTRO';
+      const activeUnitChanged = engine.activeUnitId !== this.lastActiveUnitId;
+      if (enteredTurnIntro || activeUnitChanged) {
+        this.userControlledThisTurn = false;
+        this.lastActiveUnitId = engine.activeUnitId;
+      }
+      this.lastPhase = engine.phase;
+    }
+
+    // Decay screen shake trauma
+    let shakeOffsetX = 0;
+    let shakeOffsetY = 0;
+    let shakeOffsetZ = 0;
+    if (this.shakeTrauma > 0) {
+      const mag = this.shakeTrauma * this.shakeTrauma * 1.35;
+      shakeOffsetX = Math.sin(this.shakeClock * 47.3) * mag;
+      shakeOffsetY = Math.cos(this.shakeClock * 53.1) * mag * 0.85;
+      shakeOffsetZ = Math.sin(this.shakeClock * 61.7 + 1.1) * mag;
+      this.shakeTrauma = Math.max(0, this.shakeTrauma - safeDt * 2.2);
+    }
+
+    // 2. Action Follow-Cam (automatic during RESOLVING and CRATE_DROP)
+    const isActionPhase =
+      engine !== null && (engine.phase === 'RESOLVING' || engine.phase === 'CRATE_DROP');
+
+    if (isActionPhase && engine) {
+      this.wasBehindMode = false;
+      const focus = this.resolveActionFocus(engine, safeDt);
+      if (focus) {
+        const blend = 1 - Math.exp(-7.0 * safeDt);
+        this.target.x += (clamp(focus.x, 0, GRID_X) - this.target.x) * blend;
+        this.target.y += (clamp(focus.y, 2, 56) - this.target.y) * blend;
+        this.target.z += (clamp(focus.z, 0, GRID_Z) - this.target.z) * blend;
+      }
+
+      this.applyOrbitTransform(camera, shakeOffsetX, shakeOffsetY, shakeOffsetZ);
+      return { activeUnitOpacity: 1.0 };
+    }
+
+    // Clear action tracking once outside action phases
+    this.hadActionObject = false;
+    this.explosionHoldTimer = Math.max(0, this.explosionHoldTimer - safeDt);
+
+    // 3. Behind-the-Ball Aim mode
+    const active = engine ? engine.getActiveUnit() : null;
+    if (this.mode === 'behind' && active && active.alive) {
+      const pivot: Vec3 = {
+        x: active.pos.x,
+        y: active.pos.y + 1.5,
+        z: active.pos.z,
+      };
+
+      const elev = clamp(0.24 - active.aimPitch * 0.22, 0.08, 0.52);
+      const cosE = Math.cos(elev);
+      const armDir: Vec3 = {
+        x: -Math.sin(active.aimYaw) * cosE,
+        y: Math.sin(elev),
+        z: -Math.cos(active.aimYaw) * cosE,
+      };
+
+      const hit = raycastVoxels(grid, pivot, armDir, BEHIND_ARM_DIST);
+      const desiredDist = hit.hit
+        ? clamp(hit.distance - BEHIND_OCCLUSION_PADDING, BEHIND_MIN_DIST, BEHIND_ARM_DIST)
+        : BEHIND_ARM_DIST;
+
+      // Snap inward immediately to prevent terrain clipping; ease smoothly outward
+      if (!this.wasBehindMode || desiredDist <= this.behindDist) {
+        this.behindDist = desiredDist;
+      } else {
+        const spring = 1 - Math.exp(-9.0 * safeDt);
+        this.behindDist += (desiredDist - this.behindDist) * spring;
+      }
+      this.wasBehindMode = true;
+
+      const camX = pivot.x + armDir.x * this.behindDist + shakeOffsetX;
+      const camY = pivot.y + armDir.y * this.behindDist + shakeOffsetY;
+      const camZ = pivot.z + armDir.z * this.behindDist + shakeOffsetZ;
+
+      const cosAim = Math.cos(active.aimPitch);
+      const lookX = pivot.x + Math.sin(active.aimYaw) * cosAim * 14;
+      const lookY = pivot.y + Math.sin(active.aimPitch) * 14;
+      const lookZ = pivot.z + Math.cos(active.aimYaw) * cosAim * 14;
+
+      camera.position.set(camX, camY, camZ);
+      camera.lookAt(lookX, lookY, lookZ);
+      this.updateCameraForwardYaw(camera);
+
+      // Keep tabletop target synced so toggling back to tabletop feels seamless
+      this.target.x = active.pos.x;
+      this.target.y = active.pos.y;
+      this.target.z = active.pos.z;
+
+      const activeUnitOpacity =
+        this.behindDist < BEHIND_FADE_THRESHOLD ? BEHIND_FADE_OPACITY : 1.0;
+      return { activeUnitOpacity };
+    }
+
+    this.wasBehindMode = false;
+
+    // 4. Tabletop Orbit mode (default)
+    if (engine && active && active.alive && !this.userControlledThisTurn) {
+      const blend = 1 - Math.exp(-5.5 * safeDt);
+      this.target.x += (active.pos.x - this.target.x) * blend;
+      this.target.y += (active.pos.y - this.target.y) * blend;
+      this.target.z += (active.pos.z - this.target.z) * blend;
+    }
+
+    this.applyOrbitTransform(camera, shakeOffsetX, shakeOffsetY, shakeOffsetZ);
+    return { activeUnitOpacity: 1.0 };
+  }
+
+  private resolveActionFocus(engine: MatchEngine, dt: number): Vec3 | null {
+    // Priority 1: Active projectiles (centroid handles single projectile, cluster bomblets, airstrike)
+    if (engine.projectiles.length > 0) {
+      let sx = 0;
+      let sy = 0;
+      let sz = 0;
+      for (const p of engine.projectiles) {
+        sx += p.pos.x;
+        sy += p.pos.y;
+        sz += p.pos.z;
+      }
+      const inv = 1 / engine.projectiles.length;
+      const centroid: Vec3 = { x: sx * inv, y: sy * inv, z: sz * inv };
+      this.lastActionFocus = centroid;
+      this.hadActionObject = true;
+      this.explosionHoldTimer = 0;
+      return centroid;
+    }
+
+    // Priority 2: Falling parachuting crate
+    const fallingCrate = engine.crates.find((c) => c.parachuting);
+    if (fallingCrate) {
+      const focus: Vec3 = { ...fallingCrate.pos };
+      this.lastActionFocus = focus;
+      this.hadActionObject = true;
+      this.explosionHoldTimer = 0;
+      return focus;
+    }
+
+    // Priority 3: Triggered proximity mine
+    const triggeredMine = engine.mines.find((m) => m.triggered);
+    if (triggeredMine) {
+      const focus: Vec3 = { ...triggeredMine.pos };
+      this.lastActionFocus = focus;
+      this.hadActionObject = true;
+      this.explosionHoldTimer = 0;
+      return focus;
+    }
+
+    // Priority 4: Hold last explosion / impact location for 0.8s
+    if (this.hadActionObject) {
+      this.hadActionObject = false;
+      this.explosionHoldTimer = EXPLOSION_HOLD_DURATION;
+    }
+
+    if (this.explosionHoldTimer > 0 && this.lastActionFocus) {
+      this.explosionHoldTimer = Math.max(0, this.explosionHoldTimer - dt);
+      return this.lastActionFocus;
+    }
+
+    // Fallback: track any moving/airborne unit being knocked back, else active unit
+    const flyingUnit = engine.units.find(
+      (u) => u.alive && (!u.settled || Math.hypot(u.vel.x, u.vel.y, u.vel.z) > 1.5),
+    );
+    if (flyingUnit) {
+      return flyingUnit.pos;
+    }
+
+    const active = engine.getActiveUnit();
+    return active && active.alive ? active.pos : this.lastActionFocus;
+  }
+
+  private applyOrbitTransform(
+    camera: THREE.PerspectiveCamera,
+    shakeX: number,
+    shakeY: number,
+    shakeZ: number,
+  ): void {
+    const cosP = Math.cos(this.pitch);
+    const camX = this.target.x + Math.sin(this.yaw) * cosP * this.distance + shakeX;
+    const camY = this.target.y + Math.sin(this.pitch) * this.distance + shakeY;
+    const camZ = this.target.z + Math.cos(this.yaw) * cosP * this.distance + shakeZ;
+
+    camera.position.set(camX, camY, camZ);
+    camera.lookAt(
+      this.target.x + shakeX * 0.25,
+      this.target.y + shakeY * 0.25,
+      this.target.z + shakeZ * 0.25,
+    );
+    this.updateCameraForwardYaw(camera);
+  }
+
+  private updateCameraForwardYaw(camera: THREE.PerspectiveCamera): void {
+    camera.getWorldDirection(this.tmpLookDir);
+    if (Math.hypot(this.tmpLookDir.x, this.tmpLookDir.z) > 1e-5) {
+      this.cameraForwardYaw = Math.atan2(this.tmpLookDir.x, this.tmpLookDir.z);
+    }
+  }
+}

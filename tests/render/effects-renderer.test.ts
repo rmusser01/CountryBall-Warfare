@@ -1,0 +1,346 @@
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
+import * as THREE from 'three';
+import { EffectsRenderer } from '../../src/render/EffectsRenderer';
+import { MatchEngine } from '../../src/sim/game/MatchEngine';
+import {
+  GRID_X,
+  GRID_Z,
+  VoxelMaterial,
+  type MatchConfig,
+  type SimEvent,
+  type Vec3,
+} from '../../src/sim/game/Types';
+import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
+
+function createMockCanvas() {
+  const ctx = {
+    fillStyle: '#000000',
+    strokeStyle: '#000000',
+    lineWidth: 1,
+    lineJoin: 'round',
+    font: 'bold 36px sans-serif',
+    textAlign: 'center',
+    textBaseline: 'middle',
+    clearRect: vi.fn(),
+    fillRect: vi.fn(),
+    strokeText: vi.fn(),
+    fillText: vi.fn(),
+  } as unknown as CanvasRenderingContext2D;
+
+  return {
+    width: 0,
+    height: 0,
+    getContext: (kind: string) => (kind === '2d' ? ctx : null),
+  };
+}
+
+function createTestConfig(): MatchConfig {
+  return {
+    seed: 'effects-test',
+    preset: 'fortress_mesa',
+    biome: 'temperate',
+    turnSeconds: 45,
+    suddenDeathRound: 8,
+    suddenDeathOneHp: false,
+    crateIntervalTurns: 3,
+    teams: [
+      { name: 'Red', color: '#e63946', isCpu: false, cpuDifficulty: 'normal', nations: ['poland'] },
+      { name: 'Blue', color: '#3a86ff', isCpu: false, cpuDifficulty: 'normal', nations: ['usa'] },
+    ],
+  };
+}
+
+function createFlatGrid(surfaceY = 14): VoxelGrid {
+  const grid = new VoxelGrid();
+  for (let x = 20; x < GRID_X - 20; x++) {
+    for (let z = 20; z < GRID_Z - 20; z++) {
+      for (let y = 0; y <= surfaceY; y++) {
+        grid.set(x, y, z, y === surfaceY ? VoxelMaterial.GRASS : VoxelMaterial.ROCK);
+      }
+    }
+  }
+  return grid;
+}
+
+describe('EffectsRenderer', () => {
+  const origDocument = globalThis.document;
+
+  beforeAll(() => {
+    (globalThis as unknown as { document: unknown }).document = {
+      createElement: (tag: string) => {
+        if (tag === 'canvas') return createMockCanvas();
+        return {};
+      },
+    };
+  });
+
+  afterAll(() => {
+    (globalThis as unknown as { document: unknown }).document = origDocument;
+  });
+
+  it('syncs projectiles, mines, and crates and removes meshes when entities leave the engine', () => {
+    const grid = createFlatGrid(14);
+    const engine = new MatchEngine(createTestConfig(), grid);
+    const effects = new EffectsRenderer();
+
+    engine.projectiles.push(
+      {
+        id: 'p_baz',
+        weaponId: 'bazooka',
+        ownerId: 't0_u0',
+        pos: { x: 64, y: 24, z: 64 },
+        vel: { x: 10, y: 5, z: 0 },
+        fuse: 5,
+        age: 0.2,
+        bounces: false,
+        windFactor: 1,
+        blastRadius: 4.5,
+        maxDamage: 45,
+      },
+      {
+        id: 'p_grn',
+        weaponId: 'grenade',
+        ownerId: 't0_u0',
+        pos: { x: 66, y: 24, z: 64 },
+        vel: { x: 5, y: 4, z: 2 },
+        fuse: 3,
+        age: 0.1,
+        bounces: true,
+        windFactor: 0,
+        blastRadius: 4.5,
+        maxDamage: 45,
+      },
+      {
+        id: 'p_cls',
+        weaponId: 'cluster',
+        ownerId: 't0_u0',
+        pos: { x: 68, y: 24, z: 64 },
+        vel: { x: 4, y: 3, z: 0 },
+        fuse: 3,
+        age: 0.1,
+        bounces: true,
+        windFactor: 0,
+        blastRadius: 2.5,
+        maxDamage: 15,
+        isClusterParent: true,
+      },
+      {
+        id: 'p_bmb',
+        weaponId: 'cluster',
+        ownerId: 't0_u0',
+        pos: { x: 69, y: 24, z: 64 },
+        vel: { x: 2, y: -4, z: 1 },
+        fuse: 4,
+        age: 0.1,
+        bounces: false,
+        windFactor: 0,
+        blastRadius: 2.6,
+        maxDamage: 20,
+        isBomblet: true,
+      },
+      {
+        id: 'p_air',
+        weaponId: 'airstrike',
+        ownerId: 't0_u0',
+        pos: { x: 70, y: 60, z: 64 },
+        vel: { x: 0, y: -15, z: 0 },
+        fuse: 8,
+        age: 0.5,
+        bounces: false,
+        windFactor: 0.25,
+        blastRadius: 3.5,
+        maxDamage: 30,
+      },
+      {
+        id: 'p_dyn',
+        weaponId: 'dynamite',
+        ownerId: 't0_u0',
+        pos: { x: 62, y: 15.5, z: 64 },
+        vel: { x: 0, y: 0, z: 0 },
+        fuse: 4.5,
+        age: 0.5,
+        bounces: false,
+        windFactor: 0,
+        blastRadius: 6.5,
+        maxDamage: 70,
+      },
+    );
+
+    engine.mines.push(
+      {
+        id: 'm_1',
+        ownerId: 't0_u0',
+        pos: { x: 60, y: 15.5, z: 64 },
+        vel: { x: 0, y: 0, z: 0 },
+        armed: false,
+        armTimer: 2,
+        triggered: false,
+        fuseTimer: 1.5,
+        grounded: true,
+      },
+      {
+        id: 'm_2',
+        ownerId: 't0_u0',
+        pos: { x: 58, y: 15.5, z: 64 },
+        vel: { x: 0, y: 0, z: 0 },
+        armed: true,
+        armTimer: 0,
+        triggered: true,
+        fuseTimer: 0.5,
+        grounded: true,
+      },
+    );
+
+    engine.crates.push(
+      {
+        id: 'c_hp',
+        kind: 'health',
+        pos: { x: 64, y: 30, z: 60 },
+        vel: { x: 0, y: -12, z: 0 },
+        parachuting: true,
+        grounded: false,
+      },
+      {
+        id: 'c_wpn',
+        kind: 'weapon',
+        weaponId: 'cluster',
+        pos: { x: 64, y: 15.85, z: 58 },
+        vel: { x: 0, y: 0, z: 0 },
+        parachuting: false,
+        grounded: true,
+      },
+    );
+
+    effects.syncEntities(engine, 1.0);
+    const projGroup = effects.group.getObjectByName('projectiles') as THREE.Group;
+    const mineGroup = effects.group.getObjectByName('mines') as THREE.Group;
+    const crateGroup = effects.group.getObjectByName('crates') as THREE.Group;
+
+    expect(projGroup.children.length).toBe(6);
+    expect(mineGroup.children.length).toBe(2);
+    expect(crateGroup.children.length).toBe(2);
+
+    // Parachute visible on parachuting crate, hidden on grounded crate
+    const hpCrate = crateGroup.getObjectByName('crate-c_hp')!;
+    const wpnCrate = crateGroup.getObjectByName('crate-c_wpn')!;
+    expect(hpCrate.getObjectByName('parachute')!.visible).toBe(true);
+    expect(wpnCrate.getObjectByName('parachute')!.visible).toBe(false);
+
+    // Remove entities and verify cleanup
+    engine.projectiles.length = 0;
+    engine.mines.length = 0;
+    engine.crates.length = 0;
+    effects.syncEntities(engine, 1.5);
+
+    expect(projGroup.children.length).toBe(0);
+    expect(mineGroup.children.length).toBe(0);
+    expect(crateGroup.children.length).toBe(0);
+
+    effects.dispose();
+  });
+
+  it('shows 3D aim arrow and 6 trajectory dots during ACTING except for airstrike', () => {
+    const grid = createFlatGrid(14);
+    const engine = new MatchEngine(createTestConfig(), grid);
+    const effects = new EffectsRenderer();
+
+    // During TURN_INTRO aim indicator is hidden
+    engine.phase = 'TURN_INTRO';
+    effects.syncEntities(engine, 0.5);
+    const aimGroup = effects.group.getObjectByName('aim-indicator') as THREE.Group;
+    expect(aimGroup.visible).toBe(false);
+
+    // During ACTING with bazooka, arrow + 6 dots are visible
+    engine.phase = 'ACTING';
+    engine.selectedWeapon = 'bazooka';
+    effects.syncEntities(engine, 0.6);
+    expect(aimGroup.visible).toBe(true);
+    const dotsGroup = aimGroup.getObjectByName('aim-dots') as THREE.Group;
+    expect(dotsGroup.children.length).toBe(6);
+    expect(dotsGroup.visible).toBe(true);
+
+    // When airstrike is selected, 3D aim arrow hides
+    engine.selectedWeapon = 'airstrike';
+    effects.syncEntities(engine, 0.7);
+    expect(aimGroup.visible).toBe(false);
+
+    effects.dispose();
+  });
+
+  it('projects airstrike preview markers onto cave roofs via raycastVoxels', () => {
+    const grid = createFlatGrid(14);
+    // Add a cave roof at y = 30 above center (64, 64)
+    for (let x = 60; x <= 68; x++) {
+      for (let z = 60; z <= 68; z++) {
+        grid.set(x, 30, z, VoxelMaterial.ROCK);
+      }
+    }
+
+    const effects = new EffectsRenderer();
+    effects.setAirstrikePreview(true, { x: 64.5, y: 15, z: 64.5 }, 0, grid);
+
+    const preview = effects.group.getObjectByName('airstrike-preview') as THREE.Group;
+    expect(preview.visible).toBe(true);
+
+    const markersGroup = preview.getObjectByName('airstrike-markers') as THREE.Group;
+    expect(markersGroup.children.length).toBe(5);
+
+    // Center marker (index 2, offset 0) hits the cave roof top at y=31, not floor at y=15!
+    const centerMarker = markersGroup.children[2];
+    expect(centerMarker.position.y).toBeGreaterThan(30);
+
+    // Outer marker (index 0, offset -7.6 -> z = 56.9, outside roof) hits the floor at y=15!
+    const outerMarker = markersGroup.children[0];
+    expect(outerMarker.position.y).toBeLessThan(18);
+    expect(outerMarker.position.y).toBeGreaterThan(14);
+
+    effects.setAirstrikePreview(false, null, 0, grid);
+    expect(preview.visible).toBe(false);
+
+    effects.dispose();
+  });
+
+  it('caps explosion rubble particles at 18 per blast and disposes expired damage sprite textures', () => {
+    const effects = new EffectsRenderer();
+
+    // Large explosion with 120 rubble entries
+    const hugeRubble: Vec3[] = [];
+    for (let i = 0; i < 120; i++) {
+      hugeRubble.push({ x: 64 + (i % 5), y: 15 + Math.floor(i / 25), z: 64 + ((i * 3) % 5) });
+    }
+
+    const events: SimEvent[] = [
+      { type: 'EXPLOSION', pos: { x: 64, y: 16, z: 64 }, radius: 6.5, maxDamage: 70, rubble: hugeRubble },
+      { type: 'UNIT_DAMAGED', unitId: 't0_u0', pos: { x: 64, y: 17, z: 64 }, damage: 42, killed: false, source: 'bazooka' },
+      { type: 'SPLASH', pos: { x: 40, y: 6, z: 40 } },
+      { type: 'SHOTGUN_TRACE', from: { x: 60, y: 16, z: 60 }, to: { x: 70, y: 16, z: 60 } },
+      { type: 'BAT_SWING', pos: { x: 62, y: 16, z: 62 }, dir: { x: 1, y: 0, z: 0 } },
+    ];
+
+    effects.handleEvents(events);
+
+    const vfxGroup = effects.group.getObjectByName('transient-vfx') as THREE.Group;
+    const rubbleCount = vfxGroup.children.filter((c) => c.name === 'rubble').length;
+    expect(rubbleCount).toBeGreaterThan(0);
+    expect(rubbleCount).toBeLessThanOrEqual(18);
+
+    // Find the floating damage sprite and spy on its CanvasTexture.dispose()
+    const dmgSprite = vfxGroup.children.find((c) => c.name === 'damage-popup') as THREE.Sprite;
+    expect(dmgSprite).toBeDefined();
+    const mat = dmgSprite.material as THREE.SpriteMaterial;
+    expect(mat.map).toBeInstanceOf(THREE.CanvasTexture);
+    const texDisposeSpy = vi.spyOn(mat.map!, 'dispose');
+    const matDisposeSpy = vi.spyOn(mat, 'dispose');
+
+    // Step past 1.5s so all transient VFX expire
+    for (let i = 0; i < 30; i++) {
+      effects.update(0.06);
+    }
+
+    expect(texDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(matDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(vfxGroup.children.length).toBe(0);
+
+    effects.dispose();
+  });
+});

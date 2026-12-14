@@ -1,0 +1,200 @@
+import { describe, it, expect } from 'vitest';
+import * as THREE from 'three';
+import { HybridCamera } from '../../src/render/HybridCamera';
+import { MatchEngine } from '../../src/sim/game/MatchEngine';
+import {
+  GRID_X,
+  GRID_Z,
+  VoxelMaterial,
+  type MatchConfig,
+} from '../../src/sim/game/Types';
+import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
+
+function createFlatGrid(surfaceY = 14): VoxelGrid {
+  const grid = new VoxelGrid();
+  for (let x = 20; x < GRID_X - 20; x++) {
+    for (let z = 20; z < GRID_Z - 20; z++) {
+      for (let y = 0; y <= surfaceY; y++) {
+        grid.set(x, y, z, y === surfaceY ? VoxelMaterial.GRASS : VoxelMaterial.ROCK);
+      }
+    }
+  }
+  return grid;
+}
+
+function createTestConfig(): MatchConfig {
+  return {
+    seed: 'camera-test',
+    preset: 'fortress_mesa',
+    biome: 'temperate',
+    turnSeconds: 45,
+    suddenDeathRound: 8,
+    suddenDeathOneHp: false,
+    crateIntervalTurns: 3,
+    teams: [
+      { name: 'Red', color: '#e63946', isCpu: false, cpuDifficulty: 'normal', nations: ['poland'] },
+      { name: 'Blue', color: '#3a86ff', isCpu: false, cpuDifficulty: 'normal', nations: ['usa'] },
+    ],
+  };
+}
+
+describe('HybridCamera', () => {
+  it('orbits smoothly around (64, 14, 64) at distance 92 in setup preview mode', () => {
+    const grid = createFlatGrid(14);
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const hybrid = new HybridCamera();
+
+    hybrid.setSetupPreview(true);
+    const res1 = hybrid.update(cam, null, grid, 0.5);
+    expect(res1.activeUnitOpacity).toBe(1.0);
+
+    const center = new THREE.Vector3(64, 14, 64);
+    expect(cam.position.distanceTo(center)).toBeCloseTo(92, 1);
+
+    const pos1 = cam.position.clone();
+    hybrid.update(cam, null, grid, 1.0);
+    expect(cam.position.distanceTo(center)).toBeCloseTo(92, 1);
+    expect(cam.position.distanceTo(pos1)).toBeGreaterThan(1);
+  });
+
+  it('clamps tabletop zoom [22, 135] and pitch [0.18, 1.38] and toggles camera modes', () => {
+    const grid = createFlatGrid(14);
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const hybrid = new HybridCamera();
+
+    expect(hybrid.mode).toBe('tabletop');
+    hybrid.recenter({ x: 64, y: 15, z: 64 });
+
+    hybrid.zoom(-500);
+    hybrid.update(cam, null, grid, 0.016);
+    expect(cam.position.distanceTo(new THREE.Vector3(64, 15, 64))).toBeCloseTo(22, 1);
+
+    hybrid.zoom(500);
+    hybrid.update(cam, null, grid, 0.016);
+    expect(cam.position.distanceTo(new THREE.Vector3(64, 15, 64))).toBeCloseTo(135, 1);
+
+    // Extreme pitch inputs stay within [0.18, 1.38]
+    hybrid.orbit(0, -10000);
+    hybrid.update(cam, null, grid, 0.016);
+    const elevLow = Math.asin((cam.position.y - 15) / 135);
+    expect(elevLow).toBeCloseTo(0.18, 2);
+
+    hybrid.orbit(0, 10000);
+    hybrid.update(cam, null, grid, 0.016);
+    const elevHigh = Math.asin((cam.position.y - 15) / 135);
+    expect(elevHigh).toBeCloseTo(1.38, 2);
+
+    expect(hybrid.toggleMode()).toBe('behind');
+    expect(hybrid.toggleMode()).toBe('tabletop');
+  });
+
+  it('auto-pans toward active unit on turn start and stops auto-pan after manual pan/orbit', () => {
+    const grid = createFlatGrid(14);
+    const engine = new MatchEngine(createTestConfig(), grid);
+    const active = engine.getActiveUnit()!;
+    active.pos = { x: 96, y: 16, z: 96 };
+
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const hybrid = new HybridCamera();
+    hybrid.recenter({ x: 32, y: 15, z: 32 });
+
+    // Auto-pan eases toward active unit during TURN_INTRO
+    hybrid.update(cam, engine, grid, 0.016);
+    const posStart = cam.position.clone();
+    for (let i = 0; i < 40; i++) {
+      hybrid.update(cam, engine, grid, 1 / 60);
+    }
+    const posAfterAutoPan = cam.position.clone();
+    expect(posAfterAutoPan.distanceTo(posStart)).toBeGreaterThan(15);
+
+    // Once user pans manually, auto-pan stops pulling back toward active unit
+    hybrid.pan(250, 0);
+    hybrid.update(cam, engine, grid, 1 / 60);
+    const posAfterManualPan = cam.position.clone();
+    for (let i = 0; i < 30; i++) {
+      hybrid.update(cam, engine, grid, 1 / 60);
+    }
+    expect(cam.position.distanceTo(posAfterManualPan)).toBeLessThan(0.01);
+  });
+
+  it('Behind-the-Ball raycasts occlusion with 0.6 padding and fades ball to 0.35 when arm < 3.0', () => {
+    const grid = createFlatGrid(14);
+    const engine = new MatchEngine(createTestConfig(), grid);
+    engine.phase = 'ACTING';
+
+    const active = engine.getActiveUnit()!;
+    active.pos = { x: 64.5, y: 16.2, z: 64.5 };
+    active.aimYaw = 0; // Facing +Z, so camera arm extends toward -Z
+    active.aimPitch = 0;
+
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const hybrid = new HybridCamera();
+    hybrid.toggleMode(); // 'behind'
+
+    // Unobstructed sky behind ball -> full armDist (~11) and full opacity 1.0
+    const openRes = hybrid.update(cam, engine, grid, 0.016);
+    const pivot = new THREE.Vector3(active.pos.x, active.pos.y + 1.5, active.pos.z);
+    expect(openRes.activeUnitOpacity).toBe(1.0);
+    expect(cam.position.distanceTo(pivot)).toBeCloseTo(11, 1);
+
+    // Build a solid stone wall 3 voxels behind the ball (at z = 61, back face at z = 62 -> dist ~2.5-3.1)
+    for (let x = 60; x <= 68; x++) {
+      for (let y = 14; y <= 26; y++) {
+        grid.set(x, y, 61, VoxelMaterial.ROCK);
+      }
+    }
+
+    const occludedRes = hybrid.update(cam, engine, grid, 0.016);
+    const occludedDist = cam.position.distanceTo(pivot);
+    expect(occludedDist).toBeLessThan(3.0);
+    expect(occludedDist).toBeGreaterThanOrEqual(2.39);
+    expect(occludedRes.activeUnitOpacity).toBe(0.35);
+  });
+
+  it('Action Follow-Cam tracks active projectiles during RESOLVING and applies decaying shake', () => {
+    const grid = createFlatGrid(14);
+    const engine = new MatchEngine(createTestConfig(), grid);
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const hybrid = new HybridCamera();
+    hybrid.recenter({ x: 30, y: 15, z: 30 });
+
+    engine.phase = 'RESOLVING';
+    engine.projectiles.push({
+      id: 'proj_1',
+      weaponId: 'bazooka',
+      ownerId: 't0_u0',
+      pos: { x: 90, y: 28, z: 90 },
+      vel: { x: 5, y: 2, z: 5 },
+      fuse: 5,
+      age: 0.2,
+      bounces: false,
+      windFactor: 1,
+      blastRadius: 4.5,
+      maxDamage: 45,
+    });
+
+    const beforePos = cam.position.clone();
+    hybrid.update(cam, engine, grid, 0.016);
+    for (let i = 0; i < 60; i++) {
+      hybrid.update(cam, engine, grid, 1 / 60);
+    }
+    const afterFollowPos = cam.position.clone();
+    expect(afterFollowPos.distanceTo(beforePos)).toBeGreaterThan(10);
+
+    // Screen shake offsets camera position and decays back to zero
+    const settledPos = cam.position.clone();
+    hybrid.addShake(1.0);
+    hybrid.update(cam, engine, grid, 0.016);
+    const shakenPos = cam.position.clone();
+    expect(shakenPos.distanceTo(settledPos)).toBeGreaterThan(0.05);
+
+    // After sufficient time, shake decays completely
+    for (let i = 0; i < 90; i++) {
+      hybrid.update(cam, engine, grid, 1 / 60);
+    }
+    const postDecayA = cam.position.clone();
+    hybrid.update(cam, engine, grid, 1 / 60);
+    const postDecayB = cam.position.clone();
+    expect(postDecayB.distanceTo(postDecayA)).toBeLessThan(0.05);
+  });
+});

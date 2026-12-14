@@ -1,0 +1,771 @@
+import { getMiniFlagDataUrl } from '../render/FlagCanvas';
+import { getNationDef, ROSTER } from '../sim/game/Roster';
+import {
+  TEAM_COLORS,
+  type BiomeId,
+  type CpuDifficulty,
+  type IslandPreset,
+  type MatchConfig,
+  type NationShape,
+  type TeamConfig,
+} from '../sim/game/Types';
+
+export interface PreviewParams {
+  seed: string;
+  preset: IslandPreset;
+  biome: BiomeId;
+}
+
+export interface SetupOverlayCallbacks {
+  onPreviewChange: (params: PreviewParams) => void;
+  onStartMatch: (config: MatchConfig) => void;
+}
+
+const SEED_DEBOUNCE_MS = 250;
+const MIN_TEAMS = 2;
+const MAX_TEAMS = 4;
+const MIN_BALLS_PER_TEAM = 1;
+const MAX_BALLS_PER_TEAM = 5;
+const DEFAULT_CRATE_INTERVAL_TURNS = 3;
+
+const PRESETS: ReadonlyArray<{ id: IslandPreset; label: string }> = [
+  { id: 'archipelago', label: 'Archipelago' },
+  { id: 'twin_peaks', label: 'Twin Peaks' },
+  { id: 'atoll', label: 'Atoll' },
+  { id: 'fortress_mesa', label: 'Fortress Mesa' },
+];
+
+const BIOMES: ReadonlyArray<{ id: BiomeId; label: string }> = [
+  { id: 'temperate', label: 'Temperate' },
+  { id: 'alpine', label: 'Alpine' },
+  { id: 'desert', label: 'Desert' },
+  { id: 'volcanic', label: 'Volcanic' },
+];
+
+const TURN_TIMERS = [30, 45, 60] as const;
+
+const SUDDEN_DEATH_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 6, label: '6' },
+  { value: 10, label: '10' },
+  { value: 15, label: '15' },
+  { value: 0, label: 'Off' },
+];
+
+const SHAPE_BADGES: Partial<Record<NationShape, string>> = {
+  cube: 'CUBE',
+  brick: 'BRICK',
+  pennant: 'RAWR',
+  slab: 'SLAB',
+};
+
+const EXTRA_TEAM_TEMPLATES: ReadonlyArray<{ name: string; nations: string[] }> = [
+  { name: 'Coalition', nations: ['france', 'japan', 'kazakhstan'] },
+  { name: 'Entente', nations: ['canada', 'sweden', 'brazil'] },
+  { name: 'Alliance', nations: ['italy', 'ukraine', 'poland'] },
+];
+
+const SEED_WORDS = [
+  'clay',
+  'plunger',
+  'island',
+  'voxel',
+  'bork',
+  'fjord',
+  'atoll',
+  'mesa',
+  'kurwa',
+  'potassium',
+] as const;
+
+function createQuickPlayTeams(): TeamConfig[] {
+  return [
+    {
+      name: 'Allies',
+      color: TEAM_COLORS[0],
+      isCpu: false,
+      cpuDifficulty: 'normal',
+      nations: ['poland', 'uk', 'usa', 'israel'],
+    },
+    {
+      name: 'Axis',
+      color: TEAM_COLORS[1],
+      isCpu: true,
+      cpuDifficulty: 'normal',
+      nations: ['germany', 'russia', 'nepal', 'reichtangle'],
+    },
+  ];
+}
+
+function generateRandomSeed(): string {
+  const word = SEED_WORDS[Math.floor(Math.random() * SEED_WORDS.length)];
+  const num = Math.floor(1000 + Math.random() * 9000);
+  return `${word}-${num}`;
+}
+
+function blurTarget(e: Event): void {
+  const el = e.currentTarget as HTMLElement | null;
+  if (el && typeof el.blur === 'function') {
+    el.blur();
+  }
+}
+
+function safeMiniFlagUrl(nationId: string): string {
+  try {
+    return getMiniFlagDataUrl(nationId);
+  } catch {
+    return '';
+  }
+}
+
+function encodeController(team: TeamConfig): string {
+  if (!team.isCpu) return 'human';
+  return `cpu_${team.cpuDifficulty}`;
+}
+
+function applyController(team: TeamConfig, value: string): void {
+  if (value === 'human') {
+    team.isCpu = false;
+    team.cpuDifficulty = 'normal';
+    return;
+  }
+  team.isCpu = true;
+  if (value === 'cpu_easy') {
+    team.cpuDifficulty = 'easy';
+  } else if (value === 'cpu_hard') {
+    team.cpuDifficulty = 'hard';
+  } else {
+    team.cpuDifficulty = 'normal';
+  }
+}
+
+export class SetupOverlay {
+  private readonly parent: HTMLElement;
+  private readonly callbacks: SetupOverlayCallbacks;
+  private readonly root: HTMLDivElement;
+
+  private seed = 'clay-1914';
+  private preset: IslandPreset = 'archipelago';
+  private biome: BiomeId = 'temperate';
+  private turnSeconds = 45;
+  private suddenDeathRound = 10;
+  private suddenDeathOneHp = false;
+  private teams: TeamConfig[] = createQuickPlayTeams();
+  private openPickerTeamIndex: number | null = null;
+  private seedDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private readonly presetButtons = new Map<IslandPreset, HTMLButtonElement>();
+  private readonly biomeButtons = new Map<BiomeId, HTMLButtonElement>();
+  private readonly timerButtons = new Map<number, HTMLButtonElement>();
+  private readonly sdButtons = new Map<number, HTMLButtonElement>();
+  private seedInput!: HTMLInputElement;
+  private oneHpCheckbox!: HTMLInputElement;
+  private teamListEl!: HTMLDivElement;
+  private addTeamBtn!: HTMLButtonElement;
+
+  constructor(parent: HTMLElement, callbacks: SetupOverlayCallbacks) {
+    this.parent = parent;
+    this.callbacks = callbacks;
+
+    this.root = document.createElement('div');
+    this.root.className = 'setup-overlay';
+    this.buildDom();
+    this.parent.appendChild(this.root);
+    this.syncMapAndRulesDom();
+    this.renderTeams();
+  }
+
+  private buildDom(): void {
+    const container = document.createElement('div');
+    container.className = 'panel-card setup-container';
+
+    // Top Hero Header
+    const header = document.createElement('div');
+    header.className = 'setup-header';
+
+    const titleWrap = document.createElement('div');
+    titleWrap.className = 'setup-title-wrap';
+
+    const title = document.createElement('h1');
+    title.className = 'setup-title hud-outline';
+    title.textContent = 'COUNTRYBALL WARFARE 3D';
+
+    const subtitle = document.createElement('div');
+    subtitle.className = 'setup-subtitle';
+    subtitle.textContent = 'Destructible 3D voxel islands · Turn-based countryball artillery';
+
+    titleWrap.appendChild(title);
+    titleWrap.appendChild(subtitle);
+
+    const quickPlayBtn = document.createElement('button');
+    quickPlayBtn.type = 'button';
+    quickPlayBtn.className = 'btn btn-primary setup-quickplay-btn';
+    quickPlayBtn.textContent = 'Quick Play (Human vs. CPU)';
+    quickPlayBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      this.clearSeedDebounce();
+      const base = this.getCurrentConfig();
+      this.callbacks.onStartMatch({
+        ...base,
+        teams: createQuickPlayTeams(),
+      });
+    });
+
+    header.appendChild(titleWrap);
+    header.appendChild(quickPlayBtn);
+    container.appendChild(header);
+
+    // Main 2-column grid
+    const grid = document.createElement('div');
+    grid.className = 'setup-grid';
+
+    grid.appendChild(this.buildMapRulesSection());
+    grid.appendChild(this.buildTeamBuilderSection());
+
+    container.appendChild(grid);
+
+    // Footer CTA
+    const footer = document.createElement('div');
+    footer.className = 'setup-footer';
+
+    const hint = document.createElement('div');
+    hint.className = 'setup-footer-hint';
+    hint.textContent = 'Live 3D island updates as you change preset, biome, or seed.';
+
+    const startBtn = document.createElement('button');
+    startBtn.type = 'button';
+    startBtn.className = 'btn btn-primary setup-start-btn';
+    startBtn.textContent = 'Start Custom Match';
+    startBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      this.clearSeedDebounce();
+      this.callbacks.onStartMatch(this.getCurrentConfig());
+    });
+
+    footer.appendChild(hint);
+    footer.appendChild(startBtn);
+    container.appendChild(footer);
+
+    this.root.appendChild(container);
+  }
+
+  private buildMapRulesSection(): HTMLElement {
+    const section = document.createElement('section');
+    section.className = 'setup-section';
+
+    const head = document.createElement('div');
+    head.className = 'setup-section-head';
+    const heading = document.createElement('h2');
+    heading.className = 'setup-section-title';
+    heading.textContent = 'Map & Rules';
+    head.appendChild(heading);
+    section.appendChild(head);
+
+    // Island Preset
+    const presetField = document.createElement('div');
+    presetField.className = 'setup-field';
+    const presetLabel = document.createElement('span');
+    presetLabel.className = 'setup-label';
+    presetLabel.textContent = 'Island Preset';
+    const presetGroup = document.createElement('div');
+    presetGroup.className = 'pill-group';
+
+    for (const item of PRESETS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.textContent = item.label;
+      btn.dataset.preset = item.id;
+      btn.addEventListener('click', (e) => {
+        blurTarget(e);
+        if (this.preset === item.id) return;
+        this.preset = item.id;
+        this.syncMapAndRulesDom();
+        this.emitPreviewImmediate();
+      });
+      this.presetButtons.set(item.id, btn);
+      presetGroup.appendChild(btn);
+    }
+
+    presetField.appendChild(presetLabel);
+    presetField.appendChild(presetGroup);
+    section.appendChild(presetField);
+
+    // Biome
+    const biomeField = document.createElement('div');
+    biomeField.className = 'setup-field';
+    const biomeLabel = document.createElement('span');
+    biomeLabel.className = 'setup-label';
+    biomeLabel.textContent = 'Biome';
+    const biomeGroup = document.createElement('div');
+    biomeGroup.className = 'pill-group';
+
+    for (const item of BIOMES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.textContent = item.label;
+      btn.dataset.biome = item.id;
+      btn.addEventListener('click', (e) => {
+        blurTarget(e);
+        if (this.biome === item.id) return;
+        this.biome = item.id;
+        this.syncMapAndRulesDom();
+        this.emitPreviewImmediate();
+      });
+      this.biomeButtons.set(item.id, btn);
+      biomeGroup.appendChild(btn);
+    }
+
+    biomeField.appendChild(biomeLabel);
+    biomeField.appendChild(biomeGroup);
+    section.appendChild(biomeField);
+
+    // Seed input + Randomize button
+    const seedField = document.createElement('div');
+    seedField.className = 'setup-field';
+    const seedLabel = document.createElement('label');
+    seedLabel.className = 'setup-label';
+    seedLabel.textContent = 'Island Seed';
+
+    const seedRow = document.createElement('div');
+    seedRow.className = 'seed-row';
+
+    this.seedInput = document.createElement('input');
+    this.seedInput.type = 'text';
+    this.seedInput.className = 'setup-input seed-input';
+    this.seedInput.value = this.seed;
+    this.seedInput.maxLength = 32;
+    this.seedInput.placeholder = 'Enter seed...';
+    this.seedInput.setAttribute('aria-label', 'Island Seed');
+    this.seedInput.addEventListener('input', () => {
+      this.seed = this.seedInput.value;
+      this.scheduleSeedPreview();
+    });
+
+    const randomBtn = document.createElement('button');
+    randomBtn.type = 'button';
+    randomBtn.className = 'btn btn-sm';
+    randomBtn.textContent = '🎲 Randomize';
+    randomBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      this.seed = generateRandomSeed();
+      this.seedInput.value = this.seed;
+      this.emitPreviewImmediate();
+    });
+
+    seedRow.appendChild(this.seedInput);
+    seedRow.appendChild(randomBtn);
+    seedField.appendChild(seedLabel);
+    seedField.appendChild(seedRow);
+    section.appendChild(seedField);
+
+    // Turn Timer & Sudden Death Round
+    const rulesRow = document.createElement('div');
+    rulesRow.className = 'setup-rules-row';
+
+    const timerField = document.createElement('div');
+    timerField.className = 'setup-field';
+    const timerLabel = document.createElement('span');
+    timerLabel.className = 'setup-label';
+    timerLabel.textContent = 'Turn Timer';
+    const timerGroup = document.createElement('div');
+    timerGroup.className = 'pill-group';
+
+    for (const sec of TURN_TIMERS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.textContent = `${sec}s`;
+      btn.dataset.turnSeconds = String(sec);
+      btn.addEventListener('click', (e) => {
+        blurTarget(e);
+        this.turnSeconds = sec;
+        this.syncMapAndRulesDom();
+      });
+      this.timerButtons.set(sec, btn);
+      timerGroup.appendChild(btn);
+    }
+
+    timerField.appendChild(timerLabel);
+    timerField.appendChild(timerGroup);
+
+    const sdField = document.createElement('div');
+    sdField.className = 'setup-field';
+    const sdLabel = document.createElement('span');
+    sdLabel.className = 'setup-label';
+    sdLabel.textContent = 'Sudden Death Round';
+    const sdGroup = document.createElement('div');
+    sdGroup.className = 'pill-group';
+
+    for (const opt of SUDDEN_DEATH_OPTIONS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.textContent = opt.label;
+      btn.dataset.suddenDeath = String(opt.value);
+      btn.addEventListener('click', (e) => {
+        blurTarget(e);
+        this.suddenDeathRound = opt.value;
+        this.syncMapAndRulesDom();
+      });
+      this.sdButtons.set(opt.value, btn);
+      sdGroup.appendChild(btn);
+    }
+
+    sdField.appendChild(sdLabel);
+    sdField.appendChild(sdGroup);
+
+    rulesRow.appendChild(timerField);
+    rulesRow.appendChild(sdField);
+    section.appendChild(rulesRow);
+
+    // 1 HP Sudden Death checkbox
+    const oneHpRow = document.createElement('label');
+    oneHpRow.className = 'setup-checkbox-row';
+
+    this.oneHpCheckbox = document.createElement('input');
+    this.oneHpCheckbox.type = 'checkbox';
+    this.oneHpCheckbox.checked = this.suddenDeathOneHp;
+    this.oneHpCheckbox.addEventListener('change', () => {
+      this.suddenDeathOneHp = this.oneHpCheckbox.checked;
+    });
+
+    const oneHpText = document.createElement('span');
+    oneHpText.textContent = '1 HP Sudden Death (drop all balls to 1 HP when water rises)';
+
+    oneHpRow.appendChild(this.oneHpCheckbox);
+    oneHpRow.appendChild(oneHpText);
+    section.appendChild(oneHpRow);
+
+    return section;
+  }
+
+  private buildTeamBuilderSection(): HTMLElement {
+    const section = document.createElement('section');
+    section.className = 'setup-section';
+
+    const head = document.createElement('div');
+    head.className = 'setup-section-head';
+
+    const heading = document.createElement('h2');
+    heading.className = 'setup-section-title';
+    heading.textContent = 'Teams & Countryballs';
+
+    this.addTeamBtn = document.createElement('button');
+    this.addTeamBtn.type = 'button';
+    this.addTeamBtn.className = 'btn btn-sm';
+    this.addTeamBtn.textContent = '+ Add Team';
+    this.addTeamBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      this.addTeam();
+    });
+
+    head.appendChild(heading);
+    head.appendChild(this.addTeamBtn);
+    section.appendChild(head);
+
+    this.teamListEl = document.createElement('div');
+    this.teamListEl.className = 'team-list';
+    section.appendChild(this.teamListEl);
+
+    return section;
+  }
+
+  private addTeam(): void {
+    if (this.teams.length >= MAX_TEAMS) return;
+
+    const usedColors = new Set(this.teams.map((t) => t.color));
+    const nextColor =
+      TEAM_COLORS.find((c) => !usedColors.has(c)) ??
+      TEAM_COLORS[this.teams.length % TEAM_COLORS.length];
+
+    const template =
+      EXTRA_TEAM_TEMPLATES[(this.teams.length - MIN_TEAMS) % EXTRA_TEAM_TEMPLATES.length] ??
+      EXTRA_TEAM_TEMPLATES[0];
+
+    this.teams.push({
+      name: template.name,
+      color: nextColor,
+      isCpu: true,
+      cpuDifficulty: 'normal' as CpuDifficulty,
+      nations: [...template.nations],
+    });
+    this.openPickerTeamIndex = this.teams.length - 1;
+    this.renderTeams();
+  }
+
+  private removeTeam(index: number): void {
+    if (this.teams.length <= MIN_TEAMS) return;
+    this.teams.splice(index, 1);
+    if (this.openPickerTeamIndex === index) {
+      this.openPickerTeamIndex = null;
+    } else if (this.openPickerTeamIndex !== null && this.openPickerTeamIndex > index) {
+      this.openPickerTeamIndex--;
+    }
+    this.renderTeams();
+  }
+
+  private syncMapAndRulesDom(): void {
+    for (const [id, btn] of this.presetButtons) {
+      btn.classList.toggle('active', id === this.preset);
+    }
+    for (const [id, btn] of this.biomeButtons) {
+      btn.classList.toggle('active', id === this.biome);
+    }
+    for (const [sec, btn] of this.timerButtons) {
+      btn.classList.toggle('active', sec === this.turnSeconds);
+    }
+    for (const [round, btn] of this.sdButtons) {
+      btn.classList.toggle('active', round === this.suddenDeathRound);
+    }
+    this.oneHpCheckbox.checked = this.suddenDeathOneHp;
+  }
+
+  private renderTeams(): void {
+    this.teamListEl.innerHTML = '';
+    this.addTeamBtn.disabled = this.teams.length >= MAX_TEAMS;
+
+    this.teams.forEach((team, teamIdx) => {
+      const card = document.createElement('div');
+      card.className = 'team-card';
+      card.style.borderLeftColor = team.color;
+
+      // Team header row: color dot + editable name + controller select + optional remove
+      const head = document.createElement('div');
+      head.className = 'team-card-head';
+
+      const colorDot = document.createElement('span');
+      colorDot.className = 'team-color-dot';
+      colorDot.style.backgroundColor = team.color;
+
+      const nameInput = document.createElement('input');
+      nameInput.type = 'text';
+      nameInput.className = 'setup-input team-name-input';
+      nameInput.value = team.name;
+      nameInput.maxLength = 18;
+      nameInput.setAttribute('aria-label', `Team ${teamIdx + 1} name`);
+      nameInput.addEventListener('input', () => {
+        team.name = nameInput.value;
+      });
+
+      const ctrlSelect = document.createElement('select');
+      ctrlSelect.className = 'setup-select team-ctrl-select';
+      ctrlSelect.setAttribute('aria-label', `Team ${teamIdx + 1} controller`);
+
+      const ctrlOptions: ReadonlyArray<{ value: string; label: string }> = [
+        { value: 'human', label: 'Human' },
+        { value: 'cpu_easy', label: 'CPU Easy' },
+        { value: 'cpu_normal', label: 'CPU Normal' },
+        { value: 'cpu_hard', label: 'CPU Hard' },
+      ];
+      for (const opt of ctrlOptions) {
+        const optEl = document.createElement('option');
+        optEl.value = opt.value;
+        optEl.textContent = opt.label;
+        ctrlSelect.appendChild(optEl);
+      }
+      ctrlSelect.value = encodeController(team);
+      ctrlSelect.addEventListener('change', () => {
+        applyController(team, ctrlSelect.value);
+      });
+
+      head.appendChild(colorDot);
+      head.appendChild(nameInput);
+      head.appendChild(ctrlSelect);
+
+      if (this.teams.length > MIN_TEAMS) {
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'btn team-remove-btn';
+        removeBtn.textContent = '×';
+        removeBtn.title = 'Remove team';
+        removeBtn.setAttribute('aria-label', `Remove ${team.name}`);
+        removeBtn.addEventListener('click', (e) => {
+          blurTarget(e);
+          this.removeTeam(teamIdx);
+        });
+        head.appendChild(removeBtn);
+      }
+
+      card.appendChild(head);
+
+      // Active roster slots (1..5 countryballs)
+      const rosterRow = document.createElement('div');
+      rosterRow.className = 'team-roster-row';
+
+      team.nations.forEach((nationId, slotIdx) => {
+        const nation = getNationDef(nationId);
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'roster-chip';
+        chip.disabled = team.nations.length <= MIN_BALLS_PER_TEAM;
+        chip.title =
+          team.nations.length > MIN_BALLS_PER_TEAM
+            ? `Click to remove ${nation.name}`
+            : `${nation.name} (minimum 1 countryball per team)`;
+
+        const flagUrl = safeMiniFlagUrl(nation.id);
+        if (flagUrl) {
+          const img = document.createElement('img');
+          img.className = 'roster-chip-flag';
+          img.src = flagUrl;
+          img.alt = nation.name;
+          chip.appendChild(img);
+        }
+
+        const label = document.createElement('span');
+        label.textContent = nation.name;
+        chip.appendChild(label);
+
+        if (team.nations.length > MIN_BALLS_PER_TEAM) {
+          const x = document.createElement('span');
+          x.className = 'roster-chip-x';
+          x.textContent = '×';
+          chip.appendChild(x);
+        }
+
+        chip.addEventListener('click', (e) => {
+          blurTarget(e);
+          if (team.nations.length <= MIN_BALLS_PER_TEAM) return;
+          team.nations.splice(slotIdx, 1);
+          this.renderTeams();
+        });
+
+        rosterRow.appendChild(chip);
+      });
+
+      const isPickerOpen = this.openPickerTeamIndex === teamIdx;
+      const togglePickerBtn = document.createElement('button');
+      togglePickerBtn.type = 'button';
+      togglePickerBtn.className = 'roster-add-toggle';
+      togglePickerBtn.textContent = isPickerOpen
+        ? `Done (${team.nations.length}/${MAX_BALLS_PER_TEAM})`
+        : `+ Roster (${team.nations.length}/${MAX_BALLS_PER_TEAM})`;
+      togglePickerBtn.addEventListener('click', (e) => {
+        blurTarget(e);
+        this.openPickerTeamIndex = isPickerOpen ? null : teamIdx;
+        this.renderTeams();
+      });
+      rosterRow.appendChild(togglePickerBtn);
+
+      card.appendChild(rosterRow);
+
+      // Expandable 16-nation picker grid
+      if (isPickerOpen) {
+        const pickerGrid = document.createElement('div');
+        pickerGrid.className = 'nation-picker-grid';
+        const isFull = team.nations.length >= MAX_BALLS_PER_TEAM;
+
+        for (const nation of ROSTER) {
+          const pickBtn = document.createElement('button');
+          pickBtn.type = 'button';
+          pickBtn.className = 'nation-pick-btn';
+          pickBtn.disabled = isFull;
+          pickBtn.dataset.nationId = nation.id;
+          pickBtn.title = isFull
+            ? `Team full (${MAX_BALLS_PER_TEAM} max)`
+            : `Add ${nation.name} to ${team.name}`;
+
+          const flagUrl = safeMiniFlagUrl(nation.id);
+          if (flagUrl) {
+            const img = document.createElement('img');
+            img.className = 'nation-pick-flag';
+            img.src = flagUrl;
+            img.alt = nation.name;
+            pickBtn.appendChild(img);
+          }
+
+          const nameSpan = document.createElement('span');
+          nameSpan.className = 'nation-pick-name';
+          nameSpan.textContent = nation.name;
+          pickBtn.appendChild(nameSpan);
+
+          const shapeBadge = SHAPE_BADGES[nation.shape];
+          if (shapeBadge) {
+            const badge = document.createElement('span');
+            badge.className = 'nation-shape-badge';
+            badge.textContent = shapeBadge;
+            pickBtn.appendChild(badge);
+          }
+
+          pickBtn.addEventListener('click', (e) => {
+            blurTarget(e);
+            if (team.nations.length >= MAX_BALLS_PER_TEAM) return;
+            team.nations.push(nation.id);
+            this.renderTeams();
+          });
+
+          pickerGrid.appendChild(pickBtn);
+        }
+
+        card.appendChild(pickerGrid);
+      }
+
+      this.teamListEl.appendChild(card);
+    });
+  }
+
+  private scheduleSeedPreview(): void {
+    this.clearSeedDebounce();
+    this.seedDebounceTimer = setTimeout(() => {
+      this.seedDebounceTimer = null;
+      this.callbacks.onPreviewChange(this.getPreviewParams());
+    }, SEED_DEBOUNCE_MS);
+  }
+
+  private emitPreviewImmediate(): void {
+    this.clearSeedDebounce();
+    this.callbacks.onPreviewChange(this.getPreviewParams());
+  }
+
+  private clearSeedDebounce(): void {
+    if (this.seedDebounceTimer !== null) {
+      clearTimeout(this.seedDebounceTimer);
+      this.seedDebounceTimer = null;
+    }
+  }
+
+  show(): void {
+    this.root.style.display = 'flex';
+  }
+
+  hide(): void {
+    this.clearSeedDebounce();
+    this.root.style.display = 'none';
+  }
+
+  getPreviewParams(): PreviewParams {
+    return {
+      seed: this.seed.trim() || 'clay-1914',
+      preset: this.preset,
+      biome: this.biome,
+    };
+  }
+
+  getCurrentConfig(): MatchConfig {
+    const preview = this.getPreviewParams();
+    return {
+      seed: preview.seed,
+      preset: preview.preset,
+      biome: preview.biome,
+      turnSeconds: this.turnSeconds,
+      suddenDeathRound: this.suddenDeathRound,
+      suddenDeathOneHp: this.suddenDeathOneHp,
+      crateIntervalTurns: DEFAULT_CRATE_INTERVAL_TURNS,
+      teams: this.teams.map((t, idx) => ({
+        name: t.name.trim() || `Team ${idx + 1}`,
+        color: t.color,
+        isCpu: t.isCpu,
+        cpuDifficulty: t.cpuDifficulty,
+        nations: [...t.nations],
+      })),
+    };
+  }
+
+  dispose(): void {
+    this.clearSeedDebounce();
+    if (this.root.parentNode) {
+      this.root.parentNode.removeChild(this.root);
+    }
+  }
+}

@@ -394,6 +394,69 @@ describe('CpuPlanner', () => {
     expect(fired).toBe(true);
   });
 
+  it('re-plans after collecting a crate when moving puts a rock wall between the unit and its target', () => {
+    const grid = makeFlatIslandGrid(16);
+    const engine = new MatchEngine(makeCpuConfig('hard'), grid);
+    advanceToActing(engine);
+
+    const active = engine.getActiveUnit()!;
+    const ally = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex)!;
+    const enemies = engine.units.filter((u) => u.alive && u.teamIndex !== active.teamIndex);
+
+    // Clear initial LOS at z = 64.5 so initial plan favors direct Shotgun / low Bazooka
+    active.pos = { x: 45.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    ally.pos = { x: 25.5, y: 17 + UNIT_COLLISION_RADIUS, z: 30.5 };
+    enemies[0].pos = { x: 58.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies[1].pos = { x: 95.5, y: 17 + UNIT_COLLISION_RADIUS, z: 95.5 };
+    engine.teams[active.teamIndex].ammo.airstrike = 0;
+
+    // Build a tall rock wall directly east of the crate (x = 48..49, z = 54..62, y = 17..23).
+    // Does not obstruct the initial position (z = 64.5), but blocks LOS & low shots once CPU moves to the crate (z = 59.5).
+    for (let y = 17; y <= 23; y++) {
+      for (let z = 54; z <= 62; z++) {
+        grid.set(48, y, z, VoxelMaterial.ROCK);
+        grid.set(49, y, z, VoxelMaterial.ROCK);
+      }
+    }
+
+    // Place a safe grounded crate 5 voxels north (behind the rock wall relative to enemy[0])
+    engine.crates.push({
+      id: 'crate_behind_wall',
+      kind: 'weapon',
+      weaponId: 'cluster',
+      pos: { x: 45.5, y: 17 + 0.85, z: 59.5 },
+      vel: { x: 0, y: 0, z: 0 },
+      parachuting: false,
+      grounded: true,
+    });
+
+    const initialHp = active.hp;
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+
+    let collectedCrate = false;
+    let firedWeapon: string | null = null;
+    let skipped = false;
+    const maxTicks = Math.ceil(12 / FIXED_DT);
+
+    for (let i = 0; i < maxTicks; i++) {
+      if (engine.phase === 'TURN_END' || engine.phase === 'MATCH_OVER') break;
+      const cmd = planner.tick(engine);
+      if (cmd.triggerSkip) skipped = true;
+      const events = applyCpuCommand(engine, cmd);
+      for (const ev of events) {
+        if (ev.type === 'CRATE_COLLECTED') collectedCrate = true;
+        if (ev.type === 'WEAPON_FIRED' && !firedWeapon) firedWeapon = ev.weaponId;
+      }
+    }
+
+    expect(collectedCrate).toBe(true);
+    expect(firedWeapon !== null || skipped).toBe(true);
+    // Must not blindly fire Shotgun or a low explosive into the wall 2.5 voxels away and hurt itself
+    expect(firedWeapon).not.toBe('shotgun');
+    expect(active.hp).toBe(initialHp);
+  });
+
   it('returns triggerSkip when no enemies remain or unit is sealed inside solid rock with zero safe options', () => {
     // Case 1: no alive enemies
     const grid1 = makeFlatIslandGrid(16);

@@ -371,6 +371,9 @@ export class CpuPlanner {
   private moveCrateId: string | null = null;
   private moveStartPos: Vec3 | null = null;
   private moveTicks = 0;
+  private allowCrateMove = true;
+  private brakingAfterMove = false;
+  private brakeTicks = 0;
 
   private aimTicks = 0;
   private aimMinTicks = AIM_MIN_TICKS;
@@ -398,6 +401,9 @@ export class CpuPlanner {
     this.moveCrateId = null;
     this.moveStartPos = null;
     this.moveTicks = 0;
+    this.allowCrateMove = true;
+    this.brakingAfterMove = false;
+    this.brakeTicks = 0;
     this.aimTicks = 0;
     this.aimMinTicks = AIM_MIN_TICKS;
     this.aimMaxTicks = AIM_MAX_TICKS;
@@ -435,7 +441,18 @@ export class CpuPlanner {
       return;
     }
 
+    this.startThinking(engine, active);
+  }
+
+  private startThinking(engine: MatchEngine, active: UnitState): void {
     this.topTargets = this.scoreEnemies(engine, active);
+    this.candidateQueue = [];
+    this.queueCursor = 0;
+    this.thinkTicks = 0;
+    this.bestCandidate = null;
+    this.bestScore = -Infinity;
+    this.chosenPlan = null;
+
     if (this.topTargets.length === 0) {
       this.stage = 'FIRING';
       this.chosenPlan = {
@@ -1076,15 +1093,20 @@ export class CpuPlanner {
     };
 
     // Check if an uncollected crate is within 7 voxels along a safe path
-    const allowCrateMove =
-      this.chosenPlan.weaponId !== 'bat' && this.chosenPlan.weaponId !== 'dynamite';
-    if (allowCrateMove) {
+    const canMoveForCrate =
+      this.allowCrateMove &&
+      this.chosenPlan.weaponId !== 'bat' &&
+      this.chosenPlan.weaponId !== 'dynamite';
+    if (canMoveForCrate) {
       const safeCrate = this.findSafeNearbyCrate(engine, active);
       if (safeCrate) {
+        this.allowCrateMove = false;
         this.moveTarget = { ...safeCrate.pos };
         this.moveCrateId = safeCrate.id;
         this.moveStartPos = { ...active.pos };
         this.moveTicks = 0;
+        this.brakingAfterMove = false;
+        this.brakeTicks = 0;
         this.stage = 'MOVING';
         return;
       }
@@ -1185,13 +1207,22 @@ export class CpuPlanner {
   }
 
   private tickMoving(engine: MatchEngine, active: UnitState): CpuCommand {
+    if (this.brakingAfterMove) {
+      this.brakeTicks++;
+      const horizSpeed = Math.hypot(active.vel.x, active.vel.z);
+      if (horizSpeed <= 0.5 || this.brakeTicks >= 10) {
+        this.finishMoving(engine, active);
+      }
+      return makeIdleCommand();
+    }
+
     this.moveTicks++;
 
     const crateStillExists =
       this.moveCrateId !== null && engine.crates.some((c) => c.id === this.moveCrateId);
 
     if (!this.moveTarget || !crateStillExists || this.moveTicks > MAX_MOVE_TICKS) {
-      this.finishMovingAndEnterAim(engine, active);
+      this.beginPostMoveTransition(engine, active);
       return makeIdleCommand();
     }
 
@@ -1200,7 +1231,7 @@ export class CpuPlanner {
     const horizDist = Math.hypot(dx, dz);
 
     if (horizDist <= 1.2) {
-      this.finishMovingAndEnterAim(engine, active);
+      this.beginPostMoveTransition(engine, active);
       return makeIdleCommand();
     }
 
@@ -1209,7 +1240,7 @@ export class CpuPlanner {
 
     // Re-check cliff/water and armed mine safety every tick
     if (!isStepDirectionSafe(engine, active.pos, dirX, dirZ, true)) {
-      this.finishMovingAndEnterAim(engine, active);
+      this.beginPostMoveTransition(engine, active);
       return makeIdleCommand();
     }
 
@@ -1223,44 +1254,40 @@ export class CpuPlanner {
     };
   }
 
-  private finishMovingAndEnterAim(engine: MatchEngine, active: UnitState): void {
-    // Re-adjust yaw/pitch toward chosen target if unit moved noticeably
-    if (
-      this.chosenPlan &&
-      !this.chosenPlan.skip &&
-      this.chosenPlan.targetUnitId &&
-      this.moveStartPos
-    ) {
-      const movedDist = Math.hypot(
-        active.pos.x - this.moveStartPos.x,
-        active.pos.z - this.moveStartPos.z,
-      );
-      if (movedDist > 0.3) {
-        const target = engine.units.find(
-          (u) => u.id === this.chosenPlan?.targetUnitId && u.alive,
-        );
-        if (target) {
-          const oldDx = target.pos.x - this.moveStartPos.x;
-          const oldDz = target.pos.z - this.moveStartPos.z;
-          const newDx = target.pos.x - active.pos.x;
-          const newDy = target.pos.y - active.pos.y;
-          const newDz = target.pos.z - active.pos.z;
-          const horiz = Math.hypot(newDx, newDz);
-          const yawShift = wrapAngle(Math.atan2(newDx, newDz) - Math.atan2(oldDx, oldDz));
-          this.chosenPlan.aimYaw = wrapAngle(this.chosenPlan.aimYaw + yawShift);
-          if (this.chosenPlan.weaponId === 'shotgun' || this.chosenPlan.weaponId === 'bat') {
-            this.chosenPlan.aimPitch = clamp(
-              Math.atan2(newDy - 0.25, Math.max(0.05, horiz)),
-              AIM_PITCH_MIN,
-              AIM_PITCH_MAX,
-            );
-          }
-        }
-      }
+  private beginPostMoveTransition(engine: MatchEngine, active: UnitState): void {
+    const movedDist = this.moveStartPos
+      ? Math.hypot(active.pos.x - this.moveStartPos.x, active.pos.z - this.moveStartPos.z)
+      : 0;
+    const horizSpeed = Math.hypot(active.vel.x, active.vel.z);
+
+    if (movedDist > 0.5 && horizSpeed > 0.5) {
+      this.brakingAfterMove = true;
+      this.brakeTicks = 0;
+      return;
     }
+
+    this.finishMoving(engine, active);
+  }
+
+  private finishMoving(engine: MatchEngine, active: UnitState): void {
+    const movedDist = this.moveStartPos
+      ? Math.hypot(active.pos.x - this.moveStartPos.x, active.pos.z - this.moveStartPos.z)
+      : 0;
 
     this.moveTarget = null;
     this.moveCrateId = null;
+    this.moveStartPos = null;
+    this.brakingAfterMove = false;
+    this.brakeTicks = 0;
+    this.allowCrateMove = false;
+
+    if (movedDist > 0.5) {
+      // Re-run time-sliced THINKING from the settled post-move position (without re-entering MOVING)
+      // so Shotgun LOS, ballistic clearance, and any newly collected crate ammo are evaluated accurately.
+      this.startThinking(engine, active);
+      return;
+    }
+
     this.enterAimingStage(AIM_MIN_TICKS, AIM_MAX_TICKS);
   }
 

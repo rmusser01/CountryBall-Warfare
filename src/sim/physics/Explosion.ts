@@ -6,6 +6,16 @@ const UPWARD_KNOCKBACK_BIAS = 0.45;
 const MIN_EXPLOSION_DAMAGE = 5;
 const DAMAGE_FALLOFF_FACTOR = 0.85;
 const KNOCKBACK_FALLOFF_FACTOR = 0.65;
+const DAMAGE_RADIUS_SCALE = 1.35;
+const DAMAGE_RADIUS_BONUS = 0.75;
+
+/**
+ * Computes the splash damage & knockback radius matching the visual charred crater
+ * and fireball blast envelope (wider than the solid voxel carve radius).
+ */
+export function getExplosionDamageRadius(carveRadius: number): number {
+  return carveRadius > 0 ? carveRadius * DAMAGE_RADIUS_SCALE + DAMAGE_RADIUS_BONUS : 0;
+}
 
 export interface ExplosionHit {
   unitId: string;
@@ -14,8 +24,9 @@ export interface ExplosionHit {
 }
 
 /**
- * Carves a spherical voxel crater, applies radial falloff damage against unit capsules,
- * and launches affected units with a +0.45 upward vertical knockback bias.
+ * Carves a spherical voxel crater, applies radial falloff damage against unit capsules
+ * across the blast envelope (`getExplosionDamageRadius`), and launches affected units
+ * with a +0.45 upward vertical knockback bias.
  */
 export function applyExplosion(
   grid: VoxelGrid,
@@ -30,15 +41,16 @@ export function applyExplosion(
   }
 
   const { carvedCount, rubble } = grid.carveCrater(center, radius);
+  const damageRadius = getExplosionDamageRadius(radius);
   const hits: ExplosionHit[] = [];
 
   for (const unit of units) {
     if (!unit.alive) continue;
 
     const dist = distanceToUnitCapsule(center, unit);
-    if (dist > radius) continue;
+    if (dist > damageRadius) continue;
 
-    const falloffRatio = dist / radius;
+    const falloffRatio = dist / damageRadius;
     const damage =
       maxDamage > 0
         ? Math.max(MIN_EXPLOSION_DAMAGE, Math.round(maxDamage * (1 - DAMAGE_FALLOFF_FACTOR * falloffRatio)))

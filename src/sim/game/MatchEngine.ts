@@ -37,8 +37,8 @@ const TURN_END_DURATION = 1.2;
 const CHARGE_DURATION = 1.1;
 const SHOTGUN_RANGE = 45;
 const SHOTGUN_LIFT = 0.35;
-const BAT_RANGE = 3.5;
-const BAT_CONE_DOT = 0.25;
+const BAT_RANGE = 4.4;
+const BAT_CONE_DOT = 0.1;
 const BAT_LIFT = 0.5;
 const CRATE_PICKUP_DIST = 2.2;
 const CRATE_HEALTH_AMOUNT = 25;
@@ -817,7 +817,7 @@ export class MatchEngine {
     const def = WEAPONS.shotgun;
     const origin: Vec3 = {
       x: active.pos.x,
-      y: active.pos.y + 0.25,
+      y: active.pos.y + 0.35,
       z: active.pos.z,
     };
     const dir = getAimDirection(active.aimYaw, active.aimPitch);

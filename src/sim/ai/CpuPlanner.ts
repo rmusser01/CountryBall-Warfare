@@ -14,6 +14,7 @@ import {
   type WeaponId,
 } from '../game/Types';
 import { WEAPONS } from '../game/Weapons';
+import { getExplosionDamageRadius } from '../physics/Explosion';
 import { stepProjectile } from '../physics/PhysicsStepper';
 import { distanceToUnitCapsule, raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import { createRng } from '../voxel/Prng';
@@ -68,9 +69,9 @@ const SAMPLE_PITCHES_DEG = [15, 30, 45, 60, 72] as const;
 const SAMPLE_POWERS = [0.35, 0.55, 0.75, 0.95] as const;
 const SAMPLE_FUSES = [2, 3, 4] as const;
 
-const POINT_BLANK_DIST = 3.4;
-const BAT_RANGE = 3.5;
-const BAT_CONE_DOT = 0.25;
+const POINT_BLANK_DIST = 4.2;
+const BAT_RANGE = 4.4;
+const BAT_CONE_DOT = 0.1;
 const SHOTGUN_LOS_DIST = 40;
 const CRATE_SEARCH_DIST = 7;
 const MINE_AVOID_DIST = 4.5;
@@ -88,9 +89,9 @@ const DIFFICULTY_JITTER: Record<
   CpuDifficulty,
   { angleRad: number; power: number; airstrikeOffset: number }
 > = {
-  easy: { angleRad: 12 * DEG_TO_RAD, power: 0.18, airstrikeOffset: 3.0 },
-  normal: { angleRad: 5 * DEG_TO_RAD, power: 0.08, airstrikeOffset: 1.2 },
-  hard: { angleRad: 1.5 * DEG_TO_RAD, power: 0.03, airstrikeOffset: 0.35 },
+  easy: { angleRad: 4.5 * DEG_TO_RAD, power: 0.08, airstrikeOffset: 2.2 },
+  normal: { angleRad: 1.8 * DEG_TO_RAD, power: 0.035, airstrikeOffset: 0.8 },
+  hard: { angleRad: 0.5 * DEG_TO_RAD, power: 0.012, airstrikeOffset: 0.2 },
 };
 
 function makeIdleCommand(): CpuCommand {
@@ -304,14 +305,19 @@ function scoreExplosionImpact(
   let enemyScore = 0;
   let selfOrAllyPenalty = 0;
 
+  const damageRadius = getExplosionDamageRadius(radius);
+  if (damageRadius <= 0) {
+    return { score: 0, enemyDamage: 0, selfOrAllyPenalty: 0 };
+  }
+
   for (const unit of engine.units) {
     if (!unit.alive) continue;
     if (ignoreSelf && unit.id === active.id) continue;
 
     const dist = distanceToUnitCapsule(impactPos, unit);
-    if (dist > radius) continue;
+    if (dist > damageRadius) continue;
 
-    const falloffRatio = dist / radius;
+    const falloffRatio = dist / damageRadius;
     const damage =
       maxDamage > 0
         ? Math.max(
@@ -790,7 +796,7 @@ export class CpuPlanner {
   ): Candidate | null {
     const origin: Vec3 = {
       x: active.pos.x,
-      y: active.pos.y + 0.25,
+      y: active.pos.y + 0.35,
       z: active.pos.z,
     };
     const dx = enemy.pos.x - origin.x;
@@ -826,7 +832,7 @@ export class CpuPlanner {
     }
 
     // Avoid point-blank self blast crater
-    if (unitHit.distance < def.blastRadius + 0.9) {
+    if (unitHit.distance < getExplosionDamageRadius(def.blastRadius) + 0.5) {
       score -= 40;
     }
 
@@ -1063,13 +1069,25 @@ export class CpuPlanner {
       return;
     }
 
-    const yawJitter = (this.rng() * 2 - 1) * jitter.angleRad;
-    const pitchJitter = (this.rng() * 2 - 1) * jitter.angleRad;
+    const angleJitterScale = selected.weaponId === 'shotgun' ? 0.35 : 1.0;
+    const yawJitter = (this.rng() * 2 - 1) * jitter.angleRad * angleJitterScale;
+    const pitchJitter = (this.rng() * 2 - 1) * jitter.angleRad * angleJitterScale;
     const powerJitter = (this.rng() * 2 - 1) * jitter.power;
 
-    const aimYaw = wrapAngle(selected.aimYaw + yawJitter);
-    const aimPitch = clamp(selected.aimPitch + pitchJitter, AIM_PITCH_MIN, AIM_PITCH_MAX);
+    let aimYaw = wrapAngle(selected.aimYaw + yawJitter);
+    let aimPitch = clamp(selected.aimPitch + pitchJitter, AIM_PITCH_MIN, AIM_PITCH_MAX);
     const power = clamp(selected.power + powerJitter, 0.12, 0.98);
+
+    // Prevent shotgun jitter from accidentally clipping the hilltop lip directly in front of the CPU
+    if (selected.weaponId === 'shotgun') {
+      const origin: Vec3 = { x: active.pos.x, y: active.pos.y + 0.35, z: active.pos.z };
+      const jitterDir = getAimDirection(aimYaw, aimPitch);
+      const nearHit = raycastVoxels(engine.grid, origin, jitterDir, 3.5);
+      if (nearHit.hit) {
+        aimYaw = selected.aimYaw;
+        aimPitch = selected.aimPitch;
+      }
+    }
 
     let airstrikeTarget = selected.airstrikeTarget ? { ...selected.airstrikeTarget } : undefined;
     if (airstrikeTarget) {

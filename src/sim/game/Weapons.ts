@@ -100,7 +100,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     blastRadius: 3.5,
     maxDamage: 30,
     knockbackStrength: 20,
-    windFactor: 0.25,
+    windFactor: 0.05,
     bounces: false,
     bounceRestitution: 0,
     hasFuse: false,

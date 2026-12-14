@@ -85,6 +85,7 @@ describe('HybridCamera', () => {
     expect(elevHigh).toBeCloseTo(1.38, 2);
 
     expect(hybrid.toggleMode()).toBe('behind');
+    expect(hybrid.toggleMode()).toBe('fps');
     expect(hybrid.toggleMode()).toBe('tabletop');
   });
 
@@ -196,5 +197,49 @@ describe('HybridCamera', () => {
     hybrid.update(cam, engine, grid, 1 / 60);
     const postDecayB = cam.position.clone();
     expect(postDecayB.distanceTo(postDecayA)).toBeLessThan(0.05);
+  });
+
+  it('FPS Aim mode positions camera at eye center, hides active ball/indicators, zooms FOV, and falls back on CPU turns', () => {
+    const grid = createFlatGrid(14);
+    const config = createTestConfig();
+    config.teams[1].isCpu = true;
+    const engine = new MatchEngine(config, grid);
+    engine.phase = 'ACTING';
+
+    const active = engine.getActiveUnit()!;
+    active.pos = { x: 64.5, y: 16.2, z: 64.5 };
+    active.aimYaw = 0;
+    active.aimPitch = 0.2;
+
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.15, 500);
+    const hybrid = new HybridCamera();
+
+    // Toggle straight into FPS and verify remembered non-FPS mode
+    expect(hybrid.toggleFps()).toBe('fps');
+    const fpsRes = hybrid.update(cam, engine, grid, 0.016);
+    expect(fpsRes.fpsActive).toBe(true);
+    expect(fpsRes.activeUnitOpacity).toBe(0);
+    expect(fpsRes.hideActiveIndicators).toBe(true);
+    expect(cam.position.x).toBeCloseTo(active.pos.x, 3);
+    expect(cam.position.y).toBeCloseTo(active.pos.y + 0.35, 3);
+    expect(cam.position.z).toBeCloseTo(active.pos.z, 3);
+    expect(cam.fov).toBeCloseTo(55, 1);
+
+    // Scroll zoom narrows FPS FOV down to sniper clamp (28°)
+    hybrid.zoom(-100);
+    hybrid.update(cam, engine, grid, 0.016);
+    expect(cam.fov).toBeCloseTo(28, 1);
+
+    // On CPU turns, FPS mode automatically falls back to Tabletop so camera never traps inside a CPU ball
+    engine.activeTeamIndex = 1;
+    const cpuUnit = engine.units.find((u) => u.teamIndex === 1)!;
+    engine.activeUnitId = cpuUnit.id;
+    const cpuRes = hybrid.update(cam, engine, grid, 0.016);
+    expect(cpuRes.fpsActive).toBe(false);
+    expect(cpuRes.activeUnitOpacity).toBe(1.0);
+    expect(cam.fov).toBeCloseTo(44, 1);
+
+    // Toggling FPS off restores remembered 'tabletop'
+    expect(hybrid.toggleFps()).toBe('tabletop');
   });
 });

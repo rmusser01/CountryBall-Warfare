@@ -69,7 +69,7 @@ export class DioramaScene {
 
     // Camera with clean default tabletop diorama vantage
     const { width, height } = this.measureContainer();
-    this.camera = new THREE.PerspectiveCamera(44, width / height, 0.5, 500);
+    this.camera = new THREE.PerspectiveCamera(44, width / height, 0.15, 500);
     this.camera.position.set(148, 78, 148);
     this.camera.lookAt(GRID_X * 0.5, 10, GRID_Z * 0.5);
     this.renderer.setSize(width, height, false);

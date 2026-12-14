@@ -395,12 +395,12 @@ export class EffectsRenderer {
     return resource;
   }
 
-  syncEntities(engine: MatchEngine, time: number): void {
+  syncEntities(engine: MatchEngine, time: number, fpsActive = false): void {
     if (this.disposed) return;
     this.syncProjectiles(engine.projectiles, time);
     this.syncMines(engine.mines, time);
     this.syncCrates(engine.crates, time);
-    this.syncAimIndicator(engine, time);
+    this.syncAimIndicator(engine, time, fpsActive);
   }
 
   private syncProjectiles(projectiles: readonly ProjectileState[], time: number): void {
@@ -751,7 +751,7 @@ export class EffectsRenderer {
     return { group, kind: crate.kind, chuteGroup };
   }
 
-  private syncAimIndicator(engine: MatchEngine, time: number): void {
+  private syncAimIndicator(engine: MatchEngine, time: number, fpsActive = false): void {
     const active = engine.getActiveUnit();
     const shouldShow =
       engine.phase === 'ACTING' &&
@@ -767,27 +767,31 @@ export class EffectsRenderer {
     const originY = active.pos.y + 0.35;
     const originZ = active.pos.z;
 
-    // Position 3D yellow arrow just in front of active ball pointing along (aimYaw, aimPitch)
-    const arrowStartDist = 1.45;
-    this.aimArrowGroup.position.set(
-      originX + aimDir.x * arrowStartDist,
-      originY + aimDir.y * arrowStartDist,
-      originZ + aimDir.z * arrowStartDist,
-    );
-    this.tmpDir.set(aimDir.x, aimDir.y, aimDir.z).normalize();
-    this.tmpQuat.setFromUnitVectors(UP_AXIS, this.tmpDir);
-    this.aimArrowGroup.quaternion.copy(this.tmpQuat);
+    // Hide the 3D yellow arrow in FPS mode (center screen crosshair replaces it cleanly)
+    this.aimArrowGroup.visible = !fpsActive;
+    if (!fpsActive) {
+      const arrowStartDist = 1.45;
+      this.aimArrowGroup.position.set(
+        originX + aimDir.x * arrowStartDist,
+        originY + aimDir.y * arrowStartDist,
+        originZ + aimDir.z * arrowStartDist,
+      );
+      this.tmpDir.set(aimDir.x, aimDir.y, aimDir.z).normalize();
+      this.tmpQuat.setFromUnitVectors(UP_AXIS, this.tmpDir);
+      this.aimArrowGroup.quaternion.copy(this.tmpQuat);
 
-    // Subtle charge / idle breathing pulse
-    const lengthScale = engine.isCharging
-      ? 1.0 + engine.chargeRatio * 0.55
-      : 1.0 + Math.sin(time * 4.5) * 0.06;
-    this.aimArrowGroup.scale.set(1, lengthScale, 1);
+      const lengthScale = engine.isCharging
+        ? 1.0 + engine.chargeRatio * 0.55
+        : 1.0 + Math.sin(time * 4.5) * 0.06;
+      this.aimArrowGroup.scale.set(1, lengthScale, 1);
+    }
 
-    // 6 small white launch-tangent dots curving gently with gravity for the first 0.7s (ignoring wind)
+    // Launch-tangent dots: in FPS mode, hide straight shotgun dots (crosshair is exact)
+    // and push ballistic arc dots slightly further out so no blobby dot blocks the reticle.
     const weapon = WEAPONS[engine.selectedWeapon];
-    const showDots =
-      weapon.chargeable || engine.selectedWeapon === 'shotgun';
+    const showDots = fpsActive
+      ? weapon.chargeable
+      : weapon.chargeable || engine.selectedWeapon === 'shotgun';
     this.aimDotsGroup.visible = showDots;
     if (!showDots) return;
 
@@ -804,11 +808,14 @@ export class EffectsRenderer {
       const vz = aimDir.z * speed;
 
       for (let i = 0; i < AIM_DOT_COUNT; i++) {
-        const t = ((i + 1) / AIM_DOT_COUNT) * AIM_PREVIEW_DURATION;
+        const t = fpsActive
+          ? 0.22 + (i / (AIM_DOT_COUNT - 1)) * 0.62
+          : ((i + 1) / AIM_DOT_COUNT) * AIM_PREVIEW_DURATION;
         const px = sx + vx * t;
         const py = sy + vy * t - 0.5 * GRAVITY * t * t;
         const pz = sz + vz * t;
         this.aimDots[i].position.set(px, py, pz);
+        this.aimDots[i].scale.setScalar(fpsActive ? 0.65 : 1.0);
       }
     } else {
       // Hitscan shotgun preview: crisp straight line tangent
@@ -819,6 +826,7 @@ export class EffectsRenderer {
           sy + aimDir.y * dist,
           sz + aimDir.z * dist,
         );
+        this.aimDots[i].scale.setScalar(1.0);
       }
     }
   }
@@ -1236,19 +1244,19 @@ export class EffectsRenderer {
     });
     const sprite = new THREE.Sprite(mat);
     sprite.name = 'damage-popup';
-    sprite.position.set(pos.x, pos.y + 2.3, pos.z);
-    sprite.scale.set(2.6, 1.3, 1);
+    sprite.position.set(pos.x, pos.y + 2.6, pos.z);
+    sprite.scale.set(3.6, 1.8, 1);
 
     this.addTransient({
       object: sprite,
       age: 0,
-      lifetime: 1.1,
+      lifetime: 1.5,
       isPopup: true,
       step: (dt, p) => {
         sprite.position.y += 2.6 * dt;
-        const popScale = p < 0.15 ? 0.7 + (p / 0.15) * 0.45 : 1.15 - p * 0.15;
-        sprite.scale.set(2.6 * popScale, 1.3 * popScale, 1);
-        mat.opacity = p < 0.55 ? 1 : Math.max(0, (1 - p) / 0.45);
+        const popScale = p < 0.14 ? 0.72 + (p / 0.14) * 0.48 : 1.2 - p * 0.16;
+        sprite.scale.set(3.6 * popScale, 1.8 * popScale, 1);
+        mat.opacity = p < 0.6 ? 1 : Math.max(0, (1 - p) / 0.4);
       },
       disposeResources: () => {
         texture.dispose();

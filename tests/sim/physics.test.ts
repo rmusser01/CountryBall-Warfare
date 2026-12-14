@@ -24,7 +24,7 @@ import {
   stepProjectile,
   stepUnitMovement,
 } from '../../src/sim/physics/PhysicsStepper';
-import { applyExplosion } from '../../src/sim/physics/Explosion';
+import { applyExplosion, getExplosionDamageRadius } from '../../src/sim/physics/Explosion';
 
 function makeUnit(overrides: Partial<UnitState> = {}): UnitState {
   const pos = overrides.pos ?? { x: 40.5, y: 11.2, z: 40.5 };
@@ -537,5 +537,23 @@ describe('Explosion', () => {
     expect(res.hits[0].killed).toBe(true);
     expect(lowHp.hp).toBe(0);
     expect(lowHp.alive).toBe(false);
+  });
+
+  it('registers blast damage across the charred crater/fireball envelope via getExplosionDamageRadius', () => {
+    const grid = new VoxelGrid();
+    fillFlatFloor(grid, 30, 60, 30, 60, 10);
+
+    const carveRadius = 4.5;
+    const damageRadius = getExplosionDamageRadius(carveRadius);
+    expect(damageRadius).toBeCloseTo(6.825, 2);
+
+    // Unit standing at surface distance ~5.5 (inside charred rim / fireball, outside carveRadius 4.5)
+    const rimUnit = makeUnit({ id: 'rim', pos: { x: 46.7, y: 12.2, z: 40.5 } });
+    const outsideUnit = makeUnit({ id: 'outside', pos: { x: 52.0, y: 12.2, z: 40.5 } });
+
+    const res = applyExplosion(grid, [rimUnit, outsideUnit], { x: 40.5, y: 11.5, z: 40.5 }, carveRadius, 45, 24);
+    expect(res.hits.some((h) => h.unitId === 'rim')).toBe(true);
+    expect(rimUnit.hp).toBeLessThan(100);
+    expect(outsideUnit.hp).toBe(100);
   });
 });

@@ -6,6 +6,7 @@ import { WEAPON_ORDER, WEAPONS } from '../sim/game/Weapons';
 export interface MatchHudCallbacks {
   onSelectWeapon: (w: WeaponId) => void;
   onToggleCamera: () => void;
+  onToggleFps?: () => void;
   onSkipTurn: () => void;
   onOpenPause: () => void;
   onToggleMute: () => void;
@@ -79,11 +80,19 @@ export class MatchHud {
   private sdBannerEl!: HTMLDivElement;
   private airstrikePromptEl!: HTMLDivElement;
 
+  // Center FPS Aim reticle elements
+  private fpsReticleEl!: HTMLDivElement;
+  private fpsChargeArcEl!: HTMLDivElement;
+  private fpsPitchEl!: HTMLSpanElement;
+  private fpsWindEl!: HTMLSpanElement;
+  private fpsHintEl!: HTMLDivElement;
+
   // Bottom-center elements
   private chargeWrapEl!: HTMLDivElement;
   private chargeFillEl!: HTMLDivElement;
   private readonly weaponSlots = new Map<WeaponId, WeaponSlotNodes>();
   private camBtn!: HTMLButtonElement;
+  private fpsBtn!: HTMLButtonElement;
   private skipBtn!: HTMLButtonElement;
   private muteBtn!: HTMLButtonElement;
   private pauseBtn!: HTMLButtonElement;
@@ -102,6 +111,7 @@ export class MatchHud {
 
     this.buildTopLeft();
     this.buildTopCenter();
+    this.buildFpsReticle();
     this.buildBottomCenter();
 
     this.parent.appendChild(this.root);
@@ -171,7 +181,7 @@ export class MatchHud {
     ctrlLine1.textContent = '[WASD] roll  [J] jump  [Arrows] aim  [Space] hold to fire';
     const ctrlLine2 = document.createElement('div');
     ctrlLine2.textContent =
-      '[Q/E] weapon  [F] fuse  [C] cam  [Esc] menu  [Drag] orbit  [Wheel] zoom';
+      '[Q/E] weapon  [F] fuse  [V] FPS aim  [C] cam  [Esc] menu  [Drag] orbit/aim  [Wheel] zoom';
     this.controlsLegendEl.appendChild(ctrlLine1);
     this.controlsLegendEl.appendChild(ctrlLine2);
 
@@ -214,6 +224,57 @@ export class MatchHud {
     topCenter.appendChild(this.airstrikePromptEl);
 
     this.root.appendChild(topCenter);
+  }
+
+  private buildFpsReticle(): void {
+    this.fpsReticleEl = document.createElement('div');
+    this.fpsReticleEl.className = 'fps-reticle';
+    this.fpsReticleEl.style.display = 'none';
+
+    const ring = document.createElement('div');
+    ring.className = 'fps-reticle-ring';
+
+    this.fpsChargeArcEl = document.createElement('div');
+    this.fpsChargeArcEl.className = 'fps-reticle-charge';
+
+    const tickTop = document.createElement('div');
+    tickTop.className = 'fps-tick fps-tick-top';
+    const tickBottom = document.createElement('div');
+    tickBottom.className = 'fps-tick fps-tick-bottom';
+    const tickLeft = document.createElement('div');
+    tickLeft.className = 'fps-tick fps-tick-left';
+    const tickRight = document.createElement('div');
+    tickRight.className = 'fps-tick fps-tick-right';
+    const dot = document.createElement('div');
+    dot.className = 'fps-reticle-dot';
+
+    ring.appendChild(this.fpsChargeArcEl);
+    ring.appendChild(tickTop);
+    ring.appendChild(tickBottom);
+    ring.appendChild(tickLeft);
+    ring.appendChild(tickRight);
+    ring.appendChild(dot);
+
+    const telemetry = document.createElement('div');
+    telemetry.className = 'fps-telemetry hud-outline';
+    this.fpsPitchEl = document.createElement('span');
+    this.fpsPitchEl.className = 'fps-pitch-readout';
+    this.fpsPitchEl.textContent = '+0°';
+    this.fpsWindEl = document.createElement('span');
+    this.fpsWindEl.className = 'fps-wind-readout';
+    this.fpsWindEl.textContent = '0%';
+    telemetry.appendChild(this.fpsPitchEl);
+    telemetry.appendChild(this.fpsWindEl);
+
+    this.fpsHintEl = document.createElement('div');
+    this.fpsHintEl.className = 'fps-hint hud-outline';
+    this.fpsHintEl.textContent =
+      'Drag or [Arrows] aim · [Wheel] zoom · [Space] hold to fire · [V] exit FPS';
+
+    this.fpsReticleEl.appendChild(ring);
+    this.fpsReticleEl.appendChild(telemetry);
+    this.fpsReticleEl.appendChild(this.fpsHintEl);
+    this.root.appendChild(this.fpsReticleEl);
   }
 
   private buildBottomCenter(): void {
@@ -283,6 +344,19 @@ export class MatchHud {
       this.callbacks.onToggleCamera();
     });
 
+    this.fpsBtn = document.createElement('button');
+    this.fpsBtn.type = 'button';
+    this.fpsBtn.className = 'btn hud-action-btn';
+    this.fpsBtn.textContent = '[V] FPS Aim';
+    this.fpsBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      if (this.callbacks.onToggleFps) {
+        this.callbacks.onToggleFps();
+      } else {
+        this.callbacks.onToggleCamera();
+      }
+    });
+
     this.skipBtn = document.createElement('button');
     this.skipBtn.type = 'button';
     this.skipBtn.className = 'btn hud-action-btn';
@@ -313,6 +387,7 @@ export class MatchHud {
     });
 
     actions.appendChild(this.camBtn);
+    actions.appendChild(this.fpsBtn);
     actions.appendChild(this.skipBtn);
     actions.appendChild(this.muteBtn);
     actions.appendChild(this.pauseBtn);
@@ -369,7 +444,7 @@ export class MatchHud {
     this.root.style.display = 'none';
   }
 
-  update(engine: MatchEngine, camMode: CameraMode, muted: boolean): void {
+  update(engine: MatchEngine, camMode: CameraMode, muted: boolean, fpsActive = false): void {
     const activeTeam = engine.teams[engine.activeTeamIndex] ?? null;
     const activeUnit = engine.getActiveUnit();
     const isCpuTurn = Boolean(activeTeam?.isCpu);
@@ -497,9 +572,28 @@ export class MatchHud {
       slot.button.disabled = isEmpty || (isLockedOut && !isActive);
     }
 
+    // Center FPS Aim reticle overlay
+    const showFpsReticle = fpsActive && !isCpuTurn && engine.phase === 'ACTING' && activeUnit !== null;
+    this.fpsReticleEl.style.display = showFpsReticle ? 'flex' : 'none';
+    if (showFpsReticle && activeUnit) {
+      const pitchDeg = Math.round((activeUnit.aimPitch * 180) / Math.PI);
+      this.fpsPitchEl.textContent = `${pitchDeg >= 0 ? '+' : ''}${pitchDeg}°`;
+      this.fpsWindEl.textContent = `Wind ${windPct}% ${windDir}`;
+      const chargeDeg = Math.round(clamp(engine.chargeRatio, 0, 1) * 360);
+      this.fpsChargeArcEl.style.opacity = engine.isCharging ? '1' : '0';
+      this.fpsChargeArcEl.style.background = `conic-gradient(#ffd166 0deg, #ff595e ${chargeDeg}deg, transparent ${chargeDeg}deg 360deg)`;
+    }
+
     // Quick action buttons
     this.camBtn.textContent =
-      camMode === 'behind' ? '[C] Cam: Behind' : '[C] Cam: Tabletop';
+      camMode === 'fps'
+        ? '[C] Cam: FPS'
+        : camMode === 'behind'
+          ? '[C] Cam: Behind'
+          : '[C] Cam: Tabletop';
+    this.fpsBtn.classList.toggle('active', camMode === 'fps');
+    this.fpsBtn.textContent = camMode === 'fps' ? '[V] Exit FPS' : '[V] FPS Aim';
+    this.fpsBtn.disabled = isCpuTurn || engine.selectedWeapon === 'airstrike';
     this.skipBtn.disabled =
       isCpuTurn || (engine.phase !== 'ACTING' && engine.phase !== 'TURN_INTRO');
     this.muteBtn.textContent = muted ? '🔇' : '🔊';

@@ -1233,7 +1233,13 @@ export class CountryballMesh {
    * Synchronize 3D mesh transforms, squash-and-stretch locomotion, eye states,
    * active indicator, and crater-camera opacity fade with authoritative UnitState.
    */
-  sync(unit: UnitState, isActive: boolean, time: number, opacity: number): void {
+  sync(
+    unit: UnitState,
+    isActive: boolean,
+    time: number,
+    opacity: number,
+    hideActiveIndicator = false,
+  ): void {
     if (this.disposed) return;
 
     if (!unit.alive) {
@@ -1241,6 +1247,10 @@ export class CountryballMesh {
       return;
     }
     this.root.visible = true;
+
+    const fullyHiddenForFps = opacity <= 0.01;
+    this.bodyGroup.visible = !fullyHiddenForFps;
+    this.groundRing.visible = !fullyHiddenForFps;
 
     // Position root at unit.pos (feet remain aligned at unit.pos.y - UNIT_COLLISION_RADIUS)
     this.root.position.set(unit.pos.x, unit.pos.y, unit.pos.z);
@@ -1307,8 +1317,9 @@ export class CountryballMesh {
     this.groundRingMat.opacity = (isActive ? 0.92 : 0.52) * clamp(opacity, 0, 1);
 
     // Floating red active diamond bobbing above active unit
-    this.activeIndicator.visible = isActive;
-    if (isActive) {
+    const showIndicator = isActive && !hideActiveIndicator && !fullyHiddenForFps;
+    this.activeIndicator.visible = showIndicator;
+    if (showIndicator) {
       this.activeIndicator.position.y = this.indicatorBaseY + Math.sin(time * 4.8) * 0.22;
       this.activeIndicator.rotation.y = time * 2.2;
     }

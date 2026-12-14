@@ -523,4 +523,35 @@ describe('CpuPlanner', () => {
     }
     expect(skippedTrapped).toBe(true);
   });
+
+  it('consistently registers real damage across normal-difficulty Quick Play turns', () => {
+    const engine = new MatchEngine(makeCpuConfig('normal', { seed: 'clay-123' }));
+    const planner = new CpuPlanner();
+    let damageEvents = 0;
+    let totalDamage = 0;
+    let turns = 0;
+    let lastPhase = engine.phase;
+
+    for (let tick = 0; tick < 12000 && turns < 8 && engine.phase !== 'MATCH_OVER'; tick++) {
+      if (engine.phase === 'ACTING' || engine.phase === 'RETREAT') {
+        const cmd = planner.tick(engine);
+        applyCpuCommand(engine, cmd);
+      } else {
+        engine.step(IDLE_INPUT, FIXED_DT);
+      }
+      for (const ev of engine.drainEvents()) {
+        if (ev.type === 'UNIT_DAMAGED') {
+          damageEvents++;
+          totalDamage += ev.damage;
+        }
+      }
+      if (lastPhase === 'TURN_END' && engine.phase !== 'TURN_END') {
+        turns++;
+      }
+      lastPhase = engine.phase;
+    }
+
+    expect(damageEvents).toBeGreaterThanOrEqual(3);
+    expect(totalDamage).toBeGreaterThanOrEqual(75);
+  });
 });

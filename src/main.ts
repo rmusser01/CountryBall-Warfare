@@ -36,6 +36,8 @@ const KEY_AIM_YAW_SPEED = 1.65;
 const KEY_AIM_PITCH_SPEED = 1.25;
 const BEHIND_DRAG_YAW_SENSITIVITY = 0.0065;
 const BEHIND_DRAG_PITCH_SENSITIVITY = 0.0055;
+const FPS_DRAG_YAW_SENSITIVITY = 0.0045;
+const FPS_DRAG_PITCH_SENSITIVITY = 0.0040;
 
 const IDLE_INPUT: PlayerInput = {
   moveX: 0,
@@ -257,7 +259,11 @@ function bootstrap(): void {
     previewGridDirty = false;
   };
 
-  const syncAllUnitVisuals = (time: number, activeUnitOpacity: number): void => {
+  const syncAllUnitVisuals = (
+    time: number,
+    activeUnitOpacity: number,
+    hideActiveIndicators = false,
+  ): void => {
     if (!engine) return;
     for (const unit of engine.units) {
       const visual = unitVisuals.get(unit.id);
@@ -265,10 +271,11 @@ function bootstrap(): void {
 
       const isActive = unit.alive && unit.id === engine.activeUnitId;
       const opacity = isActive ? activeUnitOpacity : 1.0;
-      visual.mesh.sync(unit, isActive, time, opacity);
+      visual.mesh.sync(unit, isActive, time, opacity, isActive && hideActiveIndicators);
 
-      visual.nameplate.sprite.visible = unit.alive;
-      if (unit.alive) {
+      const showNameplate = unit.alive && !(isActive && hideActiveIndicators);
+      visual.nameplate.sprite.visible = showNameplate;
+      if (showNameplate) {
         visual.nameplate.update(unit.hp, isActive);
         visual.nameplate.sprite.position.set(
           unit.pos.x,
@@ -418,7 +425,7 @@ function bootstrap(): void {
     processSimEvents(engine.drainEvents());
 
     hybridCamera.setSetupPreview(false);
-    hybridCamera.mode = 'tabletop';
+    hybridCamera.setMode('tabletop');
     const active = engine.getActiveUnit();
     if (active) {
       hybridCamera.recenter(active.pos);
@@ -485,14 +492,29 @@ function bootstrap(): void {
       sound.unlock();
       if (!engine || paused || endOverlay.isOpen() || !isHumanTurn()) return;
       engine.selectWeapon(weaponId);
-      if (weaponId === 'airstrike' && lastPointerClient) {
-        airstrikeHoverTarget = raycastAirstrikeTarget(lastPointerClient.x, lastPointerClient.y);
+      if (engine.selectedWeapon === 'airstrike') {
+        hybridCamera.setMode('tabletop');
+        if (lastPointerClient) {
+          airstrikeHoverTarget = raycastAirstrikeTarget(lastPointerClient.x, lastPointerClient.y);
+        }
       }
     },
     onToggleCamera: () => {
       sound.unlock();
       if (!engine || paused || endOverlay.isOpen()) return;
       hybridCamera.toggleMode();
+      if (hybridCamera.mode === 'fps' && engine.selectedWeapon === 'airstrike') {
+        hybridCamera.setMode('tabletop');
+      }
+    },
+    onToggleFps: () => {
+      sound.unlock();
+      if (!engine || paused || endOverlay.isOpen()) return;
+      if (engine.selectedWeapon === 'airstrike') {
+        hybridCamera.setMode('tabletop');
+        return;
+      }
+      hybridCamera.toggleFps();
     },
     onSkipTurn: () => {
       sound.unlock();
@@ -584,11 +606,15 @@ function bootstrap(): void {
       shiftDragged = true;
     }
 
-    if (hybridCamera.mode === 'behind') {
-      // Behind-the-Ball: Left-drag or Right-drag directly steers aim yaw & pitch (cursor stays visible)
+    if (hybridCamera.mode === 'behind' || hybridCamera.mode === 'fps') {
+      // Behind-the-Ball & FPS Aim: Left-drag or Right-drag directly steers aim yaw & pitch (no Pointer Lock)
       if ((dragState.button === 0 || dragState.button === 2) && isHumanControlling()) {
-        pendingAimDeltaYaw -= dx * BEHIND_DRAG_YAW_SENSITIVITY;
-        pendingAimDeltaPitch -= dy * BEHIND_DRAG_PITCH_SENSITIVITY;
+        const yawSens =
+          hybridCamera.mode === 'fps' ? FPS_DRAG_YAW_SENSITIVITY : BEHIND_DRAG_YAW_SENSITIVITY;
+        const pitchSens =
+          hybridCamera.mode === 'fps' ? FPS_DRAG_PITCH_SENSITIVITY : BEHIND_DRAG_PITCH_SENSITIVITY;
+        pendingAimDeltaYaw -= dx * yawSens;
+        pendingAimDeltaPitch -= dy * pitchSens;
       }
       return;
     }
@@ -710,6 +736,17 @@ function bootstrap(): void {
     // Camera controls
     if (e.code === 'KeyC') {
       hybridCamera.toggleMode();
+      if (hybridCamera.mode === 'fps' && engine.selectedWeapon === 'airstrike') {
+        hybridCamera.setMode('tabletop');
+      }
+      return;
+    }
+    if (e.code === 'KeyV') {
+      if (engine.selectedWeapon === 'airstrike') {
+        hybridCamera.setMode('tabletop');
+      } else {
+        hybridCamera.toggleFps();
+      }
       return;
     }
     if (e.code === 'KeyH') {
@@ -727,10 +764,16 @@ function bootstrap(): void {
 
     if (e.code === 'KeyQ') {
       engine.cycleWeapon(-1);
+      if (engine.selectedWeapon === 'airstrike') {
+        hybridCamera.setMode('tabletop');
+      }
       return;
     }
     if (e.code === 'KeyE') {
       engine.cycleWeapon(1);
+      if (engine.selectedWeapon === 'airstrike') {
+        hybridCamera.setMode('tabletop');
+      }
       return;
     }
     if (e.code.startsWith('Digit')) {
@@ -738,8 +781,11 @@ function bootstrap(): void {
       if (num >= 1 && num <= WEAPON_ORDER.length) {
         const weaponId = WEAPON_ORDER[num - 1];
         engine.selectWeapon(weaponId);
-        if (weaponId === 'airstrike' && lastPointerClient) {
-          airstrikeHoverTarget = raycastAirstrikeTarget(lastPointerClient.x, lastPointerClient.y);
+        if (engine.selectedWeapon === 'airstrike') {
+          hybridCamera.setMode('tabletop');
+          if (lastPointerClient) {
+            airstrikeHoverTarget = raycastAirstrikeTarget(lastPointerClient.x, lastPointerClient.y);
+          }
         }
       }
       return;
@@ -786,7 +832,9 @@ function bootstrap(): void {
   const buildHumanTickInput = (activeEngine: MatchEngine): PlayerInput => {
     const active = activeEngine.getActiveUnit();
     const refYaw =
-      hybridCamera.mode === 'behind' && active ? active.aimYaw : hybridCamera.getCameraYaw();
+      (hybridCamera.mode === 'behind' || hybridCamera.mode === 'fps') && active
+        ? active.aimYaw
+        : hybridCamera.getCameraYaw();
 
     const forwardInput = (heldKeys.has('KeyW') ? 1 : 0) - (heldKeys.has('KeyS') ? 1 : 0);
     const rightInput = (heldKeys.has('KeyD') ? 1 : 0) - (heldKeys.has('KeyA') ? 1 : 0);
@@ -907,7 +955,7 @@ function bootstrap(): void {
 
       // Water level & hybrid camera update
       diorama.setWaterLevel(engine.waterLevel);
-      const { activeUnitOpacity } = hybridCamera.update(
+      const { activeUnitOpacity, hideActiveIndicators, fpsActive } = hybridCamera.update(
         diorama.camera,
         engine,
         engine.grid,
@@ -915,8 +963,8 @@ function bootstrap(): void {
       );
 
       // Sync countryball meshes, nameplates, projectiles, mines, crates, aim arrow & VFX
-      syncAllUnitVisuals(elapsedTime, activeUnitOpacity);
-      effects.syncEntities(engine, elapsedTime);
+      syncAllUnitVisuals(elapsedTime, activeUnitOpacity, hideActiveIndicators);
+      effects.syncEntities(engine, elapsedTime, fpsActive);
 
       if (isAirstrikePlacementActive()) {
         airstrikeHoverTarget = lastPointerClient
@@ -943,7 +991,7 @@ function bootstrap(): void {
       effects.update(paused ? 0 : frameDt);
 
       // HUD & screen-projected speech bubbles
-      matchHud.update(engine, hybridCamera.mode, sound.isMuted());
+      matchHud.update(engine, hybridCamera.mode, sound.isMuted(), fpsActive);
       const viewW = diorama.canvas.clientWidth || window.innerWidth || 1;
       const viewH = diorama.canvas.clientHeight || window.innerHeight || 1;
       speechBubbles.update(paused ? 0 : frameDt, engine.units, diorama.camera, viewW, viewH);

@@ -348,6 +348,7 @@ describe('UI Overlays (Task 10)', () => {
       const parent = new FakeElement('div');
       const onSelectWeapon = vi.fn();
       const onToggleCamera = vi.fn();
+      const onToggleFps = vi.fn();
       const onSkipTurn = vi.fn();
       const onOpenPause = vi.fn();
       const onToggleMute = vi.fn();
@@ -355,6 +356,7 @@ describe('UI Overlays (Task 10)', () => {
       const hud = new MatchHud(parent as unknown as HTMLElement, {
         onSelectWeapon,
         onToggleCamera,
+        onToggleFps,
         onSkipTurn,
         onOpenPause,
         onToggleMute,
@@ -377,7 +379,7 @@ describe('UI Overlays (Task 10)', () => {
       hud.update(engine, 'tabletop', false);
 
       const initialButtons = parent.findAll((el) => el.tagName === 'BUTTON');
-      expect(initialButtons.length).toBe(WEAPON_ORDER.length + 5); // 8 weapons + [?] + Cam + Skip + Mute + Menu
+      expect(initialButtons.length).toBe(WEAPON_ORDER.length + 6); // 8 weapons + [?] + Cam + FPS + Skip + Mute + Menu
 
       // Update again — exact same button instances must remain
       hud.update(engine, 'behind', true);
@@ -396,9 +398,17 @@ describe('UI Overlays (Task 10)', () => {
 
       expect(onSelectWeapon).toHaveBeenCalledTimes(WEAPON_ORDER.length);
       expect(onToggleCamera).toHaveBeenCalledTimes(1);
+      expect(onToggleFps).toHaveBeenCalledTimes(1);
       expect(onSkipTurn).toHaveBeenCalledTimes(1);
       expect(onToggleMute).toHaveBeenCalledTimes(1);
       expect(onOpenPause).toHaveBeenCalledTimes(1);
+
+      // Verify FPS crosshair reticle visibility & pitch readout
+      hud.update(engine, 'fps', false, true);
+      const fpsReticle = parent.find((el) => el.classList.contains('fps-reticle'))!;
+      expect(fpsReticle.style.display).toBe('flex');
+      hud.update(engine, 'tabletop', false, false);
+      expect(fpsReticle.style.display).toBe('none');
 
       // Check urgent timer, retreat, airstrike prompt, and shotgun ammo formatting
       engine.selectedWeapon = 'airstrike';

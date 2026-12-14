@@ -1059,3 +1059,106 @@ body {
   text-align: center;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
 }
+
+/* FPS Aim Crosshair Reticle */
+.fps-reticle {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  z-index: 12;
+}
+
+.fps-reticle-ring {
+  position: relative;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.78);
+  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.75), inset 0 0 0 1.5px rgba(0, 0, 0, 0.55);
+}
+
+.fps-reticle-charge {
+  position: absolute;
+  inset: -7px;
+  border-radius: 50%;
+  mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
+  opacity: 0;
+  transition: opacity 0.08s ease;
+}
+
+.fps-tick {
+  position: absolute;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.85);
+}
+
+.fps-tick-top {
+  width: 2px;
+  height: 12px;
+  left: 50%;
+  top: -15px;
+  transform: translateX(-50%);
+}
+
+.fps-tick-bottom {
+  width: 2px;
+  height: 12px;
+  left: 50%;
+  bottom: -15px;
+  transform: translateX(-50%);
+}
+
+.fps-tick-left {
+  width: 12px;
+  height: 2px;
+  top: 50%;
+  left: -15px;
+  transform: translateY(-50%);
+}
+
+.fps-tick-right {
+  width: 12px;
+  height: 2px;
+  top: 50%;
+  right: -15px;
+  transform: translateY(-50%);
+}
+
+.fps-reticle-dot {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #ff4d4f;
+  border: 1px solid #000000;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.fps-telemetry {
+  margin-top: 18px;
+  display: flex;
+  gap: 14px;
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: #fff6cc;
+}
+
+.fps-hint {
+  margin-top: 6px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.hud-action-btn.active {
+  background: rgba(230, 57, 70, 0.92);
+  border-color: #ffd166;
+  color: #ffffff;
+}

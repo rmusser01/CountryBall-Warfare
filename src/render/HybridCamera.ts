@@ -4,7 +4,13 @@ import { GRID_X, GRID_Z, type TurnPhase, type Vec3 } from '../sim/game/Types';
 import { raycastVoxels } from '../sim/physics/VoxelRaycast';
 import type { VoxelGrid } from '../sim/voxel/VoxelGrid';
 
-export type CameraMode = 'tabletop' | 'behind';
+export type CameraMode = 'tabletop' | 'behind' | 'fps';
+
+export interface CameraUpdateResult {
+  activeUnitOpacity: number;
+  hideActiveIndicators: boolean;
+  fpsActive: boolean;
+}
 
 const SETUP_CENTER_X = GRID_X * 0.5;
 const SETUP_CENTER_Y = 14;
@@ -29,6 +35,12 @@ const BEHIND_OCCLUSION_PADDING = 0.6;
 const BEHIND_MIN_DIST = 2.4;
 const BEHIND_FADE_THRESHOLD = 3.0;
 const BEHIND_FADE_OPACITY = 0.35;
+
+const DEFAULT_FOV = 44;
+const FPS_DEFAULT_FOV = 55;
+const FPS_MIN_FOV = 28;
+const FPS_MAX_FOV = 65;
+const FPS_EYE_OFFSET_Y = 0.35;
 
 const EXPLOSION_HOLD_DURATION = 0.8;
 
@@ -55,6 +67,8 @@ function wrapAngle(a: number): number {
 export class HybridCamera {
   mode: CameraMode = 'tabletop';
 
+  private lastNonFpsMode: 'tabletop' | 'behind' = 'tabletop';
+  private fpsFov = FPS_DEFAULT_FOV;
   private setupPreview = false;
   private setupYaw = DEFAULT_YAW;
 
@@ -85,11 +99,54 @@ export class HybridCamera {
   }
 
   toggleMode(): CameraMode {
-    this.mode = this.mode === 'tabletop' ? 'behind' : 'tabletop';
-    if (this.mode === 'behind') {
+    if (this.mode === 'tabletop') {
+      this.mode = 'behind';
+      this.lastNonFpsMode = 'behind';
       this.wasBehindMode = false;
+    } else if (this.mode === 'behind') {
+      this.mode = 'fps';
+      this.fpsFov = FPS_DEFAULT_FOV;
+    } else {
+      this.mode = 'tabletop';
+      this.lastNonFpsMode = 'tabletop';
     }
     return this.mode;
+  }
+
+  toggleFps(): CameraMode {
+    if (this.mode === 'fps') {
+      this.mode = this.lastNonFpsMode;
+      if (this.mode === 'behind') {
+        this.wasBehindMode = false;
+      }
+    } else {
+      this.lastNonFpsMode = this.mode;
+      this.mode = 'fps';
+      this.fpsFov = FPS_DEFAULT_FOV;
+    }
+    return this.mode;
+  }
+
+  exitFps(): CameraMode {
+    if (this.mode === 'fps') {
+      this.mode = this.lastNonFpsMode;
+      if (this.mode === 'behind') {
+        this.wasBehindMode = false;
+      }
+    }
+    return this.mode;
+  }
+
+  setMode(mode: CameraMode): void {
+    if (mode !== 'fps') {
+      this.lastNonFpsMode = mode;
+    } else {
+      this.fpsFov = FPS_DEFAULT_FOV;
+    }
+    this.mode = mode;
+    if (mode === 'behind') {
+      this.wasBehindMode = false;
+    }
   }
 
   recenter(target: Vec3): void {
@@ -137,7 +194,16 @@ export class HybridCamera {
    * Adjust tabletop orbit distance in world units (positive zooms out, negative zooms in).
    */
   zoom(delta: number): void {
+    if (!Number.isFinite(delta)) return;
+    if (this.mode === 'fps') {
+      this.fpsFov = clamp(this.fpsFov + delta * 1.4, FPS_MIN_FOV, FPS_MAX_FOV);
+      return;
+    }
     this.distance = clamp(this.distance + delta, MIN_DISTANCE, MAX_DISTANCE);
+  }
+
+  getFpsFov(): number {
+    return this.fpsFov;
   }
 
   /**
@@ -169,13 +235,14 @@ export class HybridCamera {
     engine: MatchEngine | null,
     grid: VoxelGrid,
     dt: number,
-  ): { activeUnitOpacity: number } {
+  ): CameraUpdateResult {
     const safeDt = Math.max(0, Math.min(dt, 0.1));
     this.shakeClock += safeDt;
 
     // 1. Setup Preview turntable mode
     if (this.setupPreview) {
       this.wasBehindMode = false;
+      this.applyCameraFov(camera, DEFAULT_FOV);
       this.setupYaw = wrapAngle(this.setupYaw + safeDt * SETUP_ORBIT_SPEED);
       const cosP = Math.cos(SETUP_PITCH);
       const camX = SETUP_CENTER_X + Math.sin(this.setupYaw) * cosP * SETUP_DISTANCE;
@@ -185,7 +252,7 @@ export class HybridCamera {
       camera.position.set(camX, camY, camZ);
       camera.lookAt(SETUP_CENTER_X, SETUP_CENTER_Y, SETUP_CENTER_Z);
       this.updateCameraForwardYaw(camera);
-      return { activeUnitOpacity: 1.0 };
+      return { activeUnitOpacity: 1.0, hideActiveIndicators: false, fpsActive: false };
     }
 
     // Track turn / active unit transitions
@@ -217,6 +284,7 @@ export class HybridCamera {
 
     if (isActionPhase && engine) {
       this.wasBehindMode = false;
+      this.applyCameraFov(camera, DEFAULT_FOV);
       const focus = this.resolveActionFocus(engine, safeDt);
       if (focus) {
         const blend = 1 - Math.exp(-7.0 * safeDt);
@@ -226,15 +294,49 @@ export class HybridCamera {
       }
 
       this.applyOrbitTransform(camera, shakeOffsetX, shakeOffsetY, shakeOffsetZ);
-      return { activeUnitOpacity: 1.0 };
+      return { activeUnitOpacity: 1.0, hideActiveIndicators: false, fpsActive: false };
     }
 
     // Clear action tracking once outside action phases
     this.hadActionObject = false;
     this.explosionHoldTimer = Math.max(0, this.explosionHoldTimer - safeDt);
 
-    // 3. Behind-the-Ball Aim mode
     const active = engine ? engine.getActiveUnit() : null;
+    const activeTeam = engine ? engine.teams[engine.activeTeamIndex] : null;
+    const isHumanActingOrRetreat =
+      engine !== null &&
+      !activeTeam?.isCpu &&
+      (engine.phase === 'ACTING' || engine.phase === 'RETREAT');
+
+    // 3. First-Person Aim mode (only on human ACTING/RETREAT turns so camera never traps inside a CPU ball)
+    if (this.mode === 'fps' && isHumanActingOrRetreat && active && active.alive) {
+      this.wasBehindMode = false;
+      this.applyCameraFov(camera, this.fpsFov);
+
+      const eyeX = active.pos.x + shakeOffsetX * 0.15;
+      const eyeY = active.pos.y + FPS_EYE_OFFSET_Y + shakeOffsetY * 0.15;
+      const eyeZ = active.pos.z + shakeOffsetZ * 0.15;
+
+      const cosAim = Math.cos(active.aimPitch);
+      const lookX = eyeX + Math.sin(active.aimYaw) * cosAim * 24;
+      const lookY = eyeY + Math.sin(active.aimPitch) * 24;
+      const lookZ = eyeZ + Math.cos(active.aimYaw) * cosAim * 24;
+
+      camera.position.set(eyeX, eyeY, eyeZ);
+      camera.lookAt(lookX, lookY, lookZ);
+      this.updateCameraForwardYaw(camera);
+
+      // Keep tabletop target synced so toggling back to tabletop feels seamless
+      this.target.x = active.pos.x;
+      this.target.y = active.pos.y;
+      this.target.z = active.pos.z;
+
+      return { activeUnitOpacity: 0, hideActiveIndicators: true, fpsActive: true };
+    }
+
+    this.applyCameraFov(camera, DEFAULT_FOV);
+
+    // 4. Behind-the-Ball Aim mode
     if (this.mode === 'behind' && active && active.alive) {
       const pivot: Vec3 = {
         x: active.pos.x,
@@ -284,12 +386,12 @@ export class HybridCamera {
 
       const activeUnitOpacity =
         this.behindDist < BEHIND_FADE_THRESHOLD ? BEHIND_FADE_OPACITY : 1.0;
-      return { activeUnitOpacity };
+      return { activeUnitOpacity, hideActiveIndicators: true, fpsActive: false };
     }
 
     this.wasBehindMode = false;
 
-    // 4. Tabletop Orbit mode (default)
+    // 5. Tabletop Orbit mode (default, and fallback during CPU turns / TURN_INTRO when FPS is selected)
     if (engine && active && active.alive && !this.userControlledThisTurn) {
       const blend = 1 - Math.exp(-5.5 * safeDt);
       this.target.x += (active.pos.x - this.target.x) * blend;
@@ -298,7 +400,14 @@ export class HybridCamera {
     }
 
     this.applyOrbitTransform(camera, shakeOffsetX, shakeOffsetY, shakeOffsetZ);
-    return { activeUnitOpacity: 1.0 };
+    return { activeUnitOpacity: 1.0, hideActiveIndicators: false, fpsActive: false };
+  }
+
+  private applyCameraFov(camera: THREE.PerspectiveCamera, targetFov: number): void {
+    if (Math.abs(camera.fov - targetFov) > 0.05) {
+      camera.fov = targetFov;
+      camera.updateProjectionMatrix();
+    }
   }
 
   private resolveActionFocus(engine: MatchEngine, dt: number): Vec3 | null {

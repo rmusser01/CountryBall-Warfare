@@ -343,4 +343,46 @@ describe('EffectsRenderer', () => {
 
     effects.dispose();
   });
+
+  it('deduplicates splash VFX when UNIT_DROWNED and SPLASH occur at the same XZ in one batch', () => {
+    const effects = new EffectsRenderer();
+    const vfxGroup = effects.group.getObjectByName('transient-vfx') as THREE.Group;
+
+    effects.handleEvents([
+      { type: 'UNIT_DROWNED', unitId: 'u1', pos: { x: 40, y: 5.1, z: 42 } },
+      { type: 'SPLASH', pos: { x: 40, y: 6.0, z: 42 } },
+    ]);
+
+    const ripples = vfxGroup.children.filter((c) => c.name === 'splash-ripple');
+    const droplets = vfxGroup.children.filter((c) => c.name === 'splash-droplet');
+    expect(ripples.length).toBe(1);
+    expect(droplets.length).toBe(10);
+    // Ripple spawns on the water surface (SPLASH.pos.y = 6.0)
+    expect(ripples[0].position.y).toBeCloseTo(6.12, 2);
+
+    // Standalone UNIT_DROWNED without SPLASH still spawns 1 splash
+    effects.handleEvents([
+      { type: 'UNIT_DROWNED', unitId: 'u2', pos: { x: 20, y: 6.0, z: 20 } },
+    ]);
+    expect(vfxGroup.children.filter((c) => c.name === 'splash-ripple').length).toBe(2);
+
+    effects.dispose();
+  });
+
+  it('floats airstrike preview markers on risen Sudden Death water over ocean and submerged terrain', () => {
+    const grid = createFlatGrid(10); // terrain top at y = 11
+    const effects = new EffectsRenderer();
+    const risenWater = 16.0;
+
+    // Target near island edge so some markers hit submerged terrain (y=11 < 16) and some hit open ocean
+    effects.setAirstrikePreview(true, { x: 20.5, y: 11, z: 20.5 }, 0, grid, risenWater);
+
+    const preview = effects.group.getObjectByName('airstrike-preview') as THREE.Group;
+    const markersGroup = preview.getObjectByName('airstrike-markers') as THREE.Group;
+    for (const marker of markersGroup.children) {
+      expect(marker.position.y).toBeCloseTo(risenWater + 0.14, 3);
+    }
+
+    effects.dispose();
+  });
 });

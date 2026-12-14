@@ -828,6 +828,7 @@ export class EffectsRenderer {
     target: Vec3 | null,
     sweepYaw: number,
     grid: VoxelGrid,
+    waterLevel = INITIAL_WATER_LEVEL,
   ): void {
     if (this.disposed) return;
     if (!visible || !target) {
@@ -853,7 +854,8 @@ export class EffectsRenderer {
         AIRSTRIKE_RAY_MAX_DIST,
       );
 
-      const py = hit.hit ? hit.point.y + 0.14 : INITIAL_WATER_LEVEL + 0.14;
+      const surfaceY = hit.hit ? Math.max(hit.point.y, waterLevel) : waterLevel;
+      const py = surfaceY + 0.14;
       const marker = this.airstrikeMarkers[i];
       marker.position.set(tx, py, tz);
 
@@ -866,15 +868,33 @@ export class EffectsRenderer {
   handleEvents(events: readonly SimEvent[]): void {
     if (this.disposed) return;
 
+    // Deduplicate drowning splash VFX when MatchEngine emits both UNIT_DROWNED and SPLASH at the same XZ
+    const splashCounts = new Map<string, number>();
+    for (const event of events) {
+      if (event.type === 'SPLASH') {
+        const key = `${Math.round(event.pos.x * 100)},${Math.round(event.pos.z * 100)}`;
+        splashCounts.set(key, (splashCounts.get(key) ?? 0) + 1);
+      }
+    }
+
     for (const event of events) {
       switch (event.type) {
         case 'EXPLOSION':
           this.spawnExplosionVfx(event.pos, event.radius, event.rubble);
           break;
         case 'SPLASH':
-        case 'UNIT_DROWNED':
           this.spawnSplashVfx(event.pos);
           break;
+        case 'UNIT_DROWNED': {
+          const key = `${Math.round(event.pos.x * 100)},${Math.round(event.pos.z * 100)}`;
+          const pending = splashCounts.get(key) ?? 0;
+          if (pending > 0) {
+            splashCounts.set(key, pending - 1);
+          } else {
+            this.spawnSplashVfx(event.pos);
+          }
+          break;
+        }
         case 'SHOTGUN_TRACE':
           this.spawnShotgunTraceVfx(event.from, event.to);
           break;

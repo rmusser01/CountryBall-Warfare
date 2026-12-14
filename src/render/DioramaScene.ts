@@ -273,9 +273,13 @@ export class DioramaScene {
     return { waterGeometry, waterMesh, baseX, baseZ };
   }
 
-  /** Sets the target ocean surface height (smoothly interpolated in `update`). */
-  setWaterLevel(y: number): void {
+  /** Sets the target ocean surface height (smoothly interpolated in `update`, or snapped immediately). */
+  setWaterLevel(y: number, immediate = false): void {
     this.targetWaterLevel = y;
+    if (immediate) {
+      this.currentWaterLevel = y;
+      this.waterMesh.position.y = y;
+    }
   }
 
   /** Animates ocean wave undulation and smoothly lerps water height toward `targetWaterLevel`. */

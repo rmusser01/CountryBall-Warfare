@@ -80,10 +80,24 @@ export class SoundEngine {
     const ctx = this.ensureContext();
     if (!ctx) return;
 
+    // Deduplicate drowning splash SFX when MatchEngine emits both UNIT_DROWNED and SPLASH at the same XZ
+    const splashCounts = new Map<string, number>();
+    for (const event of events) {
+      if (event.type === 'SPLASH') {
+        const key = `${Math.round(event.pos.x * 100)},${Math.round(event.pos.z * 100)}`;
+        splashCounts.set(key, (splashCounts.get(key) ?? 0) + 1);
+      }
+    }
+
     for (const event of events) {
       switch (event.type) {
         case 'EXPLOSION':
           this.playExplosion(event.radius);
+          break;
+        case 'WEAPON_FIRED':
+          if (event.weaponId === 'airstrike') {
+            this.playAirstrikeWhistle();
+          }
           break;
         case 'SHOTGUN_TRACE':
           this.playShotgun();
@@ -98,9 +112,18 @@ export class SoundEngine {
           this.playMineBeep();
           break;
         case 'SPLASH':
-        case 'UNIT_DROWNED':
           this.playSplash();
           break;
+        case 'UNIT_DROWNED': {
+          const key = `${Math.round(event.pos.x * 100)},${Math.round(event.pos.z * 100)}`;
+          const pending = splashCounts.get(key) ?? 0;
+          if (pending > 0) {
+            splashCounts.set(key, pending - 1);
+          } else {
+            this.playSplash();
+          }
+          break;
+        }
         case 'CRATE_COLLECTED':
           this.playCrateChime();
           break;
@@ -334,6 +357,37 @@ export class SoundEngine {
     noiseGain.connect(this.masterGain);
     noise.start(now);
     noise.stop(now + duration + 0.02);
+  }
+
+  private playAirstrikeWhistle(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const pitch = this.jitterPitch();
+    const duration = 0.95;
+
+    // Crisp descending airstrike bomb whistle sweep
+    const osc = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1750 * pitch, now);
+    osc.frequency.exponentialRampToValueAtTime(340 * pitch, now + duration);
+
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1600 * pitch, now);
+    filter.frequency.exponentialRampToValueAtTime(380 * pitch, now + duration);
+    filter.Q.setValueAtTime(2.5, now);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.22, now + 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + duration + 0.03);
   }
 
   private playShotgun(): void {

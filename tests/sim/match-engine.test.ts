@@ -789,4 +789,31 @@ describe('MatchEngine', () => {
     expect(engine.mines[0].grounded).toBe(true);
     expect(engine.mines[0].pos.y).toBeLessThan(12);
   });
+
+  it('locks weapon switching during TURN_END and CRATE_DROP phases', () => {
+    const grid = makeFlatIslandGrid(16);
+    const engine = new MatchEngine(makeConfig({ crateIntervalTurns: 1 }), grid);
+    stepUntil(engine, () => engine.phase === 'ACTING', 3);
+
+    // Weapon switching allowed in ACTING
+    engine.selectWeapon('grenade');
+    expect(engine.selectedWeapon).toBe('grenade');
+
+    // Enter TURN_END via skipTurn -> switching must be locked
+    engine.skipTurn();
+    expect(engine.phase).toBe('TURN_END');
+    engine.selectWeapon('bazooka');
+    expect(engine.selectedWeapon).toBe('grenade');
+    engine.cycleWeapon(1);
+    expect(engine.selectedWeapon).toBe('grenade');
+
+    // Advance into CRATE_DROP -> switching must remain locked
+    stepUntil(engine, () => engine.phase === 'CRATE_DROP', 3);
+    expect(engine.phase).toBe('CRATE_DROP');
+    const selectedInCrateDrop = engine.selectedWeapon;
+    engine.selectWeapon('shotgun');
+    expect(engine.selectedWeapon).toBe(selectedInCrateDrop);
+    engine.cycleWeapon(-1);
+    expect(engine.selectedWeapon).toBe(selectedInCrateDrop);
+  });
 });

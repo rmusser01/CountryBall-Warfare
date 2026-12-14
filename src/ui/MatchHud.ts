@@ -477,6 +477,8 @@ export class MatchHud {
       engine.isCharging ||
       engine.phase === 'RETREAT' ||
       engine.phase === 'RESOLVING' ||
+      engine.phase === 'TURN_END' ||
+      engine.phase === 'CRATE_DROP' ||
       engine.phase === 'MATCH_OVER';
 
     for (const id of WEAPON_ORDER) {

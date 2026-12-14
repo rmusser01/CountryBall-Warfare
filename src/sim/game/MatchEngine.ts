@@ -360,7 +360,13 @@ export class MatchEngine {
   }
 
   private isWeaponSwitchLocked(): boolean {
-    if (this.phase === 'RETREAT' || this.phase === 'RESOLVING' || this.phase === 'MATCH_OVER') {
+    if (
+      this.phase === 'RETREAT' ||
+      this.phase === 'RESOLVING' ||
+      this.phase === 'TURN_END' ||
+      this.phase === 'CRATE_DROP' ||
+      this.phase === 'MATCH_OVER'
+    ) {
       return true;
     }
     if (this.isCharging) return true;

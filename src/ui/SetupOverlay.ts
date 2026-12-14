@@ -26,7 +26,7 @@ const MIN_TEAMS = 2;
 const MAX_TEAMS = 4;
 const MIN_BALLS_PER_TEAM = 1;
 const MAX_BALLS_PER_TEAM = 5;
-const DEFAULT_CRATE_INTERVAL_TURNS = 3;
+const DEFAULT_CRATE_INTERVAL_TURNS = 2;
 
 const PRESETS: ReadonlyArray<{ id: IslandPreset; label: string }> = [
   { id: 'archipelago', label: 'Archipelago' },

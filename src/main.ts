@@ -154,6 +154,7 @@ function bootstrap(): void {
   // Input controller state
   const heldKeys = new Set<string>();
   let pendingJump = false;
+  let shiftDragged = false;
   let spaceReleaseSuppressed = false;
   let pendingAimDeltaYaw = 0;
   let pendingAimDeltaPitch = 0;
@@ -216,6 +217,7 @@ function bootstrap(): void {
   const resetInputState = (): void => {
     heldKeys.clear();
     pendingJump = false;
+    shiftDragged = false;
     spaceReleaseSuppressed = false;
     pendingAimDeltaYaw = 0;
     pendingAimDeltaPitch = 0;
@@ -251,7 +253,7 @@ function bootstrap(): void {
     diorama.mesher.setBiome(params.biome);
     generateIsland(previewGrid, params);
     diorama.mesher.syncDirtyChunks(previewGrid);
-    diorama.setWaterLevel(INITIAL_WATER_LEVEL);
+    diorama.setWaterLevel(INITIAL_WATER_LEVEL, true);
     previewGridDirty = false;
   };
 
@@ -422,7 +424,7 @@ function bootstrap(): void {
       hybridCamera.recenter(active.pos);
     }
 
-    diorama.setWaterLevel(engine.waterLevel);
+    diorama.setWaterLevel(engine.waterLevel, true);
     syncAllUnitVisuals(elapsedTime, 1.0);
     effects.syncEntities(engine, elapsedTime);
 
@@ -551,6 +553,9 @@ function bootstrap(): void {
     dragState.lastY = e.clientY;
     dragState.totalDist = 0;
     dragState.shift = e.shiftKey;
+    if (e.shiftKey || heldKeys.has('ShiftLeft') || heldKeys.has('ShiftRight')) {
+      shiftDragged = true;
+    }
 
     if (isAirstrikePlacementActive()) {
       airstrikeHoverTarget = raycastAirstrikeTarget(e.clientX, e.clientY);
@@ -574,6 +579,10 @@ function bootstrap(): void {
     dragState.lastX = e.clientX;
     dragState.lastY = e.clientY;
     dragState.totalDist += Math.hypot(dx, dy);
+
+    if (dragState.shift || e.shiftKey || heldKeys.has('ShiftLeft') || heldKeys.has('ShiftRight')) {
+      shiftDragged = true;
+    }
 
     if (hybridCamera.mode === 'behind') {
       // Behind-the-Ball: Left-drag or Right-drag directly steers aim yaw & pitch (cursor stays visible)
@@ -616,7 +625,13 @@ function bootstrap(): void {
         const fired = engine.fireAirstrike(hitPoint, airstrikeSweepYaw);
         if (fired) {
           airstrikeHoverTarget = null;
-          effects.setAirstrikePreview(false, null, airstrikeSweepYaw, engine.grid);
+          effects.setAirstrikePreview(
+            false,
+            null,
+            airstrikeSweepYaw,
+            engine.grid,
+            engine.waterLevel,
+          );
           processSimEvents(engine.drainEvents());
         }
       }
@@ -635,7 +650,7 @@ function bootstrap(): void {
       if (!engine || paused || endOverlay.isOpen()) return;
       e.preventDefault();
 
-      const lineMult = e.deltaMode === 1 ? 16 : 1;
+      const lineMult = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
       const rawDelta = e.deltaY * lineMult;
       // Trackpad pinch emits ctrlKey=true with finer deltas; mouse wheel & 2-finger scroll use standard scale
       const zoomScale = e.ctrlKey ? 0.28 : 0.06;
@@ -688,6 +703,10 @@ function bootstrap(): void {
       return;
     }
 
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+      shiftDragged = dragState.active;
+    }
+
     // Camera controls
     if (e.code === 'KeyC') {
       hybridCamera.toggleMode();
@@ -737,19 +756,21 @@ function bootstrap(): void {
       engine.skipTurn();
       return;
     }
-    if (
-      (e.code === 'KeyJ' ||
-        ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !dragState.active)) &&
-      isHumanControlling()
-    ) {
+    if (e.code === 'KeyJ' && isHumanControlling()) {
       pendingJump = true;
     }
   });
 
   window.addEventListener('keyup', (e) => {
-    heldKeys.delete(e.code);
+    const wasHeld = heldKeys.delete(e.code);
     if (e.code === 'Space') {
       spaceReleaseSuppressed = false;
+    }
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+      if (wasHeld && !shiftDragged && isHumanControlling()) {
+        pendingJump = true;
+      }
+      shiftDragged = false;
     }
   });
 
@@ -906,10 +927,17 @@ function bootstrap(): void {
           airstrikeHoverTarget,
           airstrikeSweepYaw,
           engine.grid,
+          engine.waterLevel,
         );
       } else {
         airstrikeHoverTarget = null;
-        effects.setAirstrikePreview(false, null, airstrikeSweepYaw, engine.grid);
+        effects.setAirstrikePreview(
+          false,
+          null,
+          airstrikeSweepYaw,
+          engine.grid,
+          engine.waterLevel,
+        );
       }
 
       effects.update(paused ? 0 : frameDt);

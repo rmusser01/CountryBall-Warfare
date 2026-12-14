@@ -248,4 +248,67 @@ describe('SoundEngine', () => {
     sound.dispose();
     expect(state.closed).toBe(true);
   });
+
+  it('deduplicates splash SFX when UNIT_DROWNED and SPLASH occur at the same XZ in one batch', () => {
+    const { MockAudioContext, state } = createMockAudioContextClass();
+    (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
+
+    const sound = new SoundEngine();
+    sound.unlock();
+
+    // Single drowning emits both UNIT_DROWNED and SPLASH at same XZ -> only 1 splash SFX
+    sound.handleEvents([
+      { type: 'UNIT_DROWNED', unitId: 'u1', pos: { x: 42.5, y: 5.2, z: 31.25 } },
+      { type: 'SPLASH', pos: { x: 42.5, y: 6.0, z: 31.25 } },
+    ]);
+    expect(state.bufferSources.length).toBe(1);
+    expect(state.oscillators.length).toBe(1);
+
+    // Two distinct drownings at different XZ -> 2 splash SFX (not 4)
+    sound.handleEvents([
+      { type: 'UNIT_DROWNED', unitId: 'u2', pos: { x: 10, y: 5.0, z: 20 } },
+      { type: 'SPLASH', pos: { x: 10, y: 6.0, z: 20 } },
+      { type: 'UNIT_DROWNED', unitId: 'u3', pos: { x: 80, y: 5.0, z: 90 } },
+      { type: 'SPLASH', pos: { x: 80, y: 6.0, z: 90 } },
+    ]);
+    expect(state.bufferSources.length).toBe(3);
+    expect(state.oscillators.length).toBe(3);
+
+    // Standalone UNIT_DROWNED without SPLASH still triggers 1 splash SFX
+    sound.handleEvents([
+      { type: 'UNIT_DROWNED', unitId: 'u4', pos: { x: 55, y: 5.0, z: 55 } },
+    ]);
+    expect(state.bufferSources.length).toBe(4);
+    expect(state.oscillators.length).toBe(4);
+
+    sound.dispose();
+  });
+
+  it('plays a descending whistle sweep on WEAPON_FIRED for airstrike only', () => {
+    const { MockAudioContext, state } = createMockAudioContextClass();
+    (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
+
+    const sound = new SoundEngine();
+    sound.unlock();
+
+    // Non-airstrike WEAPON_FIRED should not trigger the whistle
+    sound.handleEvents([
+      { type: 'WEAPON_FIRED', unitId: 'u1', weaponId: 'bazooka', pos: { x: 64, y: 18, z: 64 } },
+    ]);
+    expect(state.oscillators.length).toBe(0);
+
+    // Airstrike WEAPON_FIRED triggers descending whistle sweep
+    sound.handleEvents([
+      { type: 'WEAPON_FIRED', unitId: 'u1', weaponId: 'airstrike', pos: { x: 64, y: 18, z: 64 } },
+    ]);
+    expect(state.oscillators.length).toBe(1);
+    const whistle = state.oscillators[0];
+    const startFreq = whistle.frequency.setValueAtTime.mock.calls[0][0] as number;
+    const endFreq = whistle.frequency.exponentialRampToValueAtTime.mock.calls[0][0] as number;
+    expect(startFreq).toBeGreaterThan(1200);
+    expect(endFreq).toBeLessThan(500);
+    expect(startFreq).toBeGreaterThan(endFreq);
+
+    sound.dispose();
+  });
 });

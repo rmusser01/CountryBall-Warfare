@@ -334,9 +334,10 @@ export class CountryballMesh {
     this.groundRing.position.y = -UNIT_COLLISION_RADIUS + 0.06;
     this.root.add(this.groundRing);
 
-    // Build floating red active diamond indicator above head
+    // Build floating red active diamond indicator cleanly above the unit nameplate sprite
     this.activeIndicator = this.buildActiveIndicator();
-    this.indicatorBaseY = -UNIT_COLLISION_RADIUS + topY + 1.15;
+    this.indicatorBaseY =
+      -UNIT_COLLISION_RADIUS + Math.max(topY, nation.capsuleHeight) + 2.85;
     this.activeIndicator.position.y = this.indicatorBaseY;
     this.activeIndicator.visible = false;
     this.root.add(this.activeIndicator);

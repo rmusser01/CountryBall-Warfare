@@ -347,11 +347,14 @@ describe('CountryballMesh', () => {
         expect(mesh.root.visible).toBe(true);
       }
 
-      // Active diamond toggles cleanly
-      mesh.sync(unit, true, 1.5, 1.0);
-      expect(mesh.root.getObjectByName('active-diamond-indicator')?.visible).toBe(true);
+      // Active diamond toggles cleanly and stays >= 1.6 voxels above nameplate sprite
+      mesh.sync(unit, true, 0, 1.0);
+      const activeIndicator = mesh.root.getObjectByName('active-diamond-indicator');
+      expect(activeIndicator?.visible).toBe(true);
+      const nameplateLocalY = nation.capsuleHeight - UNIT_COLLISION_RADIUS + 1.15;
+      expect(activeIndicator!.position.y - nameplateLocalY).toBeGreaterThanOrEqual(1.6);
       mesh.sync(unit, false, 1.6, 1.0);
-      expect(mesh.root.getObjectByName('active-diamond-indicator')?.visible).toBe(false);
+      expect(activeIndicator?.visible).toBe(false);
 
       // Feet ground ring aligned with UNIT_COLLISION_RADIUS
       const ring = mesh.root.getObjectByName('team-ground-ring');

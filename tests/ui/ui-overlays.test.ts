@@ -315,6 +315,7 @@ describe('UI Overlays (Task 10)', () => {
       expect(qpConfig.teams[1].nations).toEqual(['germany', 'russia', 'nepal', 'reichtangle']);
       expect(qpConfig.teams[0].isCpu).toBe(false);
       expect(qpConfig.teams[1].isCpu).toBe(true);
+      expect(qpConfig.crateIntervalTurns).toBe(2);
 
       // Add up to 4 teams
       const addTeamBtn = parent.find(
@@ -420,6 +421,17 @@ describe('UI Overlays (Task 10)', () => {
       hud.update(engine, 'tabletop', false);
       const weaponLine = parent.find((el) => el.classList.contains('hud-line-weapon'))!;
       expect(weaponLine.textContent).toContain('1/2 shots');
+
+      // Weapon hotbar locks non-active slots during TURN_END and CRATE_DROP
+      engine.selectedWeapon = 'bazooka';
+      engine.shotgunShotsLeft = 2;
+      for (const lockedPhase of ['TURN_END', 'CRATE_DROP'] as const) {
+        engine.phase = lockedPhase;
+        hud.update(engine, 'tabletop', false);
+        const grenadeBtn = parent.find((el) => el.dataset.weaponId === 'grenade')!;
+        expect(grenadeBtn.disabled).toBe(true);
+        expect(grenadeBtn.classList.contains('locked')).toBe(true);
+      }
 
       hud.dispose();
     });

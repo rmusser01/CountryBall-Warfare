@@ -317,17 +317,23 @@ describe('Expanded Offensive Arsenal', () => {
     expect(blastX).toBeGreaterThan(75);
   });
 
-  it('Crate weapon pool draws from the expanded 14-weapon limited arsenal', () => {
+  it('Crate weapon pool draws from the expanded 20-weapon limited arsenal', () => {
     const seen = new Set<WeaponId>();
     const expectedNewPool = new Set<WeaponId>([
       'cluster',
       'mortar',
       'homing',
       'airstrike',
+      'napalm_strike',
       'sniper',
+      'smg',
+      'battle_axe',
       'banana',
       'holy_grenade',
       'poland_rocket',
+      'molotov',
+      'mustard_gas',
+      'sticky_clay',
       'dynamite',
       'mine',
       'blowtorch',

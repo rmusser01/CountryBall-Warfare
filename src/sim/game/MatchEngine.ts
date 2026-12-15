@@ -7,6 +7,7 @@ import { createRng } from '../voxel/Prng';
 import { findSpawnPoints } from '../voxel/SpawnValidator';
 import { VoxelGrid } from '../voxel/VoxelGrid';
 import { DEFAULT_FOG_VISION_RADIUS, FogOfWar } from './FogOfWar';
+import { GAS_CLOUD_RADIUS, HazardSystem } from './HazardSystem';
 import { getNationDef, pickQuip } from './Roster';
 import {
   AIM_PITCH_MAX,
@@ -21,6 +22,8 @@ import {
   type ActiveToolState,
   type CrateState,
   type CustomSpawnPin,
+  type FireEmberState,
+  type GasCloudState,
   type MatchConfig,
   type MatchStats,
   type MineState,
@@ -109,15 +112,48 @@ const HOMING_PROXIMITY_DETONATE = 1.4;
 const POLAND_CLIMB_SECONDS = 1.1;
 const POLAND_DIVE_SPEED = 52;
 
+const SMG_SHOT_COUNT = 10;
+const SMG_SHOT_INTERVAL = 0.08;
+const SMG_RANGE = 55;
+const SMG_SPREAD_RAD = 0.032;
+const SMG_RECOIL_PITCH = 0.014;
+
+const UPPERCUT_CARVE_RADIUS = 2.2;
+const UPPERCUT_RANGE_HORIZ = 2.8;
+const UPPERCUT_NEAR_DIST = 1.6;
+const UPPERCUT_DY_MIN = -1.5;
+const UPPERCUT_DY_MAX = 3.2;
+const UPPERCUT_CONE_DOT = 0.05;
+const UPPERCUT_SELF_LIFT = 13.0;
+const UPPERCUT_SELF_FWD = 3.0;
+
+const POKE_RANGE = 2.6;
+const POKE_CONE_DOT = 0.15;
+const POKE_NEAR_DIST = 1.2;
+
+const AXE_RANGE = 2.7;
+const AXE_CONE_DOT = 0.1;
+const AXE_NEAR_DIST = 1.2;
+
+const STICKY_SURFACE_OFFSET = 0.28;
+const MOLOTOV_EMBER_COUNT = 12;
+const NAPALM_EMBER_COUNT = 6;
+
 const CRATE_WEAPON_POOL: readonly WeaponId[] = [
   'cluster',
   'mortar',
   'homing',
   'airstrike',
+  'napalm_strike',
   'sniper',
+  'smg',
+  'battle_axe',
   'banana',
   'holy_grenade',
   'poland_rocket',
+  'molotov',
+  'mustard_gas',
+  'sticky_clay',
   'dynamite',
   'mine',
   'blowtorch',
@@ -248,6 +284,7 @@ export class MatchEngine {
 
   private readonly rng: () => number;
   private readonly events: SimEvent[] = [];
+  private readonly hazards = new HazardSystem();
   private nextEntitySeq = 1;
   private prevFireHeld = false;
   private chargeSuppressed = false;
@@ -578,6 +615,24 @@ export class MatchEngine {
     this.chargeRatio = 0;
     this.activeTool = null;
     this.shotgunPendingSecondShot = false;
+
+    this.hazards.applyTurnEndPoisonTicks(this.units, (unit, damage) => {
+      unit.eyeState = 'hurt';
+      this.events.push({
+        type: 'UNIT_DAMAGED',
+        unitId: unit.id,
+        pos: { ...unit.pos },
+        damage,
+        killed: false,
+        source: 'poison',
+      });
+      this.events.push({
+        type: 'POISON_TICK',
+        unitId: unit.id,
+        pos: { ...unit.pos },
+        amount: damage,
+      });
+    });
   }
 
   private isWeaponSwitchLocked(): boolean {
@@ -797,6 +852,83 @@ export class MatchEngine {
     return true;
   }
 
+  fireNapalmStrike(target: Vec3, sweepYaw: number): boolean {
+    if (this.phase !== 'ACTING' || this.activeTool !== null) return false;
+    if (this.selectedWeapon !== 'napalm_strike') return false;
+    if (
+      !Number.isFinite(target.x) ||
+      !Number.isFinite(target.y) ||
+      !Number.isFinite(target.z) ||
+      target.x < 0 ||
+      target.x >= this.grid.sizeX ||
+      target.z < 0 ||
+      target.z >= this.grid.sizeZ
+    ) {
+      return false;
+    }
+
+    const active = this.getActiveUnit();
+    const team = this.teams[this.activeTeamIndex];
+    if (!active || !active.alive || !team || team.ammo.napalm_strike <= 0) {
+      return false;
+    }
+
+    if (Number.isFinite(team.ammo.napalm_strike)) {
+      team.ammo.napalm_strike--;
+    }
+    const def = WEAPONS.napalm_strike;
+    const sx = Math.sin(sweepYaw);
+    const sz = Math.cos(sweepYaw);
+    const half = (AIRSTRIKE_BOMB_COUNT - 1) * 0.5;
+
+    for (let i = 0; i < AIRSTRIKE_BOMB_COUNT; i++) {
+      const offset = (i - half) * AIRSTRIKE_SPACING;
+      this.projectiles.push({
+        id: this.nextId('napalm'),
+        weaponId: 'napalm_strike',
+        ownerId: active.id,
+        pos: {
+          x: target.x + sx * offset,
+          y: this.grid.sizeY - 2,
+          z: target.z + sz * offset,
+        },
+        vel: { x: 0, y: AIRSTRIKE_DROP_SPEED, z: 0 },
+        fuse: DEFAULT_SAFETY_FUSE,
+        age: 0,
+        bounces: false,
+        bounceRestitution: 0,
+        windFactor: def.windFactor,
+        blastRadius: def.blastRadius,
+        maxDamage: def.maxDamage,
+        knockbackStrength: def.knockbackStrength,
+        isNapalmCanister: true,
+      });
+    }
+
+    this.stats.shotsFired++;
+    this.events.push({
+      type: 'WEAPON_FIRED',
+      unitId: active.id,
+      weaponId: 'napalm_strike',
+      pos: { ...active.pos },
+    });
+    this.emitQuip(active, 'fire');
+    this.enterResolving();
+    return true;
+  }
+
+  get fireEmbers(): readonly FireEmberState[] {
+    return this.hazards.fireEmbers;
+  }
+
+  get gasClouds(): readonly GasCloudState[] {
+    return this.hazards.gasClouds;
+  }
+
+  getHazardFocusPoint(): Vec3 | null {
+    return this.hazards.getFocusCentroid();
+  }
+
   drainEvents(): SimEvent[] {
     if (this.events.length === 0) return [];
     const drained = this.events.slice();
@@ -951,7 +1083,9 @@ export class MatchEngine {
       return;
     }
 
-    this.turnTimer = Math.max(0, this.turnTimer - dt);
+    if (this.activeTool?.kind !== 'smg') {
+      this.turnTimer = Math.max(0, this.turnTimer - dt);
+    }
 
     if (this.activeTool !== null) {
       this.stepActiveTool(active, input, dt);
@@ -1065,6 +1199,34 @@ export class MatchEngine {
       case 'bat':
         this.swingBat(active);
         break;
+      case 'uppercut':
+        this.performUppercut(active);
+        break;
+      case 'poke':
+        this.performPoke(active);
+        break;
+      case 'battle_axe':
+        this.performBattleAxe(active, team);
+        break;
+      case 'smg':
+        if (Number.isFinite(team.ammo.smg)) {
+          team.ammo.smg--;
+        }
+        this.activeTool = {
+          kind: 'smg',
+          shotsRemaining: SMG_SHOT_COUNT,
+          shotCooldown: 0,
+          shotsFired: 0,
+        };
+        this.stats.shotsFired++;
+        this.events.push({
+          type: 'WEAPON_FIRED',
+          unitId: active.id,
+          weaponId: 'smg',
+          pos: { ...active.pos },
+        });
+        this.emitQuip(active, 'fire');
+        break;
       case 'blowtorch':
         if (Number.isFinite(team.ammo.blowtorch)) {
           team.ammo.blowtorch--;
@@ -1130,6 +1292,9 @@ export class MatchEngine {
       case 'airstrike':
         // Fired explicitly via fireAirstrike(target, sweepYaw)
         break;
+      case 'napalm_strike':
+        // Fired explicitly via fireNapalmStrike(target, sweepYaw)
+        break;
       case 'bazooka':
       case 'mortar':
       case 'homing':
@@ -1138,6 +1303,9 @@ export class MatchEngine {
       case 'banana':
       case 'holy_grenade':
       case 'poland_rocket':
+      case 'molotov':
+      case 'mustard_gas':
+      case 'sticky_clay':
         // Handled in chargeable branch above
         break;
       case 'sniper':
@@ -1160,6 +1328,95 @@ export class MatchEngine {
       case 'jetpack':
         this.stepJetpack(active, tool, input, dt);
         break;
+      case 'smg':
+        this.stepSmg(active, tool, input, dt);
+        break;
+    }
+  }
+
+  private stepSmg(
+    active: UnitState,
+    tool: Extract<ActiveToolState, { kind: 'smg' }>,
+    input: PlayerInput,
+    dt: number,
+  ): void {
+    this.applyUnitLookAndHeading(active, input, dt, false);
+
+    const activeHpBefore = active.hp;
+    const unitStep = this.stepAllUnits({ x: 0, z: 0 }, false, dt);
+    this.stepCrates(dt);
+    this.checkCratePickups();
+    this.stepMines(dt, true);
+
+    const activeDamaged = unitStep.activeDamaged || active.hp < activeHpBefore || !active.alive;
+    if (activeDamaged) {
+      this.activeTool = null;
+      this.activeUnitDamagedThisTurn = true;
+      this.enterResolving();
+      return;
+    }
+
+    const def = WEAPONS.smg;
+    tool.shotCooldown -= dt;
+    while (tool.shotsRemaining > 0 && tool.shotCooldown <= 0) {
+      const origin: Vec3 = {
+        x: active.pos.x,
+        y: active.pos.y + 0.35,
+        z: active.pos.z,
+      };
+      const jitterYaw = (this.rng() * 2 - 1) * SMG_SPREAD_RAD;
+      const jitterPitch = (this.rng() * 2 - 1) * SMG_SPREAD_RAD;
+      const shotDir = getAimDirection(
+        active.aimYaw + jitterYaw,
+        clamp(active.aimPitch + jitterPitch, AIM_PITCH_MIN, AIM_PITCH_MAX),
+      );
+
+      const voxelHit = raycastVoxels(this.grid, origin, shotDir, SMG_RANGE);
+      const unitHit = raycastUnits(this.units, origin, shotDir, SMG_RANGE, active.id);
+
+      const hitUnitFirst =
+        unitHit !== null && (!voxelHit.hit || unitHit.distance <= voxelHit.distance);
+      const traceEnd = hitUnitFirst && unitHit ? unitHit.point : voxelHit.point;
+
+      this.events.push({
+        type: 'SMG_TRACE',
+        from: { ...origin },
+        to: { ...traceEnd },
+      });
+
+      if (hitUnitFirst && unitHit) {
+        this.applyDirectDamage(unitHit.unit, def.maxDamage, active.teamIndex, 'smg');
+        const kbDir = normalize3({ x: shotDir.x, y: shotDir.y + 0.25, z: shotDir.z });
+        unitHit.unit.vel.x += kbDir.x * def.knockbackStrength;
+        unitHit.unit.vel.y += kbDir.y * def.knockbackStrength;
+        unitHit.unit.vel.z += kbDir.z * def.knockbackStrength;
+        unitHit.unit.grounded = false;
+        unitHit.unit.settled = false;
+        unitHit.unit.sleepTimer = 0;
+        unitHit.unit.fallStartY = unitHit.unit.pos.y;
+        this.triggerChainReactions(unitHit.point, def.blastRadius, active.teamIndex);
+      } else if (voxelHit.hit) {
+        this.grid.carveCrater(voxelHit.point, def.blastRadius);
+        this.revealExplosionToTeams(voxelHit.point, def.blastRadius, active.teamIndex);
+        this.triggerChainReactions(voxelHit.point, def.blastRadius, active.teamIndex);
+      }
+
+      active.aimPitch = clamp(active.aimPitch + SMG_RECOIL_PITCH, AIM_PITCH_MIN, AIM_PITCH_MAX);
+      tool.shotsRemaining--;
+      tool.shotsFired++;
+      tool.shotCooldown += SMG_SHOT_INTERVAL;
+
+      if (!active.alive || active.hp < activeHpBefore) {
+        this.activeTool = null;
+        this.activeUnitDamagedThisTurn = true;
+        this.enterResolving();
+        return;
+      }
+    }
+
+    if (tool.shotsRemaining <= 0) {
+      this.activeTool = null;
+      this.enterResolving();
     }
   }
 
@@ -1636,6 +1893,9 @@ export class MatchEngine {
       holySinging: isHoly ? false : undefined,
       homingTarget,
       homingElapsed: weaponId === 'homing' ? 0 : undefined,
+      isMolotov: weaponId === 'molotov' || undefined,
+      isMustardGas: weaponId === 'mustard_gas' || undefined,
+      isStickyClay: weaponId === 'sticky_clay' || undefined,
     });
 
     this.isCharging = false;
@@ -1918,6 +2178,193 @@ export class MatchEngine {
     this.enterResolving();
   }
 
+  private performUppercut(active: UnitState): void {
+    const def = WEAPONS.uppercut;
+    const fwd: Vec3 = {
+      x: Math.sin(active.aimYaw),
+      y: 0,
+      z: Math.cos(active.aimYaw),
+    };
+
+    const carvePos: Vec3 = {
+      x: active.pos.x + fwd.x * 0.6,
+      y: active.pos.y + 2.0,
+      z: active.pos.z + fwd.z * 0.6,
+    };
+    this.grid.carveCrater(carvePos, UPPERCUT_CARVE_RADIUS);
+    this.revealExplosionToTeams(carvePos, UPPERCUT_CARVE_RADIUS, active.teamIndex);
+
+    active.vel.x += fwd.x * UPPERCUT_SELF_FWD;
+    active.vel.y = UPPERCUT_SELF_LIFT;
+    active.vel.z += fwd.z * UPPERCUT_SELF_FWD;
+    active.grounded = false;
+    active.settled = false;
+    active.sleepTimer = 0;
+    active.fallStartY = active.pos.y;
+
+    const launchDir = normalize3({ x: fwd.x * 0.55, y: 0.85, z: fwd.z * 0.55 });
+    let firstHitUnitId: string | undefined;
+
+    for (const target of this.units) {
+      if (!target.alive || target.id === active.id) continue;
+      const dx = target.pos.x - active.pos.x;
+      const dy = target.pos.y - active.pos.y;
+      const dz = target.pos.z - active.pos.z;
+      const horizDist = Math.hypot(dx, dz);
+      if (horizDist > UPPERCUT_RANGE_HORIZ) continue;
+      if (dy < UPPERCUT_DY_MIN || dy > UPPERCUT_DY_MAX) continue;
+
+      if (horizDist > UPPERCUT_NEAR_DIST) {
+        const dot = (dx * fwd.x + dz * fwd.z) / horizDist;
+        if (dot < UPPERCUT_CONE_DOT) continue;
+      }
+
+      if (firstHitUnitId === undefined) {
+        firstHitUnitId = target.id;
+      }
+      this.applyDirectDamage(target, def.maxDamage, active.teamIndex, 'uppercut');
+      target.vel.x += launchDir.x * def.knockbackStrength;
+      target.vel.y += launchDir.y * def.knockbackStrength;
+      target.vel.z += launchDir.z * def.knockbackStrength;
+      target.grounded = false;
+      target.settled = false;
+      target.sleepTimer = 0;
+      target.fallStartY = target.pos.y;
+    }
+
+    this.stats.shotsFired++;
+    this.events.push({
+      type: 'WEAPON_FIRED',
+      unitId: active.id,
+      weaponId: 'uppercut',
+      pos: { ...active.pos },
+    });
+    this.events.push({
+      type: 'MELEE_STRIKE',
+      kind: 'uppercut',
+      unitId: active.id,
+      pos: { ...active.pos },
+      dir: { ...fwd },
+      hitUnitId: firstHitUnitId,
+    });
+    this.emitQuip(active, 'fire');
+    this.enterResolving();
+  }
+
+  private findNearestFrontUnit(
+    active: UnitState,
+    fwd: Vec3,
+    maxDist: number,
+    minDot: number,
+    nearDist: number,
+  ): UnitState | null {
+    let best: UnitState | null = null;
+    let bestDist = maxDist;
+
+    for (const target of this.units) {
+      if (!target.alive || target.id === active.id) continue;
+      const dx = target.pos.x - active.pos.x;
+      const dy = target.pos.y - active.pos.y;
+      const dz = target.pos.z - active.pos.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist > bestDist) continue;
+
+      if (dist > nearDist) {
+        const dot = (dx * fwd.x + dz * fwd.z) / dist;
+        if (dot < minDot) continue;
+      }
+
+      best = target;
+      bestDist = dist;
+    }
+
+    return best;
+  }
+
+  private performPoke(active: UnitState): void {
+    const def = WEAPONS.poke;
+    const fwd: Vec3 = {
+      x: Math.sin(active.aimYaw),
+      y: 0,
+      z: Math.cos(active.aimYaw),
+    };
+    const target = this.findNearestFrontUnit(active, fwd, POKE_RANGE, POKE_CONE_DOT, POKE_NEAR_DIST);
+
+    if (target) {
+      const pushDir = normalize3({ x: fwd.x, y: 0.25, z: fwd.z });
+      target.vel.x += pushDir.x * def.knockbackStrength;
+      target.vel.y += pushDir.y * def.knockbackStrength;
+      target.vel.z += pushDir.z * def.knockbackStrength;
+      target.grounded = false;
+      target.settled = false;
+      target.sleepTimer = 0;
+      target.fallStartY = target.pos.y;
+    }
+
+    this.stats.shotsFired++;
+    this.events.push({
+      type: 'WEAPON_FIRED',
+      unitId: active.id,
+      weaponId: 'poke',
+      pos: { ...active.pos },
+    });
+    this.events.push({
+      type: 'MELEE_STRIKE',
+      kind: 'poke',
+      unitId: active.id,
+      pos: { ...active.pos },
+      dir: { ...fwd },
+      hitUnitId: target?.id,
+    });
+    this.emitQuip(active, 'fire');
+    this.enterResolving();
+  }
+
+  private performBattleAxe(active: UnitState, team: TeamState): void {
+    const def = WEAPONS.battle_axe;
+    if (Number.isFinite(team.ammo.battle_axe)) {
+      team.ammo.battle_axe--;
+    }
+
+    const fwd: Vec3 = {
+      x: Math.sin(active.aimYaw),
+      y: 0,
+      z: Math.cos(active.aimYaw),
+    };
+    const target = this.findNearestFrontUnit(active, fwd, AXE_RANGE, AXE_CONE_DOT, AXE_NEAR_DIST);
+
+    if (target) {
+      const dmg = Math.max(1, Math.floor(target.hp / 2));
+      this.applyDirectDamage(target, dmg, active.teamIndex, 'battle_axe');
+      const kbDir = normalize3({ x: fwd.x, y: 0.3, z: fwd.z });
+      target.vel.x += kbDir.x * def.knockbackStrength;
+      target.vel.y += kbDir.y * def.knockbackStrength;
+      target.vel.z += kbDir.z * def.knockbackStrength;
+      target.grounded = false;
+      target.settled = false;
+      target.sleepTimer = 0;
+      target.fallStartY = target.pos.y;
+    }
+
+    this.stats.shotsFired++;
+    this.events.push({
+      type: 'WEAPON_FIRED',
+      unitId: active.id,
+      weaponId: 'battle_axe',
+      pos: { ...active.pos },
+    });
+    this.events.push({
+      type: 'MELEE_STRIKE',
+      kind: 'battle_axe',
+      unitId: active.id,
+      pos: { ...active.pos },
+      dir: { ...fwd },
+      hitUnitId: target?.id,
+    });
+    this.emitQuip(active, 'fire');
+    this.enterResolving();
+  }
+
   private stepRetreat(input: PlayerInput, dt: number): void {
     const active = this.getActiveUnit();
     this.retreatTimer = Math.max(0, this.retreatTimer - dt);
@@ -1952,6 +2399,7 @@ export class MatchEngine {
     this.resolveIdleTimer += dt;
 
     this.stepProjectiles(dt);
+    this.stepHazards(dt);
     this.stepMines(dt, true);
     this.stepCrates(dt);
     this.stepAllUnits({ x: 0, z: 0 }, false, dt);
@@ -1964,6 +2412,7 @@ export class MatchEngine {
     }
 
     const noProjectiles = this.projectiles.length === 0;
+    const noActiveHazards = !this.hazards.hasActiveHazards();
     const noTriggeredMines = this.mines.every((m) => !m.triggered);
     const allUnitsSettled = this.units.every((u) => !u.alive || u.settled);
     const allMinesGrounded = this.mines.every((m) => m.grounded);
@@ -1971,6 +2420,7 @@ export class MatchEngine {
 
     if (
       noProjectiles &&
+      noActiveHazards &&
       noTriggeredMines &&
       allUnitsSettled &&
       allMinesGrounded &&
@@ -1980,9 +2430,70 @@ export class MatchEngine {
     }
   }
 
+  private stepHazards(dt: number): void {
+    if (!this.hazards.hasActiveHazards()) return;
+    this.hazards.step(dt, this.grid, this.units, this.mines, this.waterLevel, this.wind, {
+      onFireDamage: (unit, amount, _emberPos, ownerTeamIndex) => {
+        this.applyDirectDamage(
+          unit,
+          amount,
+          ownerTeamIndex >= 0 ? ownerTeamIndex : null,
+          'fire',
+        );
+        this.events.push({
+          type: 'FIRE_TICK',
+          unitId: unit.id,
+          pos: { ...unit.pos },
+          amount,
+        });
+      },
+      onGasPoison: (unit, amount, _cloudPos, ownerTeamIndex) => {
+        if (amount > 0) {
+          unit.hp = Math.max(1, unit.hp - amount);
+          unit.hurtTimer = 0.6;
+          unit.eyeState = 'hurt';
+          if (
+            ownerTeamIndex >= 0 &&
+            ownerTeamIndex < this.stats.totalDamageByTeam.length &&
+            ownerTeamIndex !== unit.teamIndex
+          ) {
+            this.stats.totalDamageByTeam[ownerTeamIndex] += amount;
+          }
+          if (amount > this.stats.biggestSingleHit.damage) {
+            this.stats.biggestSingleHit = { unitName: unit.name, damage: amount };
+          }
+          this.events.push({
+            type: 'UNIT_DAMAGED',
+            unitId: unit.id,
+            pos: { ...unit.pos },
+            damage: amount,
+            killed: false,
+            source: 'poison',
+          });
+        }
+        this.events.push({
+          type: 'POISON_TICK',
+          unitId: unit.id,
+          pos: { ...unit.pos },
+          amount,
+        });
+      },
+      onMineTriggered: (mine) => {
+        mine.fuseTimer = MINE_FUSE_TIME;
+        this.resolveIdleTimer = 0;
+        this.events.push({
+          type: 'MINE_TRIGGERED',
+          mineId: mine.id,
+          pos: { ...mine.pos },
+        });
+      },
+    });
+  }
+
   private forceSettleResolving(): void {
-    // Force-clear any stuck projectiles and triggered mines so turns never soft-lock
+    // Force-clear any stuck projectiles, active hazards, and triggered mines so turns never soft-lock
     this.projectiles.length = 0;
+    this.hazards.clear();
     for (let i = this.mines.length - 1; i >= 0; i--) {
       if (this.mines[i].triggered) {
         this.mines.splice(i, 1);
@@ -2264,6 +2775,25 @@ export class MatchEngine {
     const newlySpawned: ProjectileState[] = [];
 
     for (const proj of this.projectiles) {
+      if (proj.isStickyClay && proj.stuck) {
+        if (
+          proj.stuckVoxel &&
+          !this.grid.isSolid(proj.stuckVoxel.x, proj.stuckVoxel.y, proj.stuckVoxel.z)
+        ) {
+          proj.stuck = false;
+          proj.stuckVoxel = undefined;
+        } else {
+          proj.age += dt;
+          proj.fuse -= dt;
+          if (proj.fuse <= 0) {
+            this.detonateProjectile(proj, newlySpawned);
+            continue;
+          }
+          remaining.push(proj);
+          continue;
+        }
+      }
+
       if (proj.weaponId === 'dynamite') {
         proj.age += dt;
         proj.fuse -= dt;
@@ -2376,6 +2906,37 @@ export class MatchEngine {
         continue;
       }
 
+      if (proj.isStickyClay) {
+        if (res.hit && res.hitUnitId) {
+          this.detonateProjectile(proj, newlySpawned);
+          continue;
+        }
+        if (res.hit && res.hitPoint) {
+          const n = res.normal ?? { x: 0, y: 1, z: 0 };
+          proj.pos = {
+            x: res.hitPoint.x + n.x * STICKY_SURFACE_OFFSET,
+            y: res.hitPoint.y + n.y * STICKY_SURFACE_OFFSET,
+            z: res.hitPoint.z + n.z * STICKY_SURFACE_OFFSET,
+          };
+          proj.vel = { x: 0, y: 0, z: 0 };
+          proj.stuck = true;
+          proj.stuckVoxel = res.hitVoxel ? { ...res.hitVoxel } : undefined;
+          this.events.push({ type: 'STICKY_ATTACH', pos: { ...proj.pos } });
+          if (proj.fuse <= 0) {
+            this.detonateProjectile(proj, newlySpawned);
+            continue;
+          }
+          remaining.push(proj);
+          continue;
+        }
+        if (proj.fuse <= 0) {
+          this.detonateProjectile(proj, newlySpawned);
+          continue;
+        }
+        remaining.push(proj);
+        continue;
+      }
+
       if (proj.bounces) {
         // Timed bouncing explosives (grenade, cluster, banana, holy grenade) wait for fuse; deflect gently off units
         if (res.hit) {
@@ -2415,6 +2976,42 @@ export class MatchEngine {
   private detonateProjectile(proj: ProjectileState, newlySpawned: ProjectileState[]): void {
     const owner = this.units.find((u) => u.id === proj.ownerId);
     const attackerTeam = owner ? owner.teamIndex : null;
+    const ownerTeamIndex = attackerTeam ?? -1;
+
+    if (proj.isMolotov) {
+      this.events.push({
+        type: 'FIRE_SHATTER',
+        pos: { ...proj.pos },
+        count: MOLOTOV_EMBER_COUNT,
+      });
+      this.hazards.spawnFireBurst(proj.pos, MOLOTOV_EMBER_COUNT, ownerTeamIndex, this.rng);
+      this.triggerExplosion(proj.pos, 1.8, 10, 10, attackerTeam, 'molotov');
+      return;
+    }
+
+    if (proj.isNapalmCanister) {
+      this.events.push({
+        type: 'FIRE_SHATTER',
+        pos: { ...proj.pos },
+        count: NAPALM_EMBER_COUNT,
+      });
+      this.hazards.spawnFireBurst(proj.pos, NAPALM_EMBER_COUNT, ownerTeamIndex, this.rng);
+      this.triggerExplosion(proj.pos, 2.0, 12, 10, attackerTeam, 'napalm_strike');
+      return;
+    }
+
+    if (proj.isMustardGas) {
+      this.events.push({
+        type: 'GAS_RELEASE',
+        pos: { ...proj.pos },
+        radius: GAS_CLOUD_RADIUS,
+      });
+      this.hazards.spawnGasCloud(proj.pos, ownerTeamIndex);
+      this.revealExplosionToTeams(proj.pos, GAS_CLOUD_RADIUS, attackerTeam);
+      this.resolveIdleTimer = 0;
+      return;
+    }
+
     const knockback = proj.knockbackStrength ?? WEAPONS[proj.weaponId].knockbackStrength;
 
     this.triggerExplosion(
@@ -2647,6 +3244,7 @@ export class MatchEngine {
 
       if (crate.kind === 'health') {
         collector.hp = Math.min(collector.maxHp, collector.hp + CRATE_HEALTH_AMOUNT);
+        collector.poisoned = false;
       } else if (crate.weaponId) {
         const team = this.teams[collector.teamIndex];
         if (team && Number.isFinite(team.ammo[crate.weaponId])) {
@@ -2883,6 +3481,7 @@ export class MatchEngine {
         (this.isCharging ||
           this.selectedWeapon === 'shotgun' ||
           this.selectedWeapon === 'sniper' ||
+          this.selectedWeapon === 'smg' ||
           this.selectedWeapon === 'bazooka')
       ) {
         unit.eyeState = 'aiming';

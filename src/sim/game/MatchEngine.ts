@@ -89,7 +89,39 @@ const JETPACK_THRUST_ACCEL = 48; // offsets GRAVITY=32 for crisp +16 upward clim
 const JETPACK_MAX_UP_SPEED = 11.5;
 const JETPACK_STEER_SPEED = 11.5;
 
-const CRATE_WEAPON_POOL: readonly WeaponId[] = ['cluster', 'airstrike', 'dynamite', 'mine'];
+const SNIPER_RANGE = 105;
+const MORTAR_SHRAPNEL_COUNT = 4;
+const MORTAR_SHRAPNEL_RADIUS = 2.4;
+const MORTAR_SHRAPNEL_DAMAGE = 18;
+const MORTAR_SHRAPNEL_KNOCKBACK = 15;
+const BANANA_MINI_COUNT = 6;
+const BANANA_MINI_RADIUS = 3.8;
+const BANANA_MINI_DAMAGE = 40;
+const BANANA_MINI_KNOCKBACK = 26;
+const HOLY_CHOIR_DURATION = 1.4;
+const HOMING_CLIMB_SECONDS = 0.35;
+const HOMING_MAX_STEER_SECONDS = 3.5;
+const HOMING_TURN_RATE = 4.5;
+const HOMING_PROXIMITY_DETONATE = 1.4;
+const POLAND_CLIMB_SECONDS = 1.1;
+const POLAND_DIVE_SPEED = 52;
+
+const CRATE_WEAPON_POOL: readonly WeaponId[] = [
+  'cluster',
+  'mortar',
+  'homing',
+  'airstrike',
+  'sniper',
+  'banana',
+  'holy_grenade',
+  'poland_rocket',
+  'dynamite',
+  'mine',
+  'blowtorch',
+  'drill',
+  'jetpack',
+  'teleport',
+];
 
 interface PendingExplosion {
   pos: Vec3;
@@ -132,9 +164,44 @@ function distance3(a: Vec3, b: Vec3): number {
   return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 }
 
+function rotateDirectionToward(curDir: Vec3, targetDir: Vec3, maxAngle: number): Vec3 {
+  const dot = clamp(
+    curDir.x * targetDir.x + curDir.y * targetDir.y + curDir.z * targetDir.z,
+    -1,
+    1,
+  );
+  const angle = Math.acos(dot);
+  if (angle <= maxAngle || angle < 1e-6) {
+    return targetDir;
+  }
+  if (angle < Math.PI - 1e-4) {
+    const sinA = Math.sin(angle);
+    const w0 = Math.sin(angle - maxAngle) / sinA;
+    const w1 = Math.sin(maxAngle) / sinA;
+    return normalize3({
+      x: curDir.x * w0 + targetDir.x * w1,
+      y: curDir.y * w0 + targetDir.y * w1,
+      z: curDir.z * w0 + targetDir.z * w1,
+    });
+  }
+  const ref = Math.abs(curDir.y) < 0.9 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
+  const ortho = normalize3({
+    x: curDir.y * ref.z - curDir.z * ref.y,
+    y: curDir.z * ref.x - curDir.x * ref.z,
+    z: curDir.x * ref.y - curDir.y * ref.x,
+  });
+  const c = Math.cos(maxAngle);
+  const s = Math.sin(maxAngle);
+  return normalize3({
+    x: curDir.x * c + ortho.x * s,
+    y: curDir.y * c + ortho.y * s,
+    z: curDir.z * c + ortho.z * s,
+  });
+}
+
 /**
  * Authoritative pure-TypeScript match simulation engine.
- * Drives the full turn state machine, all 8 weapons, mines, crates, wind, and Sudden Death.
+ * Drives the full turn state machine, all 18 weapons & tools, mines, crates, wind, and Sudden Death.
  */
 export class MatchEngine {
   readonly grid: VoxelGrid;
@@ -170,6 +237,7 @@ export class MatchEngine {
   shotgunShotsLeft: number = WEAPONS.shotgun.shotsPerTurn;
   activeTool: ActiveToolState | null = null;
   jetpackUsedThisTurn = false;
+  homingTarget: Vec3 | null = null;
   suddenDeathActive = false;
   winnerTeamIndex: number | null = null;
   isDraw = false;
@@ -354,6 +422,7 @@ export class MatchEngine {
     this.chargeSuppressed = false;
     this.activeTool = null;
     this.jetpackUsedThisTurn = false;
+    this.homingTarget = null;
 
     if (this.activeUnitId) {
       this.events.push({
@@ -477,6 +546,14 @@ export class MatchEngine {
         this.chargeSuppressed = true;
       }
     }
+  }
+
+  setHomingTarget(target: Vec3): void {
+    this.homingTarget = { x: target.x, y: target.y, z: target.z };
+  }
+
+  clearHomingTarget(): void {
+    this.homingTarget = null;
   }
 
   detachJetpack(): boolean {
@@ -960,6 +1037,7 @@ export class MatchEngine {
         // Handled in chargeable branch above
         break;
       case 'sniper':
+        this.fireSniper(active, team);
         break;
     }
   }
@@ -1341,6 +1419,67 @@ export class MatchEngine {
       team.ammo[weaponId]--;
     }
 
+    if (weaponId === 'poland_rocket') {
+      const dist = def.minSpeed + (def.maxSpeed - def.minSpeed) * clamp(this.chargeRatio, 0, 1);
+      const wobbleX = (this.rng() * 2 - 1) * 3;
+      const wobbleZ = (this.rng() * 2 - 1) * 3;
+      const targetX = clamp(
+        active.pos.x + Math.sin(active.aimYaw) * dist + wobbleX,
+        4,
+        this.grid.sizeX - 5,
+      );
+      const targetZ = clamp(
+        active.pos.z + Math.cos(active.aimYaw) * dist + wobbleZ,
+        4,
+        this.grid.sizeZ - 5,
+      );
+      const surfaceY = this.grid.getSurfaceY(targetX, targetZ);
+      const targetY = surfaceY >= 0 ? surfaceY + 1 : this.waterLevel;
+      const spawnPos: Vec3 = {
+        x: active.pos.x,
+        y: active.pos.y + 1.2,
+        z: active.pos.z,
+      };
+
+      this.projectiles.push({
+        id: this.nextId('proj'),
+        weaponId,
+        ownerId: active.id,
+        pos: spawnPos,
+        vel: { x: 0, y: 26, z: 0 },
+        fuse: DEFAULT_SAFETY_FUSE,
+        age: 0,
+        bounces: false,
+        bounceRestitution: 0,
+        windFactor: 0,
+        blastRadius: def.blastRadius,
+        maxDamage: def.maxDamage,
+        knockbackStrength: def.knockbackStrength,
+        polandPhase: 'climb',
+        polandTarget: { x: targetX, y: targetY, z: targetZ },
+        polandSpinPhase: 0,
+        gravityScale: 0,
+      });
+
+      this.isCharging = false;
+      this.chargeRatio = 0;
+      this.stats.shotsFired++;
+      this.events.push({
+        type: 'WEAPON_FIRED',
+        unitId: active.id,
+        weaponId,
+        pos: { ...spawnPos },
+      });
+      this.events.push({
+        type: 'SPEECH',
+        unitId: active.id,
+        text: 'POLAN CAN INTO SPACE?!',
+        teamColor: team.color,
+      });
+      this.enterResolving();
+      return;
+    }
+
     const aimDir = getAimDirection(active.aimYaw, active.aimPitch);
     const speed = def.minSpeed + (def.maxSpeed - def.minSpeed) * clamp(this.chargeRatio, 0, 1);
 
@@ -1358,6 +1497,14 @@ export class MatchEngine {
       ? baseOrigin
       : offsetOrigin;
 
+    const isHoly = weaponId === 'holy_grenade';
+    const fuse = isHoly ? def.defaultFuse : def.hasFuse ? this.fuseSeconds : DEFAULT_SAFETY_FUSE;
+    const homingTarget =
+      weaponId === 'homing' && this.homingTarget ? { ...this.homingTarget } : undefined;
+    if (weaponId === 'homing') {
+      this.homingTarget = null;
+    }
+
     this.projectiles.push({
       id: this.nextId('proj'),
       weaponId,
@@ -1368,7 +1515,7 @@ export class MatchEngine {
         y: aimDir.y * speed,
         z: aimDir.z * speed,
       },
-      fuse: def.hasFuse ? this.fuseSeconds : DEFAULT_SAFETY_FUSE,
+      fuse,
       age: 0,
       bounces: def.bounces,
       bounceRestitution: def.bounceRestitution,
@@ -1377,6 +1524,12 @@ export class MatchEngine {
       maxDamage: def.maxDamage,
       knockbackStrength: def.knockbackStrength,
       isClusterParent: weaponId === 'cluster',
+      isMortarParent: weaponId === 'mortar',
+      isBananaParent: weaponId === 'banana',
+      isHolyGrenade: isHoly || undefined,
+      holySinging: isHoly ? false : undefined,
+      homingTarget,
+      homingElapsed: weaponId === 'homing' ? 0 : undefined,
     });
 
     this.isCharging = false;
@@ -1389,6 +1542,74 @@ export class MatchEngine {
       pos: { ...spawnPos },
     });
     this.emitQuip(active, 'fire');
+    this.enterResolving();
+  }
+
+  private fireSniper(active: UnitState, team: TeamState): void {
+    const def = WEAPONS.sniper;
+    if (Number.isFinite(team.ammo.sniper)) {
+      team.ammo.sniper--;
+    }
+
+    const origin: Vec3 = {
+      x: active.pos.x,
+      y: active.pos.y + 0.35,
+      z: active.pos.z,
+    };
+    const dir = getAimDirection(active.aimYaw, active.aimPitch);
+    const voxelHit = raycastVoxels(this.grid, origin, dir, SNIPER_RANGE);
+    const unitHit = raycastUnits(this.units, origin, dir, SNIPER_RANGE, active.id);
+
+    const hitUnitFirst =
+      unitHit !== null && (!voxelHit.hit || unitHit.distance <= voxelHit.distance);
+    const traceEnd = hitUnitFirst && unitHit ? unitHit.point : voxelHit.point;
+
+    this.stats.shotsFired++;
+    this.events.push({
+      type: 'WEAPON_FIRED',
+      unitId: active.id,
+      weaponId: 'sniper',
+      pos: { ...origin },
+    });
+    this.events.push({
+      type: 'SNIPER_TRACE',
+      from: { ...origin },
+      to: { ...traceEnd },
+    });
+    this.emitQuip(active, 'fire');
+
+    if (hitUnitFirst && unitHit) {
+      this.applyDirectDamage(unitHit.unit, def.maxDamage, active.teamIndex, 'sniper');
+      const kbDir = normalize3({ x: dir.x, y: dir.y + SHOTGUN_LIFT, z: dir.z });
+      unitHit.unit.vel.x += kbDir.x * def.knockbackStrength;
+      unitHit.unit.vel.y += kbDir.y * def.knockbackStrength;
+      unitHit.unit.vel.z += kbDir.z * def.knockbackStrength;
+      unitHit.unit.grounded = false;
+      unitHit.unit.settled = false;
+      unitHit.unit.sleepTimer = 0;
+      unitHit.unit.fallStartY = unitHit.unit.pos.y;
+
+      const { rubble } = this.grid.carveCrater(unitHit.point, def.blastRadius);
+      this.revealExplosionToTeams(unitHit.point, def.blastRadius, active.teamIndex);
+      this.events.push({
+        type: 'EXPLOSION',
+        pos: { ...unitHit.point },
+        radius: def.blastRadius,
+        maxDamage: def.maxDamage,
+        rubble,
+      });
+      this.triggerChainReactions(unitHit.point, def.blastRadius, active.teamIndex);
+    } else if (voxelHit.hit) {
+      this.triggerExplosion(
+        voxelHit.point,
+        def.blastRadius,
+        def.maxDamage,
+        def.knockbackStrength,
+        active.teamIndex,
+        'sniper',
+      );
+    }
+
     this.enterResolving();
   }
 
@@ -1960,6 +2181,74 @@ export class MatchEngine {
         continue;
       }
 
+      // Homing Missile active guidance
+      if (proj.weaponId === 'homing' && proj.homingTarget && proj.age >= HOMING_CLIMB_SECONDS) {
+        proj.homingElapsed = (proj.homingElapsed ?? 0) + dt;
+        if (proj.homingElapsed <= HOMING_MAX_STEER_SECONDS) {
+          if (distance3(proj.pos, proj.homingTarget) <= HOMING_PROXIMITY_DETONATE) {
+            this.detonateProjectile(proj, newlySpawned);
+            continue;
+          }
+          const toTarget = normalize3({
+            x: proj.homingTarget.x - proj.pos.x,
+            y: proj.homingTarget.y - proj.pos.y,
+            z: proj.homingTarget.z - proj.pos.z,
+          });
+          const curSpeed = Math.max(24, Math.hypot(proj.vel.x, proj.vel.y, proj.vel.z));
+          const curDir = normalize3(proj.vel);
+          const nextDir = rotateDirectionToward(curDir, toTarget, HOMING_TURN_RATE * dt);
+          proj.vel.x = nextDir.x * curSpeed;
+          proj.vel.y = nextDir.y * curSpeed;
+          proj.vel.z = nextDir.z * curSpeed;
+          proj.gravityScale = 0.08;
+        } else {
+          proj.gravityScale = 1;
+        }
+      }
+
+      // Poland Space Rocket corkscrew climb -> apex sputter -> nose-dive
+      if (proj.weaponId === 'poland_rocket' && proj.polandPhase === 'climb') {
+        if (proj.age >= POLAND_CLIMB_SECONDS) {
+          proj.polandPhase = 'dive';
+          this.events.push({
+            type: 'POLAND_ROCKET_APEX',
+            pos: { ...proj.pos },
+            ownerId: proj.ownerId,
+          });
+          const owner = this.units.find((u) => u.id === proj.ownerId);
+          const ownerTeam = owner ? this.teams[owner.teamIndex] : undefined;
+          this.events.push({
+            type: 'SPEECH',
+            unitId: proj.ownerId,
+            text: 'oh kurwa...',
+            teamColor: ownerTeam ? ownerTeam.color : '#ffffff',
+          });
+          if (proj.polandTarget) {
+            const sy = this.grid.getSurfaceY(proj.polandTarget.x, proj.polandTarget.z);
+            const aimTarget: Vec3 = {
+              x: proj.polandTarget.x,
+              y: sy >= 0 ? sy + 1 : this.waterLevel,
+              z: proj.polandTarget.z,
+            };
+            const diveDir = normalize3({
+              x: aimTarget.x - proj.pos.x,
+              y: aimTarget.y - proj.pos.y,
+              z: aimTarget.z - proj.pos.z,
+            });
+            proj.vel.x = diveDir.x * POLAND_DIVE_SPEED;
+            proj.vel.y = diveDir.y * POLAND_DIVE_SPEED;
+            proj.vel.z = diveDir.z * POLAND_DIVE_SPEED;
+          }
+          proj.gravityScale = 0.25;
+        } else {
+          proj.gravityScale = 0;
+          proj.polandSpinPhase = (proj.polandSpinPhase ?? 0) + dt * 16;
+          proj.vel.x = Math.cos(proj.polandSpinPhase) * 3.5;
+          proj.vel.y = 26;
+          proj.vel.z = Math.sin(proj.polandSpinPhase) * 3.5;
+        }
+      }
+
       const res = stepProjectile(this.grid, this.units, proj, this.wind, this.waterLevel, dt);
       if (res.bounced) {
         this.events.push({ type: 'BOUNCE', pos: { ...proj.pos } });
@@ -1969,14 +2258,39 @@ export class MatchEngine {
         continue;
       }
 
+      // Post-step proximity detonate for actively homing missile
+      if (
+        proj.weaponId === 'homing' &&
+        proj.homingTarget &&
+        proj.age >= HOMING_CLIMB_SECONDS &&
+        (proj.homingElapsed ?? 0) <= HOMING_MAX_STEER_SECONDS &&
+        distance3(proj.pos, proj.homingTarget) <= HOMING_PROXIMITY_DETONATE
+      ) {
+        this.detonateProjectile(proj, newlySpawned);
+        continue;
+      }
+
       if (proj.bounces) {
-        // Timed bouncing explosives (grenade, cluster parent) wait for fuse; deflect gently off units
+        // Timed bouncing explosives (grenade, cluster, banana, holy grenade) wait for fuse; deflect gently off units
         if (res.hit) {
           proj.vel.x *= -0.35;
           proj.vel.z *= -0.35;
           proj.vel.y = Math.max(2, Math.abs(proj.vel.y) * 0.25);
           this.events.push({ type: 'BOUNCE', pos: { ...proj.pos } });
         }
+
+        if (proj.isHolyGrenade && !proj.holySinging) {
+          const speed = Math.hypot(proj.vel.x, proj.vel.y, proj.vel.z);
+          const settled =
+            speed < 1.2 && this.grid.isSolid(proj.pos.x, proj.pos.y - 0.5, proj.pos.z);
+          if (settled || proj.fuse <= HOLY_CHOIR_DURATION) {
+            proj.holySinging = true;
+            proj.fuse = HOLY_CHOIR_DURATION;
+            this.events.push({ type: 'HOLY_CHOIR', pos: { ...proj.pos } });
+            this.resolveIdleTimer = 0;
+          }
+        }
+
         if (proj.fuse <= 0) {
           this.detonateProjectile(proj, newlySpawned);
           continue;
@@ -2034,6 +2348,74 @@ export class MatchEngine {
           blastRadius: CLUSTER_BOMBLET_RADIUS,
           maxDamage: CLUSTER_BOMBLET_DAMAGE,
           knockbackStrength: CLUSTER_BOMBLET_KNOCKBACK,
+          isBomblet: true,
+        });
+      }
+      this.resolveIdleTimer = 0;
+    }
+
+    if (proj.isMortarParent) {
+      const baseAngle = this.rng() * Math.PI * 2;
+      for (let i = 0; i < MORTAR_SHRAPNEL_COUNT; i++) {
+        const azimuth =
+          baseAngle + (i * Math.PI * 2) / MORTAR_SHRAPNEL_COUNT + (this.rng() - 0.5) * 0.2;
+        const pitchDeg = 55 + this.rng() * 17;
+        const pitch = (pitchDeg * Math.PI) / 180;
+        const speed = 10 + this.rng() * 4;
+        const cosP = Math.cos(pitch);
+
+        newlySpawned.push({
+          id: this.nextId('shrapnel'),
+          weaponId: 'mortar',
+          ownerId: proj.ownerId,
+          pos: { x: proj.pos.x, y: proj.pos.y + 0.8, z: proj.pos.z },
+          vel: {
+            x: Math.cos(azimuth) * cosP * speed,
+            y: Math.sin(pitch) * speed,
+            z: Math.sin(azimuth) * cosP * speed,
+          },
+          fuse: DEFAULT_SAFETY_FUSE,
+          age: 0,
+          bounces: false,
+          bounceRestitution: 0,
+          windFactor: 0,
+          blastRadius: MORTAR_SHRAPNEL_RADIUS,
+          maxDamage: MORTAR_SHRAPNEL_DAMAGE,
+          knockbackStrength: MORTAR_SHRAPNEL_KNOCKBACK,
+          isBomblet: true,
+        });
+      }
+      this.resolveIdleTimer = 0;
+    }
+
+    if (proj.isBananaParent) {
+      const baseAngle = this.rng() * Math.PI * 2;
+      for (let i = 0; i < BANANA_MINI_COUNT; i++) {
+        const azimuth =
+          baseAngle + (i * Math.PI * 2) / BANANA_MINI_COUNT + (this.rng() - 0.5) * 0.2;
+        const pitchDeg = 48 + this.rng() * 22;
+        const pitch = (pitchDeg * Math.PI) / 180;
+        const speed = 11 + this.rng() * 5;
+        const cosP = Math.cos(pitch);
+
+        newlySpawned.push({
+          id: this.nextId('minibanana'),
+          weaponId: 'banana',
+          ownerId: proj.ownerId,
+          pos: { x: proj.pos.x, y: proj.pos.y + 0.8, z: proj.pos.z },
+          vel: {
+            x: Math.cos(azimuth) * cosP * speed,
+            y: Math.sin(pitch) * speed,
+            z: Math.sin(azimuth) * cosP * speed,
+          },
+          fuse: 0.6 + i * 0.14,
+          age: 0,
+          bounces: true,
+          bounceRestitution: 0.78,
+          windFactor: 0,
+          blastRadius: BANANA_MINI_RADIUS,
+          maxDamage: BANANA_MINI_DAMAGE,
+          knockbackStrength: BANANA_MINI_KNOCKBACK,
           isBomblet: true,
         });
       }
@@ -2392,7 +2774,10 @@ export class MatchEngine {
       if (
         unit.id === this.activeUnitId &&
         this.phase === 'ACTING' &&
-        (this.isCharging || this.selectedWeapon === 'shotgun' || this.selectedWeapon === 'bazooka')
+        (this.isCharging ||
+          this.selectedWeapon === 'shotgun' ||
+          this.selectedWeapon === 'sniper' ||
+          this.selectedWeapon === 'bazooka')
       ) {
         unit.eyeState = 'aiming';
         continue;

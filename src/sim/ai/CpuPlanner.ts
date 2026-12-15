@@ -17,6 +17,7 @@ import { getExplosionDamageRadius } from '../physics/Explosion';
 import { stepProjectile } from '../physics/PhysicsStepper';
 import { distanceToUnitCapsule, raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import { createRng } from '../voxel/Prng';
+import { hasRoofOverhead } from '../voxel/VoxelGrid';
 
 export interface CpuCommand extends PlayerInput {
   triggerAirstrike?: { target: Vec3; sweepYaw: number };
@@ -34,6 +35,7 @@ interface Candidate {
   fuseSeconds: number;
   airstrikeTarget?: Vec3;
   airstrikeSweepYaw?: number;
+  homingTarget?: Vec3;
   preScored?: number;
 }
 
@@ -46,6 +48,7 @@ interface ChosenPlan {
   fuseSeconds: number;
   airstrikeTarget?: Vec3;
   airstrikeSweepYaw?: number;
+  homingTarget?: Vec3;
   skip: boolean;
 }
 
@@ -67,11 +70,25 @@ const SHOTGUN_SECOND_AIM_MAX_TICKS = 24;
 const SAMPLE_PITCHES_DEG = [15, 30, 45, 60, 72] as const;
 const SAMPLE_POWERS = [0.35, 0.55, 0.75, 0.95] as const;
 const SAMPLE_FUSES = [2, 3, 4] as const;
+const MORTAR_SAMPLE_PITCHES_DEG = [45, 60, 72] as const;
+const MORTAR_SAMPLE_POWERS = [0.65, 0.9] as const;
+const SUPER_GRENADE_PITCHES_DEG = [35, 55] as const;
+const SUPER_GRENADE_POWERS = [0.55, 0.85] as const;
 
 const POINT_BLANK_DIST = 4.2;
 const BAT_RANGE = 4.4;
 const BAT_CONE_DOT = 0.1;
 const SHOTGUN_LOS_DIST = 40;
+const SNIPER_MIN_DIST = 36;
+const SNIPER_MAX_DIST = 102;
+const SNIPER_RANGE = 105;
+const MORTAR_MIN_HORIZ_DIST = 42;
+const MORTAR_SHRAPNEL_BONUS = 22;
+const MORTAR_MAX_SIM_SECONDS = 6.0;
+const HOMING_LAUNCH_PITCH_RAD = 62 * DEG_TO_RAD;
+const HOMING_LAUNCH_POWER = 0.7;
+const HOMING_AMMO_PENALTY = 6;
+const CLUSTER_EXPLOSIVE_NEARBY_DIST = 8;
 const CRATE_SEARCH_DIST = 7;
 const MINE_AVOID_DIST = 4.5;
 const CLIFF_DROP_LIMIT = 4;
@@ -553,6 +570,9 @@ export class CpuPlanner {
         const dist = distance3(enemy.pos, other.pos);
         if (dist <= 6) {
           if (other.teamIndex !== active.teamIndex) {
+            if (engine.fog.enabled && !engine.fog.isUnitVisibleToTeam(active.teamIndex, other)) {
+              continue;
+            }
             priority += 20;
           } else {
             priority -= 35;
@@ -574,6 +594,7 @@ export class CpuPlanner {
   ): Candidate[] {
     const team = engine.teams[active.teamIndex];
     const tactical: Candidate[] = [];
+    const specialBallistic: Candidate[] = [];
     const ballistic: Candidate[] = [];
 
     for (let ti = 0; ti < targets.length; ti++) {
@@ -629,7 +650,7 @@ export class CpuPlanner {
         }
       }
 
-      // 2. Clear line-of-sight: Shotgun
+      // 2. Clear line-of-sight: Shotgun & Sniper Rifle
       let hasClearLos = false;
       if (dist < SHOTGUN_LOS_DIST && dist > 0.2) {
         const shotgunCand = this.evaluateShotgunCandidate(engine, active, enemy);
@@ -639,13 +660,52 @@ export class CpuPlanner {
         }
       }
 
-      // 3. Covered or clustered: Airstrike
+      if (team && team.ammo.sniper > 0 && dist >= SNIPER_MIN_DIST && dist <= SNIPER_MAX_DIST) {
+        const sniperCand = this.evaluateSniperCandidate(engine, active, enemy);
+        if (sniperCand) {
+          hasClearLos = true;
+          tactical.push(sniperCand);
+        }
+      }
+
+      // 3. Covered target with clear sky: Homing Missile
+      if (
+        team &&
+        team.ammo.homing > 0 &&
+        !hasClearLos &&
+        !hasRoofOverhead(engine.grid, active.pos) &&
+        !hasRoofOverhead(engine.grid, enemy.pos)
+      ) {
+        const homingImpact = scoreExplosionImpact(
+          engine,
+          active,
+          enemy.pos,
+          WEAPONS.homing.blastRadius,
+          WEAPONS.homing.maxDamage,
+        );
+        const homingScore = homingImpact.score - HOMING_AMMO_PENALTY;
+        if (homingImpact.enemyDamage > 0 && homingScore > 0) {
+          tactical.push({
+            weaponId: 'homing',
+            targetUnitId: enemy.id,
+            aimYaw: directYaw,
+            aimPitch: HOMING_LAUNCH_PITCH_RAD,
+            power: HOMING_LAUNCH_POWER,
+            fuseSeconds: 0,
+            homingTarget: { ...enemy.pos },
+            preScored: homingScore,
+          });
+        }
+      }
+
+      // 4. Covered or clustered: Airstrike
       if (team && team.ammo.airstrike > 0) {
         const nearbyEnemy = engine.units.find(
           (u) =>
             u.alive &&
             u.teamIndex !== active.teamIndex &&
             u.id !== enemy.id &&
+            (!engine.fog.enabled || engine.fog.isUnitVisibleToTeam(active.teamIndex, u)) &&
             distance3(enemy.pos, u.pos) <= 10,
         );
         const isCoveredOrClustered = Boolean(nearbyEnemy) || !hasClearLos || dist > 18;
@@ -690,7 +750,76 @@ export class CpuPlanner {
         }
       }
 
-      // 4. Ballistic candidates: Bazooka (with wind lead)
+      // 5. High-arc Mortar (long-range or primary target)
+      if (team && team.ammo.mortar > 0 && (horizDist > MORTAR_MIN_HORIZ_DIST || ti === 0)) {
+        const mrtDef = WEAPONS.mortar;
+        for (const pitchDeg of MORTAR_SAMPLE_PITCHES_DEG) {
+          const pitchRad = pitchDeg * DEG_TO_RAD;
+          const cosP = Math.max(0.2, Math.cos(pitchRad));
+          for (const power of MORTAR_SAMPLE_POWERS) {
+            const speed = mrtDef.minSpeed + (mrtDef.maxSpeed - mrtDef.minSpeed) * power;
+            const estFlight = clamp(horizDist / (speed * cosP), 0.3, 5.2);
+            const compX = enemy.pos.x - 0.5 * engine.wind.x * mrtDef.windFactor * estFlight * estFlight;
+            const compZ = enemy.pos.z - 0.5 * engine.wind.z * mrtDef.windFactor * estFlight * estFlight;
+            const yaw = Math.atan2(compX - active.pos.x, compZ - active.pos.z);
+
+            specialBallistic.push({
+              weaponId: 'mortar',
+              targetUnitId: enemy.id,
+              aimYaw: yaw,
+              aimPitch: pitchRad,
+              power,
+              fuseSeconds: 0,
+            });
+          }
+        }
+      }
+
+      // 6. Clustered visible enemies (>= 1 other visible enemy within 8 voxels): Holy Hand Grenade & Banana Bomb
+      if (team && (team.ammo.holy_grenade > 0 || team.ammo.banana > 0)) {
+        const clusteredNearbyEnemy = engine.units.find(
+          (u) =>
+            u.alive &&
+            u.teamIndex !== active.teamIndex &&
+            u.id !== enemy.id &&
+            (!engine.fog.enabled || engine.fog.isUnitVisibleToTeam(active.teamIndex, u)) &&
+            distance3(enemy.pos, u.pos) <= CLUSTER_EXPLOSIVE_NEARBY_DIST,
+        );
+        if (clusteredNearbyEnemy) {
+          if (team.ammo.holy_grenade > 0) {
+            for (const pitchDeg of SUPER_GRENADE_PITCHES_DEG) {
+              const pitchRad = pitchDeg * DEG_TO_RAD;
+              for (const power of SUPER_GRENADE_POWERS) {
+                specialBallistic.push({
+                  weaponId: 'holy_grenade',
+                  targetUnitId: enemy.id,
+                  aimYaw: directYaw,
+                  aimPitch: pitchRad,
+                  power,
+                  fuseSeconds: WEAPONS.holy_grenade.defaultFuse,
+                });
+              }
+            }
+          }
+          if (team.ammo.banana > 0) {
+            for (const pitchDeg of SUPER_GRENADE_PITCHES_DEG) {
+              const pitchRad = pitchDeg * DEG_TO_RAD;
+              for (const power of SUPER_GRENADE_POWERS) {
+                specialBallistic.push({
+                  weaponId: 'banana',
+                  targetUnitId: enemy.id,
+                  aimYaw: directYaw,
+                  aimPitch: pitchRad,
+                  power,
+                  fuseSeconds: WEAPONS.banana.defaultFuse,
+                });
+              }
+            }
+          }
+        }
+      }
+
+      // 7. Ballistic candidates: Bazooka (with wind lead)
       const bazDef = WEAPONS.bazooka;
       for (const pitchDeg of SAMPLE_PITCHES_DEG) {
         const pitchRad = pitchDeg * DEG_TO_RAD;
@@ -713,7 +842,7 @@ export class CpuPlanner {
         }
       }
 
-      // 5. Ballistic candidates: Grenade (no wind, bounces, fuses 2/3/4s)
+      // 8. Ballistic candidates: Grenade (no wind, bounces, fuses 2/3/4s)
       if (ti < 2) {
         const grnDef = WEAPONS.grenade;
         const fuseCount = targets.length === 1 ? 3 : ti === 0 ? 2 : 1;
@@ -738,7 +867,7 @@ export class CpuPlanner {
         }
       }
 
-      // 6. Ballistic candidates: Cluster Bomb (if ammo > 0)
+      // 9. Ballistic candidates: Cluster Bomb (if ammo > 0)
       if (team && team.ammo.cluster > 0 && ti < 2) {
         const clsDef = WEAPONS.cluster;
         const pitches = ti === 0 ? ([30, 45, 60, 72] as const) : ([30, 45, 60] as const);
@@ -762,7 +891,7 @@ export class CpuPlanner {
       }
     }
 
-    return tactical.concat(ballistic).slice(0, MAX_CANDIDATES);
+    return tactical.concat(specialBallistic, ballistic).slice(0, MAX_CANDIDATES);
   }
 
   private scoreBatCandidate(
@@ -788,6 +917,9 @@ export class CpuPlanner {
       }
 
       if (target.teamIndex !== active.teamIndex) {
+        if (engine.fog.enabled && !engine.fog.isUnitVisibleToTeam(active.teamIndex, target)) {
+          continue;
+        }
         score += WEAPONS.bat.maxDamage;
         if (target.hp <= WEAPONS.bat.maxDamage) {
           score += 30;
@@ -831,7 +963,12 @@ export class CpuPlanner {
     const hitUnitFirst =
       unitHit !== null && (!voxelHit.hit || unitHit.distance <= voxelHit.distance);
 
-    if (!hitUnitFirst || !unitHit || unitHit.unit.teamIndex === active.teamIndex) {
+    if (
+      !hitUnitFirst ||
+      !unitHit ||
+      unitHit.unit.teamIndex === active.teamIndex ||
+      (engine.fog.enabled && !engine.fog.isUnitVisibleToTeam(active.teamIndex, unitHit.unit))
+    ) {
       return null;
     }
 
@@ -854,6 +991,63 @@ export class CpuPlanner {
 
     return {
       weaponId: 'shotgun',
+      targetUnitId: unitHit.unit.id,
+      aimYaw,
+      aimPitch,
+      power: 0,
+      fuseSeconds: 0,
+      preScored: score,
+    };
+  }
+
+  private evaluateSniperCandidate(
+    engine: MatchEngine,
+    active: UnitState,
+    enemy: UnitState,
+  ): Candidate | null {
+    const origin: Vec3 = {
+      x: active.pos.x,
+      y: active.pos.y + 0.35,
+      z: active.pos.z,
+    };
+    const dx = enemy.pos.x - origin.x;
+    const dy = enemy.pos.y - origin.y;
+    const dz = enemy.pos.z - origin.z;
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist <= 0.1 || dist >= SNIPER_RANGE) return null;
+
+    const dir: Vec3 = { x: dx / dist, y: dy / dist, z: dz / dist };
+    const aimYaw = Math.atan2(dir.x, dir.z);
+    const aimPitch = Math.asin(clamp(dir.y, -1, 1));
+    if (aimPitch < AIM_PITCH_MIN || aimPitch > AIM_PITCH_MAX) return null;
+
+    const voxelHit = raycastVoxels(engine.grid, origin, dir, SNIPER_RANGE);
+    const unitHit = raycastUnits(engine.units, origin, dir, SNIPER_RANGE, active.id);
+    const hitUnitFirst =
+      unitHit !== null && (!voxelHit.hit || unitHit.distance <= voxelHit.distance);
+
+    if (
+      !hitUnitFirst ||
+      !unitHit ||
+      unitHit.unit.teamIndex === active.teamIndex ||
+      (engine.fog.enabled && !engine.fog.isUnitVisibleToTeam(active.teamIndex, unitHit.unit))
+    ) {
+      return null;
+    }
+
+    const def = WEAPONS.sniper;
+    let score = def.maxDamage;
+    if (unitHit.unit.hp <= def.maxDamage) {
+      score += 30;
+    }
+    if (hasCliffOrWaterInDir(engine, unitHit.unit.pos, dir.x, dir.z, 5)) {
+      score += 28;
+    } else if (hasCliffOrWaterNear(engine, unitHit.unit.pos, 5)) {
+      score += 18;
+    }
+
+    return {
+      weaponId: 'sniper',
       targetUnitId: unitHit.unit.id,
       aimYaw,
       aimPitch,
@@ -955,6 +1149,33 @@ export class CpuPlanner {
       return spread.enemyDamage > 0 ? net : -Infinity;
     }
 
+    if (cand.weaponId === 'mortar') {
+      const def = WEAPONS.mortar;
+      const scored = scoreExplosionImpact(engine, active, impact, def.blastRadius, def.maxDamage);
+      const shrapnelDanger = scoreExplosionImpact(engine, active, impact, 6.0, 28);
+      const penalty = Math.max(scored.selfOrAllyPenalty, shrapnelDanger.selfOrAllyPenalty);
+      if (scored.enemyDamage <= 0) {
+        if (shrapnelDanger.enemyDamage <= 0) return -Infinity;
+        const spreadNet = shrapnelDanger.enemyDamage * 0.65 - penalty - 4;
+        return spreadNet > 0 ? spreadNet : -Infinity;
+      }
+      return scored.enemyDamage + MORTAR_SHRAPNEL_BONUS - penalty - 13;
+    }
+
+    if (cand.weaponId === 'banana') {
+      const spread = scoreExplosionImpact(engine, active, impact, 6.5, 75);
+      const selfDanger = scoreExplosionImpact(engine, active, impact, 8.0, 50);
+      const penalty = Math.max(spread.selfOrAllyPenalty, selfDanger.selfOrAllyPenalty);
+      const net = spread.enemyDamage - penalty - 6;
+      return spread.enemyDamage > 0 ? net : -Infinity;
+    }
+
+    if (cand.weaponId === 'holy_grenade') {
+      const def = WEAPONS.holy_grenade;
+      const scored = scoreExplosionImpact(engine, active, impact, def.blastRadius, def.maxDamage);
+      return scored.enemyDamage > 0 ? scored.score - 6 : -Infinity;
+    }
+
     const def = WEAPONS[cand.weaponId];
     const scored = scoreExplosionImpact(engine, active, impact, def.blastRadius, def.maxDamage);
     return scored.enemyDamage > 0 ? scored.score : -Infinity;
@@ -983,7 +1204,11 @@ export class CpuPlanner {
       ? { ...baseOrigin }
       : offsetOrigin;
 
-    const fuse = def.hasFuse ? cand.fuseSeconds : BAZOOKA_MAX_SIM_SECONDS;
+    const fuse = def.hasFuse
+      ? cand.fuseSeconds
+      : cand.weaponId === 'mortar'
+        ? MORTAR_MAX_SIM_SECONDS
+        : BAZOOKA_MAX_SIM_SECONDS;
     const proj: ProjectileState = {
       id: 'sim_proj',
       weaponId: cand.weaponId,
@@ -1085,7 +1310,8 @@ export class CpuPlanner {
       return;
     }
 
-    const angleJitterScale = selected.weaponId === 'shotgun' ? 0.35 : 1.0;
+    const angleJitterScale =
+      selected.weaponId === 'sniper' ? 0.2 : selected.weaponId === 'shotgun' ? 0.35 : 1.0;
     const yawJitter = (this.rng() * 2 - 1) * jitter.angleRad * angleJitterScale;
     const pitchJitter = (this.rng() * 2 - 1) * jitter.angleRad * angleJitterScale;
     const powerJitter = (this.rng() * 2 - 1) * jitter.power;
@@ -1094,8 +1320,8 @@ export class CpuPlanner {
     let aimPitch = clamp(selected.aimPitch + pitchJitter, AIM_PITCH_MIN, AIM_PITCH_MAX);
     const power = clamp(selected.power + powerJitter, 0.12, 0.98);
 
-    // Prevent shotgun jitter from accidentally clipping the hilltop lip directly in front of the CPU
-    if (selected.weaponId === 'shotgun') {
+    // Prevent hitscan jitter from accidentally clipping the hilltop lip directly in front of the CPU
+    if (selected.weaponId === 'shotgun' || selected.weaponId === 'sniper') {
       const origin: Vec3 = { x: active.pos.x, y: active.pos.y + 0.35, z: active.pos.z };
       const jitterDir = getAimDirection(aimYaw, aimPitch);
       const nearHit = raycastVoxels(engine.grid, origin, jitterDir, 3.5);
@@ -1123,6 +1349,7 @@ export class CpuPlanner {
       fuseSeconds: selected.fuseSeconds || WEAPONS.grenade.defaultFuse,
       airstrikeTarget,
       airstrikeSweepYaw: selected.airstrikeSweepYaw,
+      homingTarget: selected.homingTarget ? { ...selected.homingTarget } : undefined,
       skip: false,
     };
 
@@ -1438,7 +1665,13 @@ export class CpuPlanner {
 
     if (!this.weaponSelectedForAim) {
       engine.selectWeapon(this.chosenPlan.weaponId);
-      if (WEAPONS[this.chosenPlan.weaponId].hasFuse) {
+      if (this.chosenPlan.weaponId === 'homing' && this.chosenPlan.homingTarget) {
+        engine.setHomingTarget(this.chosenPlan.homingTarget);
+      }
+      if (
+        WEAPONS[this.chosenPlan.weaponId].hasFuse &&
+        this.chosenPlan.weaponId !== 'holy_grenade'
+      ) {
         engine.fuseSeconds = this.chosenPlan.fuseSeconds;
       }
       this.weaponSelectedForAim = true;
@@ -1464,9 +1697,12 @@ export class CpuPlanner {
         Math.abs(pitchDiff) < 0.01 ? pitchDiff : clamp(pitchDiff * 0.22, -0.1, 0.1);
     }
 
+    const alignTol = this.chosenPlan.weaponId === 'sniper' ? 0.002 : 0.015;
     const aligned =
-      Math.abs(yawDiff - yawStep) < 0.015 && Math.abs(pitchDiff - pitchStep) < 0.015;
+      Math.abs(yawDiff - yawStep) < alignTol && Math.abs(pitchDiff - pitchStep) < alignTol;
     if ((this.aimTicks >= this.aimMinTicks && aligned) || this.aimTicks >= this.aimMaxTicks) {
+      yawStep = yawDiff;
+      pitchStep = pitchDiff;
       this.stage = 'FIRING';
       this.firePulseSent = false;
       this.chargeReleased = false;

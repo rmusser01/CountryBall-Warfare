@@ -555,3 +555,275 @@ describe('CpuPlanner', () => {
     expect(totalDamage).toBeGreaterThanOrEqual(75);
   });
 });
+
+describe('CpuPlanner expanded arsenal (Sniper, Mortar, Homing, Holy/Banana, Fog compliance)', () => {
+  it('selects Sniper Rifle for a visible enemy 65 voxels away with clear LOS', () => {
+    const grid = new VoxelGrid(192, 72, 192);
+    for (let z = 20; z < 170; z++) {
+      for (let x = 20; x < 170; x++) {
+        grid.set(x, 0, z, VoxelMaterial.BEDROCK);
+        for (let y = 1; y <= 14; y++) grid.set(x, y, z, VoxelMaterial.ROCK);
+      }
+    }
+    const cfg = makeCpuConfig('hard', { seed: 'cpu-sniper-1', mapSize: 'medium', fogOfWar: false });
+    const engine = new MatchEngine(cfg, grid);
+    const planner = new CpuPlanner();
+    for (let i = 0; i < 120 && engine.phase !== 'ACTING'; i++) engine.step(IDLE_INPUT, FIXED_DT);
+
+    const active = engine.getActiveUnit()!;
+    const enemies = engine.units.filter((u) => u.teamIndex !== active.teamIndex);
+    const enemy = enemies[0];
+    active.pos = { x: 40.5, y: 15 + UNIT_COLLISION_RADIUS, z: 96.5 };
+    enemy.pos = { x: 105.5, y: 15 + UNIT_COLLISION_RADIUS, z: 96.5 };
+    if (enemies[1]) {
+      enemies[1].pos = { x: 155.5, y: 15 + UNIT_COLLISION_RADIUS, z: 155.5 };
+      enemies[1].grounded = true;
+      enemies[1].vel = { x: 0, y: 0, z: 0 };
+    }
+    active.grounded = enemy.grounded = true;
+    active.vel = { x: 0, y: 0, z: 0 };
+    enemy.vel = { x: 0, y: 0, z: 0 };
+
+    let usedSniper = false;
+    for (let i = 0; i < 240 && engine.phase === 'ACTING'; i++) {
+      const cmd = planner.tick(engine);
+      if (engine.selectedWeapon === 'sniper') usedSniper = true;
+      engine.step(cmd, FIXED_DT);
+    }
+    expect(usedSniper).toBe(true);
+    expect(enemy.hp).toBeLessThan(100);
+  });
+
+  it('uses Homing Missile when visible enemy is behind a tall cover wall with clear sky', () => {
+    const grid = new VoxelGrid(128, 64, 128);
+    for (let z = 20; z < 108; z++) {
+      for (let x = 20; x < 108; x++) {
+        grid.set(x, 0, z, VoxelMaterial.BEDROCK);
+        const topY = x >= 60 && x <= 68 ? 38 : 14;
+        for (let y = 1; y <= topY; y++) grid.set(x, y, z, VoxelMaterial.ROCK);
+      }
+    }
+    const cfg = makeCpuConfig('hard', { seed: 'cpu-homing-1', fogOfWar: false });
+    const engine = new MatchEngine(cfg, grid);
+    engine.teams[engine.activeTeamIndex].ammo.airstrike = 0; // force Homing over Airstrike
+    const planner = new CpuPlanner();
+    for (let i = 0; i < 120 && engine.phase !== 'ACTING'; i++) engine.step(IDLE_INPUT, FIXED_DT);
+
+    const active = engine.getActiveUnit()!;
+    const enemies = engine.units.filter((u) => u.teamIndex !== active.teamIndex);
+    const enemy = enemies[0];
+    active.pos = { x: 48.5, y: 15 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemy.pos = { x: 80.5, y: 15 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    if (enemies[1]) {
+      enemies[1].pos = { x: 74.5, y: 15 + UNIT_COLLISION_RADIUS, z: 54.5 };
+      enemies[1].grounded = true;
+      enemies[1].vel = { x: 0, y: 0, z: 0 };
+    }
+    active.grounded = enemy.grounded = true;
+
+    let selectedHoming = false;
+    for (let i = 0; i < 260 && engine.phase === 'ACTING'; i++) {
+      const cmd = planner.tick(engine);
+      if (engine.selectedWeapon === 'homing' && engine.homingTarget !== null) {
+        selectedHoming = true;
+      }
+      engine.step(cmd, FIXED_DT);
+    }
+    expect(selectedHoming).toBe(true);
+  });
+
+  it('uses Mortar for a long-range visible enemy (~92 voxels away, beyond Bazooka/Grenade range) when Sniper and Airstrike are unavailable', () => {
+    const grid = new VoxelGrid(192, 72, 192);
+    for (let z = 20; z < 170; z++) {
+      for (let x = 20; x < 170; x++) {
+        grid.set(x, 0, z, VoxelMaterial.BEDROCK);
+        for (let y = 1; y <= 14; y++) grid.set(x, y, z, VoxelMaterial.ROCK);
+      }
+    }
+    const cfg = makeCpuConfig('hard', {
+      seed: 'cpu-mortar-1',
+      mapSize: 'medium',
+      fogOfWar: false,
+      teams: [
+        { name: 'CPU Alpha', color: '#e63946', isCpu: true, cpuDifficulty: 'hard', nations: ['poland'] },
+        { name: 'Target Beta', color: '#3a86ff', isCpu: true, cpuDifficulty: 'hard', nations: ['uk'] },
+      ],
+    });
+    const engine = new MatchEngine(cfg, grid);
+    for (let i = 0; i < 120 && engine.phase !== 'ACTING'; i++) engine.step(IDLE_INPUT, FIXED_DT);
+
+    const active = engine.getActiveUnit()!;
+    const enemy = engine.units.find((u) => u.teamIndex !== active.teamIndex)!;
+    const team = engine.teams[active.teamIndex];
+    team.ammo.sniper = 0;
+    team.ammo.airstrike = 0;
+    team.ammo.homing = 0;
+    engine.wind = { x: 0, z: 0, strength: 0, angle: 0 };
+
+    active.pos = { x: 40.5, y: 15 + UNIT_COLLISION_RADIUS, z: 96.5 };
+    enemy.pos = { x: 132.5, y: 15 + UNIT_COLLISION_RADIUS, z: 96.5 };
+    active.grounded = enemy.grounded = true;
+    active.vel = { x: 0, y: 0, z: 0 };
+    enemy.vel = { x: 0, y: 0, z: 0 };
+
+    const planner = new CpuPlanner();
+    let firedMortar = false;
+    for (let i = 0; i < 420 && engine.phase !== 'TURN_END' && engine.phase !== 'MATCH_OVER'; i++) {
+      if (engine.phase === 'ACTING') {
+        const cmd = planner.tick(engine);
+        const events = applyCpuCommand(engine, cmd);
+        if (events.some((e) => e.type === 'WEAPON_FIRED' && e.weaponId === 'mortar')) {
+          firedMortar = true;
+        }
+      } else {
+        engine.step(IDLE_INPUT, FIXED_DT);
+        engine.drainEvents();
+      }
+    }
+
+    expect(firedMortar).toBe(true);
+    expect(enemy.hp).toBeLessThan(100);
+  });
+
+  it('uses Holy Hand Grenade or Banana Bomb against clustered visible enemies', () => {
+    const grid = makeFlatIslandGrid(16);
+    const cfg = makeCpuConfig('hard', { seed: 'cpu-holy-banana-1', fogOfWar: false });
+    const engine = new MatchEngine(cfg, grid);
+    advanceToActing(engine);
+
+    const active = engine.getActiveUnit()!;
+    const ally = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex)!;
+    const enemies = engine.units.filter((u) => u.teamIndex !== active.teamIndex);
+
+    active.pos = { x: 40.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    ally.pos = { x: 20.5, y: 17 + UNIT_COLLISION_RADIUS, z: 25.5 };
+    enemies[0].pos = { x: 64.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies[1].pos = { x: 68.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    active.grounded = ally.grounded = enemies[0].grounded = enemies[1].grounded = true;
+
+    const team = engine.teams[active.teamIndex];
+    team.ammo.airstrike = 0;
+    team.ammo.cluster = 0;
+
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+
+    let firedWeapon: string | null = null;
+    for (let i = 0; i < 300 && !firedWeapon; i++) {
+      const cmd = planner.tick(engine);
+      const events = applyCpuCommand(engine, cmd);
+      for (const ev of events) {
+        if (ev.type === 'WEAPON_FIRED') {
+          firedWeapon = ev.weaponId;
+        }
+      }
+    }
+
+    expect(['holy_grenade', 'banana']).toContain(firedWeapon);
+  });
+
+  it('strictly obeys Fog of War: never snipes or locks Homing Missile onto hidden enemies', () => {
+    const grid = new VoxelGrid(192, 72, 192);
+    for (let z = 20; z < 170; z++) {
+      for (let x = 20; x < 170; x++) {
+        grid.set(x, 0, z, VoxelMaterial.BEDROCK);
+        for (let y = 1; y <= 14; y++) grid.set(x, y, z, VoxelMaterial.ROCK);
+      }
+    }
+    const cfg = makeCpuConfig('hard', {
+      seed: 'cpu-fog-strict-1',
+      mapSize: 'medium',
+      fogOfWar: true,
+      fogVisionRadius: 24,
+      teams: [
+        { name: 'CPU Alpha', color: '#e63946', isCpu: true, cpuDifficulty: 'hard', nations: ['poland'] },
+        { name: 'Target Beta', color: '#3a86ff', isCpu: true, cpuDifficulty: 'hard', nations: ['uk'] },
+      ],
+    });
+    const engine = new MatchEngine(cfg, grid);
+    for (let i = 0; i < 120 && engine.phase !== 'ACTING'; i++) engine.step(IDLE_INPUT, FIXED_DT);
+
+    const active = engine.getActiveUnit()!;
+    const enemy = engine.units.find((u) => u.teamIndex !== active.teamIndex)!;
+    // Place enemy 70 voxels away with clear LOS, well outside vision radius (~24-30)
+    active.pos = { x: 40.5, y: 15 + UNIT_COLLISION_RADIUS, z: 96.5 };
+    enemy.pos = { x: 110.5, y: 15 + UNIT_COLLISION_RADIUS, z: 96.5 };
+    active.grounded = enemy.grounded = true;
+    active.vel = { x: 0, y: 0, z: 0 };
+    enemy.vel = { x: 0, y: 0, z: 0 };
+
+    // Re-sync fog grid after repositioning units
+    engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
+    expect(engine.fog.isUnitVisibleToTeam(active.teamIndex, enemy)).toBe(false);
+
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+
+    let lockedHoming = false;
+    let selectedSniper = false;
+    let selectedMortar = false;
+    for (let i = 0; i < 240 && engine.phase === 'ACTING'; i++) {
+      const cmd = planner.tick(engine);
+      if (engine.selectedWeapon === 'sniper') selectedSniper = true;
+      if (engine.selectedWeapon === 'mortar') selectedMortar = true;
+      if (engine.selectedWeapon === 'homing' || engine.homingTarget !== null) lockedHoming = true;
+      applyCpuCommand(engine, cmd);
+    }
+
+    expect(selectedSniper).toBe(false);
+    expect(selectedMortar).toBe(false);
+    expect(lockedHoming).toBe(false);
+  });
+
+  it('ignores hidden fog enemies even when another enemy is visible (no Homing/Holy/Banana leak)', () => {
+    const grid = new VoxelGrid(128, 64, 128);
+    for (let z = 12; z < 116; z++) {
+      for (let x = 12; x < 116; x++) {
+        grid.set(x, 0, z, VoxelMaterial.BEDROCK);
+        for (let y = 1; y <= 14; y++) grid.set(x, y, z, VoxelMaterial.ROCK);
+      }
+    }
+    const cfg = makeCpuConfig('hard', {
+      seed: 'cpu-fog-partial-1',
+      fogOfWar: true,
+      fogVisionRadius: 20,
+    });
+    const engine = new MatchEngine(cfg, grid);
+    for (let i = 0; i < 120 && engine.phase !== 'ACTING'; i++) engine.step(IDLE_INPUT, FIXED_DT);
+
+    const active = engine.getActiveUnit()!;
+    const ally = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex)!;
+    const enemies = engine.units.filter((u) => u.teamIndex !== active.teamIndex);
+
+    // Place active + ally together so vision radius around x=40 is ~22 voxels
+    active.pos = { x: 40.5, y: 15 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    ally.pos = { x: 38.5, y: 15 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    // Enemy 0 is JUST inside vision (~18 voxels away); Enemy 1 is 6 voxels further (24 voxels away -> in Fog!)
+    enemies[0].pos = { x: 58.5, y: 15 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies[1].pos = { x: 64.5, y: 15 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    active.grounded = ally.grounded = enemies[0].grounded = enemies[1].grounded = true;
+
+    engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
+    expect(engine.fog.isUnitVisibleToTeam(active.teamIndex, enemies[0])).toBe(true);
+    expect(engine.fog.isUnitVisibleToTeam(active.teamIndex, enemies[1])).toBe(false);
+
+    const team = engine.teams[active.teamIndex];
+    team.ammo.airstrike = 0;
+    team.ammo.cluster = 0;
+
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+
+    let usedClusterSuper = false;
+    for (let i = 0; i < 240 && engine.phase === 'ACTING'; i++) {
+      const cmd = planner.tick(engine);
+      if (engine.selectedWeapon === 'holy_grenade' || engine.selectedWeapon === 'banana') {
+        usedClusterSuper = true;
+      }
+      applyCpuCommand(engine, cmd);
+    }
+
+    // Because enemies[1] is hidden in fog, CPU must NOT treat enemies[0] as clustered for Holy/Banana
+    expect(usedClusterSuper).toBe(false);
+  });
+});

@@ -20,7 +20,11 @@ import { createRng } from '../voxel/Prng';
 import { hasRoofOverhead } from '../voxel/VoxelGrid';
 
 export interface CpuCommand extends PlayerInput {
-  triggerAirstrike?: { target: Vec3; sweepYaw: number };
+  triggerAirstrike?: {
+    target: Vec3;
+    sweepYaw: number;
+    weaponId?: 'airstrike' | 'napalm_strike';
+  };
   triggerSkip?: boolean;
 }
 
@@ -78,7 +82,37 @@ const SUPER_GRENADE_POWERS = [0.55, 0.85] as const;
 const POINT_BLANK_DIST = 4.2;
 const BAT_RANGE = 4.4;
 const BAT_CONE_DOT = 0.1;
+const WAVE1_MELEE_MAX_DIST = 2.7;
+const WAVE1_MELEE_MAX_DY = 2.2;
+const AXE_RANGE = 2.7;
+const AXE_CONE_DOT = 0.1;
+const AXE_NEAR_DIST = 1.2;
+const POKE_RANGE = 2.6;
+const POKE_CONE_DOT = 0.15;
+const POKE_NEAR_DIST = 1.2;
+const UPPERCUT_RANGE_HORIZ = 2.8;
+const UPPERCUT_NEAR_DIST = 1.6;
+const UPPERCUT_DY_MIN = -1.5;
+const UPPERCUT_DY_MAX = 2.2;
+const UPPERCUT_CONE_DOT = 0.05;
 const SHOTGUN_LOS_DIST = 40;
+const SMG_LOS_DIST = 45;
+const SMG_RECOIL_COUNTER_PITCH = -0.004;
+const HAZARD_THROWABLE_SELF_MIN_DIST = 9.0;
+const HAZARD_THROWABLE_ALLY_MIN_DIST = 5.5;
+const HAZARD_THROWABLE_TARGET_MIN_DIST = 12.0;
+const STICKY_CLAY_MIN_DIST = 9.0;
+const THROWABLE_MAX_HORIZ_DIST = 42;
+const MOLOTOV_PITCHES_DEG = [30, 50] as const;
+const MOLOTOV_POWERS = [0.45, 0.7, 0.92] as const;
+const MUSTARD_PITCHES_DEG = [30, 50] as const;
+const MUSTARD_POWERS = [0.55, 0.85] as const;
+const MUSTARD_FUSES = [2, 3] as const;
+const STICKY_PITCHES_DEG = [25, 45, 62] as const;
+const STICKY_POWERS = [0.45, 0.7, 0.92] as const;
+const GAS_CLOUD_RADIUS = 5.5;
+const FIRE_EMBER_ZONE_RADIUS = 5.0;
+const NAPALM_CLUSTER_DIST = 10;
 const SNIPER_MIN_DIST = 36;
 const SNIPER_MAX_DIST = 102;
 const SNIPER_RANGE = 105;
@@ -375,6 +409,78 @@ function pickNearestFuses(estFlight: number, count: number): number[] {
   return sorted.slice(0, count);
 }
 
+function findNearestMeleeTarget(
+  engine: MatchEngine,
+  active: UnitState,
+  aimYaw: number,
+  maxDist: number,
+  minDot: number,
+  nearDist: number,
+): UnitState | null {
+  const fwdX = Math.sin(aimYaw);
+  const fwdZ = Math.cos(aimYaw);
+  let best: UnitState | null = null;
+  let bestDist = maxDist;
+
+  for (const target of engine.units) {
+    if (!target.alive || target.id === active.id) continue;
+    const dx = target.pos.x - active.pos.x;
+    const dy = target.pos.y - active.pos.y;
+    const dz = target.pos.z - active.pos.z;
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist > bestDist) continue;
+
+    if (dist > nearDist) {
+      const dot = (dx * fwdX + dz * fwdZ) / dist;
+      if (dot < minDot) continue;
+    }
+
+    best = target;
+    bestDist = dist;
+  }
+
+  return best;
+}
+
+function isSafeHazardLanding(
+  engine: MatchEngine,
+  active: UnitState,
+  landingPos: Vec3,
+  selfMinDist = HAZARD_THROWABLE_SELF_MIN_DIST,
+  allyMinDist = HAZARD_THROWABLE_ALLY_MIN_DIST,
+): boolean {
+  if (distance3(active.pos, landingPos) < selfMinDist) {
+    return false;
+  }
+  for (const u of engine.units) {
+    if (!u.alive || u.id === active.id || u.teamIndex !== active.teamIndex) continue;
+    if (distance3(u.pos, landingPos) < allyMinDist) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isSteepTerrainAt(engine: MatchEngine, pos: Vec3): boolean {
+  if (hasCliffOrWaterNear(engine, pos, 4)) {
+    return true;
+  }
+  const s0 = engine.grid.getSurfaceY(pos.x, pos.z);
+  const offsets: ReadonlyArray<[number, number]> = [
+    [2, 0],
+    [-2, 0],
+    [0, 2],
+    [0, -2],
+  ];
+  for (const [ox, oz] of offsets) {
+    const sy = engine.grid.getSurfaceY(pos.x + ox, pos.z + oz);
+    if (sy < 0 || Math.abs(sy - s0) >= 3) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Time-sliced CPU AI planner that evaluates tactical & ballistic firing solutions
  * across ~15–20 ticks (8 rollouts per tick), visibly aims & charges, handles
@@ -455,6 +561,12 @@ export class CpuPlanner {
 
     this.rng = createRng(`${engine.config.seed}:cpu:${engine.turnCount}:${active.id}`);
 
+    // If entering mid-turn during an active SMG burst, hold steady without re-thinking
+    if (engine.phase === 'ACTING' && engine.activeTool?.kind === 'smg') {
+      this.stage = 'FIRING';
+      return;
+    }
+
     // If entering mid-turn on Shotgun Shot 2, jump straight to quick shotgun re-aim
     if (
       engine.phase === 'ACTING' &&
@@ -508,6 +620,26 @@ export class CpuPlanner {
   }
 
   tick(engine: MatchEngine): CpuCommand {
+    // Mid-SMG burst: hold steady with downward recoil counter without resetting stage or pressing fire
+    if (engine.phase === 'ACTING' && engine.activeTool?.kind === 'smg') {
+      const active = engine.getActiveUnit();
+      let pitchCounter = SMG_RECOIL_COUNTER_PITCH;
+      if (active && this.chosenPlan) {
+        const pitchError = this.chosenPlan.aimPitch - active.aimPitch;
+        if (pitchError < SMG_RECOIL_COUNTER_PITCH) {
+          pitchCounter = clamp(pitchError * 0.35, -0.018, SMG_RECOIL_COUNTER_PITCH);
+        }
+      }
+      return {
+        moveX: 0,
+        moveZ: 0,
+        jump: false,
+        aimDeltaYaw: 0,
+        aimDeltaPitch: pitchCounter,
+        fireHeld: false,
+      };
+    }
+
     if (engine.phase === 'RETREAT') {
       return this.computeRetreatCommand(engine);
     }
@@ -611,7 +743,54 @@ export class CpuPlanner {
         AIM_PITCH_MAX,
       );
 
-      // 1. Point-blank: Baseball Bat & Dynamite
+      // 1. Point-blank: Wave 1 Melee (Battle Axe, Poke, Uppercut), Baseball Bat & Dynamite
+      if (dist <= WAVE1_MELEE_MAX_DIST && Math.abs(dy) <= WAVE1_MELEE_MAX_DY) {
+        if (team && team.ammo.battle_axe > 0) {
+          const axeScore = this.scoreBattleAxeCandidate(engine, active, directYaw);
+          if (axeScore > 0) {
+            tactical.push({
+              weaponId: 'battle_axe',
+              targetUnitId: enemy.id,
+              aimYaw: directYaw,
+              aimPitch: 0,
+              power: 0,
+              fuseSeconds: 0,
+              preScored: axeScore,
+            });
+          }
+        }
+
+        if (dist <= POKE_RANGE) {
+          const pokeScore = this.scorePokeCandidate(engine, active, directYaw);
+          if (pokeScore > 0) {
+            tactical.push({
+              weaponId: 'poke',
+              targetUnitId: enemy.id,
+              aimYaw: directYaw,
+              aimPitch: 0,
+              power: 0,
+              fuseSeconds: 0,
+              preScored: pokeScore,
+            });
+          }
+        }
+
+        if (horizDist <= UPPERCUT_RANGE_HORIZ && dy >= UPPERCUT_DY_MIN && dy <= UPPERCUT_DY_MAX) {
+          const uppercutScore = this.scoreUppercutCandidate(engine, active, directYaw);
+          if (uppercutScore > 0) {
+            tactical.push({
+              weaponId: 'uppercut',
+              targetUnitId: enemy.id,
+              aimYaw: directYaw,
+              aimPitch: 0,
+              power: 0,
+              fuseSeconds: 0,
+              preScored: uppercutScore,
+            });
+          }
+        }
+      }
+
       if (dist < POINT_BLANK_DIST) {
         const batScore = this.scoreBatCandidate(engine, active, directYaw, directPitch);
         if (batScore > 0) {
@@ -650,13 +829,21 @@ export class CpuPlanner {
         }
       }
 
-      // 2. Clear line-of-sight: Shotgun & Sniper Rifle
+      // 2. Clear line-of-sight: Shotgun, SMG & Sniper Rifle
       let hasClearLos = false;
       if (dist < SHOTGUN_LOS_DIST && dist > 0.2) {
         const shotgunCand = this.evaluateShotgunCandidate(engine, active, enemy);
         if (shotgunCand) {
           hasClearLos = true;
           tactical.push(shotgunCand);
+        }
+      }
+
+      if (team && team.ammo.smg > 0 && dist <= SMG_LOS_DIST && dist > 0.2) {
+        const smgCand = this.evaluateSmgCandidate(engine, active, enemy);
+        if (smgCand) {
+          hasClearLos = true;
+          tactical.push(smgCand);
         }
       }
 
@@ -750,6 +937,60 @@ export class CpuPlanner {
         }
       }
 
+      // 4b. Clustered or un-roofed targets: Napalm Strike (wind-compensated)
+      if (team && team.ammo.napalm_strike > 0 && !hasRoofOverhead(engine.grid, active.pos)) {
+        const nearbyEnemy = engine.units.find(
+          (u) =>
+            u.alive &&
+            u.teamIndex !== active.teamIndex &&
+            u.id !== enemy.id &&
+            (!engine.fog.enabled || engine.fog.isUnitVisibleToTeam(active.teamIndex, u)) &&
+            distance3(enemy.pos, u.pos) <= NAPALM_CLUSTER_DIST,
+        );
+        const enemyUnroofed = !hasRoofOverhead(engine.grid, enemy.pos);
+        if (nearbyEnemy || (enemyUnroofed && (!hasClearLos || dist > 18))) {
+          const targetCenter: Vec3 = nearbyEnemy
+            ? {
+                x: (enemy.pos.x + nearbyEnemy.pos.x) * 0.5,
+                y: (enemy.pos.y + nearbyEnemy.pos.y) * 0.5,
+                z: (enemy.pos.z + nearbyEnemy.pos.z) * 0.5,
+              }
+            : { ...enemy.pos };
+          const sweepYaw = nearbyEnemy
+            ? Math.atan2(nearbyEnemy.pos.x - enemy.pos.x, nearbyEnemy.pos.z - enemy.pos.z)
+            : directYaw;
+
+          // Compute exact drop duration from y = grid.sizeY - 2 with v0 = -6, g = 32
+          const dropH = Math.max(4, engine.grid.sizeY - 2 - targetCenter.y);
+          const driftT = (-6 + Math.sqrt(36 + 64 * dropH)) / 32;
+          const wf = WEAPONS.napalm_strike.windFactor;
+          const compTarget: Vec3 = {
+            x: clamp(
+              targetCenter.x - 0.5 * engine.wind.x * wf * driftT * driftT,
+              4,
+              engine.grid.sizeX - 4,
+            ),
+            y: targetCenter.y,
+            z: clamp(
+              targetCenter.z - 0.5 * engine.wind.z * wf * driftT * driftT,
+              4,
+              engine.grid.sizeZ - 4,
+            ),
+          };
+
+          tactical.push({
+            weaponId: 'napalm_strike',
+            targetUnitId: enemy.id,
+            aimYaw: directYaw,
+            aimPitch: 0.2,
+            power: 0,
+            fuseSeconds: 0,
+            airstrikeTarget: compTarget,
+            airstrikeSweepYaw: sweepYaw,
+          });
+        }
+      }
+
       // 5. High-arc Mortar (long-range or primary target)
       if (team && team.ammo.mortar > 0 && (horizDist > MORTAR_MIN_HORIZ_DIST || ti === 0)) {
         const mrtDef = WEAPONS.mortar;
@@ -814,6 +1055,85 @@ export class CpuPlanner {
                   fuseSeconds: WEAPONS.banana.defaultFuse,
                 });
               }
+            }
+          }
+        }
+      }
+
+      // 6b. Safe-range Wave 1 Throwables: Molotov, Mustard Gas, Sticky Clay (top target, reachable range)
+      if (team && ti === 0 && horizDist <= THROWABLE_MAX_HORIZ_DIST) {
+        if (team.ammo.molotov > 0 && dist >= HAZARD_THROWABLE_TARGET_MIN_DIST) {
+          const molDef = WEAPONS.molotov;
+          for (const pitchDeg of MOLOTOV_PITCHES_DEG) {
+            const pitchRad = pitchDeg * DEG_TO_RAD;
+            const cosP = Math.max(0.2, Math.cos(pitchRad));
+            for (const power of MOLOTOV_POWERS) {
+              const speed = molDef.minSpeed + (molDef.maxSpeed - molDef.minSpeed) * power;
+              const estFlight = clamp(horizDist / (speed * cosP), 0.3, 3.8);
+              const compX =
+                enemy.pos.x - 0.5 * engine.wind.x * molDef.windFactor * estFlight * estFlight;
+              const compZ =
+                enemy.pos.z - 0.5 * engine.wind.z * molDef.windFactor * estFlight * estFlight;
+              const yaw = Math.atan2(compX - active.pos.x, compZ - active.pos.z);
+              specialBallistic.push({
+                weaponId: 'molotov',
+                targetUnitId: enemy.id,
+                aimYaw: yaw,
+                aimPitch: pitchRad,
+                power,
+                fuseSeconds: 0,
+              });
+            }
+          }
+        }
+
+        if (team.ammo.mustard_gas > 0 && dist >= HAZARD_THROWABLE_TARGET_MIN_DIST) {
+          const hasUnpoisonedInZone =
+            !enemy.poisoned ||
+            engine.units.some(
+              (u) =>
+                u.alive &&
+                u.teamIndex !== active.teamIndex &&
+                !u.poisoned &&
+                (!engine.fog.enabled || engine.fog.isUnitVisibleToTeam(active.teamIndex, u)) &&
+                distance3(enemy.pos, u.pos) <= GAS_CLOUD_RADIUS,
+            );
+          if (hasUnpoisonedInZone) {
+            for (const pitchDeg of MUSTARD_PITCHES_DEG) {
+              const pitchRad = pitchDeg * DEG_TO_RAD;
+              for (const power of MUSTARD_POWERS) {
+                for (const fuse of MUSTARD_FUSES) {
+                  specialBallistic.push({
+                    weaponId: 'mustard_gas',
+                    targetUnitId: enemy.id,
+                    aimYaw: directYaw,
+                    aimPitch: pitchRad,
+                    power,
+                    fuseSeconds: fuse,
+                  });
+                }
+              }
+            }
+          }
+        }
+
+        if (team.ammo.sticky_clay > 0 && dist >= STICKY_CLAY_MIN_DIST) {
+          const stkDef = WEAPONS.sticky_clay;
+          for (const pitchDeg of STICKY_PITCHES_DEG) {
+            const pitchRad = pitchDeg * DEG_TO_RAD;
+            const cosP = Math.max(0.2, Math.cos(pitchRad));
+            for (const power of STICKY_POWERS) {
+              const speed = stkDef.minSpeed + (stkDef.maxSpeed - stkDef.minSpeed) * power;
+              const estFlight = clamp(horizDist / (speed * cosP), 0.3, 4.0);
+              const fuse = estFlight < 2.5 ? 2 : 3;
+              specialBallistic.push({
+                weaponId: 'sticky_clay',
+                targetUnitId: enemy.id,
+                aimYaw: directYaw,
+                aimPitch: pitchRad,
+                power,
+                fuseSeconds: fuse,
+              });
             }
           }
         }
@@ -892,6 +1212,142 @@ export class CpuPlanner {
     }
 
     return tactical.concat(specialBallistic, ballistic).slice(0, MAX_CANDIDATES);
+  }
+
+  private scoreBattleAxeCandidate(
+    engine: MatchEngine,
+    active: UnitState,
+    aimYaw: number,
+  ): number {
+    const target = findNearestMeleeTarget(
+      engine,
+      active,
+      aimYaw,
+      AXE_RANGE,
+      AXE_CONE_DOT,
+      AXE_NEAR_DIST,
+    );
+    if (!target || target.teamIndex === active.teamIndex) {
+      return 0;
+    }
+    if (engine.fog.enabled && !engine.fog.isUnitVisibleToTeam(active.teamIndex, target)) {
+      return 0;
+    }
+
+    const dmg = Math.max(1, Math.floor(target.hp / 2));
+    let score = dmg;
+    if (target.hp >= 65) {
+      score += 10;
+    }
+    if (dmg >= target.hp) {
+      score += 30;
+    }
+    if (hasCliffOrWaterInDir(engine, target.pos, Math.sin(aimYaw), Math.cos(aimYaw), 4)) {
+      score += 12;
+    }
+    return score - 2;
+  }
+
+  private scorePokeCandidate(
+    engine: MatchEngine,
+    active: UnitState,
+    aimYaw: number,
+  ): number {
+    const target = findNearestMeleeTarget(
+      engine,
+      active,
+      aimYaw,
+      POKE_RANGE,
+      POKE_CONE_DOT,
+      POKE_NEAR_DIST,
+    );
+    if (!target || target.teamIndex === active.teamIndex) {
+      return 0;
+    }
+    if (engine.fog.enabled && !engine.fog.isUnitVisibleToTeam(active.teamIndex, target)) {
+      return 0;
+    }
+
+    const fwdX = Math.sin(aimYaw);
+    const fwdZ = Math.cos(aimYaw);
+    let hasWaterDrop = false;
+    let hasCliffDrop = false;
+
+    for (const d of [2.5, 3.5, 4.5]) {
+      const px = target.pos.x + fwdX * d;
+      const pz = target.pos.z + fwdZ * d;
+      if (px < 1 || px >= engine.grid.sizeX - 1 || pz < 1 || pz >= engine.grid.sizeZ - 1) {
+        hasWaterDrop = true;
+        break;
+      }
+      const surfaceY = engine.grid.getSurfaceY(px, pz);
+      if (surfaceY < 0 || surfaceY <= engine.waterLevel) {
+        hasWaterDrop = true;
+        break;
+      }
+      if (surfaceY < target.pos.y - 3) {
+        hasCliffDrop = true;
+      }
+    }
+
+    if (hasWaterDrop) return 82;
+    if (hasCliffDrop) return 62;
+    return 0;
+  }
+
+  private scoreUppercutCandidate(
+    engine: MatchEngine,
+    active: UnitState,
+    aimYaw: number,
+  ): number {
+    const fwdX = Math.sin(aimYaw);
+    const fwdZ = Math.cos(aimYaw);
+    const refFloor = getUnitFloorY(engine, active.pos);
+
+    // Do not uppercut if the forward self-leap would drop active unit off a cliff/into water
+    if (!isTileDryAndSafe(engine, active.pos.x + fwdX * 3.0, active.pos.z + fwdZ * 3.0, refFloor)) {
+      return 0;
+    }
+
+    const def = WEAPONS.uppercut;
+    let score = 0;
+
+    for (const target of engine.units) {
+      if (!target.alive || target.id === active.id) continue;
+      const dx = target.pos.x - active.pos.x;
+      const dy = target.pos.y - active.pos.y;
+      const dz = target.pos.z - active.pos.z;
+      const horizDist = Math.hypot(dx, dz);
+      if (horizDist > UPPERCUT_RANGE_HORIZ) continue;
+      if (dy < UPPERCUT_DY_MIN || dy > UPPERCUT_DY_MAX) continue;
+
+      if (horizDist > UPPERCUT_NEAR_DIST) {
+        const dot = (dx * fwdX + dz * fwdZ) / horizDist;
+        if (dot < UPPERCUT_CONE_DOT) continue;
+      }
+
+      if (target.teamIndex !== active.teamIndex) {
+        if (engine.fog.enabled && !engine.fog.isUnitVisibleToTeam(active.teamIndex, target)) {
+          continue;
+        }
+        score += def.maxDamage;
+        if (target.hp <= def.maxDamage) {
+          score += 30;
+        }
+        if (!hasRoofOverhead(engine.grid, target.pos)) {
+          score += 8;
+        }
+        if (hasCliffOrWaterInDir(engine, target.pos, fwdX, fwdZ, 5)) {
+          score += 38;
+        } else if (hasCliffOrWaterNear(engine, target.pos, 5)) {
+          score += 22;
+        }
+      } else {
+        score -= 55;
+      }
+    }
+
+    return score;
   }
 
   private scoreBatCandidate(
@@ -1000,6 +1456,73 @@ export class CpuPlanner {
     };
   }
 
+  private evaluateSmgCandidate(
+    engine: MatchEngine,
+    active: UnitState,
+    enemy: UnitState,
+  ): Candidate | null {
+    const origin: Vec3 = {
+      x: active.pos.x,
+      y: active.pos.y + 0.35,
+      z: active.pos.z,
+    };
+    const dx = enemy.pos.x - origin.x;
+    const dy = enemy.pos.y - origin.y;
+    const dz = enemy.pos.z - origin.z;
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist <= 0.2 || dist > SMG_LOS_DIST) return null;
+
+    const dir: Vec3 = { x: dx / dist, y: dy / dist, z: dz / dist };
+    const aimYaw = Math.atan2(dir.x, dir.z);
+    const aimPitch = Math.asin(clamp(dir.y, -1, 1));
+    if (aimPitch < AIM_PITCH_MIN || aimPitch > AIM_PITCH_MAX) return null;
+
+    const voxelHit = raycastVoxels(engine.grid, origin, dir, SMG_LOS_DIST);
+    const unitHit = raycastUnits(engine.units, origin, dir, SMG_LOS_DIST, active.id);
+    const hitUnitFirst =
+      unitHit !== null && (!voxelHit.hit || unitHit.distance <= voxelHit.distance);
+
+    if (
+      !hitUnitFirst ||
+      !unitHit ||
+      unitHit.unit.teamIndex === active.teamIndex ||
+      (engine.fog.enabled && !engine.fog.isUnitVisibleToTeam(active.teamIndex, unitHit.unit))
+    ) {
+      return null;
+    }
+
+    const def = WEAPONS.smg;
+    // Expected ~6-8/10 bullet hits (30-40 dmg) depending on range
+    const expectedHits = clamp(8 - Math.max(0, dist - 15) * 0.08, 6, 8);
+    const expectedDamage = expectedHits * def.maxDamage;
+    let score = expectedDamage;
+    if (unitHit.unit.hp <= expectedDamage) {
+      score += 25;
+    }
+    if (hasCliffOrWaterInDir(engine, unitHit.unit.pos, dir.x, dir.z, 5)) {
+      score += 24;
+    } else if (hasCliffOrWaterNear(engine, unitHit.unit.pos, 5)) {
+      score += 14;
+    }
+
+    if (unitHit.distance < getExplosionDamageRadius(def.blastRadius) + 0.5) {
+      score -= 35;
+    }
+
+    // Modest ammo conservation penalty so SMG competes naturally with Shotgun/Bazooka
+    score -= 4;
+
+    return {
+      weaponId: 'smg',
+      targetUnitId: unitHit.unit.id,
+      aimYaw,
+      aimPitch,
+      power: 0,
+      fuseSeconds: 0,
+      preScored: score,
+    };
+  }
+
   private evaluateSniperCandidate(
     engine: MatchEngine,
     active: UnitState,
@@ -1071,6 +1594,15 @@ export class CpuPlanner {
       );
     }
 
+    if (cand.weaponId === 'napalm_strike' && cand.airstrikeTarget) {
+      return this.simulateNapalmStrikeCandidate(
+        engine,
+        active,
+        cand.airstrikeTarget,
+        cand.airstrikeSweepYaw ?? 0,
+      );
+    }
+
     return this.simulateBallisticCandidate(engine, active, cand);
   }
 
@@ -1133,6 +1665,96 @@ export class CpuPlanner {
     return totalEnemyScore > 0 && net >= 20 ? net : -Infinity;
   }
 
+  private simulateNapalmStrikeCandidate(
+    engine: MatchEngine,
+    active: UnitState,
+    target: Vec3,
+    sweepYaw: number,
+  ): number {
+    const def = WEAPONS.napalm_strike;
+    const sx = Math.sin(sweepYaw);
+    const sz = Math.cos(sweepYaw);
+    const half = (AIRSTRIKE_BOMB_COUNT - 1) * 0.5;
+    const maxSteps = Math.ceil(AIRSTRIKE_MAX_SIM_SECONDS / FIXED_DT);
+
+    let totalImpactEnemy = 0;
+    let totalPenalty = 0;
+    const enemyBurnHeat = new Map<string, number>();
+
+    for (let i = 0; i < AIRSTRIKE_BOMB_COUNT; i++) {
+      const offset = (i - half) * AIRSTRIKE_SPACING;
+      const proj: ProjectileState = {
+        id: 'sim_napalm',
+        weaponId: 'napalm_strike',
+        ownerId: active.id,
+        pos: {
+          x: target.x + sx * offset,
+          y: engine.grid.sizeY - 2,
+          z: target.z + sz * offset,
+        },
+        vel: { x: 0, y: AIRSTRIKE_DROP_SPEED, z: 0 },
+        fuse: AIRSTRIKE_MAX_SIM_SECONDS,
+        age: 0,
+        bounces: false,
+        bounceRestitution: 0,
+        windFactor: def.windFactor,
+        blastRadius: def.blastRadius,
+        maxDamage: def.maxDamage,
+        knockbackStrength: def.knockbackStrength,
+      };
+
+      let impactPos: Vec3 | null = null;
+      for (let s = 0; s < maxSteps; s++) {
+        const res = stepProjectile(engine.grid, engine.units, proj, engine.wind, engine.waterLevel, FIXED_DT);
+        if (res.drowned) break;
+        if (res.hit || proj.fuse <= 0) {
+          impactPos = res.hitPoint ? { ...res.hitPoint } : { ...proj.pos };
+          break;
+        }
+      }
+
+      if (!impactPos) continue;
+
+      const impact = scoreExplosionImpact(engine, active, impactPos, def.blastRadius, def.maxDamage);
+      totalImpactEnemy += impact.enemyDamage;
+      totalPenalty += impact.selfOrAllyPenalty;
+
+      for (const unit of engine.units) {
+        if (!unit.alive) continue;
+        if (unit.teamIndex === active.teamIndex) {
+          if (distance3(impactPos, unit.pos) < 6.0) {
+            totalPenalty += unit.id === active.id ? 60 : 45;
+          }
+          continue;
+        }
+        if (engine.fog.enabled && !engine.fog.isUnitVisibleToTeam(active.teamIndex, unit)) {
+          continue;
+        }
+        const d = distanceToUnitCapsule(impactPos, unit);
+        if (d <= 4.5) {
+          const heat = (1 - d / 4.5) * 18 + 8;
+          const prev = enemyBurnHeat.get(unit.id) ?? 0;
+          enemyBurnHeat.set(unit.id, Math.min(32, prev + heat));
+        }
+      }
+    }
+
+    const enemiesHit = enemyBurnHeat.size;
+    if (enemiesHit === 0 && totalImpactEnemy <= 0) {
+      return -Infinity;
+    }
+
+    let burnTotal = 0;
+    for (const heat of enemyBurnHeat.values()) {
+      burnTotal += heat;
+    }
+
+    const clusterBonus = enemiesHit >= 2 ? 22 * (enemiesHit - 1) : 0;
+    const cappedImpact = Math.min(totalImpactEnemy, Math.max(1, enemiesHit) * 22) * 0.7;
+    const net = cappedImpact + burnTotal + clusterBonus - totalPenalty * 1.3 - 14;
+    return net >= 20 ? net : -Infinity;
+  }
+
   private simulateBallisticCandidate(
     engine: MatchEngine,
     active: UnitState,
@@ -1174,6 +1796,90 @@ export class CpuPlanner {
       const def = WEAPONS.holy_grenade;
       const scored = scoreExplosionImpact(engine, active, impact, def.blastRadius, def.maxDamage);
       return scored.enemyDamage > 0 ? scored.score - 6 : -Infinity;
+    }
+
+    if (cand.weaponId === 'molotov') {
+      if (!isSafeHazardLanding(engine, active, impact)) {
+        return -Infinity;
+      }
+      const def = WEAPONS.molotov;
+      const direct = scoreExplosionImpact(engine, active, impact, def.blastRadius, def.maxDamage);
+      let burnScore = 0;
+      let enemiesInFire = 0;
+      let allySoftPenalty = 0;
+
+      for (const unit of engine.units) {
+        if (!unit.alive) continue;
+        if (unit.teamIndex === active.teamIndex) {
+          if (distance3(impact, unit.pos) < 7.0) {
+            allySoftPenalty += 20;
+          }
+          continue;
+        }
+        if (engine.fog.enabled && !engine.fog.isUnitVisibleToTeam(active.teamIndex, unit)) {
+          continue;
+        }
+        const d = distanceToUnitCapsule(impact, unit);
+        if (d <= FIRE_EMBER_ZONE_RADIUS) {
+          const falloff = 1 - d / FIRE_EMBER_ZONE_RADIUS;
+          burnScore += Math.round(24 * (0.4 + 0.6 * falloff));
+          enemiesInFire++;
+          if (hasCliffOrWaterNear(engine, unit.pos, 4)) {
+            burnScore += 8;
+          }
+        }
+      }
+
+      if (enemiesInFire === 0 && direct.enemyDamage <= 0) {
+        return -Infinity;
+      }
+      const multiBonus = enemiesInFire >= 2 ? (enemiesInFire - 1) * 14 : 0;
+      const net =
+        direct.enemyDamage + burnScore + multiBonus - direct.selfOrAllyPenalty - allySoftPenalty - 6;
+      return net > 0 ? net : -Infinity;
+    }
+
+    if (cand.weaponId === 'mustard_gas') {
+      if (!isSafeHazardLanding(engine, active, impact)) {
+        return -Infinity;
+      }
+      let enemyScore = 0;
+      let unpoisonedHit = 0;
+
+      for (const unit of engine.units) {
+        if (!unit.alive) continue;
+        const d = distanceToUnitCapsule(impact, unit);
+        if (d > GAS_CLOUD_RADIUS) continue;
+
+        if (unit.teamIndex === active.teamIndex) {
+          return -Infinity;
+        }
+        if (engine.fog.enabled && !engine.fog.isUnitVisibleToTeam(active.teamIndex, unit)) {
+          continue;
+        }
+        if (!unit.poisoned) {
+          enemyScore += 36 + (unit.hp >= 40 ? 8 : 0);
+          unpoisonedHit++;
+        } else {
+          enemyScore += 4;
+        }
+      }
+
+      if (unpoisonedHit === 0) {
+        return -Infinity;
+      }
+      const multiBonus = unpoisonedHit >= 2 ? (unpoisonedHit - 1) * 18 : 0;
+      const net = enemyScore + multiBonus - 8;
+      return net > 0 ? net : -Infinity;
+    }
+
+    if (cand.weaponId === 'sticky_clay') {
+      const def = WEAPONS.sticky_clay;
+      const scored = scoreExplosionImpact(engine, active, impact, def.blastRadius, def.maxDamage);
+      if (scored.enemyDamage <= 0) return -Infinity;
+      const steepBonus = isSteepTerrainAt(engine, impact) ? 10 : 0;
+      const net = scored.score + steepBonus - 11;
+      return net > 0 ? net : -Infinity;
     }
 
     const def = WEAPONS[cand.weaponId];
@@ -1311,7 +2017,11 @@ export class CpuPlanner {
     }
 
     const angleJitterScale =
-      selected.weaponId === 'sniper' ? 0.2 : selected.weaponId === 'shotgun' ? 0.35 : 1.0;
+      selected.weaponId === 'sniper'
+        ? 0.2
+        : selected.weaponId === 'shotgun' || selected.weaponId === 'smg'
+          ? 0.35
+          : 1.0;
     const yawJitter = (this.rng() * 2 - 1) * jitter.angleRad * angleJitterScale;
     const pitchJitter = (this.rng() * 2 - 1) * jitter.angleRad * angleJitterScale;
     const powerJitter = (this.rng() * 2 - 1) * jitter.power;
@@ -1321,7 +2031,11 @@ export class CpuPlanner {
     const power = clamp(selected.power + powerJitter, 0.12, 0.98);
 
     // Prevent hitscan jitter from accidentally clipping the hilltop lip directly in front of the CPU
-    if (selected.weaponId === 'shotgun' || selected.weaponId === 'sniper') {
+    if (
+      selected.weaponId === 'shotgun' ||
+      selected.weaponId === 'sniper' ||
+      selected.weaponId === 'smg'
+    ) {
       const origin: Vec3 = { x: active.pos.x, y: active.pos.y + 0.35, z: active.pos.z };
       const jitterDir = getAimDirection(aimYaw, aimPitch);
       const nearHit = raycastVoxels(engine.grid, origin, jitterDir, 3.5);
@@ -1357,6 +2071,9 @@ export class CpuPlanner {
     const canMoveForCrate =
       this.allowCrateMove &&
       this.chosenPlan.weaponId !== 'bat' &&
+      this.chosenPlan.weaponId !== 'uppercut' &&
+      this.chosenPlan.weaponId !== 'poke' &&
+      this.chosenPlan.weaponId !== 'battle_axe' &&
       this.chosenPlan.weaponId !== 'dynamite';
     if (canMoveForCrate) {
       const safeCrate = this.findSafeNearbyCrate(engine, active);
@@ -1729,9 +2446,9 @@ export class CpuPlanner {
       return { ...makeIdleCommand(), triggerSkip: true };
     }
 
-    if (weaponId === 'airstrike') {
-      if (engine.selectedWeapon !== 'airstrike') {
-        engine.selectWeapon('airstrike');
+    if (weaponId === 'airstrike' || weaponId === 'napalm_strike') {
+      if (engine.selectedWeapon !== weaponId) {
+        engine.selectWeapon(weaponId);
       }
       const target = this.chosenPlan.airstrikeTarget ?? { ...active.pos };
       const sweepYaw = this.chosenPlan.airstrikeSweepYaw ?? 0;
@@ -1740,6 +2457,7 @@ export class CpuPlanner {
         triggerAirstrike: {
           target: { ...target },
           sweepYaw,
+          weaponId,
         },
       };
     }

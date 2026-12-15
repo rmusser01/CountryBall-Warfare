@@ -90,7 +90,11 @@ function applyCpuCommand(engine: MatchEngine, cmd: CpuCommand): SimEvent[] {
     return engine.drainEvents();
   }
   if (cmd.triggerAirstrike) {
-    engine.fireAirstrike(cmd.triggerAirstrike.target, cmd.triggerAirstrike.sweepYaw);
+    if (cmd.triggerAirstrike.weaponId === 'napalm_strike') {
+      engine.fireNapalmStrike(cmd.triggerAirstrike.target, cmd.triggerAirstrike.sweepYaw);
+    } else {
+      engine.fireAirstrike(cmd.triggerAirstrike.target, cmd.triggerAirstrike.sweepYaw);
+    }
     return engine.drainEvents();
   }
   engine.step(cmd, FIXED_DT);
@@ -825,5 +829,360 @@ describe('CpuPlanner expanded arsenal (Sniper, Mortar, Homing, Holy/Banana, Fog 
 
     // Because enemies[1] is hidden in fog, CPU must NOT treat enemies[0] as clustered for Holy/Banana
     expect(usedClusterSuper).toBe(false);
+  });
+});
+
+describe('CpuPlanner Wave 1 arsenal heuristics', () => {
+  it('holds steady aim with downward recoil counter during an active SMG burst without re-thinking or pressing fire', () => {
+    const grid = makeFlatIslandGrid(16);
+    const engine = new MatchEngine(makeCpuConfig('hard', { seed: 'cpu-smg-hold-1' }), grid);
+    advanceToActing(engine);
+
+    const active = engine.getActiveUnit()!;
+    const enemies = engine.units.filter((u) => u.alive && u.teamIndex !== active.teamIndex);
+    active.pos = { x: 40.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies[0].pos = { x: 56.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies[1].pos = { x: 92.5, y: 17 + UNIT_COLLISION_RADIUS, z: 92.5 };
+
+    // Start an SMG burst on the active unit
+    engine.selectWeapon('smg');
+    engine.step({ ...IDLE_INPUT, fireHeld: true }, FIXED_DT);
+    engine.drainEvents();
+    expect(engine.phase).toBe('ACTING');
+    expect(engine.activeTool?.kind).toBe('smg');
+
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+
+    let burstTicks = 0;
+    while (engine.phase === 'ACTING' && engine.activeTool?.kind === 'smg' && burstTicks < 120) {
+      const cmd = planner.tick(engine);
+      expect(planner.isThinking()).toBe(false);
+      expect(cmd.fireHeld).toBe(false);
+      expect(cmd.moveX).toBe(0);
+      expect(cmd.moveZ).toBe(0);
+      expect(cmd.jump).toBe(false);
+      expect(cmd.aimDeltaPitch).toBeLessThan(0);
+
+      engine.step(cmd, FIXED_DT);
+      engine.drainEvents();
+      burstTicks++;
+    }
+
+    expect(burstTicks).toBeGreaterThanOrEqual(5);
+    expect(engine.activeTool).toBeNull();
+  });
+
+  it('selects battle_axe against an adjacent >= 80 HP enemy when battle_axe ammo is available', () => {
+    const grid = makeFlatIslandGrid(16);
+    const engine = new MatchEngine(makeCpuConfig('hard', { seed: 'cpu-axe-1', fogOfWar: false }), grid);
+    advanceToActing(engine);
+
+    const active = engine.getActiveUnit()!;
+    const ally = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex)!;
+    const enemies = engine.units.filter((u) => u.alive && u.teamIndex !== active.teamIndex);
+
+    active.pos = { x: 50.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    ally.pos = { x: 24.5, y: 17 + UNIT_COLLISION_RADIUS, z: 24.5 };
+    enemies[0].pos = { x: 52.7, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies[0].hp = 95;
+    enemies[1].pos = { x: 95.5, y: 17 + UNIT_COLLISION_RADIUS, z: 95.5 };
+    active.grounded = ally.grounded = enemies[0].grounded = enemies[1].grounded = true;
+
+    const team = engine.teams[active.teamIndex];
+    team.ammo.dynamite = 0;
+    team.ammo.battle_axe = 2;
+
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+
+    let firedWeapon: string | null = null;
+    for (let i = 0; i < 240 && !firedWeapon; i++) {
+      const cmd = planner.tick(engine);
+      const events = applyCpuCommand(engine, cmd);
+      for (const ev of events) {
+        if (ev.type === 'WEAPON_FIRED') {
+          firedWeapon = ev.weaponId;
+        }
+      }
+    }
+
+    expect(firedWeapon).toBe('battle_axe');
+    expect(enemies[0].hp).toBe(95 - Math.floor(95 / 2));
+  });
+
+  it('selects poke (or bat/uppercut) when an adjacent enemy is perched at a cliff/water edge with no battle_axe', () => {
+    // Island ends abruptly at x = 53 (x >= 54 is open ocean!)
+    const grid = makeFlatIslandGrid(16, 12, 53, 12, 115);
+    const engine = new MatchEngine(makeCpuConfig('hard', { seed: 'cpu-poke-cliff-1', fogOfWar: false }), grid);
+    advanceToActing(engine);
+
+    const active = engine.getActiveUnit()!;
+    const ally = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex)!;
+    const enemies = engine.units.filter((u) => u.alive && u.teamIndex !== active.teamIndex);
+
+    // Enemy is perched right at the eastern cliff edge; active unit stands 2.2v inland facing east
+    active.pos = { x: 50.3, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    ally.pos = { x: 24.5, y: 17 + UNIT_COLLISION_RADIUS, z: 24.5 };
+    enemies[0].pos = { x: 52.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies[0].hp = 100;
+    enemies[1].pos = { x: 20.5, y: 17 + UNIT_COLLISION_RADIUS, z: 105.5 };
+    active.grounded = ally.grounded = enemies[0].grounded = enemies[1].grounded = true;
+
+    const team = engine.teams[active.teamIndex];
+    team.ammo.battle_axe = 0;
+    team.ammo.dynamite = 0;
+
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+
+    let firedWeapon: string | null = null;
+    for (let i = 0; i < 240 && !firedWeapon; i++) {
+      const cmd = planner.tick(engine);
+      const events = applyCpuCommand(engine, cmd);
+      for (const ev of events) {
+        if (ev.type === 'WEAPON_FIRED') {
+          firedWeapon = ev.weaponId;
+        }
+      }
+    }
+
+    expect(['poke', 'bat', 'uppercut']).toContain(firedWeapon);
+  });
+
+  it('never chooses molotov or mustard_gas when the only visible enemy is < 9v away (self-safety)', () => {
+    const grid = makeFlatIslandGrid(16);
+    const engine = new MatchEngine(
+      makeCpuConfig('hard', {
+        seed: 'cpu-hazard-safe-1',
+        fogOfWar: false,
+        teams: [
+          { name: 'CPU Alpha', color: '#e63946', isCpu: true, cpuDifficulty: 'hard', nations: ['poland'] },
+          { name: 'Target Beta', color: '#3a86ff', isCpu: true, cpuDifficulty: 'hard', nations: ['uk'] },
+        ],
+      }),
+      grid,
+    );
+    advanceToActing(engine);
+
+    const active = engine.getActiveUnit()!;
+    const enemy = engine.units.find((u) => u.alive && u.teamIndex !== active.teamIndex)!;
+
+    // Place enemy 6.5 voxels away (outside melee range, inside < 9v hazard self-harm zone)
+    active.pos = { x: 50.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemy.pos = { x: 57.0, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    active.grounded = enemy.grounded = true;
+
+    // Strip all other weapons except molotov & mustard_gas (keep infinite weapons at 0 too by checking selectedWeapon)
+    const team = engine.teams[active.teamIndex];
+    for (const key of Object.keys(team.ammo) as Array<keyof typeof team.ammo>) {
+      team.ammo[key] = 0;
+    }
+    team.ammo.molotov = 3;
+    team.ammo.mustard_gas = 2;
+
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+
+    let firedHazard = false;
+    let skipped = false;
+    for (let i = 0; i < 240; i++) {
+      if (engine.phase === 'TURN_END' || engine.phase === 'MATCH_OVER') break;
+      const cmd = planner.tick(engine);
+      if (cmd.triggerSkip) {
+        skipped = true;
+      }
+      if (engine.selectedWeapon === 'molotov' || engine.selectedWeapon === 'mustard_gas') {
+        firedHazard = true;
+      }
+      const events = applyCpuCommand(engine, cmd);
+      if (
+        events.some(
+          (e) =>
+            e.type === 'WEAPON_FIRED' &&
+            (e.weaponId === 'molotov' || e.weaponId === 'mustard_gas'),
+        )
+      ) {
+        firedHazard = true;
+      }
+      if (skipped || firedHazard) break;
+    }
+
+    expect(firedHazard).toBe(false);
+  });
+
+  it('selects napalm_strike with triggerAirstrike.weaponId === "napalm_strike" against clustered visible enemies when airstrike is 0', () => {
+    const grid = makeFlatIslandGrid(16);
+    const engine = new MatchEngine(
+      makeCpuConfig('hard', { seed: 'cpu-napalm-1', fogOfWar: false }),
+      grid,
+    );
+    advanceToActing(engine);
+
+    const active = engine.getActiveUnit()!;
+    const ally = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex)!;
+    const enemies = engine.units.filter((u) => u.alive && u.teamIndex !== active.teamIndex);
+
+    // Put a rock wall between active and the clustered enemies so direct LOS weapons are blocked,
+    // and place enemies at mid-long range (~36v) with open sky above them.
+    active.pos = { x: 30.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    ally.pos = { x: 20.5, y: 17 + UNIT_COLLISION_RADIUS, z: 24.5 };
+    enemies[0].pos = { x: 68.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies[1].pos = { x: 72.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    active.grounded = ally.grounded = enemies[0].grounded = enemies[1].grounded = true;
+
+    for (let y = 17; y <= 34; y++) {
+      for (let z = 54; z <= 74; z++) {
+        grid.set(48, y, z, VoxelMaterial.ROCK);
+        grid.set(49, y, z, VoxelMaterial.ROCK);
+      }
+    }
+
+    const team = engine.teams[active.teamIndex];
+    team.ammo.airstrike = 0;
+    team.ammo.holy_grenade = 0;
+    team.ammo.banana = 0;
+    team.ammo.napalm_strike = 1;
+
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+
+    let napalmCmdWeaponId: string | undefined;
+    let firedNapalm = false;
+    for (let i = 0; i < 300 && !firedNapalm; i++) {
+      const cmd = planner.tick(engine);
+      if (cmd.triggerAirstrike?.weaponId) {
+        napalmCmdWeaponId = cmd.triggerAirstrike.weaponId;
+      }
+      const events = applyCpuCommand(engine, cmd);
+      if (events.some((e) => e.type === 'WEAPON_FIRED' && e.weaponId === 'napalm_strike')) {
+        firedNapalm = true;
+      }
+    }
+
+    expect(napalmCmdWeaponId).toBe('napalm_strike');
+    expect(firedNapalm).toBe(true);
+  });
+
+  it('selects smg at mid-range clear LOS (42v) when sniper is out of ammo and completes the burst cleanly', () => {
+    const grid = makeFlatIslandGrid(16);
+    const engine = new MatchEngine(
+      makeCpuConfig('hard', { seed: 'cpu-smg-select-1', fogOfWar: false }),
+      grid,
+    );
+    advanceToActing(engine);
+
+    const active = engine.getActiveUnit()!;
+    const ally = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex)!;
+    const enemies = engine.units.filter((u) => u.alive && u.teamIndex !== active.teamIndex);
+
+    // 42v away across an ocean channel: beyond Shotgun LOS (40v), inside SMG LOS (45v).
+    // Low stone overhang above the channel blocks high-arc explosives; grenades drown in the gap.
+    active.pos = { x: 30.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    ally.pos = { x: 20.5, y: 17 + UNIT_COLLISION_RADIUS, z: 24.5 };
+    enemies[0].pos = { x: 72.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies[0].hp = 30;
+    enemies[1].pos = { x: 105.5, y: 17 + UNIT_COLLISION_RADIUS, z: 105.5 };
+    active.grounded = ally.grounded = enemies[0].grounded = enemies[1].grounded = true;
+
+    // Carve ocean channel between x = 35..67 so bouncing grenades drown, and add tall rock arch at y = 20..45
+    for (let x = 35; x <= 67; x++) {
+      for (let z = 54; z <= 74; z++) {
+        for (let y = 1; y <= 16; y++) {
+          grid.set(x, y, z, VoxelMaterial.AIR);
+        }
+        for (let y = 20; y <= 45; y++) {
+          grid.set(x, y, z, VoxelMaterial.ROCK);
+        }
+      }
+    }
+
+    const team = engine.teams[active.teamIndex];
+    team.ammo.sniper = 0;
+    team.ammo.airstrike = 0;
+    team.ammo.napalm_strike = 0;
+    team.ammo.mortar = 0;
+    team.ammo.smg = 3;
+
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+
+    let firedWeapon: string | null = null;
+    let sawRecoilCounter = false;
+    for (let i = 0; i < 320 && engine.phase !== 'TURN_END' && engine.phase !== 'MATCH_OVER'; i++) {
+      if (engine.phase === 'ACTING') {
+        const wasSmgActive = engine.activeTool?.kind === 'smg';
+        const cmd = planner.tick(engine);
+        if (wasSmgActive && cmd.aimDeltaPitch < 0 && !cmd.fireHeld) {
+          sawRecoilCounter = true;
+        }
+        const events = applyCpuCommand(engine, cmd);
+        for (const ev of events) {
+          if (ev.type === 'WEAPON_FIRED' && !firedWeapon) {
+            firedWeapon = ev.weaponId;
+          }
+        }
+      } else {
+        engine.step(IDLE_INPUT, FIXED_DT);
+        engine.drainEvents();
+      }
+    }
+
+    expect(firedWeapon).toBe('smg');
+    expect(sawRecoilCounter).toBe(true);
+    expect(enemies[0].hp).toBeLessThan(30);
+  });
+
+  it('refuses molotov and mustard_gas when an ally stands within 5.5v of the landing target', () => {
+    const grid = makeFlatIslandGrid(16);
+    const engine = new MatchEngine(
+      makeCpuConfig('hard', { seed: 'cpu-hazard-ally-safe-1', fogOfWar: false }),
+      grid,
+    );
+    advanceToActing(engine);
+
+    const active = engine.getActiveUnit()!;
+    const ally = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex)!;
+    const enemies = engine.units.filter((u) => u.alive && u.teamIndex !== active.teamIndex);
+
+    // Enemy is at safe distance from active (20v), but an ally stands right beside the enemy (2.5v away)
+    active.pos = { x: 40.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies[0].pos = { x: 60.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    ally.pos = { x: 63.0, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies[1].alive = false;
+    enemies[1].hp = 0;
+    active.grounded = ally.grounded = enemies[0].grounded = true;
+
+    const team = engine.teams[active.teamIndex];
+    for (const key of Object.keys(team.ammo) as Array<keyof typeof team.ammo>) {
+      team.ammo[key] = 0;
+    }
+    team.ammo.molotov = 3;
+    team.ammo.mustard_gas = 2;
+
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+
+    let firedHazard = false;
+    for (let i = 0; i < 200; i++) {
+      if (engine.phase === 'TURN_END' || engine.phase === 'MATCH_OVER') break;
+      const cmd = planner.tick(engine);
+      if (engine.selectedWeapon === 'molotov' || engine.selectedWeapon === 'mustard_gas') {
+        firedHazard = true;
+      }
+      const events = applyCpuCommand(engine, cmd);
+      if (
+        events.some(
+          (e) =>
+            e.type === 'WEAPON_FIRED' &&
+            (e.weaponId === 'molotov' || e.weaponId === 'mustard_gas'),
+        )
+      ) {
+        firedHazard = true;
+      }
+      if (cmd.triggerSkip || firedHazard) break;
+    }
+
+    expect(firedHazard).toBe(false);
   });
 });

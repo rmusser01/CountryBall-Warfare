@@ -102,7 +102,7 @@ export interface GasCloudState {
   - **Fire Embers:**
     - Apply gravity + light wind (`wind * 0.25`) while airborne; settle on solid terrain with slight downhill slide (`grounded = true`), extinguish immediately on entering water (`pos.y <= waterLevel + 0.15`, emitting `SPLASH` only sparingly or silently extinguishing).
     - **Single-Scorch Optimization:** When grounded at `(ix, iz)`, if `lastScorchedKey !== "${ix},${iz}"`, convert the top solid voxel beneath the ember from `GRASS | DIRT | SAND | SNOW` to `VoxelMaterial.CHARRED` (never modifying `BEDROCK` or `AIR`, zero crater carving) and update `lastScorchedKey`. This eliminates chunk-remesh storms.
-    - **Unit Burn Ticks:** For each alive unit within `FIRE_EMBER_BURN_RADIUS`, decrement per-unit cooldown; when `<= 0`, deal `FIRE_EMBER_BURN_DAMAGE` (`4`), apply small upward/outward nudge (`vel.y += 4.0`, horizontal slide), reset cooldown to `0.35s`, and emit `FIRE_TICK`.
+    - **Unit Burn Ticks & Mine Chain Reactions:** For each alive unit within `FIRE_EMBER_BURN_RADIUS`, decrement per-unit cooldown; when `<= 0`, deal `FIRE_EMBER_BURN_DAMAGE` (`4`), apply small upward/outward nudge (`vel.y += 4.0`, horizontal slide), reset cooldown to `0.35s`, and emit `FIRE_TICK`. Also trigger any nearby armed `MineState` within `1.2v` of a burning ember so Molotov/Napalm + Mine combos work authentically.
   - **Gas Clouds:**
     - Decrement `life`; drift gently with `wind * 0.12`.
     - For each alive unit within `cloud.radius`, if `!cloud.affectedUnitIds.includes(unit.id)`:
@@ -151,20 +151,21 @@ Add optional fields:
 - `isMustardGas?: boolean;`
 - `isStickyClay?: boolean;`
 
-#### Sticky Clay Physics
+#### Sticky Clay Physics (`PhysicsStepper.ts` + `MatchEngine.ts`)
+- Extend `stepProjectile()` in `src/sim/physics/PhysicsStepper.ts` to include `hitVoxel?: Vec3` (`voxelHit.voxel`) on terrain impact so `Sticky Clay` captures exact integer coordinates without floating-point rounding drift.
 - When a `isStickyClay` projectile impacts solid terrain (`hit.hit`):
-  - Snap `proj.pos` slightly off the surface (`hit.point + hit.normal * 0.28`), zero `proj.vel`, set `proj.stuck = true`, and record `proj.stuckVoxel = { ...hit.voxel }`.
+  - Snap `proj.pos` slightly off the surface (`hit.point + hit.normal * 0.28`), zero `proj.vel`, set `proj.stuck = true`, and record `proj.stuckVoxel = hit.hitVoxel ? { ...hit.hitVoxel } : undefined`.
   - On each subsequent tick while `proj.stuck`:
     - If `proj.stuckVoxel && !this.grid.isSolid(proj.stuckVoxel.x, proj.stuckVoxel.y, proj.stuckVoxel.z)`, set `proj.stuck = false` so gravity resumes!
     - Always tick `proj.fuse -= dt`; when `proj.fuse <= 0`, detonate (`R = 5.0v`, `55 maxDamage`, `28` knockback).
-  - If `isStickyClay` hits a unit directly before sticking, attach/detonate cleanly on impact or bounce? Better: on direct unit hit while flying, detonate immediately with full damage so direct throws feel rewarding!
+  - If `isStickyClay` hits a unit directly while flying, detonate immediately with full damage so direct throws feel rewarding.
 
 #### Melee Weapons (`uppercut`, `poke`, `battle_axe`)
 All three are instant (`chargeable: false`, `firePressed`) close-range attacks during `ACTING`:
 - **`uppercut` (Dragon Uppercut):**
   - Attacker gains `vel.y = 13.0`, forward hop `vel.x/z += forward * 3.0`, `grounded = false`, `settled = false`, `fallStartY = active.pos.y`.
-  - Carves overhead clearance pocket (`R = 2.0v`) at `active.pos + forward * 1.0 + up * 2.2` (preserving `y = 0` bedrock via `grid.carveCrater`).
-  - Finds all other alive units within `2.8v` horizontal-forward cone (`dot >= -0.1`, `dy ∈ [-1.5, 3.2]`): deals `30 dmg`, applies strong upward + forward knockback (`normalize(forward * 0.55 + up * 0.85) * 32`), emits `MELEE_STRIKE` (`kind: 'uppercut'`), enters `RESOLVING`.
+  - Carves overhead clearance pocket (`R = 2.2v`) centered at `active.pos + forward * 0.6 + up * 2.0` (clearing both directly overhead ceilings and slightly forward while preserving `y = 0` bedrock via `grid.carveCrater`).
+  - Finds all other alive units within `2.8v` front/vertical cone (`dot >= 0.05 || dist <= 1.6`, `dy ∈ [-1.5, 3.2]`): deals `30 dmg`, applies strong upward + forward knockback (`normalize(forward * 0.55 + up * 0.85) * 32`), emits `MELEE_STRIKE` (`kind: 'uppercut'`), enters `RESOLVING`.
 - **`poke` (Diplomatic Poke):**
   - Finds nearest other alive unit within `2.6v` in front (`dot >= 0.15`): deals `0 dmg` (no `UNIT_DAMAGED` event), applies `normalize(forward + up * 0.25) * 16` velocity, sets `grounded = false`, `settled = false`, `fallStartY = target.pos.y`, emits `MELEE_STRIKE` (`kind: 'poke'`), enters `RESOLVING`.
 - **`battle_axe` (Nordic Battle Axe):**
@@ -177,7 +178,7 @@ All three are instant (`chargeable: false`, `firePressed`) close-range attacks d
 
 #### `RESOLVING` Phase Integration
 - `stepResolving(dt)` steps `this.hazards.step(...)` alongside projectiles, mines, and crates.
-- `allCalm` requires `!this.hazards.hasActiveHazards()` in addition to no projectiles, no triggered mines, and all units settled (guarded by `RESOLVING_SAFETY_TIMEOUT = 15.0s`, which clears residual hazards if reached).
+- `allCalm` requires `!this.hazards.hasActiveHazards()` in addition to no projectiles, no triggered mines, and all units settled (guarded by `RESOLVING_SAFETY_TIMEOUT = 15.0s`, which explicitly calls `this.hazards.clear()` alongside clearing `this.projectiles`).
 - Expose `readonly fireEmbers: readonly FireEmberState[]` and `readonly gasClouds: readonly GasCloudState[]` getters on `MatchEngine` for `EffectsRenderer` and `HybridCamera`.
 
 #### New `SimEvent` Variants
@@ -219,7 +220,8 @@ Synthesized Web Audio effects (pure oscillators + filtered noise, zero external 
 - `POISON_TICK` → bubbling low-pass bloop.
 
 ### 4.3 `main.ts` Integration
-- Add `'napalm_strike'` to `isTabletopForcedWeapon()` and `getPlacementMode()` (`'napalm_strike'` triggers `engine.fireNapalmStrike(hit.point, airstrikeSweepYaw)` on short left-click and rotates with `[R]`).
+- Add `'napalm_strike'` to `isTabletopForcedWeapon()`, `getPlacementMode()`, and the `fireHeld` exclusion list in `buildHumanTickInput()` (alongside `'airstrike'` and `'teleport'`). Short left-click fires `engine.fireNapalmStrike(hit.point, airstrikeSweepYaw)` and `[R]` rotates sweep.
+- Route CPU `cmd.triggerAirstrike` with `weaponId?: 'airstrike' | 'napalm_strike'` to `engine.fireNapalmStrike()` when `weaponId === 'napalm_strike'`.
 - Gate all 7 new `SimEvent` types inside `isSimEventVisuallyRevealed(ev, viewerTeam)` so Fog of War never leaks unseen enemies via poison ticks, fire ticks, gas clouds, or off-screen tracers.
 
 ### 4.4 `MatchHud.ts` & `style.css`
@@ -227,6 +229,8 @@ Synthesized Web Audio effects (pure oscillators + filtered noise, zero external 
 - Display a subtle green biohazard/poison badge (`☠`) next to poisoned unit HP in the active unit HUD bar when the active unit is poisoned.
 
 ### 4.5 `CpuPlanner.ts`
+- Extend `CpuCommand.triggerAirstrike` with `weaponId?: 'airstrike' | 'napalm_strike'`.
+- When `engine.activeTool?.kind === 'smg'` is active during `ACTING`, early-return a steady-aim recoil-tracking command so the CPU finishes its 10-round burst cleanly without re-entering thinking.
 - Teach `CpuPlanner` to evaluate the 8 new Wave 1 weapons safely:
   - Adjacent enemy (`dist <= 2.7v`): prefer `battle_axe` if enemy `hp >= 65`, `poke` if enemy is perched near a drop-off/water, or `uppercut` for high vertical knockback.
   - Clear mid-range line-of-sight (`dist <= 45v`): consider `smg` when bazooka/shotgun are blocked or low-clearance.

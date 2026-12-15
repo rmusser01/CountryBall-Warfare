@@ -259,4 +259,31 @@ describe('HybridCamera', () => {
     hybrid.update(cam, null, largeGrid, 0.016);
     expect(cam.position.distanceTo(new THREE.Vector3(200, 20, 200))).toBeCloseTo(260, 1);
   });
+
+  it('supports editor close zoom (MIN=14), panWorld, and adjustTargetY clamping', () => {
+    const cam = new HybridCamera();
+    const threeCam = new THREE.PerspectiveCamera(44, 16 / 9, 0.15, 600);
+    const grid = new VoxelGrid(192, 72, 192);
+    cam.setBoardSize(192, 72, 192, 195, 132);
+    cam.setMinDistance(14);
+    cam.recenter({ x: 96, y: 14, z: 96 });
+    cam.zoom(-200);
+    cam.panWorld(10, -5);
+    cam.adjustTargetY(20);
+    cam.update(threeCam, null, grid, 0.016);
+    const dist = threeCam.position.distanceTo(new THREE.Vector3(106, 34, 91));
+    expect(dist).toBeCloseTo(14, 0);
+
+    // Verify bounds clamping on minDistance [8..40], panWorld [0..boardSize], adjustTargetY [2..sizeY-4]
+    cam.setMinDistance(2); // clamps to 8
+    cam.zoom(-200);
+    cam.panWorld(500, -500); // clamps to (192, 0)
+    cam.adjustTargetY(200); // clamps to 72 - 4 = 68
+    cam.update(threeCam, null, grid, 0.016);
+    expect(threeCam.position.distanceTo(new THREE.Vector3(192, 68, 0))).toBeCloseTo(8, 1);
+
+    cam.adjustTargetY(-500); // clamps to 2
+    cam.update(threeCam, null, grid, 0.016);
+    expect(threeCam.position.distanceTo(new THREE.Vector3(192, 2, 0))).toBeCloseTo(8, 1);
+  });
 });

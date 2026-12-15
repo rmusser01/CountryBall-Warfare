@@ -77,6 +77,7 @@ export class HybridCamera {
   private boardSizeX = GRID_X;
   private boardSizeY = GRID_Y;
   private boardSizeZ = GRID_Z;
+  private minDistance = MIN_DISTANCE;
   private maxDistance = DEFAULT_MAX_DISTANCE;
   private setupDistance = DEFAULT_SETUP_DISTANCE;
 
@@ -115,10 +116,17 @@ export class HybridCamera {
     const scale = Math.max(sizeX, sizeZ) / GRID_X;
     this.maxDistance = maxOrbitDistance ?? Math.round(DEFAULT_MAX_DISTANCE * scale);
     this.setupDistance = setupOrbitDistance ?? Math.round(DEFAULT_SETUP_DISTANCE * scale);
-    this.distance = clamp(this.distance, MIN_DISTANCE, this.maxDistance);
+    this.distance = clamp(this.distance, this.minDistance, this.maxDistance);
     this.target.x = clamp(this.target.x, 0, this.boardSizeX);
     this.target.y = clamp(this.target.y, 2, Math.max(8, this.boardSizeY - 8));
     this.target.z = clamp(this.target.z, 0, this.boardSizeZ);
+  }
+
+  /** Sets the minimum tabletop orbit distance (clamped to `[8 .. 40]`, e.g. `14` for Editor mode). */
+  setMinDistance(minDist: number): void {
+    if (!Number.isFinite(minDist)) return;
+    this.minDistance = clamp(minDist, 8, 40);
+    this.distance = clamp(this.distance, this.minDistance, this.maxDistance);
   }
 
   toggleMode(): CameraMode {
@@ -214,6 +222,25 @@ export class HybridCamera {
   }
 
   /**
+   * Pan tabletop target directly in world XZ units, clamped to `[0 .. boardSizeX/Z]`.
+   */
+  panWorld(dx: number, dz: number): void {
+    if (!Number.isFinite(dx) || !Number.isFinite(dz)) return;
+    this.target.x = clamp(this.target.x + dx, 0, this.boardSizeX);
+    this.target.z = clamp(this.target.z + dz, 0, this.boardSizeZ);
+    this.userControlledThisTurn = true;
+  }
+
+  /**
+   * Adjust tabletop orbit target height in world units, clamped to `[2 .. Math.max(12, boardSizeY - 4)]`.
+   */
+  adjustTargetY(dy: number): void {
+    if (!Number.isFinite(dy)) return;
+    this.target.y = clamp(this.target.y + dy, 2, Math.max(12, this.boardSizeY - 4));
+    this.userControlledThisTurn = true;
+  }
+
+  /**
    * Adjust tabletop orbit distance in world units (positive zooms out, negative zooms in).
    */
   zoom(delta: number): void {
@@ -222,7 +249,7 @@ export class HybridCamera {
       this.fpsFov = clamp(this.fpsFov + delta * 1.4, FPS_MIN_FOV, FPS_MAX_FOV);
       return;
     }
-    this.distance = clamp(this.distance + delta, MIN_DISTANCE, this.maxDistance);
+    this.distance = clamp(this.distance + delta, this.minDistance, this.maxDistance);
   }
 
   getFpsFov(): number {

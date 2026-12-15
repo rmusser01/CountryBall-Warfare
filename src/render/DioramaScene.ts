@@ -12,6 +12,7 @@ const SEABED_HEX = '#162838';
 
 const FRAME_BOTTOM_Y = -2.0;
 const FRAME_TOP_Y = 7.2;
+const FRAME_CAP_HEIGHT = 0.6;
 const WATER_UNDERLAYER_Y = 1.2;
 
 const BASE_DIAG = Math.hypot(GRID_X, GRID_Z);
@@ -38,12 +39,13 @@ export class DioramaScene {
   private boardSizeX = GRID_X;
   private boardSizeY = GRID_Y;
   private boardSizeZ = GRID_Z;
+  private baseWaterLevel = INITIAL_WATER_LEVEL;
+  private builtFrameTopY = Math.max(FRAME_TOP_Y, INITIAL_WATER_LEVEL + 1.4);
 
   private waterGeometry!: THREE.PlaneGeometry;
   private waterMesh!: THREE.Mesh;
   private waterBaseX!: Float32Array;
   private waterBaseZ!: Float32Array;
-  private readonly disposables: Array<{ dispose(): void }> = [];
 
   private currentWaterLevel = INITIAL_WATER_LEVEL;
   private targetWaterLevel = INITIAL_WATER_LEVEL;
@@ -164,12 +166,32 @@ export class DioramaScene {
     };
   }
 
+  private computeFrameTopY(waterLevel: number): number {
+    return Math.max(FRAME_TOP_Y, waterLevel + 1.4);
+  }
+
+  /**
+   * Updates the walnut tabletop frame's base water level (`frameTopY = Math.max(7.2, level + 1.4)`),
+   * rebuilding the frame and disposing previous GPU geometries/materials only when height changes.
+   */
+  setBaseWaterLevel(baseWaterLevel: number): void {
+    if (!Number.isFinite(baseWaterLevel)) return;
+    this.baseWaterLevel = baseWaterLevel;
+    const newFrameTop = this.computeFrameTopY(baseWaterLevel);
+    if (Math.abs(newFrameTop - this.builtFrameTopY) > 0.05) {
+      this.resizeBoard(this.boardSizeX, this.boardSizeY, this.boardSizeZ, baseWaterLevel);
+    }
+  }
+
   /**
    * Rebuilds the tabletop frame, seabed slab, ocean plane, fog texture, camera far plane,
-   * studio fog bounds, and directional shadow frustum for a new board size, disposing all
-   * replaced GPU geometries, materials, and textures.
+   * studio fog bounds, and directional shadow frustum for a new board size (and optional
+   * base water level), disposing all replaced GPU geometries, materials, and textures.
    */
-  resizeBoard(sizeX: number, sizeY: number, sizeZ: number): void {
+  resizeBoard(sizeX: number, sizeY: number, sizeZ: number, baseWaterLevel?: number): void {
+    if (baseWaterLevel !== undefined && Number.isFinite(baseWaterLevel)) {
+      this.baseWaterLevel = baseWaterLevel;
+    }
     this.disposeBoardResources();
     this.rebuildBoardGeometry(sizeX, sizeY, sizeZ);
     this.fogTexture.resize(sizeX, sizeZ);
@@ -287,10 +309,14 @@ export class DioramaScene {
       }
     };
 
-    // Stepped walnut molding framing [0..sizeX] × [0..sizeZ] from y = -2.0 to y = 7.2
+    const frameTopY = this.computeFrameTopY(this.baseWaterLevel);
+    this.builtFrameTopY = frameTopY;
+    const capBottomY = frameTopY - FRAME_CAP_HEIGHT;
+
+    // Stepped walnut molding framing [0..sizeX] × [0..sizeZ] from y = -2.0 to frameTopY
     addFrameTier(4.8, FRAME_BOTTOM_Y, -1.1, trimMat); // Lower plinth lip
-    addFrameTier(4.2, -1.1, 6.6, walnutMat); // Main walnut rails
-    addFrameTier(3.6, 6.6, FRAME_TOP_Y, trimMat); // Upper darker bevel cap
+    addFrameTier(4.2, -1.1, capBottomY, walnutMat); // Main walnut rails
+    addFrameTier(3.6, capBottomY, frameTopY, trimMat); // Upper darker bevel cap
 
     // Dark seabed slab sealing beneath y = 0 flush with bottom of frame
     const seabedHeight = Math.abs(FRAME_BOTTOM_Y);
@@ -456,11 +482,6 @@ export class DioramaScene {
     this.mesher.dispose();
     this.fogTexture.dispose();
     this.disposeBoardResources();
-
-    for (const resource of this.disposables) {
-      resource.dispose();
-    }
-    this.disposables.length = 0;
 
     this.renderer.dispose();
     if (this.canvas.parentElement) {

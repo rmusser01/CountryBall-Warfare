@@ -1,4 +1,5 @@
 import { FOG_UNEXPLORED } from '../game/FogOfWar';
+import { GAS_CLOUD_RADIUS } from '../game/HazardSystem';
 import { MatchEngine } from '../game/MatchEngine';
 import {
   AIM_PITCH_MAX,
@@ -110,7 +111,6 @@ const MUSTARD_POWERS = [0.55, 0.85] as const;
 const MUSTARD_FUSES = [2, 3] as const;
 const STICKY_PITCHES_DEG = [25, 45, 62] as const;
 const STICKY_POWERS = [0.45, 0.7, 0.92] as const;
-const GAS_CLOUD_RADIUS = 5.5;
 const FIRE_EMBER_ZONE_RADIUS = 5.0;
 const NAPALM_CLUSTER_DIST = 10;
 const SNIPER_MIN_DIST = 36;
@@ -454,7 +454,7 @@ function isSafeHazardLanding(
   }
   for (const u of engine.units) {
     if (!u.alive || u.id === active.id || u.teamIndex !== active.teamIndex) continue;
-    if (distance3(u.pos, landingPos) < allyMinDist) {
+    if (distanceToUnitCapsule(landingPos, u) < allyMinDist) {
       return false;
     }
   }
@@ -760,7 +760,7 @@ export class CpuPlanner {
           }
         }
 
-        if (dist <= POKE_RANGE) {
+        if (team && team.ammo.poke > 0 && dist <= POKE_RANGE) {
           const pokeScore = this.scorePokeCandidate(engine, active, directYaw);
           if (pokeScore > 0) {
             tactical.push({
@@ -775,7 +775,13 @@ export class CpuPlanner {
           }
         }
 
-        if (horizDist <= UPPERCUT_RANGE_HORIZ && dy >= UPPERCUT_DY_MIN && dy <= UPPERCUT_DY_MAX) {
+        if (
+          team &&
+          team.ammo.uppercut > 0 &&
+          horizDist <= UPPERCUT_RANGE_HORIZ &&
+          dy >= UPPERCUT_DY_MIN &&
+          dy <= UPPERCUT_DY_MAX
+        ) {
           const uppercutScore = this.scoreUppercutCandidate(engine, active, directYaw);
           if (uppercutScore > 0) {
             tactical.push({
@@ -792,17 +798,19 @@ export class CpuPlanner {
       }
 
       if (dist < POINT_BLANK_DIST) {
-        const batScore = this.scoreBatCandidate(engine, active, directYaw, directPitch);
-        if (batScore > 0) {
-          tactical.push({
-            weaponId: 'bat',
-            targetUnitId: enemy.id,
-            aimYaw: directYaw,
-            aimPitch: directPitch,
-            power: 0,
-            fuseSeconds: 0,
-            preScored: batScore,
-          });
+        if (team && team.ammo.bat > 0) {
+          const batScore = this.scoreBatCandidate(engine, active, directYaw, directPitch);
+          if (batScore > 0) {
+            tactical.push({
+              weaponId: 'bat',
+              targetUnitId: enemy.id,
+              aimYaw: directYaw,
+              aimPitch: directPitch,
+              power: 0,
+              fuseSeconds: 0,
+              preScored: batScore,
+            });
+          }
         }
 
         if (team && team.ammo.dynamite > 0 && hasSafeRetreatPath(engine, active.pos)) {
@@ -831,7 +839,7 @@ export class CpuPlanner {
 
       // 2. Clear line-of-sight: Shotgun, SMG & Sniper Rifle
       let hasClearLos = false;
-      if (dist < SHOTGUN_LOS_DIST && dist > 0.2) {
+      if (team && team.ammo.shotgun > 0 && dist < SHOTGUN_LOS_DIST && dist > 0.2) {
         const shotgunCand = this.evaluateShotgunCandidate(engine, active, enemy);
         if (shotgunCand) {
           hasClearLos = true;
@@ -1140,30 +1148,32 @@ export class CpuPlanner {
       }
 
       // 7. Ballistic candidates: Bazooka (with wind lead)
-      const bazDef = WEAPONS.bazooka;
-      for (const pitchDeg of SAMPLE_PITCHES_DEG) {
-        const pitchRad = pitchDeg * DEG_TO_RAD;
-        const cosP = Math.max(0.2, Math.cos(pitchRad));
-        for (const power of SAMPLE_POWERS) {
-          const speed = bazDef.minSpeed + (bazDef.maxSpeed - bazDef.minSpeed) * power;
-          const estFlight = clamp(horizDist / (speed * cosP), 0.15, 3.8);
-          const compX = enemy.pos.x - 0.5 * engine.wind.x * bazDef.windFactor * estFlight * estFlight;
-          const compZ = enemy.pos.z - 0.5 * engine.wind.z * bazDef.windFactor * estFlight * estFlight;
-          const yaw = Math.atan2(compX - active.pos.x, compZ - active.pos.z);
+      if (team && team.ammo.bazooka > 0) {
+        const bazDef = WEAPONS.bazooka;
+        for (const pitchDeg of SAMPLE_PITCHES_DEG) {
+          const pitchRad = pitchDeg * DEG_TO_RAD;
+          const cosP = Math.max(0.2, Math.cos(pitchRad));
+          for (const power of SAMPLE_POWERS) {
+            const speed = bazDef.minSpeed + (bazDef.maxSpeed - bazDef.minSpeed) * power;
+            const estFlight = clamp(horizDist / (speed * cosP), 0.15, 3.8);
+            const compX = enemy.pos.x - 0.5 * engine.wind.x * bazDef.windFactor * estFlight * estFlight;
+            const compZ = enemy.pos.z - 0.5 * engine.wind.z * bazDef.windFactor * estFlight * estFlight;
+            const yaw = Math.atan2(compX - active.pos.x, compZ - active.pos.z);
 
-          ballistic.push({
-            weaponId: 'bazooka',
-            targetUnitId: enemy.id,
-            aimYaw: yaw,
-            aimPitch: pitchRad,
-            power,
-            fuseSeconds: 0,
-          });
+            ballistic.push({
+              weaponId: 'bazooka',
+              targetUnitId: enemy.id,
+              aimYaw: yaw,
+              aimPitch: pitchRad,
+              power,
+              fuseSeconds: 0,
+            });
+          }
         }
       }
 
       // 8. Ballistic candidates: Grenade (no wind, bounces, fuses 2/3/4s)
-      if (ti < 2) {
+      if (team && team.ammo.grenade > 0 && ti < 2) {
         const grnDef = WEAPONS.grenade;
         const fuseCount = targets.length === 1 ? 3 : ti === 0 ? 2 : 1;
         for (const pitchDeg of SAMPLE_PITCHES_DEG) {
@@ -2094,6 +2104,8 @@ export class CpuPlanner {
   }
 
   private buildSafeFallbackBazooka(engine: MatchEngine, active: UnitState): Candidate | null {
+    const team = engine.teams[active.teamIndex];
+    if (!team || team.ammo.bazooka <= 0) return null;
     const topEnemy = this.topTargets[0]?.unit;
     if (!topEnemy || !topEnemy.alive) return null;
 
@@ -2157,6 +2169,9 @@ export class CpuPlanner {
   }
 
   private buildFogScoutPlan(engine: MatchEngine, active: UnitState): ChosenPlan | null {
+    const team = engine.teams[active.teamIndex];
+    if (!team || team.ammo.bazooka <= 0) return null;
+
     // 1. Prefer remembered last-known enemy positions if any were spotted earlier
     const remembered = engine.fog.getLastKnownEnemyPositions(active.teamIndex, engine.units);
     let scoutTarget: Vec3 | null = null;

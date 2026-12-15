@@ -973,7 +973,7 @@ describe('CpuPlanner Wave 1 arsenal heuristics', () => {
     enemy.pos = { x: 57.0, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
     active.grounded = enemy.grounded = true;
 
-    // Strip all other weapons except molotov & mustard_gas (keep infinite weapons at 0 too by checking selectedWeapon)
+    // Strip all other weapons except molotov & mustard_gas
     const team = engine.teams[active.teamIndex];
     for (const key of Object.keys(team.ammo) as Array<keyof typeof team.ammo>) {
       team.ammo[key] = 0;
@@ -986,6 +986,7 @@ describe('CpuPlanner Wave 1 arsenal heuristics', () => {
 
     let firedHazard = false;
     let skipped = false;
+    let selectedZeroAmmo = false;
     for (let i = 0; i < 240; i++) {
       if (engine.phase === 'TURN_END' || engine.phase === 'MATCH_OVER') break;
       const cmd = planner.tick(engine);
@@ -994,6 +995,9 @@ describe('CpuPlanner Wave 1 arsenal heuristics', () => {
       }
       if (engine.selectedWeapon === 'molotov' || engine.selectedWeapon === 'mustard_gas') {
         firedHazard = true;
+      }
+      if (engine.selectedWeapon === 'shotgun' || engine.selectedWeapon === 'bat') {
+        selectedZeroAmmo = true;
       }
       const events = applyCpuCommand(engine, cmd);
       if (
@@ -1009,6 +1013,8 @@ describe('CpuPlanner Wave 1 arsenal heuristics', () => {
     }
 
     expect(firedHazard).toBe(false);
+    expect(selectedZeroAmmo).toBe(false);
+    expect(skipped).toBe(true);
   });
 
   it('selects napalm_strike with triggerAirstrike.weaponId === "napalm_strike" against clustered visible enemies when airstrike is 0', () => {
@@ -1145,10 +1151,10 @@ describe('CpuPlanner Wave 1 arsenal heuristics', () => {
     const ally = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex)!;
     const enemies = engine.units.filter((u) => u.alive && u.teamIndex !== active.teamIndex);
 
-    // Enemy is at safe distance from active (20v), but an ally stands right beside the enemy (2.5v away)
+    // Enemy is at safe distance from active (20v), but an ally stands right beside the enemy (1.5v away)
     active.pos = { x: 40.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
     enemies[0].pos = { x: 60.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
-    ally.pos = { x: 63.0, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    ally.pos = { x: 60.5, y: 17 + UNIT_COLLISION_RADIUS, z: 66.0 };
     enemies[1].alive = false;
     enemies[1].hp = 0;
     active.grounded = ally.grounded = enemies[0].grounded = true;
@@ -1164,11 +1170,19 @@ describe('CpuPlanner Wave 1 arsenal heuristics', () => {
     planner.resetForTurn(engine);
 
     let firedHazard = false;
+    let skipped = false;
+    let selectedZeroAmmo = false;
     for (let i = 0; i < 200; i++) {
       if (engine.phase === 'TURN_END' || engine.phase === 'MATCH_OVER') break;
       const cmd = planner.tick(engine);
+      if (cmd.triggerSkip) {
+        skipped = true;
+      }
       if (engine.selectedWeapon === 'molotov' || engine.selectedWeapon === 'mustard_gas') {
         firedHazard = true;
+      }
+      if (engine.selectedWeapon === 'shotgun') {
+        selectedZeroAmmo = true;
       }
       const events = applyCpuCommand(engine, cmd);
       if (
@@ -1180,9 +1194,57 @@ describe('CpuPlanner Wave 1 arsenal heuristics', () => {
       ) {
         firedHazard = true;
       }
-      if (cmd.triggerSkip || firedHazard) break;
+      if (skipped || firedHazard) break;
     }
 
     expect(firedHazard).toBe(false);
+    expect(selectedZeroAmmo).toBe(false);
+    expect(skipped).toBe(true);
+  });
+
+  it('chooses and fires molotov or mustard_gas at safe mid-range (20v) when only hazard throwables have ammo', () => {
+    const grid = makeFlatIslandGrid(16);
+    const engine = new MatchEngine(
+      makeCpuConfig('hard', { seed: 'cpu-hazard-positive-1', fogOfWar: false }),
+      grid,
+    );
+    advanceToActing(engine);
+
+    const active = engine.getActiveUnit()!;
+    const ally = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex)!;
+    const enemies = engine.units.filter((u) => u.alive && u.teamIndex !== active.teamIndex);
+
+    // Enemy is at safe mid-range (20v), ally is far away
+    active.pos = { x: 40.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    ally.pos = { x: 20.5, y: 17 + UNIT_COLLISION_RADIUS, z: 24.5 };
+    enemies[0].pos = { x: 60.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies[1].alive = false;
+    enemies[1].hp = 0;
+    active.grounded = ally.grounded = enemies[0].grounded = true;
+    engine.wind = { x: 0, z: 0, strength: 0, angle: 0 };
+
+    const team = engine.teams[active.teamIndex];
+    for (const key of Object.keys(team.ammo) as Array<keyof typeof team.ammo>) {
+      team.ammo[key] = 0;
+    }
+    team.ammo.molotov = 3;
+    team.ammo.mustard_gas = 2;
+
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+
+    let firedWeapon: string | null = null;
+    for (let i = 0; i < 240 && !firedWeapon; i++) {
+      if (engine.phase === 'TURN_END' || engine.phase === 'MATCH_OVER') break;
+      const cmd = planner.tick(engine);
+      const events = applyCpuCommand(engine, cmd);
+      for (const ev of events) {
+        if (ev.type === 'WEAPON_FIRED') {
+          firedWeapon = ev.weaponId;
+        }
+      }
+    }
+
+    expect(['molotov', 'mustard_gas']).toContain(firedWeapon);
   });
 });

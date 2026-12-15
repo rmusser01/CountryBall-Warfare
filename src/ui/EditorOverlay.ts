@@ -20,6 +20,7 @@ export interface EditorOverlayCallbacks {
   onToggleTunnelMode: (mode: TunnelMode) => void;
   onSelectSpawnTeam: (teamIndex: number | null) => void;
   onToggleXray: () => void;
+  onToggleCreativeFly?: () => void;
   onSelectMapSize: (size: MapSizeId) => void;
   onSelectBiome: (biome: BiomeId) => void;
   onWaterPreview: (waterLevel: number) => void;
@@ -199,6 +200,7 @@ export class EditorOverlay {
   private nameInput!: HTMLInputElement;
   private undoBtn!: HTMLButtonElement;
   private redoBtn!: HTMLButtonElement;
+  private flyModeBtn!: HTMLButtonElement;
   private importFileInput!: HTMLInputElement;
 
   // Left Tool Rail refs
@@ -230,11 +232,18 @@ export class EditorOverlay {
   private spawnListHeadingEl!: HTMLSpanElement;
   private spawnListEl!: HTMLDivElement;
 
-  // Bottom Status Strip refs
+  // Bottom Status Strip & Creative Fly refs
   private cursorCoordsEl!: HTMLSpanElement;
   private statusSpawnsEl!: HTMLSpanElement;
   private dirtyBadgeEl!: HTMLSpanElement;
   private toastEl!: HTMLSpanElement;
+  private controlsHintEl!: HTMLSpanElement;
+  private crosshairEl!: HTMLDivElement;
+  private flyPromptEl!: HTMLDivElement;
+  private hotbarEl!: HTMLDivElement;
+  private readonly hotbarButtons = new Map<VoxelMaterial, HTMLButtonElement>();
+  private readonly hotbarSwatches = new Map<VoxelMaterial, HTMLSpanElement>();
+  private hotbarMetaEl!: HTMLSpanElement;
 
   constructor(parent: HTMLElement, callbacks: EditorOverlayCallbacks) {
     this.parent = parent;
@@ -252,6 +261,7 @@ export class EditorOverlay {
     this.root.appendChild(this.buildTopBar());
     this.root.appendChild(this.buildLeftToolRail());
     this.root.appendChild(this.buildRightMapPanel());
+    this.root.appendChild(this.buildCreativeHud());
     this.root.appendChild(this.buildBottomStatusBar());
   }
 
@@ -350,9 +360,16 @@ export class EditorOverlay {
     fileGroup.appendChild(this.importFileInput);
     bar.appendChild(fileGroup);
 
-    // Primary Play Map + Back group
+    // Primary Creative Fly + Play Map + Back group
     const navGroup = document.createElement('div');
     navGroup.className = 'editor-topbar-group editor-topbar-right';
+
+    this.flyModeBtn = document.createElement('button');
+    this.flyModeBtn.type = 'button';
+    this.flyModeBtn.className = 'btn btn-sm editor-fly-btn';
+    this.flyModeBtn.textContent = 'Orbit [V]';
+    this.flyModeBtn.title = 'Toggle Minecraft Creative Fly mode (Hotkey V)';
+    bindButtonClick(this.flyModeBtn, () => this.callbacks.onToggleCreativeFly?.());
 
     const playBtn = document.createElement('button');
     playBtn.type = 'button';
@@ -368,6 +385,7 @@ export class EditorOverlay {
     backBtn.title = 'Return to Setup';
     bindButtonClick(backBtn, () => this.callbacks.onBackToSetup());
 
+    navGroup.appendChild(this.flyModeBtn);
     navGroup.appendChild(playBtn);
     navGroup.appendChild(backBtn);
     bar.appendChild(navGroup);
@@ -456,14 +474,14 @@ export class EditorOverlay {
     this.radiusSlider = document.createElement('input');
     this.radiusSlider.type = 'range';
     this.radiusSlider.className = 'editor-slider editor-radius-slider';
-    this.radiusSlider.min = '1';
+    this.radiusSlider.min = '0';
     this.radiusSlider.max = '10';
     this.radiusSlider.step = '1';
     this.radiusSlider.value = '3';
     this.radiusSlider.setAttribute('aria-label', 'Brush Radius');
     this.radiusSlider.addEventListener('input', () => {
       const next = Number(this.radiusSlider.value);
-      this.radiusReadoutEl.textContent = `${next}v`;
+      this.radiusReadoutEl.textContent = next <= 0 ? '1×1' : `${next}v`;
       this.callbacks.onRadiusChange(next);
     });
     this.radiusSlider.addEventListener('change', (e) => {
@@ -793,6 +811,72 @@ export class EditorOverlay {
     return this.rightPanelEl;
   }
 
+  private buildCreativeHud(): HTMLElement {
+    const wrap = document.createElement('div');
+    wrap.className = 'editor-creative-hud';
+
+    // Crisp Minecraft center crosshair (visible only while Pointer-Locked in Creative Fly)
+    this.crosshairEl = document.createElement('div');
+    this.crosshairEl.className = 'editor-crosshair';
+    this.crosshairEl.style.display = 'none';
+    const crossH = document.createElement('div');
+    crossH.className = 'editor-crosshair-h';
+    const crossV = document.createElement('div');
+    crossV.className = 'editor-crosshair-v';
+    this.crosshairEl.appendChild(crossH);
+    this.crosshairEl.appendChild(crossV);
+
+    // Unlocked Creative Fly prompt pill
+    this.flyPromptEl = document.createElement('div');
+    this.flyPromptEl.className = 'editor-fly-prompt hud-outline';
+    this.flyPromptEl.textContent = 'Creative Fly · Click viewport to fly & build · [V] Tabletop Orbit';
+    this.flyPromptEl.style.display = 'none';
+
+    // Bottom 6-slot Minecraft Material Hotbar
+    this.hotbarEl = document.createElement('div');
+    this.hotbarEl.className = 'editor-hotbar';
+    this.hotbarEl.style.display = 'none';
+
+    MATERIALS.forEach((mat, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'editor-hotbar-slot';
+      btn.dataset.hotbarMaterial = String(mat.id);
+      btn.title = `${idx + 1}. ${mat.label} (Scroll or key ${idx + 1})`;
+
+      const keyEl = document.createElement('span');
+      keyEl.className = 'editor-hotbar-key';
+      keyEl.textContent = String(idx + 1);
+
+      const swatch = document.createElement('span');
+      swatch.className = 'editor-hotbar-swatch';
+      swatch.style.backgroundColor = SWATCH_COLORS_BY_BIOME.temperate[mat.id] ?? '#888888';
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'editor-hotbar-label';
+      nameEl.textContent = mat.label;
+
+      btn.appendChild(keyEl);
+      btn.appendChild(swatch);
+      btn.appendChild(nameEl);
+      bindButtonClick(btn, () => this.callbacks.onSelectMaterial(mat.id));
+
+      this.hotbarButtons.set(mat.id, btn);
+      this.hotbarSwatches.set(mat.id, swatch);
+      this.hotbarEl.appendChild(btn);
+    });
+
+    this.hotbarMetaEl = document.createElement('span');
+    this.hotbarMetaEl.className = 'editor-hotbar-meta';
+    this.hotbarMetaEl.textContent = '1×1';
+    this.hotbarEl.appendChild(this.hotbarMetaEl);
+
+    wrap.appendChild(this.crosshairEl);
+    wrap.appendChild(this.flyPromptEl);
+    wrap.appendChild(this.hotbarEl);
+    return wrap;
+  }
+
   private buildBottomStatusBar(): HTMLElement {
     const bar = document.createElement('footer');
     bar.className = 'editor-status-bar';
@@ -820,13 +904,14 @@ export class EditorOverlay {
     this.toastEl.className = 'editor-toast';
     this.toastEl.style.display = 'none';
 
-    const hintEl = document.createElement('span');
-    hintEl.className = 'editor-controls-hint';
-    hintEl.textContent = 'LMB Sculpt · RMB Orbit · Shift+Drag/WASD Pan · Wheel Zoom · [ / ] Size · Ctrl+Z Undo · X X-Ray';
+    this.controlsHintEl = document.createElement('span');
+    this.controlsHintEl.className = 'editor-controls-hint';
+    this.controlsHintEl.textContent =
+      'LMB Sculpt · RMB Orbit · Shift+Drag/WASD Pan · Wheel Zoom · [V] Creative Fly · Ctrl+Z Undo';
 
     bar.appendChild(leftMeta);
     bar.appendChild(this.toastEl);
-    bar.appendChild(hintEl);
+    bar.appendChild(this.controlsHintEl);
     return bar;
   }
 
@@ -846,12 +931,30 @@ export class EditorOverlay {
     return this.open;
   }
 
-  sync(session: EditorSession, xrayEnabled: boolean, cursorPos: Vec3 | null): void {
-    // Top bar: Map Name & Undo/Redo counts
+  sync(
+    session: EditorSession,
+    xrayEnabled: boolean,
+    cursorPos: Vec3 | null,
+    creativeFly = false,
+    pointerLocked = false,
+    fastFly = false,
+  ): void {
+    // Top bar: Map Name, Creative Fly mode & Undo/Redo counts
     const activeEl = (document as { activeElement?: unknown }).activeElement;
     if (activeEl !== this.nameInput && this.nameInput.value !== session.name) {
       this.nameInput.value = session.name;
     }
+
+    this.flyModeBtn.classList.toggle('active', creativeFly);
+    this.flyModeBtn.textContent = creativeFly ? '✈ Creative [V]' : 'Orbit [V]';
+
+    this.crosshairEl.style.display = creativeFly && pointerLocked ? 'block' : 'none';
+    this.flyPromptEl.style.display = creativeFly && !pointerLocked ? 'block' : 'none';
+    this.hotbarEl.style.display = creativeFly ? 'flex' : 'none';
+
+    this.controlsHintEl.textContent = creativeFly
+      ? 'WASD Fly · Space/Shift Up/Dn · LMB Break · RMB Place · MMB/P Pick · Wheel/1-6 Block · [/] Size · Q Fast · T Tunnel · Esc Cursor'
+      : 'LMB Sculpt · RMB Orbit · Shift+Drag/WASD Pan · Wheel Zoom · [V] Creative Fly · [/] Size · Ctrl+Z Undo';
 
     this.undoBtn.disabled = !session.history.canUndo;
     this.undoBtn.textContent = `↶ Undo (${session.history.undoCount})`;
@@ -885,7 +988,7 @@ export class EditorOverlay {
     }
 
     this.radiusSlider.value = String(session.radius);
-    this.radiusReadoutEl.textContent = `${session.radius}v`;
+    this.radiusReadoutEl.textContent = session.radius <= 0 ? '1×1' : `${session.radius}v`;
 
     const biomeSwatches = SWATCH_COLORS_BY_BIOME[session.biome] ?? SWATCH_COLORS_BY_BIOME.temperate;
     for (const [mat, btn] of this.materialButtons) {
@@ -895,6 +998,19 @@ export class EditorOverlay {
         chip.style.backgroundColor = biomeSwatches[mat] ?? '#888888';
       }
     }
+
+    for (const [mat, btn] of this.hotbarButtons) {
+      btn.classList.toggle('active', mat === session.material);
+      const sw = this.hotbarSwatches.get(mat);
+      if (sw) {
+        sw.style.backgroundColor = biomeSwatches[mat] ?? '#888888';
+      }
+    }
+    const sizeLabel = session.radius <= 0 ? '1×1' : `R${session.radius}`;
+    const toolTag =
+      session.tool !== 'add' && session.tool !== 'carve' ? ` · ${session.tool.toUpperCase()}` : '';
+    const speedTag = fastFly ? ' · 2.2×' : '';
+    this.hotbarMetaEl.textContent = `${sizeLabel}${toolTag}${speedTag}`;
 
     this.lastAutoGrass = session.autoGrass;
     this.autoGrassBtn.classList.toggle('active', session.autoGrass);

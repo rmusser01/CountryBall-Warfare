@@ -132,6 +132,31 @@ describe('EditorRenderer brush cursor & spawn pin visuals', () => {
     expect(pinGroup.children).toHaveLength(0);
     expect(() => renderer.dispose()).not.toThrow();
   });
+
+  it('renders 1x1 Minecraft block break wireframe and adjacent placement ghost and disposes cleanly', () => {
+    const renderer = new EditorRenderer();
+    renderer.setVisible(true);
+    renderer.updateBlockCursor(true, { x: 40, y: 12, z: 50 }, { x: 40, y: 13, z: 50 }, VoxelMaterial.ROCK);
+
+    const blockGroup = renderer.group.getObjectByName('editor-block-cursor');
+    const brushGroup = renderer.group.getObjectByName('editor-brush-cursor');
+    expect(blockGroup?.visible).toBe(true);
+    expect(brushGroup?.visible).toBe(false);
+
+    const breakBox = renderer.group.getObjectByName('editor-block-break');
+    const placeBox = renderer.group.getObjectByName('editor-block-place');
+    expect(breakBox?.position.x).toBeCloseTo(40.5, 3);
+    expect(breakBox?.position.y).toBeCloseTo(12.5, 3);
+    expect(placeBox?.position.y).toBeCloseTo(13.5, 3);
+
+    // Switching to multi-voxel brush hides 1x1 block cursor
+    renderer.updateBrushCursor(true, { x: 40, y: 12, z: 50 }, 'sphere', 3, 'add', VoxelMaterial.GRASS);
+    expect(blockGroup?.visible).toBe(false);
+    expect(brushGroup?.visible).toBe(true);
+
+    renderer.dispose();
+    expect(renderer.group.visible).toBe(false);
+  });
 });
 
 describe('DioramaScene dynamic walnut frame water height', () => {

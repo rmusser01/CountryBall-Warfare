@@ -242,6 +242,19 @@ export class EditorSession {
       this.beginStroke();
     }
 
+    if (this.radius <= 0 && (this.tool === 'add' || this.tool === 'carve')) {
+      if (this.tool === 'add') {
+        const gx = Math.floor(hitPoint.x + hitNormal.x * 0.5);
+        const gy = Math.floor(hitPoint.y + hitNormal.y * 0.5);
+        const gz = Math.floor(hitPoint.z + hitNormal.z * 0.5);
+        return this.placeSingleVoxel(gx, gy, gz) ? 1 : 0;
+      }
+      const gx = Math.floor(hitPoint.x - hitNormal.x * 0.5);
+      const gy = Math.floor(hitPoint.y - hitNormal.y * 0.5);
+      const gz = Math.floor(hitPoint.z - hitNormal.z * 0.5);
+      return this.breakSingleVoxel(gx, gy, gz) ? 1 : 0;
+    }
+
     if (this.tool === 'add' && !isInitialClick && this.lastDabCenter !== null) {
       const minSpacing = Math.max(1.0, this.radius * 0.55);
       const dist = Math.hypot(
@@ -258,14 +271,13 @@ export class EditorSession {
       this.strokeFlattenY = Math.floor(hitPoint.y - hitNormal.y * 0.5);
     }
 
-    const deltas = this.strokeDeltas;
     const changed = applyBrushDab(
       this.grid,
       {
         tool: this.tool,
         shape: this.shape,
         material: this.material,
-        radius: this.radius,
+        radius: Math.max(1, this.radius),
         center: hitPoint,
         hitNormal,
         cameraDir,
@@ -273,21 +285,7 @@ export class EditorSession {
         tunnelMode: this.tunnelMode,
         flattenTargetY: this.strokeFlattenY,
       },
-      (idx, before, after) => {
-        const existing = deltas.get(idx);
-        if (existing === undefined) {
-          if (before !== after) {
-            deltas.set(idx, ((before & 0x0f) << 4) | (after & 0x0f));
-          }
-        } else {
-          const origBefore = (existing >> 4) & 0x0f;
-          if (origBefore === after) {
-            deltas.delete(idx);
-          } else {
-            deltas.set(idx, (origBefore << 4) | (after & 0x0f));
-          }
-        }
-      },
+      (idx, before, after) => this.recordStrokeDelta(idx, before, after),
     );
 
     if (changed > 0 || isInitialClick) {
@@ -295,6 +293,128 @@ export class EditorSession {
     }
 
     return changed;
+  }
+
+  private recordStrokeDelta(idx: number, before: VoxelMaterial, after: VoxelMaterial): void {
+    const existing = this.strokeDeltas.get(idx);
+    if (existing === undefined) {
+      if (before !== after) {
+        this.strokeDeltas.set(idx, ((before & 0x0f) << 4) | (after & 0x0f));
+      }
+    } else {
+      const origBefore = (existing >> 4) & 0x0f;
+      if (origBefore === after) {
+        this.strokeDeltas.delete(idx);
+      } else {
+        this.strokeDeltas.set(idx, (origBefore << 4) | (after & 0x0f));
+      }
+    }
+  }
+
+  private isEditableVoxelCoord(gx: number, gy: number, gz: number): boolean {
+    return (
+      gx >= 1 &&
+      gx <= this.grid.sizeX - 2 &&
+      gy >= 1 &&
+      gy <= this.grid.sizeY - 3 &&
+      gz >= 1 &&
+      gz <= this.grid.sizeZ - 2
+    );
+  }
+
+  /**
+   * Places a single 1×1 voxel at integer `(gx, gy, gz)` within editable interior bounds.
+   * Guards against placing inside the camera eye (`< 0.85` voxels) and cleans buried GRASS -> DIRT
+   * when Smart Auto-Grass is enabled.
+   */
+  placeSingleVoxel(gx: number, gy: number, gz: number, eyePos?: Vec3): boolean {
+    const ix = Math.floor(gx);
+    const iy = Math.floor(gy);
+    const iz = Math.floor(gz);
+    if (!this.isEditableVoxelCoord(ix, iy, iz)) {
+      return false;
+    }
+
+    if (eyePos) {
+      const dist = Math.hypot(ix + 0.5 - eyePos.x, iy + 0.5 - eyePos.y, iz + 0.5 - eyePos.z);
+      if (dist < 0.85) {
+        return false;
+      }
+    }
+
+    if (!this.strokeActive) {
+      this.beginStroke();
+    }
+
+    const before = this.grid.get(ix, iy, iz);
+    if (before === VoxelMaterial.BEDROCK) {
+      return false;
+    }
+
+    let nextMat = this.material;
+    if (nextMat === VoxelMaterial.AIR || nextMat === VoxelMaterial.BEDROCK) {
+      nextMat = VoxelMaterial.GRASS;
+    }
+    if (this.autoGrass && nextMat === VoxelMaterial.GRASS && this.grid.isSolid(ix, iy + 1, iz)) {
+      nextMat = VoxelMaterial.DIRT;
+    }
+
+    let changed = false;
+    if (before !== nextMat) {
+      this.grid.set(ix, iy, iz, nextMat);
+      const idx = (iy * this.grid.sizeZ + iz) * this.grid.sizeX + ix;
+      this.recordStrokeDelta(idx, before, nextMat);
+      changed = true;
+    }
+
+    // Smart Auto-Grass: turn newly buried GRASS directly beneath into DIRT
+    if (this.autoGrass && iy > 1 && this.grid.get(ix, iy - 1, iz) === VoxelMaterial.GRASS) {
+      this.grid.set(ix, iy - 1, iz, VoxelMaterial.DIRT);
+      const belowIdx = ((iy - 1) * this.grid.sizeZ + iz) * this.grid.sizeX + ix;
+      this.recordStrokeDelta(belowIdx, VoxelMaterial.GRASS, VoxelMaterial.DIRT);
+      changed = true;
+    }
+
+    return changed;
+  }
+
+  /**
+   * Breaks a single 1×1 voxel at integer `(gx, gy, gz)`, protecting `y = 0` bedrock and outer border.
+   */
+  breakSingleVoxel(gx: number, gy: number, gz: number): boolean {
+    const ix = Math.floor(gx);
+    const iy = Math.floor(gy);
+    const iz = Math.floor(gz);
+    if (!this.isEditableVoxelCoord(ix, iy, iz)) {
+      return false;
+    }
+
+    const before = this.grid.get(ix, iy, iz);
+    if (before === VoxelMaterial.AIR || before === VoxelMaterial.BEDROCK) {
+      return false;
+    }
+
+    if (!this.strokeActive) {
+      this.beginStroke();
+    }
+
+    this.grid.set(ix, iy, iz, VoxelMaterial.AIR);
+    const idx = (iy * this.grid.sizeZ + iz) * this.grid.sizeX + ix;
+    this.recordStrokeDelta(idx, before, VoxelMaterial.AIR);
+    return true;
+  }
+
+  /**
+   * Minecraft Pick-Block eyedropper: samples the material at `(gx, gy, gz)` and selects it
+   * if it is a paintable material (`GRASS..CHARRED`).
+   */
+  pickMaterialAt(gx: number, gy: number, gz: number): VoxelMaterial | null {
+    const mat = this.grid.get(Math.floor(gx), Math.floor(gy), Math.floor(gz));
+    if (mat >= VoxelMaterial.GRASS && mat <= VoxelMaterial.CHARRED) {
+      this.material = mat;
+      return mat;
+    }
+    return null;
   }
 
   /** Commits the accumulated stroke delta into `EditorHistory` as a single undoable step. */

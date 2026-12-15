@@ -275,4 +275,55 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     expect(overlay.isOpen()).toBe(false);
     overlay.dispose();
   });
+
+  it('toggles Creative Fly button, shows crosshair when pointer-locked, and renders 6-slot Material Hotbar + 1x1 readout', () => {
+    const root = new FakeEl('DIV');
+    const onToggleCreativeFly = vi.fn();
+    const onSelectMaterial = vi.fn();
+    const overlay = new EditorOverlay(root as unknown as HTMLElement, {
+      ...makeCallbacks(),
+      onToggleCreativeFly,
+      onSelectMaterial,
+    });
+    const session = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
+    session.radius = 0;
+
+    overlay.show();
+    overlay.sync(session, false, { x: 64, y: 14, z: 64 }, false, false, false);
+
+    const flyBtn = findAll(root, (e) => e.className.includes('editor-fly-btn'))[0];
+    const crosshair = findAll(root, (e) => e.className === 'editor-crosshair')[0];
+    const flyPrompt = findAll(root, (e) => e.className.includes('editor-fly-prompt'))[0];
+    const hotbar = findAll(root, (e) => e.className === 'editor-hotbar')[0];
+
+    expect(crosshair.style.display).toBe('none');
+    expect(flyPrompt.style.display).toBe('none');
+    expect(hotbar.style.display).toBe('none');
+
+    flyBtn.click();
+    expect(onToggleCreativeFly).toHaveBeenCalledTimes(1);
+    expect(flyBtn.blurCount).toBeGreaterThan(0);
+
+    // Sync in Creative Fly (unlocked) -> prompt & hotbar visible, crosshair hidden
+    overlay.sync(session, false, { x: 64, y: 14, z: 64 }, true, false, false);
+    expect(flyBtn.classList.contains('active')).toBe(true);
+    expect(flyPrompt.style.display).toBe('block');
+    expect(crosshair.style.display).toBe('none');
+    expect(hotbar.style.display).toBe('flex');
+
+    // Sync in Creative Fly (pointer-locked + fast fly) -> crosshair visible, prompt hidden
+    overlay.sync(session, false, { x: 64, y: 14, z: 64 }, true, true, true);
+    expect(crosshair.style.display).toBe('block');
+    expect(flyPrompt.style.display).toBe('none');
+    expect(hotbar.textContent).toContain('1×1');
+    expect(hotbar.textContent).toContain('2.2×');
+
+    const hotbarSlots = findAll(root, (e) => Boolean(e.dataset.hotbarMaterial));
+    expect(hotbarSlots).toHaveLength(6);
+    hotbarSlots[4].click(); // SNOW
+    expect(onSelectMaterial).toHaveBeenCalledWith(VoxelMaterial.SNOW);
+    expect(hotbarSlots[4].blurCount).toBeGreaterThan(0);
+
+    overlay.dispose();
+  });
 });

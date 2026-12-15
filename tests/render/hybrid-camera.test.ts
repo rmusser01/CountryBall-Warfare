@@ -286,4 +286,43 @@ describe('HybridCamera', () => {
     cam.update(threeCam, null, grid, 0.016);
     expect(threeCam.position.distanceTo(new THREE.Vector3(192, 2, 0))).toBeCloseTo(8, 1);
   });
+
+  it('supports Minecraft Creative Fly mode (seamless transition, 68deg FOV, WASD/Space/Shift flight, look pitch clamp)', () => {
+    const cam = new HybridCamera();
+    const threeCam = new THREE.PerspectiveCamera(44, 16 / 9, 0.15, 600);
+    const grid = new VoxelGrid(128, 64, 128);
+    cam.recenter({ x: 64, y: 16, z: 64 });
+    cam.update(threeCam, null, grid, 0.016);
+    const orbitPos = threeCam.position.clone();
+
+    // Enter Creative Fly -> starts seamlessly at current camera position with 68° FOV
+    cam.setEditorFlyMode(true, threeCam);
+    expect(cam.isEditorFlyMode()).toBe(true);
+    cam.update(threeCam, null, grid, 0.016);
+    expect(threeCam.fov).toBeCloseTo(68, 1);
+    expect(threeCam.position.distanceTo(orbitPos)).toBeLessThan(0.5);
+
+    // Move upward (+vertical) and forward across 5 ticks of 0.1s, verify fast speed scales distance
+    const startY = cam.getEditorFlyPosition().y;
+    for (let i = 0; i < 5; i++) cam.moveEditorFly(1, 0, 1, false, 0.1);
+    const midY = cam.getEditorFlyPosition().y;
+    expect(midY).toBeGreaterThan(startY + 10);
+
+    for (let i = 0; i < 5; i++) cam.moveEditorFly(0, 0, -1, true, 0.1);
+    expect(cam.getEditorFlyPosition().y).toBeLessThan(midY - 20);
+
+    // Extreme look pitch clamps cleanly without flipping upside-down
+    cam.lookEditorFly(0, -10000);
+    cam.update(threeCam, null, grid, 0.016);
+    const lookDir = new THREE.Vector3();
+    threeCam.getWorldDirection(lookDir);
+    expect(lookDir.y).toBeGreaterThan(0.95);
+    expect(lookDir.y).toBeLessThan(1.0);
+
+    // Exiting Creative Fly restores default 44° FOV and tabletop orbit
+    cam.setEditorFlyMode(false, threeCam);
+    expect(cam.isEditorFlyMode()).toBe(false);
+    cam.update(threeCam, null, grid, 0.016);
+    expect(threeCam.fov).toBeCloseTo(44, 1);
+  });
 });

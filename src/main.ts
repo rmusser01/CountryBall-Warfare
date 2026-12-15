@@ -14,6 +14,7 @@ import { MatchEngine } from './sim/game/MatchEngine';
 import {
   FIXED_DT,
   UNIT_COLLISION_RADIUS,
+  VoxelMaterial,
   getMapSizePreset,
   type CustomSpawnPin,
   type MapSizeId,
@@ -39,6 +40,12 @@ const MAX_ACCUMULATOR = FIXED_DT * 6;
 const PLACEMENT_CLICK_DRAG_PX = 6;
 const PLACEMENT_RAY_MAX_DIST = 420;
 const EDITOR_RAY_MAX_DIST = 480;
+const CREATIVE_BLOCK_REACH = 48;
+const CREATIVE_BRUSH_REACH = 72;
+const CREATIVE_REPEAT_INTERVAL = 0.16;
+const POINTER_LOCK_SETTLE_MS = 40;
+const POINTER_LOCK_MAX_DELTA = 120;
+const DOUBLE_TAP_W_MS = 280;
 const EDITOR_PAN_SPEED = 46;
 const EDITOR_ELEV_SPEED = 24;
 const EDITOR_MIN_CAMERA_DIST = 14;
@@ -57,6 +64,24 @@ const EDITOR_TOOL_HOTKEYS: readonly EditorToolId[] = [
   'flatten',
   'spawn',
 ];
+
+const EDITOR_MATERIALS: readonly VoxelMaterial[] = [
+  VoxelMaterial.GRASS,
+  VoxelMaterial.DIRT,
+  VoxelMaterial.ROCK,
+  VoxelMaterial.SAND,
+  VoxelMaterial.SNOW,
+  VoxelMaterial.CHARRED,
+];
+
+const EDITOR_MATERIAL_NAMES: Record<number, string> = {
+  [VoxelMaterial.GRASS]: 'Grass',
+  [VoxelMaterial.DIRT]: 'Dirt',
+  [VoxelMaterial.ROCK]: 'Rock',
+  [VoxelMaterial.SAND]: 'Sand',
+  [VoxelMaterial.SNOW]: 'Snow',
+  [VoxelMaterial.CHARRED]: 'Charred',
+};
 
 const KEY_AIM_YAW_SPEED = 1.65;
 const KEY_AIM_PITCH_SPEED = 1.25;
@@ -90,6 +115,7 @@ type PlacementMode = 'airstrike' | 'homing' | 'teleport' | null;
 interface PlacementRayHit {
   point: Vec3;
   normal: Vec3;
+  voxel?: Vec3;
   fromSeaPlane?: boolean;
 }
 
@@ -199,6 +225,15 @@ function bootstrap(): void {
   let editorFlattenY: number | null = null;
   let editorSculpting = false;
   let pointerOverCanvas = false;
+  let editorCreativeFly = false;
+  let editorFastFly = false;
+  let wSprintActive = false;
+  let lastWTapMs = 0;
+  let creativeRadius = 0;
+  let orbitRadius = 3;
+  let pointerLockedAtMs = 0;
+  let creativeHoldButton: 0 | 2 | null = null;
+  let creativeRepeatTimer = 0;
 
   let selectedSetupCustomMapId: string | null = null;
   let activeCustomGridTemplate: VoxelGrid | null = null;
@@ -345,11 +380,75 @@ function bootstrap(): void {
     activeCustomMapName = undefined;
   };
 
-  const leaveEditorVisuals = (): void => {
+  const isEditorPointerLocked = (): boolean => {
+    return document.pointerLockElement === diorama.canvas;
+  };
+
+  const exitPointerLockSafe = (): void => {
+    try {
+      if (document.pointerLockElement) {
+        document.exitPointerLock?.();
+      }
+    } catch {
+      // Ignore browser/headless Pointer Lock exit errors
+    }
+  };
+
+  const commitActiveEditorStroke = (): void => {
+    if (editorSession && (editorSculpting || creativeHoldButton !== null)) {
+      editorSession.commitStroke();
+    }
     editorSculpting = false;
+    creativeHoldButton = null;
+    creativeRepeatTimer = 0;
     editorFlattenY = null;
+  };
+
+  const setEditorCreativeMode = (enabled: boolean): void => {
+    if (!editorSession || appMode !== 'editor') return;
+    if (editorCreativeFly === enabled) return;
+
+    commitActiveEditorStroke();
+    editorFastFly = false;
+    wSprintActive = false;
+
+    if (enabled) {
+      orbitRadius = editorSession.radius;
+      editorSession.radius = creativeRadius;
+      editorCreativeFly = true;
+      hybridCamera.setEditorFlyMode(true, diorama.camera);
+    } else {
+      creativeRadius = editorSession.radius;
+      editorSession.radius = orbitRadius;
+      editorCreativeFly = false;
+      exitPointerLockSafe();
+      hybridCamera.setEditorFlyMode(false, diorama.camera);
+    }
+    editorHoverHit = null;
+  };
+
+  const recenterEditorCamera = (center: Vec3): void => {
+    if (!editorSession) return;
+    if (editorCreativeFly) {
+      hybridCamera.setEditorFlyMode(false);
+      hybridCamera.recenter(center);
+      hybridCamera.update(diorama.camera, null, editorSession.grid, 0);
+      hybridCamera.setEditorFlyMode(true, diorama.camera);
+    } else {
+      hybridCamera.recenter(center);
+    }
+  };
+
+  const leaveEditorVisuals = (): void => {
+    commitActiveEditorStroke();
+    exitPointerLockSafe();
+    editorCreativeFly = false;
+    editorFastFly = false;
+    wSprintActive = false;
     editorHoverHit = null;
     editorXrayEnabled = false;
+    hybridCamera.setEditorFlyMode(false);
+    editorRenderer.updateBlockCursor(false, null, null, VoxelMaterial.GRASS);
     editorRenderer.setVisible(false);
     editorOverlay.hide();
     hybridCamera.setMinDistance(DEFAULT_MIN_CAMERA_DIST);
@@ -514,10 +613,11 @@ function bootstrap(): void {
     planeY: number,
     grid: VoxelGrid,
     allowOuterMargin: boolean,
+    maxDist: number = EDITOR_RAY_MAX_DIST,
   ): PlacementRayHit | null => {
     if (Math.abs(dir.y) < 1e-5) return null;
     const t = (planeY - origin.y) / dir.y;
-    if (t <= 0 || t > EDITOR_RAY_MAX_DIST) return null;
+    if (t <= 0 || t > maxDist) return null;
 
     const px = origin.x + dir.x * t;
     const pz = origin.z + dir.z * t;
@@ -542,22 +642,14 @@ function bootstrap(): void {
     };
   };
 
-  const raycastEditorCursor = (clientX: number, clientY: number): PlacementRayHit | null => {
+  const raycastEditorFromNdc = (
+    ndcX: number,
+    ndcY: number,
+    maxDist: number,
+    allowSeaFallback: boolean,
+  ): PlacementRayHit | null => {
     if (!editorSession) return null;
-    const rect = diorama.canvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
-
-    if (
-      clientX < rect.left ||
-      clientX > rect.right ||
-      clientY < rect.top ||
-      clientY > rect.bottom
-    ) {
-      return null;
-    }
-
-    pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-    pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    pointerNdc.set(ndcX, ndcY);
     raycaster.setFromCamera(pointerNdc, diorama.camera);
 
     const origin: Vec3 = {
@@ -573,30 +665,91 @@ function bootstrap(): void {
 
     // Locked horizontal plane while actively dragging Flatten
     if (editorSession.tool === 'flatten' && editorFlattenY !== null) {
-      return intersectHorizontalPlane(origin, dir, editorFlattenY, editorSession.grid, true);
+      return intersectHorizontalPlane(origin, dir, editorFlattenY, editorSession.grid, true, maxDist);
     }
 
-    const voxelHit = raycastVoxels(editorSession.grid, origin, dir, EDITOR_RAY_MAX_DIST);
+    const voxelHit = raycastVoxels(editorSession.grid, origin, dir, maxDist);
 
     // Blank Ocean / submerged seabed fallback: project onto y = Math.floor(waterLevel)
-    const supportsSeaLevelPlane =
-      editorSession.tool === 'add' ||
-      editorSession.tool === 'raise' ||
-      editorSession.tool === 'flatten';
-    if (supportsSeaLevelPlane && (!voxelHit.hit || voxelHit.point.y < editorSession.waterLevel)) {
+    if (allowSeaFallback && (!voxelHit.hit || voxelHit.point.y < editorSession.waterLevel)) {
       const seaHit = intersectHorizontalPlane(
         origin,
         dir,
         Math.floor(editorSession.waterLevel),
         editorSession.grid,
         false,
+        maxDist,
       );
       if (seaHit) {
         return seaHit;
       }
     }
 
-    return voxelHit.hit ? { point: voxelHit.point, normal: voxelHit.normal } : null;
+    return voxelHit.hit
+      ? { point: voxelHit.point, normal: voxelHit.normal, voxel: voxelHit.voxel }
+      : null;
+  };
+
+  const raycastEditorCursor = (clientX: number, clientY: number): PlacementRayHit | null => {
+    if (!editorSession) return null;
+    const rect = diorama.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+
+    if (
+      clientX < rect.left ||
+      clientX > rect.right ||
+      clientY < rect.top ||
+      clientY > rect.bottom
+    ) {
+      return null;
+    }
+
+    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
+    const supportsSeaLevelPlane =
+      editorSession.tool === 'add' ||
+      editorSession.tool === 'raise' ||
+      editorSession.tool === 'flatten';
+    return raycastEditorFromNdc(ndcX, ndcY, EDITOR_RAY_MAX_DIST, supportsSeaLevelPlane);
+  };
+
+  const raycastEditorCenter = (): PlacementRayHit | null => {
+    if (!editorSession) return null;
+    const maxDist = editorSession.radius <= 0 ? CREATIVE_BLOCK_REACH : CREATIVE_BRUSH_REACH;
+    const supportsSeaLevelPlane =
+      editorSession.tool === 'add' ||
+      editorSession.tool === 'carve' ||
+      editorSession.tool === 'raise' ||
+      editorSession.tool === 'flatten';
+    return raycastEditorFromNdc(0, 0, maxDist, supportsSeaLevelPlane);
+  };
+
+  const computeBlockTargets = (
+    hit: PlacementRayHit | null,
+    grid: VoxelGrid,
+    waterLevel: number,
+  ): { breakVoxel: Vec3 | null; placeVoxel: Vec3 | null } => {
+    if (!hit) return { breakVoxel: null, placeVoxel: null };
+    if (hit.fromSeaPlane || !hit.voxel) {
+      const px = clamp(Math.floor(hit.point.x), 1, grid.sizeX - 2);
+      const py = clamp(Math.floor(waterLevel), 1, grid.sizeY - 3);
+      const pz = clamp(Math.floor(hit.point.z), 1, grid.sizeZ - 2);
+      return { breakVoxel: null, placeVoxel: { x: px, y: py, z: pz } };
+    }
+
+    const breakVoxel: Vec3 | null = hit.voxel.y > 0 ? { ...hit.voxel } : null;
+    const px = hit.voxel.x + Math.round(hit.normal.x);
+    const py = hit.voxel.y + Math.round(hit.normal.y);
+    const pz = hit.voxel.z + Math.round(hit.normal.z);
+    const placeInBounds =
+      px >= 1 &&
+      px <= grid.sizeX - 2 &&
+      py >= 1 &&
+      py <= grid.sizeY - 3 &&
+      pz >= 1 &&
+      pz <= grid.sizeZ - 2;
+    const placeVoxel: Vec3 | null = placeInBounds ? { x: px, y: py, z: pz } : null;
+    return { breakVoxel, placeVoxel };
   };
 
   const getEditorCameraDir = (): Vec3 => {
@@ -653,9 +806,90 @@ function bootstrap(): void {
     hit: PlacementRayHit,
     isInitialClick: boolean,
   ): void => {
+    if (session.radius <= 0 && (session.tool === 'add' || session.tool === 'carve')) {
+      const { breakVoxel, placeVoxel } = computeBlockTargets(
+        hit,
+        session.grid,
+        session.waterLevel,
+      );
+      if (session.tool === 'carve' && breakVoxel) {
+        session.breakSingleVoxel(breakVoxel.x, breakVoxel.y, breakVoxel.z);
+      } else if (session.tool === 'add' && placeVoxel) {
+        session.placeSingleVoxel(placeVoxel.x, placeVoxel.y, placeVoxel.z);
+      }
+      return;
+    }
     const center = computeEditorBrushCenter(session, hit);
     const camDir = getEditorCameraDir();
     session.applyDab(center, hit.normal, camDir, isInitialClick);
+  };
+
+  const executeCreativeAction = (button: 0 | 2, isInitialClick: boolean): void => {
+    if (!editorSession) return;
+    const hit = raycastEditorCenter();
+    editorHoverHit = hit;
+    if (!hit) return;
+
+    if (editorSession.tool === 'spawn') {
+      if (isInitialClick) {
+        const res = editorSession.placeOrToggleSpawn(hit.point, hit.normal);
+        if (res.action === 'rejected' && res.reason) {
+          editorOverlay.showToast(res.reason, true);
+        }
+      }
+      return;
+    }
+
+    const useMinecraftBreakPlace =
+      editorSession.tool === 'add' || editorSession.tool === 'carve' || button === 2;
+
+    if (useMinecraftBreakPlace) {
+      if (editorSession.radius <= 0) {
+        const { breakVoxel, placeVoxel } = computeBlockTargets(
+          hit,
+          editorSession.grid,
+          editorSession.waterLevel,
+        );
+        if (button === 0 && breakVoxel) {
+          editorSession.breakSingleVoxel(breakVoxel.x, breakVoxel.y, breakVoxel.z);
+        } else if (button === 2 && placeVoxel) {
+          editorSession.placeSingleVoxel(
+            placeVoxel.x,
+            placeVoxel.y,
+            placeVoxel.z,
+            hybridCamera.getEditorFlyPosition(),
+          );
+        }
+      } else {
+        const prevTool = editorSession.tool;
+        editorSession.tool = button === 0 ? 'carve' : 'add';
+        try {
+          applyEditorDabAtHit(editorSession, hit, isInitialClick);
+        } finally {
+          editorSession.tool = prevTool;
+        }
+      }
+    } else {
+      // Special tools (tunnel / paint / raise / flatten) on LMB
+      applyEditorDabAtHit(editorSession, hit, isInitialClick);
+    }
+
+    diorama.mesher.syncDirtyChunks(editorSession.grid);
+  };
+
+  const pickEditorBlockUnderCrosshair = (): void => {
+    if (!editorSession) return;
+    const hit = editorCreativeFly
+      ? raycastEditorCenter()
+      : lastPointerClient
+        ? raycastEditorCursor(lastPointerClient.x, lastPointerClient.y)
+        : null;
+    if (!hit || !hit.voxel) return;
+    const picked = editorSession.pickMaterialAt(hit.voxel.x, hit.voxel.y, hit.voxel.z);
+    if (picked !== null) {
+      const label = EDITOR_MATERIAL_NAMES[picked] ?? 'Block';
+      editorOverlay.showToast(`Picked: ${label}`);
+    }
   };
 
   const performEditorUndo = (): void => {
@@ -895,10 +1129,18 @@ function bootstrap(): void {
 
     const session = editorSession;
     appMode = 'editor';
+    exitPointerLockSafe();
     editorHoverHit = null;
     editorFlattenY = null;
     editorSculpting = false;
     editorXrayEnabled = false;
+    editorCreativeFly = false;
+    editorFastFly = false;
+    wSprintActive = false;
+    creativeHoldButton = null;
+    creativeRepeatTimer = 0;
+    orbitRadius = clamp(session.radius || 3, 1, 10);
+    creativeRadius = 0;
 
     const preset = ensureBoardSize(session.mapSize, session.waterLevel);
     diorama.mesher.setBiome(session.biome);
@@ -910,6 +1152,7 @@ function bootstrap(): void {
     diorama.fogTexture.resetImmediate(null);
 
     hybridCamera.setSetupPreview(false);
+    hybridCamera.setEditorFlyMode(false);
     hybridCamera.setMode('tabletop');
     hybridCamera.setMinDistance(EDITOR_MIN_CAMERA_DIST);
     hybridCamera.recenter({
@@ -919,6 +1162,7 @@ function bootstrap(): void {
     });
 
     editorRenderer.setVisible(true);
+    editorRenderer.updateBlockCursor(false, null, null, session.material);
     editorRenderer.updateBrushCursor(
       false,
       null,
@@ -936,7 +1180,7 @@ function bootstrap(): void {
     );
 
     editorOverlay.show();
-    editorOverlay.sync(session, editorXrayEnabled, null);
+    editorOverlay.sync(session, editorXrayEnabled, null, false, false, false);
     if (toast) {
       editorOverlay.showToast(toast.msg, toast.isError);
     }
@@ -1203,9 +1447,7 @@ function bootstrap(): void {
     },
     onSelectTool: (tool) => {
       if (!editorSession) return;
-      editorSession.commitStroke();
-      editorSculpting = false;
-      editorFlattenY = null;
+      commitActiveEditorStroke();
       editorSession.tool = tool;
     },
     onSelectShape: (shape) => {
@@ -1214,7 +1456,13 @@ function bootstrap(): void {
     },
     onRadiusChange: (radius) => {
       if (!editorSession) return;
-      editorSession.radius = clamp(Math.round(radius), 1, 10);
+      const next = clamp(Math.round(radius), 0, 10);
+      editorSession.radius = next;
+      if (editorCreativeFly) {
+        creativeRadius = next;
+      } else {
+        orbitRadius = next;
+      }
     },
     onSelectMaterial: (material) => {
       if (!editorSession) return;
@@ -1238,6 +1486,9 @@ function bootstrap(): void {
         diorama.fogTexture.setCutaway(false);
       }
     },
+    onToggleCreativeFly: () => {
+      setEditorCreativeMode(!editorCreativeFly);
+    },
     onSelectMapSize: (nextSize) => {
       if (!editorSession || editorSession.mapSize === nextSize) return;
       const cropped = editorSession.wouldCropSolidTerrain(nextSize);
@@ -1247,7 +1498,7 @@ function bootstrap(): void {
       editorSession.grid.markAllDirty();
       diorama.mesher.syncDirtyChunks(editorSession.grid);
       diorama.setWaterLevel(editorSession.waterLevel, true);
-      hybridCamera.recenter({
+      recenterEditorCamera({
         x: preset.sizeX * 0.5,
         y: Math.max(10, editorSession.waterLevel + 4),
         z: preset.sizeZ * 0.5,
@@ -1338,7 +1589,7 @@ function bootstrap(): void {
       editorSession.grid.markAllDirty();
       diorama.mesher.syncDirtyChunks(editorSession.grid);
       diorama.setWaterLevel(editorSession.waterLevel, true);
-      hybridCamera.recenter({
+      recenterEditorCamera({
         x: preset.sizeX * 0.5,
         y: Math.max(10, editorSession.waterLevel + 4),
         z: preset.sizeZ * 0.5,
@@ -1464,7 +1715,16 @@ function bootstrap(): void {
   hybridCamera.setSetupPreview(true);
   setupOverlay.show();
 
-  // Input listeners (NO Pointer Lock anywhere)
+  // Input listeners (Pointer Lock is used exclusively in Level Editor Creative Fly mode; never in matches)
+  document.addEventListener('pointerlockchange', () => {
+    if (isEditorPointerLocked()) {
+      pointerLockedAtMs = performance.now();
+    } else {
+      commitActiveEditorStroke();
+      wSprintActive = false;
+    }
+  });
+
   diorama.canvas.addEventListener('contextmenu', (e) => {
     e.preventDefault();
   });
@@ -1475,7 +1735,7 @@ function bootstrap(): void {
 
   diorama.canvas.addEventListener('pointerleave', () => {
     pointerOverCanvas = false;
-    if (appMode === 'editor' && !editorSculpting) {
+    if (appMode === 'editor' && !editorSculpting && !editorCreativeFly) {
       editorHoverHit = null;
     }
   });
@@ -1491,6 +1751,53 @@ function bootstrap(): void {
         document.activeElement !== diorama.canvas
       ) {
         document.activeElement.blur();
+      }
+
+      if (editorCreativeFly) {
+        // First click acquiring Pointer Lock MUST NOT break or place a block
+        if (!isEditorPointerLocked()) {
+          if (e.button === 0) {
+            try {
+              diorama.canvas.requestPointerLock?.();
+            } catch {
+              // Ignore if Pointer Lock is unavailable
+            }
+          }
+          return;
+        }
+
+        if (e.button === 1) {
+          e.preventDefault();
+          pickEditorBlockUnderCrosshair();
+          return;
+        }
+
+        if (e.button === 0 || e.button === 2) {
+          const hit = raycastEditorCenter();
+          editorHoverHit = hit;
+          if (!hit) return;
+
+          if (editorSession.tool === 'spawn') {
+            executeCreativeAction(e.button, true);
+            return;
+          }
+
+          if (editorSession.tool === 'flatten' && e.button === 0) {
+            editorFlattenY = Math.round(hit.point.y);
+            const flattenTargetY = hit.fromSeaPlane
+              ? Math.round(hit.point.y)
+              : Math.max(1, Math.floor(hit.point.y - hit.normal.y * 0.5));
+            editorSession.beginStroke(flattenTargetY);
+          } else {
+            editorFlattenY = null;
+            editorSession.beginStroke();
+          }
+          editorSculpting = true;
+          creativeHoldButton = e.button;
+          creativeRepeatTimer = CREATIVE_REPEAT_INTERVAL;
+          executeCreativeAction(e.button, true);
+        }
+        return;
       }
 
       dragState.active = true;
@@ -1566,6 +1873,17 @@ function bootstrap(): void {
     lastPointerClient = { x: e.clientX, y: e.clientY };
 
     if (appMode === 'editor' && editorSession) {
+      if (editorCreativeFly) {
+        if (isEditorPointerLocked()) {
+          if (performance.now() - pointerLockedAtMs >= POINTER_LOCK_SETTLE_MS) {
+            const dx = clamp(e.movementX, -POINTER_LOCK_MAX_DELTA, POINTER_LOCK_MAX_DELTA);
+            const dy = clamp(e.movementY, -POINTER_LOCK_MAX_DELTA, POINTER_LOCK_MAX_DELTA);
+            hybridCamera.lookEditorFly(dx, dy);
+          }
+        }
+        return;
+      }
+
       pointerOverCanvas = e.target === diorama.canvas;
       if (pointerOverCanvas || editorSculpting) {
         editorHoverHit = raycastEditorCursor(e.clientX, e.clientY);
@@ -1657,11 +1975,13 @@ function bootstrap(): void {
 
   window.addEventListener('pointerup', (e) => {
     if (appMode === 'editor' && editorSession) {
-      if (editorSculpting) {
-        editorSession.commitStroke();
-        editorSculpting = false;
+      if (editorCreativeFly) {
+        if (creativeHoldButton === null || e.button === creativeHoldButton) {
+          commitActiveEditorStroke();
+        }
+        return;
       }
-      editorFlattenY = null;
+      commitActiveEditorStroke();
       if (dragState.active && (dragState.pointerId === -1 || e.pointerId === dragState.pointerId)) {
         dragState.active = false;
         dragState.pointerId = -1;
@@ -1718,11 +2038,7 @@ function bootstrap(): void {
 
   window.addEventListener('pointercancel', () => {
     if (appMode === 'editor' && editorSession) {
-      if (editorSculpting) {
-        editorSession.commitStroke();
-        editorSculpting = false;
-      }
-      editorFlattenY = null;
+      commitActiveEditorStroke();
     }
     dragState.active = false;
     dragState.pointerId = -1;
@@ -1737,6 +2053,16 @@ function bootstrap(): void {
       const canZoomEditor = appMode === 'editor' && editorSession !== null;
       if (!canZoomMatch && !canZoomEditor) return;
       e.preventDefault();
+
+      if (appMode === 'editor' && editorSession && editorCreativeFly) {
+        if (Math.abs(e.deltaY) >= 1) {
+          const dir = e.deltaY > 0 ? 1 : -1;
+          const curIdx = Math.max(0, EDITOR_MATERIALS.indexOf(editorSession.material));
+          const nextIdx = (curIdx + dir + EDITOR_MATERIALS.length) % EDITOR_MATERIALS.length;
+          editorSession.material = EDITOR_MATERIALS[nextIdx];
+        }
+        return;
+      }
 
       const lineMult = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
       const rawDelta = e.deltaY * lineMult;
@@ -1790,18 +2116,30 @@ function bootstrap(): void {
         return;
       }
 
-      if (e.code === 'Backspace' || e.code === 'Delete') {
+      if (e.code === 'Space' || e.code === 'Backspace' || e.code === 'Delete') {
         e.preventDefault();
       }
 
       heldKeys.add(e.code);
 
       if (e.code === 'BracketLeft') {
-        editorSession.radius = clamp(editorSession.radius - 1, 1, 10);
+        const next = clamp(editorSession.radius - 1, 0, 10);
+        editorSession.radius = next;
+        if (editorCreativeFly) {
+          creativeRadius = next;
+        } else {
+          orbitRadius = next;
+        }
         return;
       }
       if (e.code === 'BracketRight') {
-        editorSession.radius = clamp(editorSession.radius + 1, 1, 10);
+        const next = clamp(editorSession.radius + 1, 0, 10);
+        editorSession.radius = next;
+        if (editorCreativeFly) {
+          creativeRadius = next;
+        } else {
+          orbitRadius = next;
+        }
         return;
       }
 
@@ -1809,12 +2147,47 @@ function bootstrap(): void {
         return;
       }
 
-      if (e.code.startsWith('Digit')) {
+      if (e.code === 'KeyV') {
+        setEditorCreativeMode(!editorCreativeFly);
+        return;
+      }
+
+      if (editorCreativeFly) {
+        if (e.code === 'KeyW') {
+          const now = performance.now();
+          if (now - lastWTapMs <= DOUBLE_TAP_W_MS) {
+            wSprintActive = true;
+          }
+          lastWTapMs = now;
+          return;
+        }
+        if (e.code === 'KeyQ') {
+          editorFastFly = !editorFastFly;
+          return;
+        }
+        if (e.code === 'KeyT') {
+          commitActiveEditorStroke();
+          editorSession.tool = editorSession.tool === 'tunnel' ? 'add' : 'tunnel';
+          return;
+        }
+        if (e.code === 'KeyP') {
+          pickEditorBlockUnderCrosshair();
+          return;
+        }
+        if (e.code.startsWith('Digit')) {
+          const num = Number(e.code.slice(5));
+          if (num >= 1 && num <= EDITOR_MATERIALS.length) {
+            editorSession.material = EDITOR_MATERIALS[num - 1];
+          } else if (num === 7) {
+            commitActiveEditorStroke();
+            editorSession.tool = editorSession.tool === 'spawn' ? 'add' : 'spawn';
+          }
+          return;
+        }
+      } else if (e.code.startsWith('Digit')) {
         const idx = Number(e.code.slice(5)) - 1;
         if (idx >= 0 && idx < EDITOR_TOOL_HOTKEYS.length) {
-          editorSession.commitStroke();
-          editorSculpting = false;
-          editorFlattenY = null;
+          commitActiveEditorStroke();
           editorSession.tool = EDITOR_TOOL_HOTKEYS[idx];
         }
         return;
@@ -1842,7 +2215,7 @@ function bootstrap(): void {
       }
 
       if (e.code === 'KeyH') {
-        hybridCamera.recenter({
+        recenterEditorCamera({
           x: editorSession.grid.sizeX * 0.5,
           y: Math.max(10, editorSession.waterLevel + 4),
           z: editorSession.grid.sizeZ * 0.5,
@@ -1969,6 +2342,9 @@ function bootstrap(): void {
 
   window.addEventListener('keyup', (e) => {
     const wasHeld = heldKeys.delete(e.code);
+    if (e.code === 'KeyW') {
+      wSprintActive = false;
+    }
     if (e.code === 'Space') {
       spaceReleaseSuppressed = false;
     }
@@ -1982,10 +2358,9 @@ function bootstrap(): void {
 
   window.addEventListener('blur', () => {
     if (editorSession) {
-      editorSession.commitStroke();
-      editorSculpting = false;
-      editorFlattenY = null;
+      commitActiveEditorStroke();
     }
+    wSprintActive = false;
     if (engine?.isCharging) {
       engine.cancelCharge();
     }
@@ -2275,38 +2650,77 @@ function bootstrap(): void {
         endOverlay.showMatchOver(engine);
       }
     } else if (appMode === 'editor' && editorSession !== null) {
-      // Continuous WASD world pan & Q/E target elevation in Level Editor
-      if (!isEditableElementFocused(null)) {
-        const forwardInput = (heldKeys.has('KeyW') ? 1 : 0) - (heldKeys.has('KeyS') ? 1 : 0);
-        const rightInput = (heldKeys.has('KeyD') ? 1 : 0) - (heldKeys.has('KeyA') ? 1 : 0);
-        if (forwardInput !== 0 || rightInput !== 0) {
-          const camYaw = hybridCamera.getCameraYaw();
-          const sinY = Math.sin(camYaw);
-          const cosY = Math.cos(camYaw);
-          let dx = sinY * forwardInput - cosY * rightInput;
-          let dz = cosY * forwardInput + sinY * rightInput;
-          const len = Math.hypot(dx, dz);
-          if (len > 1) {
-            dx /= len;
-            dz /= len;
+      const pointerLocked = isEditorPointerLocked();
+      const fastFlyActive = editorFastFly || wSprintActive;
+
+      if (editorCreativeFly) {
+        // Minecraft Creative Fly movement: WASD relative to yaw, Space up, Shift down
+        if (!isEditableElementFocused(null)) {
+          const forwardInput = (heldKeys.has('KeyW') ? 1 : 0) - (heldKeys.has('KeyS') ? 1 : 0);
+          const rightInput = (heldKeys.has('KeyD') ? 1 : 0) - (heldKeys.has('KeyA') ? 1 : 0);
+          const verticalInput =
+            (heldKeys.has('Space') ? 1 : 0) -
+            (heldKeys.has('ShiftLeft') || heldKeys.has('ShiftRight') ? 1 : 0);
+          if (forwardInput !== 0 || rightInput !== 0 || verticalInput !== 0) {
+            hybridCamera.moveEditorFly(
+              forwardInput,
+              rightInput,
+              verticalInput,
+              fastFlyActive,
+              frameDt,
+            );
           }
-          const step = EDITOR_PAN_SPEED * frameDt;
-          hybridCamera.panWorld(dx * step, dz * step);
         }
 
-        const elevInput = (heldKeys.has('KeyE') ? 1 : 0) - (heldKeys.has('KeyQ') ? 1 : 0);
-        if (elevInput !== 0) {
-          hybridCamera.adjustTargetY(elevInput * EDITOR_ELEV_SPEED * frameDt);
+        hybridCamera.update(diorama.camera, null, editorSession.grid, frameDt);
+
+        // Repeat held LMB / RMB while flying inside one stroke transaction
+        if (pointerLocked && creativeHoldButton !== null) {
+          creativeRepeatTimer -= frameDt;
+          if (creativeRepeatTimer <= 0) {
+            creativeRepeatTimer += CREATIVE_REPEAT_INTERVAL;
+            executeCreativeAction(creativeHoldButton, false);
+          }
+        } else if (!pointerLocked && creativeHoldButton !== null) {
+          commitActiveEditorStroke();
         }
-      }
 
-      diorama.mesher.syncDirtyChunks(editorSession.grid);
-      hybridCamera.update(diorama.camera, null, editorSession.grid, frameDt);
+        diorama.mesher.syncDirtyChunks(editorSession.grid);
+        editorHoverHit = pointerLocked ? raycastEditorCenter() : null;
+      } else {
+        // Continuous WASD world pan & Q/E target elevation in Tabletop Orbit
+        if (!isEditableElementFocused(null)) {
+          const forwardInput = (heldKeys.has('KeyW') ? 1 : 0) - (heldKeys.has('KeyS') ? 1 : 0);
+          const rightInput = (heldKeys.has('KeyD') ? 1 : 0) - (heldKeys.has('KeyA') ? 1 : 0);
+          if (forwardInput !== 0 || rightInput !== 0) {
+            const camYaw = hybridCamera.getCameraYaw();
+            const sinY = Math.sin(camYaw);
+            const cosY = Math.cos(camYaw);
+            let dx = sinY * forwardInput - cosY * rightInput;
+            let dz = cosY * forwardInput + sinY * rightInput;
+            const len = Math.hypot(dx, dz);
+            if (len > 1) {
+              dx /= len;
+              dz /= len;
+            }
+            const step = EDITOR_PAN_SPEED * frameDt;
+            hybridCamera.panWorld(dx * step, dz * step);
+          }
 
-      if (lastPointerClient && (pointerOverCanvas || editorSculpting)) {
-        editorHoverHit = raycastEditorCursor(lastPointerClient.x, lastPointerClient.y);
-      } else if (!editorSculpting) {
-        editorHoverHit = null;
+          const elevInput = (heldKeys.has('KeyE') ? 1 : 0) - (heldKeys.has('KeyQ') ? 1 : 0);
+          if (elevInput !== 0) {
+            hybridCamera.adjustTargetY(elevInput * EDITOR_ELEV_SPEED * frameDt);
+          }
+        }
+
+        diorama.mesher.syncDirtyChunks(editorSession.grid);
+        hybridCamera.update(diorama.camera, null, editorSession.grid, frameDt);
+
+        if (lastPointerClient && (pointerOverCanvas || editorSculpting)) {
+          editorHoverHit = raycastEditorCursor(lastPointerClient.x, lastPointerClient.y);
+        } else if (!editorSculpting) {
+          editorHoverHit = null;
+        }
       }
 
       diorama.fogTexture.setCutaway(
@@ -2314,22 +2728,39 @@ function bootstrap(): void {
         editorHoverHit?.point,
       );
 
-      const brushPos = editorHoverHit
-        ? computeEditorBrushCenter(editorSession, editorHoverHit)
-        : null;
-      const tunnelDir =
-        editorSession.tool === 'tunnel' && editorHoverHit
-          ? computeEditorTunnelDir(editorSession, editorHoverHit.normal)
+      const useBlockCursor =
+        editorSession.radius <= 0 &&
+        (editorSession.tool === 'add' || editorSession.tool === 'carve');
+      if (useBlockCursor) {
+        const { breakVoxel, placeVoxel } = computeBlockTargets(
+          editorHoverHit,
+          editorSession.grid,
+          editorSession.waterLevel,
+        );
+        editorRenderer.updateBlockCursor(
+          breakVoxel !== null || placeVoxel !== null,
+          breakVoxel,
+          placeVoxel,
+          editorSession.material,
+        );
+      } else {
+        const brushPos = editorHoverHit
+          ? computeEditorBrushCenter(editorSession, editorHoverHit)
           : null;
-      editorRenderer.updateBrushCursor(
-        brushPos !== null,
-        brushPos,
-        editorSession.shape,
-        editorSession.radius,
-        editorSession.tool,
-        editorSession.material,
-        tunnelDir,
-      );
+        const tunnelDir =
+          editorSession.tool === 'tunnel' && editorHoverHit
+            ? computeEditorTunnelDir(editorSession, editorHoverHit.normal)
+            : null;
+        editorRenderer.updateBrushCursor(
+          brushPos !== null,
+          brushPos,
+          editorSession.shape,
+          Math.max(1, editorSession.radius),
+          editorSession.tool,
+          editorSession.material,
+          tunnelDir,
+        );
+      }
 
       const hoveredPin =
         editorHoverHit !== null
@@ -2343,7 +2774,14 @@ function bootstrap(): void {
         elapsedTime,
       );
 
-      editorOverlay.sync(sessionRef, editorXrayEnabled, editorHoverHit?.point ?? null);
+      editorOverlay.sync(
+        sessionRef,
+        editorXrayEnabled,
+        editorHoverHit?.point ?? null,
+        editorCreativeFly,
+        pointerLocked,
+        fastFlyActive,
+      );
     } else {
       // Live 3D Setup Preview turntable
       diorama.fogTexture.setCutaway(false);

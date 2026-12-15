@@ -38,6 +38,12 @@ const FPS_DEFAULT_FOV = 55;
 const FPS_MIN_FOV = 28;
 const FPS_MAX_FOV = 65;
 const FPS_EYE_OFFSET_Y = 0.35;
+const EDITOR_FLY_FOV = 68;
+const EDITOR_FLY_LOOK_SENS = 0.0024;
+const EDITOR_FLY_PITCH_LIMIT = (88 * Math.PI) / 180;
+const EDITOR_FLY_SPEED = 26;
+const EDITOR_FLY_FAST_MULT = 2.2;
+const EDITOR_FLY_MARGIN = 16;
 
 const EXPLOSION_HOLD_DURATION = 0.8;
 
@@ -96,6 +102,11 @@ export class HybridCamera {
   private shakeClock = 0;
   private cameraForwardYaw = wrapAngle(DEFAULT_YAW + Math.PI);
 
+  private editorFlyActive = false;
+  private flyPos: Vec3 = { x: GRID_X * 0.5, y: 32, z: GRID_Z * 0.5 + 32 };
+  private flyYaw = Math.PI;
+  private flyPitch = -0.35;
+
   private readonly tmpLookDir = new THREE.Vector3();
 
   setSetupPreview(enabled: boolean): void {
@@ -127,6 +138,115 @@ export class HybridCamera {
     if (!Number.isFinite(minDist)) return;
     this.minDistance = clamp(minDist, 8, 40);
     this.distance = clamp(this.distance, this.minDistance, this.maxDistance);
+  }
+
+  /** Enables or disables Minecraft Creative free-fly camera mode for the Level Editor. */
+  setEditorFlyMode(enabled: boolean, camera?: THREE.PerspectiveCamera): void {
+    if (enabled === this.editorFlyActive) return;
+
+    if (enabled) {
+      if (camera) {
+        this.flyPos = {
+          x: clamp(camera.position.x, -EDITOR_FLY_MARGIN, this.boardSizeX + EDITOR_FLY_MARGIN),
+          y: clamp(camera.position.y, 2, this.boardSizeY + 32),
+          z: clamp(camera.position.z, -EDITOR_FLY_MARGIN, this.boardSizeZ + EDITOR_FLY_MARGIN),
+        };
+        camera.getWorldDirection(this.tmpLookDir);
+        if (this.tmpLookDir.lengthSq() > 1e-6) {
+          this.flyYaw = Math.atan2(this.tmpLookDir.x, this.tmpLookDir.z);
+          this.flyPitch = clamp(
+            Math.asin(clamp(this.tmpLookDir.y, -0.995, 0.995)),
+            -EDITOR_FLY_PITCH_LIMIT,
+            EDITOR_FLY_PITCH_LIMIT,
+          );
+        }
+      } else {
+        const cosP = Math.cos(this.pitch);
+        this.flyPos = {
+          x: clamp(this.target.x + Math.sin(this.yaw) * cosP * this.distance, -EDITOR_FLY_MARGIN, this.boardSizeX + EDITOR_FLY_MARGIN),
+          y: clamp(this.target.y + Math.sin(this.pitch) * this.distance, 2, this.boardSizeY + 32),
+          z: clamp(this.target.z + Math.cos(this.yaw) * cosP * this.distance, -EDITOR_FLY_MARGIN, this.boardSizeZ + EDITOR_FLY_MARGIN),
+        };
+        this.flyYaw = wrapAngle(this.yaw + Math.PI);
+        this.flyPitch = clamp(-this.pitch, -EDITOR_FLY_PITCH_LIMIT, EDITOR_FLY_PITCH_LIMIT);
+      }
+      this.editorFlyActive = true;
+    } else {
+      // Sync Tabletop Orbit smoothly ~24 voxels ahead of current fly position
+      const cosP = Math.cos(this.flyPitch);
+      const lookX = Math.sin(this.flyYaw) * cosP;
+      const lookY = Math.sin(this.flyPitch);
+      const lookZ = Math.cos(this.flyYaw) * cosP;
+      const focusDist = 24;
+      this.target = {
+        x: clamp(this.flyPos.x + lookX * focusDist, 0, this.boardSizeX),
+        y: clamp(this.flyPos.y + lookY * focusDist, 2, Math.max(12, this.boardSizeY - 4)),
+        z: clamp(this.flyPos.z + lookZ * focusDist, 0, this.boardSizeZ),
+      };
+      this.yaw = wrapAngle(this.flyYaw + Math.PI);
+      this.pitch = clamp(-this.flyPitch, MIN_PITCH, MAX_PITCH);
+      this.distance = clamp(
+        Math.hypot(
+          this.flyPos.x - this.target.x,
+          this.flyPos.y - this.target.y,
+          this.flyPos.z - this.target.z,
+        ),
+        this.minDistance,
+        this.maxDistance,
+      );
+      this.editorFlyActive = false;
+    }
+  }
+
+  isEditorFlyMode(): boolean {
+    return this.editorFlyActive;
+  }
+
+  getEditorFlyPosition(): Vec3 {
+    return { x: this.flyPos.x, y: this.flyPos.y, z: this.flyPos.z };
+  }
+
+  /** Applies mouse-look deltas in Creative Fly mode (clamped ±88° pitch). */
+  lookEditorFly(dx: number, dy: number): void {
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+    this.flyYaw = wrapAngle(this.flyYaw - dx * EDITOR_FLY_LOOK_SENS);
+    this.flyPitch = clamp(
+      this.flyPitch - dy * EDITOR_FLY_LOOK_SENS,
+      -EDITOR_FLY_PITCH_LIMIT,
+      EDITOR_FLY_PITCH_LIMIT,
+    );
+  }
+
+  /** Flies relative to look yaw (`forward`/`right`) and pure world Y (`vertical`: Space/Shift). */
+  moveEditorFly(forward: number, right: number, vertical: number, fast: boolean, dt: number): void {
+    const safeDt = Math.max(0, Math.min(dt, 0.1));
+    const speed = EDITOR_FLY_SPEED * (fast ? EDITOR_FLY_FAST_MULT : 1);
+    const sinY = Math.sin(this.flyYaw);
+    const cosY = Math.cos(this.flyYaw);
+
+    let mx = sinY * forward - cosY * right;
+    let mz = cosY * forward + sinY * right;
+    const horizLen = Math.hypot(mx, mz);
+    if (horizLen > 1) {
+      mx /= horizLen;
+      mz /= horizLen;
+    }
+
+    this.flyPos.x = clamp(
+      this.flyPos.x + mx * speed * safeDt,
+      -EDITOR_FLY_MARGIN,
+      this.boardSizeX + EDITOR_FLY_MARGIN,
+    );
+    this.flyPos.y = clamp(
+      this.flyPos.y + vertical * speed * safeDt,
+      2,
+      this.boardSizeY + 32,
+    );
+    this.flyPos.z = clamp(
+      this.flyPos.z + mz * speed * safeDt,
+      -EDITOR_FLY_MARGIN,
+      this.boardSizeZ + EDITOR_FLY_MARGIN,
+    );
   }
 
   toggleMode(): CameraMode {
@@ -313,6 +433,20 @@ export class HybridCamera {
 
       camera.position.set(camX, camY, camZ);
       camera.lookAt(centerX, centerY, centerZ);
+      this.updateCameraForwardYaw(camera);
+      return { activeUnitOpacity: 1.0, hideActiveIndicators: false, fpsActive: false };
+    }
+
+    // 1b. Editor Minecraft Creative Free-Fly camera mode
+    if (this.editorFlyActive && engine === null) {
+      this.wasBehindMode = false;
+      this.applyCameraFov(camera, EDITOR_FLY_FOV);
+      const cosP = Math.cos(this.flyPitch);
+      const lookX = this.flyPos.x + Math.sin(this.flyYaw) * cosP * 24;
+      const lookY = this.flyPos.y + Math.sin(this.flyPitch) * 24;
+      const lookZ = this.flyPos.z + Math.cos(this.flyYaw) * cosP * 24;
+      camera.position.set(this.flyPos.x, this.flyPos.y, this.flyPos.z);
+      camera.lookAt(lookX, lookY, lookZ);
       this.updateCameraForwardYaw(camera);
       return { activeUnitOpacity: 1.0, hideActiveIndicators: false, fpsActive: false };
     }

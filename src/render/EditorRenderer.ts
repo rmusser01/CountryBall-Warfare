@@ -66,10 +66,19 @@ export class EditorRenderer {
   readonly group = new THREE.Group();
 
   private readonly brushGroup = new THREE.Group();
+  private readonly blockCursorGroup = new THREE.Group();
+  private readonly blockBreakWire: THREE.LineSegments;
+  private readonly blockPlaceGroup = new THREE.Group();
   private readonly spawnPinsGroup = new THREE.Group();
 
   private readonly brushFillMat: THREE.MeshBasicMaterial;
   private readonly brushWireMat: THREE.LineBasicMaterial;
+  private readonly blockBreakWireGeo: THREE.EdgesGeometry;
+  private readonly blockBreakWireMat: THREE.LineBasicMaterial;
+  private readonly blockPlaceFillGeo: THREE.BoxGeometry;
+  private readonly blockPlaceWireGeo: THREE.EdgesGeometry;
+  private readonly blockPlaceFillMat: THREE.MeshBasicMaterial;
+  private readonly blockPlaceWireMat: THREE.LineBasicMaterial;
   private readonly brushRigs: Record<BrushShape, BrushShapeRig>;
 
   private readonly pinRingGeo: THREE.RingGeometry;
@@ -112,6 +121,45 @@ export class EditorRenderer {
     };
     this.group.add(this.brushGroup);
 
+    // 1×1 Minecraft Creative block selection wireframe + adjacent placement ghost
+    this.blockCursorGroup.name = 'editor-block-cursor';
+    this.blockCursorGroup.visible = false;
+
+    const unitBreakBox = new THREE.BoxGeometry(1.03, 1.03, 1.03);
+    this.blockBreakWireGeo = new THREE.EdgesGeometry(unitBreakBox);
+    unitBreakBox.dispose();
+    this.blockBreakWireMat = new THREE.LineBasicMaterial({
+      color: '#111827',
+      transparent: true,
+      opacity: 0.92,
+    });
+    this.blockBreakWire = new THREE.LineSegments(this.blockBreakWireGeo, this.blockBreakWireMat);
+    this.blockBreakWire.name = 'editor-block-break';
+    this.blockBreakWire.renderOrder = 12;
+    this.blockCursorGroup.add(this.blockBreakWire);
+
+    this.blockPlaceFillGeo = new THREE.BoxGeometry(0.98, 0.98, 0.98);
+    this.blockPlaceWireGeo = new THREE.EdgesGeometry(this.blockPlaceFillGeo);
+    this.blockPlaceFillMat = new THREE.MeshBasicMaterial({
+      color: '#5eb842',
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+    });
+    this.blockPlaceWireMat = new THREE.LineBasicMaterial({
+      color: '#ffffff',
+      transparent: true,
+      opacity: 0.75,
+    });
+    this.blockPlaceGroup.name = 'editor-block-place';
+    const placeFillMesh = new THREE.Mesh(this.blockPlaceFillGeo, this.blockPlaceFillMat);
+    placeFillMesh.renderOrder = 10;
+    const placeWireLines = new THREE.LineSegments(this.blockPlaceWireGeo, this.blockPlaceWireMat);
+    placeWireLines.renderOrder = 11;
+    this.blockPlaceGroup.add(placeFillMesh, placeWireLines);
+    this.blockCursorGroup.add(this.blockPlaceGroup);
+    this.group.add(this.blockCursorGroup);
+
     // Spawn pin shared geometries & metallic pole material
     this.pinRingGeo = new THREE.RingGeometry(0.65, 1.05, 24);
     this.pinRingGeo.rotateX(-Math.PI / 2);
@@ -152,7 +200,52 @@ export class EditorRenderer {
 
   /** Shows or hides all 3D editor overlays. */
   setVisible(visible: boolean): void {
+    if (this.disposed) return;
     this.group.visible = visible;
+  }
+
+  /**
+   * Renders the crisp 1×1 Minecraft block selection wireframe (`breakVoxel`) and adjacent
+   * placement preview cube (`placeVoxel`). Automatically hides the multi-voxel brush cursor.
+   */
+  updateBlockCursor(
+    visible: boolean,
+    breakVoxel: Vec3 | null,
+    placeVoxel: Vec3 | null,
+    material: VoxelMaterial,
+  ): void {
+    if (this.disposed || !visible || (!breakVoxel && !placeVoxel)) {
+      this.blockCursorGroup.visible = false;
+      return;
+    }
+
+    this.brushGroup.visible = false;
+    this.blockCursorGroup.visible = true;
+
+    if (breakVoxel) {
+      this.blockBreakWire.visible = true;
+      this.blockBreakWire.position.set(
+        Math.floor(breakVoxel.x) + 0.5,
+        Math.floor(breakVoxel.y) + 0.5,
+        Math.floor(breakVoxel.z) + 0.5,
+      );
+    } else {
+      this.blockBreakWire.visible = false;
+    }
+
+    if (placeVoxel) {
+      const matTint = MATERIAL_CURSOR_COLORS[material] ?? MATERIAL_CURSOR_COLORS[VoxelMaterial.GRASS];
+      this.blockPlaceFillMat.color.set(matTint.fill);
+      this.blockPlaceWireMat.color.set(matTint.wire);
+      this.blockPlaceGroup.visible = true;
+      this.blockPlaceGroup.position.set(
+        Math.floor(placeVoxel.x) + 0.5,
+        Math.floor(placeVoxel.y) + 0.5,
+        Math.floor(placeVoxel.z) + 0.5,
+      );
+    } else {
+      this.blockPlaceGroup.visible = false;
+    }
   }
 
   /**
@@ -173,6 +266,7 @@ export class EditorRenderer {
       return;
     }
 
+    this.blockCursorGroup.visible = false;
     const r = Math.max(0.25, Number.isFinite(radius) ? radius : 1);
     this.brushGroup.visible = true;
 
@@ -375,6 +469,9 @@ export class EditorRenderer {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.group.visible = false;
+    this.brushGroup.visible = false;
+    this.blockCursorGroup.visible = false;
 
     for (const visual of this.pinVisuals.values()) {
       this.spawnPinsGroup.remove(visual.root);
@@ -392,6 +489,13 @@ export class EditorRenderer {
     this.brushRigs.cylinder.wireGeo.dispose();
     this.brushFillMat.dispose();
     this.brushWireMat.dispose();
+
+    this.blockBreakWireGeo.dispose();
+    this.blockBreakWireMat.dispose();
+    this.blockPlaceFillGeo.dispose();
+    this.blockPlaceWireGeo.dispose();
+    this.blockPlaceFillMat.dispose();
+    this.blockPlaceWireMat.dispose();
 
     this.pinRingGeo.dispose();
     this.pinPoleGeo.dispose();

@@ -478,4 +478,47 @@ describe('EditorSession brushes, undo/redo, templates & spawn pins', () => {
     expect(session.grid.get(64, 61, 64)).toBe(VoxelMaterial.ROCK);
     expect(session.grid.get(126, 61, 126)).toBe(VoxelMaterial.ROCK);
   });
+
+  it('supports Minecraft Creative 1x1 block place, break, eye-guard, bedrock protection, pick, and single-stroke undo', () => {
+    const session = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
+    const topY = session.grid.getSurfaceY(64, 64);
+    expect(session.grid.get(64, topY, 64)).toBe(VoxelMaterial.GRASS);
+
+    // 1. Place two 1x1 GRASS blocks in one stroke -> top is GRASS, buried previous GRASS -> DIRT
+    session.material = VoxelMaterial.GRASS;
+    session.autoGrass = true;
+    session.beginStroke();
+    expect(session.placeSingleVoxel(64, topY + 1, 64)).toBe(true);
+    expect(session.placeSingleVoxel(65, topY + 1, 64)).toBe(true);
+    // Eye-guard rejects placing on top of camera eye
+    expect(session.placeSingleVoxel(66, topY + 1, 64, { x: 66.5, y: topY + 1.5, z: 64.5 })).toBe(false);
+    // Placing on top of y=0 BEDROCK at y=1 is allowed
+    expect(session.placeSingleVoxel(10, 1, 10)).toBe(true);
+    expect(session.commitStroke()).toBeGreaterThanOrEqual(4);
+
+    expect(session.grid.get(64, topY + 1, 64)).toBe(VoxelMaterial.GRASS);
+    expect(session.grid.get(64, topY, 64)).toBe(VoxelMaterial.DIRT);
+    expect(session.grid.get(66, topY + 1, 64)).toBe(VoxelMaterial.AIR);
+
+    // Single Ctrl+Z undoes the entire held placement stroke including buried grass restoration
+    expect(session.undo().gridChanged).toBe(true);
+    expect(session.grid.get(64, topY + 1, 64)).toBe(VoxelMaterial.AIR);
+    expect(session.grid.get(65, topY + 1, 64)).toBe(VoxelMaterial.AIR);
+    expect(session.grid.get(64, topY, 64)).toBe(VoxelMaterial.GRASS);
+
+    // 2. Break protects y=0 BEDROCK and breaks editable voxels cleanly
+    session.beginStroke();
+    expect(session.breakSingleVoxel(64, 0, 64)).toBe(false);
+    expect(session.grid.get(64, 0, 64)).toBe(VoxelMaterial.BEDROCK);
+    expect(session.breakSingleVoxel(64, topY, 64)).toBe(true);
+    expect(session.commitStroke()).toBe(1);
+    expect(session.grid.get(64, topY, 64)).toBe(VoxelMaterial.AIR);
+
+    // 3. Pick block samples paintable material and ignores AIR/BEDROCK
+    session.grid.set(60, topY, 60, VoxelMaterial.SNOW);
+    expect(session.pickMaterialAt(60, topY, 60)).toBe(VoxelMaterial.SNOW);
+    expect(session.material).toBe(VoxelMaterial.SNOW);
+    expect(session.pickMaterialAt(60, topY + 5, 60)).toBeNull();
+    expect(session.pickMaterialAt(60, 0, 60)).toBeNull();
+  });
 });

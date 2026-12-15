@@ -48,6 +48,8 @@ export class FogOfWar {
   readonly enabled: boolean;
   readonly baseVisionRadius: number;
   readonly teamCount: number;
+  readonly sizeX: number;
+  readonly sizeZ: number;
 
   private readonly grids: Uint8Array[];
   private readonly tempReveals: TemporaryReveal[] = [];
@@ -57,12 +59,16 @@ export class FogOfWar {
     teamCount: number,
     enabled: boolean,
     baseVisionRadius: number = DEFAULT_FOG_VISION_RADIUS,
+    sizeX: number = GRID_X,
+    sizeZ: number = GRID_Z,
   ) {
     this.teamCount = Math.max(0, teamCount);
     this.enabled = enabled;
     this.baseVisionRadius = clamp(baseVisionRadius, 10, 96);
+    this.sizeX = sizeX;
+    this.sizeZ = sizeZ;
 
-    const cellCount = GRID_X * GRID_Z;
+    const cellCount = this.sizeX * this.sizeZ;
     this.grids = [];
     this.lastKnownByTeam = [];
     for (let t = 0; t < this.teamCount; t++) {
@@ -206,14 +212,14 @@ export class FogOfWar {
   private stampCircle(grid: Uint8Array, cx: number, cz: number, radius: number): void {
     const rSq = radius * radius;
     const minX = Math.max(0, Math.floor(cx - radius));
-    const maxX = Math.min(GRID_X - 1, Math.ceil(cx + radius));
+    const maxX = Math.min(this.sizeX - 1, Math.ceil(cx + radius));
     const minZ = Math.max(0, Math.floor(cz - radius));
-    const maxZ = Math.min(GRID_Z - 1, Math.ceil(cz + radius));
+    const maxZ = Math.min(this.sizeZ - 1, Math.ceil(cz + radius));
 
     for (let z = minZ; z <= maxZ; z++) {
       const dz = z + 0.5 - cz;
       const dzSq = dz * dz;
-      const rowOffset = z * GRID_X;
+      const rowOffset = z * this.sizeX;
       for (let x = minX; x <= maxX; x++) {
         const dx = x + 0.5 - cx;
         if (dx * dx + dzSq <= rSq) {
@@ -226,9 +232,9 @@ export class FogOfWar {
   getCellState(teamIndex: number, x: number, z: number): FogCellState {
     if (!this.enabled) return FOG_VISIBLE;
     if (teamIndex < 0 || teamIndex >= this.teamCount) return FOG_VISIBLE;
-    const ix = clamp(Math.floor(x), 0, GRID_X - 1);
-    const iz = clamp(Math.floor(z), 0, GRID_Z - 1);
-    return this.grids[teamIndex][iz * GRID_X + ix] as FogCellState;
+    const ix = clamp(Math.floor(x), 0, this.sizeX - 1);
+    const iz = clamp(Math.floor(z), 0, this.sizeZ - 1);
+    return this.grids[teamIndex][iz * this.sizeX + ix] as FogCellState;
   }
 
   getGrid(teamIndex: number): Uint8Array | null {
@@ -261,15 +267,15 @@ export class FogOfWar {
     if (teamIndex < 0 || teamIndex >= this.teamCount) return true;
     const grid = this.grids[teamIndex];
     const minX = Math.max(0, Math.floor(pos.x - margin));
-    const maxX = Math.min(GRID_X - 1, Math.ceil(pos.x + margin));
+    const maxX = Math.min(this.sizeX - 1, Math.ceil(pos.x + margin));
     const minZ = Math.max(0, Math.floor(pos.z - margin));
-    const maxZ = Math.min(GRID_Z - 1, Math.ceil(pos.z + margin));
+    const maxZ = Math.min(this.sizeZ - 1, Math.ceil(pos.z + margin));
     const rSq = margin * margin;
 
     for (let z = minZ; z <= maxZ; z += 2) {
       const dz = z + 0.5 - pos.z;
       const dzSq = dz * dz;
-      const row = z * GRID_X;
+      const row = z * this.sizeX;
       for (let x = minX; x <= maxX; x += 2) {
         const dx = x + 0.5 - pos.x;
         if (dx * dx + dzSq <= rSq && grid[row + x] === FOG_VISIBLE) {

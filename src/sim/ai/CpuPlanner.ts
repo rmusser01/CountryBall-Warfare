@@ -4,8 +4,6 @@ import {
   AIM_PITCH_MAX,
   AIM_PITCH_MIN,
   FIXED_DT,
-  GRID_X,
-  GRID_Z,
   UNIT_COLLISION_RADIUS,
   type CpuDifficulty,
   type PlayerInput,
@@ -78,7 +76,6 @@ const CRATE_SEARCH_DIST = 7;
 const MINE_AVOID_DIST = 4.5;
 const CLIFF_DROP_LIMIT = 4;
 const AIRSTRIKE_BOMB_COUNT = 5;
-const AIRSTRIKE_SPAWN_Y = 75;
 const AIRSTRIKE_SPACING = 3.8;
 const AIRSTRIKE_DROP_SPEED = -6;
 const BAZOOKA_MAX_SIM_SECONDS = 4.5;
@@ -143,7 +140,7 @@ function isTileDryAndSafe(
   z: number,
   referenceFloorY: number,
 ): boolean {
-  if (x < 2 || x >= GRID_X - 2 || z < 2 || z >= GRID_Z - 2) {
+  if (x < 2 || x >= engine.grid.sizeX - 2 || z < 2 || z >= engine.grid.sizeZ - 2) {
     return false;
   }
   const surfaceY = engine.grid.getSurfaceY(x, z);
@@ -670,13 +667,13 @@ export class CpuPlanner {
             x: clamp(
               targetCenter.x - 0.5 * engine.wind.x * WEAPONS.airstrike.windFactor * driftT * driftT,
               4,
-              GRID_X - 4,
+              engine.grid.sizeX - 4,
             ),
             y: targetCenter.y,
             z: clamp(
               targetCenter.z - 0.5 * engine.wind.z * WEAPONS.airstrike.windFactor * driftT * driftT,
               4,
-              GRID_Z - 4,
+              engine.grid.sizeZ - 4,
             ),
           };
 
@@ -906,7 +903,7 @@ export class CpuPlanner {
         ownerId: active.id,
         pos: {
           x: target.x + sx * offset,
-          y: AIRSTRIKE_SPAWN_Y,
+          y: engine.grid.sizeY + 11,
           z: target.z + sz * offset,
         },
         vel: { x: 0, y: AIRSTRIKE_DROP_SPEED, z: 0 },
@@ -1111,9 +1108,9 @@ export class CpuPlanner {
     let airstrikeTarget = selected.airstrikeTarget ? { ...selected.airstrikeTarget } : undefined;
     if (airstrikeTarget) {
       airstrikeTarget = {
-        x: clamp(airstrikeTarget.x + (this.rng() * 2 - 1) * jitter.airstrikeOffset, 4, GRID_X - 4),
+        x: clamp(airstrikeTarget.x + (this.rng() * 2 - 1) * jitter.airstrikeOffset, 4, engine.grid.sizeX - 4),
         y: airstrikeTarget.y,
-        z: clamp(airstrikeTarget.z + (this.rng() * 2 - 1) * jitter.airstrikeOffset, 4, GRID_Z - 4),
+        z: clamp(airstrikeTarget.z + (this.rng() * 2 - 1) * jitter.airstrikeOffset, 4, engine.grid.sizeZ - 4),
       };
     }
 
@@ -1233,8 +1230,8 @@ export class CpuPlanner {
     // 2. Otherwise probe the best unexplored dry landmass cell in mid/long range
     if (!scoutTarget) {
       let bestScore = -Infinity;
-      for (let z = 12; z < GRID_Z - 12; z += 8) {
-        for (let x = 12; x < GRID_X - 12; x += 8) {
+      for (let z = 12; z < engine.grid.sizeZ - 12; z += 8) {
+        for (let x = 12; x < engine.grid.sizeX - 12; x += 8) {
           if (engine.fog.getCellState(active.teamIndex, x, z) !== FOG_UNEXPLORED) continue;
           const sy = engine.grid.getSurfaceY(x, z);
           if (sy < engine.waterLevel + 1) continue;

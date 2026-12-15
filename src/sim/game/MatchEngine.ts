@@ -11,8 +11,7 @@ import {
   AIM_PITCH_MAX,
   AIM_PITCH_MIN,
   FIXED_DT,
-  GRID_X,
-  GRID_Z,
+  getMapSizePreset,
   INITIAL_WATER_LEVEL,
   UNIT_COLLISION_RADIUS,
   UNIT_MAX_HP,
@@ -57,7 +56,6 @@ const MINE_ARM_TIME = 3.0;
 const MINE_FUSE_TIME = 1.5;
 const DYNAMITE_RADIUS = 0.45;
 const AIRSTRIKE_BOMB_COUNT = 5;
-const AIRSTRIKE_SPAWN_Y = 75;
 const AIRSTRIKE_SPACING = 3.8;
 const AIRSTRIKE_DROP_SPEED = -6;
 const CLUSTER_BOMBLET_COUNT = 5;
@@ -168,11 +166,23 @@ export class MatchEngine {
     this.turnTimer = config.turnSeconds;
     this.rng = createRng(`${config.seed}:match`);
 
+    const mapPreset = getMapSizePreset(config.mapSize);
+    this.waterLevel = existingGrid
+      ? config.mapSize
+        ? mapPreset.initialWaterLevel
+        : INITIAL_WATER_LEVEL
+      : mapPreset.initialWaterLevel;
+
     if (existingGrid) {
       this.grid = existingGrid;
     } else {
-      this.grid = new VoxelGrid();
-      generateIsland(this.grid, config);
+      this.grid = new VoxelGrid(mapPreset.sizeX, mapPreset.sizeY, mapPreset.sizeZ);
+      generateIsland(this.grid, {
+        seed: config.seed,
+        preset: config.preset,
+        biome: config.biome,
+        waterLevel: this.waterLevel,
+      });
     }
 
     this.teams = config.teams.map((tc, index) => ({
@@ -197,7 +207,9 @@ export class MatchEngine {
     this.fog = new FogOfWar(
       this.teams.length,
       Boolean(config.fogOfWar),
-      config.fogVisionRadius ?? DEFAULT_FOG_VISION_RADIUS,
+      (config.fogVisionRadius ?? DEFAULT_FOG_VISION_RADIUS) * mapPreset.fogVisionScale,
+      this.grid.sizeX,
+      this.grid.sizeZ,
     );
     this.fog.update(this.units, this.projectiles, this.waterLevel, 0);
     this.rollWind();
@@ -236,8 +248,8 @@ export class MatchEngine {
 
     const totalUnits = interleavedSlots.length;
     const spawnPoints = findSpawnPoints(this.grid, totalUnits, this.waterLevel, this.rng);
-    const centerX = GRID_X * 0.5;
-    const centerZ = GRID_Z * 0.5;
+    const centerX = this.grid.sizeX * 0.5;
+    const centerZ = this.grid.sizeZ * 0.5;
 
     for (let i = 0; i < totalUnits; i++) {
       const entry = interleavedSlots[i];
@@ -276,8 +288,8 @@ export class MatchEngine {
   }
 
   private fallbackSpawnPoint(index: number): Vec3 {
-    const x = clamp(Math.floor(GRID_X * 0.5) + ((index % 5) - 2) * 4, 8, GRID_X - 9);
-    const z = clamp(Math.floor(GRID_Z * 0.5) + (Math.floor(index / 5) - 1) * 4, 8, GRID_Z - 9);
+    const x = clamp(Math.floor(this.grid.sizeX * 0.5) + ((index % 5) - 2) * 4, 8, this.grid.sizeX - 9);
+    const z = clamp(Math.floor(this.grid.sizeZ * 0.5) + (Math.floor(index / 5) - 1) * 4, 8, this.grid.sizeZ - 9);
     const sy = Math.max(Math.ceil(this.waterLevel + 2), this.grid.getSurfaceY(x, z));
     return { x: x + 0.5, y: sy + 1, z: z + 0.5 };
   }
@@ -461,7 +473,7 @@ export class MatchEngine {
         ownerId: active.id,
         pos: {
           x: target.x + sx * offset,
-          y: AIRSTRIKE_SPAWN_Y,
+          y: this.grid.sizeY + 11,
           z: target.z + sz * offset,
         },
         vel: { x: 0, y: AIRSTRIKE_DROP_SPEED, z: 0 },

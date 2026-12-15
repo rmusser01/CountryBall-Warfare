@@ -29,12 +29,14 @@ const PROJECTILE_BOUNCE_NUDGE = 0.08;
 const PROJECTILE_TANGENTIAL_DAMP = 0.82;
 const DEFAULT_BOUNCE_RESTITUTION = 0.55;
 
-export function isOutOfBoard(pos: Vec3): boolean {
+export function isOutOfBoard(pos: Vec3, grid?: VoxelGrid): boolean {
+  const maxX = grid ? grid.sizeX : GRID_X;
+  const maxZ = grid ? grid.sizeZ : GRID_Z;
   return (
     pos.x < -BOARD_OUT_MARGIN ||
-    pos.x > GRID_X + BOARD_OUT_MARGIN ||
+    pos.x > maxX + BOARD_OUT_MARGIN ||
     pos.z < -BOARD_OUT_MARGIN ||
-    pos.z > GRID_Z + BOARD_OUT_MARGIN ||
+    pos.z > maxZ + BOARD_OUT_MARGIN ||
     pos.y < -BOARD_OUT_MARGIN
   );
 }
@@ -372,7 +374,7 @@ export function stepUnitMovement(
     }
 
     // Check drowning / board bounds inside substep
-    if (unit.pos.y < waterLevel || isOutOfBoard(unit.pos)) {
+    if (unit.pos.y < waterLevel || isOutOfBoard(unit.pos, grid)) {
       unit.hp = 0;
       unit.alive = false;
       unit.settled = true;
@@ -440,7 +442,8 @@ export function stepProjectile(
   proj.fuse -= dt;
 
   // Gravity & wind
-  proj.vel.y -= GRAVITY * dt;
+  const gravScale = proj.gravityScale ?? 1;
+  proj.vel.y -= GRAVITY * gravScale * dt;
   proj.vel.x += wind.x * proj.windFactor * dt;
   proj.vel.z += wind.z * proj.windFactor * dt;
 
@@ -452,7 +455,7 @@ export function stepProjectile(
   let bounced = false;
 
   for (let s = 0; s < steps; s++) {
-    if (proj.pos.y < waterLevel || isOutOfBoard(proj.pos)) {
+    if (proj.pos.y < waterLevel || isOutOfBoard(proj.pos, grid)) {
       return { hit: false, bounced, drowned: true };
     }
 
@@ -528,7 +531,7 @@ export function stepProjectile(
         };
         bounced = true;
 
-        if (proj.pos.y < waterLevel || isOutOfBoard(proj.pos)) {
+        if (proj.pos.y < waterLevel || isOutOfBoard(proj.pos, grid)) {
           return { hit: false, bounced, drowned: true };
         }
         continue;
@@ -548,7 +551,7 @@ export function stepProjectile(
     proj.pos.y += stepDy;
     proj.pos.z += stepDz;
 
-    if (proj.pos.y < waterLevel || isOutOfBoard(proj.pos)) {
+    if (proj.pos.y < waterLevel || isOutOfBoard(proj.pos, grid)) {
       return { hit: false, bounced, drowned: true };
     }
   }
@@ -564,7 +567,7 @@ export function stepFallingObject(
   waterLevel: number,
   dt: number,
 ): { grounded: boolean; drowned: boolean } {
-  if (pos.y < waterLevel || isOutOfBoard(pos)) {
+  if (pos.y < waterLevel || isOutOfBoard(pos, grid)) {
     return { grounded: false, drowned: true };
   }
 
@@ -622,7 +625,7 @@ export function stepFallingObject(
       grounded = false;
     }
 
-    if (pos.y < waterLevel || isOutOfBoard(pos)) {
+    if (pos.y < waterLevel || isOutOfBoard(pos, grid)) {
       return { grounded: false, drowned: true };
     }
   }

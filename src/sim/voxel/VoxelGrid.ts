@@ -4,19 +4,29 @@ const MAX_CARVE_RUBBLE = 24;
 const SPECK_PRUNE_PASSES = 2;
 
 /**
- * 3D voxel terrain grid (`128 × 64 × 128`) divided into `8 × 8` chunks of `16 × 64 × 16`.
- * Tracks per-chunk dirty flags with border padding for incremental meshing.
+ * 3D voxel terrain grid (default `128 × 64 × 128`, dynamically resizable) divided into
+ * chunks of `16 × sizeY × 16`. Tracks per-chunk dirty flags with border padding for incremental meshing.
  */
 export class VoxelGrid {
-  readonly sizeX = GRID_X;
-  readonly sizeY = GRID_Y;
-  readonly sizeZ = GRID_Z;
+  readonly sizeX: number;
+  readonly sizeY: number;
+  readonly sizeZ: number;
   readonly chunkSize = CHUNK_SIZE;
-  readonly chunksX = GRID_X / CHUNK_SIZE;
-  readonly chunksZ = GRID_Z / CHUNK_SIZE;
+  readonly chunksX: number;
+  readonly chunksZ: number;
 
-  private readonly data = new Uint8Array(GRID_X * GRID_Y * GRID_Z);
-  private readonly dirtyChunks = new Uint8Array((GRID_X / CHUNK_SIZE) * (GRID_Z / CHUNK_SIZE));
+  private readonly data: Uint8Array;
+  private readonly dirtyChunks: Uint8Array;
+
+  constructor(sizeX: number = GRID_X, sizeY: number = GRID_Y, sizeZ: number = GRID_Z) {
+    this.sizeX = sizeX;
+    this.sizeY = sizeY;
+    this.sizeZ = sizeZ;
+    this.chunksX = Math.ceil(sizeX / CHUNK_SIZE);
+    this.chunksZ = Math.ceil(sizeZ / CHUNK_SIZE);
+    this.data = new Uint8Array(sizeX * sizeY * sizeZ);
+    this.dirtyChunks = new Uint8Array(this.chunksX * this.chunksZ);
+  }
 
   private index(x: number, y: number, z: number): number {
     return (y * this.sizeZ + z) * this.sizeX + x;
@@ -41,7 +51,7 @@ export class VoxelGrid {
 
   /**
    * Returns the material at `(x, y, z)`.
-   * `y < 0` returns `BEDROCK`; `y >= 64` or out-of-bounds `x/z` returns `AIR`.
+   * `y < 0` returns `BEDROCK`; `y >= sizeY` or out-of-bounds `x/z` returns `AIR`.
    */
   get(x: number, y: number, z: number): VoxelMaterial {
     const ix = Math.floor(x);
@@ -78,7 +88,7 @@ export class VoxelGrid {
     return this.get(x, y, z) !== VoxelMaterial.AIR;
   }
 
-  /** Returns the highest solid `y` in `0..63` for column `(x, z)`, or `-1` if empty. */
+  /** Returns the highest solid `y` in `0..sizeY-1` for column `(x, z)`, or `-1` if empty. */
   getSurfaceY(x: number, z: number): number {
     const ix = Math.floor(x);
     const iz = Math.floor(z);
@@ -214,7 +224,7 @@ export class VoxelGrid {
     this.dirtyChunks[cz * this.chunksX + cx] = 1;
   }
 
-  /** Marks all `8 × 8` chunks dirty. */
+  /** Marks all chunks dirty. */
   markAllDirty(): void {
     this.dirtyChunks.fill(1);
   }
@@ -244,4 +254,20 @@ export class VoxelGrid {
     this.data.fill(VoxelMaterial.AIR);
     this.markAllDirty();
   }
+}
+
+/**
+ * Returns true if any solid voxel lies overhead within `[pos.y + 2 .. pos.y + 26]`.
+ */
+export function hasRoofOverhead(grid: VoxelGrid, pos: Vec3): boolean {
+  const ix = Math.floor(pos.x);
+  const iz = Math.floor(pos.z);
+  const startY = Math.max(0, Math.floor(pos.y + 2));
+  const endY = Math.min(grid.sizeY - 1, Math.floor(pos.y + 26));
+  for (let y = startY; y <= endY; y++) {
+    if (grid.isSolid(ix, y, iz)) {
+      return true;
+    }
+  }
+  return false;
 }

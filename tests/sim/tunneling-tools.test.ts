@@ -140,6 +140,68 @@ describe('Tunneling & Mobility Tools', () => {
     expect(active.grounded).toBe(false);
   });
 
+  it('Blowtorch [A/D] steers consistently relative to heading across all compass directions', () => {
+    const headings = [
+      { label: 'North (0)', yaw: 0 },
+      { label: 'East (+π/2)', yaw: Math.PI / 2 },
+      { label: 'South (π)', yaw: Math.PI },
+      { label: 'West (-π/2)', yaw: -Math.PI / 2 },
+    ];
+    const wrapSignedDelta = (to: number, from: number): number => {
+      let d = to - from;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      return d;
+    };
+
+    const runSteer = (startYaw: number, rightInput: 1 | -1): number => {
+      const grid = makeSolidHillGrid();
+      const engine = new MatchEngine(makeConfig(), grid);
+      advanceToActing(engine);
+
+      const active = engine.getActiveUnit()!;
+      active.pos = { x: 50.5, y: 17 + UNIT_COLLISION_RADIUS, z: 50.5 };
+      active.vel = { x: 0, y: 0, z: 0 };
+      active.grounded = true;
+      active.aimYaw = startYaw;
+      active.yaw = startYaw;
+      active.aimPitch = 0;
+
+      engine.selectWeapon('blowtorch');
+      engine.step({ ...IDLE, fireHeld: true }, FIXED_DT);
+      expect(engine.activeTool?.kind).toBe('blowtorch');
+
+      const steps = 10;
+      for (let i = 0; i < steps; i++) {
+        // Mirror main.ts camera-relative lateral input: right = (-cos(yaw), sin(yaw))
+        const moveX = -Math.cos(active.aimYaw) * rightInput;
+        const moveZ = Math.sin(active.aimYaw) * rightInput;
+        engine.step({ ...IDLE, moveX, moveZ }, FIXED_DT);
+      }
+
+      expect(engine.activeTool?.kind).toBe('blowtorch');
+      return wrapSignedDelta(active.aimYaw, startYaw);
+    };
+
+    const dDeltas = headings.map((h) => runSteer(h.yaw, 1));
+    const aDeltas = headings.map((h) => runSteer(h.yaw, -1));
+
+    // [D] turns clockwise (decreasing aimYaw) equally at all headings
+    for (const delta of dDeltas) {
+      expect(delta).toBeLessThan(0);
+      expect(delta).toBeCloseTo(dDeltas[0], 5);
+    }
+
+    // [A] turns counterclockwise (increasing aimYaw) equally at all headings
+    for (const delta of aDeltas) {
+      expect(delta).toBeGreaterThan(0);
+      expect(delta).toBeCloseTo(aDeltas[0], 5);
+    }
+
+    // Left and right turn magnitudes are equal and opposite
+    expect(aDeltas[0]).toBeCloseTo(-dDeltas[0], 5);
+  });
+
   it('Pneumatic Drill bores straight down with zero fall damage and stops safely before water', () => {
     const grid = makeSolidHillGrid();
     const engine = new MatchEngine(makeConfig(), grid);

@@ -1072,8 +1072,10 @@ export class MatchEngine {
       return;
     }
 
-    // Steer yaw via aimDeltaYaw + subtle moveX turn; clamp pitch strictly to ±32°
-    const steerYaw = input.aimDeltaYaw + input.moveX * BLOWTORCH_TURN_RATE * dt;
+    // Steer yaw via aimDeltaYaw + lateral input projected onto aimYaw's right vector (-cos(yaw), sin(yaw)); clamp pitch strictly to ±32°
+    const rightDot =
+      -Math.cos(active.aimYaw) * input.moveX + Math.sin(active.aimYaw) * input.moveZ;
+    const steerYaw = input.aimDeltaYaw - rightDot * BLOWTORCH_TURN_RATE * dt;
     if (steerYaw !== 0) {
       active.aimYaw = wrapAngle(active.aimYaw + steerYaw);
       active.yaw = active.aimYaw;

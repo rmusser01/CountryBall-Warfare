@@ -3,15 +3,19 @@ import * as THREE from 'three';
 import { SoundEngine } from './audio/SoundEngine';
 import { CountryballMesh } from './render/CountryballMesh';
 import { DioramaScene } from './render/DioramaScene';
+import { EditorRenderer } from './render/EditorRenderer';
 import { EffectsRenderer } from './render/EffectsRenderer';
 import { HybridCamera } from './render/HybridCamera';
 import { NameplateSprite } from './render/NameplateSprite';
 import { CpuPlanner } from './sim/ai/CpuPlanner';
+import { EditorSession } from './sim/editor/EditorSession';
+import type { EditorToolId } from './sim/editor/VoxelBrush';
 import { MatchEngine } from './sim/game/MatchEngine';
 import {
   FIXED_DT,
   UNIT_COLLISION_RADIUS,
   getMapSizePreset,
+  type CustomSpawnPin,
   type MapSizeId,
   type MatchConfig,
   type PlayerInput,
@@ -23,6 +27,8 @@ import { QUICK_BAR_WEAPONS } from './sim/game/Weapons';
 import { raycastUnits, raycastVoxels } from './sim/physics/VoxelRaycast';
 import { generateIsland } from './sim/voxel/IslandGenerator';
 import { hasRoofOverhead, VoxelGrid } from './sim/voxel/VoxelGrid';
+import { CustomMapStore, generateMapId, slugifyMapName } from './storage/CustomMapStore';
+import { EditorOverlay } from './ui/EditorOverlay';
 import { EndOverlay } from './ui/EndOverlay';
 import { MatchHud } from './ui/MatchHud';
 import { SetupOverlay, type PreviewParams } from './ui/SetupOverlay';
@@ -32,9 +38,25 @@ const MAX_FRAME_DT = 0.1;
 const MAX_ACCUMULATOR = FIXED_DT * 6;
 const PLACEMENT_CLICK_DRAG_PX = 6;
 const PLACEMENT_RAY_MAX_DIST = 420;
+const EDITOR_RAY_MAX_DIST = 480;
+const EDITOR_PAN_SPEED = 46;
+const EDITOR_ELEV_SPEED = 24;
+const EDITOR_MIN_CAMERA_DIST = 14;
+const DEFAULT_MIN_CAMERA_DIST = 22;
+const SPAWN_HOVER_RADIUS = 1.8;
 const AIRSTRIKE_ROTATE_STEP = Math.PI / 6;
 const SNIPER_RANGE_MAX_DIST = 105;
 const FPS_EYE_OFFSET_Y = 0.35;
+
+const EDITOR_TOOL_HOTKEYS: readonly EditorToolId[] = [
+  'add',
+  'carve',
+  'tunnel',
+  'paint',
+  'raise',
+  'flatten',
+  'spawn',
+];
 
 const KEY_AIM_YAW_SPEED = 1.65;
 const KEY_AIM_PITCH_SPEED = 1.25;
@@ -62,11 +84,13 @@ const GAME_PREVENT_DEFAULT_CODES = new Set<string>([
   'Backspace',
 ]);
 
+type AppMode = 'setup' | 'editor' | 'match';
 type PlacementMode = 'airstrike' | 'homing' | 'teleport' | null;
 
 interface PlacementRayHit {
   point: Vec3;
   normal: Vec3;
+  fromSeaPlane?: boolean;
 }
 
 function isTabletopForcedWeapon(weaponId: WeaponId): boolean {
@@ -110,6 +134,9 @@ function clamp(v: number, lo: number, hi: number): number {
 function cloneMatchConfig(config: MatchConfig): MatchConfig {
   return {
     ...config,
+    customSpawns: config.customSpawns
+      ? config.customSpawns.map((pin) => ({ ...pin }))
+      : undefined,
     teams: config.teams.map((t) => ({
       ...t,
       nations: [...t.nations],
@@ -138,10 +165,13 @@ function isEditableElementFocused(target: EventTarget | null): boolean {
 function bootstrap(): void {
   const appRoot = document.getElementById('app') ?? document.body;
 
-  // Core rendering, camera, audio, and UI subsystems
+  // Core rendering, camera, audio, storage, and UI subsystems
   const diorama = new DioramaScene(appRoot);
   const effects = new EffectsRenderer();
   diorama.scene.add(effects.group);
+
+  const editorRenderer = new EditorRenderer();
+  diorama.scene.add(editorRenderer.group);
 
   const unitGroup = new THREE.Group();
   unitGroup.name = 'units-root';
@@ -150,8 +180,10 @@ function bootstrap(): void {
   const hybridCamera = new HybridCamera();
   const sound = new SoundEngine();
   const speechBubbles = new SpeechBubbles(appRoot);
+  const customMapStore = new CustomMapStore();
 
-  // World & match state
+  // Mode & world/editor/match state
+  let appMode: AppMode = 'setup';
   let previewGrid = new VoxelGrid();
   let previewParams: PreviewParams = {
     seed: 'clay-1914',
@@ -160,6 +192,20 @@ function bootstrap(): void {
     mapSize: 'medium',
   };
   let previewGridDirty = false;
+
+  let editorSession: EditorSession | null = null;
+  let editorXrayEnabled = false;
+  let editorHoverHit: PlacementRayHit | null = null;
+  let editorFlattenY: number | null = null;
+  let editorSculpting = false;
+  let pointerOverCanvas = false;
+
+  let selectedSetupCustomMapId: string | null = null;
+  let activeCustomGridTemplate: VoxelGrid | null = null;
+  let activeCustomSpawns: CustomSpawnPin[] | null = null;
+  let activeCustomWaterLevel: number | undefined = undefined;
+  let activeCustomMapId: string | undefined = undefined;
+  let activeCustomMapName: string | undefined = undefined;
 
   let engine: MatchEngine | null = null;
   let lastMatchConfig: MatchConfig | null = null;
@@ -197,6 +243,7 @@ function bootstrap(): void {
 
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
+  const tmpCameraDir = new THREE.Vector3();
 
   // Fixed-timestep clock state
   let simAccumulator = 0;
@@ -271,11 +318,14 @@ function bootstrap(): void {
     unitVisuals.clear();
   };
 
-  const ensureBoardSize = (mapSize?: MapSizeId) => {
+  const ensureBoardSize = (mapSize?: MapSizeId, baseWaterLevel?: number) => {
     const preset = getMapSizePreset(mapSize);
+    const targetWater = baseWaterLevel ?? preset.initialWaterLevel;
     const cur = diorama.getBoardSize();
     if (cur.sizeX !== preset.sizeX || cur.sizeY !== preset.sizeY || cur.sizeZ !== preset.sizeZ) {
-      diorama.resizeBoard(preset.sizeX, preset.sizeY, preset.sizeZ);
+      diorama.resizeBoard(preset.sizeX, preset.sizeY, preset.sizeZ, targetWater);
+    } else {
+      diorama.setBaseWaterLevel(targetWater);
     }
     hybridCamera.setBoardSize(
       preset.sizeX,
@@ -285,6 +335,25 @@ function bootstrap(): void {
       preset.setupOrbitDistance,
     );
     return preset;
+  };
+
+  const clearCustomMapMatchTemplate = (): void => {
+    activeCustomGridTemplate = null;
+    activeCustomSpawns = null;
+    activeCustomWaterLevel = undefined;
+    activeCustomMapId = undefined;
+    activeCustomMapName = undefined;
+  };
+
+  const leaveEditorVisuals = (): void => {
+    editorSculpting = false;
+    editorFlattenY = null;
+    editorHoverHit = null;
+    editorXrayEnabled = false;
+    editorRenderer.setVisible(false);
+    editorOverlay.hide();
+    hybridCamera.setMinDistance(DEFAULT_MIN_CAMERA_DIST);
+    diorama.fogTexture.setCutaway(false);
   };
 
   const buildPreviewIsland = (params: PreviewParams): void => {
@@ -304,6 +373,45 @@ function bootstrap(): void {
     diorama.fogTexture.setCutaway(false);
     diorama.fogTexture.resetImmediate(null);
     previewGridDirty = false;
+  };
+
+  const refreshSetupCustomMaps = (selectedId: string | null = selectedSetupCustomMapId): void => {
+    const maps = customMapStore.listMaps();
+    const validSelected =
+      selectedId !== null && maps.some((m) => m.id === selectedId) ? selectedId : null;
+    selectedSetupCustomMapId = validSelected;
+    setupOverlay.setCustomMaps(maps, validSelected);
+  };
+
+  const loadSetupCustomMapPreview = (mapId: string): boolean => {
+    const loaded = customMapStore.loadMap(mapId);
+    if (!loaded.ok) {
+      selectedSetupCustomMapId = null;
+      clearCustomMapMatchTemplate();
+      refreshSetupCustomMaps(null);
+      buildPreviewIsland(setupOverlay.getPreviewParams());
+      return false;
+    }
+
+    selectedSetupCustomMapId = loaded.map.id;
+    activeCustomGridTemplate = loaded.grid;
+    activeCustomSpawns = loaded.map.spawns.map((pin) => ({ ...pin }));
+    activeCustomWaterLevel = loaded.map.waterLevel;
+    activeCustomMapId = loaded.map.id;
+    activeCustomMapName = loaded.map.name;
+
+    previewGrid = loaded.grid;
+    previewGridDirty = true;
+
+    ensureBoardSize(loaded.map.mapSize, loaded.map.waterLevel);
+    diorama.mesher.setBiome(loaded.map.biome);
+    loaded.grid.markAllDirty();
+    diorama.mesher.syncDirtyChunks(loaded.grid);
+    diorama.setWaterLevel(loaded.map.waterLevel, true);
+    diorama.fogTexture.setEnabled(false);
+    diorama.fogTexture.setCutaway(false);
+    diorama.fogTexture.resetImmediate(null);
+    return true;
   };
 
   const syncAllUnitVisuals = (
@@ -398,6 +506,203 @@ function bootstrap(): void {
     }
 
     return voxelHit.hit ? { point: voxelHit.point, normal: voxelHit.normal } : null;
+  };
+
+  const intersectHorizontalPlane = (
+    origin: Vec3,
+    dir: Vec3,
+    planeY: number,
+    grid: VoxelGrid,
+    allowOuterMargin: boolean,
+  ): PlacementRayHit | null => {
+    if (Math.abs(dir.y) < 1e-5) return null;
+    const t = (planeY - origin.y) / dir.y;
+    if (t <= 0 || t > EDITOR_RAY_MAX_DIST) return null;
+
+    const px = origin.x + dir.x * t;
+    const pz = origin.z + dir.z * t;
+    const margin = allowOuterMargin ? 12 : 0;
+    if (
+      px < -margin ||
+      px > grid.sizeX + margin ||
+      pz < -margin ||
+      pz > grid.sizeZ + margin
+    ) {
+      return null;
+    }
+
+    return {
+      point: {
+        x: clamp(px, 1, grid.sizeX - 2),
+        y: planeY,
+        z: clamp(pz, 1, grid.sizeZ - 2),
+      },
+      normal: { x: 0, y: 1, z: 0 },
+      fromSeaPlane: true,
+    };
+  };
+
+  const raycastEditorCursor = (clientX: number, clientY: number): PlacementRayHit | null => {
+    if (!editorSession) return null;
+    const rect = diorama.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+
+    if (
+      clientX < rect.left ||
+      clientX > rect.right ||
+      clientY < rect.top ||
+      clientY > rect.bottom
+    ) {
+      return null;
+    }
+
+    pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointerNdc, diorama.camera);
+
+    const origin: Vec3 = {
+      x: raycaster.ray.origin.x,
+      y: raycaster.ray.origin.y,
+      z: raycaster.ray.origin.z,
+    };
+    const dir: Vec3 = {
+      x: raycaster.ray.direction.x,
+      y: raycaster.ray.direction.y,
+      z: raycaster.ray.direction.z,
+    };
+
+    // Locked horizontal plane while actively dragging Flatten
+    if (editorSession.tool === 'flatten' && editorFlattenY !== null) {
+      return intersectHorizontalPlane(origin, dir, editorFlattenY, editorSession.grid, true);
+    }
+
+    const voxelHit = raycastVoxels(editorSession.grid, origin, dir, EDITOR_RAY_MAX_DIST);
+
+    // Blank Ocean / submerged seabed fallback: project onto y = Math.floor(waterLevel)
+    const supportsSeaLevelPlane =
+      editorSession.tool === 'add' ||
+      editorSession.tool === 'raise' ||
+      editorSession.tool === 'flatten';
+    if (supportsSeaLevelPlane && (!voxelHit.hit || voxelHit.point.y < editorSession.waterLevel)) {
+      const seaHit = intersectHorizontalPlane(
+        origin,
+        dir,
+        Math.floor(editorSession.waterLevel),
+        editorSession.grid,
+        false,
+      );
+      if (seaHit) {
+        return seaHit;
+      }
+    }
+
+    return voxelHit.hit ? { point: voxelHit.point, normal: voxelHit.normal } : null;
+  };
+
+  const getEditorCameraDir = (): Vec3 => {
+    diorama.camera.getWorldDirection(tmpCameraDir);
+    return { x: tmpCameraDir.x, y: tmpCameraDir.y, z: tmpCameraDir.z };
+  };
+
+  const computeEditorBrushCenter = (session: EditorSession, hit: PlacementRayHit): Vec3 => {
+    if (session.tool === 'add') {
+      const offset = session.radius * 0.45;
+      return {
+        x: hit.point.x + hit.normal.x * offset,
+        y: hit.point.y + hit.normal.y * offset,
+        z: hit.point.z + hit.normal.z * offset,
+      };
+    }
+    if (session.tool === 'carve') {
+      const offset = session.radius * 0.35;
+      return {
+        x: hit.point.x - hit.normal.x * offset,
+        y: hit.point.y - hit.normal.y * offset,
+        z: hit.point.z - hit.normal.z * offset,
+      };
+    }
+    return hit.point;
+  };
+
+  const computeEditorTunnelDir = (session: EditorSession, hitNormal: Vec3): Vec3 => {
+    const camDir = getEditorCameraDir();
+    if (session.tunnelMode === 'level') {
+      const camLen = Math.hypot(camDir.x, camDir.z);
+      if (camLen > 1e-5) {
+        return { x: camDir.x / camLen, y: 0, z: camDir.z / camLen };
+      }
+      const normLen = Math.hypot(-hitNormal.x, -hitNormal.z);
+      if (normLen > 1e-5) {
+        return { x: -hitNormal.x / normLen, y: 0, z: -hitNormal.z / normLen };
+      }
+      return { x: 1, y: 0, z: 0 };
+    }
+    const camLen = Math.hypot(camDir.x, camDir.y, camDir.z);
+    if (camLen > 1e-5) {
+      return { x: camDir.x / camLen, y: camDir.y / camLen, z: camDir.z / camLen };
+    }
+    const normLen = Math.hypot(-hitNormal.x, -hitNormal.y, -hitNormal.z);
+    if (normLen > 1e-5) {
+      return { x: -hitNormal.x / normLen, y: -hitNormal.y / normLen, z: -hitNormal.z / normLen };
+    }
+    return { x: 0, y: -1, z: 0 };
+  };
+
+  const applyEditorDabAtHit = (
+    session: EditorSession,
+    hit: PlacementRayHit,
+    isInitialClick: boolean,
+  ): void => {
+    const center = computeEditorBrushCenter(session, hit);
+    const camDir = getEditorCameraDir();
+    session.applyDab(center, hit.normal, camDir, isInitialClick);
+  };
+
+  const performEditorUndo = (): void => {
+    if (!editorSession) return;
+    const res = editorSession.undo();
+    if (!res.applied) return;
+    if (res.gridChanged) {
+      diorama.mesher.setBiome(editorSession.biome);
+      diorama.mesher.syncDirtyChunks(editorSession.grid);
+    }
+    if (res.waterChanged) {
+      diorama.setBaseWaterLevel(editorSession.waterLevel);
+      diorama.setWaterLevel(editorSession.waterLevel, true);
+    }
+  };
+
+  const performEditorRedo = (): void => {
+    if (!editorSession) return;
+    const res = editorSession.redo();
+    if (!res.applied) return;
+    if (res.gridChanged) {
+      diorama.mesher.setBiome(editorSession.biome);
+      diorama.mesher.syncDirtyChunks(editorSession.grid);
+    }
+    if (res.waterChanged) {
+      diorama.setBaseWaterLevel(editorSession.waterLevel);
+      diorama.setWaterLevel(editorSession.waterLevel, true);
+    }
+  };
+
+  const saveEditorMap = (): void => {
+    if (!editorSession) return;
+    editorSession.commitStroke();
+    if (!editorSession.mapId) {
+      editorSession.mapId = generateMapId();
+    }
+    const cleanName = editorSession.name.trim() || 'Untitled Island';
+    editorSession.name = cleanName;
+    const mapData = editorSession.toCustomMapData(editorSession.mapId);
+    const saved = customMapStore.saveMap(mapData);
+    if (saved.ok) {
+      editorSession.dirty = false;
+      refreshSetupCustomMaps(selectedSetupCustomMapId);
+      editorOverlay.showToast('Saved!');
+    } else {
+      editorOverlay.showToast(saved.error, true);
+    }
   };
 
   const applyPostWeaponSelect = (): void => {
@@ -509,7 +814,13 @@ function bootstrap(): void {
     matchHud.closeArsenalDrawer();
     resetInputState();
     sound.updateChargeHum(false, 0);
-    endOverlay.showPause(sound.getVolume(), sound.isMuted());
+    const isCustomMap = Boolean(
+      engine.config.customMapId ||
+        engine.config.customMapName ||
+        activeCustomGridTemplate !== null ||
+        editorSession !== null,
+    );
+    endOverlay.showPause(sound.getVolume(), sound.isMuted(), isCustomMap);
   };
 
   const resumeMatch = (): void => {
@@ -519,8 +830,123 @@ function bootstrap(): void {
     endOverlay.hide();
   };
 
-  const startMatch = (config: MatchConfig): void => {
+  const enterEditorMode = (
+    fromCustomMapId?: string | null,
+    initialToast?: { msg: string; isError?: boolean },
+  ): void => {
+    sound.updateChargeHum(false, 0);
+    disposeUnitVisuals();
+    effects.clear();
+    speechBubbles.clear();
+    matchHud.hide();
+    endOverlay.hide();
+    setupOverlay.hide();
+    resetInputState();
+
+    engine = null;
+    paused = false;
+    matchOverShown = false;
+    wasCpuThinking = false;
+    simAccumulator = 0;
+
+    let toast = initialToast;
+
+    if (fromCustomMapId === undefined && editorSession !== null) {
+      // Reuse preserved live EditorSession (unsaved edits + Undo/Redo intact)
+    } else if (typeof fromCustomMapId === 'string' && fromCustomMapId.length > 0) {
+      if (editorSession !== null && editorSession.mapId === fromCustomMapId) {
+        // Reuse preserved live EditorSession for the same map ID
+      } else {
+        const loaded = customMapStore.loadMap(fromCustomMapId);
+        if (loaded.ok) {
+          editorSession = EditorSession.fromCustomMap(loaded.map, loaded.grid);
+        } else {
+          const fallbackPreset = getMapSizePreset(previewParams.mapSize);
+          editorSession = new EditorSession({
+            mapSize: previewParams.mapSize,
+            biome: previewParams.biome,
+            preset: previewParams.preset,
+            seed: previewParams.seed,
+            starter: 'procedural',
+            waterLevel: fallbackPreset.initialWaterLevel,
+            name: 'Untitled Island',
+          });
+          toast = { msg: loaded.error, isError: true };
+        }
+      }
+    } else {
+      const preset = getMapSizePreset(previewParams.mapSize);
+      const hasCleanPreview =
+        !previewGridDirty &&
+        previewGrid.sizeX === preset.sizeX &&
+        previewGrid.sizeY === preset.sizeY &&
+        previewGrid.sizeZ === preset.sizeZ;
+      editorSession = new EditorSession({
+        mapSize: previewParams.mapSize,
+        biome: previewParams.biome,
+        preset: previewParams.preset,
+        seed: previewParams.seed,
+        starter: 'procedural',
+        waterLevel: preset.initialWaterLevel,
+        name: 'Untitled Island',
+        grid: hasCleanPreview ? previewGrid.clone() : undefined,
+      });
+    }
+
+    const session = editorSession;
+    appMode = 'editor';
+    editorHoverHit = null;
+    editorFlattenY = null;
+    editorSculpting = false;
+    editorXrayEnabled = false;
+
+    const preset = ensureBoardSize(session.mapSize, session.waterLevel);
+    diorama.mesher.setBiome(session.biome);
+    session.grid.markAllDirty();
+    diorama.mesher.syncDirtyChunks(session.grid);
+    diorama.setWaterLevel(session.waterLevel, true);
+    diorama.fogTexture.setEnabled(false);
+    diorama.fogTexture.setCutaway(false);
+    diorama.fogTexture.resetImmediate(null);
+
+    hybridCamera.setSetupPreview(false);
+    hybridCamera.setMode('tabletop');
+    hybridCamera.setMinDistance(EDITOR_MIN_CAMERA_DIST);
+    hybridCamera.recenter({
+      x: preset.sizeX * 0.5,
+      y: Math.max(10, session.waterLevel + 4),
+      z: preset.sizeZ * 0.5,
+    });
+
+    editorRenderer.setVisible(true);
+    editorRenderer.updateBrushCursor(
+      false,
+      null,
+      session.shape,
+      session.radius,
+      session.tool,
+      session.material,
+      null,
+    );
+    editorRenderer.syncSpawnPins(
+      session.spawns,
+      (pin) => session.validateSpawnPin(pin),
+      null,
+      elapsedTime,
+    );
+
+    editorOverlay.show();
+    editorOverlay.sync(session, editorXrayEnabled, null);
+    if (toast) {
+      editorOverlay.showToast(toast.msg, toast.isError);
+    }
+  };
+
+  const startMatch = (config: MatchConfig, customGrid?: VoxelGrid): void => {
     sound.unlock();
+    leaveEditorVisuals();
+    appMode = 'match';
+
     const safeConfig = cloneMatchConfig(config);
     lastMatchConfig = safeConfig;
 
@@ -538,37 +964,46 @@ function bootstrap(): void {
     airstrikeSweepYaw = 0;
     simAccumulator = 0;
 
-    // Zero-stutter handoff: reuse live Setup preview grid when seed/preset/biome/mapSize match
-    const preset = ensureBoardSize(safeConfig.mapSize);
-    const canReusePreview =
-      !previewGridDirty &&
-      previewParams.seed === safeConfig.seed &&
-      previewParams.preset === safeConfig.preset &&
-      previewParams.biome === safeConfig.biome &&
-      previewParams.mapSize === preset.id;
-
+    // Board & voxel grid handoff (custom map clone vs zero-stutter Setup preview reuse)
+    const preset = ensureBoardSize(safeConfig.mapSize, safeConfig.customWaterLevel);
     let matchGrid: VoxelGrid;
-    if (canReusePreview) {
-      matchGrid = previewGrid;
+
+    if (customGrid) {
+      matchGrid = customGrid;
+      diorama.mesher.setBiome(safeConfig.biome);
+      matchGrid.markAllDirty();
+      diorama.mesher.syncDirtyChunks(matchGrid);
       previewGridDirty = true;
     } else {
-      matchGrid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ);
-      diorama.mesher.setBiome(safeConfig.biome);
-      generateIsland(matchGrid, {
-        seed: safeConfig.seed,
-        preset: safeConfig.preset,
-        biome: safeConfig.biome,
-        waterLevel: preset.initialWaterLevel,
-      });
-      diorama.mesher.syncDirtyChunks(matchGrid);
-      previewGrid = matchGrid;
-      previewParams = {
-        seed: safeConfig.seed,
-        preset: safeConfig.preset,
-        biome: safeConfig.biome,
-        mapSize: preset.id,
-      };
-      previewGridDirty = true;
+      const canReusePreview =
+        !previewGridDirty &&
+        previewParams.seed === safeConfig.seed &&
+        previewParams.preset === safeConfig.preset &&
+        previewParams.biome === safeConfig.biome &&
+        previewParams.mapSize === preset.id;
+
+      if (canReusePreview) {
+        matchGrid = previewGrid;
+        previewGridDirty = true;
+      } else {
+        matchGrid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ);
+        diorama.mesher.setBiome(safeConfig.biome);
+        generateIsland(matchGrid, {
+          seed: safeConfig.seed,
+          preset: safeConfig.preset,
+          biome: safeConfig.biome,
+          waterLevel: preset.initialWaterLevel,
+        });
+        diorama.mesher.syncDirtyChunks(matchGrid);
+        previewGrid = matchGrid;
+        previewParams = {
+          seed: safeConfig.seed,
+          preset: safeConfig.preset,
+          biome: safeConfig.biome,
+          mapSize: preset.id,
+        };
+        previewGridDirty = true;
+      }
     }
 
     engine = new MatchEngine(safeConfig, matchGrid);
@@ -619,6 +1054,10 @@ function bootstrap(): void {
 
   const restartSameSeed = (): void => {
     if (!lastMatchConfig) return;
+    if (activeCustomGridTemplate) {
+      startMatch(cloneMatchConfig(lastMatchConfig), activeCustomGridTemplate.clone());
+      return;
+    }
     // Mark preview dirty so a clean un-cratered island is regenerated for the same seed
     previewGridDirty = true;
     startMatch(cloneMatchConfig(lastMatchConfig));
@@ -626,13 +1065,21 @@ function bootstrap(): void {
 
   const startNewRandomIsland = (): void => {
     if (!lastMatchConfig) return;
+    clearCustomMapMatchTemplate();
+    editorSession = null;
     const nextConfig = cloneMatchConfig(lastMatchConfig);
+    delete nextConfig.customMapId;
+    delete nextConfig.customMapName;
+    delete nextConfig.customWaterLevel;
+    delete nextConfig.customSpawns;
     nextConfig.seed = generateRandomSeed();
     previewGridDirty = true;
     startMatch(nextConfig);
   };
 
   const returnToSetup = (): void => {
+    editorSession?.commitStroke();
+    leaveEditorVisuals();
     sound.updateChargeHum(false, 0);
     disposeUnitVisuals();
     effects.clear();
@@ -642,13 +1089,20 @@ function bootstrap(): void {
     resetInputState();
 
     engine = null;
+    editorSession = null;
     paused = false;
     matchOverShown = false;
     wasCpuThinking = false;
     simAccumulator = 0;
+    appMode = 'setup';
 
-    // Always regenerate a clean preview island matching SetupOverlay params
-    buildPreviewIsland(setupOverlay.getPreviewParams());
+    refreshSetupCustomMaps(selectedSetupCustomMapId);
+    if (selectedSetupCustomMapId !== null) {
+      loadSetupCustomMapPreview(selectedSetupCustomMapId);
+    } else {
+      clearCustomMapMatchTemplate();
+      buildPreviewIsland(setupOverlay.getPreviewParams());
+    }
     hybridCamera.setSetupPreview(true);
     setupOverlay.show();
   };
@@ -656,12 +1110,267 @@ function bootstrap(): void {
   // UI Overlays
   const setupOverlay = new SetupOverlay(appRoot, {
     onPreviewChange: (params) => {
-      if (engine !== null) return;
+      if (appMode !== 'setup' || selectedSetupCustomMapId !== null) return;
       buildPreviewIsland(params);
     },
     onStartMatch: (config) => {
+      const targetCustomId = selectedSetupCustomMapId ?? config.customMapId ?? null;
+      if (targetCustomId !== null) {
+        if (!activeCustomGridTemplate || activeCustomMapId !== targetCustomId) {
+          if (!loadSetupCustomMapPreview(targetCustomId)) {
+            return;
+          }
+        }
+        if (activeCustomGridTemplate) {
+          const checkSession = new EditorSession({
+            mapSize: config.mapSize,
+            biome: config.biome,
+            waterLevel: activeCustomWaterLevel ?? config.customWaterLevel,
+            spawns: activeCustomSpawns ?? [],
+            grid: activeCustomGridTemplate,
+          });
+          if (!checkSession.hasPlayableDryLand(2)) {
+            enterEditorMode(targetCustomId, {
+              msg: 'Add dry terrain above water level before playing!',
+              isError: true,
+            });
+            return;
+          }
+
+          const customConfig = cloneMatchConfig(config);
+          customConfig.customMapId = activeCustomMapId ?? targetCustomId;
+          customConfig.customMapName = activeCustomMapName ?? config.customMapName;
+          customConfig.customWaterLevel = activeCustomWaterLevel ?? config.customWaterLevel;
+          customConfig.customSpawns = (activeCustomSpawns ?? []).map((pin) => ({ ...pin }));
+          startMatch(customConfig, activeCustomGridTemplate.clone());
+          return;
+        }
+      }
+
+      clearCustomMapMatchTemplate();
+      editorSession = null;
       startMatch(config);
     },
+    onOpenEditor: () => {
+      sound.unlock();
+      enterEditorMode(selectedSetupCustomMapId);
+    },
+    onSelectCustomMap: (mapId) => {
+      if (appMode !== 'setup') return;
+      if (mapId === null) {
+        selectedSetupCustomMapId = null;
+        clearCustomMapMatchTemplate();
+        buildPreviewIsland(setupOverlay.getPreviewParams());
+      } else {
+        loadSetupCustomMapPreview(mapId);
+      }
+    },
+    onEditCustomMap: (mapId) => {
+      sound.unlock();
+      enterEditorMode(mapId);
+    },
+    onDeleteCustomMap: (mapId) => {
+      customMapStore.deleteMap(mapId);
+      if (editorSession && editorSession.mapId === mapId) {
+        editorSession = null;
+      }
+      if (selectedSetupCustomMapId === mapId) {
+        selectedSetupCustomMapId = null;
+        clearCustomMapMatchTemplate();
+        refreshSetupCustomMaps(null);
+        buildPreviewIsland(setupOverlay.getPreviewParams());
+      } else {
+        refreshSetupCustomMaps(selectedSetupCustomMapId);
+      }
+    },
+    onImportCustomMapFile: (rawJson) => {
+      const imported = customMapStore.importMapJson(rawJson);
+      if (!imported.ok) return;
+      refreshSetupCustomMaps(imported.meta.id);
+      loadSetupCustomMapPreview(imported.meta.id);
+    },
+  });
+
+  const editorOverlay = new EditorOverlay(appRoot, {
+    onNameChange: (name) => {
+      if (!editorSession) return;
+      editorSession.name = name;
+      editorSession.dirty = true;
+    },
+    onSelectTool: (tool) => {
+      if (!editorSession) return;
+      editorSession.commitStroke();
+      editorSculpting = false;
+      editorFlattenY = null;
+      editorSession.tool = tool;
+    },
+    onSelectShape: (shape) => {
+      if (!editorSession) return;
+      editorSession.shape = shape;
+    },
+    onRadiusChange: (radius) => {
+      if (!editorSession) return;
+      editorSession.radius = clamp(Math.round(radius), 1, 10);
+    },
+    onSelectMaterial: (material) => {
+      if (!editorSession) return;
+      editorSession.material = material;
+    },
+    onToggleAutoGrass: (enabled) => {
+      if (!editorSession) return;
+      editorSession.autoGrass = enabled;
+    },
+    onToggleTunnelMode: (mode) => {
+      if (!editorSession) return;
+      editorSession.tunnelMode = mode;
+    },
+    onSelectSpawnTeam: (teamIndex) => {
+      if (!editorSession) return;
+      editorSession.spawnTeamIndex = teamIndex;
+    },
+    onToggleXray: () => {
+      editorXrayEnabled = !editorXrayEnabled;
+      if (!editorXrayEnabled) {
+        diorama.fogTexture.setCutaway(false);
+      }
+    },
+    onSelectMapSize: (nextSize) => {
+      if (!editorSession || editorSession.mapSize === nextSize) return;
+      const cropped = editorSession.wouldCropSolidTerrain(nextSize);
+      if (!editorSession.resizeMapSize(nextSize)) return;
+      const preset = ensureBoardSize(nextSize, editorSession.waterLevel);
+      diorama.mesher.setBiome(editorSession.biome);
+      editorSession.grid.markAllDirty();
+      diorama.mesher.syncDirtyChunks(editorSession.grid);
+      diorama.setWaterLevel(editorSession.waterLevel, true);
+      hybridCamera.recenter({
+        x: preset.sizeX * 0.5,
+        y: Math.max(10, editorSession.waterLevel + 4),
+        z: preset.sizeZ * 0.5,
+      });
+      editorHoverHit = null;
+      editorFlattenY = null;
+      editorOverlay.showToast(
+        cropped
+          ? `Resized to ${preset.label} (outer terrain cropped)`
+          : `Resized to ${preset.label}`,
+      );
+    },
+    onSelectBiome: (biome) => {
+      if (!editorSession) return;
+      editorSession.setBiome(biome);
+      diorama.mesher.setBiome(biome);
+      editorSession.grid.markAllDirty();
+      diorama.mesher.syncDirtyChunks(editorSession.grid);
+    },
+    onWaterPreview: (val) => {
+      if (!editorSession) return;
+      editorSession.setWaterLevelPreview(val);
+      diorama.setWaterLevel(editorSession.waterLevel, true);
+    },
+    onWaterCommit: (before, after) => {
+      if (!editorSession) return;
+      editorSession.commitWaterLevel(before, after);
+      diorama.setBaseWaterLevel(editorSession.waterLevel);
+      diorama.setWaterLevel(editorSession.waterLevel, true);
+    },
+    onApplyTemplate: (template) => {
+      if (!editorSession) return;
+      if (template === 'procedural') {
+        editorSession.applyProceduralTemplate(
+          previewParams.preset,
+          editorSession.biome,
+          generateRandomSeed(),
+        );
+      } else if (template === 'flat') {
+        editorSession.applyFlatIslandTemplate();
+      } else {
+        editorSession.applyBlankOceanTemplate();
+      }
+      diorama.mesher.setBiome(editorSession.biome);
+      editorSession.grid.markAllDirty();
+      diorama.mesher.syncDirtyChunks(editorSession.grid);
+      editorOverlay.showToast(
+        template === 'ocean'
+          ? 'Applied Blank Ocean (Ctrl+Z to undo)'
+          : template === 'flat'
+            ? 'Applied Flat Island (Ctrl+Z to undo)'
+            : 'Generated Procedural Island (Ctrl+Z to undo)',
+      );
+    },
+    onRemoveSpawn: (spawnId) => {
+      if (!editorSession) return;
+      editorSession.removeSpawnById(spawnId);
+    },
+    onUndo: () => performEditorUndo(),
+    onRedo: () => performEditorRedo(),
+    onSave: () => saveEditorMap(),
+    onExport: () => {
+      if (!editorSession) return;
+      editorSession.commitStroke();
+      const mapData = editorSession.toCustomMapData(editorSession.mapId ?? generateMapId());
+      const json = customMapStore.exportMapJson(mapData);
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${slugifyMapName(mapData.name)}.cbmap`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      editorOverlay.showToast(`Exported ${link.download}`);
+    },
+    onImportFile: (rawJson) => {
+      const imported = customMapStore.importMapJson(rawJson);
+      if (!imported.ok) {
+        editorOverlay.showToast(imported.error, true);
+        return;
+      }
+      editorSession = EditorSession.fromCustomMap(imported.map, imported.grid);
+      refreshSetupCustomMaps(selectedSetupCustomMapId);
+      const preset = ensureBoardSize(editorSession.mapSize, editorSession.waterLevel);
+      diorama.mesher.setBiome(editorSession.biome);
+      editorSession.grid.markAllDirty();
+      diorama.mesher.syncDirtyChunks(editorSession.grid);
+      diorama.setWaterLevel(editorSession.waterLevel, true);
+      hybridCamera.recenter({
+        x: preset.sizeX * 0.5,
+        y: Math.max(10, editorSession.waterLevel + 4),
+        z: preset.sizeZ * 0.5,
+      });
+      editorHoverHit = null;
+      editorFlattenY = null;
+      editorOverlay.showToast(`Imported "${imported.map.name}"!`);
+    },
+    onPlayMap: () => {
+      if (!editorSession) return;
+      editorSession.commitStroke();
+      if (!editorSession.hasPlayableDryLand(2)) {
+        editorOverlay.showToast('Add dry terrain above water level before playing!', true);
+        return;
+      }
+
+      const mapName = editorSession.name.trim() || 'Untitled Island';
+      activeCustomGridTemplate = editorSession.grid.clone();
+      activeCustomSpawns = editorSession.spawns.map((pin) => ({ ...pin }));
+      activeCustomWaterLevel = editorSession.waterLevel;
+      activeCustomMapId = editorSession.mapId ?? undefined;
+      activeCustomMapName = mapName;
+
+      const baseConfig = setupOverlay.getCurrentConfig();
+      const matchConfig: MatchConfig = {
+        ...baseConfig,
+        biome: editorSession.biome,
+        mapSize: editorSession.mapSize,
+        customWaterLevel: editorSession.waterLevel,
+        customSpawns: editorSession.spawns.map((pin) => ({ ...pin })),
+        customMapId: editorSession.mapId ?? undefined,
+        customMapName: mapName,
+      };
+      startMatch(matchConfig, editorSession.grid.clone());
+    },
+    onBackToSetup: () => returnToSetup(),
   });
 
   const matchHud = new MatchHud(appRoot, {
@@ -718,6 +1427,23 @@ function bootstrap(): void {
     onRestartSameSeed: () => restartSameSeed(),
     onNewIsland: () => startNewRandomIsland(),
     onBackToSetup: () => returnToSetup(),
+    onEditMap: () => {
+      if (editorSession !== null) {
+        enterEditorMode();
+      } else if (lastMatchConfig?.customMapId) {
+        enterEditorMode(lastMatchConfig.customMapId);
+      } else if (activeCustomGridTemplate && lastMatchConfig) {
+        editorSession = new EditorSession({
+          name: lastMatchConfig.customMapName ?? 'Custom Map',
+          mapSize: lastMatchConfig.mapSize,
+          biome: lastMatchConfig.biome,
+          waterLevel: lastMatchConfig.customWaterLevel,
+          spawns: lastMatchConfig.customSpawns,
+          grid: activeCustomGridTemplate.clone(),
+        });
+        enterEditorMode();
+      }
+    },
     onVolumeChange: (v) => {
       sound.unlock();
       sound.setVolume(v);
@@ -729,6 +1455,7 @@ function bootstrap(): void {
   });
 
   // Boot into live 3D Setup Preview immediately
+  refreshSetupCustomMaps(null);
   buildPreviewIsland(setupOverlay.getPreviewParams());
   hybridCamera.setSetupPreview(true);
   setupOverlay.show();
@@ -738,9 +1465,69 @@ function bootstrap(): void {
     e.preventDefault();
   });
 
+  diorama.canvas.addEventListener('pointerenter', () => {
+    pointerOverCanvas = true;
+  });
+
+  diorama.canvas.addEventListener('pointerleave', () => {
+    pointerOverCanvas = false;
+    if (appMode === 'editor' && !editorSculpting) {
+      editorHoverHit = null;
+    }
+  });
+
   diorama.canvas.addEventListener('pointerdown', (e) => {
     sound.unlock();
+    pointerOverCanvas = true;
     lastPointerClient = { x: e.clientX, y: e.clientY };
+
+    if (appMode === 'editor' && editorSession) {
+      if (
+        document.activeElement instanceof HTMLElement &&
+        document.activeElement !== diorama.canvas
+      ) {
+        document.activeElement.blur();
+      }
+
+      dragState.active = true;
+      dragState.pointerId = e.pointerId;
+      dragState.button = e.button;
+      dragState.startX = e.clientX;
+      dragState.startY = e.clientY;
+      dragState.lastX = e.clientX;
+      dragState.lastY = e.clientY;
+      dragState.totalDist = 0;
+      dragState.shift = e.shiftKey;
+
+      if (e.button === 0 && !e.shiftKey) {
+        const hit = raycastEditorCursor(e.clientX, e.clientY);
+        editorHoverHit = hit;
+        if (hit) {
+          if (editorSession.tool === 'spawn') {
+            const res = editorSession.placeOrToggleSpawn(hit.point, hit.normal);
+            if (res.action === 'rejected' && res.reason) {
+              editorOverlay.showToast(res.reason, true);
+            }
+          } else {
+            editorSculpting = true;
+            if (editorSession.tool === 'flatten') {
+              editorFlattenY = Math.round(hit.point.y);
+              const flattenTargetY = hit.fromSeaPlane
+                ? Math.round(hit.point.y)
+                : Math.max(1, Math.floor(hit.point.y - hit.normal.y * 0.5));
+              editorSession.beginStroke(flattenTargetY);
+            } else {
+              editorFlattenY = null;
+              editorSession.beginStroke();
+            }
+            applyEditorDabAtHit(editorSession, hit, true);
+            diorama.mesher.syncDirtyChunks(editorSession.grid);
+          }
+        }
+      }
+      return;
+    }
+
     if (!engine || paused || endOverlay.isOpen()) return;
 
     // Right-click while charging cancels charge safely
@@ -773,6 +1560,44 @@ function bootstrap(): void {
 
   window.addEventListener('pointermove', (e) => {
     lastPointerClient = { x: e.clientX, y: e.clientY };
+
+    if (appMode === 'editor' && editorSession) {
+      pointerOverCanvas = e.target === diorama.canvas;
+      if (pointerOverCanvas || editorSculpting) {
+        editorHoverHit = raycastEditorCursor(e.clientX, e.clientY);
+      } else {
+        editorHoverHit = null;
+      }
+
+      if (
+        !dragState.active ||
+        (dragState.pointerId !== -1 && e.pointerId !== dragState.pointerId)
+      ) {
+        return;
+      }
+
+      const dx = e.clientX - dragState.lastX;
+      const dy = e.clientY - dragState.lastY;
+      dragState.lastX = e.clientX;
+      dragState.lastY = e.clientY;
+      dragState.totalDist += Math.hypot(dx, dy);
+
+      if (editorSculpting) {
+        if (editorHoverHit) {
+          applyEditorDabAtHit(editorSession, editorHoverHit, false);
+          diorama.mesher.syncDirtyChunks(editorSession.grid);
+        }
+        return;
+      }
+
+      if (dragState.button === 1 || dragState.shift || e.shiftKey) {
+        hybridCamera.pan(dx, dy);
+      } else if (dragState.button === 2) {
+        hybridCamera.orbit(dx, dy);
+      }
+      return;
+    }
+
     if (!engine || paused || endOverlay.isOpen()) return;
 
     const placementMode = getPlacementMode();
@@ -827,6 +1652,20 @@ function bootstrap(): void {
   });
 
   window.addEventListener('pointerup', (e) => {
+    if (appMode === 'editor' && editorSession) {
+      if (editorSculpting) {
+        editorSession.commitStroke();
+        editorSculpting = false;
+      }
+      editorFlattenY = null;
+      if (dragState.active && (dragState.pointerId === -1 || e.pointerId === dragState.pointerId)) {
+        dragState.active = false;
+        dragState.pointerId = -1;
+        dragState.button = -1;
+      }
+      return;
+    }
+
     if (!dragState.active || (dragState.pointerId !== -1 && e.pointerId !== dragState.pointerId)) {
       return;
     }
@@ -874,6 +1713,13 @@ function bootstrap(): void {
   });
 
   window.addEventListener('pointercancel', () => {
+    if (appMode === 'editor' && editorSession) {
+      if (editorSculpting) {
+        editorSession.commitStroke();
+        editorSculpting = false;
+      }
+      editorFlattenY = null;
+    }
     dragState.active = false;
     dragState.pointerId = -1;
     dragState.button = -1;
@@ -882,7 +1728,10 @@ function bootstrap(): void {
   diorama.canvas.addEventListener(
     'wheel',
     (e) => {
-      if (!engine || paused || endOverlay.isOpen()) return;
+      const canZoomMatch =
+        appMode === 'match' && engine !== null && !paused && !endOverlay.isOpen();
+      const canZoomEditor = appMode === 'editor' && editorSession !== null;
+      if (!canZoomMatch && !canZoomEditor) return;
       e.preventDefault();
 
       const lineMult = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
@@ -899,12 +1748,104 @@ function bootstrap(): void {
 
     // Never hijack or preventDefault keys while typing in <input>/<select>/<textarea>
     if (isEditableElementFocused(e.target)) {
-      if (e.code === 'Escape' && !e.repeat && engine && endOverlay.isPauseOpen()) {
-        if (document.activeElement instanceof HTMLElement) {
+      if (e.code === 'Escape' && !e.repeat) {
+        if (engine && endOverlay.isPauseOpen()) {
+          if (document.activeElement instanceof HTMLElement) {
+            document.activeElement.blur();
+          }
+          resumeMatch();
+        } else if (appMode === 'editor' && document.activeElement instanceof HTMLElement) {
           document.activeElement.blur();
         }
-        resumeMatch();
       }
+      return;
+    }
+
+    // Level Editor hotkeys & camera movement keys
+    if (appMode === 'editor' && editorSession) {
+      if (e.ctrlKey || e.metaKey) {
+        if (e.code === 'KeyZ') {
+          e.preventDefault();
+          if (e.shiftKey) {
+            performEditorRedo();
+          } else {
+            performEditorUndo();
+          }
+          return;
+        }
+        if (e.code === 'KeyY') {
+          e.preventDefault();
+          performEditorRedo();
+          return;
+        }
+        if (e.code === 'KeyS') {
+          e.preventDefault();
+          saveEditorMap();
+          return;
+        }
+        return;
+      }
+
+      if (e.code === 'Backspace' || e.code === 'Delete') {
+        e.preventDefault();
+      }
+
+      heldKeys.add(e.code);
+
+      if (e.code === 'BracketLeft') {
+        editorSession.radius = clamp(editorSession.radius - 1, 1, 10);
+        return;
+      }
+      if (e.code === 'BracketRight') {
+        editorSession.radius = clamp(editorSession.radius + 1, 1, 10);
+        return;
+      }
+
+      if (e.repeat) {
+        return;
+      }
+
+      if (e.code.startsWith('Digit')) {
+        const idx = Number(e.code.slice(5)) - 1;
+        if (idx >= 0 && idx < EDITOR_TOOL_HOTKEYS.length) {
+          editorSession.commitStroke();
+          editorSculpting = false;
+          editorFlattenY = null;
+          editorSession.tool = EDITOR_TOOL_HOTKEYS[idx];
+        }
+        return;
+      }
+
+      if (e.code === 'KeyX') {
+        editorXrayEnabled = !editorXrayEnabled;
+        if (!editorXrayEnabled) {
+          diorama.fogTexture.setCutaway(false);
+        }
+        return;
+      }
+
+      if (e.code === 'Delete' || e.code === 'Backspace') {
+        if (editorHoverHit) {
+          const hovered = editorSession.findNearestSpawn(
+            editorHoverHit.point,
+            SPAWN_HOVER_RADIUS,
+          );
+          if (hovered) {
+            editorSession.removeSpawnById(hovered.id);
+          }
+        }
+        return;
+      }
+
+      if (e.code === 'KeyH') {
+        hybridCamera.recenter({
+          x: editorSession.grid.sizeX * 0.5,
+          y: Math.max(10, editorSession.waterLevel + 4),
+          z: editorSession.grid.sizeZ * 0.5,
+        });
+        return;
+      }
+
       return;
     }
 
@@ -1036,6 +1977,11 @@ function bootstrap(): void {
   });
 
   window.addEventListener('blur', () => {
+    if (editorSession) {
+      editorSession.commitStroke();
+      editorSculpting = false;
+      editorFlattenY = null;
+    }
     if (engine?.isCharging) {
       engine.cancelCharge();
     }
@@ -1324,6 +2270,76 @@ function bootstrap(): void {
         sound.updateChargeHum(false, 0);
         endOverlay.showMatchOver(engine);
       }
+    } else if (appMode === 'editor' && editorSession !== null) {
+      // Continuous WASD world pan & Q/E target elevation in Level Editor
+      if (!isEditableElementFocused(null)) {
+        const forwardInput = (heldKeys.has('KeyW') ? 1 : 0) - (heldKeys.has('KeyS') ? 1 : 0);
+        const rightInput = (heldKeys.has('KeyD') ? 1 : 0) - (heldKeys.has('KeyA') ? 1 : 0);
+        if (forwardInput !== 0 || rightInput !== 0) {
+          const camYaw = hybridCamera.getCameraYaw();
+          const sinY = Math.sin(camYaw);
+          const cosY = Math.cos(camYaw);
+          let dx = sinY * forwardInput - cosY * rightInput;
+          let dz = cosY * forwardInput + sinY * rightInput;
+          const len = Math.hypot(dx, dz);
+          if (len > 1) {
+            dx /= len;
+            dz /= len;
+          }
+          const step = EDITOR_PAN_SPEED * frameDt;
+          hybridCamera.panWorld(dx * step, dz * step);
+        }
+
+        const elevInput = (heldKeys.has('KeyE') ? 1 : 0) - (heldKeys.has('KeyQ') ? 1 : 0);
+        if (elevInput !== 0) {
+          hybridCamera.adjustTargetY(elevInput * EDITOR_ELEV_SPEED * frameDt);
+        }
+      }
+
+      diorama.mesher.syncDirtyChunks(editorSession.grid);
+      hybridCamera.update(diorama.camera, null, editorSession.grid, frameDt);
+
+      if (lastPointerClient && (pointerOverCanvas || editorSculpting)) {
+        editorHoverHit = raycastEditorCursor(lastPointerClient.x, lastPointerClient.y);
+      } else if (!editorSculpting) {
+        editorHoverHit = null;
+      }
+
+      diorama.fogTexture.setCutaway(
+        editorXrayEnabled && editorHoverHit !== null,
+        editorHoverHit?.point,
+      );
+
+      const brushPos = editorHoverHit
+        ? computeEditorBrushCenter(editorSession, editorHoverHit)
+        : null;
+      const tunnelDir =
+        editorSession.tool === 'tunnel' && editorHoverHit
+          ? computeEditorTunnelDir(editorSession, editorHoverHit.normal)
+          : null;
+      editorRenderer.updateBrushCursor(
+        brushPos !== null,
+        brushPos,
+        editorSession.shape,
+        editorSession.radius,
+        editorSession.tool,
+        editorSession.material,
+        tunnelDir,
+      );
+
+      const hoveredPin =
+        editorHoverHit !== null
+          ? editorSession.findNearestSpawn(editorHoverHit.point, SPAWN_HOVER_RADIUS)
+          : null;
+      const sessionRef = editorSession;
+      editorRenderer.syncSpawnPins(
+        sessionRef.spawns,
+        (pin) => sessionRef.validateSpawnPin(pin),
+        hoveredPin?.id ?? null,
+        elapsedTime,
+      );
+
+      editorOverlay.sync(sessionRef, editorXrayEnabled, editorHoverHit?.point ?? null);
     } else {
       // Live 3D Setup Preview turntable
       diorama.fogTexture.setCutaway(false);

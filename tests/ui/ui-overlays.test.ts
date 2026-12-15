@@ -660,7 +660,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     overlay.dispose();
   });
 
-  it('MatchHud renders 8 quick-bar slots, toggles 18-weapon Arsenal drawer, and displays FPS Sniper range', () => {
+  it('MatchHud renders 8 quick-bar slots, toggles 26-weapon Arsenal drawer, and displays FPS Sniper range', () => {
     const root = new FakeElement('div');
     const onSelectWeapon = vi.fn();
     const onDetachJetpack = vi.fn();
@@ -682,9 +682,27 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     expect(hud.isArsenalDrawerOpen()).toBe(true);
 
     const drawerItems = findAll(root, (el) => el.className.includes('arsenal-item'));
-    expect(drawerItems).toHaveLength(18);
+    expect(drawerItems).toHaveLength(26);
+
+    const bananaBtn = drawerItems.find((el) => el.dataset.weaponId === 'banana')!;
+    expect(bananaBtn.textContent).toContain('Potassium Cluster');
 
     const holyBtn = drawerItems.find((el) => el.dataset.weaponId === 'holy_grenade')!;
+    expect(holyBtn.textContent).toContain('Sacred Choir Orb');
+
+    for (const wave1Id of [
+      'napalm_strike',
+      'molotov',
+      'mustard_gas',
+      'sticky_clay',
+      'smg',
+      'uppercut',
+      'poke',
+      'battle_axe',
+    ] as const) {
+      expect(drawerItems.some((el) => el.dataset.weaponId === wave1Id)).toBe(true);
+    }
+
     holyBtn.click();
     expect(onSelectWeapon).toHaveBeenCalledWith('holy_grenade');
     expect(holyBtn.blurCount).toBeGreaterThan(0);
@@ -715,7 +733,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     engine.selectWeapon('holy_grenade');
     hud.update(engine, 'tabletop', false, false, null);
     const arsenalToggle = findAll(root, (el) => el.className.includes('arsenal-toggle-btn'))[0];
-    expect(arsenalToggle.textContent).toContain('HLY');
+    expect(arsenalToggle.textContent).toContain('ORB');
     expect(arsenalToggle.classList.contains('active')).toBe(true);
 
     // Jetpack fuel meter + clicking active jetpack pill calls onDetachJetpack
@@ -746,7 +764,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     expect(chargeFill.style.width).toBe('50%');
     expect(promptEl.textContent).toContain('TUNNELING');
 
-    // Homing & Teleport contextual prompts
+    // Homing, Napalm Strike & Teleport contextual prompts
     engine.activeTool = null;
     engine.selectWeapon('homing');
     hud.update(engine, 'tabletop', false, false, null);
@@ -756,11 +774,70 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     hud.update(engine, 'tabletop', false, false, null);
     expect(promptEl.textContent).toContain('LOCKED');
 
+    engine.selectWeapon('napalm_strike');
+    hud.update(engine, 'tabletop', false, false, null);
+    expect(promptEl.style.display).toBe('block');
+    expect(promptEl.textContent).toContain('Napalm Strike');
+    const fpsBtn = findAll(root, (el) => el.tagName === 'BUTTON' && el.textContent.includes('FPS'))[0];
+    expect(fpsBtn.disabled).toBe(true);
+
     engine.selectWeapon('teleport');
     hud.update(engine, 'tabletop', false, false, null);
     expect(promptEl.textContent).toContain('TELEPORT');
-    const fpsBtn = findAll(root, (el) => el.tagName === 'BUTTON' && el.textContent.includes('FPS'))[0];
     expect(fpsBtn.disabled).toBe(true);
+
+    hud.dispose();
+  });
+
+  it('MatchHud displays .hud-poison-badge when active unit is poisoned and hides it otherwise', () => {
+    const root = new FakeElement('div');
+    const hud = new MatchHud(root as unknown as HTMLElement, {
+      onSelectWeapon: vi.fn(),
+      onToggleCamera: vi.fn(),
+      onToggleFps: vi.fn(),
+      onSkipTurn: vi.fn(),
+      onOpenPause: vi.fn(),
+      onToggleMute: vi.fn(),
+    });
+
+    const engine = new MatchEngine({
+      seed: 'hud-poison',
+      preset: 'archipelago',
+      biome: 'temperate',
+      turnSeconds: 45,
+      suddenDeathRound: 0,
+      suddenDeathOneHp: false,
+      crateIntervalTurns: 0,
+      teams: [
+        { name: 'Red', color: TEAM_COLORS[0], isCpu: false, cpuDifficulty: 'normal', nations: ['poland'] },
+        { name: 'Blue', color: TEAM_COLORS[1], isCpu: true, cpuDifficulty: 'normal', nations: ['germany'] },
+      ],
+    });
+    for (let i = 0; i < 120 && engine.phase !== 'ACTING'; i++) {
+      engine.step({ moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false }, 1 / 60);
+    }
+
+    const activeUnit = engine.getActiveUnit()!;
+    expect(activeUnit).toBeDefined();
+
+    // Not poisoned -> hidden
+    activeUnit.poisoned = false;
+    hud.update(engine, 'tabletop', false, false, null);
+    const badge = findAll(root, (el) => el.classList.contains('hud-poison-badge'))[0];
+    expect(badge).toBeDefined();
+    expect(badge.textContent).toContain('☠');
+    expect(badge.title).toBe('Poisoned (-5 HP/turn)');
+    expect(badge.style.display).toBe('none');
+
+    // Poisoned and alive -> visible
+    activeUnit.poisoned = true;
+    hud.update(engine, 'tabletop', false, false, null);
+    expect(badge.style.display).not.toBe('none');
+
+    // Dead -> hidden even if poisoned flag is set
+    activeUnit.alive = false;
+    hud.update(engine, 'tabletop', false, false, null);
+    expect(badge.style.display).toBe('none');
 
     hud.dispose();
   });

@@ -68,6 +68,7 @@ export class MatchHud {
   // Top-left elements
   private unitNameSpan!: HTMLSpanElement;
   private unitHpSpan!: HTMLSpanElement;
+  private unitPoisonBadgeSpan!: HTMLSpanElement;
   private weaponLineEl!: HTMLDivElement;
   private tipLineEl!: HTMLDivElement;
   private windTextSpan!: HTMLSpanElement;
@@ -138,8 +139,15 @@ export class MatchHud {
     this.unitHpSpan = document.createElement('span');
     this.unitHpSpan.className = 'hud-unit-hp';
 
+    this.unitPoisonBadgeSpan = document.createElement('span');
+    this.unitPoisonBadgeSpan.className = 'hud-poison-badge';
+    this.unitPoisonBadgeSpan.textContent = '☠';
+    this.unitPoisonBadgeSpan.title = 'Poisoned (-5 HP/turn)';
+    this.unitPoisonBadgeSpan.style.display = 'none';
+
     lineUnit.appendChild(this.unitNameSpan);
     lineUnit.appendChild(this.unitHpSpan);
+    lineUnit.appendChild(this.unitPoisonBadgeSpan);
 
     // Line 2: > <WeaponName> [(fuse Ns)]   x<count>
     this.weaponLineEl = document.createElement('div');
@@ -294,14 +302,14 @@ export class MatchHud {
     const bottomCenter = document.createElement('div');
     bottomCenter.className = 'hud-bottom-center';
 
-    // Floating 4-category 18-weapon Arsenal Drawer (toggled via [Tab] or Arsenal button)
+    // Floating 4-category 26-weapon Arsenal Drawer (toggled via [Tab] or Arsenal button)
     this.arsenalDrawerEl = document.createElement('div');
     this.arsenalDrawerEl.className = 'arsenal-drawer hud-interactive';
     this.arsenalDrawerEl.style.display = 'none';
 
     const drawerTitle = document.createElement('div');
     drawerTitle.className = 'arsenal-drawer-header';
-    drawerTitle.textContent = 'ARSENAL (18) · Click weapon or press [Tab] / [Esc] to close';
+    drawerTitle.textContent = `ARSENAL (${WEAPON_ORDER.length}) · Click weapon or press [Tab] / [Esc] to close`;
     this.arsenalDrawerEl.appendChild(drawerTitle);
 
     const drawerGrid = document.createElement('div');
@@ -423,7 +431,7 @@ export class MatchHud {
     this.arsenalToggleBtn.type = 'button';
     this.arsenalToggleBtn.className = 'btn hud-action-btn arsenal-toggle-btn';
     this.arsenalToggleBtn.textContent = 'Arsenal [Tab]';
-    this.arsenalToggleBtn.title = 'Open full 18-weapon Arsenal drawer [Tab]';
+    this.arsenalToggleBtn.title = `Open full ${WEAPON_ORDER.length}-weapon Arsenal drawer [Tab]`;
     this.arsenalToggleBtn.addEventListener('click', (e) => {
       blurTarget(e);
       this.toggleArsenalDrawer();
@@ -584,6 +592,9 @@ export class MatchHud {
       : activeUnit
         ? `HP ${Math.max(0, Math.ceil(activeUnit.hp))}`
         : '';
+    const showPoisonBadge =
+      !isActiveHiddenByFog && Boolean(activeUnit && activeUnit.alive && activeUnit.poisoned);
+    this.unitPoisonBadgeSpan.style.display = showPoisonBadge ? 'inline-flex' : 'none';
 
     // Top-left Line 2 & 3: Weapon details + tip
     const weaponId = engine.selectedWeapon;
@@ -677,6 +688,8 @@ export class MatchHud {
         promptText = 'TUNNELING · [Arrows] steer · [Space] stop early';
       } else if (engine.selectedWeapon === 'airstrike') {
         promptText = 'Click island to drop Airstrike · [R] rotate sweep';
+      } else if (engine.selectedWeapon === 'napalm_strike') {
+        promptText = 'Click island to drop Napalm Strike · [R] rotate sweep';
       } else if (engine.selectedWeapon === 'homing') {
         promptText = `HOMING MISSILE · Left-click target to lock (${engine.homingTarget ? 'LOCKED' : 'unlocked'}) · [Space] launch`;
       } else if (engine.selectedWeapon === 'teleport') {
@@ -807,7 +820,10 @@ export class MatchHud {
     this.fpsBtn.classList.toggle('active', camMode === 'fps');
     this.fpsBtn.textContent = camMode === 'fps' ? '[V] Exit FPS' : '[V] FPS Aim';
     this.fpsBtn.disabled =
-      isCpuTurn || engine.selectedWeapon === 'airstrike' || engine.selectedWeapon === 'teleport';
+      isCpuTurn ||
+      engine.selectedWeapon === 'airstrike' ||
+      engine.selectedWeapon === 'napalm_strike' ||
+      engine.selectedWeapon === 'teleport';
     this.skipBtn.disabled =
       isCpuTurn || (engine.phase !== 'ACTING' && engine.phase !== 'TURN_INTRO');
     this.muteBtn.textContent = muted ? '🔇' : '🔊';

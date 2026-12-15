@@ -110,7 +110,7 @@ const GAME_PREVENT_DEFAULT_CODES = new Set<string>([
 ]);
 
 type AppMode = 'setup' | 'editor' | 'match';
-type PlacementMode = 'airstrike' | 'homing' | 'teleport' | null;
+type PlacementMode = 'airstrike' | 'napalm_strike' | 'homing' | 'teleport' | null;
 
 interface PlacementRayHit {
   point: Vec3;
@@ -120,7 +120,7 @@ interface PlacementRayHit {
 }
 
 function isTabletopForcedWeapon(weaponId: WeaponId): boolean {
-  return weaponId === 'airstrike' || weaponId === 'teleport';
+  return weaponId === 'airstrike' || weaponId === 'napalm_strike' || weaponId === 'teleport';
 }
 
 const RANDOM_SEED_WORDS = [
@@ -315,6 +315,7 @@ function bootstrap(): void {
   const getPlacementMode = (): PlacementMode => {
     if (!isHumanActing() || !engine || engine.activeTool !== null) return null;
     if (engine.selectedWeapon === 'airstrike') return 'airstrike';
+    if (engine.selectedWeapon === 'napalm_strike') return 'napalm_strike';
     if (engine.selectedWeapon === 'homing') return 'homing';
     if (engine.selectedWeapon === 'teleport') return 'teleport';
     return null;
@@ -964,9 +965,13 @@ function bootstrap(): void {
       case 'JUMP':
       case 'HOLY_CHOIR':
       case 'POLAND_ROCKET_APEX':
+      case 'FIRE_SHATTER':
+      case 'GAS_RELEASE':
+      case 'STICKY_ATTACH':
         return engine.fog.isPointVisible(viewerTeam, ev.pos);
       case 'SHOTGUN_TRACE':
       case 'SNIPER_TRACE':
+      case 'SMG_TRACE':
         return (
           engine.fog.isPointVisible(viewerTeam, ev.from) ||
           engine.fog.isPointVisible(viewerTeam, ev.to)
@@ -979,13 +984,22 @@ function bootstrap(): void {
           engine.fog.isPointVisible(viewerTeam, ev.to)
         );
       }
-      case 'TOOL_TICK': {
+      case 'TOOL_TICK':
+      case 'MELEE_STRIKE': {
         const u = engine.units.find((unit) => unit.id === ev.unitId);
         if (u && u.teamIndex === viewerTeam) return true;
         return engine.fog.isPointVisible(viewerTeam, ev.pos);
       }
       case 'BAT_SWING':
         return engine.fog.isPointVisible(viewerTeam, ev.pos);
+      case 'FIRE_TICK':
+      case 'POISON_TICK': {
+        const u = engine.units.find((unit) => unit.id === ev.unitId);
+        if (u && u.teamIndex === viewerTeam) return true;
+        return u
+          ? engine.fog.isUnitVisibleToTeam(viewerTeam, u)
+          : engine.fog.isPointVisible(viewerTeam, ev.pos);
+      }
       case 'UNIT_DAMAGED':
       case 'UNIT_DROWNED':
       case 'SPEECH': {
@@ -1966,7 +1980,9 @@ function bootstrap(): void {
     } else if (dragState.button === 0) {
       if (
         placementMode === null ||
-        (placementMode !== 'airstrike' && dragState.totalDist > PLACEMENT_CLICK_DRAG_PX)
+        (placementMode !== 'airstrike' &&
+          placementMode !== 'napalm_strike' &&
+          dragState.totalDist > PLACEMENT_CLICK_DRAG_PX)
       ) {
         hybridCamera.orbit(dx, dy);
       }
@@ -2009,8 +2025,11 @@ function bootstrap(): void {
         raycastPlacementSurface(e.clientX, e.clientY, placementMode === 'homing') ??
         placementHoverHit;
       if (hit) {
-        if (placementMode === 'airstrike') {
-          const fired = engine.fireAirstrike(hit.point, airstrikeSweepYaw);
+        if (placementMode === 'airstrike' || placementMode === 'napalm_strike') {
+          const isNapalm = placementMode === 'napalm_strike';
+          const fired = isNapalm
+            ? engine.fireNapalmStrike(hit.point, airstrikeSweepYaw)
+            : engine.fireAirstrike(hit.point, airstrikeSweepYaw);
           if (fired) {
             placementHoverHit = null;
             effects.setAirstrikePreview(
@@ -2019,6 +2038,7 @@ function bootstrap(): void {
               airstrikeSweepYaw,
               engine.grid,
               engine.waterLevel,
+              isNapalm,
             );
             processSimEvents(engine.drainEvents());
           }
@@ -2327,7 +2347,10 @@ function bootstrap(): void {
       engine.cycleFuse();
       return;
     }
-    if (e.code === 'KeyR' && getPlacementMode() === 'airstrike') {
+    if (
+      e.code === 'KeyR' &&
+      (getPlacementMode() === 'airstrike' || getPlacementMode() === 'napalm_strike')
+    ) {
       airstrikeSweepYaw += AIRSTRIKE_ROTATE_STEP;
       return;
     }
@@ -2413,6 +2436,7 @@ function bootstrap(): void {
       !spaceReleaseSuppressed &&
       activeEngine.phase === 'ACTING' &&
       activeEngine.selectedWeapon !== 'airstrike' &&
+      activeEngine.selectedWeapon !== 'napalm_strike' &&
       activeEngine.selectedWeapon !== 'teleport';
 
     return {
@@ -2461,10 +2485,16 @@ function bootstrap(): void {
             if (cmd.triggerSkip) {
               engine.skipTurn();
             } else if (cmd.triggerAirstrike) {
-              const fired = engine.fireAirstrike(
-                cmd.triggerAirstrike.target,
-                cmd.triggerAirstrike.sweepYaw,
-              );
+              const fired =
+                cmd.triggerAirstrike.weaponId === 'napalm_strike'
+                  ? engine.fireNapalmStrike(
+                      cmd.triggerAirstrike.target,
+                      cmd.triggerAirstrike.sweepYaw,
+                    )
+                  : engine.fireAirstrike(
+                      cmd.triggerAirstrike.target,
+                      cmd.triggerAirstrike.sweepYaw,
+                    );
               if (!fired) {
                 engine.step(IDLE_INPUT, FIXED_DT);
               }
@@ -2536,7 +2566,7 @@ function bootstrap(): void {
 
       // Unified placement previews (Airstrike / Homing Beacon / Teleport Beam)
       const placementMode = getPlacementMode();
-      if (placementMode === 'airstrike') {
+      if (placementMode === 'airstrike' || placementMode === 'napalm_strike') {
         placementHoverHit = lastPointerClient
           ? raycastPlacementSurface(lastPointerClient.x, lastPointerClient.y, false)
           : null;
@@ -2546,6 +2576,7 @@ function bootstrap(): void {
           airstrikeSweepYaw,
           engine.grid,
           engine.waterLevel,
+          placementMode === 'napalm_strike',
         );
       } else {
         effects.setAirstrikePreview(
@@ -2554,6 +2585,7 @@ function bootstrap(): void {
           airstrikeSweepYaw,
           engine.grid,
           engine.waterLevel,
+          false,
         );
       }
 

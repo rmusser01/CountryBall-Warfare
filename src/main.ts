@@ -1185,9 +1185,13 @@ function bootstrap(): void {
     },
     onImportCustomMapFile: (rawJson) => {
       const imported = customMapStore.importMapJson(rawJson);
-      if (!imported.ok) return;
+      if (!imported.ok) {
+        setupOverlay.showCustomMapNotice(imported.error, true);
+        return;
+      }
       refreshSetupCustomMaps(imported.meta.id);
       loadSetupCustomMapPreview(imported.meta.id);
+      setupOverlay.showCustomMapNotice(`Imported "${imported.meta.name}"!`);
     },
   });
 
@@ -1318,7 +1322,7 @@ function bootstrap(): void {
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
       editorOverlay.showToast(`Exported ${link.download}`);
     },
     onImportFile: (rawJson) => {

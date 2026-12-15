@@ -136,6 +136,7 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     expect(onWaterCommit).not.toHaveBeenCalled();
     waterSlider.dispatch('change');
     expect(onWaterCommit).toHaveBeenCalledWith(6.0, 10.5);
+    expect(waterSlider.blurCount).toBeGreaterThan(0);
 
     const playBtn = findAll(root, (e) => e.className.includes('editor-play-btn'))[0];
     playBtn.click();
@@ -192,6 +193,8 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     radiusSlider.value = '7';
     radiusSlider.dispatch('input');
     expect(cbs.onRadiusChange).toHaveBeenCalledWith(7);
+    radiusSlider.dispatch('change');
+    expect(radiusSlider.blurCount).toBeGreaterThan(0);
 
     // Contextual toggles
     const autoGrassBtn = findAll(root, (e) => e.className.includes('editor-autograss-btn'))[0];

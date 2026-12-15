@@ -870,6 +870,35 @@ describe('SetupOverlay Custom Maps & EndOverlay Edit Map controls', () => {
     setup.dispose();
   });
 
+  it('SetupOverlay.showCustomMapNotice displays inline error/success messages and auto-clears after 4s', () => {
+    vi.useFakeTimers();
+    const root = new FakeElement('div');
+    const setup = new SetupOverlay(root as unknown as HTMLElement, {
+      onPreviewChange: vi.fn(),
+      onStartMatch: vi.fn(),
+    });
+
+    const notice = root.find((el) => el.classList.contains('custom-map-notice'))!;
+    expect(notice).toBeDefined();
+    expect(notice.style.display).toBe('none');
+
+    setup.showCustomMapNotice('Invalid .cbmap', true);
+    expect(notice.style.display).toBe('block');
+    expect(notice.textContent).toBe('Invalid .cbmap');
+    expect(notice.classList.contains('error')).toBe(true);
+
+    vi.advanceTimersByTime(4000);
+    expect(notice.style.display).toBe('none');
+    expect(notice.classList.contains('error')).toBe(false);
+
+    setup.showCustomMapNotice('Imported "Alpine Fortress"!');
+    expect(notice.style.display).toBe('block');
+    expect(notice.textContent).toBe('Imported "Alpine Fortress"!');
+    expect(notice.classList.contains('error')).toBe(false);
+
+    setup.dispose();
+  });
+
   it('EndOverlay shows Restart Custom Map & Edit Map in pause and Rematch (Same Map) & Edit Map in match over', () => {
     const parent = new FakeElement('div');
     const onRestartSameSeed = vi.fn();

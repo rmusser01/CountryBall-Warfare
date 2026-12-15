@@ -138,9 +138,18 @@ function bindButtonClick(btn: HTMLButtonElement, handler: (e: Event) => void): v
   });
 }
 
-function readFileText(file: File, onText: (text: string) => void): void {
+function readFileText(
+  file: File,
+  onText: (text: string) => void,
+  onError?: () => void,
+): void {
   if (typeof file.text === 'function') {
-    void file.text().then(onText);
+    void file
+      .text()
+      .then(onText)
+      .catch(() => {
+        onError?.();
+      });
     return;
   }
   if (typeof FileReader !== 'undefined') {
@@ -148,7 +157,12 @@ function readFileText(file: File, onText: (text: string) => void): void {
     reader.onload = () => {
       if (typeof reader.result === 'string') {
         onText(reader.result);
+      } else {
+        onError?.();
       }
+    };
+    reader.onerror = () => {
+      onError?.();
     };
     reader.readAsText(file);
   }
@@ -308,9 +322,15 @@ export class EditorOverlay {
       const files = this.importFileInput.files;
       const file = files && files.length > 0 ? files[0] : null;
       if (file) {
-        readFileText(file, (rawJson) => {
-          this.callbacks.onImportFile(rawJson);
-        });
+        readFileText(
+          file,
+          (rawJson) => {
+            this.callbacks.onImportFile(rawJson);
+          },
+          () => {
+            this.showToast('Failed to read map file.', true);
+          },
+        );
       }
       this.importFileInput.value = '';
     });
@@ -445,6 +465,12 @@ export class EditorOverlay {
       const next = Number(this.radiusSlider.value);
       this.radiusReadoutEl.textContent = `${next}v`;
       this.callbacks.onRadiusChange(next);
+    });
+    this.radiusSlider.addEventListener('change', (e) => {
+      blurTarget(e);
+    });
+    this.radiusSlider.addEventListener('pointerup', (e) => {
+      blurTarget(e);
     });
 
     this.radiusGroupEl.appendChild(radiusHead);
@@ -701,7 +727,7 @@ export class EditorOverlay {
       this.callbacks.onWaterPreview(val);
     });
 
-    this.waterSlider.addEventListener('change', () => {
+    this.waterSlider.addEventListener('change', (e) => {
       const after = Number(this.waterSlider.value);
       const before = this.waterBefore ?? this.lastSyncedWaterLevel;
       this.waterBefore = null;
@@ -709,6 +735,11 @@ export class EditorOverlay {
       this.lastSyncedWaterLevel = after;
       this.waterReadoutEl.textContent = after.toFixed(1);
       this.callbacks.onWaterCommit(before, after);
+      blurTarget(e);
+    });
+
+    this.waterSlider.addEventListener('pointerup', (e) => {
+      blurTarget(e);
     });
 
     this.waterSlider.addEventListener('blur', () => {
@@ -791,7 +822,7 @@ export class EditorOverlay {
 
     const hintEl = document.createElement('span');
     hintEl.className = 'editor-controls-hint';
-    hintEl.textContent = 'LMB Sculpt · RMB Orbit · Shift+RMB/MMB Pan · Wheel Zoom · [ / ] Size · Ctrl+Z Undo · X X-Ray';
+    hintEl.textContent = 'LMB Sculpt · RMB Orbit · Shift+Drag/WASD Pan · Wheel Zoom · [ / ] Size · Ctrl+Z Undo · X X-Ray';
 
     bar.appendChild(leftMeta);
     bar.appendChild(this.toastEl);

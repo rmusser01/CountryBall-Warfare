@@ -31,6 +31,7 @@ export interface SetupOverlayCallbacks {
 }
 
 const SEED_DEBOUNCE_MS = 250;
+const CUSTOM_MAP_NOTICE_MS = 4000;
 const MIN_TEAMS = 2;
 const MAX_TEAMS = 4;
 const MIN_BALLS_PER_TEAM = 1;
@@ -126,9 +127,18 @@ function blurTarget(e: Event): void {
   }
 }
 
-function readFileText(file: File, onText: (text: string) => void): void {
+function readFileText(
+  file: File,
+  onText: (text: string) => void,
+  onError?: () => void,
+): void {
   if (typeof file.text === 'function') {
-    void file.text().then(onText);
+    void file
+      .text()
+      .then(onText)
+      .catch(() => {
+        onError?.();
+      });
     return;
   }
   if (typeof FileReader !== 'undefined') {
@@ -136,7 +146,12 @@ function readFileText(file: File, onText: (text: string) => void): void {
     reader.onload = () => {
       if (typeof reader.result === 'string') {
         onText(reader.result);
+      } else {
+        onError?.();
       }
+    };
+    reader.onerror = () => {
+      onError?.();
     };
     reader.readAsText(file);
   }
@@ -196,6 +211,7 @@ export class SetupOverlay {
   private selectedCustomMapId: string | null = null;
   private openPickerTeamIndex: number | null = null;
   private seedDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private customMapNoticeTimer: ReturnType<typeof setTimeout> | null = null;
 
   private readonly presetButtons = new Map<IslandPreset, HTMLButtonElement>();
   private readonly mapSizeButtons = new Map<MapSizeId, HTMLButtonElement>();
@@ -204,6 +220,7 @@ export class SetupOverlay {
   private readonly sdButtons = new Map<number, HTMLButtonElement>();
   private readonly fogVisionButtons = new Map<number, HTMLButtonElement>();
   private customMapsListEl!: HTMLDivElement;
+  private customMapNoticeEl!: HTMLDivElement;
   private importMapInput!: HTMLInputElement;
   private proceduralFieldsEl!: HTMLDivElement;
   private seedInput!: HTMLInputElement;
@@ -260,6 +277,7 @@ export class SetupOverlay {
     editorBtn.addEventListener('click', (e) => {
       blurTarget(e);
       this.clearSeedDebounce();
+      this.clearCustomMapNotice();
       this.callbacks.onOpenEditor?.();
     });
 
@@ -270,6 +288,7 @@ export class SetupOverlay {
     quickPlayBtn.addEventListener('click', (e) => {
       blurTarget(e);
       this.clearSeedDebounce();
+      this.clearCustomMapNotice();
       const base = this.getCurrentConfig();
       this.callbacks.onStartMatch({
         ...base,
@@ -308,6 +327,7 @@ export class SetupOverlay {
     startBtn.addEventListener('click', (e) => {
       blurTarget(e);
       this.clearSeedDebounce();
+      this.clearCustomMapNotice();
       this.callbacks.onStartMatch(this.getCurrentConfig());
     });
 
@@ -349,9 +369,15 @@ export class SetupOverlay {
       const files = this.importMapInput.files;
       const file = files && files.length > 0 ? files[0] : null;
       if (file) {
-        readFileText(file, (rawJson) => {
-          this.callbacks.onImportCustomMapFile?.(rawJson);
-        });
+        readFileText(
+          file,
+          (rawJson) => {
+            this.callbacks.onImportCustomMapFile?.(rawJson);
+          },
+          () => {
+            this.showCustomMapNotice('Failed to read map file.', true);
+          },
+        );
       }
       this.importMapInput.value = '';
     });
@@ -373,8 +399,14 @@ export class SetupOverlay {
     this.customMapsListEl = document.createElement('div');
     this.customMapsListEl.className = 'custom-maps-list';
 
+    this.customMapNoticeEl = document.createElement('div');
+    this.customMapNoticeEl.className = 'custom-map-notice';
+    this.customMapNoticeEl.setAttribute('role', 'status');
+    this.customMapNoticeEl.style.display = 'none';
+
     customMapsField.appendChild(customHead);
     customMapsField.appendChild(this.customMapsListEl);
+    customMapsField.appendChild(this.customMapNoticeEl);
     section.appendChild(customMapsField);
 
     // Procedural map controls container (disabled visually when a Custom Map is active)
@@ -715,6 +747,33 @@ export class SetupOverlay {
     this.syncMapAndRulesDom();
   }
 
+  showCustomMapNotice(message: string, isError = false): void {
+    this.clearCustomMapNoticeTimer();
+    this.customMapNoticeEl.textContent = message;
+    this.customMapNoticeEl.classList.toggle('error', isError);
+    this.customMapNoticeEl.style.display = 'block';
+    this.customMapNoticeTimer = setTimeout(() => {
+      this.customMapNoticeTimer = null;
+      this.customMapNoticeEl.style.display = 'none';
+      this.customMapNoticeEl.textContent = '';
+      this.customMapNoticeEl.classList.remove('error');
+    }, CUSTOM_MAP_NOTICE_MS);
+  }
+
+  private clearCustomMapNotice(): void {
+    this.clearCustomMapNoticeTimer();
+    this.customMapNoticeEl.style.display = 'none';
+    this.customMapNoticeEl.textContent = '';
+    this.customMapNoticeEl.classList.remove('error');
+  }
+
+  private clearCustomMapNoticeTimer(): void {
+    if (this.customMapNoticeTimer !== null) {
+      clearTimeout(this.customMapNoticeTimer);
+      this.customMapNoticeTimer = null;
+    }
+  }
+
   private renderCustomMaps(): void {
     this.customMapsListEl.innerHTML = '';
 
@@ -726,6 +785,7 @@ export class SetupOverlay {
     procBtn.classList.toggle('active', this.selectedCustomMapId === null);
     procBtn.addEventListener('click', (e) => {
       blurTarget(e);
+      this.clearCustomMapNotice();
       if (this.selectedCustomMapId === null) return;
       this.selectedCustomMapId = null;
       this.renderCustomMaps();
@@ -757,6 +817,7 @@ export class SetupOverlay {
       selectBtn.appendChild(sizeSpan);
       selectBtn.addEventListener('click', (e) => {
         blurTarget(e);
+        this.clearCustomMapNotice();
         if (this.selectedCustomMapId === map.id) return;
         this.clearSeedDebounce();
         this.selectedCustomMapId = map.id;
@@ -774,6 +835,7 @@ export class SetupOverlay {
       editBtn.addEventListener('click', (e) => {
         blurTarget(e);
         this.clearSeedDebounce();
+        this.clearCustomMapNotice();
         this.callbacks.onEditCustomMap?.(map.id);
       });
 
@@ -786,6 +848,7 @@ export class SetupOverlay {
       deleteBtn.setAttribute('aria-label', `Delete ${map.name}`);
       deleteBtn.addEventListener('click', (e) => {
         blurTarget(e);
+        this.clearCustomMapNotice();
         this.callbacks.onDeleteCustomMap?.(map.id);
       });
 
@@ -1048,6 +1111,7 @@ export class SetupOverlay {
 
   hide(): void {
     this.clearSeedDebounce();
+    this.clearCustomMapNotice();
     this.root.style.display = 'none';
   }
 
@@ -1098,6 +1162,7 @@ export class SetupOverlay {
 
   dispose(): void {
     this.clearSeedDebounce();
+    this.clearCustomMapNotice();
     if (this.root.parentNode) {
       this.root.parentNode.removeChild(this.root);
     }

@@ -1402,6 +1402,23 @@ body {
   color: #ffffff;
 }
 
+.custom-map-notice {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(21, 128, 61, 0.28);
+  border: 1px solid rgba(134, 239, 172, 0.65);
+  color: #dcfce7;
+  font-size: 0.74rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.custom-map-notice.error {
+  background: rgba(185, 28, 28, 0.32);
+  border-color: rgba(252, 165, 165, 0.72);
+  color: #fee2e2;
+}
+
 .setup-procedural-fields {
   display: flex;
   flex-direction: column;

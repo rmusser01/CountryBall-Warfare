@@ -412,4 +412,70 @@ describe('EditorSession brushes, undo/redo, templates & spawn pins', () => {
     expect(session.grid.getSurfaceY(50, 50)).toBe(baseY);
     expect(session.grid.getSurfaceY(64, 64)).toBe(sculptedY);
   });
+
+  it('shrinks Medium to Small strictly within editable interior bounds so edges (x/z = 0, 127) and ceiling (y >= 62) stay free of y >= 2 solid voxels', () => {
+    const session = new EditorSession({ mapSize: 'medium', biome: 'temperate', starter: 'ocean' });
+
+    // Single voxel placed right on what would become Small's uncarvable edge (nx = 0 -> x = 32) or ceiling (y = 62)
+    session.grid.set(32, 12, 96, VoxelMaterial.ROCK);
+    expect(session.wouldCropSolidTerrain('small')).toBe(true);
+    session.grid.set(32, 12, 96, VoxelMaterial.AIR);
+
+    session.grid.set(96, 62, 96, VoxelMaterial.ROCK);
+    expect(session.wouldCropSolidTerrain('small')).toBe(true);
+    session.grid.set(96, 62, 96, VoxelMaterial.AIR);
+
+    // Fill the entire Medium grid above y = 1 (including edges and y = 62..69)
+    const raw = session.grid.rawData();
+    const layer = session.grid.sizeX * session.grid.sizeZ;
+    raw.fill(VoxelMaterial.ROCK, layer * 2, layer * (session.grid.sizeY - 2));
+    expect(session.wouldCropSolidTerrain('small')).toBe(true);
+
+    expect(session.resizeMapSize('small')).toBe(true);
+    expect(session.grid.sizeX).toBe(128);
+    expect(session.grid.sizeY).toBe(64);
+    expect(session.grid.sizeZ).toBe(128);
+
+    // Outer border columns (x = 0, x = 127, z = 0, z = 127) must have BEDROCK at y=0, SAND at y=1, and AIR for all y >= 2
+    let borderBedrockErr = 0;
+    let borderSandErr = 0;
+    let borderAirErr = 0;
+    for (let z = 0; z < 128; z++) {
+      for (const x of [0, 127]) {
+        if (session.grid.get(x, 0, z) !== VoxelMaterial.BEDROCK) borderBedrockErr++;
+        if (session.grid.get(x, 1, z) !== VoxelMaterial.SAND) borderSandErr++;
+        for (let y = 2; y < 64; y++) {
+          if (session.grid.get(x, y, z) !== VoxelMaterial.AIR) borderAirErr++;
+        }
+      }
+    }
+    for (let x = 0; x < 128; x++) {
+      for (const z of [0, 127]) {
+        if (session.grid.get(x, 0, z) !== VoxelMaterial.BEDROCK) borderBedrockErr++;
+        if (session.grid.get(x, 1, z) !== VoxelMaterial.SAND) borderSandErr++;
+        for (let y = 2; y < 64; y++) {
+          if (session.grid.get(x, y, z) !== VoxelMaterial.AIR) borderAirErr++;
+        }
+      }
+    }
+    expect(borderBedrockErr).toBe(0);
+    expect(borderSandErr).toBe(0);
+    expect(borderAirErr).toBe(0);
+
+    // Ceiling layers y >= 62 must be completely free of solid voxels
+    let ceilingSolidCount = 0;
+    for (let y = 62; y < 64; y++) {
+      for (let z = 0; z < 128; z++) {
+        for (let x = 0; x < 128; x++) {
+          if (session.grid.get(x, y, z) !== VoxelMaterial.AIR) ceilingSolidCount++;
+        }
+      }
+    }
+    expect(ceilingSolidCount).toBe(0);
+
+    // Editable interior corners & center were preserved
+    expect(session.grid.get(1, 2, 1)).toBe(VoxelMaterial.ROCK);
+    expect(session.grid.get(64, 61, 64)).toBe(VoxelMaterial.ROCK);
+    expect(session.grid.get(126, 61, 126)).toBe(VoxelMaterial.ROCK);
+  });
 });

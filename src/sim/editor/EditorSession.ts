@@ -610,7 +610,8 @@ export class EditorSession {
   }
 
   /**
-   * Returns true if center-copying into `nextSize` would crop any solid terrain above `waterLevel`.
+   * Returns true if center-copying into `nextSize` would crop any solid terrain above `waterLevel`
+   * outside the target editable interior (`nx ∈ [1 .. sizeX - 2]`, `nz ∈ [1 .. sizeZ - 2]`, `y <= sizeY - 3`).
    */
   wouldCropSolidTerrain(nextSize: MapSizeId): boolean {
     const nextPreset = getMapSizePreset(nextSize);
@@ -629,20 +630,23 @@ export class EditorSession {
     const offsetX = Math.floor((nextPreset.sizeX - oldX) / 2);
     const offsetZ = Math.floor((nextPreset.sizeZ - oldZ) / 2);
     const minCheckY = Math.max(2, Math.floor(this.waterLevel) + 1);
+    const maxInteriorY = nextPreset.sizeY - 3;
+    const maxInteriorX = nextPreset.sizeX - 2;
+    const maxInteriorZ = nextPreset.sizeZ - 2;
     const data = this.grid.rawData();
     const layerSize = oldX * oldZ;
 
     for (let y = minCheckY; y < oldY; y++) {
-      const yCropped = y >= nextPreset.sizeY;
+      const yCropped = y > maxInteriorY;
       const yOffset = y * layerSize;
       for (let z = 0; z < oldZ; z++) {
         const nz = z + offsetZ;
-        const zCropped = nz < 0 || nz >= nextPreset.sizeZ;
+        const zCropped = nz < 1 || nz > maxInteriorZ;
         const rowOffset = yOffset + z * oldX;
         for (let x = 0; x < oldX; x++) {
           if (!yCropped && !zCropped) {
             const nx = x + offsetX;
-            if (nx >= 0 && nx < nextPreset.sizeX) continue;
+            if (nx >= 1 && nx <= maxInteriorX) continue;
           }
           if (data[rowOffset + x] !== VoxelMaterial.AIR) {
             return true;
@@ -655,9 +659,10 @@ export class EditorSession {
   }
 
   /**
-   * Non-destructively resizes the grid to `nextSize` via center-copy of voxels,
-   * translates Spawn Pins by the center offset (dropping any out-of-bounds pins),
-   * and resets `EditorHistory`.
+   * Non-destructively resizes the grid to `nextSize` via center-copy of voxels
+   * (restricting copied terrain strictly to the target editable interior so shrinking
+   * never produces uncarvable edge or ceiling walls), translates Spawn Pins by the
+   * center offset (dropping any out-of-bounds pins), and resets `EditorHistory`.
    */
   resizeMapSize(nextSize: MapSizeId): boolean {
     if (nextSize === this.mapSize) {
@@ -671,14 +676,14 @@ export class EditorSession {
 
     const offsetX = Math.floor((nextPreset.sizeX - oldGrid.sizeX) / 2);
     const offsetZ = Math.floor((nextPreset.sizeZ - oldGrid.sizeZ) / 2);
-    const copyY = Math.min(oldGrid.sizeY, nextPreset.sizeY);
-    const srcStartX = Math.max(0, -offsetX);
-    const srcEndX = Math.min(oldGrid.sizeX, nextPreset.sizeX - offsetX);
-    const srcStartZ = Math.max(0, -offsetZ);
-    const srcEndZ = Math.min(oldGrid.sizeZ, nextPreset.sizeZ - offsetZ);
+    const copyY = Math.min(oldGrid.sizeY, nextPreset.sizeY - 2);
+    const srcStartX = Math.max(0, 1 - offsetX);
+    const srcEndX = Math.min(oldGrid.sizeX, nextPreset.sizeX - 1 - offsetX);
+    const srcStartZ = Math.max(0, 1 - offsetZ);
+    const srcEndZ = Math.min(oldGrid.sizeZ, nextPreset.sizeZ - 1 - offsetZ);
     const rowLen = srcEndX - srcStartX;
 
-    if (rowLen > 0 && srcEndZ > srcStartZ) {
+    if (rowLen > 0 && srcEndZ > srcStartZ && copyY > 1) {
       const srcData = oldGrid.rawData();
       const dstData = newGrid.rawData();
       const srcLayer = oldGrid.sizeX * oldGrid.sizeZ;

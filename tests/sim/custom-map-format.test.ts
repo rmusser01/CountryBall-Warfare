@@ -75,7 +75,17 @@ describe('CustomMapFormat hybrid RLE, pure-TS Base64 & VoxelGrid.clone', () => {
     expect(parsed.map.version).toBe(CUSTOM_MAP_VERSION);
     expect(parsed.map.waterLevel).toBe(9.5);
     expect(parsed.grid.sizeX).toBe(256);
-    expect(parsed.grid.rawData()).toEqual(grid.rawData());
+    const a = parsed.grid.rawData();
+    const b = grid.rawData();
+    expect(a.length).toBe(b.length);
+    let mismatch = -1;
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) {
+        mismatch = i;
+        break;
+      }
+    }
+    expect(mismatch).toBe(-1);
   });
 
   it('handles hybrid RLE boundary run lengths (1, 16, 17, 65536, 65537) and rejects invalid encodings', () => {
@@ -100,7 +110,15 @@ describe('CustomMapFormat hybrid RLE, pure-TS Base64 & VoxelGrid.clone', () => {
     expect(enc.length).toBe(13);
     const dec = decodeVoxelsRle(enc, total);
     expect(dec).not.toBeNull();
-    expect(dec).toEqual(raw);
+    expect(dec!.length).toBe(raw.length);
+    let rleMismatch = -1;
+    for (let i = 0; i < raw.length; i++) {
+      if (dec![i] !== raw[i]) {
+        rleMismatch = i;
+        break;
+      }
+    }
+    expect(rleMismatch).toBe(-1);
 
     // Truncated 3-byte header
     expect(decodeVoxelsRle(new Uint8Array([0x81, 0x10]), 20)).toBeNull();

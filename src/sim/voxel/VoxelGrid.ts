@@ -254,6 +254,14 @@ export class VoxelGrid {
     this.data.fill(VoxelMaterial.AIR);
     this.markAllDirty();
   }
+
+  /** Returns an isolated deep copy of this grid with all chunks marked dirty. */
+  clone(): VoxelGrid {
+    const copy = new VoxelGrid(this.sizeX, this.sizeY, this.sizeZ);
+    copy.data.set(this.data);
+    copy.markAllDirty();
+    return copy;
+  }
 }
 
 /**

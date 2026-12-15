@@ -1,3 +1,4 @@
+import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../editor/CustomMapFormat';
 import { applyExplosion } from '../physics/Explosion';
 import { stepFallingObject, stepProjectile, stepUnitMovement } from '../physics/PhysicsStepper';
 import { raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
@@ -16,8 +17,10 @@ import {
   UNIT_COLLISION_RADIUS,
   UNIT_MAX_HP,
   UNIT_START_HP,
+  VoxelMaterial,
   type ActiveToolState,
   type CrateState,
+  type CustomSpawnPin,
   type MatchConfig,
   type MatchStats,
   type MineState,
@@ -258,11 +261,14 @@ export class MatchEngine {
     this.rng = createRng(`${config.seed}:match`);
 
     const mapPreset = getMapSizePreset(config.mapSize);
-    this.waterLevel = existingGrid
-      ? config.mapSize
-        ? mapPreset.initialWaterLevel
-        : INITIAL_WATER_LEVEL
-      : mapPreset.initialWaterLevel;
+    this.waterLevel =
+      config.customWaterLevel !== undefined && Number.isFinite(config.customWaterLevel)
+        ? clamp(config.customWaterLevel, CUSTOM_WATER_MIN, CUSTOM_WATER_MAX)
+        : existingGrid
+          ? config.mapSize
+            ? mapPreset.initialWaterLevel
+            : INITIAL_WATER_LEVEL
+          : mapPreset.initialWaterLevel;
 
     if (existingGrid) {
       this.grid = existingGrid;
@@ -321,6 +327,32 @@ export class MatchEngine {
     return id;
   }
 
+  private validateCustomSpawnPin(pin: CustomSpawnPin): Vec3 | null {
+    if (!Number.isFinite(pin.x) || !Number.isFinite(pin.y) || !Number.isFinite(pin.z)) {
+      return null;
+    }
+    const gx = Math.floor(pin.x);
+    const gy = Math.round(pin.y);
+    const gz = Math.floor(pin.z);
+
+    if (gx < 2 || gx > this.grid.sizeX - 3 || gz < 2 || gz > this.grid.sizeZ - 3) {
+      return null;
+    }
+    if (gy < this.waterLevel + 0.5 || gy + 3 >= this.grid.sizeY) {
+      return null;
+    }
+    if (!this.grid.isSolid(gx, gy - 1, gz)) {
+      return null;
+    }
+    for (let dy = 0; dy < 3; dy++) {
+      if (this.grid.get(gx, gy + dy, gz) !== VoxelMaterial.AIR) {
+        return null;
+      }
+    }
+
+    return { x: gx + 0.5, y: gy, z: gz + 0.5 };
+  }
+
   private spawnInitialUnits(): void {
     const interleavedSlots: Array<{ teamIndex: number; nationId: string; slot: number }> = [];
     let maxTeamSize = 0;
@@ -338,14 +370,85 @@ export class MatchEngine {
     }
 
     const totalUnits = interleavedSlots.length;
-    const spawnPoints = findSpawnPoints(this.grid, totalUnits, this.waterLevel, this.rng);
+    const assignedPoints: Array<Vec3 | null> = new Array(totalUnits).fill(null);
+    const assignedCustomPoints: Vec3[] = [];
+
+    const rawCustomSpawns = this.config.customSpawns;
+    if (rawCustomSpawns && rawCustomSpawns.length > 0) {
+      const validPins: Array<{ pos: Vec3; teamIndex: number | null }> = [];
+      for (const pin of rawCustomSpawns) {
+        const pos = this.validateCustomSpawnPin(pin);
+        if (pos) {
+          validPins.push({ pos, teamIndex: pin.teamIndex });
+        }
+      }
+
+      const pinUsed = new Uint8Array(validPins.length);
+
+      // Assign team-matched pins first
+      for (let i = 0; i < totalUnits; i++) {
+        const teamIndex = interleavedSlots[i].teamIndex;
+        for (let p = 0; p < validPins.length; p++) {
+          if (pinUsed[p] === 0 && validPins[p].teamIndex === teamIndex) {
+            pinUsed[p] = 1;
+            assignedPoints[i] = validPins[p].pos;
+            assignedCustomPoints.push(validPins[p].pos);
+            break;
+          }
+        }
+      }
+
+      // Then assign Any-Team pins (teamIndex === null)
+      for (let i = 0; i < totalUnits; i++) {
+        if (assignedPoints[i] !== null) continue;
+        for (let p = 0; p < validPins.length; p++) {
+          if (pinUsed[p] === 0 && validPins[p].teamIndex === null) {
+            pinUsed[p] = 1;
+            assignedPoints[i] = validPins[p].pos;
+            assignedCustomPoints.push(validPins[p].pos);
+            break;
+          }
+        }
+      }
+    }
+
+    const hasUnassigned = assignedPoints.some((p) => p === null);
+    if (hasUnassigned) {
+      const requestCount = assignedCustomPoints.length > 0 ? totalUnits + 8 : totalUnits;
+      const autoCandidates = findSpawnPoints(this.grid, requestCount, this.waterLevel, this.rng);
+      const minCustomSpacing = 4;
+
+      let candidateIdx = 0;
+      for (let i = 0; i < totalUnits; i++) {
+        if (assignedPoints[i] !== null) continue;
+
+        let picked: Vec3 | null = null;
+        while (candidateIdx < autoCandidates.length) {
+          const cand = autoCandidates[candidateIdx++];
+          let tooClose = false;
+          for (const cp of assignedCustomPoints) {
+            if (Math.hypot(cand.x - cp.x, cand.z - cp.z) < minCustomSpacing) {
+              tooClose = true;
+              break;
+            }
+          }
+          if (!tooClose) {
+            picked = cand;
+            break;
+          }
+        }
+
+        assignedPoints[i] = picked ?? this.fallbackSpawnPoint(i);
+      }
+    }
+
     const centerX = this.grid.sizeX * 0.5;
     const centerZ = this.grid.sizeZ * 0.5;
 
     for (let i = 0; i < totalUnits; i++) {
       const entry = interleavedSlots[i];
       const nation = getNationDef(entry.nationId);
-      const sp = spawnPoints[i] ?? this.fallbackSpawnPoint(i);
+      const sp = assignedPoints[i] ?? this.fallbackSpawnPoint(i);
       const pos: Vec3 = {
         x: sp.x,
         y: sp.y + UNIT_COLLISION_RADIUS,

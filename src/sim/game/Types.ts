@@ -293,11 +293,23 @@ export interface TeamState {
   nextUnitCursor: number;
 }
 
+export interface CustomSpawnPin {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  teamIndex: number | null;
+}
+
 export interface MatchConfig {
   seed: string;
   preset: IslandPreset;
   biome: BiomeId;
   mapSize?: MapSizeId;
+  customWaterLevel?: number;
+  customSpawns?: CustomSpawnPin[];
+  customMapId?: string;
+  customMapName?: string;
   turnSeconds: number;
   suddenDeathRound: number;
   suddenDeathOneHp: boolean;

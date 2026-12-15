@@ -1,10 +1,12 @@
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
 import { getNationDef, ROSTER } from '../sim/game/Roster';
 import {
+  MAP_SIZE_PRESETS,
   TEAM_COLORS,
   type BiomeId,
   type CpuDifficulty,
   type IslandPreset,
+  type MapSizeId,
   type MatchConfig,
   type NationShape,
   type TeamConfig,
@@ -14,6 +16,7 @@ export interface PreviewParams {
   seed: string;
   preset: IslandPreset;
   biome: BiomeId;
+  mapSize: MapSizeId;
 }
 
 export interface SetupOverlayCallbacks {
@@ -34,6 +37,8 @@ const PRESETS: ReadonlyArray<{ id: IslandPreset; label: string }> = [
   { id: 'atoll', label: 'Atoll' },
   { id: 'fortress_mesa', label: 'Fortress Mesa' },
 ];
+
+const MAP_SIZE_ORDER: readonly MapSizeId[] = ['small', 'medium', 'large'];
 
 const BIOMES: ReadonlyArray<{ id: BiomeId; label: string }> = [
   { id: 'temperate', label: 'Temperate' },
@@ -151,6 +156,7 @@ export class SetupOverlay {
 
   private seed = 'clay-1914';
   private preset: IslandPreset = 'archipelago';
+  private mapSize: MapSizeId = 'medium';
   private biome: BiomeId = 'temperate';
   private turnSeconds = 45;
   private suddenDeathRound = 10;
@@ -162,6 +168,7 @@ export class SetupOverlay {
   private seedDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
   private readonly presetButtons = new Map<IslandPreset, HTMLButtonElement>();
+  private readonly mapSizeButtons = new Map<MapSizeId, HTMLButtonElement>();
   private readonly biomeButtons = new Map<BiomeId, HTMLButtonElement>();
   private readonly timerButtons = new Map<number, HTMLButtonElement>();
   private readonly sdButtons = new Map<number, HTMLButtonElement>();
@@ -299,6 +306,37 @@ export class SetupOverlay {
     presetField.appendChild(presetLabel);
     presetField.appendChild(presetGroup);
     section.appendChild(presetField);
+
+    // Map Size
+    const mapSizeField = document.createElement('div');
+    mapSizeField.className = 'setup-field';
+    const mapSizeLabel = document.createElement('span');
+    mapSizeLabel.className = 'setup-label';
+    mapSizeLabel.textContent = 'Map Size';
+    const mapSizeGroup = document.createElement('div');
+    mapSizeGroup.className = 'pill-group';
+
+    for (const id of MAP_SIZE_ORDER) {
+      const def = MAP_SIZE_PRESETS[id];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.textContent = def.label;
+      btn.dataset.mapSize = id;
+      btn.addEventListener('click', (e) => {
+        blurTarget(e);
+        if (this.mapSize === id) return;
+        this.mapSize = id;
+        this.syncMapAndRulesDom();
+        this.emitPreviewImmediate();
+      });
+      this.mapSizeButtons.set(id, btn);
+      mapSizeGroup.appendChild(btn);
+    }
+
+    mapSizeField.appendChild(mapSizeLabel);
+    mapSizeField.appendChild(mapSizeGroup);
+    section.appendChild(mapSizeField);
 
     // Biome
     const biomeField = document.createElement('div');
@@ -565,6 +603,9 @@ export class SetupOverlay {
     for (const [id, btn] of this.presetButtons) {
       btn.classList.toggle('active', id === this.preset);
     }
+    for (const [id, btn] of this.mapSizeButtons) {
+      btn.classList.toggle('active', id === this.mapSize);
+    }
     for (const [id, btn] of this.biomeButtons) {
       btn.classList.toggle('active', id === this.biome);
     }
@@ -800,6 +841,7 @@ export class SetupOverlay {
       seed: this.seed.trim() || 'clay-1914',
       preset: this.preset,
       biome: this.biome,
+      mapSize: this.mapSize,
     };
   }
 
@@ -809,6 +851,7 @@ export class SetupOverlay {
       seed: preview.seed,
       preset: preview.preset,
       biome: preview.biome,
+      mapSize: preview.mapSize,
       turnSeconds: this.turnSeconds,
       suddenDeathRound: this.suddenDeathRound,
       suddenDeathOneHp: this.suddenDeathOneHp,

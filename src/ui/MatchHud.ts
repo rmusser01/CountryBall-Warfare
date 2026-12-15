@@ -1,7 +1,7 @@
 import type { CameraMode } from '../render/HybridCamera';
 import type { MatchEngine } from '../sim/game/MatchEngine';
 import type { WeaponId } from '../sim/game/Types';
-import { WEAPON_ORDER, WEAPONS } from '../sim/game/Weapons';
+import { QUICK_BAR_WEAPONS, WEAPON_CATEGORIES, WEAPON_ORDER, WEAPONS } from '../sim/game/Weapons';
 
 export interface MatchHudCallbacks {
   onSelectWeapon: (w: WeaponId) => void;
@@ -10,7 +10,10 @@ export interface MatchHudCallbacks {
   onSkipTurn: () => void;
   onOpenPause: () => void;
   onToggleMute: () => void;
+  onDetachJetpack?: () => void;
 }
+
+const QUICK_BAR_SET = new Set<WeaponId>(QUICK_BAR_WEAPONS);
 
 const MAX_WIND_STRENGTH = 10.0;
 
@@ -85,12 +88,18 @@ export class MatchHud {
   private fpsChargeArcEl!: HTMLDivElement;
   private fpsPitchEl!: HTMLSpanElement;
   private fpsWindEl!: HTMLSpanElement;
+  private fpsRangeEl!: HTMLSpanElement;
   private fpsHintEl!: HTMLDivElement;
 
   // Bottom-center elements
+  private arsenalDrawerEl!: HTMLDivElement;
+  private arsenalToggleBtn!: HTMLButtonElement;
+  private arsenalOpen = false;
+  private jetpackActiveNow = false;
   private chargeWrapEl!: HTMLDivElement;
   private chargeFillEl!: HTMLDivElement;
   private readonly weaponSlots = new Map<WeaponId, WeaponSlotNodes>();
+  private readonly arsenalItems = new Map<WeaponId, WeaponSlotNodes>();
   private camBtn!: HTMLButtonElement;
   private fpsBtn!: HTMLButtonElement;
   private skipBtn!: HTMLButtonElement;
@@ -181,7 +190,7 @@ export class MatchHud {
     ctrlLine1.textContent = '[WASD] roll  [J] jump  [Arrows] aim  [Space] hold to fire';
     const ctrlLine2 = document.createElement('div');
     ctrlLine2.textContent =
-      '[Q/E] weapon  [F] fuse  [V] FPS aim  [C] cam  [Esc] menu  [Drag] orbit/aim  [Wheel] zoom';
+      '[Tab] arsenal  [Q/E] weapon  [F] fuse  [X] detach jetpack  [V] FPS  [C] cam  [Esc] menu';
     this.controlsLegendEl.appendChild(ctrlLine1);
     this.controlsLegendEl.appendChild(ctrlLine2);
 
@@ -263,8 +272,12 @@ export class MatchHud {
     this.fpsWindEl = document.createElement('span');
     this.fpsWindEl.className = 'fps-wind-readout';
     this.fpsWindEl.textContent = '0%';
+    this.fpsRangeEl = document.createElement('span');
+    this.fpsRangeEl.className = 'fps-range-readout';
+    this.fpsRangeEl.style.display = 'none';
     telemetry.appendChild(this.fpsPitchEl);
     telemetry.appendChild(this.fpsWindEl);
+    telemetry.appendChild(this.fpsRangeEl);
 
     this.fpsHintEl = document.createElement('div');
     this.fpsHintEl.className = 'fps-hint hud-outline';
@@ -281,7 +294,74 @@ export class MatchHud {
     const bottomCenter = document.createElement('div');
     bottomCenter.className = 'hud-bottom-center';
 
-    // Hold-to-charge power meter
+    // Floating 4-category 18-weapon Arsenal Drawer (toggled via [Tab] or Arsenal button)
+    this.arsenalDrawerEl = document.createElement('div');
+    this.arsenalDrawerEl.className = 'arsenal-drawer hud-interactive';
+    this.arsenalDrawerEl.style.display = 'none';
+
+    const drawerTitle = document.createElement('div');
+    drawerTitle.className = 'arsenal-drawer-header';
+    drawerTitle.textContent = 'ARSENAL (18) · Click weapon or press [Tab] / [Esc] to close';
+    this.arsenalDrawerEl.appendChild(drawerTitle);
+
+    const drawerGrid = document.createElement('div');
+    drawerGrid.className = 'arsenal-grid';
+
+    for (const cat of WEAPON_CATEGORIES) {
+      const catEl = document.createElement('div');
+      catEl.className = 'arsenal-category';
+      catEl.style.borderTopColor = cat.accent;
+
+      const catHead = document.createElement('div');
+      catHead.className = 'arsenal-cat-head';
+      catHead.textContent = cat.label;
+      catHead.style.color = cat.accent;
+      catEl.appendChild(catHead);
+
+      const listEl = document.createElement('div');
+      listEl.className = 'arsenal-cat-list';
+
+      for (const weaponId of cat.weapons) {
+        const def = WEAPONS[weaponId];
+        const itemBtn = document.createElement('button');
+        itemBtn.type = 'button';
+        itemBtn.className = 'arsenal-item';
+        itemBtn.dataset.weaponId = weaponId;
+        itemBtn.title = `${def.name} — ${def.tip}`;
+
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'aitem-name';
+        nameSpan.textContent = def.name;
+
+        const ammoSpan = document.createElement('span');
+        ammoSpan.className = 'aitem-ammo';
+        ammoSpan.textContent = Number.isFinite(def.initialAmmo) ? String(def.initialAmmo) : '∞';
+
+        itemBtn.appendChild(nameSpan);
+        itemBtn.appendChild(ammoSpan);
+
+        itemBtn.addEventListener('click', (e) => {
+          blurTarget(e);
+          if (weaponId === 'jetpack' && this.jetpackActiveNow) {
+            this.callbacks.onDetachJetpack?.();
+            this.closeArsenalDrawer();
+            return;
+          }
+          this.callbacks.onSelectWeapon(weaponId);
+          this.closeArsenalDrawer();
+        });
+
+        this.arsenalItems.set(weaponId, { button: itemBtn, ammoSpan });
+        listEl.appendChild(itemBtn);
+      }
+
+      catEl.appendChild(listEl);
+      drawerGrid.appendChild(catEl);
+    }
+
+    this.arsenalDrawerEl.appendChild(drawerGrid);
+
+    // Hold-to-charge power / Fuel / Dig Timer meter
     this.chargeWrapEl = document.createElement('div');
     this.chargeWrapEl.className = 'charge-bar-wrap hidden-meter';
     this.chargeFillEl = document.createElement('div');
@@ -291,11 +371,11 @@ export class MatchHud {
     const bottomRow = document.createElement('div');
     bottomRow.className = 'hud-bottom-row';
 
-    // Compact weapon hotbar (1-8)
+    // Compact 8-slot quick weapon hotbar (1-8)
     const hotbar = document.createElement('div');
     hotbar.className = 'weapon-hotbar hud-interactive';
 
-    WEAPON_ORDER.forEach((weaponId, idx) => {
+    QUICK_BAR_WEAPONS.forEach((weaponId, idx) => {
       const def = WEAPONS[weaponId];
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -304,7 +384,7 @@ export class MatchHud {
       btn.title = `${idx + 1}. ${def.name} — ${def.tip}`;
 
       const topRow = document.createElement('div');
-      topRow.className = 'weapon-slot-top';
+      topRow.className = 'wslot-top';
 
       const keySpan = document.createElement('span');
       keySpan.textContent = String(idx + 1);
@@ -316,7 +396,7 @@ export class MatchHud {
       topRow.appendChild(ammoSpan);
 
       const nameSpan = document.createElement('div');
-      nameSpan.className = 'weapon-slot-name';
+      nameSpan.className = 'wslot-name';
       nameSpan.textContent = def.shortName;
 
       btn.appendChild(topRow);
@@ -324,6 +404,10 @@ export class MatchHud {
 
       btn.addEventListener('click', (e) => {
         blurTarget(e);
+        if (weaponId === 'jetpack' && this.jetpackActiveNow) {
+          this.callbacks.onDetachJetpack?.();
+          return;
+        }
         this.callbacks.onSelectWeapon(weaponId);
       });
 
@@ -334,6 +418,16 @@ export class MatchHud {
     // Quick action buttons
     const actions = document.createElement('div');
     actions.className = 'hud-actions hud-interactive';
+
+    this.arsenalToggleBtn = document.createElement('button');
+    this.arsenalToggleBtn.type = 'button';
+    this.arsenalToggleBtn.className = 'btn hud-action-btn arsenal-toggle-btn';
+    this.arsenalToggleBtn.textContent = 'Arsenal [Tab]';
+    this.arsenalToggleBtn.title = 'Open full 18-weapon Arsenal drawer [Tab]';
+    this.arsenalToggleBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      this.toggleArsenalDrawer();
+    });
 
     this.camBtn = document.createElement('button');
     this.camBtn.type = 'button';
@@ -386,6 +480,7 @@ export class MatchHud {
       this.callbacks.onOpenPause();
     });
 
+    actions.appendChild(this.arsenalToggleBtn);
     actions.appendChild(this.camBtn);
     actions.appendChild(this.fpsBtn);
     actions.appendChild(this.skipBtn);
@@ -395,6 +490,7 @@ export class MatchHud {
     bottomRow.appendChild(hotbar);
     bottomRow.appendChild(actions);
 
+    bottomCenter.appendChild(this.arsenalDrawerEl);
     bottomCenter.appendChild(this.chargeWrapEl);
     bottomCenter.appendChild(bottomRow);
 
@@ -441,10 +537,33 @@ export class MatchHud {
   }
 
   hide(): void {
+    this.closeArsenalDrawer();
     this.root.style.display = 'none';
   }
 
-  update(engine: MatchEngine, camMode: CameraMode, muted: boolean, fpsActive = false): void {
+  toggleArsenalDrawer(): boolean {
+    this.arsenalOpen = !this.arsenalOpen;
+    this.arsenalDrawerEl.style.display = this.arsenalOpen ? 'flex' : 'none';
+    return this.arsenalOpen;
+  }
+
+  closeArsenalDrawer(): void {
+    if (!this.arsenalOpen) return;
+    this.arsenalOpen = false;
+    this.arsenalDrawerEl.style.display = 'none';
+  }
+
+  isArsenalDrawerOpen(): boolean {
+    return this.arsenalOpen;
+  }
+
+  update(
+    engine: MatchEngine,
+    camMode: CameraMode,
+    muted: boolean,
+    fpsActive = false,
+    fpsTargetDistance: number | null = null,
+  ): void {
     const activeTeam = engine.teams[engine.activeTeamIndex] ?? null;
     const activeUnit = engine.getActiveUnit();
     const isCpuTurn = Boolean(activeTeam?.isCpu);
@@ -472,7 +591,7 @@ export class MatchHud {
     const ammo = activeTeam ? activeTeam.ammo[weaponId] : 0;
 
     let fuseText = '';
-    if (weaponId === 'dynamite') {
+    if (weaponId === 'dynamite' || weaponId === 'holy_grenade') {
       fuseText = ` (fuse ${weaponDef.defaultFuse}s)`;
     } else if (weaponDef.hasFuse) {
       fuseText = ` (fuse ${engine.fuseSeconds}s)`;
@@ -543,18 +662,66 @@ export class MatchHud {
       this.sdBannerEl.style.display = 'none';
     }
 
-    // Airstrike targeting prompt
-    const showAirstrikePrompt =
-      engine.phase === 'ACTING' && !isCpuTurn && engine.selectedWeapon === 'airstrike';
-    this.airstrikePromptEl.style.display = showAirstrikePrompt ? 'block' : 'none';
+    // Contextual prompt (Jetpack / Tunneling / Airstrike / Homing / Teleport)
+    const activeTool = engine.activeTool;
+    this.jetpackActiveNow = activeTool?.kind === 'jetpack';
 
-    // Bottom-center: Charge power meter
-    const showCharge = engine.isCharging || engine.chargeRatio > 0;
-    this.chargeWrapEl.classList.toggle('hidden-meter', !showCharge);
-    const chargePct = Math.round(clamp(engine.chargeRatio, 0, 1) * 100);
-    this.chargeFillEl.style.width = `${chargePct}%`;
+    let promptText = '';
+    if (engine.phase === 'ACTING' && !isCpuTurn) {
+      if (activeTool?.kind === 'jetpack') {
+        const fuelPct = Math.round(
+          clamp(activeTool.maxFuel > 0 ? activeTool.fuel / activeTool.maxFuel : 0, 0, 1) * 100,
+        );
+        promptText = `JETPACK FUEL ${fuelPct}% · [Space]/[J] thrust · [WASD] steer · [X] detach`;
+      } else if (activeTool?.kind === 'blowtorch' || activeTool?.kind === 'drill') {
+        promptText = 'TUNNELING · [Arrows] steer · [Space] stop early';
+      } else if (engine.selectedWeapon === 'airstrike') {
+        promptText = 'Click island to drop Airstrike · [R] rotate sweep';
+      } else if (engine.selectedWeapon === 'homing') {
+        promptText = `HOMING MISSILE · Left-click target to lock (${engine.homingTarget ? 'LOCKED' : 'unlocked'}) · [Space] launch`;
+      } else if (engine.selectedWeapon === 'teleport') {
+        promptText = 'TELEPORT · Click explored dry ground or cave floor (cyan = valid)';
+      }
+    }
+    if (promptText) {
+      this.airstrikePromptEl.textContent = promptText;
+      this.airstrikePromptEl.style.display = 'block';
+    } else {
+      this.airstrikePromptEl.style.display = 'none';
+    }
 
-    // Bottom-center: Weapon hotbar states (mutated in-place, never recreated)
+    // Bottom-center: Charge power / Fuel / Dig Timer meter
+    this.chargeFillEl.classList.remove('fuel-mode', 'dig-mode');
+    if (activeTool?.kind === 'jetpack') {
+      const fuelRatio = activeTool.maxFuel > 0 ? clamp(activeTool.fuel / activeTool.maxFuel, 0, 1) : 0;
+      this.chargeWrapEl.classList.remove('hidden-meter');
+      this.chargeFillEl.classList.add('fuel-mode');
+      this.chargeFillEl.style.width = `${Math.round(fuelRatio * 100)}%`;
+    } else if (activeTool?.kind === 'blowtorch' || activeTool?.kind === 'drill') {
+      const digRatio =
+        activeTool.maxTime > 0 ? clamp(activeTool.timeLeft / activeTool.maxTime, 0, 1) : 0;
+      this.chargeWrapEl.classList.remove('hidden-meter');
+      this.chargeFillEl.classList.add('dig-mode');
+      this.chargeFillEl.style.width = `${Math.round(digRatio * 100)}%`;
+    } else {
+      const showCharge = engine.isCharging || engine.chargeRatio > 0;
+      this.chargeWrapEl.classList.toggle('hidden-meter', !showCharge);
+      const chargePct = Math.round(clamp(engine.chargeRatio, 0, 1) * 100);
+      this.chargeFillEl.style.width = `${chargePct}%`;
+    }
+
+    // Auto-close Arsenal drawer when turn transitions away from human planning
+    if (
+      this.arsenalOpen &&
+      (isCpuTurn ||
+        engine.phase === 'RESOLVING' ||
+        engine.phase === 'TURN_END' ||
+        engine.phase === 'MATCH_OVER')
+    ) {
+      this.closeArsenalDrawer();
+    }
+
+    // Bottom-center: Weapon hotbar & Arsenal drawer states (mutated in-place, never recreated)
     const shotgunLocked =
       engine.phase === 'ACTING' &&
       engine.selectedWeapon === 'shotgun' &&
@@ -563,27 +730,48 @@ export class MatchHud {
     const switchBlockedByPhase =
       isCpuTurn ||
       engine.isCharging ||
+      activeTool !== null ||
       engine.phase === 'RETREAT' ||
       engine.phase === 'RESOLVING' ||
       engine.phase === 'TURN_END' ||
       engine.phase === 'CRATE_DROP' ||
       engine.phase === 'MATCH_OVER';
 
-    for (const id of WEAPON_ORDER) {
-      const slot = this.weaponSlots.get(id);
-      if (!slot) continue;
-
+    const syncSlotNode = (id: WeaponId, slot: WeaponSlotNodes): void => {
       const slotAmmo = activeTeam ? activeTeam.ammo[id] : 0;
       const isActive = engine.selectedWeapon === id;
-      const isEmpty = slotAmmo <= 0;
-      const isLockedOut = (shotgunLocked && id !== 'shotgun') || switchBlockedByPhase;
+      const isJetpackDetachSlot =
+        id === 'jetpack' && this.jetpackActiveNow && !isCpuTurn && engine.phase === 'ACTING';
+      const isEmpty = slotAmmo <= 0 && !isJetpackDetachSlot;
+      const isLockedOut =
+        ((shotgunLocked && id !== 'shotgun') || switchBlockedByPhase) && !isJetpackDetachSlot;
 
       slot.ammoSpan.textContent = Number.isFinite(slotAmmo) ? String(slotAmmo) : '∞';
-      slot.button.classList.toggle('active', isActive);
+      slot.button.classList.toggle('active', isActive || isJetpackDetachSlot);
       slot.button.classList.toggle('empty', isEmpty);
       slot.button.classList.toggle('locked', !isEmpty && isLockedOut && !isActive);
       slot.button.disabled = isEmpty || (isLockedOut && !isActive);
+    };
+
+    for (const id of QUICK_BAR_WEAPONS) {
+      const slot = this.weaponSlots.get(id);
+      if (slot) syncSlotNode(id, slot);
     }
+    for (const id of WEAPON_ORDER) {
+      const item = this.arsenalItems.get(id);
+      if (item) syncSlotNode(id, item);
+    }
+
+    // Highlight Arsenal toggle button with short-name badge when a non-quick-bar weapon is equipped
+    const equippedOutsideQuickBar = !QUICK_BAR_SET.has(weaponId);
+    if (equippedOutsideQuickBar) {
+      this.arsenalToggleBtn.textContent = `Arsenal · ${weaponDef.shortName}`;
+      this.arsenalToggleBtn.classList.add('active');
+    } else {
+      this.arsenalToggleBtn.textContent = this.arsenalOpen ? 'Arsenal [Tab] ▾' : 'Arsenal [Tab]';
+      this.arsenalToggleBtn.classList.toggle('active', this.arsenalOpen);
+    }
+    this.arsenalToggleBtn.disabled = isCpuTurn;
 
     // Center FPS Aim reticle overlay
     const showFpsReticle = fpsActive && !isCpuTurn && engine.phase === 'ACTING' && activeUnit !== null;
@@ -595,6 +783,18 @@ export class MatchHud {
       const chargeDeg = Math.round(clamp(engine.chargeRatio, 0, 1) * 360);
       this.fpsChargeArcEl.style.opacity = engine.isCharging ? '1' : '0';
       this.fpsChargeArcEl.style.background = `conic-gradient(#ffd166 0deg, #ff595e ${chargeDeg}deg, transparent ${chargeDeg}deg 360deg)`;
+
+      if (
+        engine.selectedWeapon === 'sniper' &&
+        fpsTargetDistance !== null &&
+        Number.isFinite(fpsTargetDistance)
+      ) {
+        this.fpsRangeEl.textContent = `RNG ${Math.round(fpsTargetDistance)}m`;
+        this.fpsRangeEl.style.display = 'inline';
+      } else {
+        this.fpsRangeEl.textContent = '';
+        this.fpsRangeEl.style.display = 'none';
+      }
     }
 
     // Quick action buttons
@@ -606,7 +806,8 @@ export class MatchHud {
           : '[C] Cam: Tabletop';
     this.fpsBtn.classList.toggle('active', camMode === 'fps');
     this.fpsBtn.textContent = camMode === 'fps' ? '[V] Exit FPS' : '[V] FPS Aim';
-    this.fpsBtn.disabled = isCpuTurn || engine.selectedWeapon === 'airstrike';
+    this.fpsBtn.disabled =
+      isCpuTurn || engine.selectedWeapon === 'airstrike' || engine.selectedWeapon === 'teleport';
     this.skipBtn.disabled =
       isCpuTurn || (engine.phase !== 'ACTING' && engine.phase !== 'TURN_INTRO');
     this.muteBtn.textContent = muted ? '🔇' : '🔊';
@@ -618,6 +819,7 @@ export class MatchHud {
       this.root.parentNode.removeChild(this.root);
     }
     this.weaponSlots.clear();
+    this.arsenalItems.clear();
     this.teamSummaryNodes = [];
   }
 }

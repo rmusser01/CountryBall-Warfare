@@ -786,7 +786,7 @@ body {
   cursor: not-allowed;
 }
 
-.weapon-slot-top {
+.wslot-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -795,7 +795,7 @@ body {
   color: #cbd5e1;
 }
 
-.weapon-slot-name {
+.wslot-name {
   font-size: 0.78rem;
   font-weight: 900;
   letter-spacing: 0.03em;
@@ -836,6 +836,123 @@ body {
   height: 100%;
   width: 0%;
   background: linear-gradient(90deg, #2ec4b6, #ffb703, #e63946);
+}
+
+.charge-bar-fill.fuel-mode {
+  background: linear-gradient(90deg, #10b981, #22d3ee, #38bdf8);
+}
+
+.charge-bar-fill.dig-mode {
+  background: linear-gradient(90deg, #f59e0b, #fb923c, #fde047);
+}
+
+/* 4-Category 18-Weapon Arsenal Drawer ([Tab]) */
+.arsenal-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(860px, calc(100vw - 24px));
+  padding: 10px 12px 12px;
+  border-radius: 12px;
+  background: rgba(10, 17, 30, 0.88);
+  border: 1.5px solid rgba(255, 255, 255, 0.28);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58);
+  backdrop-filter: blur(8px);
+}
+
+.arsenal-drawer-header {
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #cbd5e1;
+  text-align: center;
+}
+
+.arsenal-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 760px) {
+  .arsenal-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.arsenal-category {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-top-width: 3px;
+}
+
+.arsenal-cat-head {
+  font-size: 0.72rem;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 1px;
+}
+
+.arsenal-cat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.arsenal-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(30, 41, 59, 0.82);
+  color: #f8fafc;
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.1s ease, border-color 0.1s ease;
+}
+
+.arsenal-item:hover:not(:disabled) {
+  background: rgba(51, 65, 85, 0.94);
+  border-color: rgba(255, 255, 255, 0.5);
+}
+
+.arsenal-item.active {
+  background: rgba(230, 57, 70, 0.88);
+  border-color: #ffd166;
+  color: #ffffff;
+}
+
+.arsenal-item.empty,
+.arsenal-item.locked {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.aitem-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aitem-ammo {
+  flex-shrink: 0;
+  font-size: 0.72rem;
+  font-weight: 900;
+  color: #fde68a;
 }
 
 .team-bars {
@@ -1148,6 +1265,11 @@ body {
   font-size: 0.88rem;
   font-weight: 800;
   color: #fff6cc;
+}
+
+.fps-range-readout {
+  color: #7dd3fc;
+  font-weight: 900;
 }
 
 .fps-hint {

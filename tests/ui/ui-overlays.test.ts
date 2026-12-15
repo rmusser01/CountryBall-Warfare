@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import { TEAM_COLORS, type MatchConfig, type UnitState } from '../../src/sim/game/Types';
-import { WEAPON_ORDER } from '../../src/sim/game/Weapons';
+import { QUICK_BAR_WEAPONS, WEAPON_ORDER } from '../../src/sim/game/Weapons';
 import { EndOverlay } from '../../src/ui/EndOverlay';
 import { MatchHud } from '../../src/ui/MatchHud';
 import { SetupOverlay } from '../../src/ui/SetupOverlay';
@@ -181,6 +181,13 @@ class FakeElement {
   }
 }
 
+function findAll(
+  root: FakeElement,
+  predicate: (el: FakeElement) => boolean,
+): FakeElement[] {
+  return root.findAll(predicate);
+}
+
 function createFakeDocument(): { createElement: (tag: string) => FakeElement } {
   return {
     createElement(tag: string): FakeElement {
@@ -260,6 +267,7 @@ describe('UI Overlays (Task 10)', () => {
         seed: 'clay-123',
         preset: 'archipelago',
         biome: 'temperate',
+        mapSize: 'medium',
       });
 
       // Preset & Biome fire immediately
@@ -270,6 +278,7 @@ describe('UI Overlays (Task 10)', () => {
         seed: 'clay-123',
         preset: 'atoll',
         biome: 'temperate',
+        mapSize: 'medium',
       });
 
       const volcanicBtn = parent.find((el) => el.dataset.biome === 'volcanic')!;
@@ -279,6 +288,7 @@ describe('UI Overlays (Task 10)', () => {
         seed: 'clay-123',
         preset: 'atoll',
         biome: 'volcanic',
+        mapSize: 'medium',
       });
 
       // Randomize cancels any pending seed debounce and fires immediately
@@ -379,7 +389,8 @@ describe('UI Overlays (Task 10)', () => {
       hud.update(engine, 'tabletop', false);
 
       const initialButtons = parent.findAll((el) => el.tagName === 'BUTTON');
-      expect(initialButtons.length).toBe(WEAPON_ORDER.length + 6); // 8 weapons + [?] + Cam + FPS + Skip + Mute + Menu
+      // 8 quick-bar slots + 18 arsenal drawer items + Arsenal toggle + [?] + Cam + FPS + Skip + Mute + Menu
+      expect(initialButtons.length).toBe(QUICK_BAR_WEAPONS.length + WEAPON_ORDER.length + 7);
 
       // Update again — exact same button instances must remain
       hud.update(engine, 'behind', true);
@@ -396,7 +407,7 @@ describe('UI Overlays (Task 10)', () => {
         expect(btn.blurCount).toBeGreaterThanOrEqual(1);
       }
 
-      expect(onSelectWeapon).toHaveBeenCalledTimes(WEAPON_ORDER.length);
+      expect(onSelectWeapon).toHaveBeenCalledTimes(QUICK_BAR_WEAPONS.length + WEAPON_ORDER.length);
       expect(onToggleCamera).toHaveBeenCalledTimes(1);
       expect(onToggleFps).toHaveBeenCalledTimes(1);
       expect(onSkipTurn).toHaveBeenCalledTimes(1);
@@ -609,5 +620,145 @@ describe('UI Overlays (Task 10)', () => {
 
       overlay.dispose();
     });
+  });
+});
+
+describe('Map Size selector and 4-category Arsenal Drawer', () => {
+  const originalDocument = (globalThis as { document?: unknown }).document;
+
+  beforeEach(() => {
+    (globalThis as { document?: unknown }).document = createFakeDocument();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    (globalThis as { document?: unknown }).document = originalDocument;
+  });
+
+  it('SetupOverlay defaults mapSize to medium and emits preview/start changes', () => {
+    const root = new FakeElement('div');
+    const onPreviewChange = vi.fn();
+    const onStartMatch = vi.fn();
+    const overlay = new SetupOverlay(root as unknown as HTMLElement, {
+      onPreviewChange,
+      onStartMatch,
+    });
+
+    expect(overlay.getPreviewParams().mapSize).toBe('medium');
+    const largeBtn = findAll(root, (el) => el.dataset.mapSize === 'large')[0];
+    expect(largeBtn).toBeDefined();
+    largeBtn.click();
+    expect(onPreviewChange).toHaveBeenCalledWith(expect.objectContaining({ mapSize: 'large' }));
+    expect(largeBtn.blurCount).toBeGreaterThan(0);
+
+    const startBtn = findAll(root, (el) => el.className.includes('setup-start-btn'))[0];
+    startBtn.click();
+    expect(onStartMatch).toHaveBeenCalledWith(expect.objectContaining({ mapSize: 'large' }));
+    overlay.dispose();
+  });
+
+  it('MatchHud renders 8 quick-bar slots, toggles 18-weapon Arsenal drawer, and displays FPS Sniper range', () => {
+    const root = new FakeElement('div');
+    const onSelectWeapon = vi.fn();
+    const onDetachJetpack = vi.fn();
+    const hud = new MatchHud(root as unknown as HTMLElement, {
+      onSelectWeapon,
+      onToggleCamera: vi.fn(),
+      onToggleFps: vi.fn(),
+      onSkipTurn: vi.fn(),
+      onOpenPause: vi.fn(),
+      onToggleMute: vi.fn(),
+      onDetachJetpack,
+    });
+
+    const quickSlots = findAll(root, (el) => el.className.includes('weapon-slot'));
+    expect(quickSlots).toHaveLength(8);
+
+    expect(hud.isArsenalDrawerOpen()).toBe(false);
+    hud.toggleArsenalDrawer();
+    expect(hud.isArsenalDrawerOpen()).toBe(true);
+
+    const drawerItems = findAll(root, (el) => el.className.includes('arsenal-item'));
+    expect(drawerItems).toHaveLength(18);
+
+    const holyBtn = drawerItems.find((el) => el.dataset.weaponId === 'holy_grenade')!;
+    holyBtn.click();
+    expect(onSelectWeapon).toHaveBeenCalledWith('holy_grenade');
+    expect(holyBtn.blurCount).toBeGreaterThan(0);
+    expect(hud.isArsenalDrawerOpen()).toBe(false);
+
+    const engine = new MatchEngine({
+      seed: 'hud-sniper',
+      preset: 'archipelago',
+      biome: 'temperate',
+      turnSeconds: 45,
+      suddenDeathRound: 0,
+      suddenDeathOneHp: false,
+      crateIntervalTurns: 0,
+      teams: [
+        { name: 'Red', color: TEAM_COLORS[0], isCpu: false, cpuDifficulty: 'normal', nations: ['poland'] },
+        { name: 'Blue', color: TEAM_COLORS[1], isCpu: true, cpuDifficulty: 'normal', nations: ['germany'] },
+      ],
+    });
+    for (let i = 0; i < 120 && engine.phase !== 'ACTING'; i++) {
+      engine.step({ moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false }, 1 / 60);
+    }
+    engine.selectWeapon('sniper');
+    hud.update(engine, 'fps', false, true, 74.2);
+    const rangeEl = findAll(root, (el) => el.className.includes('fps-range-readout'))[0];
+    expect(rangeEl.textContent).toContain('74m');
+
+    // Non-quick-bar weapon highlights Arsenal toggle button with short-name badge
+    engine.selectWeapon('holy_grenade');
+    hud.update(engine, 'tabletop', false, false, null);
+    const arsenalToggle = findAll(root, (el) => el.className.includes('arsenal-toggle-btn'))[0];
+    expect(arsenalToggle.textContent).toContain('HLY');
+    expect(arsenalToggle.classList.contains('active')).toBe(true);
+
+    // Jetpack fuel meter + clicking active jetpack pill calls onDetachJetpack
+    engine.selectWeapon('jetpack');
+    engine.activeTool = { kind: 'jetpack', fuel: 4.5, maxFuel: 6.0, thrusting: true };
+    hud.update(engine, 'tabletop', false, false, null);
+    const chargeFill = findAll(root, (el) => el.className.includes('charge-bar-fill'))[0];
+    expect(chargeFill.classList.contains('fuel-mode')).toBe(true);
+    expect(chargeFill.style.width).toBe('75%');
+    const promptEl = findAll(root, (el) => el.className.includes('hud-airstrike-prompt'))[0];
+    expect(promptEl.style.display).toBe('block');
+    expect(promptEl.textContent).toContain('JETPACK FUEL 75%');
+    const jetSlot = quickSlots.find((el) => el.dataset.weaponId === 'jetpack')!;
+    expect(jetSlot.disabled).toBe(false);
+    jetSlot.click();
+    expect(onDetachJetpack).toHaveBeenCalledTimes(1);
+
+    // Blowtorch dig timer meter
+    engine.activeTool = {
+      kind: 'blowtorch',
+      timeLeft: 1.75,
+      maxTime: 3.5,
+      distSinceCarve: 0,
+      burnCooldowns: {},
+    };
+    hud.update(engine, 'tabletop', false, false, null);
+    expect(chargeFill.classList.contains('dig-mode')).toBe(true);
+    expect(chargeFill.style.width).toBe('50%');
+    expect(promptEl.textContent).toContain('TUNNELING');
+
+    // Homing & Teleport contextual prompts
+    engine.activeTool = null;
+    engine.selectWeapon('homing');
+    hud.update(engine, 'tabletop', false, false, null);
+    expect(promptEl.textContent).toContain('HOMING MISSILE');
+    expect(promptEl.textContent).toContain('unlocked');
+    engine.setHomingTarget({ x: 30, y: 12, z: 30 });
+    hud.update(engine, 'tabletop', false, false, null);
+    expect(promptEl.textContent).toContain('LOCKED');
+
+    engine.selectWeapon('teleport');
+    hud.update(engine, 'tabletop', false, false, null);
+    expect(promptEl.textContent).toContain('TELEPORT');
+    const fpsBtn = findAll(root, (el) => el.tagName === 'BUTTON' && el.textContent.includes('FPS'))[0];
+    expect(fpsBtn.disabled).toBe(true);
+
+    hud.dispose();
   });
 });

@@ -10,17 +10,19 @@ import { CpuPlanner } from './sim/ai/CpuPlanner';
 import { MatchEngine } from './sim/game/MatchEngine';
 import {
   FIXED_DT,
-  INITIAL_WATER_LEVEL,
   UNIT_COLLISION_RADIUS,
+  getMapSizePreset,
+  type MapSizeId,
   type MatchConfig,
   type PlayerInput,
   type SimEvent,
   type Vec3,
+  type WeaponId,
 } from './sim/game/Types';
-import { WEAPON_ORDER } from './sim/game/Weapons';
-import { raycastVoxels } from './sim/physics/VoxelRaycast';
+import { QUICK_BAR_WEAPONS } from './sim/game/Weapons';
+import { raycastUnits, raycastVoxels } from './sim/physics/VoxelRaycast';
 import { generateIsland } from './sim/voxel/IslandGenerator';
-import { VoxelGrid } from './sim/voxel/VoxelGrid';
+import { hasRoofOverhead, VoxelGrid } from './sim/voxel/VoxelGrid';
 import { EndOverlay } from './ui/EndOverlay';
 import { MatchHud } from './ui/MatchHud';
 import { SetupOverlay, type PreviewParams } from './ui/SetupOverlay';
@@ -28,9 +30,11 @@ import { SpeechBubbles } from './ui/SpeechBubbles';
 
 const MAX_FRAME_DT = 0.1;
 const MAX_ACCUMULATOR = FIXED_DT * 6;
-const AIRSTRIKE_CLICK_DRAG_PX = 6;
-const AIRSTRIKE_RAY_MAX_DIST = 300;
+const PLACEMENT_CLICK_DRAG_PX = 6;
+const PLACEMENT_RAY_MAX_DIST = 420;
 const AIRSTRIKE_ROTATE_STEP = Math.PI / 6;
+const SNIPER_RANGE_MAX_DIST = 105;
+const FPS_EYE_OFFSET_Y = 0.35;
 
 const KEY_AIM_YAW_SPEED = 1.65;
 const KEY_AIM_PITCH_SPEED = 1.25;
@@ -50,12 +54,24 @@ const IDLE_INPUT: PlayerInput = {
 
 const GAME_PREVENT_DEFAULT_CODES = new Set<string>([
   'Space',
+  'Tab',
   'ArrowUp',
   'ArrowDown',
   'ArrowLeft',
   'ArrowRight',
   'Backspace',
 ]);
+
+type PlacementMode = 'airstrike' | 'homing' | 'teleport' | null;
+
+interface PlacementRayHit {
+  point: Vec3;
+  normal: Vec3;
+}
+
+function isTabletopForcedWeapon(weaponId: WeaponId): boolean {
+  return weaponId === 'airstrike' || weaponId === 'teleport';
+}
 
 const RANDOM_SEED_WORDS = [
   'clay',
@@ -141,6 +157,7 @@ function bootstrap(): void {
     seed: 'clay-1914',
     preset: 'archipelago',
     biome: 'temperate',
+    mapSize: 'medium',
   };
   let previewGridDirty = false;
 
@@ -163,7 +180,7 @@ function bootstrap(): void {
   let pendingAimDeltaPitch = 0;
 
   let airstrikeSweepYaw = 0;
-  let airstrikeHoverTarget: Vec3 | null = null;
+  let placementHoverHit: PlacementRayHit | null = null;
   let lastPointerClient: { x: number; y: number } | null = null;
 
   const dragState: DragState = {
@@ -213,8 +230,12 @@ function bootstrap(): void {
     );
   };
 
-  const isAirstrikePlacementActive = (): boolean => {
-    return isHumanActing() && engine !== null && engine.selectedWeapon === 'airstrike';
+  const getPlacementMode = (): PlacementMode => {
+    if (!isHumanActing() || !engine || engine.activeTool !== null) return null;
+    if (engine.selectedWeapon === 'airstrike') return 'airstrike';
+    if (engine.selectedWeapon === 'homing') return 'homing';
+    if (engine.selectedWeapon === 'teleport') return 'teleport';
+    return null;
   };
 
   const resetInputState = (): void => {
@@ -224,7 +245,7 @@ function bootstrap(): void {
     spaceReleaseSuppressed = false;
     pendingAimDeltaYaw = 0;
     pendingAimDeltaPitch = 0;
-    airstrikeHoverTarget = null;
+    placementHoverHit = null;
     dragState.active = false;
     dragState.pointerId = -1;
     dragState.button = -1;
@@ -250,14 +271,37 @@ function bootstrap(): void {
     unitVisuals.clear();
   };
 
+  const ensureBoardSize = (mapSize?: MapSizeId) => {
+    const preset = getMapSizePreset(mapSize);
+    const cur = diorama.getBoardSize();
+    if (cur.sizeX !== preset.sizeX || cur.sizeY !== preset.sizeY || cur.sizeZ !== preset.sizeZ) {
+      diorama.resizeBoard(preset.sizeX, preset.sizeY, preset.sizeZ);
+    }
+    hybridCamera.setBoardSize(
+      preset.sizeX,
+      preset.sizeY,
+      preset.sizeZ,
+      preset.maxOrbitDistance,
+      preset.setupOrbitDistance,
+    );
+    return preset;
+  };
+
   const buildPreviewIsland = (params: PreviewParams): void => {
+    const preset = ensureBoardSize(params.mapSize);
     previewParams = { ...params };
-    previewGrid = new VoxelGrid();
+    previewGrid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ);
     diorama.mesher.setBiome(params.biome);
-    generateIsland(previewGrid, params);
+    generateIsland(previewGrid, {
+      seed: params.seed,
+      preset: params.preset,
+      biome: params.biome,
+      waterLevel: preset.initialWaterLevel,
+    });
     diorama.mesher.syncDirtyChunks(previewGrid);
-    diorama.setWaterLevel(INITIAL_WATER_LEVEL, true);
+    diorama.setWaterLevel(preset.initialWaterLevel, true);
     diorama.fogTexture.setEnabled(false);
+    diorama.fogTexture.setCutaway(false);
     diorama.fogTexture.resetImmediate(null);
     previewGridDirty = false;
   };
@@ -297,7 +341,11 @@ function bootstrap(): void {
     }
   };
 
-  const raycastAirstrikeTarget = (clientX: number, clientY: number): Vec3 | null => {
+  const raycastPlacementSurface = (
+    clientX: number,
+    clientY: number,
+    includeUnits: boolean,
+  ): PlacementRayHit | null => {
     if (!engine) return null;
     const rect = diorama.canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
@@ -325,8 +373,45 @@ function bootstrap(): void {
       y: raycaster.ray.direction.y,
       z: raycaster.ray.direction.z,
     };
-    const hit = raycastVoxels(engine.grid, origin, dir, AIRSTRIKE_RAY_MAX_DIST);
-    return hit.hit ? hit.point : null;
+
+    const voxelHit = raycastVoxels(engine.grid, origin, dir, PLACEMENT_RAY_MAX_DIST);
+
+    if (includeUnits) {
+      const viewerTeam = engine.getViewerTeamIndex();
+      const visibleUnits = engine.units.filter(
+        (u) => u.alive && engine!.fog.isUnitVisibleToTeam(viewerTeam, u),
+      );
+      const maxUnitDist = voxelHit.hit ? voxelHit.distance : PLACEMENT_RAY_MAX_DIST;
+      const unitHit = raycastUnits(
+        visibleUnits,
+        origin,
+        dir,
+        maxUnitDist,
+        engine.activeUnitId ?? undefined,
+      );
+      if (unitHit !== null) {
+        return {
+          point: unitHit.point,
+          normal: { x: 0, y: 1, z: 0 },
+        };
+      }
+    }
+
+    return voxelHit.hit ? { point: voxelHit.point, normal: voxelHit.normal } : null;
+  };
+
+  const applyPostWeaponSelect = (): void => {
+    if (!engine) return;
+    if (isTabletopForcedWeapon(engine.selectedWeapon)) {
+      hybridCamera.setMode('tabletop');
+      if (lastPointerClient) {
+        placementHoverHit = raycastPlacementSurface(
+          lastPointerClient.x,
+          lastPointerClient.y,
+          false,
+        );
+      }
+    }
   };
 
   const isSimEventVisuallyRevealed = (ev: SimEvent, viewerTeam: number | null): boolean => {
@@ -338,12 +423,28 @@ function bootstrap(): void {
       case 'CRATE_COLLECTED':
       case 'BOUNCE':
       case 'JUMP':
+      case 'HOLY_CHOIR':
+      case 'POLAND_ROCKET_APEX':
         return engine.fog.isPointVisible(viewerTeam, ev.pos);
       case 'SHOTGUN_TRACE':
+      case 'SNIPER_TRACE':
         return (
           engine.fog.isPointVisible(viewerTeam, ev.from) ||
           engine.fog.isPointVisible(viewerTeam, ev.to)
         );
+      case 'TELEPORT': {
+        const u = engine.units.find((unit) => unit.id === ev.unitId);
+        if (u && u.teamIndex === viewerTeam) return true;
+        return (
+          engine.fog.isPointVisible(viewerTeam, ev.from) ||
+          engine.fog.isPointVisible(viewerTeam, ev.to)
+        );
+      }
+      case 'TOOL_TICK': {
+        const u = engine.units.find((unit) => unit.id === ev.unitId);
+        if (u && u.teamIndex === viewerTeam) return true;
+        return engine.fog.isPointVisible(viewerTeam, ev.pos);
+      }
       case 'BAT_SWING':
         return engine.fog.isPointVisible(viewerTeam, ev.pos);
       case 'UNIT_DAMAGED':
@@ -375,7 +476,7 @@ function bootstrap(): void {
     for (const ev of events) {
       if (ev.type === 'TURN_STARTED') {
         wasCpuThinking = false;
-        airstrikeHoverTarget = null;
+        placementHoverHit = null;
         pendingAimDeltaYaw = 0;
         pendingAimDeltaPitch = 0;
         continue;
@@ -405,6 +506,7 @@ function bootstrap(): void {
   const openPauseMenu = (): void => {
     if (!engine || engine.phase === 'MATCH_OVER' || endOverlay.isOpen()) return;
     paused = true;
+    matchHud.closeArsenalDrawer();
     resetInputState();
     sound.updateChargeHum(false, 0);
     endOverlay.showPause(sound.getVolume(), sound.isMuted());
@@ -436,33 +538,43 @@ function bootstrap(): void {
     airstrikeSweepYaw = 0;
     simAccumulator = 0;
 
-    // Zero-stutter handoff: reuse live Setup preview grid when seed/preset/biome match
+    // Zero-stutter handoff: reuse live Setup preview grid when seed/preset/biome/mapSize match
+    const preset = ensureBoardSize(safeConfig.mapSize);
     const canReusePreview =
       !previewGridDirty &&
       previewParams.seed === safeConfig.seed &&
       previewParams.preset === safeConfig.preset &&
-      previewParams.biome === safeConfig.biome;
+      previewParams.biome === safeConfig.biome &&
+      previewParams.mapSize === preset.id;
 
     let matchGrid: VoxelGrid;
     if (canReusePreview) {
       matchGrid = previewGrid;
       previewGridDirty = true;
     } else {
-      matchGrid = new VoxelGrid();
+      matchGrid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ);
       diorama.mesher.setBiome(safeConfig.biome);
-      generateIsland(matchGrid, safeConfig);
+      generateIsland(matchGrid, {
+        seed: safeConfig.seed,
+        preset: safeConfig.preset,
+        biome: safeConfig.biome,
+        waterLevel: preset.initialWaterLevel,
+      });
       diorama.mesher.syncDirtyChunks(matchGrid);
       previewGrid = matchGrid;
       previewParams = {
         seed: safeConfig.seed,
         preset: safeConfig.preset,
         biome: safeConfig.biome,
+        mapSize: preset.id,
       };
       previewGridDirty = true;
     }
 
     engine = new MatchEngine(safeConfig, matchGrid);
     cpuPlanner = new CpuPlanner();
+    diorama.fogTexture.setCutaway(false);
+    matchHud.closeArsenalDrawer();
 
     // Build 3D countryball meshes & billboarded nameplates for all spawned units
     for (const unit of engine.units) {
@@ -557,25 +669,20 @@ function bootstrap(): void {
       sound.unlock();
       if (!engine || paused || endOverlay.isOpen() || !isHumanTurn()) return;
       engine.selectWeapon(weaponId);
-      if (engine.selectedWeapon === 'airstrike') {
-        hybridCamera.setMode('tabletop');
-        if (lastPointerClient) {
-          airstrikeHoverTarget = raycastAirstrikeTarget(lastPointerClient.x, lastPointerClient.y);
-        }
-      }
+      applyPostWeaponSelect();
     },
     onToggleCamera: () => {
       sound.unlock();
       if (!engine || paused || endOverlay.isOpen()) return;
       hybridCamera.toggleMode();
-      if (hybridCamera.mode === 'fps' && engine.selectedWeapon === 'airstrike') {
+      if (hybridCamera.mode === 'fps' && isTabletopForcedWeapon(engine.selectedWeapon)) {
         hybridCamera.setMode('tabletop');
       }
     },
     onToggleFps: () => {
       sound.unlock();
       if (!engine || paused || endOverlay.isOpen()) return;
-      if (engine.selectedWeapon === 'airstrike') {
+      if (isTabletopForcedWeapon(engine.selectedWeapon)) {
         hybridCamera.setMode('tabletop');
         return;
       }
@@ -593,6 +700,16 @@ function bootstrap(): void {
     onToggleMute: () => {
       sound.unlock();
       sound.setMuted(!sound.isMuted());
+    },
+    onDetachJetpack: () => {
+      sound.unlock();
+      if (!engine || !isHumanActing()) return;
+      if (engine.activeTool?.kind === 'jetpack') {
+        engine.detachJetpack();
+        if (heldKeys.has('Space')) {
+          spaceReleaseSuppressed = true;
+        }
+      }
     },
   });
 
@@ -644,8 +761,13 @@ function bootstrap(): void {
       shiftDragged = true;
     }
 
-    if (isAirstrikePlacementActive()) {
-      airstrikeHoverTarget = raycastAirstrikeTarget(e.clientX, e.clientY);
+    const placementMode = getPlacementMode();
+    if (placementMode) {
+      placementHoverHit = raycastPlacementSurface(
+        e.clientX,
+        e.clientY,
+        placementMode === 'homing',
+      );
     }
   });
 
@@ -653,8 +775,13 @@ function bootstrap(): void {
     lastPointerClient = { x: e.clientX, y: e.clientY };
     if (!engine || paused || endOverlay.isOpen()) return;
 
-    if (isAirstrikePlacementActive()) {
-      airstrikeHoverTarget = raycastAirstrikeTarget(e.clientX, e.clientY);
+    const placementMode = getPlacementMode();
+    if (placementMode) {
+      placementHoverHit = raycastPlacementSurface(
+        e.clientX,
+        e.clientY,
+        placementMode === 'homing',
+      );
     }
 
     if (!dragState.active || (dragState.pointerId !== -1 && e.pointerId !== dragState.pointerId)) {
@@ -690,7 +817,10 @@ function bootstrap(): void {
     } else if (dragState.button === 2) {
       hybridCamera.orbit(dx, dy);
     } else if (dragState.button === 0) {
-      if (!isAirstrikePlacementActive()) {
+      if (
+        placementMode === null ||
+        (placementMode !== 'airstrike' && dragState.totalDist > PLACEMENT_CLICK_DRAG_PX)
+      ) {
         hybridCamera.orbit(dx, dy);
       }
     }
@@ -704,26 +834,40 @@ function bootstrap(): void {
     const wasShortLeftClick =
       dragState.button === 0 &&
       !dragState.shift &&
-      dragState.totalDist <= AIRSTRIKE_CLICK_DRAG_PX;
+      dragState.totalDist <= PLACEMENT_CLICK_DRAG_PX;
 
     dragState.active = false;
     dragState.pointerId = -1;
     dragState.button = -1;
 
-    if (wasShortLeftClick && isAirstrikePlacementActive() && engine) {
-      const hitPoint = raycastAirstrikeTarget(e.clientX, e.clientY) ?? airstrikeHoverTarget;
-      if (hitPoint) {
-        const fired = engine.fireAirstrike(hitPoint, airstrikeSweepYaw);
-        if (fired) {
-          airstrikeHoverTarget = null;
-          effects.setAirstrikePreview(
-            false,
-            null,
-            airstrikeSweepYaw,
-            engine.grid,
-            engine.waterLevel,
-          );
-          processSimEvents(engine.drainEvents());
+    const placementMode = getPlacementMode();
+    if (wasShortLeftClick && placementMode && engine) {
+      const hit =
+        raycastPlacementSurface(e.clientX, e.clientY, placementMode === 'homing') ??
+        placementHoverHit;
+      if (hit) {
+        if (placementMode === 'airstrike') {
+          const fired = engine.fireAirstrike(hit.point, airstrikeSweepYaw);
+          if (fired) {
+            placementHoverHit = null;
+            effects.setAirstrikePreview(
+              false,
+              null,
+              airstrikeSweepYaw,
+              engine.grid,
+              engine.waterLevel,
+            );
+            processSimEvents(engine.drainEvents());
+          }
+        } else if (placementMode === 'homing') {
+          engine.setHomingTarget(hit.point);
+        } else if (placementMode === 'teleport') {
+          const teleported = engine.executeTeleport(hit.point, hit.normal);
+          if (teleported) {
+            placementHoverHit = null;
+            effects.setTeleportPreview(false, null, false);
+            processSimEvents(engine.drainEvents());
+          }
         }
       }
     }
@@ -772,9 +916,11 @@ function bootstrap(): void {
       e.preventDefault();
     }
 
-    // Handle Escape: cancel active charge first, otherwise toggle pause menu
+    // Handle Escape: close Arsenal drawer -> cancel active charge -> toggle pause menu (NEVER detaches Jetpack)
     if (e.code === 'Escape' && !e.repeat) {
-      if (engine.isCharging) {
+      if (matchHud.isArsenalDrawerOpen()) {
+        matchHud.closeArsenalDrawer();
+      } else if (engine.isCharging) {
         cancelActiveCharge();
       } else if (endOverlay.isPauseOpen()) {
         resumeMatch();
@@ -801,13 +947,13 @@ function bootstrap(): void {
     // Camera controls
     if (e.code === 'KeyC') {
       hybridCamera.toggleMode();
-      if (hybridCamera.mode === 'fps' && engine.selectedWeapon === 'airstrike') {
+      if (hybridCamera.mode === 'fps' && isTabletopForcedWeapon(engine.selectedWeapon)) {
         hybridCamera.setMode('tabletop');
       }
       return;
     }
     if (e.code === 'KeyV') {
-      if (engine.selectedWeapon === 'airstrike') {
+      if (isTabletopForcedWeapon(engine.selectedWeapon)) {
         hybridCamera.setMode('tabletop');
       } else {
         hybridCamera.toggleFps();
@@ -827,31 +973,35 @@ function bootstrap(): void {
       return;
     }
 
+    if (e.code === 'Tab') {
+      matchHud.toggleArsenalDrawer();
+      return;
+    }
+    if (e.code === 'KeyX' && isHumanActing()) {
+      if (engine.activeTool?.kind === 'jetpack') {
+        engine.detachJetpack();
+        if (heldKeys.has('Space')) {
+          spaceReleaseSuppressed = true;
+        }
+      }
+      return;
+    }
     if (e.code === 'KeyQ') {
       engine.cycleWeapon(-1);
-      if (engine.selectedWeapon === 'airstrike') {
-        hybridCamera.setMode('tabletop');
-      }
+      applyPostWeaponSelect();
       return;
     }
     if (e.code === 'KeyE') {
       engine.cycleWeapon(1);
-      if (engine.selectedWeapon === 'airstrike') {
-        hybridCamera.setMode('tabletop');
-      }
+      applyPostWeaponSelect();
       return;
     }
     if (e.code.startsWith('Digit')) {
       const num = Number(e.code.slice(5));
-      if (num >= 1 && num <= WEAPON_ORDER.length) {
-        const weaponId = WEAPON_ORDER[num - 1];
+      if (num >= 1 && num <= QUICK_BAR_WEAPONS.length) {
+        const weaponId = QUICK_BAR_WEAPONS[num - 1];
         engine.selectWeapon(weaponId);
-        if (engine.selectedWeapon === 'airstrike') {
-          hybridCamera.setMode('tabletop');
-          if (lastPointerClient) {
-            airstrikeHoverTarget = raycastAirstrikeTarget(lastPointerClient.x, lastPointerClient.y);
-          }
-        }
+        applyPostWeaponSelect();
       }
       return;
     }
@@ -859,7 +1009,7 @@ function bootstrap(): void {
       engine.cycleFuse();
       return;
     }
-    if (e.code === 'KeyR' && isAirstrikePlacementActive()) {
+    if (e.code === 'KeyR' && getPlacementMode() === 'airstrike') {
       airstrikeSweepYaw += AIRSTRIKE_ROTATE_STEP;
       return;
     }
@@ -929,14 +1079,16 @@ function bootstrap(): void {
     pendingAimDeltaYaw = 0;
     pendingAimDeltaPitch = 0;
 
-    const jump = pendingJump;
+    const jump =
+      pendingJump || (activeEngine.activeTool?.kind === 'jetpack' && heldKeys.has('KeyJ'));
     pendingJump = false;
 
     const fireHeld =
       heldKeys.has('Space') &&
       !spaceReleaseSuppressed &&
       activeEngine.phase === 'ACTING' &&
-      activeEngine.selectedWeapon !== 'airstrike';
+      activeEngine.selectedWeapon !== 'airstrike' &&
+      activeEngine.selectedWeapon !== 'teleport';
 
     return {
       moveX,
@@ -1042,23 +1194,35 @@ function bootstrap(): void {
         frameDt,
       );
 
+      // Strict Tabletop-only Roof-Cutaway (MUST be false in FPS, Behind-the-Ball, and Setup)
+      const active = engine.getActiveUnit();
+      const cutawayAllowed =
+        hybridCamera.mode === 'tabletop' &&
+        !fpsActive &&
+        active !== null &&
+        active.alive &&
+        engine.fog.isUnitVisibleToTeam(viewerTeam, active) &&
+        hasRoofOverhead(engine.grid, active.pos);
+      diorama.fogTexture.setCutaway(cutawayAllowed, active?.pos);
+
       // Sync countryball meshes, nameplates, projectiles, mines, crates, aim arrow & VFX
       syncAllUnitVisuals(elapsedTime, activeUnitOpacity, hideActiveIndicators, viewerTeam);
       effects.syncEntities(engine, elapsedTime, fpsActive, viewerTeam);
 
-      if (isAirstrikePlacementActive()) {
-        airstrikeHoverTarget = lastPointerClient
-          ? raycastAirstrikeTarget(lastPointerClient.x, lastPointerClient.y)
+      // Unified placement previews (Airstrike / Homing Beacon / Teleport Beam)
+      const placementMode = getPlacementMode();
+      if (placementMode === 'airstrike') {
+        placementHoverHit = lastPointerClient
+          ? raycastPlacementSurface(lastPointerClient.x, lastPointerClient.y, false)
           : null;
         effects.setAirstrikePreview(
-          airstrikeHoverTarget !== null,
-          airstrikeHoverTarget,
+          placementHoverHit !== null,
+          placementHoverHit?.point ?? null,
           airstrikeSweepYaw,
           engine.grid,
           engine.waterLevel,
         );
       } else {
-        airstrikeHoverTarget = null;
         effects.setAirstrikePreview(
           false,
           null,
@@ -1068,10 +1232,80 @@ function bootstrap(): void {
         );
       }
 
+      if (placementMode === 'teleport') {
+        placementHoverHit = lastPointerClient
+          ? raycastPlacementSurface(lastPointerClient.x, lastPointerClient.y, false)
+          : null;
+        if (placementHoverHit) {
+          const check = engine.validateTeleportTarget(
+            placementHoverHit.point,
+            placementHoverHit.normal,
+            viewerTeam,
+          );
+          const previewPos = check.valid
+            ? {
+                x: check.landingPos.x,
+                y: check.landingPos.y - UNIT_COLLISION_RADIUS,
+                z: check.landingPos.z,
+              }
+            : placementHoverHit.point;
+          effects.setTeleportPreview(true, previewPos, check.valid);
+        } else {
+          effects.setTeleportPreview(false, null, false);
+        }
+      } else {
+        effects.setTeleportPreview(false, null, false);
+      }
+
+      if (placementMode === null) {
+        placementHoverHit = null;
+      }
+
+      let homingBeaconPos: Vec3 | null = null;
+      if (isHumanActing() && engine.selectedWeapon === 'homing' && engine.homingTarget) {
+        homingBeaconPos = engine.homingTarget;
+      } else if (engine.phase === 'RESOLVING') {
+        const homingProj = engine.projectiles.find((p) => p.homingTarget);
+        if (
+          homingProj?.homingTarget &&
+          (viewerTeam === null || engine.fog.isPointVisible(viewerTeam, homingProj.homingTarget))
+        ) {
+          homingBeaconPos = homingProj.homingTarget;
+        }
+      }
+      effects.setHomingBeacon(homingBeaconPos !== null, homingBeaconPos);
+
       effects.update(paused ? 0 : frameDt);
 
+      // Live FPS Sniper target distance raycast (up to 105 voxels)
+      let fpsTargetDistance: number | null = null;
+      if (fpsActive && engine.selectedWeapon === 'sniper' && active && active.alive) {
+        const eyeOrigin: Vec3 = {
+          x: active.pos.x,
+          y: active.pos.y + FPS_EYE_OFFSET_Y,
+          z: active.pos.z,
+        };
+        const cosPitch = Math.cos(active.aimPitch);
+        const aimDir: Vec3 = {
+          x: Math.sin(active.aimYaw) * cosPitch,
+          y: Math.sin(active.aimPitch),
+          z: Math.cos(active.aimYaw) * cosPitch,
+        };
+        const voxelHit = raycastVoxels(engine.grid, eyeOrigin, aimDir, SNIPER_RANGE_MAX_DIST);
+        const visibleUnits = engine.units.filter(
+          (u) => u.alive && engine!.fog.isUnitVisibleToTeam(viewerTeam, u),
+        );
+        const maxUnitDist = voxelHit.hit ? voxelHit.distance : SNIPER_RANGE_MAX_DIST;
+        const unitHit = raycastUnits(visibleUnits, eyeOrigin, aimDir, maxUnitDist, active.id);
+        if (unitHit !== null) {
+          fpsTargetDistance = unitHit.distance;
+        } else if (voxelHit.hit) {
+          fpsTargetDistance = voxelHit.distance;
+        }
+      }
+
       // HUD & screen-projected speech bubbles
-      matchHud.update(engine, hybridCamera.mode, sound.isMuted(), fpsActive);
+      matchHud.update(engine, hybridCamera.mode, sound.isMuted(), fpsActive, fpsTargetDistance);
       const viewW = diorama.canvas.clientWidth || window.innerWidth || 1;
       const viewH = diorama.canvas.clientHeight || window.innerHeight || 1;
       const activeEngineRef = engine;
@@ -1092,6 +1326,7 @@ function bootstrap(): void {
       }
     } else {
       // Live 3D Setup Preview turntable
+      diorama.fogTexture.setCutaway(false);
       hybridCamera.update(diorama.camera, null, previewGrid, frameDt);
     }
 

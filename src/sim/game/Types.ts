@@ -32,6 +32,62 @@ export enum VoxelMaterial {
 
 export type IslandPreset = 'archipelago' | 'twin_peaks' | 'atoll' | 'fortress_mesa';
 export type BiomeId = 'temperate' | 'alpine' | 'desert' | 'volcanic';
+export type MapSizeId = 'small' | 'medium' | 'large';
+
+export interface MapSizePreset {
+  id: MapSizeId;
+  label: string;
+  sizeX: number;
+  sizeY: number;
+  sizeZ: number;
+  initialWaterLevel: number;
+  fogVisionScale: number;
+  maxOrbitDistance: number;
+  setupOrbitDistance: number;
+}
+
+export const MAP_SIZE_PRESETS: Record<MapSizeId, MapSizePreset> = {
+  small: {
+    id: 'small',
+    label: 'Small (128)',
+    sizeX: 128,
+    sizeY: 64,
+    sizeZ: 128,
+    initialWaterLevel: 6.0,
+    fogVisionScale: 1.0,
+    maxOrbitDistance: 135,
+    setupOrbitDistance: 92,
+  },
+  medium: {
+    id: 'medium',
+    label: 'Medium (192)',
+    sizeX: 192,
+    sizeY: 72,
+    sizeZ: 192,
+    initialWaterLevel: 7.0,
+    fogVisionScale: 1.15,
+    maxOrbitDistance: 195,
+    setupOrbitDistance: 132,
+  },
+  large: {
+    id: 'large',
+    label: 'Large (256)',
+    sizeX: 256,
+    sizeY: 80,
+    sizeZ: 256,
+    initialWaterLevel: 8.0,
+    fogVisionScale: 1.3,
+    maxOrbitDistance: 260,
+    setupOrbitDistance: 175,
+  },
+};
+
+/**
+ * Resolve a map size preset by ID, defaulting to 'small' when omitted.
+ */
+export function getMapSizePreset(id?: MapSizeId): MapSizePreset {
+  return MAP_SIZE_PRESETS[id ?? 'small'] ?? MAP_SIZE_PRESETS.small;
+}
 export type CpuDifficulty = 'easy' | 'normal' | 'hard';
 export type NationShape = 'sphere' | 'cube' | 'brick' | 'pennant' | 'slab';
 
@@ -61,18 +117,31 @@ export interface NationDef {
   quips: Record<QuipCategory, readonly string[]>;
 }
 
+export type WeaponCategory = 'artillery' | 'explosives' | 'precision' | 'utility';
+
 export type WeaponId =
   | 'bazooka'
+  | 'mortar'
+  | 'homing'
+  | 'airstrike'
   | 'grenade'
   | 'cluster'
-  | 'shotgun'
-  | 'airstrike'
+  | 'banana'
+  | 'holy_grenade'
+  | 'poland_rocket'
   | 'dynamite'
   | 'mine'
-  | 'bat';
+  | 'shotgun'
+  | 'sniper'
+  | 'bat'
+  | 'blowtorch'
+  | 'drill'
+  | 'jetpack'
+  | 'teleport';
 
 export interface WeaponDef {
   id: WeaponId;
+  category: WeaponCategory;
   name: string;
   shortName: string;
   initialAmmo: number;
@@ -91,6 +160,27 @@ export interface WeaponDef {
   retreatSeconds: number;
   tip: string;
 }
+
+export type ActiveToolState =
+  | {
+      kind: 'blowtorch';
+      timeLeft: number;
+      maxTime: number;
+      distSinceCarve: number;
+      burnCooldowns: Record<string, number>;
+    }
+  | {
+      kind: 'drill';
+      timeLeft: number;
+      maxTime: number;
+      distSinceCarve: number;
+    }
+  | {
+      kind: 'jetpack';
+      fuel: number;
+      maxFuel: number;
+      thrusting: boolean;
+    };
 
 export type TurnPhase =
   | 'CRATE_DROP'
@@ -151,6 +241,16 @@ export interface ProjectileState {
   knockbackStrength?: number;
   isClusterParent?: boolean;
   isBomblet?: boolean;
+  isMortarParent?: boolean;
+  isBananaParent?: boolean;
+  isHolyGrenade?: boolean;
+  holySinging?: boolean;
+  homingTarget?: Vec3;
+  homingElapsed?: number;
+  polandPhase?: 'climb' | 'dive';
+  polandTarget?: Vec3;
+  polandSpinPhase?: number;
+  gravityScale?: number;
 }
 
 export interface MineState {
@@ -197,6 +297,7 @@ export interface MatchConfig {
   seed: string;
   preset: IslandPreset;
   biome: BiomeId;
+  mapSize?: MapSizeId;
   turnSeconds: number;
   suddenDeathRound: number;
   suddenDeathOneHp: boolean;
@@ -229,4 +330,9 @@ export type SimEvent =
   | { type: 'SUDDEN_DEATH'; waterLevel: number; firstTrigger: boolean }
   | { type: 'SPEECH'; unitId: string; text: string; teamColor: string }
   | { type: 'TURN_STARTED'; teamIndex: number; unitId: string; roundNumber: number }
-  | { type: 'MATCH_ENDED'; winnerTeamIndex: number | null; isDraw: boolean };
+  | { type: 'MATCH_ENDED'; winnerTeamIndex: number | null; isDraw: boolean }
+  | { type: 'HOLY_CHOIR'; pos: Vec3 }
+  | { type: 'TOOL_TICK'; tool: 'blowtorch' | 'drill' | 'jetpack'; unitId: string; pos: Vec3; dir: Vec3; active: boolean }
+  | { type: 'TELEPORT'; unitId: string; from: Vec3; to: Vec3 }
+  | { type: 'SNIPER_TRACE'; from: Vec3; to: Vec3 }
+  | { type: 'POLAND_ROCKET_APEX'; pos: Vec3; ownerId: string };

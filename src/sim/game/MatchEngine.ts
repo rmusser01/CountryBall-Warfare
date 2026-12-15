@@ -16,6 +16,7 @@ import {
   UNIT_COLLISION_RADIUS,
   UNIT_MAX_HP,
   UNIT_START_HP,
+  type ActiveToolState,
   type CrateState,
   type MatchConfig,
   type MatchStats,
@@ -67,6 +68,26 @@ const SUDDEN_DEATH_WATER_STEP = 2.5;
 const DEFAULT_SAFETY_FUSE = 12.0;
 const MAX_WIND_STRENGTH = 10.0;
 const CHAIN_REACTION_PADDING = 1.0;
+
+const BLOWTORCH_DURATION = 2.6;
+const BLOWTORCH_SPEED = 6.5;
+const BLOWTORCH_RADIUS = 2.0;
+const BLOWTORCH_CARVE_STEP = 0.75;
+const BLOWTORCH_MAX_PITCH = (32 * Math.PI) / 180;
+const BLOWTORCH_BURN_RANGE = 3.0;
+const BLOWTORCH_BURN_COOLDOWN = 0.55;
+const BLOWTORCH_NOZZLE_OFFSET = 1.15;
+const BLOWTORCH_TURN_RATE = 1.8;
+
+const DRILL_DURATION = 2.6;
+const DRILL_SPEED = 5.5;
+const DRILL_RADIUS = 2.2;
+const DRILL_CARVE_STEP = 0.75;
+
+const JETPACK_MAX_FUEL = 4.5;
+const JETPACK_THRUST_ACCEL = 48; // offsets GRAVITY=32 for crisp +16 upward climb
+const JETPACK_MAX_UP_SPEED = 11.5;
+const JETPACK_STEER_SPEED = 11.5;
 
 const CRATE_WEAPON_POOL: readonly WeaponId[] = ['cluster', 'airstrike', 'dynamite', 'mine'];
 
@@ -147,6 +168,8 @@ export class MatchEngine {
   chargeRatio = 0;
   isCharging = false;
   shotgunShotsLeft: number = WEAPONS.shotgun.shotsPerTurn;
+  activeTool: ActiveToolState | null = null;
+  jetpackUsedThisTurn = false;
   suddenDeathActive = false;
   winnerTeamIndex: number | null = null;
   isDraw = false;
@@ -329,6 +352,8 @@ export class MatchEngine {
     this.shotgunPendingSecondShot = false;
     this.activeUnitDamagedThisTurn = false;
     this.chargeSuppressed = false;
+    this.activeTool = null;
+    this.jetpackUsedThisTurn = false;
 
     if (this.activeUnitId) {
       this.events.push({
@@ -362,12 +387,14 @@ export class MatchEngine {
     this.retreatTimer = seconds;
     this.isCharging = false;
     this.chargeRatio = 0;
+    this.activeTool = null;
   }
 
   private enterResolving(): void {
     this.phase = 'RESOLVING';
     this.isCharging = false;
     this.chargeRatio = 0;
+    this.activeTool = null;
     this.resolveIdleTimer = 0;
   }
 
@@ -376,6 +403,7 @@ export class MatchEngine {
     this.phaseTimer = TURN_END_DURATION;
     this.isCharging = false;
     this.chargeRatio = 0;
+    this.activeTool = null;
     this.shotgunPendingSecondShot = false;
   }
 
@@ -390,6 +418,7 @@ export class MatchEngine {
       return true;
     }
     if (this.isCharging) return true;
+    if (this.activeTool !== null) return true;
     if (
       this.phase === 'ACTING' &&
       this.selectedWeapon === 'shotgun' &&
@@ -435,6 +464,7 @@ export class MatchEngine {
   skipTurn(): void {
     if (this.phase !== 'ACTING' && this.phase !== 'TURN_INTRO') return;
     this.cancelCharge();
+    this.activeTool = null;
     this.shotgunPendingSecondShot = false;
     this.enterTurnEnd();
   }
@@ -449,8 +479,94 @@ export class MatchEngine {
     }
   }
 
+  detachJetpack(): boolean {
+    if (this.phase !== 'ACTING' || this.activeTool?.kind !== 'jetpack') {
+      return false;
+    }
+    this.activeTool = null;
+    if (this.prevFireHeld) {
+      this.chargeSuppressed = true;
+    }
+    const team = this.teams[this.activeTeamIndex];
+    if (team && this.selectedWeapon === 'jetpack') {
+      this.selectedWeapon = 'bazooka';
+    }
+    return true;
+  }
+
+  validateTeleportTarget(
+    hitPoint: Vec3,
+    hitNormal: Vec3,
+    viewerTeam: number | null,
+  ): { valid: boolean; landingPos: Vec3 } {
+    const gx = Math.floor(hitPoint.x);
+    const gy = Math.round(hitPoint.y);
+    const gz = Math.floor(hitPoint.z);
+    const landingPos: Vec3 = {
+      x: gx + 0.5,
+      y: gy + UNIT_COLLISION_RADIUS,
+      z: gz + 0.5,
+    };
+
+    if (hitNormal.y <= 0.5) return { valid: false, landingPos };
+    if (gx < 2 || gx >= this.grid.sizeX - 2 || gz < 2 || gz >= this.grid.sizeZ - 2) {
+      return { valid: false, landingPos };
+    }
+    if (gy < this.waterLevel + 0.5 || gy + 3 >= this.grid.sizeY) {
+      return { valid: false, landingPos };
+    }
+    if (!this.grid.isSolid(gx, gy - 1, gz)) {
+      return { valid: false, landingPos };
+    }
+    for (let dy = 0; dy < 3; dy++) {
+      if (this.grid.isSolid(gx, gy + dy, gz)) {
+        return { valid: false, landingPos };
+      }
+    }
+    if (this.fog.enabled && !this.fog.isPointExplored(viewerTeam, landingPos)) {
+      return { valid: false, landingPos };
+    }
+
+    return { valid: true, landingPos };
+  }
+
+  executeTeleport(hitPoint: Vec3, hitNormal: Vec3): boolean {
+    if (this.phase !== 'ACTING' || this.selectedWeapon !== 'teleport' || this.activeTool !== null) {
+      return false;
+    }
+    const active = this.getActiveUnit();
+    const team = this.teams[this.activeTeamIndex];
+    if (!active || !active.alive || !team || team.ammo.teleport <= 0) {
+      return false;
+    }
+    const check = this.validateTeleportTarget(hitPoint, hitNormal, active.teamIndex);
+    if (!check.valid) return false;
+
+    if (Number.isFinite(team.ammo.teleport)) {
+      team.ammo.teleport--;
+    }
+
+    const from = { ...active.pos };
+    active.pos = { ...check.landingPos };
+    active.vel = { x: 0, y: 0, z: 0 };
+    active.grounded = true;
+    active.settled = true;
+    active.fallStartY = active.pos.y;
+
+    this.stats.shotsFired++;
+    this.events.push({
+      type: 'TELEPORT',
+      unitId: active.id,
+      from,
+      to: { ...active.pos },
+    });
+    this.emitQuip(active, 'fire');
+    this.enterTurnEnd();
+    return true;
+  }
+
   fireAirstrike(target: Vec3, sweepYaw: number): boolean {
-    if (this.phase !== 'ACTING') return false;
+    if (this.phase !== 'ACTING' || this.activeTool !== null) return false;
     if (this.selectedWeapon !== 'airstrike') return false;
 
     const active = this.getActiveUnit();
@@ -649,11 +765,17 @@ export class MatchEngine {
   private stepActing(input: PlayerInput, dt: number): void {
     const active = this.getActiveUnit();
     if (!active || !active.alive) {
+      this.activeTool = null;
       this.enterTurnEnd();
       return;
     }
 
     this.turnTimer = Math.max(0, this.turnTimer - dt);
+
+    if (this.activeTool !== null) {
+      this.stepActiveTool(active, input, dt);
+      return;
+    }
 
     // Aiming & motion heading
     this.applyUnitLookAndHeading(active, input, dt, !this.isCharging);
@@ -762,14 +884,446 @@ export class MatchEngine {
       case 'bat':
         this.swingBat(active);
         break;
+      case 'blowtorch':
+        if (Number.isFinite(team.ammo.blowtorch)) {
+          team.ammo.blowtorch--;
+        }
+        active.aimPitch = clamp(active.aimPitch, -BLOWTORCH_MAX_PITCH, BLOWTORCH_MAX_PITCH);
+        this.activeTool = {
+          kind: 'blowtorch',
+          timeLeft: BLOWTORCH_DURATION,
+          maxTime: BLOWTORCH_DURATION,
+          distSinceCarve: BLOWTORCH_CARVE_STEP,
+          burnCooldowns: {},
+        };
+        this.stats.shotsFired++;
+        this.events.push({
+          type: 'WEAPON_FIRED',
+          unitId: active.id,
+          weaponId: 'blowtorch',
+          pos: { ...active.pos },
+        });
+        this.emitQuip(active, 'fire');
+        break;
+      case 'drill':
+        if (Number.isFinite(team.ammo.drill)) {
+          team.ammo.drill--;
+        }
+        this.activeTool = {
+          kind: 'drill',
+          timeLeft: DRILL_DURATION,
+          maxTime: DRILL_DURATION,
+          distSinceCarve: DRILL_CARVE_STEP,
+        };
+        this.stats.shotsFired++;
+        this.events.push({
+          type: 'WEAPON_FIRED',
+          unitId: active.id,
+          weaponId: 'drill',
+          pos: { ...active.pos },
+        });
+        this.emitQuip(active, 'fire');
+        break;
+      case 'jetpack':
+        if (this.jetpackUsedThisTurn) break;
+        if (Number.isFinite(team.ammo.jetpack)) {
+          team.ammo.jetpack--;
+        }
+        this.jetpackUsedThisTurn = true;
+        this.activeTool = {
+          kind: 'jetpack',
+          fuel: JETPACK_MAX_FUEL,
+          maxFuel: JETPACK_MAX_FUEL,
+          thrusting: true,
+        };
+        this.events.push({
+          type: 'WEAPON_FIRED',
+          unitId: active.id,
+          weaponId: 'jetpack',
+          pos: { ...active.pos },
+        });
+        break;
+      case 'teleport':
+        // Fired explicitly via executeTeleport(hitPoint, hitNormal)
+        break;
       case 'airstrike':
         // Fired explicitly via fireAirstrike(target, sweepYaw)
         break;
       case 'bazooka':
+      case 'mortar':
+      case 'homing':
       case 'grenade':
       case 'cluster':
+      case 'banana':
+      case 'holy_grenade':
+      case 'poland_rocket':
         // Handled in chargeable branch above
         break;
+      case 'sniper':
+        break;
+    }
+  }
+
+  private stepActiveTool(active: UnitState, input: PlayerInput, dt: number): void {
+    const tool = this.activeTool;
+    if (!tool) return;
+
+    switch (tool.kind) {
+      case 'blowtorch':
+        this.stepBlowtorch(active, tool, input, dt);
+        break;
+      case 'drill':
+        this.stepDrill(active, tool, input, dt);
+        break;
+      case 'jetpack':
+        this.stepJetpack(active, tool, input, dt);
+        break;
+    }
+  }
+
+  private stepBlowtorch(
+    active: UnitState,
+    tool: Extract<ActiveToolState, { kind: 'blowtorch' }>,
+    input: PlayerInput,
+    dt: number,
+  ): void {
+    // Early stop on second edge-triggered fire press
+    if (input.fireHeld && !this.prevFireHeld) {
+      this.activeTool = null;
+      this.enterRetreat(WEAPONS.blowtorch.retreatSeconds);
+      return;
+    }
+
+    // Steer yaw via aimDeltaYaw + subtle moveX turn; clamp pitch strictly to ±32°
+    const steerYaw = input.aimDeltaYaw + input.moveX * BLOWTORCH_TURN_RATE * dt;
+    if (steerYaw !== 0) {
+      active.aimYaw = wrapAngle(active.aimYaw + steerYaw);
+      active.yaw = active.aimYaw;
+    }
+    active.aimPitch = clamp(
+      active.aimPitch + input.aimDeltaPitch,
+      -BLOWTORCH_MAX_PITCH,
+      BLOWTORCH_MAX_PITCH,
+    );
+
+    const dir = getAimDirection(active.aimYaw, active.aimPitch);
+    const stepDist = BLOWTORCH_SPEED * dt;
+
+    // Drive along carved centerline (overriding gravity so uphill tunnels climb smoothly)
+    active.pos.x = clamp(active.pos.x + dir.x * stepDist, 2, this.grid.sizeX - 3);
+    active.pos.y = clamp(
+      active.pos.y + dir.y * stepDist,
+      1 + UNIT_COLLISION_RADIUS,
+      this.grid.sizeY - 2,
+    );
+    active.pos.z = clamp(active.pos.z + dir.z * stepDist, 2, this.grid.sizeZ - 3);
+    active.vel = { x: 0, y: 0, z: 0 };
+    active.fallStartY = active.pos.y;
+    active.grounded = true;
+    active.settled = false;
+    active.sleepTimer = 0;
+
+    // Carve R=2.0 every 0.75 voxels ahead of the nozzle
+    tool.distSinceCarve += stepDist;
+    while (tool.distSinceCarve >= BLOWTORCH_CARVE_STEP) {
+      tool.distSinceCarve -= BLOWTORCH_CARVE_STEP;
+      const nozzleCenter: Vec3 = {
+        x: active.pos.x + dir.x * BLOWTORCH_NOZZLE_OFFSET,
+        y: active.pos.y + dir.y * BLOWTORCH_NOZZLE_OFFSET,
+        z: active.pos.z + dir.z * BLOWTORCH_NOZZLE_OFFSET,
+      };
+      const { carvedCount } = this.grid.carveCrater(nozzleCenter, BLOWTORCH_RADIUS);
+
+      // Open-air cliff breakout check
+      if (carvedCount === 0) {
+        const footProbe1 = this.grid.isSolid(
+          active.pos.x,
+          active.pos.y - UNIT_COLLISION_RADIUS - 0.6,
+          active.pos.z,
+        );
+        const footProbe2 = this.grid.isSolid(
+          active.pos.x,
+          active.pos.y - UNIT_COLLISION_RADIUS - 1.5,
+          active.pos.z,
+        );
+        if (!footProbe1 && !footProbe2) {
+          this.activeTool = null;
+          active.grounded = false;
+          active.settled = false;
+          active.fallStartY = active.pos.y;
+          this.enterResolving();
+          return;
+        }
+      }
+    }
+
+    // Offensive roast on nearby units with per-unit cooldown
+    for (const id of Object.keys(tool.burnCooldowns)) {
+      tool.burnCooldowns[id] = Math.max(0, tool.burnCooldowns[id] - dt);
+    }
+    for (const target of this.units) {
+      if (!target.alive || target.id === active.id) continue;
+      const dx = target.pos.x - active.pos.x;
+      const dy = target.pos.y - active.pos.y;
+      const dz = target.pos.z - active.pos.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist > BLOWTORCH_BURN_RANGE) continue;
+
+      if (dist > 1e-6) {
+        const dot = (dx * dir.x + dy * dir.y + dz * dir.z) / dist;
+        if (dot <= 0.35) continue;
+      }
+      if ((tool.burnCooldowns[target.id] ?? 0) > 0) continue;
+
+      this.applyDirectDamage(target, WEAPONS.blowtorch.maxDamage, active.teamIndex, 'blowtorch');
+      const pushDir = normalize3({ x: dir.x, y: dir.y + 0.35, z: dir.z });
+      target.vel.x += pushDir.x * WEAPONS.blowtorch.knockbackStrength;
+      target.vel.y += pushDir.y * WEAPONS.blowtorch.knockbackStrength;
+      target.vel.z += pushDir.z * WEAPONS.blowtorch.knockbackStrength;
+      target.grounded = false;
+      target.settled = false;
+      target.sleepTimer = 0;
+      target.fallStartY = target.pos.y;
+      tool.burnCooldowns[target.id] = BLOWTORCH_BURN_COOLDOWN;
+    }
+
+    this.events.push({
+      type: 'TOOL_TICK',
+      tool: 'blowtorch',
+      unitId: active.id,
+      pos: { ...active.pos },
+      dir: { ...dir },
+      active: true,
+    });
+
+    const activeHpBefore = active.hp;
+    this.stepAllUnits({ x: 0, z: 0 }, false, dt, true);
+    this.stepCrates(dt);
+    this.checkCratePickups();
+    const mineTriggered = this.stepMines(dt, true);
+
+    if (active.pos.y < this.waterLevel) {
+      this.activeTool = null;
+      this.drownUnit(active);
+      this.enterResolving();
+      return;
+    }
+
+    if (active.hp < activeHpBefore || !active.alive) {
+      this.activeUnitDamagedThisTurn = true;
+      this.activeTool = null;
+      this.enterResolving();
+      return;
+    }
+
+    if (mineTriggered) {
+      this.activeTool = null;
+      this.enterRetreat(MINE_FUSE_TIME);
+      return;
+    }
+
+    tool.timeLeft = Math.max(0, tool.timeLeft - dt);
+    if (tool.timeLeft <= 0) {
+      this.activeTool = null;
+      this.enterRetreat(WEAPONS.blowtorch.retreatSeconds);
+      return;
+    }
+
+    if (this.turnTimer <= 0) {
+      this.activeTool = null;
+      this.enterTurnEnd();
+    }
+  }
+
+  private stepDrill(
+    active: UnitState,
+    tool: Extract<ActiveToolState, { kind: 'drill' }>,
+    input: PlayerInput,
+    dt: number,
+  ): void {
+    // Early stop on second edge-triggered fire press
+    if (input.fireHeld && !this.prevFireHeld) {
+      this.activeTool = null;
+      this.enterRetreat(WEAPONS.drill.retreatSeconds);
+      return;
+    }
+
+    const stepDist = DRILL_SPEED * dt;
+    active.pos.y -= stepDist;
+    active.vel = { x: 0, y: 0, z: 0 };
+    active.fallStartY = active.pos.y;
+    active.grounded = true;
+    active.settled = false;
+    active.sleepTimer = 0;
+
+    // Safety auto-stop at bedrock or water buffer
+    const minSafeY = Math.max(1 + UNIT_COLLISION_RADIUS, this.waterLevel + 1.5);
+    if (active.pos.y <= minSafeY) {
+      active.pos.y = minSafeY;
+      active.fallStartY = active.pos.y;
+      this.activeTool = null;
+      this.enterRetreat(WEAPONS.drill.retreatSeconds);
+      return;
+    }
+
+    tool.distSinceCarve += stepDist;
+    while (tool.distSinceCarve >= DRILL_CARVE_STEP) {
+      tool.distSinceCarve -= DRILL_CARVE_STEP;
+      const keepFloorY = Math.ceil(this.waterLevel - 2.1);
+      const minCarveCenterY = keepFloorY + 0.5 + DRILL_RADIUS + 0.05;
+      const carveCenter: Vec3 = {
+        x: active.pos.x,
+        y: Math.max(active.pos.y - 0.6, minCarveCenterY),
+        z: active.pos.z,
+      };
+      const { carvedCount } = this.grid.carveCrater(carveCenter, DRILL_RADIUS);
+
+      // Open-air arch breakout check
+      if (carvedCount === 0) {
+        const footY = active.pos.y - UNIT_COLLISION_RADIUS;
+        const solidBelow1 = this.grid.isSolid(active.pos.x, footY - 0.6, active.pos.z);
+        const solidBelow2 = this.grid.isSolid(active.pos.x, footY - 1.5, active.pos.z);
+        if (!solidBelow1 && !solidBelow2) {
+          this.activeTool = null;
+          active.grounded = false;
+          active.settled = false;
+          active.fallStartY = active.pos.y;
+          this.enterResolving();
+          return;
+        }
+      }
+    }
+
+    this.events.push({
+      type: 'TOOL_TICK',
+      tool: 'drill',
+      unitId: active.id,
+      pos: { ...active.pos },
+      dir: { x: 0, y: -1, z: 0 },
+      active: true,
+    });
+
+    const activeHpBefore = active.hp;
+    this.stepAllUnits({ x: 0, z: 0 }, false, dt, true);
+    this.stepCrates(dt);
+    this.checkCratePickups();
+    const mineTriggered = this.stepMines(dt, true);
+
+    if (active.hp < activeHpBefore || !active.alive) {
+      this.activeUnitDamagedThisTurn = true;
+      this.activeTool = null;
+      this.enterResolving();
+      return;
+    }
+
+    if (mineTriggered) {
+      this.activeTool = null;
+      this.enterRetreat(MINE_FUSE_TIME);
+      return;
+    }
+
+    tool.timeLeft = Math.max(0, tool.timeLeft - dt);
+    if (tool.timeLeft <= 0) {
+      this.activeTool = null;
+      this.enterRetreat(WEAPONS.drill.retreatSeconds);
+      return;
+    }
+
+    if (this.turnTimer <= 0) {
+      this.activeTool = null;
+      this.enterTurnEnd();
+    }
+  }
+
+  private stepJetpack(
+    active: UnitState,
+    tool: Extract<ActiveToolState, { kind: 'jetpack' }>,
+    input: PlayerInput,
+    dt: number,
+  ): void {
+    this.applyUnitLookAndHeading(active, input, dt, true);
+
+    const thrusting = (input.fireHeld || input.jump) && tool.fuel > 0;
+    tool.thrusting = thrusting;
+
+    if (thrusting) {
+      tool.fuel = Math.max(0, tool.fuel - dt);
+      active.vel.y = Math.min(JETPACK_MAX_UP_SPEED, active.vel.y + JETPACK_THRUST_ACCEL * dt);
+      active.grounded = false;
+      active.settled = false;
+      active.sleepTimer = 0;
+    }
+
+    // Horizontal flight steering
+    const moveMag = Math.hypot(input.moveX, input.moveZ);
+    if (moveMag > 0.01) {
+      const targetVx = (input.moveX / moveMag) * JETPACK_STEER_SPEED;
+      const targetVz = (input.moveZ / moveMag) * JETPACK_STEER_SPEED;
+      const blend = Math.min(1, 10 * dt);
+      active.vel.x += (targetVx - active.vel.x) * blend;
+      active.vel.z += (targetVz - active.vel.z) * blend;
+      active.settled = false;
+      active.sleepTimer = 0;
+    } else if (!active.grounded) {
+      const airDamp = Math.exp(-2.5 * dt);
+      active.vel.x *= airDamp;
+      active.vel.z *= airDamp;
+    }
+
+    // Soft-landing protection whenever descending gently or climbing
+    if (active.vel.y >= -4) {
+      active.fallStartY = active.pos.y;
+    }
+
+    const activeHpBefore = active.hp;
+    const unitStep = this.stepAllUnits({ x: 0, z: 0 }, false, dt);
+
+    if (active.alive && active.vel.y >= -4) {
+      active.fallStartY = active.pos.y;
+    }
+
+    this.stepCrates(dt);
+    this.checkCratePickups();
+    const mineTriggered = this.stepMines(dt, true);
+
+    this.events.push({
+      type: 'TOOL_TICK',
+      tool: 'jetpack',
+      unitId: active.id,
+      pos: { ...active.pos },
+      dir: getAimDirection(active.aimYaw, active.aimPitch),
+      active: tool.thrusting,
+    });
+
+    const activeDamaged = unitStep.activeDamaged || active.hp < activeHpBefore || !active.alive;
+    if (activeDamaged) {
+      this.activeUnitDamagedThisTurn = true;
+      this.activeTool = null;
+      this.enterResolving();
+      return;
+    }
+
+    if (mineTriggered) {
+      this.activeTool = null;
+      this.enterRetreat(MINE_FUSE_TIME);
+      return;
+    }
+
+    if (tool.fuel <= 0) {
+      this.detachJetpack();
+      if (input.fireHeld) {
+        this.chargeSuppressed = true;
+      }
+      return;
+    }
+
+    if (this.turnTimer <= 0) {
+      this.activeTool = null;
+      if (!active.grounded) {
+        this.enterResolving();
+      } else {
+        this.enterTurnEnd();
+      }
     }
   }
 
@@ -1272,6 +1826,7 @@ export class MatchEngine {
     const aliveTeams = this.getAliveTeamIndices();
     if (aliveTeams.length > 1) return false;
 
+    this.activeTool = null;
     this.phase = 'MATCH_OVER';
     if (aliveTeams.length === 1) {
       this.winnerTeamIndex = aliveTeams[0];
@@ -1303,12 +1858,14 @@ export class MatchEngine {
     activeMoveDir: { x: number; z: number },
     activeJump: boolean,
     dt: number,
+    skipActiveUnit = false,
   ): { activeDamaged: boolean } {
     let activeDamaged = false;
 
     for (const unit of this.units) {
       if (!unit.alive) continue;
       const isActive = unit.id === this.activeUnitId;
+      if (skipActiveUnit && isActive) continue;
       const moveDir = isActive ? activeMoveDir : { x: 0, z: 0 };
       const jump = isActive ? activeJump : false;
 

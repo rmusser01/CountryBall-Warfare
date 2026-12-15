@@ -1,0 +1,325 @@
+import { describe, it, expect } from 'vitest';
+import { EditorSession } from '../../src/sim/editor/EditorSession';
+import { MAX_CUSTOM_SPAWNS, parseCustomMapJson } from '../../src/sim/editor/CustomMapFormat';
+import { VoxelMaterial } from '../../src/sim/game/Types';
+
+describe('EditorSession brushes, undo/redo, templates & spawn pins', () => {
+  it('supports Add with drag spacing, Smart Auto-Grass buried cleanup, Carve, Paint, Raise, Flatten, and Tunnel', () => {
+    const session = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
+    const baseY = session.grid.getSurfaceY(64, 64);
+    expect(baseY).toBeGreaterThan(session.waterLevel);
+
+    // 1. Add with GRASS + autoGrass -> top voxel GRASS, buried old GRASS becomes DIRT
+    session.tool = 'add';
+    session.shape = 'sphere';
+    session.material = VoxelMaterial.GRASS;
+    session.radius = 3;
+    session.autoGrass = true;
+
+    session.beginStroke();
+    const firstChanged = session.applyDab(
+      { x: 64.5, y: baseY + 1, z: 64.5 },
+      { x: 0, y: 1, z: 0 },
+      { x: 0, y: -0.5, z: 1 },
+      true,
+    );
+    expect(firstChanged).toBeGreaterThan(0);
+    // Tiny drag move (< 0.55 * radius) should be throttled (0 changes)
+    const throttled = session.applyDab(
+      { x: 65.0, y: baseY + 1, z: 64.5 },
+      { x: 0, y: 1, z: 0 },
+      { x: 0, y: -0.5, z: 1 },
+      false,
+    );
+    expect(throttled).toBe(0);
+    session.commitStroke();
+
+    const newTop = session.grid.getSurfaceY(64, 64);
+    expect(newTop).toBeGreaterThan(baseY);
+    expect(session.grid.get(64, newTop, 64)).toBe(VoxelMaterial.GRASS);
+    expect(session.grid.get(64, baseY, 64)).toBe(VoxelMaterial.DIRT); // buried grass cleaned!
+
+    // Undo restores exact prior surface including previously buried GRASS
+    expect(session.undo().gridChanged).toBe(true);
+    expect(session.grid.getSurfaceY(64, 64)).toBe(baseY);
+    expect(session.grid.get(64, baseY, 64)).toBe(VoxelMaterial.GRASS);
+    expect(session.redo().gridChanged).toBe(true);
+    expect(session.grid.getSurfaceY(64, 64)).toBe(newTop);
+    expect(session.grid.get(64, baseY, 64)).toBe(VoxelMaterial.DIRT);
+
+    // 2. Tunnel (Level XZ mode ignores steep downward camera pitch)
+    session.tool = 'tunnel';
+    session.tunnelMode = 'level';
+    session.radius = 2;
+    session.beginStroke();
+    session.applyDab(
+      { x: 64.5, y: baseY - 2, z: 64.5 },
+      { x: -1, y: 0, z: 0 },
+      { x: 0.7, y: -0.7, z: 0 },
+      true,
+    );
+    session.commitStroke();
+    // Horizontal bore carved along +X at y = baseY - 2, NOT down into seabed
+    expect(session.grid.isSolid(68, baseY - 2, 64)).toBe(false);
+    expect(session.grid.get(68, 0, 64)).toBe(VoxelMaterial.BEDROCK);
+
+    // 3. Paint recolors without adding voxels
+    session.tool = 'paint';
+    session.material = VoxelMaterial.SNOW;
+    session.beginStroke();
+    session.applyDab(
+      { x: 50.5, y: baseY + 0.5, z: 50.5 },
+      { x: 0, y: 1, z: 0 },
+      { x: 0, y: -1, z: 0 },
+      true,
+    );
+    session.commitStroke();
+    expect(session.grid.get(50, baseY, 50)).toBe(VoxelMaterial.SNOW);
+    expect(session.grid.get(50, baseY + 1, 50)).toBe(VoxelMaterial.AIR);
+
+    // 4. Flatten locks targetY and brings neighboring columns to targetY
+    session.tool = 'flatten';
+    session.radius = 3;
+    session.beginStroke(baseY + 2);
+    session.applyDab(
+      { x: 40.5, y: baseY + 2, z: 40.5 },
+      { x: 0, y: 1, z: 0 },
+      { x: 0, y: -1, z: 0 },
+      true,
+    );
+    session.commitStroke();
+    expect(session.grid.getSurfaceY(40, 40)).toBe(baseY + 2);
+
+    // 5. Raise lifts columns by +1 and cleans buried GRASS -> DIRT
+    session.tool = 'raise';
+    session.material = VoxelMaterial.GRASS;
+    session.autoGrass = true;
+    session.radius = 2;
+    const beforeRaiseY = session.grid.getSurfaceY(75, 75);
+    expect(session.grid.get(75, beforeRaiseY, 75)).toBe(VoxelMaterial.GRASS);
+    session.beginStroke();
+    session.applyDab(
+      { x: 75.5, y: beforeRaiseY + 0.5, z: 75.5 },
+      { x: 0, y: 1, z: 0 },
+      { x: 0, y: -1, z: 0 },
+      true,
+    );
+    session.commitStroke();
+    expect(session.grid.getSurfaceY(75, 75)).toBe(beforeRaiseY + 1);
+    expect(session.grid.get(75, beforeRaiseY + 1, 75)).toBe(VoxelMaterial.GRASS);
+    expect(session.grid.get(75, beforeRaiseY, 75)).toBe(VoxelMaterial.DIRT);
+
+    // 6. Carve removes terrain while respecting y = 0 bedrock
+    session.tool = 'carve';
+    session.shape = 'cube';
+    session.radius = 2;
+    session.beginStroke();
+    session.applyDab(
+      { x: 75.5, y: beforeRaiseY + 1, z: 75.5 },
+      { x: 0, y: 1, z: 0 },
+      { x: 0, y: -1, z: 0 },
+      true,
+    );
+    session.commitStroke();
+    expect(session.grid.isSolid(75, beforeRaiseY + 1, 75)).toBe(false);
+    expect(session.grid.get(75, 0, 75)).toBe(VoxelMaterial.BEDROCK);
+  });
+
+  it('supports Tunnel free 3D mode, cylinder shape, and strictly clamps writes away from bedrock and outer borders', () => {
+    const session = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
+    const baseY = session.grid.getSurfaceY(64, 64);
+
+    // Free-mode tunnel angled downward carves diagonally along 3D cameraDir
+    session.tool = 'tunnel';
+    session.tunnelMode = 'free';
+    session.radius = 2;
+    session.beginStroke();
+    session.applyDab(
+      { x: 64.5, y: baseY, z: 64.5 },
+      { x: 0, y: 1, z: 0 },
+      { x: 0.7071, y: -0.7071, z: 0 },
+      true,
+    );
+    session.commitStroke();
+    // At distance ~3.5 along (0.707, -0.707, 0): (67, baseY - 2, 64) should be carved
+    expect(session.grid.isSolid(67, baseY - 2, 64)).toBe(false);
+
+    // Carve right at bedrock & outer boundary never breaks y = 0 or x = 0 / x = sizeX - 1
+    session.tool = 'carve';
+    session.shape = 'cylinder';
+    session.radius = 4;
+    session.beginStroke();
+    session.applyDab({ x: 0.5, y: 0.5, z: 0.5 }, { x: 0, y: 1, z: 0 }, { x: 0, y: -1, z: 0 }, true);
+    session.commitStroke();
+    expect(session.grid.get(0, 0, 0)).toBe(VoxelMaterial.BEDROCK);
+    expect(session.grid.get(1, 0, 1)).toBe(VoxelMaterial.BEDROCK);
+
+    // Add right at ceiling / edge never writes y >= sizeY - 2 or x === 0
+    session.tool = 'add';
+    session.shape = 'cube';
+    session.material = VoxelMaterial.ROCK;
+    session.radius = 4;
+    session.beginStroke();
+    session.applyDab(
+      { x: 0.5, y: session.grid.sizeY - 1, z: 0.5 },
+      { x: 0, y: 1, z: 0 },
+      { x: 0, y: -1, z: 0 },
+      true,
+    );
+    session.commitStroke();
+    expect(session.grid.get(0, session.grid.sizeY - 3, 0)).toBe(VoxelMaterial.AIR);
+    expect(session.grid.get(1, session.grid.sizeY - 2, 1)).toBe(VoxelMaterial.AIR);
+    expect(session.grid.get(1, session.grid.sizeY - 1, 1)).toBe(VoxelMaterial.AIR);
+  });
+
+  it('makes starter template wipes undoable via RLE snapshots and preserves edits on center-copy resize', () => {
+    const session = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
+    expect(session.hasPlayableDryLand(2)).toBe(true);
+
+    // Blank Ocean wipe is undoable!
+    session.applyBlankOceanTemplate();
+    expect(session.hasPlayableDryLand(2)).toBe(false);
+    expect(session.undo().gridChanged).toBe(true);
+    expect(session.hasPlayableDryLand(2)).toBe(true);
+
+    // Procedural template wipe is also undoable and restores previous biome & voxels
+    session.applyProceduralTemplate('twin_peaks', 'alpine', 'test-seed-1');
+    expect(session.biome).toBe('alpine');
+    expect(session.hasPlayableDryLand(2)).toBe(true);
+    const undoProc = session.undo();
+    expect(undoProc.gridChanged).toBe(true);
+    expect(undoProc.biomeChanged).toBe(true);
+    expect(session.biome).toBe('temperate');
+
+    // Center-copy resize Small -> Medium preserves center island & translates spawn pin
+    const topY = session.grid.getSurfaceY(64, 64);
+    session.placeOrToggleSpawn({ x: 64.5, y: topY + 1, z: 64.5 }, { x: 0, y: 1, z: 0 });
+    expect(session.spawns).toHaveLength(1);
+
+    expect(session.wouldCropSolidTerrain('medium')).toBe(false);
+    session.resizeMapSize('medium');
+    expect(session.grid.sizeX).toBe(192);
+    expect(session.grid.getSurfaceY(96, 96)).toBe(topY);
+    expect(session.spawns[0].x).toBe(96.5);
+    expect(session.spawns[0].z).toBe(96.5);
+    expect(session.history.canUndo).toBe(false);
+
+    // Building dry terrain near Medium border triggers wouldCropSolidTerrain('small')
+    session.grid.set(10, 12, 10, VoxelMaterial.ROCK);
+    expect(session.wouldCropSolidTerrain('small')).toBe(true);
+  });
+
+  it('enforces spawn pin toggle (<1.8v), minimum spacing (<2.5v), max cap (20), top-face & headroom rules, and real-time submerged validation', () => {
+    const session = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
+    const topY = session.grid.getSurfaceY(64, 64);
+
+    // Side face (hitNormal.y <= 0.5) rejected
+    expect(
+      session.placeOrToggleSpawn({ x: 64.5, y: topY + 1, z: 64.5 }, { x: 1, y: 0, z: 0 }).action,
+    ).toBe('rejected');
+
+    expect(
+      session.placeOrToggleSpawn({ x: 64.5, y: topY + 1, z: 64.5 }, { x: 0, y: 1, z: 0 }).action,
+    ).toBe('placed');
+    // Too close (2.0v away -> between 1.8 and 2.5 -> rejected)
+    expect(
+      session.placeOrToggleSpawn({ x: 66.5, y: topY + 1, z: 64.5 }, { x: 0, y: 1, z: 0 }).action,
+    ).toBe('rejected');
+    // Valid second pin 5v away
+    expect(
+      session.placeOrToggleSpawn({ x: 69.5, y: topY + 1, z: 64.5 }, { x: 0, y: 1, z: 0 }).action,
+    ).toBe('placed');
+    expect(session.spawns).toHaveLength(2);
+    expect(session.getValidSpawnCount()).toBe(2);
+
+    // Blocking headroom marks pin blocked
+    session.grid.set(69, topY + 2, 64, VoxelMaterial.ROCK);
+    expect(session.validateSpawnPin(session.spawns[1])).toBe('blocked');
+    expect(session.getValidSpawnCount()).toBe(1);
+    session.grid.set(69, topY + 2, 64, VoxelMaterial.AIR);
+
+    // Raising water above pin marks it submerged
+    session.setWaterLevelPreview(topY + 2);
+    expect(session.validateSpawnPin(session.spawns[0])).toBe('submerged');
+    expect(session.getValidSpawnCount()).toBe(0);
+
+    // Clicking within 1.8v of existing pin removes it (even while submerged)
+    expect(
+      session.placeOrToggleSpawn({ x: 64.8, y: topY + 1, z: 64.5 }, { x: 0, y: 1, z: 0 }).action,
+    ).toBe('removed');
+    expect(session.spawns).toHaveLength(1);
+
+    // Undo restores removed spawn pin
+    expect(session.undo().spawnsChanged).toBe(true);
+    expect(session.spawns).toHaveLength(2);
+
+    // Reset water and test MAX_CUSTOM_SPAWNS (20) cap
+    session.commitWaterLevel(topY + 2, 6.0);
+    expect(session.waterLevel).toBe(6.0);
+    let placed = session.spawns.length;
+    for (let z = 44; z <= 84 && placed < MAX_CUSTOM_SPAWNS + 2; z += 4) {
+      for (let x = 44; x <= 84 && placed < MAX_CUSTOM_SPAWNS + 2; x += 4) {
+        const res = session.placeOrToggleSpawn(
+          { x: x + 0.5, y: topY + 1, z: z + 0.5 },
+          { x: 0, y: 1, z: 0 },
+        );
+        if (res.action === 'placed') placed++;
+      }
+    }
+    expect(session.spawns).toHaveLength(MAX_CUSTOM_SPAWNS);
+    // 21st placement rejected
+    const overCap = session.placeOrToggleSpawn(
+      { x: 80.5, y: topY + 1, z: 80.5 },
+      { x: 0, y: 1, z: 0 },
+    );
+    expect(overCap.action).toBe('rejected');
+  });
+
+  it('caps EditorHistory at 40 entries FIFO, marks only touched chunks dirty on undo/redo, and round-trips CustomMapData', () => {
+    const session = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
+    const baseY = session.grid.getSurfaceY(64, 64);
+
+    // Drain initial dirty chunks
+    session.grid.drainDirtyChunks();
+
+    // Perform 45 distinct water commits -> FIFO caps at 40
+    for (let i = 0; i < 45; i++) {
+      const before = 2 + (i % 10) * 0.5;
+      const after = before + 0.5;
+      session.commitWaterLevel(before, after);
+    }
+    expect(session.history.undoCount).toBe(40);
+
+    // Sparse voxel edit in chunk (4, 4) -> undo only marks local chunk(s) dirty, NOT all 64 chunks
+    session.tool = 'paint';
+    session.material = VoxelMaterial.ROCK;
+    session.radius = 1;
+    session.beginStroke();
+    session.applyDab(
+      { x: 68.5, y: baseY + 0.5, z: 68.5 },
+      { x: 0, y: 1, z: 0 },
+      { x: 0, y: -1, z: 0 },
+      true,
+    );
+    session.commitStroke();
+    session.grid.drainDirtyChunks();
+
+    expect(session.undo().gridChanged).toBe(true);
+    const dirtyAfterUndo = session.grid.drainDirtyChunks();
+    expect(dirtyAfterUndo.length).toBeGreaterThan(0);
+    expect(dirtyAfterUndo.length).toBeLessThanOrEqual(4);
+
+    // Serialization round-trip via toCustomMapData & fromCustomMap
+    session.name = 'My Fortress';
+    const exported = session.toCustomMapData('fort_01');
+    const parsed = parseCustomMapJson(JSON.stringify(exported));
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      const restored = EditorSession.fromCustomMap(parsed.map, parsed.grid);
+      expect(restored.mapId).toBe('fort_01');
+      expect(restored.name).toBe('My Fortress');
+      expect(restored.grid.getSurfaceY(64, 64)).toBe(baseY);
+      expect(restored.dirty).toBe(false);
+    }
+  });
+});

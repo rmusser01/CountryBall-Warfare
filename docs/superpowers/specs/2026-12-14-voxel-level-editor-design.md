@@ -58,7 +58,7 @@ export interface CustomMapData {
 - Per-map payload key: `cbw:map:<id>` (serialized `CustomMapData` JSON).
 - **Atomic Write Order:** Always write `cbw:map:<id>` *first* inside `try/catch`; update `cbw:custom-maps:v1` *only* after payload write succeeds so `QuotaExceededError` never leaves a broken ghost entry in the list.
 - **Corruption Recovery:** `loadMap(id)` validates via `parseCustomMapJson`; if missing/corrupt, returns `{ ok: false, error }` cleanly and `deleteMap(id)` cleans both keys.
-- **Export / Import:** Export downloads `<slug>.cbmap` (UTF-8 JSON); Import reads `.cbmap`/`.json` (`<= 2MB`), parses via `parseCustomMapJson`, and surfaces clear inline error toasts on invalid files.
+- **Export / Import & Save-In-Place:** First **Save** on a new map generates and stores a persistent `session.mapId` (`map_<timestamp>_<rand>`) so subsequent Saves update in place without duplicates. Export downloads `<slug>.cbmap` (UTF-8 JSON); Import reads `.cbmap`/`.json` (`<= 2MB`), parses via `parseCustomMapJson`, assigns a fresh `id` whenever the imported `id` collides with an existing saved map (so imports never silently overwrite existing work), and surfaces clear inline error toasts on invalid files.
 
 ### `VoxelGrid.clone()`, Walnut Frame Scaling & Match Integration
 - **`VoxelGrid.clone(): VoxelGrid`:** Allocates a same-size `VoxelGrid`, copies `rawData().slice()`, and calls `markAllDirty()`.
@@ -81,7 +81,7 @@ All voxel edits clamp to `x ∈ [1 .. sizeX - 2]`, `y ∈ [1 .. sizeY - 3]`, `z 
 4. **`paint`:** Recolors existing solid non-bedrock voxels inside the brush volume to the active material without altering geometry.
 5. **`raise`:** Raises each terrain column inside horizontal `radius` by `+1` voxel (preserving top material and backfilling `DIRT`/`ROCK`).
 6. **`flatten`:** Locks `targetY` on `pointerdown` and brings every column inside horizontal `radius` toward `targetY` (filling below, clearing above); dragging raycasts against the locked horizontal plane `y = targetY` for effortless bridges and flat plateaus.
-7. **`spawn`:** Left-click dry top-facing surface (`hitNormal.y > 0.5`) to place a `CustomSpawnPin` (`teamIndex: null | 0..3`, max 20 pins), or Left-click an existing pin within `1.8` voxels (or press `[Delete]`/`[Backspace]` while hovering it, or click `×` in the Spawn list) to delete it. Right-drag stays strictly reserved for camera orbit.
+7. **`spawn`:** Left-click dry top-facing surface (`hitNormal.y > 0.5`) to place a `CustomSpawnPin` (`teamIndex: null | 0..3`, max 20 pins; `3` clear `AIR` voxels above the floor guarantees `>= 0.6` physics headroom for `UNIT_COLLISION_RADIUS = 1.2` across all 16 nations, including inside caves), or Left-click an existing pin within `1.8` voxels (or press `[Delete]`/`[Backspace]` while hovering it, or click `×` in the Spawn list) to delete it. Reject placing a second pin within `< 2.5` voxels of an existing pin so countryballs never spawn overlapping. Right-drag stays strictly reserved for camera orbit.
 
 - **Shapes & Radius:** `sphere`, `cube`, `cylinder`; radius `1..10` (`[` / `]` or slider).
 - **Smart Surface Auto-Grass (default ON for `add`/`raise`):** When stamping `GRASS`, places `GRASS` only on exposed top voxels and `DIRT`/`ROCK` below, plus runs a local bounding-box post-pass converting any newly buried `GRASS` (solid voxel directly above) to `DIRT` so buried grass never appears inside tunnels or craters!
@@ -108,7 +108,7 @@ All voxel edits clamp to `x ∈ [1 .. sizeX - 2]`, `y ∈ [1 .. sizeY - 3]`, `z 
 ## 4. 3D Viewport Interaction, `EditorRenderer`, `EditorOverlay` & Match Flow
 
 ### 3D Editor Visuals (`src/render/EditorRenderer.ts`)
-- **Ghost Brush Cursor:** Translucent `Sphere` / `Box` / `Cylinder` + crisp wireframe outline tinted by active tool (`add` emerald, `carve`/`tunnel` crimson, `paint` active swatch color, `raise`/`flatten` amber), updated on hover via `raycastVoxels`, falling back to horizontal ray-plane intersection at `y = Math.floor(waterLevel)` over empty ocean (or `y = flattenTargetY` during a `flatten` drag).
+- **Ghost Brush Cursor:** Translucent `Sphere` / `Box` / `Cylinder` + crisp wireframe outline tinted by active tool (`add` emerald, `carve`/`tunnel` crimson, `paint` active swatch color, `raise`/`flatten` amber), updated on hover via `raycastVoxels`. Because `y = 0` is solid `BEDROCK` across the entire board, for `add`, `raise`, and `flatten` whenever `!hit.hit || hit.point.y < waterLevel`, intersect the camera ray with the horizontal plane `y = Math.floor(waterLevel)` (or locked `y = flattenTargetY` during a `flatten` drag) so sculpting on Blank Ocean immediately builds dry land right at sea level!
 - **Interior X-Ray Cutaway (`[X]`):** Reuses `diorama.fogTexture.setCutaway(true, cursorPos)` when toggled ON in the editor so players can inspect caves & underground bunkers while sculpting (strictly reset to `false` on exit).
 - **3D Spawn Pin Markers:** Color-coded pole + glowing base ring + pennant flag (`TEAM_COLORS[teamIndex]` for Teams 1–4, gold/white for `"Any Team"`), turning pulsing red with warning ring whenever `validateSpawnPin(pin)` reports invalid. Strict `.dispose()` on all geometries/materials.
 
@@ -125,12 +125,12 @@ All voxel edits clamp to `x ∈ [1 .. sizeX - 2]`, `y ∈ [1 .. sizeY - 3]`, `z 
 - **`EditorOverlay` Layout (`pointer-events: none` backdrop, `pointer-events: auto` panels):**
   - **Compact Top Bar (fits cleanly down to `1024px`):** Map Name input, Undo / Redo, **Save**, **Export**, **Import**, **Play Map** (primary CTA), **Back**.
   - **Left Tool Rail:** 7 tools (`Add`, `Carve`, `Tunnel`, `Paint`, `Raise`, `Flatten`, `Spawn`), Shape pills (`Sphere / Cube / Cylinder`), Radius slider (`1–10`), Material swatches (`Grass / Dirt / Rock / Sand / Snow / Charred`), context toggles (`Auto-Grass`, `Tunnel: Level / Free 3D`, `Spawn Team: Any / T1–T4`, `X-Ray [X]`).
-  - **Collapsible Right Map Panel:** Map Size (`Small / Medium / Large`), Biome (`Temperate / Alpine / Desert / Volcanic`), Water Level slider (`2..14` — live ocean preview on `input`, single undo entry + walnut frame height rebuild on `change`), Starter Templates (`Procedural`, `Flat Island`, `Blank Ocean`), and Spawn Pins list (`×` delete + validity badges).
+  - **Collapsible Right Map Panel:** Map Size (`Small / Medium / Large`), Biome (`Temperate / Alpine / Desert / Volcanic` — changing Biome calls `diorama.mesher.setBiome(biome)` AND `session.grid.markAllDirty()` so baked chunk vertex colors repaint immediately and marks `session.dirty = true`), Water Level slider (`2..14` — live ocean preview on `input`, single undo entry + walnut frame height rebuild on `change`), Starter Templates (`Procedural`, `Flat Island`, `Blank Ocean`), and Spawn Pins list (`×` delete + validity badges).
   - **Bottom Status Strip:** Live cursor `(x, y, z)`, Spawn Pin count (`valid / total`), unsaved badge, inline toast feedback, and compact controls hint.
 - **Setup & Match Integration:**
   - `SetupOverlay` adds a **`Level Editor`** button in the header and a **Map Source** section (`Procedural Island` vs. **Custom Maps** list with live 3D diorama preview, `Edit`, `Import .cbmap`, and `Delete`).
   - Clicking **"Play Map"** checks `hasPlayableDryLand(2)` (showing an inline toast if empty ocean), keeps the live `EditorSession` in memory, and launches `MatchEngine` with `editorSession.grid.clone()`.
-  - `EndOverlay` (Pause & Match Over) shows **"Edit Map"** whenever playing a custom map — returning straight to the preserved `EditorSession` (with unsaved edits + Undo history intact!) or loading the saved custom map if launched from Setup.
+  - `EndOverlay` (Pause & Match Over) adapts cleanly when playing a custom map (`isCustomMap`): Match Over shows **`Rematch (Same Map)`** (`onRestartSameSeed()`, reloading the un-cratered custom grid clone) + **`Edit Map`** + **`Back to Setup`**; Pause renames `"Restart Same Seed"` → `"Restart Custom Map"` and adds **`Edit Map`** — returning straight to the preserved `EditorSession` (with unsaved edits + Undo history intact!) or loading the saved custom map if launched from Setup.
 
 ---
 

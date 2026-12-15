@@ -70,6 +70,8 @@ class FakeElement {
   max = '';
   step = '';
   maxLength = 0;
+  accept = '';
+  files: Array<{ text: () => Promise<string> }> | null = null;
   offsetWidth = 0;
   offsetHeight = 0;
   blurCount = 0;
@@ -760,5 +762,186 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     expect(fpsBtn.disabled).toBe(true);
 
     hud.dispose();
+  });
+});
+
+describe('SetupOverlay Custom Maps & EndOverlay Edit Map controls', () => {
+  const originalDocument = (globalThis as { document?: unknown }).document;
+
+  beforeEach(() => {
+    (globalThis as { document?: unknown }).document = createFakeDocument();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    (globalThis as { document?: unknown }).document = originalDocument;
+  });
+
+  it('SetupOverlay exposes Level Editor button, Custom Maps library, disables procedural fields on custom select, and blurs buttons', async () => {
+    const root = new FakeElement('div');
+    const onOpenEditor = vi.fn();
+    const onSelectCustomMap = vi.fn();
+    const onEditCustomMap = vi.fn();
+    const onDeleteCustomMap = vi.fn();
+    const onImportCustomMapFile = vi.fn();
+
+    const setup = new SetupOverlay(root as unknown as HTMLElement, {
+      onPreviewChange: vi.fn(),
+      onStartMatch: vi.fn(),
+      onOpenEditor,
+      onSelectCustomMap,
+      onEditCustomMap,
+      onDeleteCustomMap,
+      onImportCustomMapFile,
+    });
+
+    const editorBtn = root.find((el) => el.classList.contains('setup-editor-btn'))!;
+    expect(editorBtn).toBeDefined();
+    expect(editorBtn.textContent).toContain('Level Editor');
+    editorBtn.click();
+    expect(onOpenEditor).toHaveBeenCalledTimes(1);
+    expect(editorBtn.blurCount).toBe(1);
+
+    setup.setCustomMaps(
+      [
+        {
+          id: 'map_alpha',
+          name: 'Bunker Ridge',
+          mapSize: 'small',
+          biome: 'alpine',
+          waterLevel: 6.5,
+          spawnCount: 4,
+          updatedAt: 1000,
+        },
+        {
+          id: 'map_beta',
+          name: 'Volcano Ring',
+          mapSize: 'large',
+          biome: 'volcanic',
+          waterLevel: 8.0,
+          spawnCount: 2,
+          updatedAt: 900,
+        },
+      ],
+      null,
+    );
+
+    const alphaSelectBtn = root.find((el) => el.dataset.customMapId === 'map_alpha')!;
+    expect(alphaSelectBtn).toBeDefined();
+    alphaSelectBtn.click();
+    expect(onSelectCustomMap).toHaveBeenCalledWith('map_alpha');
+    expect(alphaSelectBtn.blurCount).toBe(1);
+
+    // Selecting a custom map disables procedural controls visually & functionally
+    const seedInput = root.find((el) => el.classList.contains('seed-input'))!;
+    const atollBtn = root.find((el) => el.dataset.preset === 'atoll')!;
+    expect(seedInput.disabled).toBe(true);
+    expect(atollBtn.disabled).toBe(true);
+    expect(setup.getCurrentConfig().customMapId).toBe('map_alpha');
+    expect(setup.getCurrentConfig().customMapName).toBe('Bunker Ridge');
+
+    // Edit & Delete buttons on custom map chips
+    const editAlphaBtn = root.find((el) => el.dataset.editCustomMap === 'map_alpha')!;
+    editAlphaBtn.click();
+    expect(onEditCustomMap).toHaveBeenCalledWith('map_alpha');
+    expect(editAlphaBtn.blurCount).toBe(1);
+
+    const deleteBetaBtn = root.find((el) => el.dataset.deleteCustomMap === 'map_beta')!;
+    deleteBetaBtn.click();
+    expect(onDeleteCustomMap).toHaveBeenCalledWith('map_beta');
+    expect(deleteBetaBtn.blurCount).toBe(1);
+
+    // Import .cbmap file input
+    const importInput = root.find((el) => el.tagName === 'INPUT' && el.type === 'file')!;
+    importInput.files = [{ text: async () => '{"version":1,"id":"imp"}' }];
+    importInput.dispatch('change');
+    await Promise.resolve();
+    expect(onImportCustomMapFile).toHaveBeenCalledWith('{"version":1,"id":"imp"}');
+
+    // Switching back to Procedural Island re-enables procedural controls
+    const procBtn = root.find((el) => el.dataset.customMap === 'procedural')!;
+    procBtn.click();
+    expect(onSelectCustomMap).toHaveBeenCalledWith(null);
+    expect(procBtn.blurCount).toBe(1);
+    expect(seedInput.disabled).toBe(false);
+    expect(atollBtn.disabled).toBe(false);
+    expect(setup.getCurrentConfig().customMapId).toBeUndefined();
+
+    setup.dispose();
+  });
+
+  it('EndOverlay shows Restart Custom Map & Edit Map in pause and Rematch (Same Map) & Edit Map in match over', () => {
+    const parent = new FakeElement('div');
+    const onRestartSameSeed = vi.fn();
+    const onEditMap = vi.fn();
+    const onBackToSetup = vi.fn();
+
+    const overlay = new EndOverlay(parent as unknown as HTMLElement, {
+      onResume: vi.fn(),
+      onRestartSameSeed,
+      onNewIsland: vi.fn(),
+      onBackToSetup,
+      onEditMap,
+      onVolumeChange: vi.fn(),
+      onMuteToggle: vi.fn(),
+    });
+
+    // Pause on custom map
+    overlay.showPause(0.8, false, true);
+    const restartCustomBtn = parent.find(
+      (el) => el.tagName === 'BUTTON' && el.textContent === 'Restart Custom Map',
+    )!;
+    const pauseEditBtn = parent.find(
+      (el) => el.tagName === 'BUTTON' && el.textContent === 'Edit Map',
+    )!;
+    expect(restartCustomBtn).toBeDefined();
+    expect(pauseEditBtn).toBeDefined();
+
+    restartCustomBtn.click();
+    expect(onRestartSameSeed).toHaveBeenCalledTimes(1);
+    expect(restartCustomBtn.blurCount).toBe(1);
+
+    pauseEditBtn.click();
+    expect(onEditMap).toHaveBeenCalledTimes(1);
+    expect(pauseEditBtn.blurCount).toBe(1);
+
+    // Match Over on custom map
+    const customEngine = new MatchEngine(
+      makeTestConfig({
+        customMapId: 'map_custom_1',
+        customMapName: 'Bunker Ridge',
+      }),
+    );
+    customEngine.phase = 'MATCH_OVER';
+    customEngine.winnerTeamIndex = 0;
+    overlay.showMatchOver(customEngine);
+
+    const rematchSameBtn = parent.find(
+      (el) => el.tagName === 'BUTTON' && el.textContent === 'Rematch (Same Map)',
+    )!;
+    const endEditBtn = parent.find(
+      (el) => el.tagName === 'BUTTON' && el.textContent === 'Edit Map',
+    )!;
+    const backBtn = parent.find(
+      (el) => el.tagName === 'BUTTON' && el.textContent === 'Back to Setup',
+    )!;
+
+    expect(rematchSameBtn).toBeDefined();
+    expect(endEditBtn).toBeDefined();
+    expect(backBtn).toBeDefined();
+
+    rematchSameBtn.click();
+    expect(onRestartSameSeed).toHaveBeenCalledTimes(2);
+    expect(rematchSameBtn.blurCount).toBe(1);
+
+    endEditBtn.click();
+    expect(onEditMap).toHaveBeenCalledTimes(2);
+    expect(endEditBtn.blurCount).toBe(1);
+
+    backBtn.click();
+    expect(onBackToSetup).toHaveBeenCalledTimes(1);
+    expect(backBtn.blurCount).toBe(1);
+
+    overlay.dispose();
   });
 });

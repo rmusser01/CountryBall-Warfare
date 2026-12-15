@@ -1,0 +1,1023 @@
+import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../sim/editor/CustomMapFormat';
+import type { EditorSession, EditorStarterId, SpawnPinStatus } from '../sim/editor/EditorSession';
+import type { BrushShape, EditorToolId, TunnelMode } from '../sim/editor/VoxelBrush';
+import {
+  MAP_SIZE_PRESETS,
+  TEAM_COLORS,
+  VoxelMaterial,
+  type BiomeId,
+  type MapSizeId,
+  type Vec3,
+} from '../sim/game/Types';
+
+export interface EditorOverlayCallbacks {
+  onNameChange: (name: string) => void;
+  onSelectTool: (tool: EditorToolId) => void;
+  onSelectShape: (shape: BrushShape) => void;
+  onRadiusChange: (radius: number) => void;
+  onSelectMaterial: (material: VoxelMaterial) => void;
+  onToggleAutoGrass: (enabled: boolean) => void;
+  onToggleTunnelMode: (mode: TunnelMode) => void;
+  onSelectSpawnTeam: (teamIndex: number | null) => void;
+  onToggleXray: () => void;
+  onSelectMapSize: (size: MapSizeId) => void;
+  onSelectBiome: (biome: BiomeId) => void;
+  onWaterPreview: (waterLevel: number) => void;
+  onWaterCommit: (beforeY: number, afterY: number) => void;
+  onApplyTemplate: (template: EditorStarterId) => void;
+  onRemoveSpawn: (spawnId: string) => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  onSave: () => void;
+  onExport: () => void;
+  onImportFile: (rawJson: string) => void;
+  onPlayMap: () => void;
+  onBackToSetup: () => void;
+}
+
+const TOOLS: ReadonlyArray<{ id: EditorToolId; hotkey: string; label: string; title: string }> = [
+  { id: 'add', hotkey: '1', label: 'Add', title: 'Add voxels (Hotkey 1)' },
+  { id: 'carve', hotkey: '2', label: 'Carve', title: 'Carve voxels away (Hotkey 2)' },
+  { id: 'tunnel', hotkey: '3', label: 'Tunnel', title: 'Bore a tunnel into terrain (Hotkey 3)' },
+  { id: 'paint', hotkey: '4', label: 'Paint', title: 'Paint surface material (Hotkey 4)' },
+  { id: 'raise', hotkey: '5', label: 'Raise', title: 'Raise terrain columns (Hotkey 5)' },
+  { id: 'flatten', hotkey: '6', label: 'Flatten', title: 'Flatten terrain to clicked height (Hotkey 6)' },
+  { id: 'spawn', hotkey: '7', label: 'Spawn', title: 'Place or remove Spawn Pins (Hotkey 7)' },
+];
+
+const SHAPES: ReadonlyArray<{ id: BrushShape; label: string }> = [
+  { id: 'sphere', label: 'Sphere' },
+  { id: 'cube', label: 'Cube' },
+  { id: 'cylinder', label: 'Cylinder' },
+];
+
+const MATERIALS: ReadonlyArray<{ id: VoxelMaterial; label: string }> = [
+  { id: VoxelMaterial.GRASS, label: 'Grass' },
+  { id: VoxelMaterial.DIRT, label: 'Dirt' },
+  { id: VoxelMaterial.ROCK, label: 'Rock' },
+  { id: VoxelMaterial.SAND, label: 'Sand' },
+  { id: VoxelMaterial.SNOW, label: 'Snow' },
+  { id: VoxelMaterial.CHARRED, label: 'Charred' },
+];
+
+const SWATCH_COLORS_BY_BIOME: Record<BiomeId, Record<number, string>> = {
+  temperate: {
+    [VoxelMaterial.GRASS]: '#5eb842',
+    [VoxelMaterial.DIRT]: '#9a6b42',
+    [VoxelMaterial.ROCK]: '#7b848e',
+    [VoxelMaterial.SAND]: '#e6cc86',
+    [VoxelMaterial.SNOW]: '#edf4fa',
+    [VoxelMaterial.CHARRED]: '#3a3638',
+  },
+  alpine: {
+    [VoxelMaterial.GRASS]: '#4f8f52',
+    [VoxelMaterial.DIRT]: '#7d644d',
+    [VoxelMaterial.ROCK]: '#6f7a88',
+    [VoxelMaterial.SAND]: '#b7b09d',
+    [VoxelMaterial.SNOW]: '#f2f7fc',
+    [VoxelMaterial.CHARRED]: '#34343a',
+  },
+  desert: {
+    [VoxelMaterial.GRASS]: '#8fa848',
+    [VoxelMaterial.DIRT]: '#c27e49',
+    [VoxelMaterial.ROCK]: '#9c6644',
+    [VoxelMaterial.SAND]: '#e8c374',
+    [VoxelMaterial.SNOW]: '#f2ece1',
+    [VoxelMaterial.CHARRED]: '#3c302c',
+  },
+  volcanic: {
+    [VoxelMaterial.GRASS]: '#5f6b47',
+    [VoxelMaterial.DIRT]: '#b84a27',
+    [VoxelMaterial.ROCK]: '#4f535b',
+    [VoxelMaterial.SAND]: '#6b6560',
+    [VoxelMaterial.SNOW]: '#cfd4db',
+    [VoxelMaterial.CHARRED]: '#2b272c',
+  },
+};
+
+const MAP_SIZES: ReadonlyArray<{ id: MapSizeId; shortLabel: string }> = [
+  { id: 'small', shortLabel: 'Small' },
+  { id: 'medium', shortLabel: 'Medium' },
+  { id: 'large', shortLabel: 'Large' },
+];
+
+const BIOMES: ReadonlyArray<{ id: BiomeId; label: string }> = [
+  { id: 'temperate', label: 'Temperate' },
+  { id: 'alpine', label: 'Alpine' },
+  { id: 'desert', label: 'Desert' },
+  { id: 'volcanic', label: 'Volcanic' },
+];
+
+const TEMPLATES: ReadonlyArray<{ id: EditorStarterId; label: string }> = [
+  { id: 'procedural', label: 'Procedural' },
+  { id: 'flat', label: 'Flat Island' },
+  { id: 'ocean', label: 'Blank Ocean' },
+];
+
+const SPAWN_TEAM_OPTIONS: ReadonlyArray<{ value: number | null; key: string; label: string; color?: string }> = [
+  { value: null, key: 'any', label: 'Any' },
+  { value: 0, key: '0', label: 'T1', color: TEAM_COLORS[0] },
+  { value: 1, key: '1', label: 'T2', color: TEAM_COLORS[1] },
+  { value: 2, key: '2', label: 'T3', color: TEAM_COLORS[2] },
+  { value: 3, key: '3', label: 'T4', color: TEAM_COLORS[3] },
+];
+
+const TOAST_DURATION_MS = 3200;
+
+function blurTarget(e: Event): void {
+  const el = e.currentTarget as HTMLElement | null;
+  if (el && typeof el.blur === 'function') {
+    el.blur();
+  }
+}
+
+function bindButtonClick(btn: HTMLButtonElement, handler: (e: Event) => void): void {
+  btn.addEventListener('click', (e) => {
+    blurTarget(e);
+    handler(e);
+  });
+}
+
+function readFileText(file: File, onText: (text: string) => void): void {
+  if (typeof file.text === 'function') {
+    void file.text().then(onText);
+    return;
+  }
+  if (typeof FileReader !== 'undefined') {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onText(reader.result);
+      }
+    };
+    reader.readAsText(file);
+  }
+}
+
+function formatSpawnStatusBadge(status: SpawnPinStatus): { text: string; cls: string } {
+  switch (status) {
+    case 'valid':
+      return { text: 'OK', cls: 'valid' };
+    case 'submerged':
+      return { text: 'Wet', cls: 'invalid' };
+    case 'blocked':
+      return { text: 'Blocked', cls: 'invalid' };
+    case 'out_of_bounds':
+      return { text: 'OOB', cls: 'invalid' };
+  }
+}
+
+export class EditorOverlay {
+  private readonly parent: HTMLElement;
+  private readonly callbacks: EditorOverlayCallbacks;
+  private readonly root: HTMLDivElement;
+
+  private open = false;
+  private rightCollapsed = false;
+  private lastAutoGrass = true;
+  private lastSyncedWaterLevel = 6.0;
+  private waterBefore: number | null = null;
+  private waterDragging = false;
+  private lastSpawnSignature = '';
+  private toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+  // Top Bar refs
+  private nameInput!: HTMLInputElement;
+  private undoBtn!: HTMLButtonElement;
+  private redoBtn!: HTMLButtonElement;
+  private importFileInput!: HTMLInputElement;
+
+  // Left Tool Rail refs
+  private readonly toolButtons = new Map<EditorToolId, HTMLButtonElement>();
+  private readonly shapeButtons = new Map<BrushShape, HTMLButtonElement>();
+  private readonly materialButtons = new Map<VoxelMaterial, HTMLButtonElement>();
+  private readonly materialChips = new Map<VoxelMaterial, HTMLSpanElement>();
+  private readonly tunnelButtons = new Map<TunnelMode, HTMLButtonElement>();
+  private readonly spawnTeamButtons = new Map<string, HTMLButtonElement>();
+  private shapeGroupEl!: HTMLDivElement;
+  private radiusGroupEl!: HTMLDivElement;
+  private radiusSlider!: HTMLInputElement;
+  private radiusReadoutEl!: HTMLSpanElement;
+  private materialGroupEl!: HTMLDivElement;
+  private autoGrassGroupEl!: HTMLDivElement;
+  private autoGrassBtn!: HTMLButtonElement;
+  private tunnelGroupEl!: HTMLDivElement;
+  private spawnTeamGroupEl!: HTMLDivElement;
+  private xrayBtn!: HTMLButtonElement;
+
+  // Right Map Panel refs
+  private rightPanelEl!: HTMLElement;
+  private rightBodyEl!: HTMLDivElement;
+  private rightToggleBtn!: HTMLButtonElement;
+  private readonly mapSizeButtons = new Map<MapSizeId, HTMLButtonElement>();
+  private readonly biomeButtons = new Map<BiomeId, HTMLButtonElement>();
+  private waterSlider!: HTMLInputElement;
+  private waterReadoutEl!: HTMLSpanElement;
+  private spawnListHeadingEl!: HTMLSpanElement;
+  private spawnListEl!: HTMLDivElement;
+
+  // Bottom Status Strip refs
+  private cursorCoordsEl!: HTMLSpanElement;
+  private statusSpawnsEl!: HTMLSpanElement;
+  private dirtyBadgeEl!: HTMLSpanElement;
+  private toastEl!: HTMLSpanElement;
+
+  constructor(parent: HTMLElement, callbacks: EditorOverlayCallbacks) {
+    this.parent = parent;
+    this.callbacks = callbacks;
+
+    this.root = document.createElement('div');
+    this.root.className = 'editor-overlay';
+    this.root.style.display = 'none';
+
+    this.buildDom();
+    this.parent.appendChild(this.root);
+  }
+
+  private buildDom(): void {
+    this.root.appendChild(this.buildTopBar());
+    this.root.appendChild(this.buildLeftToolRail());
+    this.root.appendChild(this.buildRightMapPanel());
+    this.root.appendChild(this.buildBottomStatusBar());
+  }
+
+  private buildTopBar(): HTMLElement {
+    const bar = document.createElement('header');
+    bar.className = 'editor-topbar';
+
+    // Map Name Input
+    this.nameInput = document.createElement('input');
+    this.nameInput.type = 'text';
+    this.nameInput.className = 'setup-input editor-name-input';
+    this.nameInput.maxLength = 40;
+    this.nameInput.placeholder = 'Untitled Island';
+    this.nameInput.setAttribute('aria-label', 'Map Name');
+    this.nameInput.addEventListener('input', () => {
+      this.callbacks.onNameChange(this.nameInput.value);
+    });
+    bar.appendChild(this.nameInput);
+
+    // Undo / Redo group
+    const historyGroup = document.createElement('div');
+    historyGroup.className = 'editor-topbar-group';
+
+    this.undoBtn = document.createElement('button');
+    this.undoBtn.type = 'button';
+    this.undoBtn.className = 'btn btn-sm editor-undo-btn';
+    this.undoBtn.textContent = '↶ Undo (0)';
+    this.undoBtn.title = 'Undo (Ctrl+Z)';
+    this.undoBtn.disabled = true;
+    bindButtonClick(this.undoBtn, () => this.callbacks.onUndo());
+
+    this.redoBtn = document.createElement('button');
+    this.redoBtn.type = 'button';
+    this.redoBtn.className = 'btn btn-sm editor-redo-btn';
+    this.redoBtn.textContent = '↷ Redo (0)';
+    this.redoBtn.title = 'Redo (Ctrl+Y / Ctrl+Shift+Z)';
+    this.redoBtn.disabled = true;
+    bindButtonClick(this.redoBtn, () => this.callbacks.onRedo());
+
+    historyGroup.appendChild(this.undoBtn);
+    historyGroup.appendChild(this.redoBtn);
+    bar.appendChild(historyGroup);
+
+    // Persistence group: Save, Export, Import .cbmap
+    const fileGroup = document.createElement('div');
+    fileGroup.className = 'editor-topbar-group';
+
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'btn btn-sm editor-save-btn';
+    saveBtn.textContent = 'Save';
+    saveBtn.title = 'Save to browser library (Ctrl+S)';
+    bindButtonClick(saveBtn, () => this.callbacks.onSave());
+
+    const exportBtn = document.createElement('button');
+    exportBtn.type = 'button';
+    exportBtn.className = 'btn btn-sm editor-export-btn';
+    exportBtn.textContent = 'Export';
+    exportBtn.title = 'Download .cbmap file';
+    bindButtonClick(exportBtn, () => this.callbacks.onExport());
+
+    this.importFileInput = document.createElement('input');
+    this.importFileInput.type = 'file';
+    this.importFileInput.accept = '.cbmap,.json,application/json';
+    this.importFileInput.className = 'editor-file-input';
+    this.importFileInput.style.display = 'none';
+    this.importFileInput.addEventListener('change', () => {
+      const files = this.importFileInput.files;
+      const file = files && files.length > 0 ? files[0] : null;
+      if (file) {
+        readFileText(file, (rawJson) => {
+          this.callbacks.onImportFile(rawJson);
+        });
+      }
+      this.importFileInput.value = '';
+    });
+
+    const importBtn = document.createElement('button');
+    importBtn.type = 'button';
+    importBtn.className = 'btn btn-sm editor-import-btn';
+    importBtn.textContent = 'Import .cbmap';
+    importBtn.title = 'Import a .cbmap file';
+    bindButtonClick(importBtn, () => {
+      this.importFileInput.click();
+    });
+
+    fileGroup.appendChild(saveBtn);
+    fileGroup.appendChild(exportBtn);
+    fileGroup.appendChild(importBtn);
+    fileGroup.appendChild(this.importFileInput);
+    bar.appendChild(fileGroup);
+
+    // Primary Play Map + Back group
+    const navGroup = document.createElement('div');
+    navGroup.className = 'editor-topbar-group editor-topbar-right';
+
+    const playBtn = document.createElement('button');
+    playBtn.type = 'button';
+    playBtn.className = 'btn btn-primary btn-sm editor-play-btn';
+    playBtn.textContent = '▶ Play Map';
+    playBtn.title = 'Test and play this custom map';
+    bindButtonClick(playBtn, () => this.callbacks.onPlayMap());
+
+    const backBtn = document.createElement('button');
+    backBtn.type = 'button';
+    backBtn.className = 'btn btn-sm editor-back-btn';
+    backBtn.textContent = '← Back';
+    backBtn.title = 'Return to Setup';
+    bindButtonClick(backBtn, () => this.callbacks.onBackToSetup());
+
+    navGroup.appendChild(playBtn);
+    navGroup.appendChild(backBtn);
+    bar.appendChild(navGroup);
+
+    return bar;
+  }
+
+  private buildLeftToolRail(): HTMLElement {
+    const rail = document.createElement('aside');
+    rail.className = 'editor-left-rail';
+
+    // 7 Sculpting / Placement Tools
+    const toolsSection = document.createElement('div');
+    toolsSection.className = 'editor-rail-section';
+    const toolsLabel = document.createElement('div');
+    toolsLabel.className = 'editor-section-label';
+    toolsLabel.textContent = 'Tools';
+    const toolsGrid = document.createElement('div');
+    toolsGrid.className = 'editor-tool-grid';
+
+    for (const tool of TOOLS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'editor-tool-btn';
+      btn.dataset.editorTool = tool.id;
+      btn.title = tool.title;
+
+      const keySpan = document.createElement('span');
+      keySpan.className = 'editor-tool-key';
+      keySpan.textContent = tool.hotkey;
+
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'editor-tool-name';
+      nameSpan.textContent = tool.label;
+
+      btn.appendChild(keySpan);
+      btn.appendChild(nameSpan);
+      bindButtonClick(btn, () => this.callbacks.onSelectTool(tool.id));
+
+      this.toolButtons.set(tool.id, btn);
+      toolsGrid.appendChild(btn);
+    }
+
+    toolsSection.appendChild(toolsLabel);
+    toolsSection.appendChild(toolsGrid);
+    rail.appendChild(toolsSection);
+
+    // Brush Shape (3 pills)
+    this.shapeGroupEl = document.createElement('div');
+    this.shapeGroupEl.className = 'editor-rail-section';
+    const shapeLabel = document.createElement('div');
+    shapeLabel.className = 'editor-section-label';
+    shapeLabel.textContent = 'Brush Shape';
+    const shapePills = document.createElement('div');
+    shapePills.className = 'pill-group editor-pill-row';
+
+    for (const shape of SHAPES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn editor-pill-sm';
+      btn.dataset.brushShape = shape.id;
+      btn.textContent = shape.label;
+      bindButtonClick(btn, () => this.callbacks.onSelectShape(shape.id));
+      this.shapeButtons.set(shape.id, btn);
+      shapePills.appendChild(btn);
+    }
+
+    this.shapeGroupEl.appendChild(shapeLabel);
+    this.shapeGroupEl.appendChild(shapePills);
+    rail.appendChild(this.shapeGroupEl);
+
+    // Brush Radius slider (1-10)
+    this.radiusGroupEl = document.createElement('div');
+    this.radiusGroupEl.className = 'editor-rail-section';
+    const radiusHead = document.createElement('div');
+    radiusHead.className = 'editor-slider-head';
+    const radiusLabel = document.createElement('span');
+    radiusLabel.className = 'editor-section-label';
+    radiusLabel.textContent = 'Radius [ / ]';
+    this.radiusReadoutEl = document.createElement('span');
+    this.radiusReadoutEl.className = 'editor-slider-value';
+    this.radiusReadoutEl.textContent = '3v';
+    radiusHead.appendChild(radiusLabel);
+    radiusHead.appendChild(this.radiusReadoutEl);
+
+    this.radiusSlider = document.createElement('input');
+    this.radiusSlider.type = 'range';
+    this.radiusSlider.className = 'editor-slider editor-radius-slider';
+    this.radiusSlider.min = '1';
+    this.radiusSlider.max = '10';
+    this.radiusSlider.step = '1';
+    this.radiusSlider.value = '3';
+    this.radiusSlider.setAttribute('aria-label', 'Brush Radius');
+    this.radiusSlider.addEventListener('input', () => {
+      const next = Number(this.radiusSlider.value);
+      this.radiusReadoutEl.textContent = `${next}v`;
+      this.callbacks.onRadiusChange(next);
+    });
+
+    this.radiusGroupEl.appendChild(radiusHead);
+    this.radiusGroupEl.appendChild(this.radiusSlider);
+    rail.appendChild(this.radiusGroupEl);
+
+    // 6 Material Swatches
+    this.materialGroupEl = document.createElement('div');
+    this.materialGroupEl.className = 'editor-rail-section';
+    const matLabel = document.createElement('div');
+    matLabel.className = 'editor-section-label';
+    matLabel.textContent = 'Material';
+    const matGrid = document.createElement('div');
+    matGrid.className = 'editor-material-grid';
+
+    for (const mat of MATERIALS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'material-swatch';
+      btn.dataset.material = String(mat.id);
+      btn.title = mat.label;
+
+      const chip = document.createElement('span');
+      chip.className = 'material-swatch-chip';
+      chip.style.backgroundColor = SWATCH_COLORS_BY_BIOME.temperate[mat.id];
+
+      const label = document.createElement('span');
+      label.className = 'material-swatch-label';
+      label.textContent = mat.label;
+
+      btn.appendChild(chip);
+      btn.appendChild(label);
+      bindButtonClick(btn, () => this.callbacks.onSelectMaterial(mat.id));
+
+      this.materialButtons.set(mat.id, btn);
+      this.materialChips.set(mat.id, chip);
+      matGrid.appendChild(btn);
+    }
+
+    this.materialGroupEl.appendChild(matLabel);
+    this.materialGroupEl.appendChild(matGrid);
+    rail.appendChild(this.materialGroupEl);
+
+    // Contextual Toggle: Auto-Grass
+    this.autoGrassGroupEl = document.createElement('div');
+    this.autoGrassGroupEl.className = 'editor-rail-section';
+    this.autoGrassBtn = document.createElement('button');
+    this.autoGrassBtn.type = 'button';
+    this.autoGrassBtn.className = 'pill-btn editor-toggle-btn editor-autograss-btn';
+    this.autoGrassBtn.textContent = 'Auto-Grass: ON';
+    this.autoGrassBtn.title = 'Automatically cap exposed tops with grass and bury grass under dirt';
+    bindButtonClick(this.autoGrassBtn, () => {
+      this.callbacks.onToggleAutoGrass(!this.lastAutoGrass);
+    });
+    this.autoGrassGroupEl.appendChild(this.autoGrassBtn);
+    rail.appendChild(this.autoGrassGroupEl);
+
+    // Contextual Toggle: Tunnel Mode (Level / Free 3D)
+    this.tunnelGroupEl = document.createElement('div');
+    this.tunnelGroupEl.className = 'editor-rail-section';
+    const tunnelLabel = document.createElement('div');
+    tunnelLabel.className = 'editor-section-label';
+    tunnelLabel.textContent = 'Tunnel Axis';
+    const tunnelPills = document.createElement('div');
+    tunnelPills.className = 'pill-group editor-pill-row';
+
+    const tunnelModes: ReadonlyArray<{ id: TunnelMode; label: string }> = [
+      { id: 'level', label: 'Level' },
+      { id: 'free', label: 'Free 3D' },
+    ];
+    for (const mode of tunnelModes) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn editor-pill-sm';
+      btn.dataset.tunnelMode = mode.id;
+      btn.textContent = mode.label;
+      bindButtonClick(btn, () => this.callbacks.onToggleTunnelMode(mode.id));
+      this.tunnelButtons.set(mode.id, btn);
+      tunnelPills.appendChild(btn);
+    }
+
+    this.tunnelGroupEl.appendChild(tunnelLabel);
+    this.tunnelGroupEl.appendChild(tunnelPills);
+    rail.appendChild(this.tunnelGroupEl);
+
+    // Contextual Toggle: Spawn Team (Any / T1-T4)
+    this.spawnTeamGroupEl = document.createElement('div');
+    this.spawnTeamGroupEl.className = 'editor-rail-section';
+    const spawnTeamLabel = document.createElement('div');
+    spawnTeamLabel.className = 'editor-section-label';
+    spawnTeamLabel.textContent = 'Spawn Team';
+    const spawnTeamPills = document.createElement('div');
+    spawnTeamPills.className = 'pill-group editor-pill-row';
+
+    for (const opt of SPAWN_TEAM_OPTIONS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn editor-pill-sm';
+      btn.dataset.spawnTeam = opt.key;
+
+      if (opt.color) {
+        const dot = document.createElement('span');
+        dot.className = 'editor-team-dot';
+        dot.style.backgroundColor = opt.color;
+        btn.appendChild(dot);
+      }
+
+      const txt = document.createElement('span');
+      txt.textContent = opt.label;
+      btn.appendChild(txt);
+
+      bindButtonClick(btn, () => this.callbacks.onSelectSpawnTeam(opt.value));
+      this.spawnTeamButtons.set(opt.key, btn);
+      spawnTeamPills.appendChild(btn);
+    }
+
+    this.spawnTeamGroupEl.appendChild(spawnTeamLabel);
+    this.spawnTeamGroupEl.appendChild(spawnTeamPills);
+    rail.appendChild(this.spawnTeamGroupEl);
+
+    // X-Ray [X] toggle (always visible in tool rail)
+    const xraySection = document.createElement('div');
+    xraySection.className = 'editor-rail-section editor-xray-section';
+    this.xrayBtn = document.createElement('button');
+    this.xrayBtn.type = 'button';
+    this.xrayBtn.className = 'pill-btn editor-toggle-btn editor-xray-btn';
+    this.xrayBtn.textContent = 'X-Ray [X]: OFF';
+    this.xrayBtn.title = 'Toggle translucent surface X-Ray to inspect tunnels and caves (Hotkey X)';
+    bindButtonClick(this.xrayBtn, () => this.callbacks.onToggleXray());
+    xraySection.appendChild(this.xrayBtn);
+    rail.appendChild(xraySection);
+
+    return rail;
+  }
+
+  private buildRightMapPanel(): HTMLElement {
+    this.rightPanelEl = document.createElement('aside');
+    this.rightPanelEl.className = 'editor-right-panel';
+
+    const head = document.createElement('div');
+    head.className = 'editor-right-head';
+
+    const title = document.createElement('span');
+    title.className = 'editor-panel-title';
+    title.textContent = 'Map Settings';
+
+    this.rightToggleBtn = document.createElement('button');
+    this.rightToggleBtn.type = 'button';
+    this.rightToggleBtn.className = 'btn btn-sm editor-panel-toggle';
+    this.rightToggleBtn.textContent = '▸';
+    this.rightToggleBtn.title = 'Collapse Map Settings panel';
+    bindButtonClick(this.rightToggleBtn, () => {
+      this.rightCollapsed = !this.rightCollapsed;
+      this.rightPanelEl.classList.toggle('collapsed', this.rightCollapsed);
+      this.rightBodyEl.style.display = this.rightCollapsed ? 'none' : 'flex';
+      this.rightToggleBtn.textContent = this.rightCollapsed ? '◂' : '▸';
+      this.rightToggleBtn.title = this.rightCollapsed
+        ? 'Expand Map Settings panel'
+        : 'Collapse Map Settings panel';
+    });
+
+    head.appendChild(title);
+    head.appendChild(this.rightToggleBtn);
+    this.rightPanelEl.appendChild(head);
+
+    this.rightBodyEl = document.createElement('div');
+    this.rightBodyEl.className = 'editor-right-body';
+
+    // Map Size
+    const sizeSec = document.createElement('div');
+    sizeSec.className = 'editor-rail-section';
+    const sizeLabel = document.createElement('div');
+    sizeLabel.className = 'editor-section-label';
+    sizeLabel.textContent = 'Map Size';
+    const sizePills = document.createElement('div');
+    sizePills.className = 'pill-group editor-pill-row';
+
+    for (const item of MAP_SIZES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn editor-pill-sm';
+      btn.dataset.editorMapSize = item.id;
+      btn.textContent = item.shortLabel;
+      btn.title = MAP_SIZE_PRESETS[item.id].label;
+      bindButtonClick(btn, () => this.callbacks.onSelectMapSize(item.id));
+      this.mapSizeButtons.set(item.id, btn);
+      sizePills.appendChild(btn);
+    }
+
+    sizeSec.appendChild(sizeLabel);
+    sizeSec.appendChild(sizePills);
+    this.rightBodyEl.appendChild(sizeSec);
+
+    // Biome
+    const biomeSec = document.createElement('div');
+    biomeSec.className = 'editor-rail-section';
+    const biomeLabel = document.createElement('div');
+    biomeLabel.className = 'editor-section-label';
+    biomeLabel.textContent = 'Biome';
+    const biomePills = document.createElement('div');
+    biomePills.className = 'pill-group editor-pill-row';
+
+    for (const item of BIOMES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn editor-pill-sm';
+      btn.dataset.editorBiome = item.id;
+      btn.textContent = item.label;
+      bindButtonClick(btn, () => this.callbacks.onSelectBiome(item.id));
+      this.biomeButtons.set(item.id, btn);
+      biomePills.appendChild(btn);
+    }
+
+    biomeSec.appendChild(biomeLabel);
+    biomeSec.appendChild(biomePills);
+    this.rightBodyEl.appendChild(biomeSec);
+
+    // Water Level slider (2..14, step 0.5) with debounced commit on change
+    const waterSec = document.createElement('div');
+    waterSec.className = 'editor-rail-section';
+    const waterHead = document.createElement('div');
+    waterHead.className = 'editor-slider-head';
+    const waterLabel = document.createElement('span');
+    waterLabel.className = 'editor-section-label';
+    waterLabel.textContent = 'Water Level';
+    this.waterReadoutEl = document.createElement('span');
+    this.waterReadoutEl.className = 'editor-slider-value';
+    this.waterReadoutEl.textContent = '6.0';
+    waterHead.appendChild(waterLabel);
+    waterHead.appendChild(this.waterReadoutEl);
+
+    this.waterSlider = document.createElement('input');
+    this.waterSlider.type = 'range';
+    this.waterSlider.className = 'editor-slider editor-water-slider';
+    this.waterSlider.min = String(CUSTOM_WATER_MIN);
+    this.waterSlider.max = String(CUSTOM_WATER_MAX);
+    this.waterSlider.step = '0.5';
+    this.waterSlider.value = '6';
+    this.waterSlider.setAttribute('aria-label', 'Water Level');
+
+    this.waterSlider.addEventListener('pointerdown', () => {
+      if (this.waterBefore === null) {
+        this.waterBefore = this.lastSyncedWaterLevel;
+      }
+    });
+
+    this.waterSlider.addEventListener('input', () => {
+      if (this.waterBefore === null) {
+        this.waterBefore = this.lastSyncedWaterLevel;
+      }
+      this.waterDragging = true;
+      const val = Number(this.waterSlider.value);
+      this.waterReadoutEl.textContent = val.toFixed(1);
+      this.callbacks.onWaterPreview(val);
+    });
+
+    this.waterSlider.addEventListener('change', () => {
+      const after = Number(this.waterSlider.value);
+      const before = this.waterBefore ?? this.lastSyncedWaterLevel;
+      this.waterBefore = null;
+      this.waterDragging = false;
+      this.lastSyncedWaterLevel = after;
+      this.waterReadoutEl.textContent = after.toFixed(1);
+      this.callbacks.onWaterCommit(before, after);
+    });
+
+    this.waterSlider.addEventListener('blur', () => {
+      if (!this.waterDragging) {
+        this.waterBefore = null;
+      }
+    });
+
+    waterSec.appendChild(waterHead);
+    waterSec.appendChild(this.waterSlider);
+    this.rightBodyEl.appendChild(waterSec);
+
+    // Starter Templates
+    const tmplSec = document.createElement('div');
+    tmplSec.className = 'editor-rail-section';
+    const tmplLabel = document.createElement('div');
+    tmplLabel.className = 'editor-section-label';
+    tmplLabel.textContent = 'Starter Templates';
+    const tmplRow = document.createElement('div');
+    tmplRow.className = 'pill-group editor-pill-row';
+
+    for (const item of TEMPLATES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn editor-pill-sm';
+      btn.dataset.editorTemplate = item.id;
+      btn.textContent = item.label;
+      bindButtonClick(btn, () => this.callbacks.onApplyTemplate(item.id));
+      tmplRow.appendChild(btn);
+    }
+
+    tmplSec.appendChild(tmplLabel);
+    tmplSec.appendChild(tmplRow);
+    this.rightBodyEl.appendChild(tmplSec);
+
+    // Spawn Pins List
+    const spawnSec = document.createElement('div');
+    spawnSec.className = 'editor-rail-section editor-spawn-section';
+    this.spawnListHeadingEl = document.createElement('span');
+    this.spawnListHeadingEl.className = 'editor-section-label';
+    this.spawnListHeadingEl.textContent = 'Spawn Pins (0)';
+
+    this.spawnListEl = document.createElement('div');
+    this.spawnListEl.className = 'editor-spawn-list';
+
+    spawnSec.appendChild(this.spawnListHeadingEl);
+    spawnSec.appendChild(this.spawnListEl);
+    this.rightBodyEl.appendChild(spawnSec);
+
+    this.rightPanelEl.appendChild(this.rightBodyEl);
+    return this.rightPanelEl;
+  }
+
+  private buildBottomStatusBar(): HTMLElement {
+    const bar = document.createElement('footer');
+    bar.className = 'editor-status-bar';
+
+    const leftMeta = document.createElement('div');
+    leftMeta.className = 'editor-status-meta';
+
+    this.cursorCoordsEl = document.createElement('span');
+    this.cursorCoordsEl.className = 'editor-status-item editor-cursor-coords';
+    this.cursorCoordsEl.textContent = 'XYZ: —';
+
+    this.statusSpawnsEl = document.createElement('span');
+    this.statusSpawnsEl.className = 'editor-status-item';
+    this.statusSpawnsEl.textContent = 'Spawns: 0 (auto)';
+
+    this.dirtyBadgeEl = document.createElement('span');
+    this.dirtyBadgeEl.className = 'editor-dirty-badge';
+    this.dirtyBadgeEl.textContent = 'Saved';
+
+    leftMeta.appendChild(this.cursorCoordsEl);
+    leftMeta.appendChild(this.statusSpawnsEl);
+    leftMeta.appendChild(this.dirtyBadgeEl);
+
+    this.toastEl = document.createElement('span');
+    this.toastEl.className = 'editor-toast';
+    this.toastEl.style.display = 'none';
+
+    const hintEl = document.createElement('span');
+    hintEl.className = 'editor-controls-hint';
+    hintEl.textContent = 'LMB Sculpt · RMB Orbit · Shift+RMB/MMB Pan · Wheel Zoom · [ / ] Size · Ctrl+Z Undo · X X-Ray';
+
+    bar.appendChild(leftMeta);
+    bar.appendChild(this.toastEl);
+    bar.appendChild(hintEl);
+    return bar;
+  }
+
+  show(): void {
+    this.open = true;
+    this.root.style.display = 'block';
+  }
+
+  hide(): void {
+    this.open = false;
+    this.waterBefore = null;
+    this.waterDragging = false;
+    this.root.style.display = 'none';
+  }
+
+  isOpen(): boolean {
+    return this.open;
+  }
+
+  sync(session: EditorSession, xrayEnabled: boolean, cursorPos: Vec3 | null): void {
+    // Top bar: Map Name & Undo/Redo counts
+    const activeEl = (document as { activeElement?: unknown }).activeElement;
+    if (activeEl !== this.nameInput && this.nameInput.value !== session.name) {
+      this.nameInput.value = session.name;
+    }
+
+    this.undoBtn.disabled = !session.history.canUndo;
+    this.undoBtn.textContent = `↶ Undo (${session.history.undoCount})`;
+    this.redoBtn.disabled = !session.history.canRedo;
+    this.redoBtn.textContent = `↷ Redo (${session.history.redoCount})`;
+
+    // Left tool rail: Tools, Shapes, Radius, Materials, Contextual toggles
+    for (const [id, btn] of this.toolButtons) {
+      btn.classList.toggle('active', id === session.tool);
+    }
+
+    const usesBrush = session.tool !== 'spawn';
+    const usesShape = usesBrush && session.tool !== 'tunnel';
+    const usesMaterial =
+      session.tool === 'add' ||
+      session.tool === 'paint' ||
+      session.tool === 'raise' ||
+      session.tool === 'flatten';
+    const usesAutoGrass =
+      session.tool === 'add' || session.tool === 'raise' || session.tool === 'flatten';
+
+    this.shapeGroupEl.style.display = usesShape ? 'flex' : 'none';
+    this.radiusGroupEl.style.display = usesBrush ? 'flex' : 'none';
+    this.materialGroupEl.style.display = usesMaterial ? 'flex' : 'none';
+    this.autoGrassGroupEl.style.display = usesAutoGrass ? 'flex' : 'none';
+    this.tunnelGroupEl.style.display = session.tool === 'tunnel' ? 'flex' : 'none';
+    this.spawnTeamGroupEl.style.display = session.tool === 'spawn' ? 'flex' : 'none';
+
+    for (const [id, btn] of this.shapeButtons) {
+      btn.classList.toggle('active', id === session.shape);
+    }
+
+    this.radiusSlider.value = String(session.radius);
+    this.radiusReadoutEl.textContent = `${session.radius}v`;
+
+    const biomeSwatches = SWATCH_COLORS_BY_BIOME[session.biome] ?? SWATCH_COLORS_BY_BIOME.temperate;
+    for (const [mat, btn] of this.materialButtons) {
+      btn.classList.toggle('active', mat === session.material);
+      const chip = this.materialChips.get(mat);
+      if (chip) {
+        chip.style.backgroundColor = biomeSwatches[mat] ?? '#888888';
+      }
+    }
+
+    this.lastAutoGrass = session.autoGrass;
+    this.autoGrassBtn.classList.toggle('active', session.autoGrass);
+    this.autoGrassBtn.textContent = session.autoGrass ? 'Auto-Grass: ON' : 'Auto-Grass: OFF';
+
+    for (const [mode, btn] of this.tunnelButtons) {
+      btn.classList.toggle('active', mode === session.tunnelMode);
+    }
+
+    const activeTeamKey = session.spawnTeamIndex === null ? 'any' : String(session.spawnTeamIndex);
+    for (const [key, btn] of this.spawnTeamButtons) {
+      btn.classList.toggle('active', key === activeTeamKey);
+    }
+
+    this.xrayBtn.classList.toggle('active', xrayEnabled);
+    this.xrayBtn.textContent = xrayEnabled ? 'X-Ray [X]: ON' : 'X-Ray [X]: OFF';
+
+    // Right map panel: Map Size, Biome, Water Level, Spawn Pins
+    for (const [id, btn] of this.mapSizeButtons) {
+      btn.classList.toggle('active', id === session.mapSize);
+    }
+    for (const [id, btn] of this.biomeButtons) {
+      btn.classList.toggle('active', id === session.biome);
+    }
+
+    if (!this.waterDragging) {
+      this.lastSyncedWaterLevel = session.waterLevel;
+      this.waterSlider.value = String(session.waterLevel);
+      this.waterReadoutEl.textContent = session.waterLevel.toFixed(1);
+    }
+
+    // Spawn pins list & status counts
+    const totalSpawns = session.spawns.length;
+    const validSpawns = session.getValidSpawnCount();
+    this.spawnListHeadingEl.textContent =
+      totalSpawns > 0
+        ? `Spawn Pins (${validSpawns}/${totalSpawns} valid)`
+        : 'Spawn Pins (0)';
+
+    this.syncSpawnListDom(session);
+
+    // Bottom status bar
+    if (cursorPos) {
+      this.cursorCoordsEl.textContent = `XYZ: ${Math.floor(cursorPos.x)}, ${Math.floor(cursorPos.y)}, ${Math.floor(cursorPos.z)}`;
+    } else {
+      this.cursorCoordsEl.textContent = 'XYZ: —';
+    }
+
+    this.statusSpawnsEl.textContent =
+      totalSpawns > 0
+        ? `Spawns: ${validSpawns}/${totalSpawns} valid`
+        : 'Spawns: 0 (auto)';
+
+    this.dirtyBadgeEl.classList.toggle('unsaved', session.dirty);
+    this.dirtyBadgeEl.textContent = session.dirty ? '● Unsaved' : 'Saved';
+  }
+
+  private syncSpawnListDom(session: EditorSession): void {
+    const parts: string[] = [];
+    const statuses: SpawnPinStatus[] = [];
+
+    for (let i = 0; i < session.spawns.length; i++) {
+      const pin = session.spawns[i];
+      const status = session.validateSpawnPin(pin);
+      statuses.push(status);
+      parts.push(`${pin.id}:${Math.floor(pin.x)},${Math.round(pin.y)},${Math.floor(pin.z)}:${pin.teamIndex ?? 'a'}:${status}`);
+    }
+
+    const sig = parts.join('|');
+    if (sig === this.lastSpawnSignature && this.spawnListEl.children.length > 0) {
+      return;
+    }
+    this.lastSpawnSignature = sig;
+    this.spawnListEl.innerHTML = '';
+
+    if (session.spawns.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'editor-spawn-empty';
+      empty.textContent = 'None placed (auto-spawns used).';
+      this.spawnListEl.appendChild(empty);
+      return;
+    }
+
+    for (let i = 0; i < session.spawns.length; i++) {
+      const pin = session.spawns[i];
+      const status = statuses[i];
+      const badgeInfo = formatSpawnStatusBadge(status);
+
+      const row = document.createElement('div');
+      row.className = 'editor-spawn-row';
+
+      const teamTag = document.createElement('span');
+      teamTag.className = 'editor-spawn-team';
+      if (pin.teamIndex !== null && TEAM_COLORS[pin.teamIndex]) {
+        const dot = document.createElement('span');
+        dot.className = 'editor-team-dot';
+        dot.style.backgroundColor = TEAM_COLORS[pin.teamIndex];
+        teamTag.appendChild(dot);
+        const label = document.createElement('span');
+        label.textContent = `T${pin.teamIndex + 1}`;
+        teamTag.appendChild(label);
+      } else {
+        teamTag.textContent = 'Any';
+      }
+
+      const coords = document.createElement('span');
+      coords.className = 'editor-spawn-coords';
+      coords.textContent = `${Math.floor(pin.x)},${Math.round(pin.y)},${Math.floor(pin.z)}`;
+
+      const statusBadge = document.createElement('span');
+      statusBadge.className = `editor-spawn-badge ${badgeInfo.cls}`;
+      statusBadge.textContent = badgeInfo.text;
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'editor-spawn-remove';
+      delBtn.dataset.removeSpawn = pin.id;
+      delBtn.textContent = '×';
+      delBtn.title = `Remove spawn pin ${pin.id}`;
+      bindButtonClick(delBtn, () => this.callbacks.onRemoveSpawn(pin.id));
+
+      row.appendChild(teamTag);
+      row.appendChild(coords);
+      row.appendChild(statusBadge);
+      row.appendChild(delBtn);
+      this.spawnListEl.appendChild(row);
+    }
+  }
+
+  showToast(msg: string, isError = false): void {
+    this.clearToastTimer();
+    this.toastEl.textContent = msg;
+    this.toastEl.classList.toggle('error', isError);
+    this.toastEl.style.display = 'inline-flex';
+    this.toastTimer = setTimeout(() => {
+      this.toastTimer = null;
+      this.toastEl.style.display = 'none';
+    }, TOAST_DURATION_MS);
+  }
+
+  private clearToastTimer(): void {
+    if (this.toastTimer !== null) {
+      clearTimeout(this.toastTimer);
+      this.toastTimer = null;
+    }
+  }
+
+  dispose(): void {
+    this.clearToastTimer();
+    this.open = false;
+    this.waterBefore = null;
+    this.waterDragging = false;
+    if (this.root.parentNode) {
+      this.root.parentNode.removeChild(this.root);
+    }
+  }
+}

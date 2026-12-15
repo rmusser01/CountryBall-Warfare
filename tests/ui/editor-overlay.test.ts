@@ -1,0 +1,275 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { EditorSession } from '../../src/sim/editor/EditorSession';
+import { VoxelMaterial } from '../../src/sim/game/Types';
+import { EditorOverlay, type EditorOverlayCallbacks } from '../../src/ui/EditorOverlay';
+
+// Minimal FakeElement harness matching tests/ui/ui-overlays.test.ts
+class FakeClassList {
+  private readonly s = new Set<string>();
+  constructor(private readonly sync: (v: string) => void) {}
+  setFromString(v: string) { this.s.clear(); for (const p of v.split(/\s+/)) if (p) this.s.add(p); }
+  add(...t: string[]) { for (const x of t) if (x) this.s.add(x); this.sync([...this.s].join(' ')); }
+  remove(...t: string[]) { for (const x of t) this.s.delete(x); this.sync([...this.s].join(' ')); }
+  toggle(t: string, f?: boolean) { const on = f ?? !this.s.has(t); on ? this.s.add(t) : this.s.delete(t); this.sync([...this.s].join(' ')); return on; }
+  contains(t: string) { return this.s.has(t); }
+}
+
+class FakeEl {
+  children: FakeEl[] = [];
+  parentNode: FakeEl | null = null;
+  style: Record<string, string> = {};
+  dataset: Record<string, string> = {};
+  attributes: Record<string, string> = {};
+  readonly classList: FakeClassList;
+  private _cls = '';
+  private _text = '';
+  type = '';
+  value = '';
+  checked = false;
+  disabled = false;
+  title = '';
+  placeholder = '';
+  min = '';
+  max = '';
+  step = '';
+  maxLength = 0;
+  accept = '';
+  files: Array<{ text: () => Promise<string> }> | null = null;
+  blurCount = 0;
+  clickCount = 0;
+  private readonly listeners = new Map<string, Array<(e: unknown) => void>>();
+  constructor(readonly tagName: string) { this.classList = new FakeClassList((v) => { this._cls = v; }); }
+  get className() { return this._cls; }
+  set className(v: string) { this._cls = v; this.classList.setFromString(v); }
+  get textContent() { return this.children.length === 0 ? this._text : this._text + this.children.map((c) => c.textContent).join(''); }
+  set textContent(v: string) { this._text = v; this.children = []; }
+  get innerHTML() { return this.textContent; }
+  set innerHTML(v: string) { if (v === '') { this.children = []; this._text = ''; } }
+  appendChild(c: FakeEl) { c.parentNode = this; this.children.push(c); return c; }
+  removeChild(c: FakeEl) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); return c; }
+  setAttribute(k: string, v: string) { this.attributes[k] = v; }
+  getAttribute(k: string) { return this.attributes[k] ?? null; }
+  addEventListener(t: string, fn: (e: unknown) => void) { const l = this.listeners.get(t) ?? []; l.push(fn); this.listeners.set(t, l); }
+  dispatch(t: string) { for (const fn of this.listeners.get(t) ?? []) fn({ currentTarget: this, target: this }); }
+  click() {
+    this.clickCount++;
+    if (!this.disabled) this.dispatch('click');
+  }
+  blur() { this.blurCount++; }
+}
+
+function findAll(root: FakeEl, pred: (e: FakeEl) => boolean): FakeEl[] {
+  const out: FakeEl[] = [];
+  const walk = (n: FakeEl) => { if (pred(n)) out.push(n); for (const c of n.children) walk(c); };
+  walk(root);
+  return out;
+}
+
+function makeCallbacks(overrides: Partial<EditorOverlayCallbacks> = {}): EditorOverlayCallbacks {
+  return {
+    onNameChange: vi.fn(),
+    onSelectTool: vi.fn(),
+    onSelectShape: vi.fn(),
+    onRadiusChange: vi.fn(),
+    onSelectMaterial: vi.fn(),
+    onToggleAutoGrass: vi.fn(),
+    onToggleTunnelMode: vi.fn(),
+    onSelectSpawnTeam: vi.fn(),
+    onToggleXray: vi.fn(),
+    onSelectMapSize: vi.fn(),
+    onSelectBiome: vi.fn(),
+    onWaterPreview: vi.fn(),
+    onWaterCommit: vi.fn(),
+    onApplyTemplate: vi.fn(),
+    onRemoveSpawn: vi.fn(),
+    onUndo: vi.fn(),
+    onRedo: vi.fn(),
+    onSave: vi.fn(),
+    onExport: vi.fn(),
+    onImportFile: vi.fn(),
+    onPlayMap: vi.fn(),
+    onBackToSetup: vi.fn(),
+    ...overrides,
+  };
+}
+
+describe('EditorOverlay two-zone UI & debounced water slider', () => {
+  beforeEach(() => {
+    vi.stubGlobal('document', { createElement: (tag: string) => new FakeEl(tag.toUpperCase()) });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('renders 7 tools, blurs buttons on click, and commits water level only on change', () => {
+    const root = new FakeEl('DIV');
+    const onSelectTool = vi.fn();
+    const onWaterPreview = vi.fn();
+    const onWaterCommit = vi.fn();
+    const onPlayMap = vi.fn();
+
+    const overlay = new EditorOverlay(
+      root as unknown as HTMLElement,
+      makeCallbacks({
+        onSelectTool,
+        onWaterPreview,
+        onWaterCommit,
+        onPlayMap,
+      }),
+    );
+
+    const session = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
+    overlay.show();
+    overlay.sync(session, false, { x: 64, y: 12, z: 64 });
+
+    const toolBtns = findAll(root, (e) => Boolean(e.dataset.editorTool));
+    expect(toolBtns).toHaveLength(7);
+    toolBtns[2].click(); // tunnel
+    expect(onSelectTool).toHaveBeenCalledWith('tunnel');
+    expect(toolBtns[2].blurCount).toBeGreaterThan(0);
+
+    const waterSlider = findAll(root, (e) => e.className.includes('editor-water-slider'))[0];
+    waterSlider.value = '10.5';
+    waterSlider.dispatch('input');
+    expect(onWaterPreview).toHaveBeenCalledWith(10.5);
+    expect(onWaterCommit).not.toHaveBeenCalled();
+    waterSlider.dispatch('change');
+    expect(onWaterCommit).toHaveBeenCalledWith(6.0, 10.5);
+
+    const playBtn = findAll(root, (e) => e.className.includes('editor-play-btn'))[0];
+    playBtn.click();
+    expect(onPlayMap).toHaveBeenCalledTimes(1);
+    expect(playBtn.blurCount).toBeGreaterThan(0);
+    overlay.dispose();
+  });
+
+  it('wires shapes, radius, materials, contextual toggles, right panel, spawns, topbar actions, and blurs every button', async () => {
+    vi.useFakeTimers();
+    const root = new FakeEl('DIV');
+    const cbs = makeCallbacks();
+    const overlay = new EditorOverlay(root as unknown as HTMLElement, cbs);
+    const session = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat', name: 'Fort Clay' });
+
+    expect(overlay.isOpen()).toBe(false);
+    overlay.show();
+    expect(overlay.isOpen()).toBe(true);
+
+    // Add a valid spawn pin & push a water history step so undo count > 0
+    const surfY = session.grid.getSurfaceY(64, 64);
+    session.placeOrToggleSpawn({ x: 64.5, y: surfY + 1, z: 64.5 }, { x: 0, y: 1, z: 0 });
+    session.commitWaterLevel(6.0, 7.0);
+    session.undo(); // Now both undoCount and redoCount >= 1
+
+    overlay.sync(session, true, { x: 32.4, y: 11.8, z: 48.1 });
+
+    // Top bar: map name input & undo/redo counts
+    const nameInput = findAll(root, (e) => e.className.includes('editor-name-input'))[0];
+    expect(nameInput.value).toBe('Fort Clay');
+    nameInput.value = 'New Clay Fort';
+    nameInput.dispatch('input');
+    expect(cbs.onNameChange).toHaveBeenCalledWith('New Clay Fort');
+
+    const undoBtn = findAll(root, (e) => e.className.includes('editor-undo-btn'))[0];
+    const redoBtn = findAll(root, (e) => e.className.includes('editor-redo-btn'))[0];
+    expect(undoBtn.disabled).toBe(false);
+    expect(redoBtn.disabled).toBe(false);
+    expect(undoBtn.textContent).toContain('(1)');
+    expect(redoBtn.textContent).toContain('(1)');
+
+    // Shapes (3), Materials (6), Map Sizes (3), Biomes (4), Templates (3)
+    const shapeBtns = findAll(root, (e) => Boolean(e.dataset.brushShape));
+    expect(shapeBtns).toHaveLength(3);
+    shapeBtns[1].click();
+    expect(cbs.onSelectShape).toHaveBeenCalledWith('cube');
+
+    const matBtns = findAll(root, (e) => Boolean(e.dataset.material));
+    expect(matBtns).toHaveLength(6);
+    matBtns[2].click(); // ROCK
+    expect(cbs.onSelectMaterial).toHaveBeenCalledWith(VoxelMaterial.ROCK);
+
+    const radiusSlider = findAll(root, (e) => e.className.includes('editor-radius-slider'))[0];
+    radiusSlider.value = '7';
+    radiusSlider.dispatch('input');
+    expect(cbs.onRadiusChange).toHaveBeenCalledWith(7);
+
+    // Contextual toggles
+    const autoGrassBtn = findAll(root, (e) => e.className.includes('editor-autograss-btn'))[0];
+    autoGrassBtn.click();
+    expect(cbs.onToggleAutoGrass).toHaveBeenCalledWith(false);
+
+    const freeTunnelBtn = findAll(root, (e) => e.dataset.tunnelMode === 'free')[0];
+    freeTunnelBtn.click();
+    expect(cbs.onToggleTunnelMode).toHaveBeenCalledWith('free');
+
+    const spawnTeamBtn = findAll(root, (e) => e.dataset.spawnTeam === '1')[0];
+    spawnTeamBtn.click();
+    expect(cbs.onSelectSpawnTeam).toHaveBeenCalledWith(1);
+
+    const xrayBtn = findAll(root, (e) => e.className.includes('editor-xray-btn'))[0];
+    expect(xrayBtn.classList.contains('active')).toBe(true);
+    xrayBtn.click();
+    expect(cbs.onToggleXray).toHaveBeenCalledTimes(1);
+
+    // Collapsible right panel toggle
+    const rightPanel = findAll(root, (e) => e.className.includes('editor-right-panel'))[0];
+    const toggleBtn = findAll(root, (e) => e.className.includes('editor-panel-toggle'))[0];
+    toggleBtn.click();
+    expect(rightPanel.classList.contains('collapsed')).toBe(true);
+    toggleBtn.click();
+    expect(rightPanel.classList.contains('collapsed')).toBe(false);
+
+    // Map size, biome, templates
+    const largeBtn = findAll(root, (e) => e.dataset.editorMapSize === 'large')[0];
+    largeBtn.click();
+    expect(cbs.onSelectMapSize).toHaveBeenCalledWith('large');
+
+    const volcanicBtn = findAll(root, (e) => e.dataset.editorBiome === 'volcanic')[0];
+    volcanicBtn.click();
+    expect(cbs.onSelectBiome).toHaveBeenCalledWith('volcanic');
+
+    const oceanBtn = findAll(root, (e) => e.dataset.editorTemplate === 'ocean')[0];
+    oceanBtn.click();
+    expect(cbs.onApplyTemplate).toHaveBeenCalledWith('ocean');
+
+    // Spawn pin removal
+    const removeSpawnBtn = findAll(root, (e) => Boolean(e.dataset.removeSpawn))[0];
+    expect(removeSpawnBtn).toBeDefined();
+    removeSpawnBtn.click();
+    expect(cbs.onRemoveSpawn).toHaveBeenCalledWith(session.spawns[0].id);
+
+    // Import file input
+    const fileInput = findAll(root, (e) => e.tagName === 'INPUT' && e.type === 'file')[0];
+    fileInput.files = [{ text: async () => '{"version":1}' }];
+    fileInput.dispatch('change');
+    await Promise.resolve();
+    expect(cbs.onImportFile).toHaveBeenCalledWith('{"version":1}');
+
+    // Status bar & toast
+    const statusBar = findAll(root, (e) => e.className.includes('editor-status-bar'))[0];
+    expect(statusBar.textContent).toContain('32');
+    expect(statusBar.textContent).toContain('1/1');
+    overlay.showToast('Map saved!', false);
+    const toast = findAll(root, (e) => e.className.includes('editor-toast'))[0];
+    expect(toast.textContent).toBe('Map saved!');
+    expect(toast.classList.contains('error')).toBe(false);
+    overlay.showToast('Storage full', true);
+    expect(toast.classList.contains('error')).toBe(true);
+    vi.advanceTimersByTime(4000);
+    expect(toast.style.display).toBe('none');
+
+    // Every single button in EditorOverlay must call blur() on click
+    const allButtons = findAll(root, (e) => e.tagName === 'BUTTON');
+    expect(allButtons.length).toBeGreaterThanOrEqual(25);
+    for (const btn of allButtons) {
+      btn.disabled = false;
+      const beforeBlur = btn.blurCount;
+      btn.click();
+      expect(btn.blurCount).toBe(beforeBlur + 1);
+    }
+
+    overlay.hide();
+    expect(overlay.isOpen()).toBe(false);
+    overlay.dispose();
+  });
+});

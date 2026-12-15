@@ -11,6 +11,7 @@ import {
   type NationShape,
   type TeamConfig,
 } from '../sim/game/Types';
+import type { CustomMapMeta } from '../storage/CustomMapStore';
 
 export interface PreviewParams {
   seed: string;
@@ -22,6 +23,11 @@ export interface PreviewParams {
 export interface SetupOverlayCallbacks {
   onPreviewChange: (params: PreviewParams) => void;
   onStartMatch: (config: MatchConfig) => void;
+  onOpenEditor?: () => void;
+  onSelectCustomMap?: (mapId: string | null) => void;
+  onEditCustomMap?: (mapId: string) => void;
+  onDeleteCustomMap?: (mapId: string) => void;
+  onImportCustomMapFile?: (rawJson: string) => void;
 }
 
 const SEED_DEBOUNCE_MS = 250;
@@ -120,6 +126,28 @@ function blurTarget(e: Event): void {
   }
 }
 
+function readFileText(file: File, onText: (text: string) => void): void {
+  if (typeof file.text === 'function') {
+    void file.text().then(onText);
+    return;
+  }
+  if (typeof FileReader !== 'undefined') {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onText(reader.result);
+      }
+    };
+    reader.readAsText(file);
+  }
+}
+
+const SIZE_SHORT_BADGE: Record<MapSizeId, string> = {
+  small: 'S',
+  medium: 'M',
+  large: 'L',
+};
+
 function safeMiniFlagUrl(nationId: string): string {
   try {
     return getMiniFlagDataUrl(nationId);
@@ -164,6 +192,8 @@ export class SetupOverlay {
   private fogOfWar = true;
   private fogVisionRadius = 30;
   private teams: TeamConfig[] = createQuickPlayTeams();
+  private customMaps: CustomMapMeta[] = [];
+  private selectedCustomMapId: string | null = null;
   private openPickerTeamIndex: number | null = null;
   private seedDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -173,11 +203,16 @@ export class SetupOverlay {
   private readonly timerButtons = new Map<number, HTMLButtonElement>();
   private readonly sdButtons = new Map<number, HTMLButtonElement>();
   private readonly fogVisionButtons = new Map<number, HTMLButtonElement>();
+  private customMapsListEl!: HTMLDivElement;
+  private importMapInput!: HTMLInputElement;
+  private proceduralFieldsEl!: HTMLDivElement;
   private seedInput!: HTMLInputElement;
+  private randomSeedBtn!: HTMLButtonElement;
   private oneHpCheckbox!: HTMLInputElement;
   private fogCheckbox!: HTMLInputElement;
   private teamListEl!: HTMLDivElement;
   private addTeamBtn!: HTMLButtonElement;
+  private footerHintEl!: HTMLDivElement;
 
   constructor(parent: HTMLElement, callbacks: SetupOverlayCallbacks) {
     this.parent = parent;
@@ -187,6 +222,7 @@ export class SetupOverlay {
     this.root.className = 'setup-overlay';
     this.buildDom();
     this.parent.appendChild(this.root);
+    this.renderCustomMaps();
     this.syncMapAndRulesDom();
     this.renderTeams();
   }
@@ -213,6 +249,20 @@ export class SetupOverlay {
     titleWrap.appendChild(title);
     titleWrap.appendChild(subtitle);
 
+    const headerActions = document.createElement('div');
+    headerActions.className = 'setup-header-actions';
+
+    const editorBtn = document.createElement('button');
+    editorBtn.type = 'button';
+    editorBtn.className = 'btn setup-editor-btn';
+    editorBtn.textContent = '🛠 Level Editor';
+    editorBtn.title = 'Build and edit custom 3D voxel islands';
+    editorBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      this.clearSeedDebounce();
+      this.callbacks.onOpenEditor?.();
+    });
+
     const quickPlayBtn = document.createElement('button');
     quickPlayBtn.type = 'button';
     quickPlayBtn.className = 'btn btn-primary setup-quickplay-btn';
@@ -227,8 +277,11 @@ export class SetupOverlay {
       });
     });
 
+    headerActions.appendChild(editorBtn);
+    headerActions.appendChild(quickPlayBtn);
+
     header.appendChild(titleWrap);
-    header.appendChild(quickPlayBtn);
+    header.appendChild(headerActions);
     container.appendChild(header);
 
     // Main 2-column grid
@@ -244,9 +297,9 @@ export class SetupOverlay {
     const footer = document.createElement('div');
     footer.className = 'setup-footer';
 
-    const hint = document.createElement('div');
-    hint.className = 'setup-footer-hint';
-    hint.textContent = 'Live 3D island updates as you change preset, biome, or seed.';
+    this.footerHintEl = document.createElement('div');
+    this.footerHintEl.className = 'setup-footer-hint';
+    this.footerHintEl.textContent = 'Live 3D island updates as you change preset, biome, or seed.';
 
     const startBtn = document.createElement('button');
     startBtn.type = 'button';
@@ -258,7 +311,7 @@ export class SetupOverlay {
       this.callbacks.onStartMatch(this.getCurrentConfig());
     });
 
-    footer.appendChild(hint);
+    footer.appendChild(this.footerHintEl);
     footer.appendChild(startBtn);
     container.appendChild(footer);
 
@@ -277,6 +330,57 @@ export class SetupOverlay {
     head.appendChild(heading);
     section.appendChild(head);
 
+    // Custom Maps library (Procedural Island pill + saved custom map chips + Import .cbmap)
+    const customMapsField = document.createElement('div');
+    customMapsField.className = 'setup-field setup-custom-maps';
+
+    const customHead = document.createElement('div');
+    customHead.className = 'custom-maps-head';
+
+    const customLabel = document.createElement('span');
+    customLabel.className = 'setup-label';
+    customLabel.textContent = 'Custom Maps';
+
+    this.importMapInput = document.createElement('input');
+    this.importMapInput.type = 'file';
+    this.importMapInput.accept = '.cbmap,.json,application/json';
+    this.importMapInput.style.display = 'none';
+    this.importMapInput.addEventListener('change', () => {
+      const files = this.importMapInput.files;
+      const file = files && files.length > 0 ? files[0] : null;
+      if (file) {
+        readFileText(file, (rawJson) => {
+          this.callbacks.onImportCustomMapFile?.(rawJson);
+        });
+      }
+      this.importMapInput.value = '';
+    });
+
+    const importMapBtn = document.createElement('button');
+    importMapBtn.type = 'button';
+    importMapBtn.className = 'btn btn-sm setup-import-map-btn';
+    importMapBtn.textContent = 'Import .cbmap';
+    importMapBtn.title = 'Import a custom .cbmap map file';
+    importMapBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      this.importMapInput.click();
+    });
+
+    customHead.appendChild(customLabel);
+    customHead.appendChild(importMapBtn);
+    customHead.appendChild(this.importMapInput);
+
+    this.customMapsListEl = document.createElement('div');
+    this.customMapsListEl.className = 'custom-maps-list';
+
+    customMapsField.appendChild(customHead);
+    customMapsField.appendChild(this.customMapsListEl);
+    section.appendChild(customMapsField);
+
+    // Procedural map controls container (disabled visually when a Custom Map is active)
+    this.proceduralFieldsEl = document.createElement('div');
+    this.proceduralFieldsEl.className = 'setup-procedural-fields';
+
     // Island Preset
     const presetField = document.createElement('div');
     presetField.className = 'setup-field';
@@ -294,7 +398,7 @@ export class SetupOverlay {
       btn.dataset.preset = item.id;
       btn.addEventListener('click', (e) => {
         blurTarget(e);
-        if (this.preset === item.id) return;
+        if (this.selectedCustomMapId !== null || this.preset === item.id) return;
         this.preset = item.id;
         this.syncMapAndRulesDom();
         this.emitPreviewImmediate();
@@ -305,7 +409,7 @@ export class SetupOverlay {
 
     presetField.appendChild(presetLabel);
     presetField.appendChild(presetGroup);
-    section.appendChild(presetField);
+    this.proceduralFieldsEl.appendChild(presetField);
 
     // Map Size
     const mapSizeField = document.createElement('div');
@@ -325,7 +429,7 @@ export class SetupOverlay {
       btn.dataset.mapSize = id;
       btn.addEventListener('click', (e) => {
         blurTarget(e);
-        if (this.mapSize === id) return;
+        if (this.selectedCustomMapId !== null || this.mapSize === id) return;
         this.mapSize = id;
         this.syncMapAndRulesDom();
         this.emitPreviewImmediate();
@@ -336,7 +440,7 @@ export class SetupOverlay {
 
     mapSizeField.appendChild(mapSizeLabel);
     mapSizeField.appendChild(mapSizeGroup);
-    section.appendChild(mapSizeField);
+    this.proceduralFieldsEl.appendChild(mapSizeField);
 
     // Biome
     const biomeField = document.createElement('div');
@@ -355,7 +459,7 @@ export class SetupOverlay {
       btn.dataset.biome = item.id;
       btn.addEventListener('click', (e) => {
         blurTarget(e);
-        if (this.biome === item.id) return;
+        if (this.selectedCustomMapId !== null || this.biome === item.id) return;
         this.biome = item.id;
         this.syncMapAndRulesDom();
         this.emitPreviewImmediate();
@@ -366,7 +470,7 @@ export class SetupOverlay {
 
     biomeField.appendChild(biomeLabel);
     biomeField.appendChild(biomeGroup);
-    section.appendChild(biomeField);
+    this.proceduralFieldsEl.appendChild(biomeField);
 
     // Seed input + Randomize button
     const seedField = document.createElement('div');
@@ -386,26 +490,30 @@ export class SetupOverlay {
     this.seedInput.placeholder = 'Enter seed...';
     this.seedInput.setAttribute('aria-label', 'Island Seed');
     this.seedInput.addEventListener('input', () => {
+      if (this.selectedCustomMapId !== null) return;
       this.seed = this.seedInput.value;
       this.scheduleSeedPreview();
     });
 
-    const randomBtn = document.createElement('button');
-    randomBtn.type = 'button';
-    randomBtn.className = 'btn btn-sm';
-    randomBtn.textContent = '🎲 Randomize';
-    randomBtn.addEventListener('click', (e) => {
+    this.randomSeedBtn = document.createElement('button');
+    this.randomSeedBtn.type = 'button';
+    this.randomSeedBtn.className = 'btn btn-sm';
+    this.randomSeedBtn.textContent = '🎲 Randomize';
+    this.randomSeedBtn.addEventListener('click', (e) => {
       blurTarget(e);
+      if (this.selectedCustomMapId !== null) return;
       this.seed = generateRandomSeed();
       this.seedInput.value = this.seed;
       this.emitPreviewImmediate();
     });
 
     seedRow.appendChild(this.seedInput);
-    seedRow.appendChild(randomBtn);
+    seedRow.appendChild(this.randomSeedBtn);
     seedField.appendChild(seedLabel);
     seedField.appendChild(seedRow);
-    section.appendChild(seedField);
+    this.proceduralFieldsEl.appendChild(seedField);
+
+    section.appendChild(this.proceduralFieldsEl);
 
     // Turn Timer & Sudden Death Round
     const rulesRow = document.createElement('div');
@@ -599,16 +707,123 @@ export class SetupOverlay {
     this.renderTeams();
   }
 
+  setCustomMaps(maps: readonly CustomMapMeta[], selectedId: string | null): void {
+    this.customMaps = [...maps];
+    this.selectedCustomMapId =
+      selectedId !== null && this.customMaps.some((m) => m.id === selectedId) ? selectedId : null;
+    this.renderCustomMaps();
+    this.syncMapAndRulesDom();
+  }
+
+  private renderCustomMaps(): void {
+    this.customMapsListEl.innerHTML = '';
+
+    const procBtn = document.createElement('button');
+    procBtn.type = 'button';
+    procBtn.className = 'pill-btn custom-map-procedural-btn';
+    procBtn.dataset.customMap = 'procedural';
+    procBtn.textContent = 'Procedural Island';
+    procBtn.classList.toggle('active', this.selectedCustomMapId === null);
+    procBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      if (this.selectedCustomMapId === null) return;
+      this.selectedCustomMapId = null;
+      this.renderCustomMaps();
+      this.syncMapAndRulesDom();
+      this.callbacks.onSelectCustomMap?.(null);
+    });
+    this.customMapsListEl.appendChild(procBtn);
+
+    for (const map of this.customMaps) {
+      const chip = document.createElement('div');
+      chip.className = 'custom-map-chip';
+      chip.classList.toggle('active', map.id === this.selectedCustomMapId);
+
+      const selectBtn = document.createElement('button');
+      selectBtn.type = 'button';
+      selectBtn.className = 'custom-map-select-btn';
+      selectBtn.dataset.customMapId = map.id;
+      selectBtn.title = `${map.name} (${MAP_SIZE_PRESETS[map.mapSize].label} · ${map.biome})`;
+
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'custom-map-name';
+      nameSpan.textContent = map.name;
+
+      const sizeSpan = document.createElement('span');
+      sizeSpan.className = 'custom-map-size-tag';
+      sizeSpan.textContent = SIZE_SHORT_BADGE[map.mapSize];
+
+      selectBtn.appendChild(nameSpan);
+      selectBtn.appendChild(sizeSpan);
+      selectBtn.addEventListener('click', (e) => {
+        blurTarget(e);
+        if (this.selectedCustomMapId === map.id) return;
+        this.clearSeedDebounce();
+        this.selectedCustomMapId = map.id;
+        this.renderCustomMaps();
+        this.syncMapAndRulesDom();
+        this.callbacks.onSelectCustomMap?.(map.id);
+      });
+
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'custom-map-action-btn custom-map-edit-btn';
+      editBtn.dataset.editCustomMap = map.id;
+      editBtn.textContent = 'Edit';
+      editBtn.title = `Edit ${map.name} in Level Editor`;
+      editBtn.addEventListener('click', (e) => {
+        blurTarget(e);
+        this.clearSeedDebounce();
+        this.callbacks.onEditCustomMap?.(map.id);
+      });
+
+      const deleteBtn = document.createElement('button');
+      deleteBtn.type = 'button';
+      deleteBtn.className = 'custom-map-action-btn custom-map-delete-btn';
+      deleteBtn.dataset.deleteCustomMap = map.id;
+      deleteBtn.textContent = '×';
+      deleteBtn.title = `Delete ${map.name}`;
+      deleteBtn.setAttribute('aria-label', `Delete ${map.name}`);
+      deleteBtn.addEventListener('click', (e) => {
+        blurTarget(e);
+        this.callbacks.onDeleteCustomMap?.(map.id);
+      });
+
+      chip.appendChild(selectBtn);
+      chip.appendChild(editBtn);
+      chip.appendChild(deleteBtn);
+      this.customMapsListEl.appendChild(chip);
+    }
+  }
+
   private syncMapAndRulesDom(): void {
+    const isCustom = this.selectedCustomMapId !== null;
+    this.proceduralFieldsEl.classList.toggle('procedural-disabled', isCustom);
+
     for (const [id, btn] of this.presetButtons) {
       btn.classList.toggle('active', id === this.preset);
+      btn.disabled = isCustom;
     }
     for (const [id, btn] of this.mapSizeButtons) {
       btn.classList.toggle('active', id === this.mapSize);
+      btn.disabled = isCustom;
     }
     for (const [id, btn] of this.biomeButtons) {
       btn.classList.toggle('active', id === this.biome);
+      btn.disabled = isCustom;
     }
+    this.seedInput.disabled = isCustom;
+    this.randomSeedBtn.disabled = isCustom;
+
+    if (isCustom) {
+      const selected = this.customMaps.find((m) => m.id === this.selectedCustomMapId);
+      this.footerHintEl.textContent = selected
+        ? `Custom map "${selected.name}" selected — switch to Procedural Island to edit seed or preset.`
+        : 'Custom map selected.';
+    } else {
+      this.footerHintEl.textContent = 'Live 3D island updates as you change preset, biome, or seed.';
+    }
+
     for (const [sec, btn] of this.timerButtons) {
       btn.classList.toggle('active', sec === this.turnSeconds);
     }
@@ -847,11 +1062,16 @@ export class SetupOverlay {
 
   getCurrentConfig(): MatchConfig {
     const preview = this.getPreviewParams();
-    return {
+    const selectedCustom =
+      this.selectedCustomMapId !== null
+        ? this.customMaps.find((m) => m.id === this.selectedCustomMapId) ?? null
+        : null;
+
+    const config: MatchConfig = {
       seed: preview.seed,
       preset: preview.preset,
-      biome: preview.biome,
-      mapSize: preview.mapSize,
+      biome: selectedCustom ? selectedCustom.biome : preview.biome,
+      mapSize: selectedCustom ? selectedCustom.mapSize : preview.mapSize,
       turnSeconds: this.turnSeconds,
       suddenDeathRound: this.suddenDeathRound,
       suddenDeathOneHp: this.suddenDeathOneHp,
@@ -866,6 +1086,14 @@ export class SetupOverlay {
         nations: [...t.nations],
       })),
     };
+
+    if (selectedCustom) {
+      config.customMapId = selectedCustom.id;
+      config.customMapName = selectedCustom.name;
+      config.customWaterLevel = selectedCustom.waterLevel;
+    }
+
+    return config;
   }
 
   dispose(): void {

@@ -7,6 +7,7 @@ export interface EndOverlayCallbacks {
   onRestartSameSeed: () => void;
   onNewIsland: () => void;
   onBackToSetup: () => void;
+  onEditMap?: () => void;
   onVolumeChange: (v: number) => void;
   onMuteToggle: () => void;
 }
@@ -50,7 +51,7 @@ export class EndOverlay {
     this.parent.appendChild(this.backdrop);
   }
 
-  showPause(volume: number, muted: boolean): void {
+  showPause(volume: number, muted: boolean, isCustomMap = false): void {
     this.mode = 'pause';
     this.pausedMuted = muted;
     this.backdrop.innerHTML = '';
@@ -122,27 +123,40 @@ export class EndOverlay {
     });
     actions.appendChild(muteBtn);
 
-    // Restart Same Seed
+    // Restart Same Seed / Restart Custom Map
     const restartBtn = document.createElement('button');
     restartBtn.type = 'button';
     restartBtn.className = 'btn';
-    restartBtn.textContent = 'Restart Same Seed';
+    restartBtn.textContent = isCustomMap ? 'Restart Custom Map' : 'Restart Same Seed';
     restartBtn.addEventListener('click', (e) => {
       blurTarget(e);
       this.callbacks.onRestartSameSeed();
     });
     actions.appendChild(restartBtn);
 
-    // New Random Island
-    const newIslandBtn = document.createElement('button');
-    newIslandBtn.type = 'button';
-    newIslandBtn.className = 'btn';
-    newIslandBtn.textContent = 'New Random Island';
-    newIslandBtn.addEventListener('click', (e) => {
-      blurTarget(e);
-      this.callbacks.onNewIsland();
-    });
-    actions.appendChild(newIslandBtn);
+    if (isCustomMap) {
+      // Edit Map
+      const editMapBtn = document.createElement('button');
+      editMapBtn.type = 'button';
+      editMapBtn.className = 'btn end-edit-map-btn';
+      editMapBtn.textContent = 'Edit Map';
+      editMapBtn.addEventListener('click', (e) => {
+        blurTarget(e);
+        this.callbacks.onEditMap?.();
+      });
+      actions.appendChild(editMapBtn);
+    } else {
+      // New Random Island
+      const newIslandBtn = document.createElement('button');
+      newIslandBtn.type = 'button';
+      newIslandBtn.className = 'btn';
+      newIslandBtn.textContent = 'New Random Island';
+      newIslandBtn.addEventListener('click', (e) => {
+        blurTarget(e);
+        this.callbacks.onNewIsland();
+      });
+      actions.appendChild(newIslandBtn);
+    }
 
     // Back to Setup
     const setupBtn = document.createElement('button');
@@ -283,17 +297,35 @@ export class EndOverlay {
     card.appendChild(table);
 
     // Footer buttons
+    const isCustomMap = Boolean(engine.config.customMapId || engine.config.customMapName);
     const endActions = document.createElement('div');
     endActions.className = 'end-actions';
 
     const rematchBtn = document.createElement('button');
     rematchBtn.type = 'button';
     rematchBtn.className = 'btn btn-primary';
-    rematchBtn.textContent = 'Rematch (New Island)';
+    rematchBtn.textContent = isCustomMap ? 'Rematch (Same Map)' : 'Rematch (New Island)';
     rematchBtn.addEventListener('click', (e) => {
       blurTarget(e);
-      this.callbacks.onNewIsland();
+      if (isCustomMap) {
+        this.callbacks.onRestartSameSeed();
+      } else {
+        this.callbacks.onNewIsland();
+      }
     });
+    endActions.appendChild(rematchBtn);
+
+    if (isCustomMap) {
+      const editMapBtn = document.createElement('button');
+      editMapBtn.type = 'button';
+      editMapBtn.className = 'btn end-edit-map-btn';
+      editMapBtn.textContent = 'Edit Map';
+      editMapBtn.addEventListener('click', (e) => {
+        blurTarget(e);
+        this.callbacks.onEditMap?.();
+      });
+      endActions.appendChild(editMapBtn);
+    }
 
     const setupBtn = document.createElement('button');
     setupBtn.type = 'button';
@@ -303,9 +335,8 @@ export class EndOverlay {
       blurTarget(e);
       this.callbacks.onBackToSetup();
     });
-
-    endActions.appendChild(rematchBtn);
     endActions.appendChild(setupBtn);
+
     card.appendChild(endActions);
 
     this.backdrop.appendChild(card);

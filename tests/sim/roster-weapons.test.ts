@@ -39,30 +39,82 @@ describe('Roster & Weapons definitions', () => {
     expect(getMapSizePreset('large').sizeX).toBe(256);
   });
 
-  it('defines 18 weapons across 4 categories with spec-compliant ammo and quick bar', () => {
-    expect(WEAPON_ORDER).toHaveLength(18);
+  it('defines 26 weapons across 4 categories with spec-compliant ammo, renames, and quick bar', () => {
+    expect(WEAPON_ORDER).toHaveLength(26);
     expect(QUICK_BAR_WEAPONS).toHaveLength(8);
     expect(WEAPON_CATEGORIES).toHaveLength(4);
 
     const categorizedIds = WEAPON_CATEGORIES.flatMap((c) => [...c.weapons]);
-    expect(categorizedIds).toHaveLength(18);
-    expect(new Set(categorizedIds).size).toBe(18);
+    expect(categorizedIds).toHaveLength(26);
+    expect(new Set(categorizedIds).size).toBe(26);
+    expect(WEAPON_ORDER).toEqual(categorizedIds);
+
+    expect(WEAPON_CATEGORIES[0].weapons).toEqual([
+      'bazooka',
+      'mortar',
+      'homing',
+      'airstrike',
+      'napalm_strike',
+    ]);
+    expect(WEAPON_CATEGORIES[1].weapons).toEqual([
+      'grenade',
+      'cluster',
+      'banana',
+      'holy_grenade',
+      'poland_rocket',
+      'molotov',
+      'mustard_gas',
+      'sticky_clay',
+      'dynamite',
+      'mine',
+    ]);
+    expect(WEAPON_CATEGORIES[2].weapons).toEqual([
+      'shotgun',
+      'sniper',
+      'smg',
+      'bat',
+      'uppercut',
+      'poke',
+      'battle_axe',
+    ]);
+    expect(WEAPON_CATEGORIES[3].weapons).toEqual([
+      'blowtorch',
+      'drill',
+      'jetpack',
+      'teleport',
+    ]);
+
+    // Verify renamed display metadata while preserving internal WeaponId keys
+    expect(WEAPONS.banana.name).toBe('Potassium Cluster');
+    expect(WEAPONS.banana.shortName).toBe('POT');
+    expect(WEAPONS.banana.tip).toBe('High-bounce potassium chaos! Splits into 6 bouncing mini-clusters.');
+    expect(WEAPONS.holy_grenade.name).toBe('Sacred Choir Orb');
+    expect(WEAPONS.holy_grenade.shortName).toBe('ORB');
+    expect(WEAPONS.holy_grenade.tip).toBe('Sings a celestial choir before carving a massive 8.5-voxel crater.');
 
     const ammo = createInitialTeamAmmo();
     expect(ammo.bazooka).toBe(Infinity);
     expect(ammo.mortar).toBe(3);
     expect(ammo.homing).toBe(2);
     expect(ammo.airstrike).toBe(2);
+    expect(ammo.napalm_strike).toBe(1);
     expect(ammo.grenade).toBe(Infinity);
     expect(ammo.cluster).toBe(3);
     expect(ammo.banana).toBe(1);
     expect(ammo.holy_grenade).toBe(1);
     expect(ammo.poland_rocket).toBe(1);
+    expect(ammo.molotov).toBe(3);
+    expect(ammo.mustard_gas).toBe(2);
+    expect(ammo.sticky_clay).toBe(3);
     expect(ammo.dynamite).toBe(2);
     expect(ammo.mine).toBe(3);
     expect(ammo.shotgun).toBe(Infinity);
     expect(ammo.sniper).toBe(3);
+    expect(ammo.smg).toBe(3);
     expect(ammo.bat).toBe(Infinity);
+    expect(ammo.uppercut).toBe(Infinity);
+    expect(ammo.poke).toBe(Infinity);
+    expect(ammo.battle_axe).toBe(2);
     expect(ammo.blowtorch).toBe(3);
     expect(ammo.drill).toBe(3);
     expect(ammo.jetpack).toBe(2);
@@ -75,5 +127,85 @@ describe('Roster & Weapons definitions', () => {
     expect(WEAPONS.shotgun.shotsPerTurn).toBe(2);
     expect(WEAPONS.dynamite.retreatSeconds).toBe(5);
     expect(WEAPONS.mine.retreatSeconds).toBe(3);
+
+    // Verify all 8 new Wave 1 weapon definitions
+    expect(WEAPONS.smg).toMatchObject({
+      category: 'precision',
+      name: 'Submachine Gun',
+      shortName: 'SMG',
+      blastRadius: 0.9,
+      maxDamage: 5,
+      knockbackStrength: 6,
+    });
+    expect(WEAPONS.uppercut).toMatchObject({
+      category: 'precision',
+      name: 'Dragon Uppercut',
+      shortName: 'UPR',
+      blastRadius: 2.2,
+      maxDamage: 30,
+      knockbackStrength: 32,
+    });
+    expect(WEAPONS.poke).toMatchObject({
+      category: 'precision',
+      name: 'Diplomatic Poke',
+      shortName: 'POK',
+      blastRadius: 0,
+      maxDamage: 0,
+      knockbackStrength: 16,
+    });
+    expect(WEAPONS.battle_axe).toMatchObject({
+      category: 'precision',
+      name: 'Nordic Battle Axe',
+      shortName: 'AXE',
+      blastRadius: 0,
+      maxDamage: 50,
+      knockbackStrength: 12,
+    });
+    expect(WEAPONS.molotov).toMatchObject({
+      category: 'explosives',
+      name: 'Molotov Cocktail',
+      shortName: 'MOL',
+      blastRadius: 1.8,
+      maxDamage: 10,
+      knockbackStrength: 10,
+      windFactor: 0.15,
+      chargeable: true,
+      minSpeed: 10,
+      maxSpeed: 36,
+    });
+    expect(WEAPONS.napalm_strike).toMatchObject({
+      category: 'artillery',
+      name: 'Napalm Strike',
+      shortName: 'NAP',
+      blastRadius: 2.0,
+      maxDamage: 12,
+      knockbackStrength: 10,
+      windFactor: 0.75,
+    });
+    expect(WEAPONS.mustard_gas).toMatchObject({
+      category: 'explosives',
+      name: 'Mustard Canister',
+      shortName: 'GAS',
+      blastRadius: 5.5,
+      maxDamage: 5,
+      knockbackStrength: 0,
+      bounces: true,
+      bounceRestitution: 0.45,
+      hasFuse: true,
+      defaultFuse: 3,
+      chargeable: true,
+    });
+    expect(WEAPONS.sticky_clay).toMatchObject({
+      category: 'explosives',
+      name: 'Sticky Clay',
+      shortName: 'STK',
+      blastRadius: 5.0,
+      maxDamage: 55,
+      knockbackStrength: 28,
+      bounces: false,
+      hasFuse: true,
+      defaultFuse: 3,
+      chargeable: true,
+    });
   });
 });

@@ -36,6 +36,7 @@ function makeUnit(overrides: Partial<UnitState> = {}): UnitState {
     hp: 100,
     maxHp: 100,
     alive: true,
+    poisoned: false,
     pos: { ...pos },
     vel: { x: 0, y: 0, z: 0 },
     yaw: 0,
@@ -316,6 +317,11 @@ describe('PhysicsStepper', () => {
     expect(hitResult!.bounced).toBe(false);
     expect(hitResult!.normal).toEqual({ x: -1, y: 0, z: 0 });
     expect(hitResult!.hitPoint!.x).toBeCloseTo(50, 2);
+    expect(hitResult!.hitVoxel).toEqual({
+      x: 50,
+      y: Math.floor(hitResult!.hitPoint!.y),
+      z: 40,
+    });
     expect(proj.pos.x).toBeLessThanOrEqual(50.05);
   });
 

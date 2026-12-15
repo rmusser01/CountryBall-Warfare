@@ -128,6 +128,7 @@ function makeUnitState(nationId: string, overrides: Partial<UnitState> = {}): Un
     hp: 100,
     maxHp: 100,
     alive: true,
+    poisoned: false,
     pos: { x: 40, y: 20, z: 40 },
     vel: { x: 0, y: 0, z: 0 },
     yaw: 0.6,

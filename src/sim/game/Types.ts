@@ -124,16 +124,24 @@ export type WeaponId =
   | 'mortar'
   | 'homing'
   | 'airstrike'
+  | 'napalm_strike'
   | 'grenade'
   | 'cluster'
   | 'banana'
   | 'holy_grenade'
   | 'poland_rocket'
+  | 'molotov'
+  | 'mustard_gas'
+  | 'sticky_clay'
   | 'dynamite'
   | 'mine'
   | 'shotgun'
   | 'sniper'
+  | 'smg'
   | 'bat'
+  | 'uppercut'
+  | 'poke'
+  | 'battle_axe'
   | 'blowtorch'
   | 'drill'
   | 'jetpack'
@@ -180,6 +188,12 @@ export type ActiveToolState =
       fuel: number;
       maxFuel: number;
       thrusting: boolean;
+    }
+  | {
+      kind: 'smg';
+      shotsRemaining: number;
+      shotCooldown: number;
+      shotsFired: number;
     };
 
 export type TurnPhase =
@@ -210,6 +224,7 @@ export interface UnitState {
   hp: number;
   maxHp: number;
   alive: boolean;
+  poisoned: boolean;
   pos: Vec3;
   vel: Vec3;
   yaw: number;
@@ -251,6 +266,34 @@ export interface ProjectileState {
   polandTarget?: Vec3;
   polandSpinPhase?: number;
   gravityScale?: number;
+  stuck?: boolean;
+  stuckVoxel?: Vec3;
+  isMolotov?: boolean;
+  isNapalmCanister?: boolean;
+  isMustardGas?: boolean;
+  isStickyClay?: boolean;
+}
+
+export interface FireEmberState {
+  id: string;
+  ownerTeamIndex: number;
+  pos: Vec3;
+  vel: Vec3;
+  life: number;
+  maxLife: number;
+  grounded: boolean;
+  lastScorchedKey: string | null;
+  burnCooldowns: Record<string, number>;
+}
+
+export interface GasCloudState {
+  id: string;
+  ownerTeamIndex: number;
+  pos: Vec3;
+  radius: number;
+  life: number;
+  maxLife: number;
+  affectedUnitIds: string[];
 }
 
 export interface MineState {
@@ -347,4 +390,11 @@ export type SimEvent =
   | { type: 'TOOL_TICK'; tool: 'blowtorch' | 'drill' | 'jetpack'; unitId: string; pos: Vec3; dir: Vec3; active: boolean }
   | { type: 'TELEPORT'; unitId: string; from: Vec3; to: Vec3 }
   | { type: 'SNIPER_TRACE'; from: Vec3; to: Vec3 }
-  | { type: 'POLAND_ROCKET_APEX'; pos: Vec3; ownerId: string };
+  | { type: 'POLAND_ROCKET_APEX'; pos: Vec3; ownerId: string }
+  | { type: 'SMG_TRACE'; from: Vec3; to: Vec3 }
+  | { type: 'MELEE_STRIKE'; kind: 'uppercut' | 'poke' | 'battle_axe'; unitId: string; pos: Vec3; dir: Vec3; hitUnitId?: string }
+  | { type: 'FIRE_SHATTER'; pos: Vec3; count: number }
+  | { type: 'GAS_RELEASE'; pos: Vec3; radius: number }
+  | { type: 'FIRE_TICK'; unitId: string; pos: Vec3; amount: number }
+  | { type: 'POISON_TICK'; unitId: string; pos: Vec3; amount: number }
+  | { type: 'STICKY_ATTACH'; pos: Vec3 };

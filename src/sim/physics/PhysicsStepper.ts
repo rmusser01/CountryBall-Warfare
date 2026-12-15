@@ -433,6 +433,7 @@ export function stepProjectile(
 ): {
   hit: boolean;
   hitPoint?: Vec3;
+  hitVoxel?: Vec3;
   normal?: Vec3;
   bounced: boolean;
   drowned: boolean;
@@ -541,6 +542,7 @@ export function stepProjectile(
       return {
         hit: true,
         hitPoint: voxelHit.point,
+        hitVoxel: voxelHit.voxel,
         normal: voxelHit.normal,
         bounced: false,
         drowned: false,

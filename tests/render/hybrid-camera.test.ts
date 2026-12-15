@@ -325,4 +325,82 @@ describe('HybridCamera', () => {
     cam.update(threeCam, null, grid, 0.016);
     expect(threeCam.fov).toBeCloseTo(44, 1);
   });
+
+  it('tracks active hazard centroid during RESOLVING when no projectiles remain and respects fog visibility', () => {
+    const grid = createFlatGrid(14);
+    const engine = new MatchEngine(createTestConfig(), grid);
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const hybrid = new HybridCamera();
+    hybrid.recenter({ x: 30, y: 15, z: 30 });
+    hybrid.update(cam, engine, grid, 0.016);
+
+    engine.phase = 'RESOLVING';
+    engine.projectiles.length = 0;
+
+    // Place a burning ember far from current camera target at (92, 16, 88)
+    const mutableEmbers = engine.fireEmbers as unknown as Array<{
+      id: string;
+      ownerTeamIndex: number;
+      pos: { x: number; y: number; z: number };
+      vel: { x: number; y: number; z: number };
+      life: number;
+      maxLife: number;
+      grounded: boolean;
+      lastScorchedKey: string | null;
+      burnCooldowns: Record<string, number>;
+    }>;
+    mutableEmbers.push({
+      id: 'ember_cam_1',
+      ownerTeamIndex: 0,
+      pos: { x: 92, y: 16, z: 88 },
+      vel: { x: 0, y: 0, z: 0 },
+      life: 2.5,
+      maxLife: 3.0,
+      grounded: true,
+      lastScorchedKey: null,
+      burnCooldowns: {},
+    });
+
+    const beforePos = cam.position.clone();
+    for (let i = 0; i < 60; i++) {
+      hybrid.update(cam, engine, grid, 1 / 60);
+    }
+    const afterPos = cam.position.clone();
+    expect(afterPos.distanceTo(beforePos)).toBeGreaterThan(20);
+
+    // With Fog of War enabled and hazard outside viewerTeam vision, camera does NOT pull to hidden hazard
+    const fogConfig = createTestConfig();
+    fogConfig.fogOfWar = true;
+    fogConfig.fogVisionRadius = 15;
+    fogConfig.teams[1].isCpu = true;
+    const fogEngine = new MatchEngine(fogConfig, grid);
+    fogEngine.units[0].pos = { x: 30, y: 16, z: 30 };
+    fogEngine.units[1].pos = { x: 96, y: 16, z: 96 };
+    fogEngine.fog.update(fogEngine.units, fogEngine.projectiles, fogEngine.waterLevel, 0);
+    fogEngine.phase = 'RESOLVING';
+    fogEngine.projectiles.length = 0;
+
+    const fogEmbers = fogEngine.fireEmbers as unknown as typeof mutableEmbers;
+    fogEmbers.push({
+      id: 'ember_hidden',
+      ownerTeamIndex: 1,
+      pos: { x: 96, y: 16, z: 96 },
+      vel: { x: 0, y: 0, z: 0 },
+      life: 2.5,
+      maxLife: 3.0,
+      grounded: true,
+      lastScorchedKey: null,
+      burnCooldowns: {},
+    });
+
+    const fogCam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const fogHybrid = new HybridCamera();
+    fogHybrid.recenter({ x: 30, y: 16, z: 30 });
+    fogHybrid.update(fogCam, fogEngine, grid, 0.016);
+    const fogStartPos = fogCam.position.clone();
+    for (let i = 0; i < 40; i++) {
+      fogHybrid.update(fogCam, fogEngine, grid, 1 / 60);
+    }
+    expect(fogCam.position.distanceTo(fogStartPos)).toBeLessThan(1.0);
+  });
 });

@@ -358,4 +358,39 @@ describe('SoundEngine', () => {
 
     sound.dispose();
   });
+
+  it('synthesizes all 7 Wave 1 SimEvent audio cues cleanly without error', () => {
+    const { MockAudioContext, state } = createMockAudioContextClass();
+    (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
+
+    const sound = new SoundEngine();
+    sound.unlock();
+
+    const wave1Events: SimEvent[] = [
+      { type: 'SMG_TRACE', from: { x: 10, y: 16, z: 10 }, to: { x: 30, y: 16, z: 10 } },
+      { type: 'FIRE_SHATTER', pos: { x: 40, y: 16, z: 40 }, count: 14 },
+      { type: 'GAS_RELEASE', pos: { x: 45, y: 16, z: 45 }, radius: 5.5 },
+      { type: 'STICKY_ATTACH', pos: { x: 50, y: 16, z: 50 } },
+      { type: 'MELEE_STRIKE', kind: 'uppercut', unitId: 'u1', pos: { x: 20, y: 16, z: 20 }, dir: { x: 1, y: 0, z: 0 } },
+      { type: 'MELEE_STRIKE', kind: 'poke', unitId: 'u1', pos: { x: 22, y: 16, z: 20 }, dir: { x: 1, y: 0, z: 0 } },
+      { type: 'MELEE_STRIKE', kind: 'battle_axe', unitId: 'u1', pos: { x: 24, y: 16, z: 20 }, dir: { x: 1, y: 0, z: 0 } },
+      { type: 'FIRE_TICK', unitId: 'u2', pos: { x: 41, y: 16, z: 40 }, amount: 4 },
+      { type: 'POISON_TICK', unitId: 'u2', pos: { x: 46, y: 16, z: 45 }, amount: 5 },
+    ];
+
+    for (const ev of wave1Events) {
+      const beforeVoices = state.oscillators.length + state.bufferSources.length;
+      expect(() => sound.handleEvents([ev])).not.toThrow();
+      const afterVoices = state.oscillators.length + state.bufferSources.length;
+      expect(afterVoices).toBeGreaterThan(beforeVoices);
+    }
+
+    // Muted safely no-ops
+    sound.setMuted(true);
+    const mutedVoicesBefore = state.oscillators.length + state.bufferSources.length;
+    expect(() => sound.handleEvents(wave1Events)).not.toThrow();
+    expect(state.oscillators.length + state.bufferSources.length).toBe(mutedVoicesBefore);
+
+    sound.dispose();
+  });
 });

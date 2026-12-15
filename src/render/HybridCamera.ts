@@ -665,6 +665,21 @@ export class HybridCamera {
       return focus;
     }
 
+    // Priority 3b: During RESOLVING with no projectiles left, track active visible hazard centroid
+    if (engine.phase === 'RESOLVING' && engine.projectiles.length === 0) {
+      const hazardFocus = engine.getHazardFocusPoint();
+      if (
+        hazardFocus &&
+        (viewerTeam === null || engine.fog.isPointVisible(viewerTeam, hazardFocus))
+      ) {
+        const focus: Vec3 = { x: hazardFocus.x, y: hazardFocus.y, z: hazardFocus.z };
+        this.lastActionFocus = focus;
+        this.hadActionObject = true;
+        this.explosionHoldTimer = 0;
+        return focus;
+      }
+    }
+
     // Priority 4: Hold last explosion / impact location for 0.8s
     if (this.hadActionObject) {
       this.hadActionObject = false;

@@ -275,6 +275,8 @@ export class CountryballMesh {
   private readonly groundRingMat: THREE.MeshBasicMaterial;
   private readonly activeIndicator: THREE.Group;
   private readonly indicatorBaseY: number;
+  private readonly poisonIndicator: THREE.Group;
+  private readonly poisonIndicatorBaseY: number;
 
   private hypercubeAura: THREE.Group | null = null;
   private sunglassesGroup: THREE.Group | null = null;
@@ -284,10 +286,12 @@ export class CountryballMesh {
   private readonly ownedGeometries: THREE.BufferGeometry[] = [];
   private readonly ownedMaterials: THREE.Material[] = [];
   private readonly fadeMaterials: FadeMaterialEntry[] = [];
+  private readonly bodyEmissiveMaterials: THREE.MeshToonMaterial[] = [];
 
   private hasSyncedOnce = false;
   private currentYaw = 0;
   private lastOpacity = 1;
+  private isPoisonTinted = false;
   private disposed = false;
 
   constructor(nationId: string, teamColor: string) {
@@ -341,6 +345,13 @@ export class CountryballMesh {
     this.activeIndicator.position.y = this.indicatorBaseY;
     this.activeIndicator.visible = false;
     this.root.add(this.activeIndicator);
+
+    // Build disposable toxic halo/bubble ring shown when unit is poisoned
+    this.poisonIndicator = this.buildPoisonIndicator(ringRadius);
+    this.poisonIndicatorBaseY = -UNIT_COLLISION_RADIUS + topY + 0.35;
+    this.poisonIndicator.position.y = this.poisonIndicatorBaseY;
+    this.poisonIndicator.visible = false;
+    this.root.add(this.poisonIndicator);
   }
 
   private trackGeometry<T extends THREE.BufferGeometry>(geom: T): T {
@@ -391,6 +402,7 @@ export class CountryballMesh {
             gradientMap,
           }),
         );
+        this.bodyEmissiveMaterials.push(mat);
 
         const bodyMesh = new THREE.Mesh(geom, mat);
         bodyMesh.name = 'countryball-body';
@@ -411,6 +423,7 @@ export class CountryballMesh {
         const sharedMats = getBoxFlagMaterials(nationId);
         // Clone per-instance materials (sharing cached CanvasTextures!) so opacity fading is per-unit
         const mats = sharedMats.map((m) => this.trackMaterial(m.clone()));
+        this.bodyEmissiveMaterials.push(...mats);
 
         const bodyMesh = new THREE.Mesh(geom, mats);
         bodyMesh.name = 'countryball-body';
@@ -465,6 +478,7 @@ export class CountryballMesh {
         const geom = this.trackGeometry(createBeveledBoxGeometry(2.8, 1.55, 1.35, 0.1));
         const sharedMats = getBoxFlagMaterials(nationId);
         const mats = sharedMats.map((m) => this.trackMaterial(m.clone()));
+        this.bodyEmissiveMaterials.push(...mats);
 
         const bodyMesh = new THREE.Mesh(geom, mats);
         bodyMesh.name = 'countryball-body';
@@ -525,6 +539,7 @@ export class CountryballMesh {
             gradientMap,
           }),
         );
+        this.bodyEmissiveMaterials.push(frontMat, borderMat);
 
         const bodyMesh = new THREE.Mesh(geom, [frontMat, borderMat]);
         bodyMesh.name = 'countryball-body';
@@ -547,6 +562,7 @@ export class CountryballMesh {
         const geom = this.trackGeometry(createBeveledBoxGeometry(1.45, 3.1, 1.05, 0.09));
         const sharedMats = getBoxFlagMaterials(nationId);
         const mats = sharedMats.map((m) => this.trackMaterial(m.clone()));
+        this.bodyEmissiveMaterials.push(...mats);
 
         const bodyMesh = new THREE.Mesh(geom, mats);
         bodyMesh.name = 'countryball-body';
@@ -1091,6 +1107,48 @@ export class CountryballMesh {
     return group;
   }
 
+  private buildPoisonIndicator(ringRadius: number): THREE.Group {
+    const group = new THREE.Group();
+    group.name = 'poison-indicator';
+
+    const haloRadius = Math.max(0.85, ringRadius * 0.72);
+    const haloGeo = this.trackGeometry(new THREE.TorusGeometry(haloRadius, 0.075, 8, 24));
+    haloGeo.rotateX(Math.PI * 0.5);
+
+    const haloMat = this.trackMaterial(
+      new THREE.MeshBasicMaterial({
+        color: 0x84cc16,
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+      }),
+    );
+    const haloMesh = new THREE.Mesh(haloGeo, haloMat);
+    group.add(haloMesh);
+
+    const bubbleGeo = this.trackGeometry(new THREE.SphereGeometry(0.14, 8, 8));
+    const bubbleMat = this.trackMaterial(
+      new THREE.MeshBasicMaterial({
+        color: 0xa3e635,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+      }),
+    );
+    for (let i = 0; i < 3; i++) {
+      const angle = (i / 3) * Math.PI * 2;
+      const bubble = new THREE.Mesh(bubbleGeo, bubbleMat);
+      bubble.position.set(
+        Math.cos(angle) * haloRadius,
+        0.16 + (i % 2) * 0.12,
+        Math.sin(angle) * haloRadius,
+      );
+      group.add(bubble);
+    }
+
+    return group;
+  }
+
   private updateEyes(eyeState: EyeState, time: number, phaseOffset: number): void {
     const {
       leftGroup,
@@ -1244,6 +1302,14 @@ export class CountryballMesh {
 
     if (!unit.alive) {
       this.root.visible = false;
+      this.poisonIndicator.visible = false;
+      if (this.isPoisonTinted) {
+        for (const mat of this.bodyEmissiveMaterials) {
+          mat.emissive.setHex(0x000000);
+          mat.emissiveIntensity = 1.0;
+        }
+        this.isPoisonTinted = false;
+      }
       return;
     }
     this.root.visible = true;
@@ -1324,6 +1390,31 @@ export class CountryballMesh {
       this.activeIndicator.rotation.y = time * 2.2;
     }
 
+    // Poisoned green emissive body tint & floating toxic halo/bubble ring
+    const shouldTintPoison = unit.alive && unit.poisoned;
+    if (shouldTintPoison !== this.isPoisonTinted) {
+      for (const mat of this.bodyEmissiveMaterials) {
+        if (shouldTintPoison) {
+          mat.emissive.setHex(0x1c5e1c);
+          mat.emissiveIntensity = 0.45;
+        } else {
+          mat.emissive.setHex(0x000000);
+          mat.emissiveIntensity = 1.0;
+        }
+      }
+      this.isPoisonTinted = shouldTintPoison;
+    }
+
+    const showPoison = shouldTintPoison && !hideActiveIndicator && !fullyHiddenForFps;
+    this.poisonIndicator.visible = showPoison;
+    if (showPoison) {
+      this.poisonIndicator.position.y =
+        this.poisonIndicatorBaseY + Math.sin(time * 3.6 + phaseOffset * 6.0) * 0.14;
+      const poisonPulse = 0.94 + Math.sin(time * 4.5 + phaseOffset * 6.0) * 0.08;
+      this.poisonIndicator.scale.set(poisonPulse, 1, poisonPulse);
+      this.poisonIndicator.rotation.y = time * 1.4;
+    }
+
     // Dynamic white-only eyes
     this.updateEyes(unit.eyeState, time, phaseOffset);
 
@@ -1349,6 +1440,7 @@ export class CountryballMesh {
     }
     this.ownedMaterials.length = 0;
     this.fadeMaterials.length = 0;
+    this.bodyEmissiveMaterials.length = 0;
   }
 
   /** Read-only helper for inspection/debugging. */

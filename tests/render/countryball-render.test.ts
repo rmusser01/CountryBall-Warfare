@@ -417,6 +417,45 @@ describe('CountryballMesh', () => {
     israelA.dispose();
     israelB.dispose();
   });
+
+  it('displays poison-indicator and green emissive tint when poisoned, hides when false or hideActiveIndicators is true, and disposes cleanly', () => {
+    const mesh = new CountryballMesh('poland', '#e63946');
+    const poisonIndicator = mesh.root.getObjectByName('poison-indicator');
+    expect(poisonIndicator).toBeDefined();
+    expect(poisonIndicator!.visible).toBe(false);
+
+    const body = mesh.root.getObjectByName('countryball-body') as THREE.Mesh;
+    const bodyMat = body.material as THREE.MeshToonMaterial;
+
+    // Healthy unit -> hidden & black emissive
+    const healthy = makeUnitState('poland', { poisoned: false, alive: true });
+    mesh.sync(healthy, false, 1.0, 1.0, false);
+    expect(poisonIndicator!.visible).toBe(false);
+    expect(bodyMat.emissive.getHex()).toBe(0x000000);
+
+    // Poisoned unit -> indicator visible & subtle green emissive tint
+    const poisoned = makeUnitState('poland', { poisoned: true, alive: true });
+    mesh.sync(poisoned, false, 1.5, 1.0, false);
+    expect(poisonIndicator!.visible).toBe(true);
+    expect(bodyMat.emissive.getHex()).toBe(0x1c5e1c);
+
+    // hideActiveIndicators = true -> hides poison indicator
+    mesh.sync(poisoned, true, 2.0, 1.0, true);
+    expect(poisonIndicator!.visible).toBe(false);
+
+    // Recovering / !poisoned resets emissive back to black
+    mesh.sync(healthy, false, 2.5, 1.0, false);
+    expect(poisonIndicator!.visible).toBe(false);
+    expect(bodyMat.emissive.getHex()).toBe(0x000000);
+
+    // Dead poisoned unit hides cleanly
+    mesh.sync({ ...poisoned, alive: false }, false, 3.0, 1.0, false);
+    expect(mesh.root.visible).toBe(false);
+    expect(poisonIndicator!.visible).toBe(false);
+
+    expect(() => mesh.dispose()).not.toThrow();
+    expect(() => mesh.dispose()).not.toThrow();
+  });
 });
 
 describe('NameplateSprite', () => {

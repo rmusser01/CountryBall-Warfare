@@ -538,4 +538,238 @@ describe('EffectsRenderer', () => {
 
     fx.dispose();
   });
+
+  it('syncs Wave 1 projectiles, pooled fire embers & gas clouds with fog gating and zero PointLights', () => {
+    const grid = createFlatGrid(14);
+    const config = createTestConfig();
+    config.fogOfWar = true;
+    config.fogVisionRadius = 18;
+    const engine = new MatchEngine(config, grid);
+    const fx = new EffectsRenderer();
+
+    // Position Team 0 unit at (40, 16, 40) and update fog so (40, 16, 40) is visible and (96, 16, 96) is hidden
+    engine.units[0].pos = { x: 40, y: 16, z: 40 };
+    engine.units[1].pos = { x: 96, y: 16, z: 96 };
+    engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
+
+    // Add Wave 1 projectiles
+    engine.projectiles.push(
+      {
+        id: 'p_mol',
+        weaponId: 'molotov',
+        ownerId: 't0_u0',
+        pos: { x: 42, y: 20, z: 40 },
+        vel: { x: 5, y: 4, z: 0 },
+        fuse: 6,
+        age: 0.2,
+        bounces: false,
+        windFactor: 0.2,
+        blastRadius: 3,
+        maxDamage: 20,
+        isMolotov: true,
+      },
+      {
+        id: 'p_nap',
+        weaponId: 'napalm_strike',
+        ownerId: 't0_u0',
+        pos: { x: 44, y: 38, z: 40 },
+        vel: { x: 0, y: -14, z: 0 },
+        fuse: 8,
+        age: 0.4,
+        bounces: false,
+        windFactor: 0.2,
+        blastRadius: 3.5,
+        maxDamage: 25,
+        isNapalmCanister: true,
+      },
+      {
+        id: 'p_gas',
+        weaponId: 'mustard_gas',
+        ownerId: 't0_u0',
+        pos: { x: 46, y: 20, z: 40 },
+        vel: { x: 4, y: 3, z: 1 },
+        fuse: 3,
+        age: 0.1,
+        bounces: true,
+        windFactor: 0,
+        blastRadius: 5.5,
+        maxDamage: 10,
+        isMustardGas: true,
+      },
+      {
+        id: 'p_stk',
+        weaponId: 'sticky_clay',
+        ownerId: 't0_u0',
+        pos: { x: 48, y: 16, z: 40 },
+        vel: { x: 0, y: 0, z: 0 },
+        fuse: 2.5,
+        age: 0.5,
+        bounces: false,
+        windFactor: 0,
+        blastRadius: 5.5,
+        maxDamage: 55,
+        isStickyClay: true,
+        stuck: true,
+      },
+    );
+
+    // Inject fire embers (1 visible to team 0, 1 hidden in fog) and gas clouds (1 visible, 1 hidden)
+    const mutableEmbers = engine.fireEmbers as unknown as Array<{
+      id: string;
+      ownerTeamIndex: number;
+      pos: Vec3;
+      vel: Vec3;
+      life: number;
+      maxLife: number;
+      grounded: boolean;
+      lastScorchedKey: string | null;
+      burnCooldowns: Record<string, number>;
+    }>;
+    mutableEmbers.push(
+      {
+        id: 'e_vis',
+        ownerTeamIndex: 0,
+        pos: { x: 41, y: 16, z: 40 },
+        vel: { x: 0, y: 0, z: 0 },
+        life: 2.5,
+        maxLife: 3.0,
+        grounded: true,
+        lastScorchedKey: null,
+        burnCooldowns: {},
+      },
+      {
+        id: 'e_fog',
+        ownerTeamIndex: 1,
+        pos: { x: 96, y: 16, z: 96 },
+        vel: { x: 0, y: 0, z: 0 },
+        life: 2.5,
+        maxLife: 3.0,
+        grounded: true,
+        lastScorchedKey: null,
+        burnCooldowns: {},
+      },
+    );
+
+    const mutableGas = engine.gasClouds as unknown as Array<{
+      id: string;
+      ownerTeamIndex: number;
+      pos: Vec3;
+      radius: number;
+      life: number;
+      maxLife: number;
+      affectedUnitIds: string[];
+    }>;
+    mutableGas.push(
+      {
+        id: 'g_vis',
+        ownerTeamIndex: 0,
+        pos: { x: 43, y: 16, z: 40 },
+        radius: 5.5,
+        life: 2.8,
+        maxLife: 3.2,
+        affectedUnitIds: [],
+      },
+      {
+        id: 'g_fog',
+        ownerTeamIndex: 1,
+        pos: { x: 96, y: 16, z: 96 },
+        radius: 5.5,
+        life: 2.8,
+        maxLife: 3.2,
+        affectedUnitIds: [],
+      },
+    );
+
+    // Sync with viewerTeam = 0 (fog gated)
+    fx.syncEntities(engine, 1.0, false, 0);
+
+    const projGroup = fx.group.getObjectByName('projectiles') as THREE.Group;
+    expect(projGroup.children.length).toBe(4);
+
+    const hazardGroup = fx.group.getObjectByName('hazards') as THREE.Group;
+    expect(hazardGroup).toBeDefined();
+
+    const visibleEmbersFog = hazardGroup.children.filter(
+      (c) => c.name.startsWith('fire-ember-') && c.visible,
+    );
+    const visibleCloudsFog = hazardGroup.children.filter(
+      (c) => c.name.startsWith('gas-cloud-') && c.visible,
+    );
+    expect(visibleEmbersFog.length).toBe(1);
+    expect(visibleCloudsFog.length).toBe(1);
+
+    // Sync with viewerTeam = null (no fog gating -> both visible)
+    fx.syncEntities(engine, 1.2, false, null);
+    const visibleEmbersAll = hazardGroup.children.filter(
+      (c) => c.name.startsWith('fire-ember-') && c.visible,
+    );
+    const visibleCloudsAll = hazardGroup.children.filter(
+      (c) => c.name.startsWith('gas-cloud-') && c.visible,
+    );
+    expect(visibleEmbersAll.length).toBe(2);
+    expect(visibleCloudsAll.length).toBe(2);
+
+    // Assert ZERO PointLights anywhere inside effects.group
+    let pointLightCount = 0;
+    fx.group.traverse((obj) => {
+      if (obj instanceof THREE.PointLight) {
+        pointLightCount++;
+      }
+    });
+    expect(pointLightCount).toBe(0);
+
+    // clear() hides all pooled hazards
+    fx.clear();
+    expect(hazardGroup.children.some((c) => c.visible)).toBe(false);
+
+    expect(() => fx.dispose()).not.toThrow();
+    expect(() => fx.dispose()).not.toThrow();
+  });
+
+  it('spawns and cleans up transient VFX for all 7 Wave 1 SimEvents and tints Napalm airstrike preview orange', () => {
+    const grid = createFlatGrid(14);
+    const fx = new EffectsRenderer();
+
+    // Napalm preview orange tint (#f97316) and standard red restore (#ff2e2e)
+    fx.setAirstrikePreview(true, { x: 64, y: 15, z: 64 }, 0, grid, 6.0, true);
+    const preview = fx.group.getObjectByName('airstrike-preview') as THREE.Group;
+    const ringMesh = preview.children.find((c) => c instanceof THREE.Mesh) as THREE.Mesh;
+    const ringMat = ringMesh.material as THREE.MeshBasicMaterial;
+    expect(ringMat.color.getHexString()).toBe('f97316');
+
+    fx.setAirstrikePreview(true, { x: 64, y: 15, z: 64 }, 0, grid, 6.0, false);
+    expect(ringMat.color.getHexString()).toBe('ff2e2e');
+
+    // Trigger all 7 new SimEvents (including all 3 MELEE_STRIKE kinds)
+    fx.handleEvents([
+      { type: 'SMG_TRACE', from: { x: 30, y: 16, z: 30 }, to: { x: 60, y: 16, z: 30 } },
+      { type: 'MELEE_STRIKE', kind: 'uppercut', unitId: 'u1', pos: { x: 40, y: 16, z: 40 }, dir: { x: 1, y: 0, z: 0 }, hitUnitId: 'u2' },
+      { type: 'MELEE_STRIKE', kind: 'poke', unitId: 'u1', pos: { x: 42, y: 16, z: 40 }, dir: { x: 1, y: 0, z: 0 }, hitUnitId: 'u2' },
+      { type: 'MELEE_STRIKE', kind: 'battle_axe', unitId: 'u1', pos: { x: 44, y: 16, z: 40 }, dir: { x: 0, y: 0, z: 1 }, hitUnitId: 'u2' },
+      { type: 'FIRE_SHATTER', pos: { x: 50, y: 16, z: 50 }, count: 14 },
+      { type: 'GAS_RELEASE', pos: { x: 55, y: 16, z: 55 }, radius: 5.5 },
+      { type: 'FIRE_TICK', unitId: 'u2', pos: { x: 52, y: 16, z: 50 }, amount: 4 },
+      { type: 'POISON_TICK', unitId: 'u2', pos: { x: 56, y: 16, z: 55 }, amount: 5 },
+      { type: 'STICKY_ATTACH', pos: { x: 60, y: 16, z: 60 } },
+    ]);
+
+    const vfxGroup = fx.group.getObjectByName('transient-vfx') as THREE.Group;
+    expect(vfxGroup.getObjectByName('smg-trace')).toBeDefined();
+    expect(vfxGroup.getObjectByName('uppercut-ring')).toBeDefined();
+    expect(vfxGroup.getObjectByName('poke-ring')).toBeDefined();
+    expect(vfxGroup.getObjectByName('battle-axe-cleave')).toBeDefined();
+    expect(vfxGroup.getObjectByName('fire-shatter-flash')).toBeDefined();
+    expect(vfxGroup.getObjectByName('gas-release-ring')).toBeDefined();
+    expect(vfxGroup.getObjectByName('fire-tick-spark')).toBeDefined();
+    expect(vfxGroup.getObjectByName('poison-tick-bubble')).toBeDefined();
+    expect(vfxGroup.getObjectByName('sticky-attach-puff')).toBeDefined();
+
+    // Advance time until all transient VFX expire and dispose
+    for (let i = 0; i < 40; i++) {
+      fx.update(0.05);
+    }
+    expect(vfxGroup.children.length).toBe(0);
+
+    expect(() => fx.dispose()).not.toThrow();
+  });
 });

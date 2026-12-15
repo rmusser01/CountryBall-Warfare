@@ -322,4 +322,94 @@ describe('EditorSession brushes, undo/redo, templates & spawn pins', () => {
       expect(restored.dirty).toBe(false);
     }
   });
+
+  it('aligns hasPlayableDryLand elevation bounds with SpawnValidator (rejects y === floor(waterLevel), accepts y >= waterLevel + 1)', () => {
+    const session = new EditorSession({
+      mapSize: 'small',
+      biome: 'temperate',
+      starter: 'ocean',
+      waterLevel: 6.0,
+    });
+    expect(session.hasPlayableDryLand(2)).toBe(false);
+
+    // Build two spaced columns topped exactly at y === Math.floor(waterLevel) (6) -> rejected
+    const waterFloorY = Math.floor(session.waterLevel);
+    for (let y = 2; y <= waterFloorY; y++) {
+      session.grid.set(50, y, 50, VoxelMaterial.SAND);
+      session.grid.set(70, y, 70, VoxelMaterial.SAND);
+    }
+    expect(session.hasPlayableDryLand(2)).toBe(false);
+
+    // Build two spaced columns above sizeY - 8 (e.g. y = sizeY - 7) -> also rejected by SpawnValidator cap
+    const tooHighY = session.grid.sizeY - 7;
+    session.grid.set(55, tooHighY, 55, VoxelMaterial.ROCK);
+    session.grid.set(75, tooHighY, 75, VoxelMaterial.ROCK);
+    expect(session.hasPlayableDryLand(2)).toBe(false);
+
+    // Raise the two interior columns to y === waterLevel + 1 (7) -> passes!
+    session.grid.set(50, waterFloorY + 1, 50, VoxelMaterial.GRASS);
+    session.grid.set(70, waterFloorY + 1, 70, VoxelMaterial.GRASS);
+    expect(session.hasPlayableDryLand(2)).toBe(true);
+  });
+
+  it('flushes active brush strokes before undo(), redo(), and template wipes so subsequent commitStroke() cannot corrupt history', () => {
+    const session = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
+    const baseY = session.grid.getSurfaceY(64, 64);
+
+    // 1. Mid-stroke undo() commits and undoes the in-progress stroke; trailing commitStroke() is a no-op
+    session.tool = 'add';
+    session.material = VoxelMaterial.ROCK;
+    session.radius = 2;
+    session.beginStroke();
+    const addedMidStroke = session.applyDab(
+      { x: 64.5, y: baseY + 1, z: 64.5 },
+      { x: 0, y: 1, z: 0 },
+      { x: 0, y: -1, z: 0 },
+      true,
+    );
+    expect(addedMidStroke).toBeGreaterThan(0);
+    expect(session.grid.getSurfaceY(64, 64)).toBeGreaterThan(baseY);
+
+    const undoMid = session.undo();
+    expect(undoMid.applied).toBe(true);
+    expect(undoMid.gridChanged).toBe(true);
+    expect(session.grid.getSurfaceY(64, 64)).toBe(baseY);
+    expect(session.history.canRedo).toBe(true);
+
+    // Pointer-up commitStroke() after mid-stroke undo must not push stale deltas or wipe redoStack
+    expect(session.commitStroke()).toBe(0);
+    expect(session.history.canRedo).toBe(true);
+    expect(session.history.undoCount).toBe(0);
+
+    // Redo restores the flushed mid-stroke sculpt cleanly
+    expect(session.redo().gridChanged).toBe(true);
+    const sculptedY = session.grid.getSurfaceY(64, 64);
+    expect(sculptedY).toBeGreaterThan(baseY);
+
+    // 2. Mid-stroke applyBlankOceanTemplate() commits the stroke before capturing snapshot
+    session.beginStroke();
+    const paintChanged = session.applyDab(
+      { x: 50.5, y: baseY + 1, z: 50.5 },
+      { x: 0, y: 1, z: 0 },
+      { x: 0, y: -1, z: 0 },
+      true,
+    );
+    expect(paintChanged).toBeGreaterThan(0);
+    const secondSculptY = session.grid.getSurfaceY(50, 50);
+
+    session.applyBlankOceanTemplate();
+    expect(session.hasPlayableDryLand(2)).toBe(false);
+    // Trailing commitStroke() must be a no-op and leave history intact
+    expect(session.commitStroke()).toBe(0);
+
+    // Undo #1 restores pre-wipe grid (including the mid-stroke sculpt at (50, 50))
+    expect(session.undo().gridChanged).toBe(true);
+    expect(session.grid.getSurfaceY(50, 50)).toBe(secondSculptY);
+    expect(session.grid.getSurfaceY(64, 64)).toBe(sculptedY);
+
+    // Undo #2 undoes the flushed mid-stroke sculpt at (50, 50) cleanly
+    expect(session.undo().gridChanged).toBe(true);
+    expect(session.grid.getSurfaceY(50, 50)).toBe(baseY);
+    expect(session.grid.getSurfaceY(64, 64)).toBe(sculptedY);
+  });
 });

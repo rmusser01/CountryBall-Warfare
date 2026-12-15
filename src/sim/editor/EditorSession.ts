@@ -502,8 +502,8 @@ export class EditorSession {
     const maxX = Math.max(minX, this.grid.sizeX - 1 - margin);
     const minZ = Math.min(margin, this.grid.sizeZ - 3);
     const maxZ = Math.max(minZ, this.grid.sizeZ - 1 - margin);
-    const minSurfaceY = Math.ceil(this.waterLevel + 0.5) - 1;
-    const maxSurfaceY = this.grid.sizeY - 5;
+    const minSurfaceY = this.waterLevel + 1;
+    const maxSurfaceY = this.grid.sizeY - 8;
     const minDistSq = PLAYABLE_LAND_MIN_SPACING * PLAYABLE_LAND_MIN_SPACING;
 
     const found: Array<{ x: number; z: number }> = [];
@@ -543,6 +543,7 @@ export class EditorSession {
 
   /** Replaces the island with a procedural preset as an undoable RLE snapshot. */
   applyProceduralTemplate(preset: IslandPreset, biome: BiomeId, seed: string): void {
+    this.commitStroke();
     const before = EditorHistory.captureSnapshot(this);
     this.biome = biome;
     this.spawns = [];
@@ -559,6 +560,7 @@ export class EditorSession {
 
   /** Replaces the island with a flat playable plateau as an undoable RLE snapshot. */
   applyFlatIslandTemplate(): void {
+    this.commitStroke();
     const before = EditorHistory.captureSnapshot(this);
     this.spawns = [];
     fillFlatIsland(this.grid, this.biome, this.waterLevel);
@@ -569,6 +571,7 @@ export class EditorSession {
 
   /** Clears the island to an underwater blank ocean as an undoable RLE snapshot. */
   applyBlankOceanTemplate(): void {
+    this.commitStroke();
     const before = EditorHistory.captureSnapshot(this);
     this.spawns = [];
     fillBlankOcean(this.grid);
@@ -732,6 +735,7 @@ export class EditorSession {
 
   /** Undoes the most recent history entry and marks the session dirty when applied. */
   undo(): HistoryApplyResult {
+    this.commitStroke();
     const result = this.history.undo(this);
     if (result.applied) {
       this.dirty = true;
@@ -741,6 +745,7 @@ export class EditorSession {
 
   /** Redoes the most recently undone history entry and marks the session dirty when applied. */
   redo(): HistoryApplyResult {
+    this.commitStroke();
     const result = this.history.redo(this);
     if (result.applied) {
       this.dirty = true;

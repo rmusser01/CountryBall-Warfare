@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import * as THREE from 'three';
 import { VoxelMesher } from '../../src/render/VoxelMesher';
+import { FogTextureController } from '../../src/render/FogShader';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 import { generateIsland } from '../../src/sim/voxel/IslandGenerator';
 import { BiomeId, VoxelMaterial } from '../../src/sim/game/Types';
@@ -231,5 +232,72 @@ describe('VoxelMesher', () => {
     }
 
     mesher.dispose();
+  });
+
+  it('clears and disposes chunk meshes when switching VoxelGrid dimensions', () => {
+    const mesher = new VoxelMesher('temperate');
+    const small = new VoxelGrid(128, 64, 128);
+    small.set(10, 5, 10, VoxelMaterial.GRASS);
+    mesher.syncDirtyChunks(small);
+    expect(mesher.group.children.length).toBe(1);
+
+    const oldMesh = mesher.group.children[0] as THREE.Mesh;
+    const oldDisposeSpy = vi.spyOn(oldMesh.geometry, 'dispose');
+
+    const medium = new VoxelGrid(192, 72, 192);
+    medium.set(180, 5, 180, VoxelMaterial.ROCK);
+    mesher.syncDirtyChunks(medium);
+    expect(oldDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(mesher.group.children.length).toBe(1);
+    expect(mesher.group.children[0].name).toBe('voxel-chunk-11-11');
+    mesher.dispose();
+  });
+
+  it('resizes FogTextureController and toggles Tabletop roof cutaway cleanly', () => {
+    const fogTex = new FogTextureController();
+    const initialTex = fogTex.texture;
+    const disposeSpy = vi.spyOn(initialTex, 'dispose');
+
+    fogTex.resize(192, 192);
+    expect(disposeSpy).toHaveBeenCalledTimes(1);
+    expect(fogTex.texture).not.toBe(initialTex);
+    expect(fogTex.texture.image.width).toBe(192);
+    expect(fogTex.texture.image.height).toBe(192);
+    expect(fogTex.isCutawayEnabled()).toBe(false);
+
+    // Same-size resize is a no-op
+    const resizedTex = fogTex.texture;
+    const resizedDisposeSpy = vi.spyOn(resizedTex, 'dispose');
+    fogTex.resize(192, 192);
+    expect(resizedDisposeSpy).not.toHaveBeenCalled();
+
+    fogTex.setCutaway(true, { x: 50, y: 12, z: 50 });
+    expect(fogTex.isCutawayEnabled()).toBe(true);
+    fogTex.setCutaway(false);
+    expect(fogTex.isCutawayEnabled()).toBe(false);
+
+    // Distinct customProgramCacheKey & GLSL ES 1.00 safe Bayer cutaway hook
+    const terrainMat = new THREE.MeshLambertMaterial();
+    const oceanMat = new THREE.MeshPhongMaterial();
+    fogTex.applyToMaterial(terrainMat, 'terrain', true);
+    fogTex.applyToMaterial(oceanMat, 'ocean', false);
+    expect(terrainMat.customProgramCacheKey()).not.toBe(oceanMat.customProgramCacheKey());
+    expect(terrainMat.customProgramCacheKey()).toContain('cutaway');
+
+    const mockShader = {
+      uniforms: {} as Record<string, unknown>,
+      vertexShader: '#include <begin_vertex>\nvoid main() {}',
+      fragmentShader: 'void main() {\n#include <tonemapping_fragment>\n}',
+    };
+    terrainMat.onBeforeCompile(mockShader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+    expect(mockShader.uniforms.uCutawayEnabled).toBeDefined();
+    expect(mockShader.uniforms.uCutawayPos).toBeDefined();
+    expect(mockShader.fragmentShader).toContain('uCutawayEnabled');
+    expect(mockShader.fragmentShader).toContain('mod(floor(gl_FragCoord.xy), 4.0)');
+    expect(mockShader.fragmentShader).not.toContain('%');
+
+    terrainMat.dispose();
+    oceanMat.dispose();
+    fogTex.dispose();
   });
 });

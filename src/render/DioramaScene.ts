@@ -1,9 +1,8 @@
 import * as THREE from 'three';
-import { GRID_X, GRID_Z, INITIAL_WATER_LEVEL } from '../sim/game/Types';
+import { GRID_X, GRID_Y, GRID_Z, INITIAL_WATER_LEVEL } from '../sim/game/Types';
 import { FogTextureController } from './FogShader';
 import { VoxelMesher } from './VoxelMesher';
 
-const WATER_SEGMENTS = 48;
 const WATER_LERP_RATE = 3.5;
 
 const BACKDROP_HEX = '#e7d3be';
@@ -15,10 +14,12 @@ const FRAME_BOTTOM_Y = -2.0;
 const FRAME_TOP_Y = 7.2;
 const WATER_UNDERLAYER_Y = 1.2;
 
+const BASE_DIAG = Math.hypot(GRID_X, GRID_Z);
+
 /**
  * Owns the Three.js WebGLRenderer, studio diorama lighting, wooden tabletop border frame,
  * animated translucent ocean with Sudden Death water level transitions, VoxelMesher group,
- * and WebGL context-lost recovery UX.
+ * dynamic board resizing with strict GPU disposal, and WebGL context-lost recovery UX.
  */
 export class DioramaScene {
   readonly renderer: THREE.WebGLRenderer;
@@ -29,10 +30,19 @@ export class DioramaScene {
   readonly canvas: HTMLCanvasElement;
 
   private readonly container: HTMLElement;
-  private readonly waterGeometry: THREE.PlaneGeometry;
-  private readonly waterMesh: THREE.Mesh;
-  private readonly waterBaseX: Float32Array;
-  private readonly waterBaseZ: Float32Array;
+  private sunLight!: THREE.DirectionalLight;
+  private rimLight!: THREE.DirectionalLight;
+
+  private boardGroup: THREE.Group | null = null;
+  private boardDisposables: Array<{ dispose(): void }> = [];
+  private boardSizeX = GRID_X;
+  private boardSizeY = GRID_Y;
+  private boardSizeZ = GRID_Z;
+
+  private waterGeometry!: THREE.PlaneGeometry;
+  private waterMesh!: THREE.Mesh;
+  private waterBaseX!: Float32Array;
+  private waterBaseZ!: Float32Array;
   private readonly disposables: Array<{ dispose(): void }> = [];
 
   private currentWaterLevel = INITIAL_WATER_LEVEL;
@@ -82,20 +92,13 @@ export class DioramaScene {
     // GPU Fog of War shader texture (disabled by default during Setup preview)
     this.fogTexture = new FogTextureController();
 
-    // Chunked AO voxel terrain group
+    // Chunked AO voxel terrain group (terrain receives Tabletop 4×4 Bayer roof-cutaway hook)
     this.mesher = new VoxelMesher('temperate');
-    this.fogTexture.applyToMaterial(this.mesher.getMaterial(), 'terrain');
+    this.fogTexture.applyToMaterial(this.mesher.getMaterial(), 'terrain', true);
     this.scene.add(this.mesher.group);
 
-    // Physical wooden tabletop border frame & seabed slab
-    this.buildTabletopFrame();
-
-    // Animated stylized ocean + bright shallow turquoise under-layer
-    const ocean = this.buildOcean();
-    this.waterGeometry = ocean.waterGeometry;
-    this.waterMesh = ocean.waterMesh;
-    this.waterBaseX = ocean.baseX;
-    this.waterBaseZ = ocean.baseZ;
+    // Physical wooden tabletop border frame, seabed slab, and animated stylized ocean
+    this.rebuildBoardGeometry(GRID_X, GRID_Y, GRID_Z);
 
     // WebGL context loss & restore listeners
     this.handleContextLost = (event: Event) => {
@@ -142,15 +145,98 @@ export class DioramaScene {
     sun.shadow.normalBias = 0.04;
     this.scene.add(sun);
     this.scene.add(sun.target);
+    this.sunLight = sun;
 
     const rim = new THREE.DirectionalLight('#b5d8ff', 0.35);
     rim.position.set(-45, 70, -40);
     rim.target.position.set(GRID_X * 0.5, 12, GRID_Z * 0.5);
     this.scene.add(rim);
     this.scene.add(rim.target);
+    this.rimLight = rim;
   }
 
-  private buildTabletopFrame(): void {
+  /** Returns the current tabletop board dimensions. */
+  getBoardSize(): { sizeX: number; sizeY: number; sizeZ: number } {
+    return {
+      sizeX: this.boardSizeX,
+      sizeY: this.boardSizeY,
+      sizeZ: this.boardSizeZ,
+    };
+  }
+
+  /**
+   * Rebuilds the tabletop frame, seabed slab, ocean plane, fog texture, camera far plane,
+   * studio fog bounds, and directional shadow frustum for a new board size, disposing all
+   * replaced GPU geometries, materials, and textures.
+   */
+  resizeBoard(sizeX: number, sizeY: number, sizeZ: number): void {
+    this.disposeBoardResources();
+    this.rebuildBoardGeometry(sizeX, sizeY, sizeZ);
+    this.fogTexture.resize(sizeX, sizeZ);
+
+    const diag = Math.hypot(sizeX, sizeZ);
+    this.camera.far = Math.max(500, diag * 2.4);
+    this.camera.updateProjectionMatrix();
+
+    if (this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.near = diag * 1.15;
+      this.scene.fog.far = diag * 2.25;
+    }
+
+    const cx = sizeX * 0.5;
+    const cy = 12 + (sizeY - 64) * 0.25;
+    const cz = sizeZ * 0.5;
+    const lightScale = diag / BASE_DIAG;
+
+    this.sunLight.target.position.set(cx, cy, cz);
+    this.sunLight.position.set(cx + 51 * lightScale, cy + 98 * lightScale, cz + 31 * lightScale);
+    this.sunLight.target.updateMatrixWorld();
+
+    const halfDiag = Math.ceil(diag * 0.54);
+    this.sunLight.shadow.camera.left = -halfDiag;
+    this.sunLight.shadow.camera.right = halfDiag;
+    this.sunLight.shadow.camera.top = halfDiag;
+    this.sunLight.shadow.camera.bottom = -halfDiag;
+    this.sunLight.shadow.camera.far = Math.max(280, diag * 1.75);
+    this.sunLight.shadow.camera.updateProjectionMatrix();
+
+    this.rimLight.target.position.set(cx, cy, cz);
+    this.rimLight.position.set(cx - 109 * lightScale, cy + 58 * lightScale, cz - 104 * lightScale);
+    this.rimLight.target.updateMatrixWorld();
+  }
+
+  private disposeBoardResources(): void {
+    for (const resource of this.boardDisposables) {
+      resource.dispose();
+    }
+    this.boardDisposables.length = 0;
+
+    if (this.boardGroup) {
+      this.scene.remove(this.boardGroup);
+      this.boardGroup = null;
+    }
+  }
+
+  private rebuildBoardGeometry(sizeX: number, sizeY: number, sizeZ: number): void {
+    this.boardSizeX = sizeX;
+    this.boardSizeY = sizeY;
+    this.boardSizeZ = sizeZ;
+
+    const group = new THREE.Group();
+    group.name = 'diorama-board';
+    this.boardGroup = group;
+    this.scene.add(group);
+
+    this.buildTabletopFrame(sizeX, sizeZ, group);
+
+    const ocean = this.buildOcean(sizeX, sizeZ, group);
+    this.waterGeometry = ocean.waterGeometry;
+    this.waterMesh = ocean.waterMesh;
+    this.waterBaseX = ocean.baseX;
+    this.waterBaseZ = ocean.baseZ;
+  }
+
+  private buildTabletopFrame(sizeX: number, sizeZ: number, parent: THREE.Group): void {
     const frameGroup = new THREE.Group();
     frameGroup.name = 'tabletop-border-frame';
 
@@ -167,7 +253,7 @@ export class DioramaScene {
     const seabedMat = new THREE.MeshLambertMaterial({
       color: SEABED_HEX,
     });
-    this.disposables.push(walnutMat, trimMat, seabedMat);
+    this.boardDisposables.push(walnutMat, trimMat, seabedMat);
 
     const addFrameTier = (
       thickness: number,
@@ -178,21 +264,21 @@ export class DioramaScene {
       const height = yTop - yBottom;
       const cy = (yBottom + yTop) * 0.5;
 
-      const nsGeo = new THREE.BoxGeometry(GRID_X + thickness * 2, height, thickness);
-      const ewGeo = new THREE.BoxGeometry(thickness, height, GRID_Z);
-      this.disposables.push(nsGeo, ewGeo);
+      const nsGeo = new THREE.BoxGeometry(sizeX + thickness * 2, height, thickness);
+      const ewGeo = new THREE.BoxGeometry(thickness, height, sizeZ);
+      this.boardDisposables.push(nsGeo, ewGeo);
 
       const north = new THREE.Mesh(nsGeo, material);
-      north.position.set(GRID_X * 0.5, cy, -thickness * 0.5);
+      north.position.set(sizeX * 0.5, cy, -thickness * 0.5);
 
       const south = new THREE.Mesh(nsGeo, material);
-      south.position.set(GRID_X * 0.5, cy, GRID_Z + thickness * 0.5);
+      south.position.set(sizeX * 0.5, cy, sizeZ + thickness * 0.5);
 
       const west = new THREE.Mesh(ewGeo, material);
-      west.position.set(-thickness * 0.5, cy, GRID_Z * 0.5);
+      west.position.set(-thickness * 0.5, cy, sizeZ * 0.5);
 
       const east = new THREE.Mesh(ewGeo, material);
-      east.position.set(GRID_X + thickness * 0.5, cy, GRID_Z * 0.5);
+      east.position.set(sizeX + thickness * 0.5, cy, sizeZ * 0.5);
 
       for (const rail of [north, south, west, east]) {
         rail.castShadow = true;
@@ -201,33 +287,37 @@ export class DioramaScene {
       }
     };
 
-    // Stepped walnut molding framing [0..128] × [0..128] from y = -2.0 to y = 7.2
+    // Stepped walnut molding framing [0..sizeX] × [0..sizeZ] from y = -2.0 to y = 7.2
     addFrameTier(4.8, FRAME_BOTTOM_Y, -1.1, trimMat); // Lower plinth lip
     addFrameTier(4.2, -1.1, 6.6, walnutMat); // Main walnut rails
     addFrameTier(3.6, 6.6, FRAME_TOP_Y, trimMat); // Upper darker bevel cap
 
     // Dark seabed slab sealing beneath y = 0 flush with bottom of frame
     const seabedHeight = Math.abs(FRAME_BOTTOM_Y);
-    const seabedGeo = new THREE.BoxGeometry(GRID_X, seabedHeight, GRID_Z);
-    this.disposables.push(seabedGeo);
+    const seabedGeo = new THREE.BoxGeometry(sizeX, seabedHeight, sizeZ);
+    this.boardDisposables.push(seabedGeo);
 
     const seabed = new THREE.Mesh(seabedGeo, seabedMat);
-    seabed.position.set(GRID_X * 0.5, -seabedHeight * 0.5, GRID_Z * 0.5);
+    seabed.position.set(sizeX * 0.5, -seabedHeight * 0.5, sizeZ * 0.5);
     seabed.receiveShadow = true;
     seabed.name = 'seabed-slab';
     frameGroup.add(seabed);
 
-    this.scene.add(frameGroup);
+    parent.add(frameGroup);
   }
 
-  private buildOcean(): {
+  private buildOcean(
+    sizeX: number,
+    sizeZ: number,
+    parent: THREE.Group,
+  ): {
     waterGeometry: THREE.PlaneGeometry;
     waterMesh: THREE.Mesh;
     baseX: Float32Array;
     baseZ: Float32Array;
   } {
     // Subtle turquoise shallow foam/depth under-layer at y = 1.2
-    const underGeo = new THREE.PlaneGeometry(GRID_X, GRID_Z, 1, 1);
+    const underGeo = new THREE.PlaneGeometry(sizeX, sizeZ, 1, 1);
     underGeo.rotateX(-Math.PI / 2);
     const underMat = new THREE.MeshLambertMaterial({
       color: '#38d3c9',
@@ -235,18 +325,19 @@ export class DioramaScene {
       opacity: 0.42,
       depthWrite: false,
     });
-    this.fogTexture.applyToMaterial(underMat, 'underwater');
-    this.disposables.push(underGeo, underMat);
+    this.fogTexture.applyToMaterial(underMat, 'underwater', false);
+    this.boardDisposables.push(underGeo, underMat);
 
     const underMesh = new THREE.Mesh(underGeo, underMat);
-    underMesh.position.set(GRID_X * 0.5, WATER_UNDERLAYER_Y, GRID_Z * 0.5);
+    underMesh.position.set(sizeX * 0.5, WATER_UNDERLAYER_Y, sizeZ * 0.5);
     underMesh.receiveShadow = true;
     underMesh.renderOrder = 1;
     underMesh.name = 'ocean-shallow-underlayer';
-    this.scene.add(underMesh);
+    parent.add(underMesh);
 
-    // Translucent azure water plane (128 × 128, 48 × 48 segments)
-    const waterGeometry = new THREE.PlaneGeometry(GRID_X, GRID_Z, WATER_SEGMENTS, WATER_SEGMENTS);
+    // Translucent azure water plane scaled to board dimensions
+    const waterSegments = Math.min(72, Math.max(24, Math.round(sizeX * 0.375)));
+    const waterGeometry = new THREE.PlaneGeometry(sizeX, sizeZ, waterSegments, waterSegments);
     waterGeometry.rotateX(-Math.PI / 2);
 
     const posAttr = waterGeometry.attributes.position as THREE.BufferAttribute;
@@ -268,15 +359,15 @@ export class DioramaScene {
       opacity: 0.78,
       depthWrite: false,
     });
-    this.fogTexture.applyToMaterial(waterMat, 'ocean');
-    this.disposables.push(waterGeometry, waterMat);
+    this.fogTexture.applyToMaterial(waterMat, 'ocean', false);
+    this.boardDisposables.push(waterGeometry, waterMat);
 
     const waterMesh = new THREE.Mesh(waterGeometry, waterMat);
-    waterMesh.position.set(GRID_X * 0.5, INITIAL_WATER_LEVEL, GRID_Z * 0.5);
+    waterMesh.position.set(sizeX * 0.5, this.currentWaterLevel, sizeZ * 0.5);
     waterMesh.receiveShadow = true;
     waterMesh.renderOrder = 2;
     waterMesh.name = 'ocean-surface';
-    this.scene.add(waterMesh);
+    parent.add(waterMesh);
 
     return { waterGeometry, waterMesh, baseX, baseZ };
   }
@@ -364,6 +455,7 @@ export class DioramaScene {
 
     this.mesher.dispose();
     this.fogTexture.dispose();
+    this.disposeBoardResources();
 
     for (const resource of this.disposables) {
       resource.dispose();

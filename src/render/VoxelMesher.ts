@@ -234,6 +234,8 @@ export class VoxelMesher {
   private palette: BiomePalette;
   private readonly material: THREE.MeshLambertMaterial;
   private readonly chunkMeshes = new Map<number, THREE.Mesh>();
+  private lastChunksX = -1;
+  private lastChunksZ = -1;
 
   constructor(biome: BiomeId = 'temperate') {
     this.biome = biome;
@@ -262,6 +264,19 @@ export class VoxelMesher {
    * removes chunks that became empty, and returns the number of dirty chunks processed.
    */
   syncDirtyChunks(grid: VoxelGrid): number {
+    if (grid.chunksX !== this.lastChunksX || grid.chunksZ !== this.lastChunksZ) {
+      if (this.lastChunksX !== -1) {
+        for (const mesh of this.chunkMeshes.values()) {
+          this.group.remove(mesh);
+          mesh.geometry.dispose();
+        }
+        this.chunkMeshes.clear();
+        grid.markAllDirty();
+      }
+      this.lastChunksX = grid.chunksX;
+      this.lastChunksZ = grid.chunksZ;
+    }
+
     const dirty = grid.drainDirtyChunks();
     for (const { cx, cz } of dirty) {
       this.rebuildChunk(grid, cx, cz);
@@ -417,6 +432,8 @@ export class VoxelMesher {
       mesh.geometry.dispose();
     }
     this.chunkMeshes.clear();
+    this.lastChunksX = -1;
+    this.lastChunksZ = -1;
     this.material.dispose();
   }
 }

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { FOG_EXPLORED, FOG_VISIBLE } from '../sim/game/FogOfWar';
-import { GRID_X, GRID_Z } from '../sim/game/Types';
+import { GRID_X, GRID_Z, type Vec3 } from '../sim/game/Types';
 
 const TARGET_UNEXPLORED = 0.0;
 const TARGET_EXPLORED = 0.52;
@@ -8,49 +8,84 @@ const TARGET_VISIBLE = 1.0;
 const FOG_LERP_RATE = 9.0;
 
 /**
- * Manages the smoothly interpolated 128×128 GPU Fog of War DataTexture and
- * injects a safe world-XZ fragment shader hook into terrain and ocean materials.
+ * Manages the smoothly interpolated GPU Fog of War DataTexture (dynamically resizable
+ * for 128/192/256 boards) and injects world-XZ fog + optional Tabletop 4×4 Bayer roof-cutaway
+ * fragment shader hooks into terrain and ocean materials.
  */
 export class FogTextureController {
-  readonly texture: THREE.DataTexture;
+  texture: THREE.DataTexture;
 
-  private readonly smoothValues: Float32Array;
-  private readonly gpuBytes: Uint8Array;
+  private smoothValues: Float32Array;
+  private gpuBytes: Uint8Array;
+  private sizeX: number;
+  private sizeZ: number;
   private readonly uniforms: {
     uFogMap: { value: THREE.DataTexture };
     uFogEnabled: { value: number };
     uFogGridSize: { value: THREE.Vector2 };
+    uCutawayEnabled: { value: number };
+    uCutawayPos: { value: THREE.Vector3 };
   };
   private disposed = false;
 
-  constructor() {
-    const count = GRID_X * GRID_Z;
+  constructor(sizeX = GRID_X, sizeZ = GRID_Z) {
+    this.sizeX = sizeX;
+    this.sizeZ = sizeZ;
+
+    const count = sizeX * sizeZ;
     this.smoothValues = new Float32Array(count);
     this.smoothValues.fill(TARGET_VISIBLE);
 
     this.gpuBytes = new Uint8Array(count);
     this.gpuBytes.fill(255);
 
-    this.texture = new THREE.DataTexture(
-      this.gpuBytes,
-      GRID_X,
-      GRID_Z,
-      THREE.RedFormat,
-      THREE.UnsignedByteType,
-    );
-    this.texture.minFilter = THREE.LinearFilter;
-    this.texture.magFilter = THREE.LinearFilter;
-    this.texture.wrapS = THREE.ClampToEdgeWrapping;
-    this.texture.wrapT = THREE.ClampToEdgeWrapping;
-    this.texture.flipY = false;
-    this.texture.generateMipmaps = false;
-    this.texture.needsUpdate = true;
+    this.texture = this.createDataTexture(this.gpuBytes, sizeX, sizeZ);
 
     this.uniforms = {
       uFogMap: { value: this.texture },
       uFogEnabled: { value: 0.0 },
-      uFogGridSize: { value: new THREE.Vector2(GRID_X, GRID_Z) },
+      uFogGridSize: { value: new THREE.Vector2(sizeX, sizeZ) },
+      uCutawayEnabled: { value: 0.0 },
+      uCutawayPos: { value: new THREE.Vector3(0, 0, 0) },
     };
+  }
+
+  private createDataTexture(bytes: Uint8Array, width: number, height: number): THREE.DataTexture {
+    const tex = new THREE.DataTexture(
+      bytes,
+      width,
+      height,
+      THREE.RedFormat,
+      THREE.UnsignedByteType,
+    );
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.flipY = false;
+    tex.generateMipmaps = false;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  /** Resizes the fog DataTexture for a new board size, disposing the old GPU texture. */
+  resize(sizeX: number, sizeZ: number): void {
+    if (this.disposed) return;
+    if (sizeX === this.sizeX && sizeZ === this.sizeZ) return;
+
+    this.texture.dispose();
+
+    this.sizeX = sizeX;
+    this.sizeZ = sizeZ;
+    const count = sizeX * sizeZ;
+    this.smoothValues = new Float32Array(count);
+    this.smoothValues.fill(TARGET_VISIBLE);
+    this.gpuBytes = new Uint8Array(count);
+    this.gpuBytes.fill(255);
+
+    this.texture = this.createDataTexture(this.gpuBytes, sizeX, sizeZ);
+    this.uniforms.uFogMap.value = this.texture;
+    this.uniforms.uFogGridSize.value.set(sizeX, sizeZ);
   }
 
   /** Enables or disables the GPU fog shader globally (always 0 during Setup / Match Over). */
@@ -60,6 +95,18 @@ export class FogTextureController {
 
   isEnabled(): boolean {
     return this.uniforms.uFogEnabled.value > 0.5;
+  }
+
+  /** Toggles the Tabletop-only 4×4 Bayer roof-cutaway cylinder centered on `focusPos`. */
+  setCutaway(enabled: boolean, focusPos?: Vec3): void {
+    this.uniforms.uCutawayEnabled.value = enabled ? 1.0 : 0.0;
+    if (focusPos) {
+      this.uniforms.uCutawayPos.value.set(focusPos.x, focusPos.y, focusPos.z);
+    }
+  }
+
+  isCutawayEnabled(): boolean {
+    return this.uniforms.uCutawayEnabled.value > 0.5;
   }
 
   /** Immediately snaps the fog texture to match `fogGrid` (zero transition leak on team switch). */
@@ -74,8 +121,9 @@ export class FogTextureController {
       return;
     }
 
+    const srcLen = fogGrid.length;
     for (let i = 0; i < len; i++) {
-      const state = fogGrid[i];
+      const state = i < srcLen ? fogGrid[i] : FOG_VISIBLE;
       const target =
         state === FOG_VISIBLE
           ? TARGET_VISIBLE
@@ -93,11 +141,12 @@ export class FogTextureController {
     if (this.disposed || this.uniforms.uFogEnabled.value < 0.5) return;
 
     const len = this.gpuBytes.length;
+    const srcLen = fogGrid ? fogGrid.length : 0;
     const blend = 1 - Math.exp(-FOG_LERP_RATE * Math.max(0, Math.min(dt, 0.1)));
     let changed = false;
 
     for (let i = 0; i < len; i++) {
-      const state = fogGrid ? fogGrid[i] : FOG_VISIBLE;
+      const state = fogGrid && i < srcLen ? fogGrid[i] : FOG_VISIBLE;
       const target =
         state === FOG_VISIBLE
           ? TARGET_VISIBLE
@@ -125,16 +174,26 @@ export class FogTextureController {
   }
 
   /**
-   * Hooks the world-XZ fog shader onto any Three.js standard/lambert/phong material
-   * without relying on internal `#include <worldpos_vertex>` defines.
+   * Hooks the world-XZ fog shader (and optional Tabletop 4×4 Bayer roof-cutaway for terrain)
+   * onto any Three.js standard/lambert/phong material without relying on internal
+   * `#include <worldpos_vertex>` defines.
    */
-  applyToMaterial(material: THREE.Material, cacheKeySuffix: string): void {
+  applyToMaterial(
+    material: THREE.Material,
+    cacheKeySuffix: string,
+    enableCutaway = false,
+  ): void {
     const sharedUniforms = this.uniforms;
-    material.customProgramCacheKey = () => `fog-of-war-${cacheKeySuffix}-v1`;
+    material.customProgramCacheKey = () =>
+      `fog-of-war-${cacheKeySuffix}-${enableCutaway ? 'cutaway-' : ''}v2`;
     material.onBeforeCompile = (shader) => {
       shader.uniforms.uFogMap = sharedUniforms.uFogMap;
       shader.uniforms.uFogEnabled = sharedUniforms.uFogEnabled;
       shader.uniforms.uFogGridSize = sharedUniforms.uFogGridSize;
+      if (enableCutaway) {
+        shader.uniforms.uCutawayEnabled = sharedUniforms.uCutawayEnabled;
+        shader.uniforms.uCutawayPos = sharedUniforms.uCutawayPos;
+      }
 
       shader.vertexShader = `varying vec3 vFogWorldPos;\n${shader.vertexShader}`.replace(
         '#include <begin_vertex>',
@@ -142,13 +201,45 @@ export class FogTextureController {
         vFogWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
       );
 
+      const cutawayDecl = enableCutaway
+        ? `uniform float uCutawayEnabled;\nuniform vec3 uCutawayPos;\n`
+        : '';
+
+      const cutawaySnippet = enableCutaway
+        ? `if (uCutawayEnabled > 0.5) {
+            float horizDist = length(vFogWorldPos.xz - uCutawayPos.xz);
+            if (horizDist < 10.5) {
+              if (vFogWorldPos.y > uCutawayPos.y + 2.8) {
+                float edgeFade = 1.0 - smoothstep(8.0, 10.5, horizDist);
+                float discardProb = 0.85 * edgeFade;
+                vec2 bCoord = mod(floor(gl_FragCoord.xy), 4.0);
+                float bx0 = mod(bCoord.x, 2.0);
+                float by0 = mod(bCoord.y, 2.0);
+                float bx1 = floor(bCoord.x * 0.5);
+                float by1 = floor(bCoord.y * 0.5);
+                float b2Lo = 2.0 * abs(bx0 - by0) + by0;
+                float b2Hi = 2.0 * abs(bx1 - by1) + by1;
+                float bayer = (4.0 * b2Lo + b2Hi + 0.5) / 16.0;
+                if (bayer < discardProb) {
+                  discard;
+                }
+                float rim = (1.0 - smoothstep(uCutawayPos.y + 2.8, uCutawayPos.y + 3.4, vFogWorldPos.y)) * edgeFade;
+                gl_FragColor.rgb += vec3(0.24, 0.18, 0.09) * rim;
+              } else {
+                float innerBoost = 1.0 - smoothstep(8.5, 10.5, horizDist);
+                gl_FragColor.rgb += (gl_FragColor.rgb * 0.22 + vec3(0.05, 0.055, 0.06)) * innerBoost;
+              }
+            }
+          }\n`
+        : '';
+
       shader.fragmentShader =
         `uniform sampler2D uFogMap;
 uniform float uFogEnabled;
 uniform vec2 uFogGridSize;
-varying vec3 vFogWorldPos;\n${shader.fragmentShader}`.replace(
+${cutawayDecl}varying vec3 vFogWorldPos;\n${shader.fragmentShader}`.replace(
           '#include <tonemapping_fragment>',
-          `if (uFogEnabled > 0.5) {
+          `${cutawaySnippet}if (uFogEnabled > 0.5) {
             vec2 fogUv = clamp(vFogWorldPos.xz / uFogGridSize, 0.004, 0.996);
             float fogVis = texture2D(uFogMap, fogUv).r;
             vec3 unexploredMist = vec3(0.11, 0.14, 0.19);

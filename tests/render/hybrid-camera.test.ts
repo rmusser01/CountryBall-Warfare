@@ -242,4 +242,21 @@ describe('HybridCamera', () => {
     // Toggling FPS off restores remembered 'tabletop'
     expect(hybrid.toggleFps()).toBe('tabletop');
   });
+
+  it('scales zoom limits and setup preview orbit to Large 256×80×256 board', () => {
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.15, 600);
+    const largeGrid = new VoxelGrid(256, 80, 256);
+    const hybrid = new HybridCamera();
+    hybrid.setBoardSize(256, 80, 256, 260, 175);
+    hybrid.setSetupPreview(true);
+    hybrid.update(cam, null, largeGrid, 0.016);
+    expect(cam.position.distanceTo(new THREE.Vector3(128, 18, 128))).toBeCloseTo(175, 0);
+
+    // Zoom max limit scales to 260 in tabletop mode
+    hybrid.setSetupPreview(false);
+    hybrid.recenter({ x: 200, y: 20, z: 200 });
+    hybrid.zoom(500);
+    hybrid.update(cam, null, largeGrid, 0.016);
+    expect(cam.position.distanceTo(new THREE.Vector3(200, 20, 200))).toBeCloseTo(260, 1);
+  });
 });

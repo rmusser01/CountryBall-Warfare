@@ -179,6 +179,11 @@ describe('SoundEngine', () => {
       { type: 'SUDDEN_DEATH', waterLevel: 8.5, firstTrigger: true },
       { type: 'TURN_STARTED', teamIndex: 0, unitId: 'u1', roundNumber: 1 },
       { type: 'MATCH_ENDED', winnerTeamIndex: 0, isDraw: false },
+      { type: 'HOLY_CHOIR', pos: { x: 60, y: 15, z: 60 } },
+      { type: 'SNIPER_TRACE', from: { x: 20, y: 16, z: 20 }, to: { x: 95, y: 16, z: 20 } },
+      { type: 'TELEPORT', unitId: 'u1', from: { x: 20, y: 16, z: 20 }, to: { x: 70, y: 16, z: 70 } },
+      { type: 'TOOL_TICK', tool: 'blowtorch', unitId: 'u1', pos: { x: 30, y: 16, z: 30 }, dir: { x: 1, y: 0, z: 0 }, active: true },
+      { type: 'POLAND_ROCKET_APEX', pos: { x: 50, y: 48, z: 50 }, ownerId: 'u1' },
     ];
 
     expect(() => sound.handleEvents(allEvents)).not.toThrow();
@@ -308,6 +313,48 @@ describe('SoundEngine', () => {
     expect(startFreq).toBeGreaterThan(1200);
     expect(endFreq).toBeLessThan(500);
     expect(startFreq).toBeGreaterThan(endFreq);
+
+    sound.dispose();
+  });
+
+  it('synthesizes Holy Choir, Sniper, Teleport, Tool Tick, and Rocket Sputter without error', () => {
+    const { MockAudioContext, state } = createMockAudioContextClass();
+    (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
+
+    const sound = new SoundEngine();
+    sound.unlock();
+    expect(() =>
+      sound.handleEvents([
+        { type: 'HOLY_CHOIR', pos: { x: 60, y: 15, z: 60 } },
+        { type: 'SNIPER_TRACE', from: { x: 20, y: 16, z: 20 }, to: { x: 95, y: 16, z: 20 } },
+        { type: 'TELEPORT', unitId: 'u1', from: { x: 20, y: 16, z: 20 }, to: { x: 70, y: 16, z: 70 } },
+        { type: 'TOOL_TICK', tool: 'drill', unitId: 'u1', pos: { x: 30, y: 16, z: 30 }, dir: { x: 0, y: -1, z: 0 }, active: true },
+        { type: 'POLAND_ROCKET_APEX', pos: { x: 50, y: 48, z: 50 }, ownerId: 'u1' },
+      ]),
+    ).not.toThrow();
+
+    // Holy Choir spawns at least 4 oscillator voices, plus sniper/teleport/drill/sputter
+    expect(state.oscillators.length).toBeGreaterThanOrEqual(7);
+
+    // TOOL_TICK is throttled with 0.12s cooldown so rapid 60Hz ticks don't spam voices
+    const oscBeforeSpam = state.oscillators.length;
+    const bufBeforeSpam = state.bufferSources.length;
+    for (let i = 0; i < 5; i++) {
+      state.currentTime += 0.016;
+      sound.handleEvents([
+        { type: 'TOOL_TICK', tool: 'blowtorch', unitId: 'u1', pos: { x: 30, y: 16, z: 30 }, dir: { x: 1, y: 0, z: 0 }, active: true },
+      ]);
+    }
+    // At most 1 tick should have fired within 0.08s
+    expect(state.oscillators.length - oscBeforeSpam + (state.bufferSources.length - bufBeforeSpam)).toBeLessThanOrEqual(2);
+
+    // After > 0.12s, another tool tick fires cleanly
+    state.currentTime += 0.15;
+    const totalBefore = state.oscillators.length + state.bufferSources.length;
+    sound.handleEvents([
+      { type: 'TOOL_TICK', tool: 'jetpack', unitId: 'u1', pos: { x: 30, y: 20, z: 30 }, dir: { x: 0, y: 1, z: 0 }, active: true },
+    ]);
+    expect(state.oscillators.length + state.bufferSources.length).toBeGreaterThan(totalBefore);
 
     sound.dispose();
   });

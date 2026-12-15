@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { MatchEngine } from '../sim/game/MatchEngine';
-import { GRID_X, GRID_Z, type TurnPhase, type Vec3 } from '../sim/game/Types';
+import { GRID_X, GRID_Y, GRID_Z, type TurnPhase, type Vec3 } from '../sim/game/Types';
 import { raycastVoxels } from '../sim/physics/VoxelRaycast';
 import type { VoxelGrid } from '../sim/voxel/VoxelGrid';
 
@@ -12,10 +12,7 @@ export interface CameraUpdateResult {
   fpsActive: boolean;
 }
 
-const SETUP_CENTER_X = GRID_X * 0.5;
-const SETUP_CENTER_Y = 14;
-const SETUP_CENTER_Z = GRID_Z * 0.5;
-const SETUP_DISTANCE = 92;
+const DEFAULT_SETUP_DISTANCE = 92;
 const SETUP_PITCH = (34 * Math.PI) / 180;
 const SETUP_ORBIT_SPEED = 0.14;
 
@@ -23,7 +20,7 @@ const DEFAULT_YAW = 0.65;
 const DEFAULT_PITCH = 0.58;
 const DEFAULT_DISTANCE = 72;
 const MIN_DISTANCE = 22;
-const MAX_DISTANCE = 135;
+const DEFAULT_MAX_DISTANCE = 135;
 const MIN_PITCH = 0.18;
 const MAX_PITCH = 1.38;
 
@@ -77,6 +74,12 @@ export class HybridCamera {
   private distance = DEFAULT_DISTANCE;
   private target: Vec3 = { x: GRID_X * 0.5, y: 14, z: GRID_Z * 0.5 };
 
+  private boardSizeX = GRID_X;
+  private boardSizeY = GRID_Y;
+  private boardSizeZ = GRID_Z;
+  private maxDistance = DEFAULT_MAX_DISTANCE;
+  private setupDistance = DEFAULT_SETUP_DISTANCE;
+
   private lastActiveUnitId: string | null = null;
   private lastPhase: TurnPhase | null = null;
   private userControlledThisTurn = false;
@@ -96,6 +99,26 @@ export class HybridCamera {
 
   setSetupPreview(enabled: boolean): void {
     this.setupPreview = enabled;
+  }
+
+  /** Updates dynamic board dimensions and orbit/zoom distance limits for 128/192/256 maps. */
+  setBoardSize(
+    sizeX: number,
+    sizeY: number,
+    sizeZ: number,
+    maxOrbitDistance?: number,
+    setupOrbitDistance?: number,
+  ): void {
+    this.boardSizeX = sizeX;
+    this.boardSizeY = sizeY;
+    this.boardSizeZ = sizeZ;
+    const scale = Math.max(sizeX, sizeZ) / GRID_X;
+    this.maxDistance = maxOrbitDistance ?? Math.round(DEFAULT_MAX_DISTANCE * scale);
+    this.setupDistance = setupOrbitDistance ?? Math.round(DEFAULT_SETUP_DISTANCE * scale);
+    this.distance = clamp(this.distance, MIN_DISTANCE, this.maxDistance);
+    this.target.x = clamp(this.target.x, 0, this.boardSizeX);
+    this.target.y = clamp(this.target.y, 2, Math.max(8, this.boardSizeY - 8));
+    this.target.z = clamp(this.target.z, 0, this.boardSizeZ);
   }
 
   toggleMode(): CameraMode {
@@ -151,9 +174,9 @@ export class HybridCamera {
 
   recenter(target: Vec3): void {
     this.target = {
-      x: clamp(target.x, 0, GRID_X),
-      y: clamp(target.y, 2, 56),
-      z: clamp(target.z, 0, GRID_Z),
+      x: clamp(target.x, 0, this.boardSizeX),
+      y: clamp(target.y, 2, Math.max(8, this.boardSizeY - 8)),
+      z: clamp(target.z, 0, this.boardSizeZ),
     };
     this.userControlledThisTurn = false;
   }
@@ -180,12 +203,12 @@ export class HybridCamera {
     this.target.x = clamp(
       this.target.x - rightX * dx * scale + forwardX * dy * scale,
       0,
-      GRID_X,
+      this.boardSizeX,
     );
     this.target.z = clamp(
       this.target.z - rightZ * dx * scale + forwardZ * dy * scale,
       0,
-      GRID_Z,
+      this.boardSizeZ,
     );
     this.userControlledThisTurn = true;
   }
@@ -199,7 +222,7 @@ export class HybridCamera {
       this.fpsFov = clamp(this.fpsFov + delta * 1.4, FPS_MIN_FOV, FPS_MAX_FOV);
       return;
     }
-    this.distance = clamp(this.distance + delta, MIN_DISTANCE, MAX_DISTANCE);
+    this.distance = clamp(this.distance + delta, MIN_DISTANCE, this.maxDistance);
   }
 
   getFpsFov(): number {
@@ -239,18 +262,30 @@ export class HybridCamera {
     const safeDt = Math.max(0, Math.min(dt, 0.1));
     this.shakeClock += safeDt;
 
+    // Auto-sync dynamic board bounds from grid if caller hasn't resized explicitly yet
+    if (
+      grid.sizeX !== this.boardSizeX ||
+      grid.sizeY !== this.boardSizeY ||
+      grid.sizeZ !== this.boardSizeZ
+    ) {
+      this.setBoardSize(grid.sizeX, grid.sizeY, grid.sizeZ);
+    }
+
     // 1. Setup Preview turntable mode
     if (this.setupPreview) {
       this.wasBehindMode = false;
       this.applyCameraFov(camera, DEFAULT_FOV);
       this.setupYaw = wrapAngle(this.setupYaw + safeDt * SETUP_ORBIT_SPEED);
+      const centerX = this.boardSizeX * 0.5;
+      const centerY = 14 + (this.boardSizeY - GRID_Y) * 0.25;
+      const centerZ = this.boardSizeZ * 0.5;
       const cosP = Math.cos(SETUP_PITCH);
-      const camX = SETUP_CENTER_X + Math.sin(this.setupYaw) * cosP * SETUP_DISTANCE;
-      const camY = SETUP_CENTER_Y + Math.sin(SETUP_PITCH) * SETUP_DISTANCE;
-      const camZ = SETUP_CENTER_Z + Math.cos(this.setupYaw) * cosP * SETUP_DISTANCE;
+      const camX = centerX + Math.sin(this.setupYaw) * cosP * this.setupDistance;
+      const camY = centerY + Math.sin(SETUP_PITCH) * this.setupDistance;
+      const camZ = centerZ + Math.cos(this.setupYaw) * cosP * this.setupDistance;
 
       camera.position.set(camX, camY, camZ);
-      camera.lookAt(SETUP_CENTER_X, SETUP_CENTER_Y, SETUP_CENTER_Z);
+      camera.lookAt(centerX, centerY, centerZ);
       this.updateCameraForwardYaw(camera);
       return { activeUnitOpacity: 1.0, hideActiveIndicators: false, fpsActive: false };
     }
@@ -288,9 +323,10 @@ export class HybridCamera {
       const focus = this.resolveActionFocus(engine, safeDt);
       if (focus) {
         const blend = 1 - Math.exp(-7.0 * safeDt);
-        this.target.x += (clamp(focus.x, 0, GRID_X) - this.target.x) * blend;
-        this.target.y += (clamp(focus.y, 2, 56) - this.target.y) * blend;
-        this.target.z += (clamp(focus.z, 0, GRID_Z) - this.target.z) * blend;
+        const maxY = Math.max(8, this.boardSizeY - 8);
+        this.target.x += (clamp(focus.x, 0, this.boardSizeX) - this.target.x) * blend;
+        this.target.y += (clamp(focus.y, 2, maxY) - this.target.y) * blend;
+        this.target.z += (clamp(focus.z, 0, this.boardSizeZ) - this.target.z) * blend;
       }
 
       this.applyOrbitTransform(camera, shakeOffsetX, shakeOffsetY, shakeOffsetZ);

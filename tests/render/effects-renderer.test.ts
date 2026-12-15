@@ -385,4 +385,157 @@ describe('EffectsRenderer', () => {
 
     effects.dispose();
   });
+
+  it('renders new weapon VFX events, Homing beacon, and Teleport preview without leaking', () => {
+    const fx = new EffectsRenderer();
+    fx.setHomingBeacon(true, { x: 64, y: 18, z: 64 });
+    fx.setTeleportPreview(true, { x: 70, y: 16, z: 70 }, true);
+
+    const beacon = fx.group.getObjectByName('homing-beacon') as THREE.Group;
+    const tpPreview = fx.group.getObjectByName('teleport-preview') as THREE.Group;
+    expect(beacon).toBeDefined();
+    expect(beacon.visible).toBe(true);
+    expect(tpPreview).toBeDefined();
+    expect(tpPreview.visible).toBe(true);
+
+    fx.setTeleportPreview(true, { x: 70, y: 16, z: 70 }, false);
+    fx.setHomingBeacon(false, null);
+    expect(beacon.visible).toBe(false);
+
+    fx.handleEvents([
+      { type: 'HOLY_CHOIR', pos: { x: 60, y: 15, z: 60 } },
+      { type: 'SNIPER_TRACE', from: { x: 20, y: 16, z: 20 }, to: { x: 95, y: 16, z: 20 } },
+      { type: 'TELEPORT', unitId: 'u1', from: { x: 20, y: 16, z: 20 }, to: { x: 70, y: 16, z: 70 } },
+      { type: 'TOOL_TICK', tool: 'blowtorch', unitId: 'u1', pos: { x: 30, y: 16, z: 30 }, dir: { x: 1, y: 0, z: 0 }, active: true },
+      { type: 'TOOL_TICK', tool: 'drill', unitId: 'u1', pos: { x: 32, y: 16, z: 30 }, dir: { x: 0, y: -1, z: 0 }, active: true },
+      { type: 'TOOL_TICK', tool: 'jetpack', unitId: 'u1', pos: { x: 34, y: 20, z: 30 }, dir: { x: 0, y: 1, z: 0 }, active: true },
+      { type: 'POLAND_ROCKET_APEX', pos: { x: 50, y: 48, z: 50 }, ownerId: 'u1' },
+    ]);
+
+    const vfxGroup = fx.group.getObjectByName('transient-vfx') as THREE.Group;
+    expect(vfxGroup.children.length).toBeGreaterThan(5);
+
+    fx.update(0.05);
+    expect(() => fx.dispose()).not.toThrow();
+  });
+
+  it('syncs new projectile visuals (mortar, homing, banana, holy_grenade, poland_rocket) cleanly', () => {
+    const grid = createFlatGrid(14);
+    const engine = new MatchEngine(createTestConfig(), grid);
+    const fx = new EffectsRenderer();
+
+    engine.projectiles.push(
+      {
+        id: 'p_mrt',
+        weaponId: 'mortar',
+        ownerId: 't0_u0',
+        pos: { x: 60, y: 24, z: 60 },
+        vel: { x: 8, y: 6, z: 0 },
+        fuse: 6,
+        age: 0.2,
+        bounces: false,
+        windFactor: 1,
+        blastRadius: 3.5,
+        maxDamage: 30,
+        isMortarParent: true,
+      },
+      {
+        id: 'p_hom',
+        weaponId: 'homing',
+        ownerId: 't0_u0',
+        pos: { x: 62, y: 24, z: 60 },
+        vel: { x: 10, y: 4, z: 2 },
+        fuse: 7,
+        age: 0.3,
+        bounces: false,
+        windFactor: 0,
+        blastRadius: 4.5,
+        maxDamage: 45,
+        homingTarget: { x: 80, y: 16, z: 60 },
+      },
+      {
+        id: 'p_ban',
+        weaponId: 'banana',
+        ownerId: 't0_u0',
+        pos: { x: 64, y: 24, z: 60 },
+        vel: { x: 5, y: 5, z: 1 },
+        fuse: 3,
+        age: 0.1,
+        bounces: true,
+        windFactor: 0,
+        blastRadius: 5,
+        maxDamage: 55,
+        isBananaParent: true,
+      },
+      {
+        id: 'p_ban_mini',
+        weaponId: 'banana',
+        ownerId: 't0_u0',
+        pos: { x: 65, y: 24, z: 60 },
+        vel: { x: -3, y: 6, z: 2 },
+        fuse: 2.5,
+        age: 0.1,
+        bounces: true,
+        windFactor: 0,
+        blastRadius: 4,
+        maxDamage: 45,
+        isBomblet: true,
+      },
+      {
+        id: 'p_holy',
+        weaponId: 'holy_grenade',
+        ownerId: 't0_u0',
+        pos: { x: 66, y: 16, z: 60 },
+        vel: { x: 0, y: 0, z: 0 },
+        fuse: 1.0,
+        age: 2.0,
+        bounces: true,
+        windFactor: 0,
+        blastRadius: 8,
+        maxDamage: 90,
+        isHolyGrenade: true,
+        holySinging: true,
+      },
+      {
+        id: 'p_pol',
+        weaponId: 'poland_rocket',
+        ownerId: 't0_u0',
+        pos: { x: 68, y: 35, z: 60 },
+        vel: { x: 0, y: 14, z: 0 },
+        fuse: 8,
+        age: 0.8,
+        bounces: false,
+        windFactor: 0,
+        blastRadius: 6,
+        maxDamage: 75,
+        polandPhase: 'climb',
+      },
+    );
+
+    fx.syncEntities(engine, 1.2);
+    const projGroup = fx.group.getObjectByName('projectiles') as THREE.Group;
+    expect(projGroup.children.length).toBe(6);
+
+    const miniBanana = projGroup.getObjectByName('proj-p_ban_mini')!;
+    expect(miniBanana.scale.x).toBeCloseTo(0.62, 2);
+
+    const holy = projGroup.getObjectByName('proj-p_holy')!;
+    const halo = holy.getObjectByName('holy-halo');
+    expect(halo).toBeDefined();
+    expect(halo!.visible).toBe(true);
+
+    // Tall 256×80×256 board airstrike preview hits roofs above y = 75
+    const tallGrid = new VoxelGrid(256, 80, 256);
+    for (let x = 124; x <= 132; x++) {
+      for (let z = 124; z <= 132; z++) {
+        tallGrid.set(x, 76, z, VoxelMaterial.ROCK);
+      }
+    }
+    fx.setAirstrikePreview(true, { x: 128.5, y: 20, z: 128.5 }, 0, tallGrid, 8.0);
+    const preview = fx.group.getObjectByName('airstrike-preview') as THREE.Group;
+    const markers = preview.getObjectByName('airstrike-markers') as THREE.Group;
+    expect(markers.children[2].position.y).toBeGreaterThan(76);
+
+    fx.dispose();
+  });
 });

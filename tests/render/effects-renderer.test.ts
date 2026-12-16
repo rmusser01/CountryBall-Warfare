@@ -772,4 +772,140 @@ describe('EffectsRenderer', () => {
 
     expect(() => fx.dispose()).not.toThrow();
   });
+
+  it('syncs all 5 critter kinds in critterGroup, animates flying hussar wings, and respects fog of war', () => {
+    const grid = createFlatGrid(14);
+    const config = createTestConfig();
+    config.fogOfWar = true;
+    config.fogVisionRadius = 18;
+    const engine = new MatchEngine(config, grid);
+    const fx = new EffectsRenderer();
+
+    // Team 0 unit at (40, 16, 40), Team 1 unit at (96, 16, 96)
+    engine.units[0].pos = { x: 40, y: 16, z: 40 };
+    engine.units[1].pos = { x: 96, y: 16, z: 96 };
+    engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
+
+    const makeCritter = (
+      id: string,
+      kind: 'ram' | 'hussar' | 'babushka' | 'bison' | 'falcon',
+      ownerTeamIndex: number,
+      pos: Vec3,
+      overrides: Partial<{ yaw: number; pitch: number; flying: boolean; flightAge: number }> = {},
+    ) => ({
+      id,
+      kind,
+      ownerId: ownerTeamIndex === 0 ? 't0_u0' : 't1_u0',
+      ownerTeamIndex,
+      pos,
+      vel: { x: 0, y: 0, z: 0 },
+      yaw: overrides.yaw ?? 0,
+      pitch: overrides.pitch ?? 0,
+      age: 0.5,
+      fuse: 6,
+      grounded: !(overrides.flying ?? false),
+      flying: overrides.flying ?? false,
+      flightAge: overrides.flightAge ?? 0,
+      hopCooldown: 0.2,
+      wallBounceCooldown: 0,
+      blastRadius: 4.5,
+      maxDamage: 55,
+      knockbackStrength: 20,
+    });
+
+    const mutableCritters = engine.activeCritters as unknown as Array<ReturnType<typeof makeCritter>>;
+    const hussar = makeCritter('c_hussar', 'hussar', 0, { x: 42, y: 18, z: 40 }, { flying: false, yaw: 0.5 });
+    mutableCritters.push(
+      makeCritter('c_ram', 'ram', 0, { x: 41, y: 16, z: 40 }),
+      hussar,
+      makeCritter('c_babushka', 'babushka', 0, { x: 43, y: 16, z: 40 }),
+      makeCritter('c_bison', 'bison', 0, { x: 96, y: 16, z: 96 }), // Friendly far away -> always visible to Team 0
+      makeCritter('c_falcon_enemy', 'falcon', 1, { x: 96, y: 24, z: 96 }, { flying: true, pitch: 0.2 }), // Enemy in fog -> hidden from Team 0
+    );
+
+    fx.syncEntities(engine, 0.15, false, 0);
+
+    const critterGroup = fx.group.getObjectByName('critters') as THREE.Group;
+    expect(critterGroup).toBeDefined();
+    expect(critterGroup.children.length).toBe(5);
+
+    const ramMesh = critterGroup.getObjectByName('critter-c_ram') as THREE.Group;
+    const hussarMesh = critterGroup.getObjectByName('critter-c_hussar') as THREE.Group;
+    const babushkaMesh = critterGroup.getObjectByName('critter-c_babushka') as THREE.Group;
+    const bisonMesh = critterGroup.getObjectByName('critter-c_bison') as THREE.Group;
+    const enemyFalconMesh = critterGroup.getObjectByName('critter-c_falcon_enemy') as THREE.Group;
+
+    expect(ramMesh).toBeDefined();
+    expect(hussarMesh).toBeDefined();
+    expect(babushkaMesh).toBeDefined();
+    expect(bisonMesh).toBeDefined();
+    expect(enemyFalconMesh).toBeDefined();
+
+    // Fog gating: friendly bison far away is visible; enemy falcon in fog is hidden
+    expect(bisonMesh.visible).toBe(true);
+    expect(enemyFalconMesh.visible).toBe(false);
+
+    // Babushka playful waddle roll at t = 0.15 (sin(1.5) != 0)
+    expect(Math.abs(babushkaMesh.rotation.z)).toBeGreaterThan(0.05);
+
+    // ViewerTeam = null shows all critters including enemy falcon
+    fx.syncEntities(engine, 0.15, false, null);
+    expect(enemyFalconMesh.visible).toBe(true);
+
+    // Flying hussar wing spread + dynamic flapping animation & pitch tilt
+    const wingLeft = hussarMesh.getObjectByName('wing-left')!;
+    const wingRight = hussarMesh.getObjectByName('wing-right')!;
+    expect(wingLeft).toBeDefined();
+    expect(wingRight).toBeDefined();
+    const foldedRotY = wingLeft.rotation.y;
+
+    hussar.flying = true;
+    hussar.pitch = 0.35;
+    fx.syncEntities(engine, 1.0, false, 0);
+    expect(hussarMesh.rotation.x).toBeCloseTo(-0.35, 3);
+    expect(wingLeft.rotation.y).not.toBeCloseTo(foldedRotY, 2);
+    const flapAtT1 = wingLeft.rotation.z;
+
+    fx.syncEntities(engine, 1.07, false, 0);
+    const flapAtT2 = wingLeft.rotation.z;
+    expect(Math.abs(flapAtT2 - flapAtT1)).toBeGreaterThan(0.15);
+
+    // Removing critters from engine removes their meshes without disposing shared assets
+    mutableCritters.length = 0;
+    fx.syncEntities(engine, 1.2, false, 0);
+    expect(critterGroup.children.length).toBe(0);
+
+    // Re-adding after removal still works cleanly (proves shared geometries/materials were not prematurely disposed)
+    mutableCritters.push(makeCritter('c_ram_2', 'ram', 0, { x: 41, y: 16, z: 40 }));
+    fx.syncEntities(engine, 1.3, false, 0);
+    expect(critterGroup.children.length).toBe(1);
+
+    fx.clear();
+    expect(critterGroup.children.length).toBe(0);
+    expect(() => fx.dispose()).not.toThrow();
+    expect(() => fx.dispose()).not.toThrow();
+  });
+
+  it('spawns and cleans up transient VFX for CRITTER_HOP, CRITTER_WING_DEPLOY feather burst, and CRITTER_LAUNCH', () => {
+    const fx = new EffectsRenderer();
+    const vfxGroup = fx.group.getObjectByName('transient-vfx') as THREE.Group;
+
+    fx.handleEvents([
+      { type: 'CRITTER_HOP', kind: 'ram', pos: { x: 50, y: 16, z: 50 } },
+      { type: 'CRITTER_WING_DEPLOY', critterId: 'c_h1', pos: { x: 54, y: 18, z: 52 } },
+      { type: 'CRITTER_LAUNCH', kind: 'falcon', pos: { x: 58, y: 17, z: 54 } },
+    ]);
+
+    expect(vfxGroup.getObjectByName('critter-hop-ring')).toBeDefined();
+    expect(vfxGroup.getObjectByName('hussar-wing-ring')).toBeDefined();
+    expect(vfxGroup.children.filter((c) => c.name === 'hussar-feather').length).toBeGreaterThanOrEqual(8);
+    expect(vfxGroup.getObjectByName('critter-launch-puff')).toBeDefined();
+
+    for (let i = 0; i < 40; i++) {
+      fx.update(0.05);
+    }
+    expect(vfxGroup.children.length).toBe(0);
+
+    expect(() => fx.dispose()).not.toThrow();
+  });
 });

@@ -393,4 +393,45 @@ describe('SoundEngine', () => {
 
     sound.dispose();
   });
+
+  it('synthesizes CRITTER_HOP, CRITTER_WING_DEPLOY, and all 5 CRITTER_LAUNCH kinds cleanly', () => {
+    const { MockAudioContext, state } = createMockAudioContextClass();
+    (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
+
+    const sound = new SoundEngine();
+    sound.unlock();
+
+    const critterEvents: SimEvent[] = [
+      { type: 'CRITTER_HOP', kind: 'ram', pos: { x: 40, y: 16, z: 40 } },
+      { type: 'CRITTER_HOP', kind: 'hussar', pos: { x: 41, y: 16, z: 40 } },
+      { type: 'CRITTER_HOP', kind: 'bison', pos: { x: 42, y: 16, z: 40 } },
+      { type: 'CRITTER_WING_DEPLOY', critterId: 'c_h1', pos: { x: 43, y: 18, z: 40 } },
+      { type: 'CRITTER_LAUNCH', kind: 'ram', pos: { x: 44, y: 16, z: 40 } },
+      { type: 'CRITTER_LAUNCH', kind: 'hussar', pos: { x: 45, y: 16, z: 40 } },
+      { type: 'CRITTER_LAUNCH', kind: 'babushka', pos: { x: 46, y: 16, z: 40 } },
+      { type: 'CRITTER_LAUNCH', kind: 'bison', pos: { x: 47, y: 16, z: 40 } },
+      { type: 'CRITTER_LAUNCH', kind: 'falcon', pos: { x: 48, y: 16, z: 40 } },
+    ];
+
+    for (const ev of critterEvents) {
+      const before = state.oscillators.length + state.bufferSources.length;
+      expect(() => sound.handleEvents([ev])).not.toThrow();
+      const after = state.oscillators.length + state.bufferSources.length;
+      expect(after).toBeGreaterThan(before);
+    }
+
+    // Muted safely no-ops
+    sound.setMuted(true);
+    const mutedBefore = state.oscillators.length + state.bufferSources.length;
+    expect(() => sound.handleEvents(critterEvents)).not.toThrow();
+    expect(state.oscillators.length + state.bufferSources.length).toBe(mutedBefore);
+
+    sound.dispose();
+
+    // Unavailable AudioContext safely no-ops
+    delete (globalThis as Record<string, unknown>).AudioContext;
+    const headlessSound = new SoundEngine();
+    expect(() => headlessSound.handleEvents(critterEvents)).not.toThrow();
+    headlessSound.dispose();
+  });
 });

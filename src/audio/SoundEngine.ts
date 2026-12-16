@@ -1,4 +1,4 @@
-import type { SimEvent } from '../sim/game/Types';
+import type { CritterKind, SimEvent } from '../sim/game/Types';
 
 const MAX_EXPLOSION_VOICES = 3;
 const EXPLOSION_CAP_WINDOW_SEC = 0.25;
@@ -178,6 +178,15 @@ export class SoundEngine {
           break;
         case 'POISON_TICK':
           this.playPoisonTick();
+          break;
+        case 'CRITTER_HOP':
+          this.playCritterHop(event.kind);
+          break;
+        case 'CRITTER_WING_DEPLOY':
+          this.playCritterWingDeploy();
+          break;
+        case 'CRITTER_LAUNCH':
+          this.playCritterLaunch(event.kind);
           break;
         default:
           break;
@@ -1260,5 +1269,273 @@ export class SoundEngine {
     gain.connect(this.masterGain);
     osc.start(now);
     osc.stop(now + 0.15);
+  }
+
+  private playCritterHop(kind: CritterKind): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const pitch = this.jitterPitch();
+
+    if (kind === 'ram' || kind === 'hussar') {
+      // Light comedic sheep bleat with vibrato triangle wave
+      const dur = 0.15;
+      const osc = this.ctx.createOscillator();
+      const lfo = this.ctx.createOscillator();
+      const lfoGain = this.ctx.createGain();
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(420 * pitch, now);
+      osc.frequency.exponentialRampToValueAtTime(340 * pitch, now + dur);
+
+      lfo.type = 'sine';
+      lfo.frequency.setValueAtTime(24, now);
+      lfoGain.gain.setValueAtTime(28 * pitch, now);
+      lfo.connect(lfoGain);
+      lfoGain.connect(osc.frequency);
+
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(920 * pitch, now);
+      filter.Q.setValueAtTime(1.8, now);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.18, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain);
+
+      osc.start(now);
+      lfo.start(now);
+      osc.stop(now + dur + 0.02);
+      lfo.stop(now + dur + 0.02);
+      return;
+    }
+
+    // Short heavy thump for bison (and fallback)
+    const thump = this.ctx.createOscillator();
+    const tGain = this.ctx.createGain();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(135 * pitch, now);
+    thump.frequency.exponentialRampToValueAtTime(46 * pitch, now + 0.11);
+
+    tGain.gain.setValueAtTime(0.28, now);
+    tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+
+    thump.connect(tGain);
+    tGain.connect(this.masterGain);
+    thump.start(now);
+    thump.stop(now + 0.13);
+  }
+
+  private playCritterWingDeploy(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const pitch = this.jitterPitch();
+
+    // Heroic soaring brassy two-note fanfare chord: (D4 + A4) -> (G4 + D5)
+    const chords: Array<{ offset: number; dur: number; freqs: readonly number[] }> = [
+      { offset: 0, dur: 0.22, freqs: [293.66, 440.0] },
+      { offset: 0.17, dur: 0.48, freqs: [392.0, 587.33] },
+    ];
+
+    for (const chord of chords) {
+      const start = now + chord.offset;
+      for (const freq of chord.freqs) {
+        const osc = this.ctx.createOscillator();
+        const filter = this.ctx.createBiquadFilter();
+        const gain = this.ctx.createGain();
+
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(freq * pitch, start);
+
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(1900 * pitch, start);
+        filter.frequency.exponentialRampToValueAtTime(880 * pitch, start + chord.dur);
+        filter.Q.setValueAtTime(1.4, start);
+
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(0.16, start + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + chord.dur);
+
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.masterGain);
+        osc.start(start);
+        osc.stop(start + chord.dur + 0.03);
+      }
+    }
+
+    // Soaring filtered air whoosh
+    if (this.noiseBuffer) {
+      const whoosh = this.ctx.createBufferSource();
+      whoosh.buffer = this.noiseBuffer;
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(420 * pitch, now);
+      filter.frequency.exponentialRampToValueAtTime(2100 * pitch, now + 0.34);
+      filter.Q.setValueAtTime(1.5, now);
+
+      const wGain = this.ctx.createGain();
+      wGain.gain.setValueAtTime(0.001, now);
+      wGain.gain.linearRampToValueAtTime(0.28, now + 0.08);
+      wGain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+
+      whoosh.connect(filter);
+      filter.connect(wGain);
+      wGain.connect(this.masterGain);
+      whoosh.start(now);
+      whoosh.stop(now + 0.44);
+    }
+  }
+
+  private playCritterLaunch(kind: CritterKind): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const pitch = this.jitterPitch();
+
+    if (kind === 'ram' || kind === 'hussar') {
+      // Cheerful sheep "baa" vibrato
+      const dur = 0.28;
+      const osc = this.ctx.createOscillator();
+      const lfo = this.ctx.createOscillator();
+      const lfoGain = this.ctx.createGain();
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime((kind === 'hussar' ? 430 : 370) * pitch, now);
+      osc.frequency.linearRampToValueAtTime((kind === 'hussar' ? 390 : 320) * pitch, now + dur);
+
+      lfo.type = 'sine';
+      lfo.frequency.setValueAtTime(20, now);
+      lfoGain.gain.setValueAtTime(34 * pitch, now);
+      lfo.connect(lfoGain);
+      lfoGain.connect(osc.frequency);
+
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1050 * pitch, now);
+      filter.Q.setValueAtTime(2.0, now);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.26, now + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain);
+
+      osc.start(now);
+      lfo.start(now);
+      osc.stop(now + dur + 0.02);
+      lfo.stop(now + dur + 0.02);
+      return;
+    }
+
+    if (kind === 'babushka') {
+      // Playful low grumbling double-mutter
+      const syllables: Array<{ offset: number; fStart: number; fEnd: number; dur: number }> = [
+        { offset: 0, fStart: 168, fEnd: 128, dur: 0.14 },
+        { offset: 0.16, fStart: 152, fEnd: 112, dur: 0.16 },
+      ];
+      for (const s of syllables) {
+        const start = now + s.offset;
+        const osc = this.ctx.createOscillator();
+        const filter = this.ctx.createBiquadFilter();
+        const gain = this.ctx.createGain();
+
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(s.fStart * pitch, start);
+        osc.frequency.exponentialRampToValueAtTime(s.fEnd * pitch, start + s.dur);
+
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(480 * pitch, start);
+
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(0.22, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + s.dur);
+
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.masterGain);
+        osc.start(start);
+        osc.stop(start + s.dur + 0.02);
+      }
+      return;
+    }
+
+    if (kind === 'bison') {
+      // Deep low-pass snort & stampede rumble
+      const osc = this.ctx.createOscillator();
+      const oFilter = this.ctx.createBiquadFilter();
+      const oGain = this.ctx.createGain();
+
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(92 * pitch, now);
+      osc.frequency.exponentialRampToValueAtTime(52 * pitch, now + 0.34);
+
+      oFilter.type = 'lowpass';
+      oFilter.frequency.setValueAtTime(320 * pitch, now);
+
+      oGain.gain.setValueAtTime(0.001, now);
+      oGain.gain.linearRampToValueAtTime(0.3, now + 0.04);
+      oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+
+      osc.connect(oFilter);
+      oFilter.connect(oGain);
+      oGain.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.38);
+
+      if (this.noiseBuffer) {
+        const snort = this.ctx.createBufferSource();
+        snort.buffer = this.noiseBuffer;
+
+        const nFilter = this.ctx.createBiquadFilter();
+        nFilter.type = 'lowpass';
+        nFilter.frequency.setValueAtTime(560 * pitch, now);
+        nFilter.frequency.exponentialRampToValueAtTime(180 * pitch, now + 0.28);
+
+        const nGain = this.ctx.createGain();
+        nGain.gain.setValueAtTime(0.28, now);
+        nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+
+        snort.connect(nFilter);
+        nFilter.connect(nGain);
+        nGain.connect(this.masterGain);
+        snort.start(now);
+        snort.stop(now + 0.32);
+      }
+      return;
+    }
+
+    // 'falcon': bright descending bird screech chirp
+    const dur = 0.34;
+    const osc = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(2650 * pitch, now);
+    osc.frequency.exponentialRampToValueAtTime(1950 * pitch, now + 0.09);
+    osc.frequency.exponentialRampToValueAtTime(1280 * pitch, now + dur);
+
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(2200 * pitch, now);
+    filter.frequency.exponentialRampToValueAtTime(1350 * pitch, now + dur);
+    filter.Q.setValueAtTime(2.2, now);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.24, now + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
   }
 }

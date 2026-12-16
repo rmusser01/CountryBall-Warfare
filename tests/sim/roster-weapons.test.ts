@@ -39,20 +39,21 @@ describe('Roster & Weapons definitions', () => {
     expect(getMapSizePreset('large').sizeX).toBe(256);
   });
 
-  it('defines 26 weapons across 4 categories with spec-compliant ammo, renames, and quick bar', () => {
-    expect(WEAPON_ORDER).toHaveLength(26);
+  it('defines 31 weapons across 4 categories with spec-compliant ammo, renames, and quick bar', () => {
+    expect(WEAPON_ORDER).toHaveLength(31);
     expect(QUICK_BAR_WEAPONS).toHaveLength(8);
     expect(WEAPON_CATEGORIES).toHaveLength(4);
 
     const categorizedIds = WEAPON_CATEGORIES.flatMap((c) => [...c.weapons]);
-    expect(categorizedIds).toHaveLength(26);
-    expect(new Set(categorizedIds).size).toBe(26);
+    expect(categorizedIds).toHaveLength(31);
+    expect(new Set(categorizedIds).size).toBe(31);
     expect(WEAPON_ORDER).toEqual(categorizedIds);
 
     expect(WEAPON_CATEGORIES[0].weapons).toEqual([
       'bazooka',
       'mortar',
       'homing',
+      'falcon',
       'airstrike',
       'napalm_strike',
     ]);
@@ -65,6 +66,10 @@ describe('Roster & Weapons definitions', () => {
       'molotov',
       'mustard_gas',
       'sticky_clay',
+      'ram',
+      'hussar',
+      'babushka',
+      'bison',
       'dynamite',
       'mine',
     ]);
@@ -96,6 +101,7 @@ describe('Roster & Weapons definitions', () => {
     expect(ammo.bazooka).toBe(Infinity);
     expect(ammo.mortar).toBe(3);
     expect(ammo.homing).toBe(2);
+    expect(ammo.falcon).toBe(2);
     expect(ammo.airstrike).toBe(2);
     expect(ammo.napalm_strike).toBe(1);
     expect(ammo.grenade).toBe(Infinity);
@@ -106,6 +112,10 @@ describe('Roster & Weapons definitions', () => {
     expect(ammo.molotov).toBe(3);
     expect(ammo.mustard_gas).toBe(2);
     expect(ammo.sticky_clay).toBe(3);
+    expect(ammo.ram).toBe(2);
+    expect(ammo.hussar).toBe(1);
+    expect(ammo.babushka).toBe(2);
+    expect(ammo.bison).toBe(1);
     expect(ammo.dynamite).toBe(2);
     expect(ammo.mine).toBe(3);
     expect(ammo.shotgun).toBe(Infinity);
@@ -128,7 +138,7 @@ describe('Roster & Weapons definitions', () => {
     expect(WEAPONS.dynamite.retreatSeconds).toBe(5);
     expect(WEAPONS.mine.retreatSeconds).toBe(3);
 
-    // Verify all 8 new Wave 1 weapon definitions
+    // Verify all 8 Wave 1 weapon definitions
     expect(WEAPONS.smg).toMatchObject({
       category: 'precision',
       name: 'Submachine Gun',
@@ -206,6 +216,113 @@ describe('Roster & Weapons definitions', () => {
       hasFuse: true,
       defaultFuse: 3,
       chargeable: true,
+    });
+
+    // Verify all 5 Wave 2 Critter weapon definitions
+    expect(WEAPONS.ram).toMatchObject({
+      id: 'ram',
+      category: 'explosives',
+      name: 'Woolly Ram',
+      shortName: 'RAM',
+      initialAmmo: 2,
+      blastRadius: 6.5,
+      maxDamage: 75,
+      knockbackStrength: 34,
+      windFactor: 0,
+      bounces: false,
+      bounceRestitution: 0,
+      hasFuse: false,
+      defaultFuse: 8,
+      chargeable: false,
+      minSpeed: 0,
+      maxSpeed: 0,
+      shotsPerTurn: 1,
+      retreatSeconds: 0,
+      tip: 'Hops across terrain and bounces off walls. Press [Space] again to detonate!',
+    });
+    expect(WEAPONS.hussar).toMatchObject({
+      id: 'hussar',
+      category: 'explosives',
+      name: 'Winged Hussar',
+      shortName: 'HSR',
+      initialAmmo: 1,
+      blastRadius: 7.0,
+      maxDamage: 80,
+      knockbackStrength: 36,
+      windFactor: 0,
+      bounces: false,
+      bounceRestitution: 0,
+      hasFuse: false,
+      defaultFuse: 8,
+      chargeable: false,
+      minSpeed: 0,
+      maxSpeed: 0,
+      shotsPerTurn: 1,
+      retreatSeconds: 0,
+      tip: 'Launches hopping; press [Space] to unfold wings and fly with [WASD/Arrows]!',
+    });
+    expect(WEAPONS.babushka).toMatchObject({
+      id: 'babushka',
+      category: 'explosives',
+      name: 'Babushka Walker',
+      shortName: 'BAB',
+      initialAmmo: 2,
+      blastRadius: 6.0,
+      maxDamage: 70,
+      knockbackStrength: 32,
+      windFactor: 0,
+      bounces: false,
+      bounceRestitution: 0,
+      hasFuse: false,
+      defaultFuse: 5.5,
+      chargeable: false,
+      minSpeed: 0,
+      maxSpeed: 0,
+      shotsPerTurn: 1,
+      retreatSeconds: 0,
+      tip: 'Shuffles stubbornly forward and detonates on enemy contact or after 5.5s.',
+    });
+    expect(WEAPONS.bison).toMatchObject({
+      id: 'bison',
+      category: 'explosives',
+      name: 'Bison Stampede',
+      shortName: 'BSN',
+      initialAmmo: 1,
+      blastRadius: 4.5,
+      maxDamage: 45,
+      knockbackStrength: 24,
+      windFactor: 0,
+      bounces: false,
+      bounceRestitution: 0,
+      hasFuse: false,
+      defaultFuse: 6,
+      chargeable: false,
+      minSpeed: 0,
+      maxSpeed: 0,
+      shotsPerTurn: 1,
+      retreatSeconds: 0,
+      tip: 'Unleashes 3 charging bison that smash straight into enemies or walls.',
+    });
+    expect(WEAPONS.falcon).toMatchObject({
+      id: 'falcon',
+      category: 'artillery',
+      name: 'Carrier Falcon',
+      shortName: 'FLC',
+      initialAmmo: 2,
+      blastRadius: 5.0,
+      maxDamage: 55,
+      knockbackStrength: 26,
+      windFactor: 0,
+      bounces: false,
+      bounceRestitution: 0,
+      hasFuse: false,
+      defaultFuse: 10,
+      chargeable: false,
+      minSpeed: 0,
+      maxSpeed: 0,
+      shotsPerTurn: 1,
+      retreatSeconds: 0,
+      tip: 'Left-click target to lock beacon, then press [Space] to fly over cliffs!',
     });
   });
 });

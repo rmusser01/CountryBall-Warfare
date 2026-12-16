@@ -123,6 +123,7 @@ export type WeaponId =
   | 'bazooka'
   | 'mortar'
   | 'homing'
+  | 'falcon'
   | 'airstrike'
   | 'napalm_strike'
   | 'grenade'
@@ -133,6 +134,10 @@ export type WeaponId =
   | 'molotov'
   | 'mustard_gas'
   | 'sticky_clay'
+  | 'ram'
+  | 'hussar'
+  | 'babushka'
+  | 'bison'
   | 'dynamite'
   | 'mine'
   | 'shotgun'
@@ -146,6 +151,31 @@ export type WeaponId =
   | 'drill'
   | 'jetpack'
   | 'teleport';
+
+export type CritterKind = 'ram' | 'hussar' | 'babushka' | 'bison' | 'falcon';
+
+export interface CritterState {
+  id: string;
+  kind: CritterKind;
+  ownerId: string;
+  ownerTeamIndex: number;
+  pos: Vec3;
+  vel: Vec3;
+  yaw: number;
+  pitch: number;
+  age: number;
+  fuse: number;
+  grounded: boolean;
+  flying: boolean;
+  flightAge: number;
+  hopCooldown: number;
+  wallBounceCooldown: number;
+  blastRadius: number;
+  maxDamage: number;
+  knockbackStrength: number;
+  targetPos?: Vec3;
+  falconPhase?: 'climb' | 'cruise' | 'dive';
+}
 
 export interface WeaponDef {
   id: WeaponId;
@@ -194,6 +224,11 @@ export type ActiveToolState =
       shotsRemaining: number;
       shotCooldown: number;
       shotsFired: number;
+    }
+  | {
+      kind: 'critter_control';
+      critterId: string;
+      critterKind: 'ram' | 'hussar';
     };
 
 export type TurnPhase =
@@ -397,4 +432,7 @@ export type SimEvent =
   | { type: 'GAS_RELEASE'; pos: Vec3; radius: number }
   | { type: 'FIRE_TICK'; unitId: string; pos: Vec3; amount: number }
   | { type: 'POISON_TICK'; unitId: string; pos: Vec3; amount: number }
-  | { type: 'STICKY_ATTACH'; pos: Vec3 };
+  | { type: 'STICKY_ATTACH'; pos: Vec3 }
+  | { type: 'CRITTER_HOP'; kind: CritterKind; pos: Vec3 }
+  | { type: 'CRITTER_WING_DEPLOY'; critterId: string; pos: Vec3 }
+  | { type: 'CRITTER_LAUNCH'; kind: CritterKind; pos: Vec3 };

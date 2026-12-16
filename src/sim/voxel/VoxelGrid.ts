@@ -17,6 +17,7 @@ export class VoxelGrid {
 
   private readonly data: Uint8Array;
   private readonly dirtyChunks: Uint8Array;
+  private deltaMap: Map<number, number> | null = null;
 
   constructor(sizeX: number = GRID_X, sizeY: number = GRID_Y, sizeZ: number = GRID_Z) {
     this.sizeX = sizeX;
@@ -66,6 +67,56 @@ export class VoxelGrid {
     return this.data[this.index(ix, iy, iz)] as VoxelMaterial;
   }
 
+  private writeVoxel(idx: number, mat: VoxelMaterial): void {
+    if (this.data[idx] === mat) return;
+    this.data[idx] = mat;
+    if (this.deltaMap !== null) {
+      this.deltaMap.set(idx, mat);
+    }
+  }
+
+  /** Enables sparse voxel delta recording for networked terrain synchronization. */
+  enableDeltaTracking(): void {
+    if (this.deltaMap === null) {
+      this.deltaMap = new Map<number, number>();
+    }
+  }
+
+  /** Returns flat `[idx0, mat0, ...]` deltas recorded since last drain and clears the buffer. */
+  drainVoxelDeltas(): number[] {
+    if (this.deltaMap === null || this.deltaMap.size === 0) {
+      return [];
+    }
+    const deltas: number[] = [];
+    for (const [idx, mat] of this.deltaMap) {
+      deltas.push(idx, mat);
+    }
+    this.deltaMap.clear();
+    return deltas;
+  }
+
+  /** Applies flat `[idx0, mat0, ...]` terrain deltas and marks owning + border chunks dirty. */
+  applyVoxelDeltas(deltas: readonly number[]): void {
+    for (let i = 0; i + 1 < deltas.length; i += 2) {
+      const idx = deltas[i];
+      const mat = deltas[i + 1];
+      if (
+        !Number.isInteger(idx) ||
+        idx < 0 ||
+        idx >= this.data.length ||
+        !Number.isInteger(mat) ||
+        mat < 0 ||
+        mat > 255
+      ) {
+        continue;
+      }
+      this.data[idx] = mat;
+      const ix = idx % this.sizeX;
+      const iz = ((idx - ix) / this.sizeX) % this.sizeZ;
+      this.markVoxelBorderDirty(ix, iz);
+    }
+  }
+
   /**
    * Sets the material at `(x, y, z)`, ignoring out-of-bounds coordinates.
    * Marks the owning chunk and any adjacent border chunks dirty.
@@ -79,7 +130,7 @@ export class VoxelGrid {
       return;
     }
 
-    this.data[this.index(ix, iy, iz)] = mat;
+    this.writeVoxel(this.index(ix, iy, iz), mat);
     this.markVoxelBorderDirty(ix, iz);
   }
 
@@ -147,11 +198,11 @@ export class VoxelGrid {
           const d = Math.hypot(dx, dy, dz);
 
           if (d <= radius) {
-            this.data[idx] = VoxelMaterial.AIR;
+            this.writeVoxel(idx, VoxelMaterial.AIR);
             carvedCount++;
             carvedPositions.push({ x: x + 0.5, y: y + 0.5, z: z + 0.5 });
           } else if (d <= charRadius) {
-            this.data[idx] = VoxelMaterial.CHARRED;
+            this.writeVoxel(idx, VoxelMaterial.CHARRED);
           }
         }
       }
@@ -196,7 +247,7 @@ export class VoxelGrid {
       if (toPrune.length === 0) break;
 
       for (const voxel of toPrune) {
-        this.data[voxel.idx] = VoxelMaterial.AIR;
+        this.writeVoxel(voxel.idx, VoxelMaterial.AIR);
         this.markVoxelBorderDirty(voxel.x, voxel.z);
         carvedCount++;
         rubble.push({ x: voxel.x + 0.5, y: voxel.y + 0.5, z: voxel.z + 0.5 });

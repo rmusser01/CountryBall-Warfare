@@ -26,6 +26,7 @@ import {
   type GasCloudState,
   type MatchConfig,
   type MatchStats,
+  type MatchView,
   type MineState,
   type PlayerInput,
   type ProjectileState,
@@ -242,7 +243,7 @@ function rotateDirectionToward(curDir: Vec3, targetDir: Vec3, maxAngle: number):
  * Authoritative pure-TypeScript match simulation engine.
  * Drives the full turn state machine, all 26 weapons & tools, hazards, mines, crates, wind, and Sudden Death.
  */
-export class MatchEngine {
+export class MatchEngine implements MatchView {
   readonly grid: VoxelGrid;
   readonly config: MatchConfig;
   readonly fog: FogOfWar;
@@ -981,6 +982,32 @@ export class MatchEngine {
 
   getViewerTeamIndex(): number | null {
     return this.fog.getViewerTeamIndex(this.teams, this.activeTeamIndex, this.phase);
+  }
+
+  getLocalTeamIndex(): number | null {
+    return null;
+  }
+
+  isLocalPlayerControllingTurn(): boolean {
+    const activeTeam = this.teams[this.activeTeamIndex];
+    return Boolean(activeTeam && !activeTeam.isCpu);
+  }
+
+  /** Sets the active unit's aim yaw/pitch during ACTING or RETREAT (excluding smg/drill). */
+  setActiveAim(yaw: number, pitch: number): void {
+    if (!Number.isFinite(yaw) || !Number.isFinite(pitch)) return;
+    if (this.phase !== 'ACTING' && this.phase !== 'RETREAT') return;
+    if (this.activeTool?.kind === 'smg' || this.activeTool?.kind === 'drill') return;
+
+    const active = this.getActiveUnit();
+    if (!active || !active.alive) return;
+
+    const wrappedYaw = wrapAngle(yaw);
+    active.aimYaw = wrappedYaw;
+    active.yaw = wrappedYaw;
+    const minPitch = this.activeTool?.kind === 'blowtorch' ? -BLOWTORCH_MAX_PITCH : AIM_PITCH_MIN;
+    const maxPitch = this.activeTool?.kind === 'blowtorch' ? BLOWTORCH_MAX_PITCH : AIM_PITCH_MAX;
+    active.aimPitch = clamp(pitch, minPitch, maxPitch);
   }
 
   step(input: PlayerInput, dt: number = FIXED_DT): void {

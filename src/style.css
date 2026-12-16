@@ -547,8 +547,10 @@ body {
 
 .hud-line-unit {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 10px;
+  column-gap: 8px;
+  row-gap: 4px;
   font-size: 1.12rem;
   font-weight: 900;
   letter-spacing: 0.01em;
@@ -572,6 +574,47 @@ body {
   font-weight: 900;
   line-height: 1.1;
   box-shadow: 0 0 8px rgba(74, 222, 128, 0.35);
+}
+
+.hud-buff-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.hud-buff-overcharge {
+  background: rgba(113, 63, 18, 0.88);
+  border: 1.5px solid #facc15;
+  color: #facc15;
+  box-shadow: 0 0 8px rgba(250, 204, 21, 0.35);
+}
+
+.hud-buff-lowg {
+  background: rgba(12, 74, 110, 0.88);
+  border: 1.5px solid #38bdf8;
+  color: #38bdf8;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.35);
+}
+
+.hud-buff-ice {
+  background: rgba(22, 78, 99, 0.88);
+  border: 1.5px solid #a5f3fc;
+  color: #a5f3fc;
+  box-shadow: 0 0 8px rgba(165, 243, 252, 0.35);
+}
+
+.hud-buff-chute {
+  background: rgba(6, 78, 59, 0.88);
+  border: 1.5px solid #34d399;
+  color: #34d399;
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.35);
 }
 
 .hud-line-weapon {

@@ -1,6 +1,7 @@
 import type { CameraMode } from '../render/HybridCamera';
+import { BRIDGE_SHAPE_LABELS } from '../sim/game/BridgeBuilder';
 import type { MatchEngine } from '../sim/game/MatchEngine';
-import type { WeaponId } from '../sim/game/Types';
+import type { BridgeShape, WeaponId } from '../sim/game/Types';
 import { QUICK_BAR_WEAPONS, WEAPON_CATEGORIES, WEAPON_ORDER, WEAPONS } from '../sim/game/Weapons';
 
 export interface MatchHudCallbacks {
@@ -11,6 +12,7 @@ export interface MatchHudCallbacks {
   onOpenPause: () => void;
   onToggleMute: () => void;
   onDetachJetpack?: () => void;
+  onDetachParachute?: () => void;
 }
 
 const QUICK_BAR_SET = new Set<WeaponId>(QUICK_BAR_WEAPONS);
@@ -69,6 +71,10 @@ export class MatchHud {
   private unitNameSpan!: HTMLSpanElement;
   private unitHpSpan!: HTMLSpanElement;
   private unitPoisonBadgeSpan!: HTMLSpanElement;
+  private overchargeBadgeSpan!: HTMLSpanElement;
+  private lowgBadgeSpan!: HTMLSpanElement;
+  private iceBadgeSpan!: HTMLSpanElement;
+  private chuteArmedBadgeSpan!: HTMLSpanElement;
   private weaponLineEl!: HTMLDivElement;
   private tipLineEl!: HTMLDivElement;
   private windTextSpan!: HTMLSpanElement;
@@ -97,6 +103,7 @@ export class MatchHud {
   private arsenalToggleBtn!: HTMLButtonElement;
   private arsenalOpen = false;
   private jetpackActiveNow = false;
+  private parachuteActiveNow = false;
   private chargeWrapEl!: HTMLDivElement;
   private chargeFillEl!: HTMLDivElement;
   private readonly weaponSlots = new Map<WeaponId, WeaponSlotNodes>();
@@ -145,9 +152,37 @@ export class MatchHud {
     this.unitPoisonBadgeSpan.title = 'Poisoned (-5 HP/turn)';
     this.unitPoisonBadgeSpan.style.display = 'none';
 
+    this.overchargeBadgeSpan = document.createElement('span');
+    this.overchargeBadgeSpan.className = 'hud-buff-badge hud-buff-overcharge';
+    this.overchargeBadgeSpan.textContent = '2× DMG';
+    this.overchargeBadgeSpan.title = 'Overcharge (2× outgoing damage this turn)';
+    this.overchargeBadgeSpan.style.display = 'none';
+
+    this.lowgBadgeSpan = document.createElement('span');
+    this.lowgBadgeSpan.className = 'hud-buff-badge hud-buff-lowg';
+    this.lowgBadgeSpan.textContent = 'LOW-G';
+    this.lowgBadgeSpan.title = 'Lunar Boots (halved gravity this turn)';
+    this.lowgBadgeSpan.style.display = 'none';
+
+    this.iceBadgeSpan = document.createElement('span');
+    this.iceBadgeSpan.className = 'hud-buff-badge hud-buff-ice';
+    this.iceBadgeSpan.textContent = '❄ ICE';
+    this.iceBadgeSpan.title = 'Permafrost Shell (invulnerable until next turn)';
+    this.iceBadgeSpan.style.display = 'none';
+
+    this.chuteArmedBadgeSpan = document.createElement('span');
+    this.chuteArmedBadgeSpan.className = 'hud-buff-badge hud-buff-chute';
+    this.chuteArmedBadgeSpan.textContent = 'CHUTE ARMED';
+    this.chuteArmedBadgeSpan.title = 'Glide Chute armed (auto-deploys when falling)';
+    this.chuteArmedBadgeSpan.style.display = 'none';
+
     lineUnit.appendChild(this.unitNameSpan);
     lineUnit.appendChild(this.unitHpSpan);
     lineUnit.appendChild(this.unitPoisonBadgeSpan);
+    lineUnit.appendChild(this.overchargeBadgeSpan);
+    lineUnit.appendChild(this.lowgBadgeSpan);
+    lineUnit.appendChild(this.iceBadgeSpan);
+    lineUnit.appendChild(this.chuteArmedBadgeSpan);
 
     // Line 2: > <WeaponName> [(fuse Ns)]   x<count>
     this.weaponLineEl = document.createElement('div');
@@ -198,7 +233,7 @@ export class MatchHud {
     ctrlLine1.textContent = '[WASD] roll  [J] jump  [Arrows] aim  [Space] hold to fire';
     const ctrlLine2 = document.createElement('div');
     ctrlLine2.textContent =
-      '[Tab] arsenal  [Q/E] weapon  [F] fuse  [X] detach jetpack  [V] FPS  [C] cam  [Esc] menu';
+      '[Tab] arsenal  [Q/E] weapon  [F] fuse/shape  [X] detach  [V] FPS  [C] cam  [Esc] menu';
     this.controlsLegendEl.appendChild(ctrlLine1);
     this.controlsLegendEl.appendChild(ctrlLine2);
 
@@ -302,7 +337,7 @@ export class MatchHud {
     const bottomCenter = document.createElement('div');
     bottomCenter.className = 'hud-bottom-center';
 
-    // Floating 4-category 31-weapon Arsenal Drawer (toggled via [Tab] or Arsenal button)
+    // Floating 4-category 36-weapon Arsenal Drawer (toggled via [Tab] or Arsenal button)
     this.arsenalDrawerEl = document.createElement('div');
     this.arsenalDrawerEl.className = 'arsenal-drawer hud-interactive';
     this.arsenalDrawerEl.style.display = 'none';
@@ -352,6 +387,11 @@ export class MatchHud {
           blurTarget(e);
           if (weaponId === 'jetpack' && this.jetpackActiveNow) {
             this.callbacks.onDetachJetpack?.();
+            this.closeArsenalDrawer();
+            return;
+          }
+          if (weaponId === 'parachute' && this.parachuteActiveNow) {
+            this.callbacks.onDetachParachute?.();
             this.closeArsenalDrawer();
             return;
           }
@@ -414,6 +454,10 @@ export class MatchHud {
         blurTarget(e);
         if (weaponId === 'jetpack' && this.jetpackActiveNow) {
           this.callbacks.onDetachJetpack?.();
+          return;
+        }
+        if (weaponId === 'parachute' && this.parachuteActiveNow) {
+          this.callbacks.onDetachParachute?.();
           return;
         }
         this.callbacks.onSelectWeapon(weaponId);
@@ -571,6 +615,7 @@ export class MatchHud {
     muted: boolean,
     fpsActive = false,
     fpsTargetDistance: number | null = null,
+    bridgeShape: BridgeShape = 'flat',
   ): void {
     const activeTeam = engine.teams[engine.activeTeamIndex] ?? null;
     const activeUnit = engine.getActiveUnit();
@@ -595,6 +640,18 @@ export class MatchHud {
     const showPoisonBadge =
       !isActiveHiddenByFog && Boolean(activeUnit && activeUnit.alive && activeUnit.poisoned);
     this.unitPoisonBadgeSpan.style.display = showPoisonBadge ? 'inline-flex' : 'none';
+    this.overchargeBadgeSpan.style.display =
+      !isActiveHiddenByFog && engine.damageMultiplier > 1 ? 'inline-flex' : 'none';
+    this.lowgBadgeSpan.style.display =
+      !isActiveHiddenByFog && engine.lowGravityActive ? 'inline-flex' : 'none';
+    this.iceBadgeSpan.style.display =
+      !isActiveHiddenByFog && Boolean(activeUnit && activeUnit.alive && activeUnit.frozen)
+        ? 'inline-flex'
+        : 'none';
+    this.chuteArmedBadgeSpan.style.display =
+      !isActiveHiddenByFog && engine.parachuteArmed && engine.activeTool === null
+        ? 'inline-flex'
+        : 'none';
 
     // Top-left Line 2 & 3: Weapon details + tip
     const weaponId = engine.selectedWeapon;
@@ -673,9 +730,10 @@ export class MatchHud {
       this.sdBannerEl.style.display = 'none';
     }
 
-    // Contextual prompt (Jetpack / Tunneling / Critter Control / Airstrike / Homing / Falcon / Teleport)
+    // Contextual prompt (Jetpack / Glide Chute / Tunneling / Critter Control / Airstrike / Homing / Falcon / Teleport / Bridge)
     const activeTool = engine.activeTool;
     this.jetpackActiveNow = activeTool?.kind === 'jetpack';
+    this.parachuteActiveNow = activeTool?.kind === 'parachute';
 
     let promptText = '';
     if (engine.phase === 'ACTING' && !isCpuTurn) {
@@ -684,6 +742,8 @@ export class MatchHud {
           clamp(activeTool.maxFuel > 0 ? activeTool.fuel / activeTool.maxFuel : 0, 0, 1) * 100,
         );
         promptText = `JETPACK FUEL ${fuelPct}% · [Space]/[J] thrust · [WASD] steer · [X] detach`;
+      } else if (activeTool?.kind === 'parachute') {
+        promptText = 'GLIDE CHUTE · [WASD] steer · [X] detach';
       } else if (activeTool?.kind === 'blowtorch' || activeTool?.kind === 'drill') {
         promptText = 'TUNNELING · [Arrows] steer · [Space] stop early';
       } else if (activeTool?.kind === 'critter_control') {
@@ -708,6 +768,10 @@ export class MatchHud {
             : 'CARRIER FALCON · Left-click target to lock (unlocked) · [Space] launch';
         } else if (engine.selectedWeapon === 'teleport') {
           promptText = 'TELEPORT · Click explored dry ground or cave floor (cyan = valid)';
+        } else if (engine.selectedWeapon === 'girder') {
+          promptText = `STEEL BRIDGE · Click to place · [R] rotate · [F] shape (${BRIDGE_SHAPE_LABELS[bridgeShape]})`;
+        } else if (engine.selectedWeapon === 'parachute' && engine.parachuteArmed) {
+          promptText = 'GLIDE CHUTE ARMED · Step/jump off a ledge to glide!';
         }
       }
     }
@@ -770,18 +834,28 @@ export class MatchHud {
       const isActive = engine.selectedWeapon === id;
       const isJetpackDetachSlot =
         id === 'jetpack' && this.jetpackActiveNow && !isCpuTurn && engine.phase === 'ACTING';
-      const isJetpackSpent =
-        id === 'jetpack' && engine.jetpackUsedThisTurn && !isJetpackDetachSlot;
-      const isEmpty = slotAmmo <= 0 && !isJetpackDetachSlot;
+      const isParachuteDetachSlot =
+        id === 'parachute' && this.parachuteActiveNow && !isCpuTurn && engine.phase === 'ACTING';
+      const isDetachSlot = isJetpackDetachSlot || isParachuteDetachSlot;
+      const isFreeActionSpent =
+        (id === 'jetpack' && engine.jetpackUsedThisTurn && !isJetpackDetachSlot) ||
+        (id === 'girder' && engine.bridgeUsedThisTurn) ||
+        (id === 'parachute' && engine.parachuteUsedThisTurn && !isParachuteDetachSlot) ||
+        (id === 'low_gravity' && engine.lowGravityUsedThisTurn) ||
+        (id === 'double_damage' && engine.doubleDamageUsedThisTurn);
+      const isEmpty = slotAmmo <= 0 && !isDetachSlot;
       const isLockedOut =
-        ((shotgunLocked && id !== 'shotgun') || switchBlockedByPhase || isJetpackSpent) &&
-        !isJetpackDetachSlot;
+        ((shotgunLocked && id !== 'shotgun') || switchBlockedByPhase || isFreeActionSpent) &&
+        !isDetachSlot;
 
       slot.ammoSpan.textContent = Number.isFinite(slotAmmo) ? String(slotAmmo) : '∞';
-      slot.button.classList.toggle('active', isActive || isJetpackDetachSlot);
+      slot.button.classList.toggle('active', isActive || isDetachSlot);
       slot.button.classList.toggle('empty', isEmpty);
-      slot.button.classList.toggle('locked', !isEmpty && isLockedOut && !isActive);
-      slot.button.disabled = isEmpty || (isLockedOut && !isActive);
+      slot.button.classList.toggle(
+        'locked',
+        !isEmpty && isLockedOut && (!isActive || isFreeActionSpent),
+      );
+      slot.button.disabled = isEmpty || (isLockedOut && (!isActive || isFreeActionSpent));
     };
 
     for (const id of QUICK_BAR_WEAPONS) {
@@ -842,7 +916,8 @@ export class MatchHud {
       activeTool?.kind === 'critter_control' ||
       engine.selectedWeapon === 'airstrike' ||
       engine.selectedWeapon === 'napalm_strike' ||
-      engine.selectedWeapon === 'teleport';
+      engine.selectedWeapon === 'teleport' ||
+      engine.selectedWeapon === 'girder';
     this.skipBtn.disabled =
       isCpuTurn || (engine.phase !== 'ACTING' && engine.phase !== 'TURN_INTRO');
     this.muteBtn.textContent = muted ? '🔇' : '🔊';

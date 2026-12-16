@@ -10,12 +10,14 @@ import { NameplateSprite } from './render/NameplateSprite';
 import { CpuPlanner } from './sim/ai/CpuPlanner';
 import { EditorSession } from './sim/editor/EditorSession';
 import type { EditorToolId } from './sim/editor/VoxelBrush';
+import { BRIDGE_SHAPE_ORDER, validateBridgePlacement } from './sim/game/BridgeBuilder';
 import { MatchEngine } from './sim/game/MatchEngine';
 import {
   FIXED_DT,
   UNIT_COLLISION_RADIUS,
   VoxelMaterial,
   getMapSizePreset,
+  type BridgeShape,
   type CustomSpawnPin,
   type MapSizeId,
   type MatchConfig,
@@ -112,7 +114,7 @@ const GAME_PREVENT_DEFAULT_CODES = new Set<string>([
 ]);
 
 type AppMode = 'setup' | 'editor' | 'match';
-type PlacementMode = 'airstrike' | 'napalm_strike' | 'homing' | 'teleport' | null;
+type PlacementMode = 'airstrike' | 'napalm_strike' | 'homing' | 'teleport' | 'girder' | null;
 
 interface PlacementRayHit {
   point: Vec3;
@@ -122,7 +124,12 @@ interface PlacementRayHit {
 }
 
 function isTabletopForcedWeapon(weaponId: WeaponId): boolean {
-  return weaponId === 'airstrike' || weaponId === 'napalm_strike' || weaponId === 'teleport';
+  return (
+    weaponId === 'airstrike' ||
+    weaponId === 'napalm_strike' ||
+    weaponId === 'teleport' ||
+    weaponId === 'girder'
+  );
 }
 
 const RANDOM_SEED_WORDS = [
@@ -263,6 +270,9 @@ function bootstrap(): void {
   let pendingAimDeltaPitch = 0;
 
   let airstrikeSweepYaw = 0;
+  let bridgeYaw = 0;
+  let bridgeShapeIdx = 0;
+  const getCurrentBridgeShape = (): BridgeShape => BRIDGE_SHAPE_ORDER[bridgeShapeIdx];
   let placementHoverHit: PlacementRayHit | null = null;
   let lastPointerClient: { x: number; y: number } | null = null;
 
@@ -320,6 +330,7 @@ function bootstrap(): void {
     if (engine.selectedWeapon === 'napalm_strike') return 'napalm_strike';
     if (engine.selectedWeapon === 'homing' || engine.selectedWeapon === 'falcon') return 'homing';
     if (engine.selectedWeapon === 'teleport') return 'teleport';
+    if (engine.selectedWeapon === 'girder' && !engine.bridgeUsedThisTurn) return 'girder';
     return null;
   };
 
@@ -523,6 +534,10 @@ function bootstrap(): void {
     viewerTeam: number | null = null,
   ): void => {
     if (!engine) return;
+    const activeBuffs = {
+      overcharge: engine.damageMultiplier > 1,
+      lowGravity: engine.lowGravityActive,
+    };
     for (const unit of engine.units) {
       const visual = unitVisuals.get(unit.id);
       if (!visual) continue;
@@ -536,7 +551,14 @@ function bootstrap(): void {
 
       const isActive = unit.id === engine.activeUnitId;
       const opacity = isActive ? activeUnitOpacity : 1.0;
-      visual.mesh.sync(unit, isActive, time, opacity, isActive && hideActiveIndicators);
+      visual.mesh.sync(
+        unit,
+        isActive,
+        time,
+        opacity,
+        isActive && hideActiveIndicators,
+        activeBuffs,
+      );
 
       const showNameplate = !(isActive && hideActiveIndicators);
       visual.nameplate.sprite.visible = showNameplate;
@@ -973,7 +995,12 @@ function bootstrap(): void {
       case 'CRITTER_HOP':
       case 'CRITTER_WING_DEPLOY':
       case 'CRITTER_LAUNCH':
+      case 'BRIDGE_PLACED':
         return engine.fog.isPointVisible(viewerTeam, ev.pos);
+      case 'BUFF_ACTIVATED': {
+        if (ev.teamIndex === viewerTeam) return true;
+        return engine.fog.isPointVisible(viewerTeam, ev.pos);
+      }
       case 'SHOTGUN_TRACE':
       case 'SNIPER_TRACE':
       case 'SMG_TRACE':
@@ -998,7 +1025,9 @@ function bootstrap(): void {
       case 'BAT_SWING':
         return engine.fog.isPointVisible(viewerTeam, ev.pos);
       case 'FIRE_TICK':
-      case 'POISON_TICK': {
+      case 'POISON_TICK':
+      case 'CHUTE_DEPLOYED':
+      case 'UNIT_THAWED': {
         const u = engine.units.find((unit) => unit.id === ev.unitId);
         if (u && u.teamIndex === viewerTeam) return true;
         return u
@@ -1035,6 +1064,8 @@ function bootstrap(): void {
       if (ev.type === 'TURN_STARTED') {
         wasCpuThinking = false;
         placementHoverHit = null;
+        bridgeYaw = 0;
+        bridgeShapeIdx = 0;
         pendingAimDeltaYaw = 0;
         pendingAimDeltaPitch = 0;
         continue;
@@ -1225,6 +1256,8 @@ function bootstrap(): void {
     matchOverShown = false;
     wasCpuThinking = false;
     airstrikeSweepYaw = 0;
+    bridgeYaw = 0;
+    bridgeShapeIdx = 0;
     simAccumulator = 0;
 
     // Board & voxel grid handoff (custom map clone vs zero-stutter Setup preview reuse)
@@ -1313,7 +1346,7 @@ function bootstrap(): void {
 
     setupOverlay.hide();
     matchHud.show();
-    matchHud.update(engine, hybridCamera.mode, sound.isMuted(), false);
+    matchHud.update(engine, hybridCamera.mode, sound.isMuted(), false, null, getCurrentBridgeShape());
   };
 
   const restartSameSeed = (): void => {
@@ -1697,6 +1730,16 @@ function bootstrap(): void {
         }
       }
     },
+    onDetachParachute: () => {
+      sound.unlock();
+      if (!engine || !isHumanActing()) return;
+      if (engine.activeTool?.kind === 'parachute') {
+        engine.detachParachute();
+        if (heldKeys.has('Space')) {
+          spaceReleaseSuppressed = true;
+        }
+      }
+    },
   });
 
   const endOverlay = new EndOverlay(appRoot, {
@@ -2066,6 +2109,14 @@ function bootstrap(): void {
             effects.setTeleportPreview(false, null, false);
             processSimEvents(engine.drainEvents());
           }
+        } else if (placementMode === 'girder') {
+          const placed = engine.placeSteelBridge(hit.point, bridgeYaw, getCurrentBridgeShape());
+          if (placed) {
+            diorama.mesher.syncDirtyChunks(engine.grid);
+            placementHoverHit = null;
+            effects.setBridgePreview(false, [], false);
+            processSimEvents(engine.drainEvents());
+          }
         }
       }
     }
@@ -2337,6 +2388,11 @@ function bootstrap(): void {
         if (heldKeys.has('Space')) {
           spaceReleaseSuppressed = true;
         }
+      } else if (engine.activeTool?.kind === 'parachute') {
+        engine.detachParachute();
+        if (heldKeys.has('Space')) {
+          spaceReleaseSuppressed = true;
+        }
       }
       return;
     }
@@ -2360,15 +2416,23 @@ function bootstrap(): void {
       return;
     }
     if (e.code === 'KeyF') {
-      engine.cycleFuse();
+      if (getPlacementMode() === 'girder') {
+        bridgeShapeIdx = (bridgeShapeIdx + 1) % BRIDGE_SHAPE_ORDER.length;
+      } else {
+        engine.cycleFuse();
+      }
       return;
     }
-    if (
-      e.code === 'KeyR' &&
-      (getPlacementMode() === 'airstrike' || getPlacementMode() === 'napalm_strike')
-    ) {
-      airstrikeSweepYaw += AIRSTRIKE_ROTATE_STEP;
-      return;
+    if (e.code === 'KeyR') {
+      const mode = getPlacementMode();
+      if (mode === 'airstrike' || mode === 'napalm_strike') {
+        airstrikeSweepYaw += AIRSTRIKE_ROTATE_STEP;
+        return;
+      }
+      if (mode === 'girder') {
+        bridgeYaw += AIRSTRIKE_ROTATE_STEP;
+        return;
+      }
     }
     if (e.code === 'Backspace') {
       engine.skipTurn();
@@ -2476,7 +2540,8 @@ function bootstrap(): void {
       activeEngine.phase === 'ACTING' &&
       activeEngine.selectedWeapon !== 'airstrike' &&
       activeEngine.selectedWeapon !== 'napalm_strike' &&
-      activeEngine.selectedWeapon !== 'teleport';
+      activeEngine.selectedWeapon !== 'teleport' &&
+      activeEngine.selectedWeapon !== 'girder';
 
     return {
       moveX,
@@ -2653,6 +2718,29 @@ function bootstrap(): void {
         effects.setTeleportPreview(false, null, false);
       }
 
+      if (placementMode === 'girder') {
+        placementHoverHit = lastPointerClient
+          ? raycastPlacementSurface(lastPointerClient.x, lastPointerClient.y, false)
+          : null;
+        if (placementHoverHit) {
+          const check = validateBridgePlacement(
+            placementHoverHit.point,
+            bridgeYaw,
+            getCurrentBridgeShape(),
+            engine.grid,
+            engine.waterLevel,
+            engine.units,
+            engine.fog,
+            engine.getActiveUnit()?.teamIndex ?? null,
+          );
+          effects.setBridgePreview(true, check.voxels, check.valid);
+        } else {
+          effects.setBridgePreview(false, [], false);
+        }
+      } else {
+        effects.setBridgePreview(false, [], false);
+      }
+
       if (placementMode === null) {
         placementHoverHit = null;
       }
@@ -2719,7 +2807,14 @@ function bootstrap(): void {
       }
 
       // HUD & screen-projected speech bubbles
-      matchHud.update(engine, hybridCamera.mode, sound.isMuted(), fpsActive, fpsTargetDistance);
+      matchHud.update(
+        engine,
+        hybridCamera.mode,
+        sound.isMuted(),
+        fpsActive,
+        fpsTargetDistance,
+        getCurrentBridgeShape(),
+      );
       const viewW = diorama.canvas.clientWidth || window.innerWidth || 1;
       const viewH = diorama.canvas.clientHeight || window.innerHeight || 1;
       const activeEngineRef = engine;

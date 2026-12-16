@@ -1,0 +1,1578 @@
+import {
+  MAX_PLAYER_NAME_LEN,
+  MAX_TEAM_NAME_LEN,
+  ROOM_CODE_LENGTH,
+  type RoomStatePayload,
+  type RoomConfigPatch,
+  type RoomTeamSlotConfig,
+  type RoomTeamSlotState,
+} from '../net/Protocol';
+import { getMiniFlagDataUrl } from '../render/FlagCanvas';
+import { getNationDef, ROSTER } from '../sim/game/Roster';
+import {
+  MAP_SIZE_PRESETS,
+  type BiomeId,
+  type CpuDifficulty,
+  type IslandPreset,
+  type MapSizeId,
+  type NationShape,
+} from '../sim/game/Types';
+import type { CustomMapMeta } from '../storage/CustomMapStore';
+
+export interface LobbyOverlayCallbacks {
+  onCreateRoom: (playerName: string, serverUrl?: string) => void;
+  onJoinRoom: (roomCode: string, playerName: string, serverUrl?: string) => void;
+  onLeaveRoom: () => void;
+  onUpdateConfig: (patch: RoomConfigPatch) => void;
+  onSelectCustomMap: (mapId: string | null) => void;
+  onImportCustomMapFile: (rawJson: string) => void;
+  onSelectTeam: (teamIndex: number) => void;
+  onUpdateTeamRoster: (name: string, nations: string[]) => void;
+  onSetReady: (ready: boolean) => void;
+  onKickPlayer: (playerId: string) => void;
+  onStartMatch: () => void;
+  onBackToSetup: () => void;
+}
+
+const MIN_TEAMS = 2;
+const MAX_TEAMS = 4;
+const MIN_BALLS_PER_TEAM = 1;
+const MAX_BALLS_PER_TEAM = 5;
+const SEED_DEBOUNCE_MS = 250;
+const COPY_RESET_MS = 1500;
+
+const PRESETS: ReadonlyArray<{ id: IslandPreset; label: string }> = [
+  { id: 'archipelago', label: 'Archipelago' },
+  { id: 'twin_peaks', label: 'Twin Peaks' },
+  { id: 'atoll', label: 'Atoll' },
+  { id: 'fortress_mesa', label: 'Fortress Mesa' },
+];
+
+const MAP_SIZE_ORDER: readonly MapSizeId[] = ['small', 'medium', 'large'];
+
+const BIOMES: ReadonlyArray<{ id: BiomeId; label: string }> = [
+  { id: 'temperate', label: 'Temperate' },
+  { id: 'alpine', label: 'Alpine' },
+  { id: 'desert', label: 'Desert' },
+  { id: 'volcanic', label: 'Volcanic' },
+];
+
+const TURN_TIMERS = [30, 45, 60] as const;
+
+const SUDDEN_DEATH_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 6, label: '6' },
+  { value: 10, label: '10' },
+  { value: 15, label: '15' },
+  { value: 0, label: 'Off' },
+];
+
+const FOG_VISION_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 22, label: 'Tight' },
+  { value: 30, label: 'Standard' },
+  { value: 40, label: 'Wide' },
+];
+
+const SHAPE_BADGES: Partial<Record<NationShape, string>> = {
+  cube: 'CUBE',
+  brick: 'BRICK',
+  pennant: 'RAWR',
+  slab: 'SLAB',
+};
+
+const SIZE_SHORT_BADGE: Record<MapSizeId, string> = {
+  small: 'S',
+  medium: 'M',
+  large: 'L',
+};
+
+const SEED_WORDS = [
+  'clay',
+  'plunger',
+  'island',
+  'voxel',
+  'bork',
+  'fjord',
+  'atoll',
+  'mesa',
+  'kurwa',
+  'potassium',
+] as const;
+
+function generateRandomSeed(): string {
+  const word = SEED_WORDS[Math.floor(Math.random() * SEED_WORDS.length)];
+  const num = Math.floor(1000 + Math.random() * 9000);
+  return `${word}-${num}`;
+}
+
+function blurTarget(e: Event): void {
+  const el = e.currentTarget as HTMLElement | null;
+  if (el && typeof el.blur === 'function') {
+    el.blur();
+  }
+}
+
+function safeMiniFlagUrl(nationId: string): string {
+  try {
+    return getMiniFlagDataUrl(nationId);
+  } catch {
+    return '';
+  }
+}
+
+function readFileText(
+  file: File,
+  onText: (text: string) => void,
+  onError?: () => void,
+): void {
+  if (typeof file.text === 'function') {
+    void file
+      .text()
+      .then(onText)
+      .catch(() => {
+        onError?.();
+      });
+    return;
+  }
+  if (typeof FileReader !== 'undefined') {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onText(reader.result);
+      } else {
+        onError?.();
+      }
+    };
+    reader.onerror = () => {
+      onError?.();
+    };
+    reader.readAsText(file);
+  }
+}
+
+function formatPresetLabel(id: IslandPreset): string {
+  return PRESETS.find((p) => p.id === id)?.label ?? id;
+}
+
+function formatBiomeLabel(id: BiomeId): string {
+  return BIOMES.find((b) => b.id === id)?.label ?? id;
+}
+
+function formatDifficultyLabel(diff: CpuDifficulty): string {
+  if (diff === 'easy') return 'Easy';
+  if (diff === 'hard') return 'Hard';
+  return 'Normal';
+}
+
+function encodeSlotController(slot: RoomTeamSlotState): string {
+  if (slot.kind === 'human') return 'human';
+  return `cpu_${slot.cpuDifficulty}`;
+}
+
+function decodeSlotController(value: string): RoomTeamSlotConfig {
+  if (value === 'human') return { kind: 'human' };
+  if (value === 'cpu_easy') return { kind: 'cpu', cpuDifficulty: 'easy' };
+  if (value === 'cpu_hard') return { kind: 'cpu', cpuDifficulty: 'hard' };
+  return { kind: 'cpu', cpuDifficulty: 'normal' };
+}
+
+function getVisionLabel(radius: number): string {
+  const found = FOG_VISION_OPTIONS.find((o) => o.value === radius);
+  return found ? found.label : `${radius}m`;
+}
+
+function buildInviteUrl(roomCode: string): string {
+  if (typeof window !== 'undefined' && window.location) {
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('join', roomCode);
+      return url.toString();
+    } catch {
+      // Fallback below
+    }
+  }
+  return `?join=${roomCode}`;
+}
+
+function writeClipboard(text: string): boolean {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    void navigator.clipboard.writeText(text).catch(() => {
+      // Clipboard write may require permission in restricted contexts
+    });
+    return true;
+  }
+  return false;
+}
+
+function getStartBlockReason(room: RoomStatePayload): string | null {
+  if (room.teamSlots.length < MIN_TEAMS || room.teamSlots.length > MAX_TEAMS) {
+    return 'Match requires 2 to 4 teams.';
+  }
+
+  let connectedHumanCount = 0;
+  for (const slot of room.teamSlots) {
+    if (slot.kind === 'human') {
+      if (slot.playerId === null) {
+        return `Team ${slot.teamIndex + 1} is an unclaimed human slot.`;
+      }
+      const occupant = room.players.find((p) => p.playerId === slot.playerId);
+      if (!occupant || !occupant.connected) {
+        return `Team ${slot.teamIndex + 1} player is disconnected.`;
+      }
+      connectedHumanCount++;
+      if (occupant.playerId !== room.hostPlayerId && !occupant.ready) {
+        return `Waiting for ${occupant.name} to be ready.`;
+      }
+    }
+  }
+
+  for (const p of room.players) {
+    if (p.connected && p.teamIndex === null) {
+      return `${p.name} has not claimed a team slot yet.`;
+    }
+  }
+
+  if (connectedHumanCount < 1) {
+    return 'At least 1 connected human player is required.';
+  }
+
+  return null;
+}
+
+export class LobbyOverlay {
+  private readonly parent: HTMLElement;
+  private readonly callbacks: LobbyOverlayCallbacks;
+  private readonly root: HTMLDivElement;
+  private readonly container: HTMLDivElement;
+
+  private open = false;
+  private room: RoomStatePayload | null = null;
+  private localPlayerId: string | null = null;
+  private customMaps: CustomMapMeta[] = [];
+
+  private playerNameDraft = 'Commander';
+  private joinCodeDraft = '';
+  private serverUrlDraft = '';
+  private advancedOpen = false;
+  private statusText = '';
+  private statusIsError = false;
+  private openPickerTeamIndex: number | null = null;
+  private teamNameDraft: { teamIndex: number; serverName: string; draftValue: string } | null = null;
+
+  private statusEl: HTMLDivElement | null = null;
+  private joinCodeInput: HTMLInputElement | null = null;
+  private playerNameInput: HTMLInputElement | null = null;
+  private serverUrlInput: HTMLInputElement | null = null;
+  private serverUrlRow: HTMLDivElement | null = null;
+  private importMapInput: HTMLInputElement | null = null;
+
+  private seedDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private copyTimers: Array<ReturnType<typeof setTimeout>> = [];
+
+  constructor(parent: HTMLElement, callbacks: LobbyOverlayCallbacks) {
+    this.parent = parent;
+    this.callbacks = callbacks;
+
+    this.root = document.createElement('div');
+    this.root.className = 'lobby-overlay';
+    this.root.style.display = 'none';
+
+    this.container = document.createElement('div');
+    this.container.className = 'panel-card lobby-container';
+    this.root.appendChild(this.container);
+
+    this.parent.appendChild(this.root);
+    this.render();
+  }
+
+  show(prefillJoinCode?: string | null): void {
+    this.open = true;
+    if (prefillJoinCode && prefillJoinCode.trim()) {
+      this.joinCodeDraft = prefillJoinCode.trim().toUpperCase().slice(0, ROOM_CODE_LENGTH);
+      if (this.joinCodeInput) {
+        this.joinCodeInput.value = this.joinCodeDraft;
+      }
+    }
+    this.root.style.display = 'flex';
+  }
+
+  hide(): void {
+    this.open = false;
+    this.clearTimers();
+    this.root.style.display = 'none';
+  }
+
+  isOpen(): boolean {
+    return this.open;
+  }
+
+  setConnectionStatus(text: string, isError = false): void {
+    this.statusText = text;
+    this.statusIsError = isError;
+    this.syncStatusElement();
+  }
+
+  setCustomMaps(maps: readonly CustomMapMeta[]): void {
+    this.customMaps = [...maps];
+    if (this.room !== null) {
+      this.render();
+    }
+  }
+
+  syncRoomState(room: RoomStatePayload | null, localPlayerId: string | null): void {
+    const prevWasRoom = this.room !== null;
+    this.room = room;
+    this.localPlayerId = localPlayerId;
+
+    if (room === null) {
+      this.openPickerTeamIndex = null;
+      this.teamNameDraft = null;
+      this.clearSeedDebounce();
+      if (prevWasRoom) {
+        this.render();
+      }
+      return;
+    }
+
+    if (this.teamNameDraft !== null) {
+      const draftedSlot = room.teamSlots[this.teamNameDraft.teamIndex];
+      if (
+        !draftedSlot ||
+        draftedSlot.playerId === null ||
+        draftedSlot.playerId !== localPlayerId ||
+        draftedSlot.name !== this.teamNameDraft.serverName
+      ) {
+        this.teamNameDraft = null;
+      }
+    }
+
+    if (this.openPickerTeamIndex !== null) {
+      const slot = room.teamSlots[this.openPickerTeamIndex];
+      if (!slot || slot.playerId === null || slot.playerId !== localPlayerId) {
+        this.openPickerTeamIndex = null;
+      }
+    }
+
+    this.render();
+  }
+
+  dispose(): void {
+    this.open = false;
+    this.clearTimers();
+    if (this.root.parentNode) {
+      this.root.parentNode.removeChild(this.root);
+    }
+  }
+
+  private clearSeedDebounce(): void {
+    if (this.seedDebounceTimer !== null) {
+      clearTimeout(this.seedDebounceTimer);
+      this.seedDebounceTimer = null;
+    }
+  }
+
+  private clearTimers(): void {
+    this.clearSeedDebounce();
+    for (const timer of this.copyTimers) {
+      clearTimeout(timer);
+    }
+    this.copyTimers = [];
+  }
+
+  private syncStatusElement(): void {
+    if (!this.statusEl) return;
+    this.statusEl.textContent = this.statusText;
+    this.statusEl.classList.toggle('error', this.statusIsError);
+    if (this.room === null) {
+      this.statusEl.style.display = this.statusText ? 'block' : 'none';
+    } else {
+      this.statusEl.style.display = 'inline-flex';
+      if (!this.statusText) {
+        this.statusEl.textContent = 'Connected';
+      }
+    }
+  }
+
+  private render(): void {
+    this.clearTimers();
+    this.container.textContent = '';
+    this.statusEl = null;
+    this.joinCodeInput = null;
+    this.playerNameInput = null;
+    this.serverUrlInput = null;
+    this.serverUrlRow = null;
+    this.importMapInput = null;
+
+    if (this.room === null) {
+      this.renderEntryView();
+    } else {
+      this.renderRoomView(this.room);
+    }
+    this.syncStatusElement();
+  }
+
+  private getEffectiveServerUrl(): string | undefined {
+    const trimmed = this.serverUrlDraft.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+
+  private getEffectivePlayerName(): string {
+    const trimmed = this.playerNameDraft.trim();
+    return trimmed.length > 0 ? trimmed : 'Commander';
+  }
+
+  private renderEntryView(): void {
+    // Pinned Header
+    const header = document.createElement('div');
+    header.className = 'setup-header lobby-header';
+
+    const titleWrap = document.createElement('div');
+    titleWrap.className = 'setup-title-wrap';
+
+    const title = document.createElement('h1');
+    title.className = 'setup-title hud-outline';
+    title.textContent = 'Online Multiplayer';
+
+    const subtitle = document.createElement('div');
+    subtitle.className = 'setup-subtitle';
+    subtitle.textContent = 'Host a private room or join friends with a 6-character code';
+
+    titleWrap.appendChild(title);
+    titleWrap.appendChild(subtitle);
+
+    const backBtn = document.createElement('button');
+    backBtn.type = 'button';
+    backBtn.className = 'btn lobby-back-btn';
+    backBtn.textContent = '← Back to Setup';
+    backBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      this.callbacks.onBackToSetup();
+    });
+
+    header.appendChild(titleWrap);
+    header.appendChild(backBtn);
+    this.container.appendChild(header);
+
+    // Scrollable Body
+    const body = document.createElement('div');
+    body.className = 'lobby-entry-body';
+
+    // Player Name
+    const nameField = document.createElement('div');
+    nameField.className = 'setup-field lobby-name-field';
+    const nameLabel = document.createElement('label');
+    nameLabel.className = 'setup-label';
+    nameLabel.textContent = 'Player Name';
+
+    const nameInput = document.createElement('input');
+    nameInput.type = 'text';
+    nameInput.className = 'setup-input lobby-player-name-input';
+    nameInput.maxLength = MAX_PLAYER_NAME_LEN;
+    nameInput.value = this.playerNameDraft;
+    nameInput.placeholder = 'Commander';
+    nameInput.setAttribute('data-testid', 'lobby-player-name-input');
+    nameInput.setAttribute('aria-label', 'Player Name');
+    nameInput.addEventListener('input', () => {
+      this.playerNameDraft = nameInput.value;
+    });
+    this.playerNameInput = nameInput;
+
+    nameField.appendChild(nameLabel);
+    nameField.appendChild(nameInput);
+    body.appendChild(nameField);
+
+    // Two side-by-side cards
+    const entryGrid = document.createElement('div');
+    entryGrid.className = 'lobby-entry-grid';
+
+    // Card 1: Host a Match
+    const hostCard = document.createElement('section');
+    hostCard.className = 'setup-section lobby-entry-card';
+
+    const hostTitle = document.createElement('h2');
+    hostTitle.className = 'setup-section-title';
+    hostTitle.textContent = 'Host a Match';
+
+    const hostDesc = document.createElement('p');
+    hostDesc.className = 'lobby-card-desc';
+    hostDesc.textContent =
+      'Create a private lobby, customize map rules & teams, and share the 6-char room code.';
+
+    const createBtn = document.createElement('button');
+    createBtn.type = 'button';
+    createBtn.className = 'btn btn-primary lobby-create-btn';
+    createBtn.textContent = 'Create Room';
+    createBtn.setAttribute('data-testid', 'lobby-create-btn');
+    createBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      if (this.playerNameInput) this.playerNameDraft = this.playerNameInput.value;
+      if (this.serverUrlInput) this.serverUrlDraft = this.serverUrlInput.value;
+      this.callbacks.onCreateRoom(this.getEffectivePlayerName(), this.getEffectiveServerUrl());
+    });
+
+    hostCard.appendChild(hostTitle);
+    hostCard.appendChild(hostDesc);
+    hostCard.appendChild(createBtn);
+
+    // Card 2: Join by Room Code
+    const joinCard = document.createElement('section');
+    joinCard.className = 'setup-section lobby-entry-card';
+
+    const joinTitle = document.createElement('h2');
+    joinTitle.className = 'setup-section-title';
+    joinTitle.textContent = 'Join by Room Code';
+
+    const joinDesc = document.createElement('p');
+    joinDesc.className = 'lobby-card-desc';
+    joinDesc.textContent = 'Enter the 6-character code shared by the room host.';
+
+    const joinRow = document.createElement('div');
+    joinRow.className = 'lobby-join-row';
+
+    const codeInput = document.createElement('input');
+    codeInput.type = 'text';
+    codeInput.className = 'setup-input lobby-code-input';
+    codeInput.maxLength = ROOM_CODE_LENGTH;
+    codeInput.value = this.joinCodeDraft;
+    codeInput.placeholder = 'K7M4QX';
+    codeInput.setAttribute('data-testid', 'lobby-join-code-input');
+    codeInput.setAttribute('aria-label', 'Room Code');
+    codeInput.addEventListener('input', () => {
+      const upper = codeInput.value.toUpperCase();
+      codeInput.value = upper;
+      this.joinCodeDraft = upper;
+    });
+    this.joinCodeInput = codeInput;
+
+    const joinBtn = document.createElement('button');
+    joinBtn.type = 'button';
+    joinBtn.className = 'btn lobby-join-btn';
+    joinBtn.textContent = 'Join Room';
+    joinBtn.setAttribute('data-testid', 'lobby-join-btn');
+    joinBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      if (this.playerNameInput) this.playerNameDraft = this.playerNameInput.value;
+      if (this.joinCodeInput) this.joinCodeDraft = this.joinCodeInput.value;
+      if (this.serverUrlInput) this.serverUrlDraft = this.serverUrlInput.value;
+
+      const code = this.joinCodeDraft.trim().toUpperCase();
+      if (!code) {
+        this.setConnectionStatus('Enter a 6-character room code.', true);
+        return;
+      }
+      this.callbacks.onJoinRoom(code, this.getEffectivePlayerName(), this.getEffectiveServerUrl());
+    });
+
+    joinRow.appendChild(codeInput);
+    joinRow.appendChild(joinBtn);
+    joinCard.appendChild(joinTitle);
+    joinCard.appendChild(joinDesc);
+    joinCard.appendChild(joinRow);
+
+    entryGrid.appendChild(hostCard);
+    entryGrid.appendChild(joinCard);
+    body.appendChild(entryGrid);
+
+    // Collapsible Advanced: Custom Server URL
+    const advWrap = document.createElement('div');
+    advWrap.className = 'lobby-advanced-wrap';
+
+    const advToggle = document.createElement('button');
+    advToggle.type = 'button';
+    advToggle.className = 'btn btn-sm lobby-adv-toggle';
+    advToggle.textContent = this.advancedOpen
+      ? '▾ Advanced: Custom Server URL'
+      : '▸ Advanced: Custom Server URL';
+
+    const serverRow = document.createElement('div');
+    serverRow.className = 'lobby-server-url-row';
+    serverRow.style.display = this.advancedOpen ? 'flex' : 'none';
+    this.serverUrlRow = serverRow;
+
+    const urlInput = document.createElement('input');
+    urlInput.type = 'text';
+    urlInput.className = 'setup-input lobby-server-url-input';
+    urlInput.value = this.serverUrlDraft;
+    urlInput.placeholder = 'Default (same host /ws)';
+    urlInput.setAttribute('data-testid', 'lobby-server-url-input');
+    urlInput.setAttribute('aria-label', 'Custom Server URL');
+    urlInput.addEventListener('input', () => {
+      this.serverUrlDraft = urlInput.value;
+    });
+    this.serverUrlInput = urlInput;
+
+    advToggle.addEventListener('click', (e) => {
+      blurTarget(e);
+      this.advancedOpen = !this.advancedOpen;
+      advToggle.textContent = this.advancedOpen
+        ? '▾ Advanced: Custom Server URL'
+        : '▸ Advanced: Custom Server URL';
+      if (this.serverUrlRow) {
+        this.serverUrlRow.style.display = this.advancedOpen ? 'flex' : 'none';
+      }
+    });
+
+    serverRow.appendChild(urlInput);
+    advWrap.appendChild(advToggle);
+    advWrap.appendChild(serverRow);
+    body.appendChild(advWrap);
+
+    // Status / Error Banner
+    const status = document.createElement('div');
+    status.className = 'lobby-status';
+    status.setAttribute('role', 'status');
+    this.statusEl = status;
+    body.appendChild(status);
+
+    this.container.appendChild(body);
+  }
+
+  private renderRoomView(room: RoomStatePayload): void {
+    const isHost = this.localPlayerId !== null && this.localPlayerId === room.hostPlayerId;
+    const localPlayer =
+      this.localPlayerId !== null
+        ? (room.players.find((p) => p.playerId === this.localPlayerId) ?? null)
+        : null;
+
+    // Pinned Top Bar
+    const header = document.createElement('div');
+    header.className = 'setup-header lobby-header';
+
+    const roomBarLeft = document.createElement('div');
+    roomBarLeft.className = 'lobby-room-bar-left';
+
+    const roomCodeEl = document.createElement('div');
+    roomCodeEl.className = 'lobby-room-code hud-outline';
+    roomCodeEl.textContent = `ROOM: ${room.roomCode}`;
+    roomCodeEl.setAttribute('data-testid', 'lobby-room-code');
+
+    const copyCodeBtn = document.createElement('button');
+    copyCodeBtn.type = 'button';
+    copyCodeBtn.className = 'btn btn-sm';
+    copyCodeBtn.textContent = 'Copy Code';
+    copyCodeBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      if (writeClipboard(room.roomCode)) {
+        copyCodeBtn.textContent = 'Copied!';
+        const timer = setTimeout(() => {
+          copyCodeBtn.textContent = 'Copy Code';
+        }, COPY_RESET_MS);
+        this.copyTimers.push(timer);
+      }
+    });
+
+    const copyLinkBtn = document.createElement('button');
+    copyLinkBtn.type = 'button';
+    copyLinkBtn.className = 'btn btn-sm';
+    copyLinkBtn.textContent = 'Copy Invite Link';
+    copyLinkBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      if (writeClipboard(buildInviteUrl(room.roomCode))) {
+        copyLinkBtn.textContent = 'Copied!';
+        const timer = setTimeout(() => {
+          copyLinkBtn.textContent = 'Copy Invite Link';
+        }, COPY_RESET_MS);
+        this.copyTimers.push(timer);
+      }
+    });
+
+    const statusPill = document.createElement('div');
+    statusPill.className = 'lobby-status lobby-status-pill';
+    statusPill.setAttribute('role', 'status');
+    this.statusEl = statusPill;
+
+    roomBarLeft.appendChild(roomCodeEl);
+    roomBarLeft.appendChild(copyCodeBtn);
+    roomBarLeft.appendChild(copyLinkBtn);
+    roomBarLeft.appendChild(statusPill);
+
+    const leaveBtn = document.createElement('button');
+    leaveBtn.type = 'button';
+    leaveBtn.className = 'btn lobby-leave-btn';
+    leaveBtn.textContent = 'Leave Room';
+    leaveBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      this.callbacks.onLeaveRoom();
+    });
+
+    header.appendChild(roomBarLeft);
+    header.appendChild(leaveBtn);
+    this.container.appendChild(header);
+
+    // Scrollable 2-Column Grid
+    const grid = document.createElement('div');
+    grid.className = 'setup-grid lobby-room-grid';
+
+    grid.appendChild(isHost ? this.buildHostMapRulesSection(room) : this.buildGuestMapRulesSection(room));
+    grid.appendChild(this.buildTeamSlotsSection(room, isHost));
+
+    this.container.appendChild(grid);
+
+    // Pinned Footer
+    const footer = document.createElement('div');
+    footer.className = 'setup-footer lobby-footer';
+
+    const footerHint = document.createElement('div');
+    footerHint.className = 'setup-footer-hint lobby-footer-hint';
+
+    if (isHost) {
+      const blockReason = getStartBlockReason(room);
+      footerHint.textContent = blockReason ?? 'All players ready — launch when ready!';
+
+      const startBtn = document.createElement('button');
+      startBtn.type = 'button';
+      startBtn.className = 'btn btn-primary setup-start-btn lobby-start-btn';
+      startBtn.textContent = 'Start Match';
+      startBtn.disabled = blockReason !== null;
+      startBtn.setAttribute('data-testid', 'lobby-start-btn');
+      startBtn.addEventListener('click', (e) => {
+        blurTarget(e);
+        this.callbacks.onStartMatch();
+      });
+
+      footer.appendChild(footerHint);
+      footer.appendChild(startBtn);
+    } else {
+      const isReady = Boolean(localPlayer?.ready);
+      footerHint.textContent = isReady
+        ? 'Ready! Waiting for Host to start the match.'
+        : 'Claim a slot, edit your roster, and click Ready.';
+
+      const readyBtn = document.createElement('button');
+      readyBtn.type = 'button';
+      readyBtn.className = isReady
+        ? 'btn setup-start-btn lobby-ready-btn active'
+        : 'btn btn-primary setup-start-btn lobby-ready-btn';
+      readyBtn.textContent = isReady ? 'Not Ready' : 'Ready';
+      readyBtn.setAttribute('data-testid', 'lobby-ready-btn');
+      readyBtn.addEventListener('click', (e) => {
+        blurTarget(e);
+        this.callbacks.onSetReady(!isReady);
+      });
+
+      footer.appendChild(footerHint);
+      footer.appendChild(readyBtn);
+    }
+
+    this.container.appendChild(footer);
+  }
+
+  private buildHostMapRulesSection(room: RoomStatePayload): HTMLElement {
+    const section = document.createElement('section');
+    section.className = 'setup-section';
+
+    const head = document.createElement('div');
+    head.className = 'setup-section-head';
+    const heading = document.createElement('h2');
+    heading.className = 'setup-section-title';
+    heading.textContent = 'Map & Rules';
+    head.appendChild(heading);
+    section.appendChild(head);
+
+    const cfg = room.configSummary;
+    const isCustom = room.customMapSummary !== null;
+
+    // Custom Maps selector + Import .cbmap
+    const customField = document.createElement('div');
+    customField.className = 'setup-field setup-custom-maps';
+
+    const customHead = document.createElement('div');
+    customHead.className = 'custom-maps-head';
+
+    const customLabel = document.createElement('span');
+    customLabel.className = 'setup-label';
+    customLabel.textContent = 'Map Source';
+
+    const importInput = document.createElement('input');
+    importInput.type = 'file';
+    importInput.accept = '.cbmap,.json,application/json';
+    importInput.style.display = 'none';
+    importInput.addEventListener('change', () => {
+      const files = importInput.files;
+      const file = files && files.length > 0 ? files[0] : null;
+      if (file) {
+        readFileText(
+          file,
+          (rawJson) => {
+            this.callbacks.onImportCustomMapFile(rawJson);
+          },
+          () => {
+            this.setConnectionStatus('Failed to read .cbmap file.', true);
+          },
+        );
+      }
+      importInput.value = '';
+    });
+    this.importMapInput = importInput;
+
+    const importBtn = document.createElement('button');
+    importBtn.type = 'button';
+    importBtn.className = 'btn btn-sm setup-import-map-btn';
+    importBtn.textContent = 'Import .cbmap';
+    importBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      this.importMapInput?.click();
+    });
+
+    customHead.appendChild(customLabel);
+    customHead.appendChild(importBtn);
+    customHead.appendChild(importInput);
+    customField.appendChild(customHead);
+
+    const mapsList = document.createElement('div');
+    mapsList.className = 'custom-maps-list';
+
+    const procBtn = document.createElement('button');
+    procBtn.type = 'button';
+    procBtn.className = 'pill-btn custom-map-procedural-btn';
+    procBtn.dataset.customMap = 'procedural';
+    procBtn.textContent = 'Procedural';
+    procBtn.classList.toggle('active', !isCustom);
+    procBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      if (!isCustom) return;
+      this.callbacks.onSelectCustomMap(null);
+    });
+    mapsList.appendChild(procBtn);
+
+    for (const map of this.customMaps) {
+      const isSelected =
+        room.customMapSummary !== null &&
+        room.customMapSummary.name === map.name &&
+        room.customMapSummary.mapSize === map.mapSize &&
+        room.customMapSummary.biome === map.biome;
+
+      const mapBtn = document.createElement('button');
+      mapBtn.type = 'button';
+      mapBtn.className = 'pill-btn lobby-custom-map-btn';
+      mapBtn.classList.toggle('active', isSelected);
+      mapBtn.dataset.customMapId = map.id;
+      mapBtn.title = `${map.name} (${MAP_SIZE_PRESETS[map.mapSize].label} · ${formatBiomeLabel(map.biome)})`;
+
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'custom-map-name';
+      nameSpan.textContent = map.name;
+
+      const sizeSpan = document.createElement('span');
+      sizeSpan.className = 'custom-map-size-tag';
+      sizeSpan.textContent = SIZE_SHORT_BADGE[map.mapSize];
+
+      mapBtn.appendChild(nameSpan);
+      mapBtn.appendChild(sizeSpan);
+      mapBtn.addEventListener('click', (e) => {
+        blurTarget(e);
+        this.callbacks.onSelectCustomMap(map.id);
+      });
+      mapsList.appendChild(mapBtn);
+    }
+
+    customField.appendChild(mapsList);
+
+    if (room.customMapSummary !== null) {
+      const badge = document.createElement('div');
+      badge.className = 'lobby-custom-map-badge';
+      badge.setAttribute('data-testid', 'lobby-custom-map-badge');
+      badge.textContent = `Custom Map: ${room.customMapSummary.name} (${MAP_SIZE_PRESETS[room.customMapSummary.mapSize].label} · ${formatBiomeLabel(room.customMapSummary.biome)})`;
+      customField.appendChild(badge);
+    }
+
+    section.appendChild(customField);
+
+    // Procedural fields
+    const procFields = document.createElement('div');
+    procFields.className = 'setup-procedural-fields';
+    procFields.classList.toggle('procedural-disabled', isCustom);
+
+    // Island Preset
+    const presetField = document.createElement('div');
+    presetField.className = 'setup-field';
+    const presetLabel = document.createElement('span');
+    presetLabel.className = 'setup-label';
+    presetLabel.textContent = 'Island Preset';
+    const presetGroup = document.createElement('div');
+    presetGroup.className = 'pill-group';
+    for (const item of PRESETS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.textContent = item.label;
+      btn.dataset.preset = item.id;
+      btn.classList.toggle('active', cfg.preset === item.id);
+      btn.disabled = isCustom;
+      btn.addEventListener('click', (e) => {
+        blurTarget(e);
+        if (isCustom || cfg.preset === item.id) return;
+        this.callbacks.onUpdateConfig({ preset: item.id });
+      });
+      presetGroup.appendChild(btn);
+    }
+    presetField.appendChild(presetLabel);
+    presetField.appendChild(presetGroup);
+    procFields.appendChild(presetField);
+
+    // Map Size
+    const mapSizeField = document.createElement('div');
+    mapSizeField.className = 'setup-field';
+    const mapSizeLabel = document.createElement('span');
+    mapSizeLabel.className = 'setup-label';
+    mapSizeLabel.textContent = 'Map Size';
+    const mapSizeGroup = document.createElement('div');
+    mapSizeGroup.className = 'pill-group';
+    for (const id of MAP_SIZE_ORDER) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.textContent = MAP_SIZE_PRESETS[id].label;
+      btn.dataset.mapSize = id;
+      btn.classList.toggle('active', cfg.mapSize === id);
+      btn.disabled = isCustom;
+      btn.addEventListener('click', (e) => {
+        blurTarget(e);
+        if (isCustom || cfg.mapSize === id) return;
+        this.callbacks.onUpdateConfig({ mapSize: id });
+      });
+      mapSizeGroup.appendChild(btn);
+    }
+    mapSizeField.appendChild(mapSizeLabel);
+    mapSizeField.appendChild(mapSizeGroup);
+    procFields.appendChild(mapSizeField);
+
+    // Biome
+    const biomeField = document.createElement('div');
+    biomeField.className = 'setup-field';
+    const biomeLabel = document.createElement('span');
+    biomeLabel.className = 'setup-label';
+    biomeLabel.textContent = 'Biome';
+    const biomeGroup = document.createElement('div');
+    biomeGroup.className = 'pill-group';
+    for (const item of BIOMES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.textContent = item.label;
+      btn.dataset.biome = item.id;
+      btn.classList.toggle('active', cfg.biome === item.id);
+      btn.disabled = isCustom;
+      btn.addEventListener('click', (e) => {
+        blurTarget(e);
+        if (isCustom || cfg.biome === item.id) return;
+        this.callbacks.onUpdateConfig({ biome: item.id });
+      });
+      biomeGroup.appendChild(btn);
+    }
+    biomeField.appendChild(biomeLabel);
+    biomeField.appendChild(biomeGroup);
+    procFields.appendChild(biomeField);
+
+    // Seed
+    const seedField = document.createElement('div');
+    seedField.className = 'setup-field';
+    const seedLabel = document.createElement('label');
+    seedLabel.className = 'setup-label';
+    seedLabel.textContent = 'Island Seed';
+    const seedRow = document.createElement('div');
+    seedRow.className = 'seed-row';
+
+    const seedInput = document.createElement('input');
+    seedInput.type = 'text';
+    seedInput.className = 'setup-input seed-input';
+    seedInput.value = cfg.seed;
+    seedInput.maxLength = 32;
+    seedInput.disabled = isCustom;
+    seedInput.setAttribute('aria-label', 'Island Seed');
+    seedInput.addEventListener('input', () => {
+      if (isCustom) return;
+      this.clearSeedDebounce();
+      const val = seedInput.value;
+      this.seedDebounceTimer = setTimeout(() => {
+        this.seedDebounceTimer = null;
+        this.callbacks.onUpdateConfig({ seed: val.trim() || 'clay-1914' });
+      }, SEED_DEBOUNCE_MS);
+    });
+    seedInput.addEventListener('change', () => {
+      if (isCustom) return;
+      this.clearSeedDebounce();
+      this.callbacks.onUpdateConfig({ seed: seedInput.value.trim() || 'clay-1914' });
+    });
+
+    const randomSeedBtn = document.createElement('button');
+    randomSeedBtn.type = 'button';
+    randomSeedBtn.className = 'btn btn-sm';
+    randomSeedBtn.textContent = '🎲 Randomize';
+    randomSeedBtn.disabled = isCustom;
+    randomSeedBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      if (isCustom) return;
+      this.clearSeedDebounce();
+      const nextSeed = generateRandomSeed();
+      seedInput.value = nextSeed;
+      this.callbacks.onUpdateConfig({ seed: nextSeed });
+    });
+
+    seedRow.appendChild(seedInput);
+    seedRow.appendChild(randomSeedBtn);
+    seedField.appendChild(seedLabel);
+    seedField.appendChild(seedRow);
+    procFields.appendChild(seedField);
+
+    section.appendChild(procFields);
+
+    // Turn Timer & Sudden Death
+    const rulesRow = document.createElement('div');
+    rulesRow.className = 'setup-rules-row';
+
+    const timerField = document.createElement('div');
+    timerField.className = 'setup-field';
+    const timerLabel = document.createElement('span');
+    timerLabel.className = 'setup-label';
+    timerLabel.textContent = 'Turn Timer';
+    const timerGroup = document.createElement('div');
+    timerGroup.className = 'pill-group';
+    for (const sec of TURN_TIMERS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.textContent = `${sec}s`;
+      btn.dataset.turnSeconds = String(sec);
+      btn.classList.toggle('active', cfg.turnSeconds === sec);
+      btn.addEventListener('click', (e) => {
+        blurTarget(e);
+        if (cfg.turnSeconds === sec) return;
+        this.callbacks.onUpdateConfig({ turnSeconds: sec });
+      });
+      timerGroup.appendChild(btn);
+    }
+    timerField.appendChild(timerLabel);
+    timerField.appendChild(timerGroup);
+
+    const sdField = document.createElement('div');
+    sdField.className = 'setup-field';
+    const sdLabel = document.createElement('span');
+    sdLabel.className = 'setup-label';
+    sdLabel.textContent = 'Sudden Death';
+    const sdGroup = document.createElement('div');
+    sdGroup.className = 'pill-group';
+    for (const opt of SUDDEN_DEATH_OPTIONS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.textContent = opt.label;
+      btn.dataset.suddenDeath = String(opt.value);
+      btn.classList.toggle('active', cfg.suddenDeathRound === opt.value);
+      btn.addEventListener('click', (e) => {
+        blurTarget(e);
+        if (cfg.suddenDeathRound === opt.value) return;
+        this.callbacks.onUpdateConfig({ suddenDeathRound: opt.value });
+      });
+      sdGroup.appendChild(btn);
+    }
+    sdField.appendChild(sdLabel);
+    sdField.appendChild(sdGroup);
+
+    rulesRow.appendChild(timerField);
+    rulesRow.appendChild(sdField);
+    section.appendChild(rulesRow);
+
+    // 1 HP Sudden Death checkbox
+    const oneHpRow = document.createElement('label');
+    oneHpRow.className = 'setup-checkbox-row';
+    const oneHpCheckbox = document.createElement('input');
+    oneHpCheckbox.type = 'checkbox';
+    oneHpCheckbox.checked = cfg.suddenDeathOneHp;
+    oneHpCheckbox.addEventListener('change', () => {
+      this.callbacks.onUpdateConfig({ suddenDeathOneHp: oneHpCheckbox.checked });
+    });
+    const oneHpText = document.createElement('span');
+    oneHpText.textContent = '1 HP Sudden Death (drop balls to 1 HP)';
+    oneHpRow.appendChild(oneHpCheckbox);
+    oneHpRow.appendChild(oneHpText);
+    section.appendChild(oneHpRow);
+
+    // Fog of War & Vision Range
+    const fogRow = document.createElement('label');
+    fogRow.className = 'setup-checkbox-row';
+    const fogCheckbox = document.createElement('input');
+    fogCheckbox.type = 'checkbox';
+    fogCheckbox.checked = cfg.fogOfWar;
+    fogCheckbox.addEventListener('change', () => {
+      this.callbacks.onUpdateConfig({ fogOfWar: fogCheckbox.checked });
+    });
+    const fogText = document.createElement('span');
+    fogText.textContent = 'Fog of War (server-redacted allied vision)';
+    fogRow.appendChild(fogCheckbox);
+    fogRow.appendChild(fogText);
+    section.appendChild(fogRow);
+
+    const visionField = document.createElement('div');
+    visionField.className = 'setup-field';
+    const visionLabel = document.createElement('span');
+    visionLabel.className = 'setup-label';
+    visionLabel.textContent = 'Vision Range';
+    const visionGroup = document.createElement('div');
+    visionGroup.className = 'pill-group';
+    for (const opt of FOG_VISION_OPTIONS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.textContent = opt.label;
+      btn.dataset.fogVision = String(opt.value);
+      btn.classList.toggle('active', cfg.fogVisionRadius === opt.value);
+      btn.disabled = !cfg.fogOfWar;
+      btn.addEventListener('click', (e) => {
+        blurTarget(e);
+        if (!cfg.fogOfWar || cfg.fogVisionRadius === opt.value) return;
+        this.callbacks.onUpdateConfig({ fogVisionRadius: opt.value });
+      });
+      visionGroup.appendChild(btn);
+    }
+    visionField.appendChild(visionLabel);
+    visionField.appendChild(visionGroup);
+    section.appendChild(visionField);
+
+    // Team Count (2 / 3 / 4)
+    const teamCountField = document.createElement('div');
+    teamCountField.className = 'setup-field';
+    const teamCountLabel = document.createElement('span');
+    teamCountLabel.className = 'setup-label';
+    teamCountLabel.textContent = 'Team Count';
+    const teamCountGroup = document.createElement('div');
+    teamCountGroup.className = 'pill-group';
+
+    const highestOccupiedCount = room.teamSlots.reduce(
+      (max, slot, idx) => (slot.playerId !== null ? Math.max(max, idx + 1) : max),
+      0,
+    );
+
+    for (const count of [2, 3, 4] as const) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.textContent = `${count} Teams`;
+      btn.dataset.teamCount = String(count);
+      btn.classList.toggle('active', room.teamSlots.length === count);
+      btn.disabled = count < highestOccupiedCount;
+      if (count < highestOccupiedCount) {
+        btn.title = 'Kick or move players out of higher slots before shrinking teams';
+      }
+      btn.addEventListener('click', (e) => {
+        blurTarget(e);
+        if (room.teamSlots.length === count || count < highestOccupiedCount) return;
+        const nextSlots: RoomTeamSlotConfig[] = [];
+        for (let i = 0; i < count; i++) {
+          const existing = room.teamSlots[i];
+          if (existing) {
+            nextSlots.push({ kind: existing.kind, cpuDifficulty: existing.cpuDifficulty });
+          } else {
+            nextSlots.push({ kind: 'cpu', cpuDifficulty: 'normal' });
+          }
+        }
+        this.callbacks.onUpdateConfig({ teamSlots: nextSlots });
+      });
+      teamCountGroup.appendChild(btn);
+    }
+
+    teamCountField.appendChild(teamCountLabel);
+    teamCountField.appendChild(teamCountGroup);
+    section.appendChild(teamCountField);
+
+    return section;
+  }
+
+  private buildGuestMapRulesSection(room: RoomStatePayload): HTMLElement {
+    const section = document.createElement('section');
+    section.className = 'setup-section';
+
+    const head = document.createElement('div');
+    head.className = 'setup-section-head';
+    const heading = document.createElement('h2');
+    heading.className = 'setup-section-title';
+    heading.textContent = 'Map & Rules';
+    const badge = document.createElement('span');
+    badge.className = 'lobby-readonly-tag';
+    badge.textContent = 'Host Controlled';
+    head.appendChild(heading);
+    head.appendChild(badge);
+    section.appendChild(head);
+
+    if (room.customMapSummary !== null) {
+      const map = room.customMapSummary;
+      const mapBadge = document.createElement('div');
+      mapBadge.className = 'lobby-custom-map-badge';
+      mapBadge.setAttribute('data-testid', 'lobby-custom-map-badge');
+      mapBadge.textContent = `Custom Map: ${map.name} (${MAP_SIZE_PRESETS[map.mapSize].label} · ${formatBiomeLabel(map.biome)})`;
+      section.appendChild(mapBadge);
+    }
+
+    const cfg = room.configSummary;
+    const summary = document.createElement('div');
+    summary.className = 'lobby-summary-list';
+
+    const rows: Array<[string, string]> = room.customMapSummary
+      ? [
+          ['Map Size', MAP_SIZE_PRESETS[room.customMapSummary.mapSize].label],
+          ['Biome', formatBiomeLabel(room.customMapSummary.biome)],
+        ]
+      : [
+          ['Island Preset', formatPresetLabel(cfg.preset)],
+          ['Map Size', MAP_SIZE_PRESETS[cfg.mapSize].label],
+          ['Biome', formatBiomeLabel(cfg.biome)],
+          ['Island Seed', cfg.seed],
+        ];
+
+    rows.push(
+      ['Turn Timer', `${cfg.turnSeconds}s`],
+      [
+        'Sudden Death',
+        cfg.suddenDeathRound > 0
+          ? `Round ${cfg.suddenDeathRound}${cfg.suddenDeathOneHp ? ' (1 HP)' : ''}`
+          : 'Off',
+      ],
+      ['Fog of War', cfg.fogOfWar ? `On (${getVisionLabel(cfg.fogVisionRadius)})` : 'Off'],
+      ['Teams', `${room.teamSlots.length}`],
+    );
+
+    for (const [label, value] of rows) {
+      const row = document.createElement('div');
+      row.className = 'lobby-summary-row';
+      const k = document.createElement('span');
+      k.className = 'lobby-summary-key';
+      k.textContent = label;
+      const v = document.createElement('span');
+      v.className = 'lobby-summary-val';
+      v.textContent = value;
+      row.appendChild(k);
+      row.appendChild(v);
+      summary.appendChild(row);
+    }
+
+    section.appendChild(summary);
+    return section;
+  }
+
+  private buildTeamSlotsSection(room: RoomStatePayload, isHost: boolean): HTMLElement {
+    const section = document.createElement('section');
+    section.className = 'setup-section';
+
+    const head = document.createElement('div');
+    head.className = 'setup-section-head';
+    const heading = document.createElement('h2');
+    heading.className = 'setup-section-title';
+    heading.textContent = `Team Slots (${room.teamSlots.length})`;
+    head.appendChild(heading);
+    section.appendChild(head);
+
+    // Unassigned players (if any)
+    const unassigned = room.players.filter((p) => p.teamIndex === null);
+    if (unassigned.length > 0) {
+      const bar = document.createElement('div');
+      bar.className = 'lobby-unassigned-bar';
+
+      const label = document.createElement('span');
+      label.className = 'lobby-unassigned-label';
+      label.textContent = 'Unassigned:';
+      bar.appendChild(label);
+
+      for (const p of unassigned) {
+        const chip = document.createElement('span');
+        chip.className = 'lobby-unassigned-chip';
+        chip.textContent = p.name;
+        bar.appendChild(chip);
+        if (isHost && p.playerId !== room.hostPlayerId) {
+          const kickBtn = document.createElement('button');
+          kickBtn.type = 'button';
+          kickBtn.className = 'btn btn-sm team-remove-btn';
+          kickBtn.textContent = 'Kick';
+          kickBtn.setAttribute('data-testid', `lobby-kick-${p.playerId}`);
+          kickBtn.addEventListener('click', (e) => {
+            blurTarget(e);
+            this.callbacks.onKickPlayer(p.playerId);
+          });
+          bar.appendChild(kickBtn);
+        }
+      }
+      section.appendChild(bar);
+    }
+
+    const list = document.createElement('div');
+    list.className = 'team-list';
+
+    const playersById = new Map(room.players.map((p) => [p.playerId, p]));
+
+    for (const slot of room.teamSlots) {
+      const occupant = slot.playerId ? (playersById.get(slot.playerId) ?? null) : null;
+      const isOwnSlot =
+        this.localPlayerId !== null && slot.playerId !== null && slot.playerId === this.localPlayerId;
+      const isHostSlot = occupant !== null && occupant.playerId === room.hostPlayerId;
+
+      const card = document.createElement('div');
+      card.className = isOwnSlot ? 'team-card lobby-slot-card mine' : 'team-card lobby-slot-card';
+      card.style.borderLeftColor = slot.color;
+      card.dataset.teamIndex = String(slot.teamIndex);
+
+      // Header row
+      const cardHead = document.createElement('div');
+      cardHead.className = 'team-card-head';
+
+      const colorDot = document.createElement('span');
+      colorDot.className = 'team-color-dot';
+      colorDot.style.backgroundColor = slot.color;
+      cardHead.appendChild(colorDot);
+
+      let teamNameInput: HTMLInputElement | null = null;
+      if (isOwnSlot) {
+        teamNameInput = document.createElement('input');
+        teamNameInput.type = 'text';
+        teamNameInput.className = 'setup-input team-name-input lobby-team-name-input';
+        teamNameInput.value =
+          this.teamNameDraft && this.teamNameDraft.teamIndex === slot.teamIndex
+            ? this.teamNameDraft.draftValue
+            : slot.name;
+        teamNameInput.maxLength = MAX_TEAM_NAME_LEN;
+        teamNameInput.setAttribute('aria-label', `Team ${slot.teamIndex + 1} name`);
+        teamNameInput.addEventListener('input', () => {
+          this.teamNameDraft = {
+            teamIndex: slot.teamIndex,
+            serverName: slot.name,
+            draftValue: teamNameInput!.value,
+          };
+        });
+        teamNameInput.addEventListener('change', () => {
+          const nextName = teamNameInput!.value.trim() || slot.name;
+          this.teamNameDraft = {
+            teamIndex: slot.teamIndex,
+            serverName: slot.name,
+            draftValue: nextName,
+          };
+          this.callbacks.onUpdateTeamRoster(nextName, [...slot.nations]);
+        });
+        cardHead.appendChild(teamNameInput);
+      } else {
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'lobby-team-name';
+        nameSpan.textContent = slot.name;
+        cardHead.appendChild(nameSpan);
+      }
+
+      // Occupant badge
+      const badgeWrap = document.createElement('div');
+      badgeWrap.className = 'lobby-occupant-wrap';
+
+      if (slot.kind === 'cpu') {
+        const badge = document.createElement('span');
+        badge.className = 'lobby-occupant-badge cpu';
+        badge.textContent = `CPU (${formatDifficultyLabel(slot.cpuDifficulty)})`;
+        badgeWrap.appendChild(badge);
+      } else if (occupant !== null) {
+        const badge = document.createElement('span');
+        badge.className = isHostSlot ? 'lobby-occupant-badge host' : 'lobby-occupant-badge human';
+        badge.textContent = isHostSlot ? `${occupant.name} (Host)` : occupant.name;
+        badgeWrap.appendChild(badge);
+
+        if (!isHostSlot && occupant.ready) {
+          const readyTag = document.createElement('span');
+          readyTag.className = 'lobby-ready-badge';
+          readyTag.textContent = 'Ready ✓';
+          badgeWrap.appendChild(readyTag);
+        }
+        if (!occupant.connected) {
+          const dcTag = document.createElement('span');
+          dcTag.className = 'lobby-dc-badge';
+          dcTag.textContent = 'Reconnecting...';
+          badgeWrap.appendChild(dcTag);
+        }
+      } else {
+        const openTag = document.createElement('span');
+        openTag.className = 'lobby-occupant-badge open';
+        openTag.textContent = 'Open Human Slot';
+        badgeWrap.appendChild(openTag);
+
+        const claimBtn = document.createElement('button');
+        claimBtn.type = 'button';
+        claimBtn.className = 'btn btn-sm btn-primary lobby-claim-btn';
+        claimBtn.textContent = 'Claim Slot';
+        claimBtn.setAttribute('data-testid', `lobby-claim-slot-${slot.teamIndex}`);
+        claimBtn.addEventListener('click', (e) => {
+          blurTarget(e);
+          this.callbacks.onSelectTeam(slot.teamIndex);
+        });
+        badgeWrap.appendChild(claimBtn);
+      }
+
+      cardHead.appendChild(badgeWrap);
+
+      // Host controls: Human/CPU selector (except Host's own slot) + Kick button on guests
+      if (isHost && !isHostSlot) {
+        const ctrlSelect = document.createElement('select');
+        ctrlSelect.className = 'setup-select team-ctrl-select';
+        ctrlSelect.setAttribute('aria-label', `Team ${slot.teamIndex + 1} controller`);
+        ctrlSelect.disabled = slot.playerId !== null;
+        if (slot.playerId !== null) {
+          ctrlSelect.title = 'Kick player before switching slot to CPU';
+        }
+
+        const opts: ReadonlyArray<{ value: string; label: string }> = [
+          { value: 'human', label: 'Human' },
+          { value: 'cpu_easy', label: 'CPU Easy' },
+          { value: 'cpu_normal', label: 'CPU Normal' },
+          { value: 'cpu_hard', label: 'CPU Hard' },
+        ];
+        for (const opt of opts) {
+          const optEl = document.createElement('option');
+          optEl.value = opt.value;
+          optEl.textContent = opt.label;
+          ctrlSelect.appendChild(optEl);
+        }
+        ctrlSelect.value = encodeSlotController(slot);
+        ctrlSelect.addEventListener('change', () => {
+          const nextSlotCfg = decodeSlotController(ctrlSelect.value);
+          const nextSlots: RoomTeamSlotConfig[] = room.teamSlots.map((s, idx) =>
+            idx === slot.teamIndex
+              ? nextSlotCfg
+              : { kind: s.kind, cpuDifficulty: s.cpuDifficulty },
+          );
+          this.callbacks.onUpdateConfig({ teamSlots: nextSlots });
+        });
+        cardHead.appendChild(ctrlSelect);
+
+        if (occupant !== null) {
+          const kickBtn = document.createElement('button');
+          kickBtn.type = 'button';
+          kickBtn.className = 'btn btn-sm team-remove-btn lobby-kick-btn';
+          kickBtn.textContent = 'Kick';
+          kickBtn.setAttribute('data-testid', `lobby-kick-${occupant.playerId}`);
+          kickBtn.addEventListener('click', (e) => {
+            blurTarget(e);
+            this.callbacks.onKickPlayer(occupant.playerId);
+          });
+          cardHead.appendChild(kickBtn);
+        }
+      }
+
+      card.appendChild(cardHead);
+
+      // Roster chips row
+      const rosterRow = document.createElement('div');
+      rosterRow.className = 'team-roster-row';
+
+      const readDraftName = (): string =>
+        teamNameInput ? teamNameInput.value.trim() || slot.name : slot.name;
+
+      slot.nations.forEach((nationId, idx) => {
+        const nation = getNationDef(nationId);
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'roster-chip';
+        chip.disabled = !isOwnSlot || slot.nations.length <= MIN_BALLS_PER_TEAM;
+        chip.title = !isOwnSlot
+          ? nation.name
+          : slot.nations.length > MIN_BALLS_PER_TEAM
+            ? `Click to remove ${nation.name}`
+            : `${nation.name} (minimum 1 countryball per team)`;
+
+        const flagUrl = safeMiniFlagUrl(nation.id);
+        if (flagUrl) {
+          const img = document.createElement('img');
+          img.className = 'roster-chip-flag';
+          img.src = flagUrl;
+          img.alt = nation.name;
+          chip.appendChild(img);
+        }
+
+        const label = document.createElement('span');
+        label.textContent = nation.name;
+        chip.appendChild(label);
+
+        if (isOwnSlot && slot.nations.length > MIN_BALLS_PER_TEAM) {
+          const x = document.createElement('span');
+          x.className = 'roster-chip-x';
+          x.textContent = '×';
+          chip.appendChild(x);
+        }
+
+        if (isOwnSlot) {
+          chip.addEventListener('click', (e) => {
+            blurTarget(e);
+            if (slot.nations.length <= MIN_BALLS_PER_TEAM) return;
+            const nextNations = slot.nations.filter((_, i) => i !== idx);
+            this.callbacks.onUpdateTeamRoster(readDraftName(), nextNations);
+          });
+        }
+
+        rosterRow.appendChild(chip);
+      });
+
+      if (isOwnSlot) {
+        const isPickerOpen = this.openPickerTeamIndex === slot.teamIndex;
+        const togglePickerBtn = document.createElement('button');
+        togglePickerBtn.type = 'button';
+        togglePickerBtn.className = 'roster-add-toggle';
+        togglePickerBtn.textContent = isPickerOpen
+          ? `Done (${slot.nations.length}/${MAX_BALLS_PER_TEAM})`
+          : `+ Roster (${slot.nations.length}/${MAX_BALLS_PER_TEAM})`;
+        togglePickerBtn.addEventListener('click', (e) => {
+          blurTarget(e);
+          this.openPickerTeamIndex = isPickerOpen ? null : slot.teamIndex;
+          this.render();
+        });
+        rosterRow.appendChild(togglePickerBtn);
+      }
+
+      card.appendChild(rosterRow);
+
+      // Expandable 16-nation picker grid (own slot only)
+      if (isOwnSlot && this.openPickerTeamIndex === slot.teamIndex) {
+        const pickerGrid = document.createElement('div');
+        pickerGrid.className = 'nation-picker-grid';
+        const isFull = slot.nations.length >= MAX_BALLS_PER_TEAM;
+
+        for (const nation of ROSTER) {
+          const pickBtn = document.createElement('button');
+          pickBtn.type = 'button';
+          pickBtn.className = 'nation-pick-btn';
+          pickBtn.disabled = isFull;
+          pickBtn.dataset.nationId = nation.id;
+          pickBtn.title = isFull
+            ? `Team full (${MAX_BALLS_PER_TEAM} max)`
+            : `Add ${nation.name} to ${slot.name}`;
+
+          const flagUrl = safeMiniFlagUrl(nation.id);
+          if (flagUrl) {
+            const img = document.createElement('img');
+            img.className = 'nation-pick-flag';
+            img.src = flagUrl;
+            img.alt = nation.name;
+            pickBtn.appendChild(img);
+          }
+
+          const nameSpan = document.createElement('span');
+          nameSpan.className = 'nation-pick-name';
+          nameSpan.textContent = nation.name;
+          pickBtn.appendChild(nameSpan);
+
+          const shapeBadge = SHAPE_BADGES[nation.shape];
+          if (shapeBadge) {
+            const badge = document.createElement('span');
+            badge.className = 'nation-shape-badge';
+            badge.textContent = shapeBadge;
+            pickBtn.appendChild(badge);
+          }
+
+          pickBtn.addEventListener('click', (e) => {
+            blurTarget(e);
+            if (slot.nations.length >= MAX_BALLS_PER_TEAM) return;
+            const nextNations = [...slot.nations, nation.id];
+            this.callbacks.onUpdateTeamRoster(readDraftName(), nextNations);
+          });
+
+          pickerGrid.appendChild(pickBtn);
+        }
+
+        card.appendChild(pickerGrid);
+      }
+
+      list.appendChild(card);
+    }
+
+    section.appendChild(list);
+    return section;
+  }
+}

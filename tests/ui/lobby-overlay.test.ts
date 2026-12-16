@@ -1,0 +1,559 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RoomStatePayload } from '../../src/net/Protocol';
+import type { CustomMapMeta } from '../../src/storage/CustomMapStore';
+import { LobbyOverlay, type LobbyOverlayCallbacks } from '../../src/ui/LobbyOverlay';
+
+class FakeClassList {
+  private readonly set = new Set<string>();
+
+  constructor(private readonly sync: (value: string) => void) {}
+
+  setFromString(value: string): void {
+    this.set.clear();
+    for (const part of value.split(/\s+/)) {
+      if (part) this.set.add(part);
+    }
+  }
+
+  add(...tokens: string[]): void {
+    for (const t of tokens) {
+      if (t) this.set.add(t);
+    }
+    this.sync(Array.from(this.set).join(' '));
+  }
+
+  remove(...tokens: string[]): void {
+    for (const t of tokens) {
+      this.set.delete(t);
+    }
+    this.sync(Array.from(this.set).join(' '));
+  }
+
+  toggle(token: string, force?: boolean): boolean {
+    const shouldHave = force !== undefined ? force : !this.set.has(token);
+    if (shouldHave) this.set.add(token);
+    else this.set.delete(token);
+    this.sync(Array.from(this.set).join(' '));
+    return shouldHave;
+  }
+
+  contains(token: string): boolean {
+    return this.set.has(token);
+  }
+}
+
+class FakeElement {
+  readonly tagName: string;
+  children: FakeElement[] = [];
+  parentNode: FakeElement | null = null;
+  style: Record<string, string> = {};
+  dataset: Record<string, string> = {};
+  attributes: Record<string, string> = {};
+  readonly classList: FakeClassList;
+  private _className = '';
+  private _textContent = '';
+
+  type = '';
+  value = '';
+  checked = false;
+  disabled = false;
+  title = '';
+  placeholder = '';
+  src = '';
+  alt = '';
+  maxLength = 0;
+  accept = '';
+  files: Array<{ text: () => Promise<string> }> | null = null;
+  blurCount = 0;
+
+  private readonly listeners = new Map<string, Array<(e: unknown) => void>>();
+
+  constructor(tagName: string) {
+    this.tagName = tagName.toUpperCase();
+    this.classList = new FakeClassList((joined) => {
+      this._className = joined;
+    });
+  }
+
+  get className(): string {
+    return this._className;
+  }
+
+  set className(val: string) {
+    this._className = val;
+    this.classList.setFromString(val);
+  }
+
+  get textContent(): string {
+    if (this.children.length === 0) {
+      return this._textContent;
+    }
+    return this._textContent + this.children.map((c) => c.textContent).join('');
+  }
+
+  set textContent(val: string) {
+    this._textContent = val;
+    for (const child of this.children) {
+      child.parentNode = null;
+    }
+    this.children = [];
+  }
+
+  get innerHTML(): string {
+    return this.textContent;
+  }
+
+  set innerHTML(val: string) {
+    if (val === '') {
+      for (const child of this.children) {
+        child.parentNode = null;
+      }
+      this.children = [];
+      this._textContent = '';
+    }
+  }
+
+  appendChild(child: FakeElement): FakeElement {
+    if (child.parentNode) {
+      child.parentNode.removeChild(child);
+    }
+    child.parentNode = this;
+    this.children.push(child);
+    return child;
+  }
+
+  removeChild(child: FakeElement): FakeElement {
+    const idx = this.children.indexOf(child);
+    if (idx >= 0) {
+      this.children.splice(idx, 1);
+      child.parentNode = null;
+    }
+    return child;
+  }
+
+  setAttribute(name: string, value: string): void {
+    this.attributes[name] = value;
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attributes[name] ?? null;
+  }
+
+  addEventListener(type: string, handler: (e: unknown) => void): void {
+    const list = this.listeners.get(type) ?? [];
+    list.push(handler);
+    this.listeners.set(type, list);
+  }
+
+  dispatch(type: string): void {
+    const list = this.listeners.get(type) ?? [];
+    for (const fn of list) {
+      fn({ currentTarget: this, target: this });
+    }
+  }
+
+  click(): void {
+    if (this.disabled) return;
+    this.dispatch('click');
+  }
+
+  blur(): void {
+    this.blurCount++;
+  }
+
+  findAll(predicate: (el: FakeElement) => boolean): FakeElement[] {
+    const out: FakeElement[] = [];
+    const visit = (node: FakeElement): void => {
+      if (predicate(node)) out.push(node);
+      for (const child of node.children) visit(child);
+    };
+    visit(this);
+    return out;
+  }
+
+  find(predicate: (el: FakeElement) => boolean): FakeElement | undefined {
+    return this.findAll(predicate)[0];
+  }
+}
+
+function createFakeDocument(): { createElement: (tag: string) => FakeElement } {
+  return {
+    createElement(tag: string): FakeElement {
+      return new FakeElement(tag);
+    },
+  };
+}
+
+function makeCallbacks(overrides: Partial<LobbyOverlayCallbacks> = {}): LobbyOverlayCallbacks {
+  return {
+    onCreateRoom: vi.fn(),
+    onJoinRoom: vi.fn(),
+    onLeaveRoom: vi.fn(),
+    onUpdateConfig: vi.fn(),
+    onSelectCustomMap: vi.fn(),
+    onImportCustomMapFile: vi.fn(),
+    onSelectTeam: vi.fn(),
+    onUpdateTeamRoster: vi.fn(),
+    onSetReady: vi.fn(),
+    onKickPlayer: vi.fn(),
+    onStartMatch: vi.fn(),
+    onBackToSetup: vi.fn(),
+    ...overrides,
+  };
+}
+
+function makeRoomState(overrides: Partial<RoomStatePayload> = {}): RoomStatePayload {
+  return {
+    roomCode: 'K7M4QX',
+    status: 'LOBBY',
+    hostPlayerId: 'p1',
+    configSummary: {
+      preset: 'archipelago',
+      biome: 'temperate',
+      mapSize: 'medium',
+      seed: 'clay-1914',
+      turnSeconds: 45,
+      suddenDeathRound: 10,
+      suddenDeathOneHp: false,
+      crateIntervalTurns: 2,
+      fogOfWar: true,
+      fogVisionRadius: 30,
+    },
+    customMapSummary: null,
+    teamSlots: [
+      {
+        teamIndex: 0,
+        kind: 'human',
+        cpuDifficulty: 'normal',
+        name: 'Allies',
+        color: '#e63946',
+        nations: ['poland', 'uk'],
+        playerId: 'p1',
+      },
+      {
+        teamIndex: 1,
+        kind: 'human',
+        cpuDifficulty: 'normal',
+        name: 'Axis',
+        color: '#3a86ff',
+        nations: ['germany', 'russia'],
+        playerId: 'p2',
+      },
+    ],
+    players: [
+      {
+        playerId: 'p1',
+        name: 'HostCmd',
+        teamIndex: 0,
+        isHost: true,
+        ready: true,
+        connected: true,
+        graceEndsAt: null,
+        cpuTakeover: false,
+        pendingHumanReclaim: false,
+      },
+      {
+        playerId: 'p2',
+        name: 'GuestTwo',
+        teamIndex: 1,
+        isHost: false,
+        ready: false,
+        connected: true,
+        graceEndsAt: null,
+        cpuTakeover: false,
+        pendingHumanReclaim: false,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+describe('LobbyOverlay', () => {
+  const originalDocument = (globalThis as { document?: unknown }).document;
+
+  beforeEach(() => {
+    (globalThis as { document?: unknown }).document = createFakeDocument();
+  });
+
+  afterEach(() => {
+    (globalThis as { document?: unknown }).document = originalDocument;
+  });
+
+  it('renders entry view, prefills uppercase join code, emits create/join with playerName & serverUrl, and prevents XSS in status', () => {
+    const parent = new FakeElement('div');
+    const cbs = makeCallbacks();
+    const lobby = new LobbyOverlay(parent as unknown as HTMLElement, cbs);
+
+    expect(lobby.isOpen()).toBe(false);
+    lobby.show('k7m4qx');
+    expect(lobby.isOpen()).toBe(true);
+
+    const joinCodeInput = parent.find((el) => el.getAttribute('data-testid') === 'lobby-join-code-input')!;
+    expect(joinCodeInput).toBeDefined();
+    expect(joinCodeInput.value).toBe('K7M4QX');
+
+    const nameInput = parent.find((el) => el.getAttribute('data-testid') === 'lobby-player-name-input')!;
+    expect(nameInput.value).toBe('Commander');
+    expect(nameInput.maxLength).toBe(20);
+    nameInput.value = '  PolanMaster  ';
+
+    // Reveal advanced server URL override
+    const advBtn = parent.find(
+      (el) => el.tagName === 'BUTTON' && el.textContent.includes('Custom Server URL'),
+    )!;
+    advBtn.click();
+    expect(advBtn.blurCount).toBe(1);
+
+    const serverUrlInput = parent.find(
+      (el) => el.getAttribute('data-testid') === 'lobby-server-url-input',
+    )!;
+    expect(serverUrlInput.placeholder).toBe('Default (same host /ws)');
+    serverUrlInput.value = '  wss://play.example.com/ws  ';
+
+    const createBtn = parent.find((el) => el.getAttribute('data-testid') === 'lobby-create-btn')!;
+    createBtn.click();
+    expect(createBtn.blurCount).toBe(1);
+    expect(cbs.onCreateRoom).toHaveBeenCalledWith('PolanMaster', 'wss://play.example.com/ws');
+
+    joinCodeInput.value = ' ab34xy ';
+    const joinBtn = parent.find((el) => el.getAttribute('data-testid') === 'lobby-join-btn')!;
+    joinBtn.click();
+    expect(joinBtn.blurCount).toBe(1);
+    expect(cbs.onJoinRoom).toHaveBeenCalledWith('AB34XY', 'PolanMaster', 'wss://play.example.com/ws');
+
+    // Back to setup
+    const backBtn = parent.find(
+      (el) => el.tagName === 'BUTTON' && el.textContent.includes('Back to Setup'),
+    )!;
+    backBtn.click();
+    expect(backBtn.blurCount).toBe(1);
+    expect(cbs.onBackToSetup).toHaveBeenCalledTimes(1);
+
+    // XSS safety in setConnectionStatus
+    const xssPayload = '<img src=x onerror=alert(1)>';
+    lobby.setConnectionStatus(xssPayload, true);
+    const statusEl = parent.find((el) => el.classList.contains('lobby-status'))!;
+    expect(statusEl.classList.contains('error')).toBe(true);
+    expect(statusEl.textContent).toBe(xssPayload);
+    expect(statusEl.children).toHaveLength(0);
+
+    lobby.hide();
+    expect(lobby.isOpen()).toBe(false);
+    lobby.dispose();
+  });
+
+  it('renders Host room view, gates Start Match until guests ready & slots filled, and emits config/custom-map/kick/start callbacks', () => {
+    const parent = new FakeElement('div');
+    const cbs = makeCallbacks();
+    const lobby = new LobbyOverlay(parent as unknown as HTMLElement, cbs);
+    const customMaps: CustomMapMeta[] = [
+      {
+        id: 'map-1',
+        name: '<script>Fort</script>',
+        mapSize: 'small',
+        biome: 'alpine',
+        waterLevel: 6,
+        spawnCount: 4,
+        updatedAt: 1000,
+      },
+    ];
+    lobby.setCustomMaps(customMaps);
+    lobby.show();
+
+    // 1. Guest not ready -> Start Match disabled with reason
+    const roomUnready = makeRoomState();
+    lobby.syncRoomState(roomUnready, 'p1');
+
+    const codeBadge = parent.find((el) => el.getAttribute('data-testid') === 'lobby-room-code')!;
+    expect(codeBadge.textContent).toContain('K7M4QX');
+
+    let startBtn = parent.find((el) => el.getAttribute('data-testid') === 'lobby-start-btn')!;
+    expect(startBtn.disabled).toBe(true);
+    expect(parent.textContent).toContain('GuestTwo');
+
+    // 2. Open human slot -> Start Match disabled with reason
+    const roomOpenSlot = makeRoomState({
+      teamSlots: [
+        ...roomUnready.teamSlots.map((s, idx) => (idx === 1 ? { ...s, playerId: null } : s)),
+      ],
+      players: [roomUnready.players[0]],
+    });
+    lobby.syncRoomState(roomOpenSlot, 'p1');
+    startBtn = parent.find((el) => el.getAttribute('data-testid') === 'lobby-start-btn')!;
+    expect(startBtn.disabled).toBe(true);
+
+    // 3. All guests ready & all human slots claimed -> Start Match enabled
+    const roomReady = makeRoomState({
+      players: [
+        roomUnready.players[0],
+        { ...roomUnready.players[1], ready: true },
+      ],
+    });
+    lobby.syncRoomState(roomReady, 'p1');
+    startBtn = parent.find((el) => el.getAttribute('data-testid') === 'lobby-start-btn')!;
+    expect(startBtn.disabled).toBe(false);
+    startBtn.click();
+    expect(startBtn.blurCount).toBe(1);
+    expect(cbs.onStartMatch).toHaveBeenCalledTimes(1);
+
+    // Host controls: update config (Preset, Turn Timer, Team Count)
+    const atollBtn = parent.find((el) => el.dataset.preset === 'atoll')!;
+    atollBtn.click();
+    expect(cbs.onUpdateConfig).toHaveBeenCalledWith({ preset: 'atoll' });
+
+    const timer60Btn = parent.find((el) => el.dataset.turnSeconds === '60')!;
+    timer60Btn.click();
+    expect(cbs.onUpdateConfig).toHaveBeenCalledWith({ turnSeconds: 60 });
+
+    const teams3Btn = parent.find((el) => el.dataset.teamCount === '3')!;
+    teams3Btn.click();
+    expect(cbs.onUpdateConfig).toHaveBeenCalledWith({
+      teamSlots: [
+        { kind: 'human', cpuDifficulty: 'normal' },
+        { kind: 'human', cpuDifficulty: 'normal' },
+        { kind: 'cpu', cpuDifficulty: 'normal' },
+      ],
+    });
+
+    // Select custom map (name rendered safely as textContent)
+    const customMapBtn = parent.find((el) => el.dataset.customMapId === 'map-1')!;
+    expect(customMapBtn.textContent).toContain('<script>Fort</script>');
+    expect(customMapBtn.find((c) => c.tagName === 'SCRIPT')).toBeUndefined();
+    customMapBtn.click();
+    expect(cbs.onSelectCustomMap).toHaveBeenCalledWith('map-1');
+
+    // Kick guest
+    const kickBtn = parent.find((el) => el.getAttribute('data-testid') === 'lobby-kick-p2')!;
+    kickBtn.click();
+    expect(kickBtn.blurCount).toBe(1);
+    expect(cbs.onKickPlayer).toHaveBeenCalledWith('p2');
+
+    // Host switches open slot 1 to CPU Hard (slot 0 is Host's own slot so it has no selector)
+    const ctrlSelects = parent.findAll((el) => el.classList.contains('team-ctrl-select'));
+    expect(ctrlSelects).toHaveLength(1);
+    lobby.syncRoomState(roomOpenSlot, 'p1');
+    const openSelect = parent.find((el) => el.classList.contains('team-ctrl-select'))!;
+    expect(openSelect.disabled).toBe(false);
+    openSelect.value = 'cpu_hard';
+    openSelect.dispatch('change');
+    expect(cbs.onUpdateConfig).toHaveBeenCalledWith({
+      teamSlots: [
+        { kind: 'human', cpuDifficulty: 'normal' },
+        { kind: 'cpu', cpuDifficulty: 'hard' },
+      ],
+    });
+
+    // Leave room
+    const leaveBtn = parent.find(
+      (el) => el.tagName === 'BUTTON' && el.textContent.includes('Leave Room'),
+    )!;
+    leaveBtn.click();
+    expect(cbs.onLeaveRoom).toHaveBeenCalledTimes(1);
+
+    lobby.dispose();
+  });
+
+  it('renders Guest room view with read-only custom map badge, slot claim, own team roster editing, and Ready toggle', () => {
+    const parent = new FakeElement('div');
+    const cbs = makeCallbacks();
+    const lobby = new LobbyOverlay(parent as unknown as HTMLElement, cbs);
+    lobby.show();
+
+    const roomForGuest = makeRoomState({
+      customMapSummary: {
+        name: 'Fortress',
+        mapSize: 'large',
+        biome: 'volcanic',
+        waterLevel: 8,
+        spawnCount: 4,
+        byteSize: 2048,
+      },
+      teamSlots: [
+        {
+          teamIndex: 0,
+          kind: 'human',
+          cpuDifficulty: 'normal',
+          name: 'Allies',
+          color: '#e63946',
+          nations: ['poland', 'uk'],
+          playerId: 'p1',
+        },
+        {
+          teamIndex: 1,
+          kind: 'human',
+          cpuDifficulty: 'normal',
+          name: 'Axis',
+          color: '#3a86ff',
+          nations: ['germany', 'russia'],
+          playerId: 'p2',
+        },
+        {
+          teamIndex: 2,
+          kind: 'human',
+          cpuDifficulty: 'normal',
+          name: 'Coalition',
+          color: '#ffb703',
+          nations: ['france'],
+          playerId: null,
+        },
+      ],
+    });
+    lobby.syncRoomState(roomForGuest, 'p2');
+
+    // Read-only custom map summary & no Host Start button
+    expect(parent.textContent).toContain('Custom Map: Fortress');
+    expect(parent.find((el) => el.getAttribute('data-testid') === 'lobby-start-btn')).toBeUndefined();
+    expect(parent.find((el) => el.dataset.preset === 'atoll')).toBeUndefined();
+
+    // Claim open human slot 2
+    const claimBtn = parent.find((el) => el.getAttribute('data-testid') === 'lobby-claim-slot-2')!;
+    claimBtn.click();
+    expect(claimBtn.blurCount).toBe(1);
+    expect(cbs.onSelectTeam).toHaveBeenCalledWith(2);
+
+    // Edit own team roster: rename team
+    const ownNameInput = parent.find((el) => el.classList.contains('lobby-team-name-input'))!;
+    ownNameInput.value = 'Axis Elite';
+    ownNameInput.dispatch('change');
+    expect(cbs.onUpdateTeamRoster).toHaveBeenCalledWith('Axis Elite', ['germany', 'russia']);
+
+    // Expand 16-nation picker on own slot and add a nation
+    const rosterToggleBtn = parent.find((el) => el.classList.contains('roster-add-toggle'))!;
+    rosterToggleBtn.click();
+    const polandPick = parent.find((el) => el.dataset.nationId === 'poland')!;
+    expect(polandPick).toBeDefined();
+    polandPick.click();
+    expect(cbs.onUpdateTeamRoster).toHaveBeenCalledWith('Axis Elite', ['germany', 'russia', 'poland']);
+
+    // Remove a nation chip from own slot
+    const ownSlotCard = parent.find((el) => el.dataset.teamIndex === '1')!;
+    const ownChips = ownSlotCard.findAll((el) => el.classList.contains('roster-chip'));
+    expect(ownChips[0].disabled).toBe(false);
+    ownChips[0].click();
+    expect(cbs.onUpdateTeamRoster).toHaveBeenCalledWith('Axis Elite', ['russia']);
+
+    // Toggle Ready -> Not Ready
+    const readyBtn = parent.find((el) => el.getAttribute('data-testid') === 'lobby-ready-btn')!;
+    expect(readyBtn.textContent).toBe('Ready');
+    readyBtn.click();
+    expect(readyBtn.blurCount).toBe(1);
+    expect(cbs.onSetReady).toHaveBeenCalledWith(true);
+
+    lobby.syncRoomState(
+      {
+        ...roomForGuest,
+        players: [
+          roomForGuest.players[0],
+          { ...roomForGuest.players[1], ready: true },
+        ],
+      },
+      'p2',
+    );
+    const readyBtnAfter = parent.find((el) => el.getAttribute('data-testid') === 'lobby-ready-btn')!;
+    expect(readyBtnAfter.textContent).toBe('Not Ready');
+    readyBtnAfter.click();
+    expect(cbs.onSetReady).toHaveBeenCalledWith(false);
+
+    lobby.dispose();
+  });
+});

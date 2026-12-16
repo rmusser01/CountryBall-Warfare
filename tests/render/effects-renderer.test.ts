@@ -1,0 +1,775 @@
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
+import * as THREE from 'three';
+import { EffectsRenderer } from '../../src/render/EffectsRenderer';
+import { MatchEngine } from '../../src/sim/game/MatchEngine';
+import {
+  GRID_X,
+  GRID_Z,
+  VoxelMaterial,
+  type MatchConfig,
+  type SimEvent,
+  type Vec3,
+} from '../../src/sim/game/Types';
+import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
+
+function createMockCanvas() {
+  const ctx = {
+    fillStyle: '#000000',
+    strokeStyle: '#000000',
+    lineWidth: 1,
+    lineJoin: 'round',
+    font: 'bold 36px sans-serif',
+    textAlign: 'center',
+    textBaseline: 'middle',
+    clearRect: vi.fn(),
+    fillRect: vi.fn(),
+    strokeText: vi.fn(),
+    fillText: vi.fn(),
+  } as unknown as CanvasRenderingContext2D;
+
+  return {
+    width: 0,
+    height: 0,
+    getContext: (kind: string) => (kind === '2d' ? ctx : null),
+  };
+}
+
+function createTestConfig(): MatchConfig {
+  return {
+    seed: 'effects-test',
+    preset: 'fortress_mesa',
+    biome: 'temperate',
+    turnSeconds: 45,
+    suddenDeathRound: 8,
+    suddenDeathOneHp: false,
+    crateIntervalTurns: 3,
+    teams: [
+      { name: 'Red', color: '#e63946', isCpu: false, cpuDifficulty: 'normal', nations: ['poland'] },
+      { name: 'Blue', color: '#3a86ff', isCpu: false, cpuDifficulty: 'normal', nations: ['usa'] },
+    ],
+  };
+}
+
+function createFlatGrid(surfaceY = 14): VoxelGrid {
+  const grid = new VoxelGrid();
+  for (let x = 20; x < GRID_X - 20; x++) {
+    for (let z = 20; z < GRID_Z - 20; z++) {
+      for (let y = 0; y <= surfaceY; y++) {
+        grid.set(x, y, z, y === surfaceY ? VoxelMaterial.GRASS : VoxelMaterial.ROCK);
+      }
+    }
+  }
+  return grid;
+}
+
+describe('EffectsRenderer', () => {
+  const origDocument = globalThis.document;
+
+  beforeAll(() => {
+    (globalThis as unknown as { document: unknown }).document = {
+      createElement: (tag: string) => {
+        if (tag === 'canvas') return createMockCanvas();
+        return {};
+      },
+    };
+  });
+
+  afterAll(() => {
+    (globalThis as unknown as { document: unknown }).document = origDocument;
+  });
+
+  it('syncs projectiles, mines, and crates and removes meshes when entities leave the engine', () => {
+    const grid = createFlatGrid(14);
+    const engine = new MatchEngine(createTestConfig(), grid);
+    const effects = new EffectsRenderer();
+
+    engine.projectiles.push(
+      {
+        id: 'p_baz',
+        weaponId: 'bazooka',
+        ownerId: 't0_u0',
+        pos: { x: 64, y: 24, z: 64 },
+        vel: { x: 10, y: 5, z: 0 },
+        fuse: 5,
+        age: 0.2,
+        bounces: false,
+        windFactor: 1,
+        blastRadius: 4.5,
+        maxDamage: 45,
+      },
+      {
+        id: 'p_grn',
+        weaponId: 'grenade',
+        ownerId: 't0_u0',
+        pos: { x: 66, y: 24, z: 64 },
+        vel: { x: 5, y: 4, z: 2 },
+        fuse: 3,
+        age: 0.1,
+        bounces: true,
+        windFactor: 0,
+        blastRadius: 4.5,
+        maxDamage: 45,
+      },
+      {
+        id: 'p_cls',
+        weaponId: 'cluster',
+        ownerId: 't0_u0',
+        pos: { x: 68, y: 24, z: 64 },
+        vel: { x: 4, y: 3, z: 0 },
+        fuse: 3,
+        age: 0.1,
+        bounces: true,
+        windFactor: 0,
+        blastRadius: 2.5,
+        maxDamage: 15,
+        isClusterParent: true,
+      },
+      {
+        id: 'p_bmb',
+        weaponId: 'cluster',
+        ownerId: 't0_u0',
+        pos: { x: 69, y: 24, z: 64 },
+        vel: { x: 2, y: -4, z: 1 },
+        fuse: 4,
+        age: 0.1,
+        bounces: false,
+        windFactor: 0,
+        blastRadius: 2.6,
+        maxDamage: 20,
+        isBomblet: true,
+      },
+      {
+        id: 'p_air',
+        weaponId: 'airstrike',
+        ownerId: 't0_u0',
+        pos: { x: 70, y: 60, z: 64 },
+        vel: { x: 0, y: -15, z: 0 },
+        fuse: 8,
+        age: 0.5,
+        bounces: false,
+        windFactor: 0.25,
+        blastRadius: 3.5,
+        maxDamage: 30,
+      },
+      {
+        id: 'p_dyn',
+        weaponId: 'dynamite',
+        ownerId: 't0_u0',
+        pos: { x: 62, y: 15.5, z: 64 },
+        vel: { x: 0, y: 0, z: 0 },
+        fuse: 4.5,
+        age: 0.5,
+        bounces: false,
+        windFactor: 0,
+        blastRadius: 6.5,
+        maxDamage: 70,
+      },
+    );
+
+    engine.mines.push(
+      {
+        id: 'm_1',
+        ownerId: 't0_u0',
+        pos: { x: 60, y: 15.5, z: 64 },
+        vel: { x: 0, y: 0, z: 0 },
+        armed: false,
+        armTimer: 2,
+        triggered: false,
+        fuseTimer: 1.5,
+        grounded: true,
+      },
+      {
+        id: 'm_2',
+        ownerId: 't0_u0',
+        pos: { x: 58, y: 15.5, z: 64 },
+        vel: { x: 0, y: 0, z: 0 },
+        armed: true,
+        armTimer: 0,
+        triggered: true,
+        fuseTimer: 0.5,
+        grounded: true,
+      },
+    );
+
+    engine.crates.push(
+      {
+        id: 'c_hp',
+        kind: 'health',
+        pos: { x: 64, y: 30, z: 60 },
+        vel: { x: 0, y: -12, z: 0 },
+        parachuting: true,
+        grounded: false,
+      },
+      {
+        id: 'c_wpn',
+        kind: 'weapon',
+        weaponId: 'cluster',
+        pos: { x: 64, y: 15.85, z: 58 },
+        vel: { x: 0, y: 0, z: 0 },
+        parachuting: false,
+        grounded: true,
+      },
+    );
+
+    effects.syncEntities(engine, 1.0);
+    const projGroup = effects.group.getObjectByName('projectiles') as THREE.Group;
+    const mineGroup = effects.group.getObjectByName('mines') as THREE.Group;
+    const crateGroup = effects.group.getObjectByName('crates') as THREE.Group;
+
+    expect(projGroup.children.length).toBe(6);
+    expect(mineGroup.children.length).toBe(2);
+    expect(crateGroup.children.length).toBe(2);
+
+    // Parachute visible on parachuting crate, hidden on grounded crate
+    const hpCrate = crateGroup.getObjectByName('crate-c_hp')!;
+    const wpnCrate = crateGroup.getObjectByName('crate-c_wpn')!;
+    expect(hpCrate.getObjectByName('parachute')!.visible).toBe(true);
+    expect(wpnCrate.getObjectByName('parachute')!.visible).toBe(false);
+
+    // Remove entities and verify cleanup
+    engine.projectiles.length = 0;
+    engine.mines.length = 0;
+    engine.crates.length = 0;
+    effects.syncEntities(engine, 1.5);
+
+    expect(projGroup.children.length).toBe(0);
+    expect(mineGroup.children.length).toBe(0);
+    expect(crateGroup.children.length).toBe(0);
+
+    effects.dispose();
+  });
+
+  it('shows 3D aim arrow and 6 trajectory dots during ACTING except for airstrike', () => {
+    const grid = createFlatGrid(14);
+    const engine = new MatchEngine(createTestConfig(), grid);
+    const effects = new EffectsRenderer();
+
+    // During TURN_INTRO aim indicator is hidden
+    engine.phase = 'TURN_INTRO';
+    effects.syncEntities(engine, 0.5);
+    const aimGroup = effects.group.getObjectByName('aim-indicator') as THREE.Group;
+    expect(aimGroup.visible).toBe(false);
+
+    // During ACTING with bazooka, arrow + 6 dots are visible
+    engine.phase = 'ACTING';
+    engine.selectedWeapon = 'bazooka';
+    effects.syncEntities(engine, 0.6);
+    expect(aimGroup.visible).toBe(true);
+    const dotsGroup = aimGroup.getObjectByName('aim-dots') as THREE.Group;
+    expect(dotsGroup.children.length).toBe(6);
+    expect(dotsGroup.visible).toBe(true);
+
+    // When airstrike is selected, 3D aim arrow hides
+    engine.selectedWeapon = 'airstrike';
+    effects.syncEntities(engine, 0.7);
+    expect(aimGroup.visible).toBe(false);
+
+    effects.dispose();
+  });
+
+  it('projects airstrike preview markers onto cave roofs via raycastVoxels', () => {
+    const grid = createFlatGrid(14);
+    // Add a cave roof at y = 30 above center (64, 64)
+    for (let x = 60; x <= 68; x++) {
+      for (let z = 60; z <= 68; z++) {
+        grid.set(x, 30, z, VoxelMaterial.ROCK);
+      }
+    }
+
+    const effects = new EffectsRenderer();
+    effects.setAirstrikePreview(true, { x: 64.5, y: 15, z: 64.5 }, 0, grid);
+
+    const preview = effects.group.getObjectByName('airstrike-preview') as THREE.Group;
+    expect(preview.visible).toBe(true);
+
+    const markersGroup = preview.getObjectByName('airstrike-markers') as THREE.Group;
+    expect(markersGroup.children.length).toBe(5);
+
+    // Center marker (index 2, offset 0) hits the cave roof top at y=31, not floor at y=15!
+    const centerMarker = markersGroup.children[2];
+    expect(centerMarker.position.y).toBeGreaterThan(30);
+
+    // Outer marker (index 0, offset -7.6 -> z = 56.9, outside roof) hits the floor at y=15!
+    const outerMarker = markersGroup.children[0];
+    expect(outerMarker.position.y).toBeLessThan(18);
+    expect(outerMarker.position.y).toBeGreaterThan(14);
+
+    effects.setAirstrikePreview(false, null, 0, grid);
+    expect(preview.visible).toBe(false);
+
+    effects.dispose();
+  });
+
+  it('caps explosion rubble particles at 18 per blast and disposes expired damage sprite textures', () => {
+    const effects = new EffectsRenderer();
+
+    // Large explosion with 120 rubble entries
+    const hugeRubble: Vec3[] = [];
+    for (let i = 0; i < 120; i++) {
+      hugeRubble.push({ x: 64 + (i % 5), y: 15 + Math.floor(i / 25), z: 64 + ((i * 3) % 5) });
+    }
+
+    const events: SimEvent[] = [
+      { type: 'EXPLOSION', pos: { x: 64, y: 16, z: 64 }, radius: 6.5, maxDamage: 70, rubble: hugeRubble },
+      { type: 'UNIT_DAMAGED', unitId: 't0_u0', pos: { x: 64, y: 17, z: 64 }, damage: 42, killed: false, source: 'bazooka' },
+      { type: 'SPLASH', pos: { x: 40, y: 6, z: 40 } },
+      { type: 'SHOTGUN_TRACE', from: { x: 60, y: 16, z: 60 }, to: { x: 70, y: 16, z: 60 } },
+      { type: 'BAT_SWING', pos: { x: 62, y: 16, z: 62 }, dir: { x: 1, y: 0, z: 0 } },
+    ];
+
+    effects.handleEvents(events);
+
+    const vfxGroup = effects.group.getObjectByName('transient-vfx') as THREE.Group;
+    const rubbleCount = vfxGroup.children.filter((c) => c.name === 'rubble').length;
+    expect(rubbleCount).toBeGreaterThan(0);
+    expect(rubbleCount).toBeLessThanOrEqual(18);
+
+    // Find the floating damage sprite and spy on its CanvasTexture.dispose()
+    const dmgSprite = vfxGroup.children.find((c) => c.name === 'damage-popup') as THREE.Sprite;
+    expect(dmgSprite).toBeDefined();
+    const mat = dmgSprite.material as THREE.SpriteMaterial;
+    expect(mat.map).toBeInstanceOf(THREE.CanvasTexture);
+    const texDisposeSpy = vi.spyOn(mat.map!, 'dispose');
+    const matDisposeSpy = vi.spyOn(mat, 'dispose');
+
+    // Step past 1.5s so all transient VFX expire
+    for (let i = 0; i < 30; i++) {
+      effects.update(0.06);
+    }
+
+    expect(texDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(matDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(vfxGroup.children.length).toBe(0);
+
+    effects.dispose();
+  });
+
+  it('deduplicates splash VFX when UNIT_DROWNED and SPLASH occur at the same XZ in one batch', () => {
+    const effects = new EffectsRenderer();
+    const vfxGroup = effects.group.getObjectByName('transient-vfx') as THREE.Group;
+
+    effects.handleEvents([
+      { type: 'UNIT_DROWNED', unitId: 'u1', pos: { x: 40, y: 5.1, z: 42 } },
+      { type: 'SPLASH', pos: { x: 40, y: 6.0, z: 42 } },
+    ]);
+
+    const ripples = vfxGroup.children.filter((c) => c.name === 'splash-ripple');
+    const droplets = vfxGroup.children.filter((c) => c.name === 'splash-droplet');
+    expect(ripples.length).toBe(1);
+    expect(droplets.length).toBe(10);
+    // Ripple spawns on the water surface (SPLASH.pos.y = 6.0)
+    expect(ripples[0].position.y).toBeCloseTo(6.12, 2);
+
+    // Standalone UNIT_DROWNED without SPLASH still spawns 1 splash
+    effects.handleEvents([
+      { type: 'UNIT_DROWNED', unitId: 'u2', pos: { x: 20, y: 6.0, z: 20 } },
+    ]);
+    expect(vfxGroup.children.filter((c) => c.name === 'splash-ripple').length).toBe(2);
+
+    effects.dispose();
+  });
+
+  it('floats airstrike preview markers on risen Sudden Death water over ocean and submerged terrain', () => {
+    const grid = createFlatGrid(10); // terrain top at y = 11
+    const effects = new EffectsRenderer();
+    const risenWater = 16.0;
+
+    // Target near island edge so some markers hit submerged terrain (y=11 < 16) and some hit open ocean
+    effects.setAirstrikePreview(true, { x: 20.5, y: 11, z: 20.5 }, 0, grid, risenWater);
+
+    const preview = effects.group.getObjectByName('airstrike-preview') as THREE.Group;
+    const markersGroup = preview.getObjectByName('airstrike-markers') as THREE.Group;
+    for (const marker of markersGroup.children) {
+      expect(marker.position.y).toBeCloseTo(risenWater + 0.14, 3);
+    }
+
+    effects.dispose();
+  });
+
+  it('renders new weapon VFX events, Homing beacon, and Teleport preview without leaking', () => {
+    const fx = new EffectsRenderer();
+    fx.setHomingBeacon(true, { x: 64, y: 18, z: 64 });
+    fx.setTeleportPreview(true, { x: 70, y: 16, z: 70 }, true);
+
+    const beacon = fx.group.getObjectByName('homing-beacon') as THREE.Group;
+    const tpPreview = fx.group.getObjectByName('teleport-preview') as THREE.Group;
+    expect(beacon).toBeDefined();
+    expect(beacon.visible).toBe(true);
+    expect(tpPreview).toBeDefined();
+    expect(tpPreview.visible).toBe(true);
+
+    fx.setTeleportPreview(true, { x: 70, y: 16, z: 70 }, false);
+    fx.setHomingBeacon(false, null);
+    expect(beacon.visible).toBe(false);
+
+    fx.handleEvents([
+      { type: 'HOLY_CHOIR', pos: { x: 60, y: 15, z: 60 } },
+      { type: 'SNIPER_TRACE', from: { x: 20, y: 16, z: 20 }, to: { x: 95, y: 16, z: 20 } },
+      { type: 'TELEPORT', unitId: 'u1', from: { x: 20, y: 16, z: 20 }, to: { x: 70, y: 16, z: 70 } },
+      { type: 'TOOL_TICK', tool: 'blowtorch', unitId: 'u1', pos: { x: 30, y: 16, z: 30 }, dir: { x: 1, y: 0, z: 0 }, active: true },
+      { type: 'TOOL_TICK', tool: 'drill', unitId: 'u1', pos: { x: 32, y: 16, z: 30 }, dir: { x: 0, y: -1, z: 0 }, active: true },
+      { type: 'TOOL_TICK', tool: 'jetpack', unitId: 'u1', pos: { x: 34, y: 20, z: 30 }, dir: { x: 0, y: 1, z: 0 }, active: true },
+      { type: 'POLAND_ROCKET_APEX', pos: { x: 50, y: 48, z: 50 }, ownerId: 'u1' },
+    ]);
+
+    const vfxGroup = fx.group.getObjectByName('transient-vfx') as THREE.Group;
+    expect(vfxGroup.children.length).toBeGreaterThan(5);
+
+    fx.update(0.05);
+    expect(() => fx.dispose()).not.toThrow();
+  });
+
+  it('syncs new projectile visuals (mortar, homing, banana, holy_grenade, poland_rocket) cleanly', () => {
+    const grid = createFlatGrid(14);
+    const engine = new MatchEngine(createTestConfig(), grid);
+    const fx = new EffectsRenderer();
+
+    engine.projectiles.push(
+      {
+        id: 'p_mrt',
+        weaponId: 'mortar',
+        ownerId: 't0_u0',
+        pos: { x: 60, y: 24, z: 60 },
+        vel: { x: 8, y: 6, z: 0 },
+        fuse: 6,
+        age: 0.2,
+        bounces: false,
+        windFactor: 1,
+        blastRadius: 3.5,
+        maxDamage: 30,
+        isMortarParent: true,
+      },
+      {
+        id: 'p_hom',
+        weaponId: 'homing',
+        ownerId: 't0_u0',
+        pos: { x: 62, y: 24, z: 60 },
+        vel: { x: 10, y: 4, z: 2 },
+        fuse: 7,
+        age: 0.3,
+        bounces: false,
+        windFactor: 0,
+        blastRadius: 4.5,
+        maxDamage: 45,
+        homingTarget: { x: 80, y: 16, z: 60 },
+      },
+      {
+        id: 'p_ban',
+        weaponId: 'banana',
+        ownerId: 't0_u0',
+        pos: { x: 64, y: 24, z: 60 },
+        vel: { x: 5, y: 5, z: 1 },
+        fuse: 3,
+        age: 0.1,
+        bounces: true,
+        windFactor: 0,
+        blastRadius: 5,
+        maxDamage: 55,
+        isBananaParent: true,
+      },
+      {
+        id: 'p_ban_mini',
+        weaponId: 'banana',
+        ownerId: 't0_u0',
+        pos: { x: 65, y: 24, z: 60 },
+        vel: { x: -3, y: 6, z: 2 },
+        fuse: 2.5,
+        age: 0.1,
+        bounces: true,
+        windFactor: 0,
+        blastRadius: 4,
+        maxDamage: 45,
+        isBomblet: true,
+      },
+      {
+        id: 'p_holy',
+        weaponId: 'holy_grenade',
+        ownerId: 't0_u0',
+        pos: { x: 66, y: 16, z: 60 },
+        vel: { x: 0, y: 0, z: 0 },
+        fuse: 1.0,
+        age: 2.0,
+        bounces: true,
+        windFactor: 0,
+        blastRadius: 8,
+        maxDamage: 90,
+        isHolyGrenade: true,
+        holySinging: true,
+      },
+      {
+        id: 'p_pol',
+        weaponId: 'poland_rocket',
+        ownerId: 't0_u0',
+        pos: { x: 68, y: 35, z: 60 },
+        vel: { x: 0, y: 14, z: 0 },
+        fuse: 8,
+        age: 0.8,
+        bounces: false,
+        windFactor: 0,
+        blastRadius: 6,
+        maxDamage: 75,
+        polandPhase: 'climb',
+      },
+    );
+
+    fx.syncEntities(engine, 1.2);
+    const projGroup = fx.group.getObjectByName('projectiles') as THREE.Group;
+    expect(projGroup.children.length).toBe(6);
+
+    const miniBanana = projGroup.getObjectByName('proj-p_ban_mini')!;
+    expect(miniBanana.scale.x).toBeCloseTo(0.62, 2);
+
+    const holy = projGroup.getObjectByName('proj-p_holy')!;
+    const halo = holy.getObjectByName('holy-halo');
+    expect(halo).toBeDefined();
+    expect(halo!.visible).toBe(true);
+
+    // Tall 256×80×256 board airstrike preview hits roofs above y = 75
+    const tallGrid = new VoxelGrid(256, 80, 256);
+    for (let x = 124; x <= 132; x++) {
+      for (let z = 124; z <= 132; z++) {
+        tallGrid.set(x, 76, z, VoxelMaterial.ROCK);
+      }
+    }
+    fx.setAirstrikePreview(true, { x: 128.5, y: 20, z: 128.5 }, 0, tallGrid, 8.0);
+    const preview = fx.group.getObjectByName('airstrike-preview') as THREE.Group;
+    const markers = preview.getObjectByName('airstrike-markers') as THREE.Group;
+    expect(markers.children[2].position.y).toBeGreaterThan(76);
+
+    fx.dispose();
+  });
+
+  it('syncs Wave 1 projectiles, pooled fire embers & gas clouds with fog gating and zero PointLights', () => {
+    const grid = createFlatGrid(14);
+    const config = createTestConfig();
+    config.fogOfWar = true;
+    config.fogVisionRadius = 18;
+    const engine = new MatchEngine(config, grid);
+    const fx = new EffectsRenderer();
+
+    // Position Team 0 unit at (40, 16, 40) and update fog so (40, 16, 40) is visible and (96, 16, 96) is hidden
+    engine.units[0].pos = { x: 40, y: 16, z: 40 };
+    engine.units[1].pos = { x: 96, y: 16, z: 96 };
+    engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
+
+    // Add Wave 1 projectiles
+    engine.projectiles.push(
+      {
+        id: 'p_mol',
+        weaponId: 'molotov',
+        ownerId: 't0_u0',
+        pos: { x: 42, y: 20, z: 40 },
+        vel: { x: 5, y: 4, z: 0 },
+        fuse: 6,
+        age: 0.2,
+        bounces: false,
+        windFactor: 0.2,
+        blastRadius: 3,
+        maxDamage: 20,
+        isMolotov: true,
+      },
+      {
+        id: 'p_nap',
+        weaponId: 'napalm_strike',
+        ownerId: 't0_u0',
+        pos: { x: 44, y: 38, z: 40 },
+        vel: { x: 0, y: -14, z: 0 },
+        fuse: 8,
+        age: 0.4,
+        bounces: false,
+        windFactor: 0.2,
+        blastRadius: 3.5,
+        maxDamage: 25,
+        isNapalmCanister: true,
+      },
+      {
+        id: 'p_gas',
+        weaponId: 'mustard_gas',
+        ownerId: 't0_u0',
+        pos: { x: 46, y: 20, z: 40 },
+        vel: { x: 4, y: 3, z: 1 },
+        fuse: 3,
+        age: 0.1,
+        bounces: true,
+        windFactor: 0,
+        blastRadius: 5.5,
+        maxDamage: 10,
+        isMustardGas: true,
+      },
+      {
+        id: 'p_stk',
+        weaponId: 'sticky_clay',
+        ownerId: 't0_u0',
+        pos: { x: 48, y: 16, z: 40 },
+        vel: { x: 0, y: 0, z: 0 },
+        fuse: 2.5,
+        age: 0.5,
+        bounces: false,
+        windFactor: 0,
+        blastRadius: 5.5,
+        maxDamage: 55,
+        isStickyClay: true,
+        stuck: true,
+      },
+    );
+
+    // Inject fire embers (1 visible to team 0, 1 hidden in fog) and gas clouds (1 visible, 1 hidden)
+    const mutableEmbers = engine.fireEmbers as unknown as Array<{
+      id: string;
+      ownerTeamIndex: number;
+      pos: Vec3;
+      vel: Vec3;
+      life: number;
+      maxLife: number;
+      grounded: boolean;
+      lastScorchedKey: string | null;
+      burnCooldowns: Record<string, number>;
+    }>;
+    mutableEmbers.push(
+      {
+        id: 'e_vis',
+        ownerTeamIndex: 0,
+        pos: { x: 41, y: 16, z: 40 },
+        vel: { x: 0, y: 0, z: 0 },
+        life: 2.5,
+        maxLife: 3.0,
+        grounded: true,
+        lastScorchedKey: null,
+        burnCooldowns: {},
+      },
+      {
+        id: 'e_fog',
+        ownerTeamIndex: 1,
+        pos: { x: 96, y: 16, z: 96 },
+        vel: { x: 0, y: 0, z: 0 },
+        life: 2.5,
+        maxLife: 3.0,
+        grounded: true,
+        lastScorchedKey: null,
+        burnCooldowns: {},
+      },
+    );
+
+    const mutableGas = engine.gasClouds as unknown as Array<{
+      id: string;
+      ownerTeamIndex: number;
+      pos: Vec3;
+      radius: number;
+      life: number;
+      maxLife: number;
+      affectedUnitIds: string[];
+    }>;
+    mutableGas.push(
+      {
+        id: 'g_vis',
+        ownerTeamIndex: 0,
+        pos: { x: 43, y: 16, z: 40 },
+        radius: 5.5,
+        life: 2.8,
+        maxLife: 3.2,
+        affectedUnitIds: [],
+      },
+      {
+        id: 'g_fog',
+        ownerTeamIndex: 1,
+        pos: { x: 96, y: 16, z: 96 },
+        radius: 5.5,
+        life: 2.8,
+        maxLife: 3.2,
+        affectedUnitIds: [],
+      },
+    );
+
+    // Sync with viewerTeam = 0 (fog gated)
+    fx.syncEntities(engine, 1.0, false, 0);
+
+    const projGroup = fx.group.getObjectByName('projectiles') as THREE.Group;
+    expect(projGroup.children.length).toBe(4);
+
+    const hazardGroup = fx.group.getObjectByName('hazards') as THREE.Group;
+    expect(hazardGroup).toBeDefined();
+
+    const visibleEmbersFog = hazardGroup.children.filter(
+      (c) => c.name.startsWith('fire-ember-') && c.visible,
+    );
+    const visibleCloudsFog = hazardGroup.children.filter(
+      (c) => c.name.startsWith('gas-cloud-') && c.visible,
+    );
+    expect(visibleEmbersFog.length).toBe(1);
+    expect(visibleCloudsFog.length).toBe(1);
+
+    // Sync with viewerTeam = null (no fog gating -> both visible)
+    fx.syncEntities(engine, 1.2, false, null);
+    const visibleEmbersAll = hazardGroup.children.filter(
+      (c) => c.name.startsWith('fire-ember-') && c.visible,
+    );
+    const visibleCloudsAll = hazardGroup.children.filter(
+      (c) => c.name.startsWith('gas-cloud-') && c.visible,
+    );
+    expect(visibleEmbersAll.length).toBe(2);
+    expect(visibleCloudsAll.length).toBe(2);
+
+    // Assert ZERO PointLights anywhere inside effects.group
+    let pointLightCount = 0;
+    fx.group.traverse((obj) => {
+      if (obj instanceof THREE.PointLight) {
+        pointLightCount++;
+      }
+    });
+    expect(pointLightCount).toBe(0);
+
+    // clear() hides all pooled hazards
+    fx.clear();
+    expect(hazardGroup.children.some((c) => c.visible)).toBe(false);
+
+    expect(() => fx.dispose()).not.toThrow();
+    expect(() => fx.dispose()).not.toThrow();
+  });
+
+  it('spawns and cleans up transient VFX for all 7 Wave 1 SimEvents and tints Napalm airstrike preview orange', () => {
+    const grid = createFlatGrid(14);
+    const fx = new EffectsRenderer();
+
+    // Napalm preview orange tint (#f97316) and standard red restore (#ff2e2e)
+    fx.setAirstrikePreview(true, { x: 64, y: 15, z: 64 }, 0, grid, 6.0, true);
+    const preview = fx.group.getObjectByName('airstrike-preview') as THREE.Group;
+    const ringMesh = preview.children.find((c) => c instanceof THREE.Mesh) as THREE.Mesh;
+    const ringMat = ringMesh.material as THREE.MeshBasicMaterial;
+    expect(ringMat.color.getHexString()).toBe('f97316');
+
+    fx.setAirstrikePreview(true, { x: 64, y: 15, z: 64 }, 0, grid, 6.0, false);
+    expect(ringMat.color.getHexString()).toBe('ff2e2e');
+
+    // Trigger all 7 new SimEvents (including all 3 MELEE_STRIKE kinds)
+    fx.handleEvents([
+      { type: 'SMG_TRACE', from: { x: 30, y: 16, z: 30 }, to: { x: 60, y: 16, z: 30 } },
+      { type: 'MELEE_STRIKE', kind: 'uppercut', unitId: 'u1', pos: { x: 40, y: 16, z: 40 }, dir: { x: 1, y: 0, z: 0 }, hitUnitId: 'u2' },
+      { type: 'MELEE_STRIKE', kind: 'poke', unitId: 'u1', pos: { x: 42, y: 16, z: 40 }, dir: { x: 1, y: 0, z: 0 }, hitUnitId: 'u2' },
+      { type: 'MELEE_STRIKE', kind: 'battle_axe', unitId: 'u1', pos: { x: 44, y: 16, z: 40 }, dir: { x: 0, y: 0, z: 1 }, hitUnitId: 'u2' },
+      { type: 'FIRE_SHATTER', pos: { x: 50, y: 16, z: 50 }, count: 14 },
+      { type: 'GAS_RELEASE', pos: { x: 55, y: 16, z: 55 }, radius: 5.5 },
+      { type: 'FIRE_TICK', unitId: 'u2', pos: { x: 52, y: 16, z: 50 }, amount: 4 },
+      { type: 'POISON_TICK', unitId: 'u2', pos: { x: 56, y: 16, z: 55 }, amount: 5 },
+      { type: 'STICKY_ATTACH', pos: { x: 60, y: 16, z: 60 } },
+    ]);
+
+    const vfxGroup = fx.group.getObjectByName('transient-vfx') as THREE.Group;
+    expect(vfxGroup.getObjectByName('smg-trace')).toBeDefined();
+    expect(vfxGroup.getObjectByName('uppercut-ring')).toBeDefined();
+    expect(vfxGroup.getObjectByName('poke-ring')).toBeDefined();
+    expect(vfxGroup.getObjectByName('battle-axe-cleave')).toBeDefined();
+    expect(vfxGroup.getObjectByName('fire-shatter-flash')).toBeDefined();
+    expect(vfxGroup.getObjectByName('gas-release-ring')).toBeDefined();
+    expect(vfxGroup.getObjectByName('fire-tick-spark')).toBeDefined();
+    expect(vfxGroup.getObjectByName('poison-tick-bubble')).toBeDefined();
+    expect(vfxGroup.getObjectByName('sticky-attach-puff')).toBeDefined();
+
+    // Advance time until all transient VFX expire and dispose
+    for (let i = 0; i < 40; i++) {
+      fx.update(0.05);
+    }
+    expect(vfxGroup.children.length).toBe(0);
+
+    expect(() => fx.dispose()).not.toThrow();
+  });
+});

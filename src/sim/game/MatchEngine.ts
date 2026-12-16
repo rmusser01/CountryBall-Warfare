@@ -1,0 +1,3531 @@
+import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../editor/CustomMapFormat';
+import { applyExplosion } from '../physics/Explosion';
+import { stepFallingObject, stepProjectile, stepUnitMovement } from '../physics/PhysicsStepper';
+import { raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
+import { generateIsland } from '../voxel/IslandGenerator';
+import { createRng } from '../voxel/Prng';
+import { findSpawnPoints } from '../voxel/SpawnValidator';
+import { VoxelGrid } from '../voxel/VoxelGrid';
+import { DEFAULT_FOG_VISION_RADIUS, FogOfWar } from './FogOfWar';
+import { GAS_CLOUD_RADIUS, HazardSystem } from './HazardSystem';
+import { getNationDef, pickQuip } from './Roster';
+import {
+  AIM_PITCH_MAX,
+  AIM_PITCH_MIN,
+  FIXED_DT,
+  getMapSizePreset,
+  INITIAL_WATER_LEVEL,
+  UNIT_COLLISION_RADIUS,
+  UNIT_MAX_HP,
+  UNIT_START_HP,
+  VoxelMaterial,
+  type ActiveToolState,
+  type CrateState,
+  type CustomSpawnPin,
+  type FireEmberState,
+  type GasCloudState,
+  type MatchConfig,
+  type MatchStats,
+  type MineState,
+  type PlayerInput,
+  type ProjectileState,
+  type QuipCategory,
+  type SimEvent,
+  type TeamState,
+  type TurnPhase,
+  type UnitState,
+  type Vec3,
+  type WeaponId,
+} from './Types';
+import { createInitialTeamAmmo, WEAPON_ORDER, WEAPONS } from './Weapons';
+
+const TURN_INTRO_DURATION = 1.2;
+const TURN_END_DURATION = 1.2;
+const CHARGE_DURATION = 1.1;
+const SHOTGUN_RANGE = 45;
+const SHOTGUN_LIFT = 0.35;
+const BAT_RANGE = 4.4;
+const BAT_CONE_DOT = 0.1;
+const BAT_LIFT = 0.5;
+const CRATE_PICKUP_DIST = 2.2;
+const CRATE_HEALTH_AMOUNT = 25;
+const CRATE_DROP_HEIGHT = 18;
+const CRATE_PARACHUTE_SPEED = 12;
+const CRATE_DROP_TIMEOUT = 2.5;
+const CRATE_RADIUS = 0.85;
+const CRATE_BLAST_RADIUS = 3.0;
+const CRATE_BLAST_DAMAGE = 25;
+const CRATE_BLAST_KNOCKBACK = 18;
+const MAX_CRATES = 4;
+const MINE_RADIUS = 0.55;
+const MINE_TRIGGER_DIST = 3.2;
+const MINE_ARM_TIME = 3.0;
+const MINE_FUSE_TIME = 1.5;
+const DYNAMITE_RADIUS = 0.45;
+const AIRSTRIKE_BOMB_COUNT = 5;
+const AIRSTRIKE_SPACING = 3.8;
+const AIRSTRIKE_DROP_SPEED = -6;
+const CLUSTER_BOMBLET_COUNT = 5;
+const CLUSTER_BOMBLET_RADIUS = 2.6;
+const CLUSTER_BOMBLET_DAMAGE = 20;
+const CLUSTER_BOMBLET_KNOCKBACK = 18;
+const RESOLVING_SAFETY_TIMEOUT = 15.0;
+const SUDDEN_DEATH_WATER_STEP = 2.5;
+const DEFAULT_SAFETY_FUSE = 12.0;
+const MAX_WIND_STRENGTH = 10.0;
+const CHAIN_REACTION_PADDING = 1.0;
+
+const BLOWTORCH_DURATION = 2.6;
+const BLOWTORCH_SPEED = 6.5;
+const BLOWTORCH_RADIUS = 2.0;
+const BLOWTORCH_CARVE_STEP = 0.75;
+const BLOWTORCH_MAX_PITCH = (32 * Math.PI) / 180;
+const BLOWTORCH_BURN_RANGE = 3.0;
+const BLOWTORCH_BURN_COOLDOWN = 0.55;
+const BLOWTORCH_NOZZLE_OFFSET = 1.15;
+const BLOWTORCH_TURN_RATE = 1.8;
+
+const DRILL_DURATION = 2.6;
+const DRILL_SPEED = 5.5;
+const DRILL_RADIUS = 2.2;
+const DRILL_CARVE_STEP = 0.75;
+
+const JETPACK_MAX_FUEL = 4.5;
+const JETPACK_THRUST_ACCEL = 48; // offsets GRAVITY=32 for crisp +16 upward climb
+const JETPACK_MAX_UP_SPEED = 11.5;
+const JETPACK_STEER_SPEED = 11.5;
+
+const SNIPER_RANGE = 105;
+const MORTAR_SHRAPNEL_COUNT = 4;
+const MORTAR_SHRAPNEL_RADIUS = 2.4;
+const MORTAR_SHRAPNEL_DAMAGE = 18;
+const MORTAR_SHRAPNEL_KNOCKBACK = 15;
+const BANANA_MINI_COUNT = 6;
+const BANANA_MINI_RADIUS = 3.8;
+const BANANA_MINI_DAMAGE = 40;
+const BANANA_MINI_KNOCKBACK = 26;
+const HOLY_CHOIR_DURATION = 1.4;
+const HOMING_CLIMB_SECONDS = 0.35;
+const HOMING_MAX_STEER_SECONDS = 3.5;
+const HOMING_TURN_RATE = 4.5;
+const HOMING_PROXIMITY_DETONATE = 1.4;
+const POLAND_CLIMB_SECONDS = 1.1;
+const POLAND_DIVE_SPEED = 52;
+
+const SMG_SHOT_COUNT = 10;
+const SMG_SHOT_INTERVAL = 0.08;
+const SMG_RANGE = 55;
+const SMG_SPREAD_RAD = 0.032;
+const SMG_RECOIL_PITCH = 0.014;
+
+const UPPERCUT_CARVE_RADIUS = 2.2;
+const UPPERCUT_RANGE_HORIZ = 2.8;
+const UPPERCUT_NEAR_DIST = 1.6;
+const UPPERCUT_DY_MIN = -1.5;
+const UPPERCUT_DY_MAX = 3.2;
+const UPPERCUT_CONE_DOT = 0.05;
+const UPPERCUT_SELF_LIFT = 13.0;
+const UPPERCUT_SELF_FWD = 3.0;
+
+const POKE_RANGE = 2.6;
+const POKE_CONE_DOT = 0.15;
+const POKE_NEAR_DIST = 1.2;
+
+const AXE_RANGE = 2.7;
+const AXE_CONE_DOT = 0.1;
+const AXE_NEAR_DIST = 1.2;
+
+const STICKY_SURFACE_OFFSET = 0.28;
+const MOLOTOV_EMBER_COUNT = 12;
+const NAPALM_EMBER_COUNT = 6;
+
+const CRATE_WEAPON_POOL: readonly WeaponId[] = [
+  'cluster',
+  'mortar',
+  'homing',
+  'airstrike',
+  'napalm_strike',
+  'sniper',
+  'smg',
+  'battle_axe',
+  'banana',
+  'holy_grenade',
+  'poland_rocket',
+  'molotov',
+  'mustard_gas',
+  'sticky_clay',
+  'dynamite',
+  'mine',
+  'blowtorch',
+  'drill',
+  'jetpack',
+  'teleport',
+];
+
+interface PendingExplosion {
+  pos: Vec3;
+  radius: number;
+  maxDamage: number;
+  knockback: number;
+  attackerTeamIndex: number | null;
+  source: string;
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function wrapAngle(angle: number): number {
+  let a = angle;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+function normalize3(v: Vec3): Vec3 {
+  const len = Math.hypot(v.x, v.y, v.z);
+  if (len <= 1e-8) {
+    return { x: 0, y: 1, z: 0 };
+  }
+  return { x: v.x / len, y: v.y / len, z: v.z / len };
+}
+
+function getAimDirection(yaw: number, pitch: number): Vec3 {
+  const cosP = Math.cos(pitch);
+  return {
+    x: Math.sin(yaw) * cosP,
+    y: Math.sin(pitch),
+    z: Math.cos(yaw) * cosP,
+  };
+}
+
+function distance3(a: Vec3, b: Vec3): number {
+  return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+}
+
+function rotateDirectionToward(curDir: Vec3, targetDir: Vec3, maxAngle: number): Vec3 {
+  const dot = clamp(
+    curDir.x * targetDir.x + curDir.y * targetDir.y + curDir.z * targetDir.z,
+    -1,
+    1,
+  );
+  const angle = Math.acos(dot);
+  if (angle <= maxAngle || angle < 1e-6) {
+    return targetDir;
+  }
+  if (angle < Math.PI - 1e-4) {
+    const sinA = Math.sin(angle);
+    const w0 = Math.sin(angle - maxAngle) / sinA;
+    const w1 = Math.sin(maxAngle) / sinA;
+    return normalize3({
+      x: curDir.x * w0 + targetDir.x * w1,
+      y: curDir.y * w0 + targetDir.y * w1,
+      z: curDir.z * w0 + targetDir.z * w1,
+    });
+  }
+  const ref = Math.abs(curDir.y) < 0.9 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
+  const ortho = normalize3({
+    x: curDir.y * ref.z - curDir.z * ref.y,
+    y: curDir.z * ref.x - curDir.x * ref.z,
+    z: curDir.x * ref.y - curDir.y * ref.x,
+  });
+  const c = Math.cos(maxAngle);
+  const s = Math.sin(maxAngle);
+  return normalize3({
+    x: curDir.x * c + ortho.x * s,
+    y: curDir.y * c + ortho.y * s,
+    z: curDir.z * c + ortho.z * s,
+  });
+}
+
+/**
+ * Authoritative pure-TypeScript match simulation engine.
+ * Drives the full turn state machine, all 26 weapons & tools, hazards, mines, crates, wind, and Sudden Death.
+ */
+export class MatchEngine {
+  readonly grid: VoxelGrid;
+  readonly config: MatchConfig;
+  readonly fog: FogOfWar;
+
+  phase: TurnPhase = 'TURN_INTRO';
+  roundNumber = 1;
+  turnCount = 0;
+  waterLevel = INITIAL_WATER_LEVEL;
+  wind: { x: number; z: number; strength: number; angle: number } = {
+    x: 0,
+    z: 0,
+    strength: 0,
+    angle: 0,
+  };
+
+  teams: TeamState[] = [];
+  units: UnitState[] = [];
+  projectiles: ProjectileState[] = [];
+  mines: MineState[] = [];
+  crates: CrateState[] = [];
+
+  activeTeamIndex = 0;
+  activeUnitId: string | null = null;
+  selectedWeapon: WeaponId = 'bazooka';
+  fuseSeconds: number = WEAPONS.grenade.defaultFuse;
+  turnTimer: number;
+  retreatTimer = 0;
+  phaseTimer = TURN_INTRO_DURATION;
+  chargeRatio = 0;
+  isCharging = false;
+  shotgunShotsLeft: number = WEAPONS.shotgun.shotsPerTurn;
+  activeTool: ActiveToolState | null = null;
+  jetpackUsedThisTurn = false;
+  homingTarget: Vec3 | null = null;
+  suddenDeathActive = false;
+  winnerTeamIndex: number | null = null;
+  isDraw = false;
+  stats: MatchStats;
+
+  private readonly rng: () => number;
+  private readonly events: SimEvent[] = [];
+  private readonly hazards = new HazardSystem();
+  private nextEntitySeq = 1;
+  private prevFireHeld = false;
+  private chargeSuppressed = false;
+  private shotgunPendingSecondShot = false;
+  private activeUnitDamagedThisTurn = false;
+  private resolveIdleTimer = 0;
+
+  constructor(config: MatchConfig, existingGrid?: VoxelGrid) {
+    this.config = config;
+    this.turnTimer = config.turnSeconds;
+    this.rng = createRng(`${config.seed}:match`);
+
+    const mapPreset = getMapSizePreset(config.mapSize);
+    this.waterLevel =
+      config.customWaterLevel !== undefined && Number.isFinite(config.customWaterLevel)
+        ? clamp(config.customWaterLevel, CUSTOM_WATER_MIN, CUSTOM_WATER_MAX)
+        : existingGrid
+          ? config.mapSize
+            ? mapPreset.initialWaterLevel
+            : INITIAL_WATER_LEVEL
+          : mapPreset.initialWaterLevel;
+
+    if (existingGrid) {
+      this.grid = existingGrid;
+    } else {
+      this.grid = new VoxelGrid(mapPreset.sizeX, mapPreset.sizeY, mapPreset.sizeZ);
+      generateIsland(this.grid, {
+        seed: config.seed,
+        preset: config.preset,
+        biome: config.biome,
+        waterLevel: this.waterLevel,
+      });
+    }
+
+    this.teams = config.teams.map((tc, index) => ({
+      index,
+      name: tc.name,
+      color: tc.color,
+      isCpu: tc.isCpu,
+      cpuDifficulty: tc.cpuDifficulty,
+      ammo: createInitialTeamAmmo(),
+      nextUnitCursor: 0,
+    }));
+
+    this.stats = {
+      totalDamageByTeam: this.teams.map(() => 0),
+      biggestSingleHit: { unitName: '', damage: 0 },
+      drownings: 0,
+      shotsFired: 0,
+      cratesCollected: 0,
+    };
+
+    this.spawnInitialUnits();
+    this.fog = new FogOfWar(
+      this.teams.length,
+      Boolean(config.fogOfWar),
+      (config.fogVisionRadius ?? DEFAULT_FOG_VISION_RADIUS) * mapPreset.fogVisionScale,
+      this.grid.sizeX,
+      this.grid.sizeZ,
+    );
+    this.fog.update(this.units, this.projectiles, this.waterLevel, 0);
+    this.rollWind();
+
+    const aliveTeams = this.getAliveTeamIndices();
+    if (aliveTeams.length <= 1) {
+      this.checkMatchOver();
+    } else {
+      this.activeTeamIndex = aliveTeams[0];
+      this.activeUnitId = this.pickNextAliveUnit(this.activeTeamIndex);
+      this.beginTurnIntro();
+    }
+  }
+
+  private nextId(prefix: string): string {
+    const id = `${prefix}_${this.nextEntitySeq}`;
+    this.nextEntitySeq++;
+    return id;
+  }
+
+  private validateCustomSpawnPin(pin: CustomSpawnPin): Vec3 | null {
+    if (!Number.isFinite(pin.x) || !Number.isFinite(pin.y) || !Number.isFinite(pin.z)) {
+      return null;
+    }
+    const gx = Math.floor(pin.x);
+    const gy = Math.round(pin.y);
+    const gz = Math.floor(pin.z);
+
+    if (gx < 2 || gx > this.grid.sizeX - 3 || gz < 2 || gz > this.grid.sizeZ - 3) {
+      return null;
+    }
+    if (gy < this.waterLevel + 0.5 || gy + 3 >= this.grid.sizeY) {
+      return null;
+    }
+    if (!this.grid.isSolid(gx, gy - 1, gz)) {
+      return null;
+    }
+    for (let dy = 0; dy < 3; dy++) {
+      if (this.grid.get(gx, gy + dy, gz) !== VoxelMaterial.AIR) {
+        return null;
+      }
+    }
+
+    return { x: gx + 0.5, y: gy, z: gz + 0.5 };
+  }
+
+  private spawnInitialUnits(): void {
+    const interleavedSlots: Array<{ teamIndex: number; nationId: string; slot: number }> = [];
+    let maxTeamSize = 0;
+    for (const tc of this.config.teams) {
+      if (tc.nations.length > maxTeamSize) maxTeamSize = tc.nations.length;
+    }
+
+    for (let slot = 0; slot < maxTeamSize; slot++) {
+      for (let teamIndex = 0; teamIndex < this.config.teams.length; teamIndex++) {
+        const nations = this.config.teams[teamIndex].nations;
+        if (slot < nations.length) {
+          interleavedSlots.push({ teamIndex, nationId: nations[slot], slot });
+        }
+      }
+    }
+
+    const totalUnits = interleavedSlots.length;
+    const assignedPoints: Array<Vec3 | null> = new Array(totalUnits).fill(null);
+    const assignedCustomPoints: Vec3[] = [];
+
+    const rawCustomSpawns = this.config.customSpawns;
+    if (rawCustomSpawns && rawCustomSpawns.length > 0) {
+      const validPins: Array<{ pos: Vec3; teamIndex: number | null }> = [];
+      for (const pin of rawCustomSpawns) {
+        const pos = this.validateCustomSpawnPin(pin);
+        if (pos) {
+          validPins.push({ pos, teamIndex: pin.teamIndex });
+        }
+      }
+
+      const pinUsed = new Uint8Array(validPins.length);
+
+      // Assign team-matched pins first
+      for (let i = 0; i < totalUnits; i++) {
+        const teamIndex = interleavedSlots[i].teamIndex;
+        for (let p = 0; p < validPins.length; p++) {
+          if (pinUsed[p] === 0 && validPins[p].teamIndex === teamIndex) {
+            pinUsed[p] = 1;
+            assignedPoints[i] = validPins[p].pos;
+            assignedCustomPoints.push(validPins[p].pos);
+            break;
+          }
+        }
+      }
+
+      // Then assign Any-Team pins (teamIndex === null)
+      for (let i = 0; i < totalUnits; i++) {
+        if (assignedPoints[i] !== null) continue;
+        for (let p = 0; p < validPins.length; p++) {
+          if (pinUsed[p] === 0 && validPins[p].teamIndex === null) {
+            pinUsed[p] = 1;
+            assignedPoints[i] = validPins[p].pos;
+            assignedCustomPoints.push(validPins[p].pos);
+            break;
+          }
+        }
+      }
+    }
+
+    const hasUnassigned = assignedPoints.some((p) => p === null);
+    if (hasUnassigned) {
+      const requestCount = assignedCustomPoints.length > 0 ? totalUnits + 8 : totalUnits;
+      const autoCandidates = findSpawnPoints(this.grid, requestCount, this.waterLevel, this.rng);
+      const minCustomSpacing = 4;
+
+      let candidateIdx = 0;
+      for (let i = 0; i < totalUnits; i++) {
+        if (assignedPoints[i] !== null) continue;
+
+        let picked: Vec3 | null = null;
+        while (candidateIdx < autoCandidates.length) {
+          const cand = autoCandidates[candidateIdx++];
+          let tooClose = false;
+          for (const cp of assignedCustomPoints) {
+            if (Math.hypot(cand.x - cp.x, cand.z - cp.z) < minCustomSpacing) {
+              tooClose = true;
+              break;
+            }
+          }
+          if (!tooClose) {
+            picked = cand;
+            break;
+          }
+        }
+
+        assignedPoints[i] = picked ?? this.fallbackSpawnPoint(i);
+      }
+    }
+
+    const centerX = this.grid.sizeX * 0.5;
+    const centerZ = this.grid.sizeZ * 0.5;
+
+    for (let i = 0; i < totalUnits; i++) {
+      const entry = interleavedSlots[i];
+      const nation = getNationDef(entry.nationId);
+      const sp = assignedPoints[i] ?? this.fallbackSpawnPoint(i);
+      const pos: Vec3 = {
+        x: sp.x,
+        y: sp.y + UNIT_COLLISION_RADIUS,
+        z: sp.z,
+      };
+      const facingYaw = Math.atan2(centerX - pos.x, centerZ - pos.z);
+
+      this.units.push({
+        id: `t${entry.teamIndex}_u${entry.slot}`,
+        teamIndex: entry.teamIndex,
+        nationId: nation.id,
+        name: nation.name,
+        hp: UNIT_START_HP,
+        maxHp: UNIT_MAX_HP,
+        alive: true,
+        poisoned: false,
+        pos,
+        vel: { x: 0, y: 0, z: 0 },
+        yaw: facingYaw,
+        aimYaw: facingYaw,
+        aimPitch: 0,
+        grounded: true,
+        settled: true,
+        sleepTimer: 0,
+        fallStartY: pos.y,
+        eyeState: 'idle',
+        hurtTimer: 0,
+        capsuleRadius: nation.capsuleRadius,
+        capsuleHeight: nation.capsuleHeight,
+      });
+    }
+  }
+
+  private fallbackSpawnPoint(index: number): Vec3 {
+    const x = clamp(Math.floor(this.grid.sizeX * 0.5) + ((index % 5) - 2) * 4, 8, this.grid.sizeX - 9);
+    const z = clamp(Math.floor(this.grid.sizeZ * 0.5) + (Math.floor(index / 5) - 1) * 4, 8, this.grid.sizeZ - 9);
+    const sy = Math.max(Math.ceil(this.waterLevel + 2), this.grid.getSurfaceY(x, z));
+    return { x: x + 0.5, y: sy + 1, z: z + 0.5 };
+  }
+
+  private rollWind(): void {
+    const angle = this.rng() * Math.PI * 2;
+    const strength = this.rng() * MAX_WIND_STRENGTH;
+    this.wind = {
+      x: Math.cos(angle) * strength,
+      z: Math.sin(angle) * strength,
+      strength,
+      angle,
+    };
+  }
+
+  private pickNextAliveUnit(teamIndex: number): string | null {
+    const team = this.teams[teamIndex];
+    if (!team) return null;
+    const teamUnits = this.units.filter((u) => u.teamIndex === teamIndex);
+    if (teamUnits.length === 0) return null;
+
+    for (let offset = 0; offset < teamUnits.length; offset++) {
+      const idx = (team.nextUnitCursor + offset) % teamUnits.length;
+      if (teamUnits[idx].alive) {
+        team.nextUnitCursor = (idx + 1) % teamUnits.length;
+        return teamUnits[idx].id;
+      }
+    }
+    return null;
+  }
+
+  private beginTurnIntro(): void {
+    this.phase = 'TURN_INTRO';
+    this.phaseTimer = TURN_INTRO_DURATION;
+    this.isCharging = false;
+    this.chargeRatio = 0;
+    this.shotgunPendingSecondShot = false;
+    this.activeUnitDamagedThisTurn = false;
+    this.chargeSuppressed = false;
+    this.activeTool = null;
+    this.jetpackUsedThisTurn = false;
+    this.homingTarget = null;
+
+    if (this.activeUnitId) {
+      this.events.push({
+        type: 'TURN_STARTED',
+        teamIndex: this.activeTeamIndex,
+        unitId: this.activeUnitId,
+        roundNumber: this.roundNumber,
+      });
+    }
+  }
+
+  private enterActing(resetTurnTimer: boolean): void {
+    this.phase = 'ACTING';
+    this.isCharging = false;
+    this.chargeRatio = 0;
+    this.chargeSuppressed = false;
+
+    if (resetTurnTimer) {
+      this.turnTimer = this.config.turnSeconds;
+      this.shotgunShotsLeft = WEAPONS.shotgun.shotsPerTurn;
+      this.shotgunPendingSecondShot = false;
+      const team = this.teams[this.activeTeamIndex];
+      if (team && team.ammo[this.selectedWeapon] <= 0) {
+        this.selectedWeapon = 'bazooka';
+      }
+    }
+  }
+
+  private enterRetreat(seconds: number): void {
+    this.phase = 'RETREAT';
+    this.retreatTimer = seconds;
+    this.isCharging = false;
+    this.chargeRatio = 0;
+    this.activeTool = null;
+  }
+
+  private enterResolving(): void {
+    this.phase = 'RESOLVING';
+    this.isCharging = false;
+    this.chargeRatio = 0;
+    this.activeTool = null;
+    this.resolveIdleTimer = 0;
+  }
+
+  private enterTurnEnd(): void {
+    this.phase = 'TURN_END';
+    this.phaseTimer = TURN_END_DURATION;
+    this.isCharging = false;
+    this.chargeRatio = 0;
+    this.activeTool = null;
+    this.shotgunPendingSecondShot = false;
+
+    this.hazards.applyTurnEndPoisonTicks(this.units, (unit, damage) => {
+      unit.eyeState = 'hurt';
+      this.events.push({
+        type: 'UNIT_DAMAGED',
+        unitId: unit.id,
+        pos: { ...unit.pos },
+        damage,
+        killed: false,
+        source: 'poison',
+      });
+      this.events.push({
+        type: 'POISON_TICK',
+        unitId: unit.id,
+        pos: { ...unit.pos },
+        amount: damage,
+      });
+    });
+  }
+
+  private isWeaponSwitchLocked(): boolean {
+    if (
+      this.phase === 'RETREAT' ||
+      this.phase === 'RESOLVING' ||
+      this.phase === 'TURN_END' ||
+      this.phase === 'CRATE_DROP' ||
+      this.phase === 'MATCH_OVER'
+    ) {
+      return true;
+    }
+    if (this.isCharging) return true;
+    if (this.activeTool !== null) return true;
+    if (
+      this.phase === 'ACTING' &&
+      this.selectedWeapon === 'shotgun' &&
+      this.shotgunShotsLeft < WEAPONS.shotgun.shotsPerTurn
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  selectWeapon(weapon: WeaponId): void {
+    if (this.isWeaponSwitchLocked()) return;
+    if (weapon === 'jetpack' && this.jetpackUsedThisTurn && this.activeTool?.kind !== 'jetpack') {
+      return;
+    }
+    const team = this.teams[this.activeTeamIndex];
+    if (!team || team.ammo[weapon] <= 0) return;
+    this.selectedWeapon = weapon;
+  }
+
+  cycleWeapon(delta: number): void {
+    if (this.isWeaponSwitchLocked() || delta === 0) return;
+    const team = this.teams[this.activeTeamIndex];
+    if (!team) return;
+
+    const step = delta > 0 ? 1 : -1;
+    const len = WEAPON_ORDER.length;
+    const startIdx = WEAPON_ORDER.indexOf(this.selectedWeapon);
+    const baseIdx = startIdx >= 0 ? startIdx : 0;
+
+    for (let i = 1; i <= len; i++) {
+      const nextIdx = (baseIdx + step * i + len * 10) % len;
+      const candidate = WEAPON_ORDER[nextIdx];
+      if (candidate === 'jetpack' && this.jetpackUsedThisTurn && this.activeTool?.kind !== 'jetpack') {
+        continue;
+      }
+      if (team.ammo[candidate] > 0) {
+        this.selectedWeapon = candidate;
+        return;
+      }
+    }
+  }
+
+  cycleFuse(): void {
+    if (this.phase === 'MATCH_OVER') return;
+    this.fuseSeconds = (this.fuseSeconds % 5) + 1;
+  }
+
+  skipTurn(): void {
+    if (this.phase !== 'ACTING' && this.phase !== 'TURN_INTRO') return;
+    this.cancelCharge();
+    this.activeTool = null;
+    this.shotgunPendingSecondShot = false;
+    this.enterTurnEnd();
+  }
+
+  cancelCharge(): void {
+    if (this.isCharging) {
+      this.isCharging = false;
+      this.chargeRatio = 0;
+      if (this.prevFireHeld) {
+        this.chargeSuppressed = true;
+      }
+    }
+  }
+
+  setHomingTarget(target: Vec3): void {
+    this.homingTarget = { x: target.x, y: target.y, z: target.z };
+  }
+
+  clearHomingTarget(): void {
+    this.homingTarget = null;
+  }
+
+  detachJetpack(): boolean {
+    if (this.phase !== 'ACTING' || this.activeTool?.kind !== 'jetpack') {
+      return false;
+    }
+    this.activeTool = null;
+    if (this.prevFireHeld) {
+      this.chargeSuppressed = true;
+    }
+    const team = this.teams[this.activeTeamIndex];
+    if (team && this.selectedWeapon === 'jetpack') {
+      this.selectedWeapon = 'bazooka';
+    }
+    return true;
+  }
+
+  validateTeleportTarget(
+    hitPoint: Vec3,
+    hitNormal: Vec3,
+    viewerTeam: number | null,
+  ): { valid: boolean; landingPos: Vec3 } {
+    const gx = Math.floor(hitPoint.x);
+    const gy = Math.round(hitPoint.y);
+    const gz = Math.floor(hitPoint.z);
+    const landingPos: Vec3 = {
+      x: gx + 0.5,
+      y: gy + UNIT_COLLISION_RADIUS,
+      z: gz + 0.5,
+    };
+
+    if (hitNormal.y <= 0.5) return { valid: false, landingPos };
+    if (gx < 2 || gx >= this.grid.sizeX - 2 || gz < 2 || gz >= this.grid.sizeZ - 2) {
+      return { valid: false, landingPos };
+    }
+    if (gy < this.waterLevel + 0.5 || gy + 3 >= this.grid.sizeY) {
+      return { valid: false, landingPos };
+    }
+    if (!this.grid.isSolid(gx, gy - 1, gz)) {
+      return { valid: false, landingPos };
+    }
+    for (let dy = 0; dy < 3; dy++) {
+      if (this.grid.isSolid(gx, gy + dy, gz)) {
+        return { valid: false, landingPos };
+      }
+    }
+    if (this.fog.enabled && !this.fog.isPointExplored(viewerTeam, landingPos)) {
+      return { valid: false, landingPos };
+    }
+
+    return { valid: true, landingPos };
+  }
+
+  executeTeleport(hitPoint: Vec3, hitNormal: Vec3): boolean {
+    if (this.phase !== 'ACTING' || this.selectedWeapon !== 'teleport' || this.activeTool !== null) {
+      return false;
+    }
+    const active = this.getActiveUnit();
+    const team = this.teams[this.activeTeamIndex];
+    if (!active || !active.alive || !team || team.ammo.teleport <= 0) {
+      return false;
+    }
+    const check = this.validateTeleportTarget(hitPoint, hitNormal, active.teamIndex);
+    if (!check.valid) return false;
+
+    if (Number.isFinite(team.ammo.teleport)) {
+      team.ammo.teleport--;
+    }
+
+    const from = { ...active.pos };
+    active.pos = { ...check.landingPos };
+    active.vel = { x: 0, y: 0, z: 0 };
+    active.grounded = true;
+    active.settled = true;
+    active.fallStartY = active.pos.y;
+
+    this.stats.shotsFired++;
+    this.events.push({
+      type: 'TELEPORT',
+      unitId: active.id,
+      from,
+      to: { ...active.pos },
+    });
+    this.emitQuip(active, 'fire');
+    this.enterTurnEnd();
+    return true;
+  }
+
+  fireAirstrike(target: Vec3, sweepYaw: number): boolean {
+    if (this.phase !== 'ACTING' || this.activeTool !== null) return false;
+    if (this.selectedWeapon !== 'airstrike') return false;
+    if (
+      !Number.isFinite(target.x) ||
+      !Number.isFinite(target.y) ||
+      !Number.isFinite(target.z) ||
+      !Number.isFinite(sweepYaw) ||
+      target.x < 0 ||
+      target.x >= this.grid.sizeX ||
+      target.z < 0 ||
+      target.z >= this.grid.sizeZ
+    ) {
+      return false;
+    }
+
+    const active = this.getActiveUnit();
+    const team = this.teams[this.activeTeamIndex];
+    if (!active || !active.alive || !team || team.ammo.airstrike <= 0) {
+      return false;
+    }
+
+    team.ammo.airstrike--;
+    const def = WEAPONS.airstrike;
+    const sx = Math.sin(sweepYaw);
+    const sz = Math.cos(sweepYaw);
+    const half = (AIRSTRIKE_BOMB_COUNT - 1) * 0.5;
+
+    for (let i = 0; i < AIRSTRIKE_BOMB_COUNT; i++) {
+      const offset = (i - half) * AIRSTRIKE_SPACING;
+      this.projectiles.push({
+        id: this.nextId('air'),
+        weaponId: 'airstrike',
+        ownerId: active.id,
+        pos: {
+          x: target.x + sx * offset,
+          y: this.grid.sizeY + 11,
+          z: target.z + sz * offset,
+        },
+        vel: { x: 0, y: AIRSTRIKE_DROP_SPEED, z: 0 },
+        fuse: DEFAULT_SAFETY_FUSE,
+        age: 0,
+        bounces: false,
+        bounceRestitution: 0,
+        windFactor: def.windFactor,
+        blastRadius: def.blastRadius,
+        maxDamage: def.maxDamage,
+        knockbackStrength: def.knockbackStrength,
+      });
+    }
+
+    this.stats.shotsFired++;
+    this.events.push({
+      type: 'WEAPON_FIRED',
+      unitId: active.id,
+      weaponId: 'airstrike',
+      pos: { ...active.pos },
+    });
+    this.emitQuip(active, 'fire');
+    this.enterResolving();
+    return true;
+  }
+
+  fireNapalmStrike(target: Vec3, sweepYaw: number): boolean {
+    if (this.phase !== 'ACTING' || this.activeTool !== null) return false;
+    if (this.selectedWeapon !== 'napalm_strike') return false;
+    if (
+      !Number.isFinite(target.x) ||
+      !Number.isFinite(target.y) ||
+      !Number.isFinite(target.z) ||
+      target.x < 0 ||
+      target.x >= this.grid.sizeX ||
+      target.z < 0 ||
+      target.z >= this.grid.sizeZ
+    ) {
+      return false;
+    }
+
+    const active = this.getActiveUnit();
+    const team = this.teams[this.activeTeamIndex];
+    if (!active || !active.alive || !team || team.ammo.napalm_strike <= 0) {
+      return false;
+    }
+
+    if (Number.isFinite(team.ammo.napalm_strike)) {
+      team.ammo.napalm_strike--;
+    }
+    const def = WEAPONS.napalm_strike;
+    const sx = Math.sin(sweepYaw);
+    const sz = Math.cos(sweepYaw);
+    const half = (AIRSTRIKE_BOMB_COUNT - 1) * 0.5;
+
+    for (let i = 0; i < AIRSTRIKE_BOMB_COUNT; i++) {
+      const offset = (i - half) * AIRSTRIKE_SPACING;
+      this.projectiles.push({
+        id: this.nextId('napalm'),
+        weaponId: 'napalm_strike',
+        ownerId: active.id,
+        pos: {
+          x: target.x + sx * offset,
+          y: this.grid.sizeY - 2,
+          z: target.z + sz * offset,
+        },
+        vel: { x: 0, y: AIRSTRIKE_DROP_SPEED, z: 0 },
+        fuse: DEFAULT_SAFETY_FUSE,
+        age: 0,
+        bounces: false,
+        bounceRestitution: 0,
+        windFactor: def.windFactor,
+        blastRadius: def.blastRadius,
+        maxDamage: def.maxDamage,
+        knockbackStrength: def.knockbackStrength,
+        isNapalmCanister: true,
+      });
+    }
+
+    this.stats.shotsFired++;
+    this.events.push({
+      type: 'WEAPON_FIRED',
+      unitId: active.id,
+      weaponId: 'napalm_strike',
+      pos: { ...active.pos },
+    });
+    this.emitQuip(active, 'fire');
+    this.enterResolving();
+    return true;
+  }
+
+  get fireEmbers(): readonly FireEmberState[] {
+    return this.hazards.fireEmbers;
+  }
+
+  get gasClouds(): readonly GasCloudState[] {
+    return this.hazards.gasClouds;
+  }
+
+  getHazardFocusPoint(): Vec3 | null {
+    return this.hazards.getFocusCentroid();
+  }
+
+  drainEvents(): SimEvent[] {
+    if (this.events.length === 0) return [];
+    const drained = this.events.slice();
+    this.events.length = 0;
+    return drained;
+  }
+
+  getActiveUnit(): UnitState | null {
+    if (!this.activeUnitId) return null;
+    return this.units.find((u) => u.id === this.activeUnitId) ?? null;
+  }
+
+  getTeamTotalHp(teamIndex: number): number {
+    let total = 0;
+    for (const u of this.units) {
+      if (u.alive && u.teamIndex === teamIndex) {
+        total += u.hp;
+      }
+    }
+    return total;
+  }
+
+  getAliveTeamIndices(): number[] {
+    const alive: number[] = [];
+    for (const team of this.teams) {
+      if (this.units.some((u) => u.alive && u.teamIndex === team.index)) {
+        alive.push(team.index);
+      }
+    }
+    return alive;
+  }
+
+  getViewerTeamIndex(): number | null {
+    return this.fog.getViewerTeamIndex(this.teams, this.activeTeamIndex, this.phase);
+  }
+
+  step(input: PlayerInput, dt: number = FIXED_DT): void {
+    if (this.phase === 'MATCH_OVER' || dt <= 0) {
+      return;
+    }
+
+    if (!input.fireHeld) {
+      this.chargeSuppressed = false;
+    }
+
+    switch (this.phase) {
+      case 'CRATE_DROP':
+        this.stepCrateDrop(dt);
+        break;
+      case 'TURN_INTRO':
+        this.stepTurnIntro(dt);
+        break;
+      case 'ACTING':
+        this.stepActing(input, dt);
+        break;
+      case 'RETREAT':
+        this.stepRetreat(input, dt);
+        break;
+      case 'RESOLVING':
+        this.stepResolving(dt);
+        break;
+      case 'TURN_END':
+        this.stepTurnEnd(dt);
+        break;
+    }
+
+    this.updateUnitEyes(dt);
+    this.fog.update(this.units, this.projectiles, this.waterLevel, dt);
+    this.prevFireHeld = input.fireHeld;
+  }
+
+  private stepCrateDrop(dt: number): void {
+    this.phaseTimer -= dt;
+    let anyParachuting = false;
+
+    for (let i = this.crates.length - 1; i >= 0; i--) {
+      const crate = this.crates[i];
+      if (!crate.parachuting) continue;
+
+      crate.vel.x = 0;
+      crate.vel.y = -CRATE_PARACHUTE_SPEED;
+      crate.vel.z = 0;
+      crate.pos.y -= CRATE_PARACHUTE_SPEED * dt;
+
+      if (crate.pos.y < this.waterLevel) {
+        this.events.push({ type: 'SPLASH', pos: { ...crate.pos } });
+        this.crates.splice(i, 1);
+        continue;
+      }
+
+      const surfaceY = this.grid.getSurfaceY(crate.pos.x, crate.pos.z);
+      const landingCenterY = surfaceY >= 0 ? surfaceY + 1 + CRATE_RADIUS : -Infinity;
+
+      if (
+        (surfaceY >= 0 && crate.pos.y <= landingCenterY) ||
+        this.grid.isSolid(crate.pos.x, crate.pos.y - CRATE_RADIUS, crate.pos.z)
+      ) {
+        if (surfaceY >= 0) {
+          crate.pos.y = landingCenterY;
+        }
+        crate.vel.y = 0;
+        crate.parachuting = false;
+        crate.grounded = true;
+      } else {
+        anyParachuting = true;
+      }
+    }
+
+    this.stepAllUnits({ x: 0, z: 0 }, false, dt);
+
+    if (!anyParachuting || this.phaseTimer <= 0) {
+      for (let i = this.crates.length - 1; i >= 0; i--) {
+        const crate = this.crates[i];
+        if (!crate.parachuting) continue;
+        const surfaceY = this.grid.getSurfaceY(crate.pos.x, crate.pos.z);
+        crate.parachuting = false;
+        crate.vel = { x: 0, y: 0, z: 0 };
+        if (surfaceY >= 0 && surfaceY + 1 >= this.waterLevel) {
+          crate.pos.y = surfaceY + 1 + CRATE_RADIUS;
+          crate.grounded = true;
+        } else {
+          this.events.push({ type: 'SPLASH', pos: { ...crate.pos } });
+          this.crates.splice(i, 1);
+        }
+      }
+      this.beginTurnIntro();
+    }
+  }
+
+  private stepTurnIntro(dt: number): void {
+    this.phaseTimer -= dt;
+    this.stepAllUnits({ x: 0, z: 0 }, false, dt);
+    this.stepMines(dt, false);
+    this.stepCrates(dt);
+
+    const active = this.getActiveUnit();
+    if (!active || !active.alive) {
+      this.enterTurnEnd();
+      return;
+    }
+
+    if (this.phaseTimer <= 0) {
+      this.enterActing(true);
+    }
+  }
+
+  private stepActing(input: PlayerInput, dt: number): void {
+    const active = this.getActiveUnit();
+    if (!active || !active.alive) {
+      this.activeTool = null;
+      this.enterTurnEnd();
+      return;
+    }
+
+    if (this.activeTool?.kind !== 'smg') {
+      this.turnTimer = Math.max(0, this.turnTimer - dt);
+    }
+
+    if (this.activeTool !== null) {
+      this.stepActiveTool(active, input, dt);
+      return;
+    }
+
+    // Aiming & motion heading
+    this.applyUnitLookAndHeading(active, input, dt, !this.isCharging);
+
+    // Step movement (hold still while charging a shot)
+    const moveDir = this.isCharging ? { x: 0, z: 0 } : { x: input.moveX, z: input.moveZ };
+    const jump = this.isCharging ? false : input.jump;
+    const activeHpBefore = active.hp;
+    const unitStep = this.stepAllUnits(moveDir, jump, dt);
+
+    // Step crates & pickups
+    this.stepCrates(dt);
+    this.checkCratePickups();
+
+    // Step mines (gravity, water splash, proximity trigger)
+    const mineTriggered = this.stepMines(dt, true);
+
+    const activeDamaged = unitStep.activeDamaged || active.hp < activeHpBefore || !active.alive;
+    if (activeDamaged) {
+      this.activeUnitDamagedThisTurn = true;
+      this.shotgunPendingSecondShot = false;
+      this.cancelCharge();
+      this.enterResolving();
+      return;
+    }
+
+    if (mineTriggered) {
+      this.shotgunPendingSecondShot = false;
+      this.cancelCharge();
+      this.enterRetreat(MINE_FUSE_TIME);
+      return;
+    }
+
+    // Turn timer expiry
+    if (this.turnTimer <= 0) {
+      if (this.isCharging) {
+        this.releaseChargedWeapon(active);
+      } else {
+        this.shotgunPendingSecondShot = false;
+        this.enterTurnEnd();
+      }
+      return;
+    }
+
+    // Weapon charging & firing
+    this.handleActingWeaponInput(active, input, dt);
+  }
+
+  private applyUnitLookAndHeading(
+    unit: UnitState,
+    input: PlayerInput,
+    dt: number,
+    allowMoveHeading: boolean,
+  ): void {
+    if (allowMoveHeading && Math.hypot(input.moveX, input.moveZ) > 0.01) {
+      const targetYaw = Math.atan2(input.moveX, input.moveZ);
+      const blend = Math.min(1, 12 * dt);
+      unit.yaw = wrapAngle(unit.yaw + wrapAngle(targetYaw - unit.yaw) * blend);
+      unit.aimYaw = wrapAngle(unit.aimYaw + wrapAngle(targetYaw - unit.aimYaw) * blend);
+    }
+
+    if (input.aimDeltaYaw !== 0) {
+      unit.aimYaw = wrapAngle(unit.aimYaw + input.aimDeltaYaw);
+      unit.yaw = unit.aimYaw;
+    }
+
+    if (input.aimDeltaPitch !== 0) {
+      unit.aimPitch = clamp(unit.aimPitch + input.aimDeltaPitch, AIM_PITCH_MIN, AIM_PITCH_MAX);
+    } else {
+      unit.aimPitch = clamp(unit.aimPitch, AIM_PITCH_MIN, AIM_PITCH_MAX);
+    }
+  }
+
+  private handleActingWeaponInput(active: UnitState, input: PlayerInput, dt: number): void {
+    const team = this.teams[this.activeTeamIndex];
+    if (!team) return;
+
+    const weaponId = this.selectedWeapon;
+    const def = WEAPONS[weaponId];
+    if (team.ammo[weaponId] <= 0) return;
+
+    const firePressed = input.fireHeld && !this.prevFireHeld;
+
+    if (def.chargeable) {
+      if (input.fireHeld && !this.chargeSuppressed) {
+        this.isCharging = true;
+        this.chargeRatio = Math.min(1, this.chargeRatio + dt / CHARGE_DURATION);
+      } else if (this.isCharging && !input.fireHeld) {
+        this.releaseChargedWeapon(active);
+      }
+      return;
+    }
+
+    if (!firePressed) return;
+
+    switch (weaponId) {
+      case 'shotgun':
+        this.fireShotgun(active);
+        break;
+      case 'dynamite':
+        this.dropDynamite(active, team);
+        break;
+      case 'mine':
+        this.dropMine(active, team);
+        break;
+      case 'bat':
+        this.swingBat(active);
+        break;
+      case 'uppercut':
+        this.performUppercut(active);
+        break;
+      case 'poke':
+        this.performPoke(active);
+        break;
+      case 'battle_axe':
+        this.performBattleAxe(active, team);
+        break;
+      case 'smg':
+        if (Number.isFinite(team.ammo.smg)) {
+          team.ammo.smg--;
+        }
+        this.activeTool = {
+          kind: 'smg',
+          shotsRemaining: SMG_SHOT_COUNT,
+          shotCooldown: 0,
+          shotsFired: 0,
+        };
+        this.stats.shotsFired++;
+        this.events.push({
+          type: 'WEAPON_FIRED',
+          unitId: active.id,
+          weaponId: 'smg',
+          pos: { ...active.pos },
+        });
+        this.emitQuip(active, 'fire');
+        break;
+      case 'blowtorch':
+        if (Number.isFinite(team.ammo.blowtorch)) {
+          team.ammo.blowtorch--;
+        }
+        active.aimPitch = clamp(active.aimPitch, -BLOWTORCH_MAX_PITCH, BLOWTORCH_MAX_PITCH);
+        this.activeTool = {
+          kind: 'blowtorch',
+          timeLeft: BLOWTORCH_DURATION,
+          maxTime: BLOWTORCH_DURATION,
+          distSinceCarve: BLOWTORCH_CARVE_STEP,
+          burnCooldowns: {},
+        };
+        this.stats.shotsFired++;
+        this.events.push({
+          type: 'WEAPON_FIRED',
+          unitId: active.id,
+          weaponId: 'blowtorch',
+          pos: { ...active.pos },
+        });
+        this.emitQuip(active, 'fire');
+        break;
+      case 'drill':
+        if (Number.isFinite(team.ammo.drill)) {
+          team.ammo.drill--;
+        }
+        this.activeTool = {
+          kind: 'drill',
+          timeLeft: DRILL_DURATION,
+          maxTime: DRILL_DURATION,
+          distSinceCarve: DRILL_CARVE_STEP,
+        };
+        this.stats.shotsFired++;
+        this.events.push({
+          type: 'WEAPON_FIRED',
+          unitId: active.id,
+          weaponId: 'drill',
+          pos: { ...active.pos },
+        });
+        this.emitQuip(active, 'fire');
+        break;
+      case 'jetpack':
+        if (this.jetpackUsedThisTurn) break;
+        if (Number.isFinite(team.ammo.jetpack)) {
+          team.ammo.jetpack--;
+        }
+        this.jetpackUsedThisTurn = true;
+        this.activeTool = {
+          kind: 'jetpack',
+          fuel: JETPACK_MAX_FUEL,
+          maxFuel: JETPACK_MAX_FUEL,
+          thrusting: true,
+        };
+        this.events.push({
+          type: 'WEAPON_FIRED',
+          unitId: active.id,
+          weaponId: 'jetpack',
+          pos: { ...active.pos },
+        });
+        break;
+      case 'teleport':
+        // Fired explicitly via executeTeleport(hitPoint, hitNormal)
+        break;
+      case 'airstrike':
+        // Fired explicitly via fireAirstrike(target, sweepYaw)
+        break;
+      case 'napalm_strike':
+        // Fired explicitly via fireNapalmStrike(target, sweepYaw)
+        break;
+      case 'bazooka':
+      case 'mortar':
+      case 'homing':
+      case 'grenade':
+      case 'cluster':
+      case 'banana':
+      case 'holy_grenade':
+      case 'poland_rocket':
+      case 'molotov':
+      case 'mustard_gas':
+      case 'sticky_clay':
+        // Handled in chargeable branch above
+        break;
+      case 'sniper':
+        this.fireSniper(active, team);
+        break;
+    }
+  }
+
+  private stepActiveTool(active: UnitState, input: PlayerInput, dt: number): void {
+    const tool = this.activeTool;
+    if (!tool) return;
+
+    switch (tool.kind) {
+      case 'blowtorch':
+        this.stepBlowtorch(active, tool, input, dt);
+        break;
+      case 'drill':
+        this.stepDrill(active, tool, input, dt);
+        break;
+      case 'jetpack':
+        this.stepJetpack(active, tool, input, dt);
+        break;
+      case 'smg':
+        this.stepSmg(active, tool, input, dt);
+        break;
+    }
+  }
+
+  private stepSmg(
+    active: UnitState,
+    tool: Extract<ActiveToolState, { kind: 'smg' }>,
+    input: PlayerInput,
+    dt: number,
+  ): void {
+    this.applyUnitLookAndHeading(active, input, dt, false);
+
+    const activeHpBefore = active.hp;
+    const unitStep = this.stepAllUnits({ x: 0, z: 0 }, false, dt);
+    this.stepCrates(dt);
+    this.checkCratePickups();
+    this.stepMines(dt, true);
+
+    const activeDamaged = unitStep.activeDamaged || active.hp < activeHpBefore || !active.alive;
+    if (activeDamaged) {
+      this.activeTool = null;
+      this.activeUnitDamagedThisTurn = true;
+      this.enterResolving();
+      return;
+    }
+
+    const def = WEAPONS.smg;
+    tool.shotCooldown -= dt;
+    while (tool.shotsRemaining > 0 && tool.shotCooldown <= 0) {
+      const origin: Vec3 = {
+        x: active.pos.x,
+        y: active.pos.y + 0.35,
+        z: active.pos.z,
+      };
+      const jitterYaw = (this.rng() * 2 - 1) * SMG_SPREAD_RAD;
+      const jitterPitch = (this.rng() * 2 - 1) * SMG_SPREAD_RAD;
+      const shotDir = getAimDirection(
+        active.aimYaw + jitterYaw,
+        clamp(active.aimPitch + jitterPitch, AIM_PITCH_MIN, AIM_PITCH_MAX),
+      );
+
+      const voxelHit = raycastVoxels(this.grid, origin, shotDir, SMG_RANGE);
+      const unitHit = raycastUnits(this.units, origin, shotDir, SMG_RANGE, active.id);
+
+      const hitUnitFirst =
+        unitHit !== null && (!voxelHit.hit || unitHit.distance <= voxelHit.distance);
+      const traceEnd = hitUnitFirst && unitHit ? unitHit.point : voxelHit.point;
+
+      this.events.push({
+        type: 'SMG_TRACE',
+        from: { ...origin },
+        to: { ...traceEnd },
+      });
+
+      if (hitUnitFirst && unitHit) {
+        this.applyDirectDamage(unitHit.unit, def.maxDamage, active.teamIndex, 'smg');
+        const kbDir = normalize3({ x: shotDir.x, y: shotDir.y + 0.25, z: shotDir.z });
+        unitHit.unit.vel.x += kbDir.x * def.knockbackStrength;
+        unitHit.unit.vel.y += kbDir.y * def.knockbackStrength;
+        unitHit.unit.vel.z += kbDir.z * def.knockbackStrength;
+        unitHit.unit.grounded = false;
+        unitHit.unit.settled = false;
+        unitHit.unit.sleepTimer = 0;
+        unitHit.unit.fallStartY = unitHit.unit.pos.y;
+        this.triggerChainReactions(unitHit.point, def.blastRadius, active.teamIndex);
+      } else if (voxelHit.hit) {
+        this.grid.carveCrater(voxelHit.point, def.blastRadius);
+        this.revealExplosionToTeams(voxelHit.point, def.blastRadius, active.teamIndex);
+        this.triggerChainReactions(voxelHit.point, def.blastRadius, active.teamIndex);
+      }
+
+      active.aimPitch = clamp(active.aimPitch + SMG_RECOIL_PITCH, AIM_PITCH_MIN, AIM_PITCH_MAX);
+      tool.shotsRemaining--;
+      tool.shotsFired++;
+      tool.shotCooldown += SMG_SHOT_INTERVAL;
+
+      if (!active.alive || active.hp < activeHpBefore) {
+        this.activeTool = null;
+        this.activeUnitDamagedThisTurn = true;
+        this.enterResolving();
+        return;
+      }
+    }
+
+    if (tool.shotsRemaining <= 0) {
+      this.activeTool = null;
+      this.enterResolving();
+    }
+  }
+
+  private stepBlowtorch(
+    active: UnitState,
+    tool: Extract<ActiveToolState, { kind: 'blowtorch' }>,
+    input: PlayerInput,
+    dt: number,
+  ): void {
+    // Early stop on second edge-triggered fire press
+    if (input.fireHeld && !this.prevFireHeld) {
+      this.activeTool = null;
+      this.enterRetreat(WEAPONS.blowtorch.retreatSeconds);
+      return;
+    }
+
+    // Steer yaw via aimDeltaYaw + lateral input projected onto aimYaw's right vector (-cos(yaw), sin(yaw)); clamp pitch strictly to ±32°
+    const rightDot =
+      -Math.cos(active.aimYaw) * input.moveX + Math.sin(active.aimYaw) * input.moveZ;
+    const steerYaw = input.aimDeltaYaw - rightDot * BLOWTORCH_TURN_RATE * dt;
+    if (steerYaw !== 0) {
+      active.aimYaw = wrapAngle(active.aimYaw + steerYaw);
+      active.yaw = active.aimYaw;
+    }
+    active.aimPitch = clamp(
+      active.aimPitch + input.aimDeltaPitch,
+      -BLOWTORCH_MAX_PITCH,
+      BLOWTORCH_MAX_PITCH,
+    );
+
+    const dir = getAimDirection(active.aimYaw, active.aimPitch);
+    const stepDist = BLOWTORCH_SPEED * dt;
+
+    // Drive along carved centerline (overriding gravity so uphill tunnels climb smoothly)
+    active.pos.x = clamp(active.pos.x + dir.x * stepDist, 2, this.grid.sizeX - 3);
+    active.pos.y = clamp(
+      active.pos.y + dir.y * stepDist,
+      1 + UNIT_COLLISION_RADIUS,
+      this.grid.sizeY - 2,
+    );
+    active.pos.z = clamp(active.pos.z + dir.z * stepDist, 2, this.grid.sizeZ - 3);
+    active.vel = { x: 0, y: 0, z: 0 };
+    active.fallStartY = active.pos.y;
+    active.grounded = true;
+    active.settled = false;
+    active.sleepTimer = 0;
+
+    // Carve R=2.0 every 0.75 voxels ahead of the nozzle
+    tool.distSinceCarve += stepDist;
+    while (tool.distSinceCarve >= BLOWTORCH_CARVE_STEP) {
+      tool.distSinceCarve -= BLOWTORCH_CARVE_STEP;
+      const nozzleCenter: Vec3 = {
+        x: active.pos.x + dir.x * BLOWTORCH_NOZZLE_OFFSET,
+        y: active.pos.y + dir.y * BLOWTORCH_NOZZLE_OFFSET,
+        z: active.pos.z + dir.z * BLOWTORCH_NOZZLE_OFFSET,
+      };
+      const { carvedCount } = this.grid.carveCrater(nozzleCenter, BLOWTORCH_RADIUS);
+
+      // Open-air cliff breakout check
+      if (carvedCount === 0) {
+        const footProbe1 = this.grid.isSolid(
+          active.pos.x,
+          active.pos.y - UNIT_COLLISION_RADIUS - 0.6,
+          active.pos.z,
+        );
+        const footProbe2 = this.grid.isSolid(
+          active.pos.x,
+          active.pos.y - UNIT_COLLISION_RADIUS - 1.5,
+          active.pos.z,
+        );
+        if (!footProbe1 && !footProbe2) {
+          this.activeTool = null;
+          active.grounded = false;
+          active.settled = false;
+          active.fallStartY = active.pos.y;
+          this.enterResolving();
+          return;
+        }
+      }
+    }
+
+    // Offensive roast on nearby units with per-unit cooldown
+    for (const id of Object.keys(tool.burnCooldowns)) {
+      tool.burnCooldowns[id] = Math.max(0, tool.burnCooldowns[id] - dt);
+    }
+    for (const target of this.units) {
+      if (!target.alive || target.id === active.id) continue;
+      const dx = target.pos.x - active.pos.x;
+      const dy = target.pos.y - active.pos.y;
+      const dz = target.pos.z - active.pos.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist > BLOWTORCH_BURN_RANGE) continue;
+
+      if (dist > 1e-6) {
+        const dot = (dx * dir.x + dy * dir.y + dz * dir.z) / dist;
+        if (dot <= 0.35) continue;
+      }
+      if ((tool.burnCooldowns[target.id] ?? 0) > 0) continue;
+
+      this.applyDirectDamage(target, WEAPONS.blowtorch.maxDamage, active.teamIndex, 'blowtorch');
+      const pushDir = normalize3({ x: dir.x, y: dir.y + 0.35, z: dir.z });
+      target.vel.x += pushDir.x * WEAPONS.blowtorch.knockbackStrength;
+      target.vel.y += pushDir.y * WEAPONS.blowtorch.knockbackStrength;
+      target.vel.z += pushDir.z * WEAPONS.blowtorch.knockbackStrength;
+      target.grounded = false;
+      target.settled = false;
+      target.sleepTimer = 0;
+      target.fallStartY = target.pos.y;
+      tool.burnCooldowns[target.id] = BLOWTORCH_BURN_COOLDOWN;
+    }
+
+    this.events.push({
+      type: 'TOOL_TICK',
+      tool: 'blowtorch',
+      unitId: active.id,
+      pos: { ...active.pos },
+      dir: { ...dir },
+      active: true,
+    });
+
+    const activeHpBefore = active.hp;
+    this.stepAllUnits({ x: 0, z: 0 }, false, dt, true);
+    this.stepCrates(dt);
+    this.checkCratePickups();
+    const mineTriggered = this.stepMines(dt, true);
+
+    if (active.pos.y < this.waterLevel) {
+      this.activeTool = null;
+      this.drownUnit(active);
+      this.enterResolving();
+      return;
+    }
+
+    if (active.hp < activeHpBefore || !active.alive) {
+      this.activeUnitDamagedThisTurn = true;
+      this.activeTool = null;
+      this.enterResolving();
+      return;
+    }
+
+    if (mineTriggered) {
+      this.activeTool = null;
+      this.enterRetreat(MINE_FUSE_TIME);
+      return;
+    }
+
+    tool.timeLeft = Math.max(0, tool.timeLeft - dt);
+    if (tool.timeLeft <= 0) {
+      this.activeTool = null;
+      this.enterRetreat(WEAPONS.blowtorch.retreatSeconds);
+      return;
+    }
+
+    if (this.turnTimer <= 0) {
+      this.activeTool = null;
+      this.enterTurnEnd();
+    }
+  }
+
+  private stepDrill(
+    active: UnitState,
+    tool: Extract<ActiveToolState, { kind: 'drill' }>,
+    input: PlayerInput,
+    dt: number,
+  ): void {
+    // Early stop on second edge-triggered fire press
+    if (input.fireHeld && !this.prevFireHeld) {
+      this.activeTool = null;
+      this.enterRetreat(WEAPONS.drill.retreatSeconds);
+      return;
+    }
+
+    const stepDist = DRILL_SPEED * dt;
+    active.pos.y -= stepDist;
+    active.vel = { x: 0, y: 0, z: 0 };
+    active.fallStartY = active.pos.y;
+    active.grounded = true;
+    active.settled = false;
+    active.sleepTimer = 0;
+
+    // Safety auto-stop at bedrock or water buffer
+    const minSafeY = Math.max(1 + UNIT_COLLISION_RADIUS, this.waterLevel + 1.5);
+    if (active.pos.y <= minSafeY) {
+      active.pos.y = minSafeY;
+      active.fallStartY = active.pos.y;
+      this.activeTool = null;
+      this.enterRetreat(WEAPONS.drill.retreatSeconds);
+      return;
+    }
+
+    tool.distSinceCarve += stepDist;
+    while (tool.distSinceCarve >= DRILL_CARVE_STEP) {
+      tool.distSinceCarve -= DRILL_CARVE_STEP;
+      const keepFloorY = Math.ceil(this.waterLevel - 2.1);
+      const minCarveCenterY = keepFloorY + 0.5 + DRILL_RADIUS + 0.05;
+      const carveCenter: Vec3 = {
+        x: active.pos.x,
+        y: Math.max(active.pos.y - 0.6, minCarveCenterY),
+        z: active.pos.z,
+      };
+      const { carvedCount } = this.grid.carveCrater(carveCenter, DRILL_RADIUS);
+
+      // Open-air arch breakout check
+      if (carvedCount === 0) {
+        const footY = active.pos.y - UNIT_COLLISION_RADIUS;
+        const solidBelow1 = this.grid.isSolid(active.pos.x, footY - 0.6, active.pos.z);
+        const solidBelow2 = this.grid.isSolid(active.pos.x, footY - 1.5, active.pos.z);
+        if (!solidBelow1 && !solidBelow2) {
+          this.activeTool = null;
+          active.grounded = false;
+          active.settled = false;
+          active.fallStartY = active.pos.y;
+          this.enterResolving();
+          return;
+        }
+      }
+    }
+
+    this.events.push({
+      type: 'TOOL_TICK',
+      tool: 'drill',
+      unitId: active.id,
+      pos: { ...active.pos },
+      dir: { x: 0, y: -1, z: 0 },
+      active: true,
+    });
+
+    const activeHpBefore = active.hp;
+    this.stepAllUnits({ x: 0, z: 0 }, false, dt, true);
+    this.stepCrates(dt);
+    this.checkCratePickups();
+    const mineTriggered = this.stepMines(dt, true);
+
+    if (active.hp < activeHpBefore || !active.alive) {
+      this.activeUnitDamagedThisTurn = true;
+      this.activeTool = null;
+      this.enterResolving();
+      return;
+    }
+
+    if (mineTriggered) {
+      this.activeTool = null;
+      this.enterRetreat(MINE_FUSE_TIME);
+      return;
+    }
+
+    tool.timeLeft = Math.max(0, tool.timeLeft - dt);
+    if (tool.timeLeft <= 0) {
+      this.activeTool = null;
+      this.enterRetreat(WEAPONS.drill.retreatSeconds);
+      return;
+    }
+
+    if (this.turnTimer <= 0) {
+      this.activeTool = null;
+      this.enterTurnEnd();
+    }
+  }
+
+  private stepJetpack(
+    active: UnitState,
+    tool: Extract<ActiveToolState, { kind: 'jetpack' }>,
+    input: PlayerInput,
+    dt: number,
+  ): void {
+    this.applyUnitLookAndHeading(active, input, dt, true);
+
+    const thrusting = (input.fireHeld || input.jump) && tool.fuel > 0;
+    tool.thrusting = thrusting;
+
+    if (thrusting) {
+      tool.fuel = Math.max(0, tool.fuel - dt);
+      active.vel.y = Math.min(JETPACK_MAX_UP_SPEED, active.vel.y + JETPACK_THRUST_ACCEL * dt);
+      active.grounded = false;
+      active.settled = false;
+      active.sleepTimer = 0;
+    }
+
+    // Horizontal flight steering
+    const moveMag = Math.hypot(input.moveX, input.moveZ);
+    if (moveMag > 0.01) {
+      const targetVx = (input.moveX / moveMag) * JETPACK_STEER_SPEED;
+      const targetVz = (input.moveZ / moveMag) * JETPACK_STEER_SPEED;
+      const blend = Math.min(1, 10 * dt);
+      active.vel.x += (targetVx - active.vel.x) * blend;
+      active.vel.z += (targetVz - active.vel.z) * blend;
+      active.settled = false;
+      active.sleepTimer = 0;
+    } else if (!active.grounded) {
+      const airDamp = Math.exp(-2.5 * dt);
+      active.vel.x *= airDamp;
+      active.vel.z *= airDamp;
+    }
+
+    // Soft-landing protection whenever descending gently or climbing
+    if (active.vel.y >= -4) {
+      active.fallStartY = active.pos.y;
+    }
+
+    const activeHpBefore = active.hp;
+    const unitStep = this.stepAllUnits({ x: 0, z: 0 }, false, dt);
+
+    if (active.alive && active.vel.y >= -4) {
+      active.fallStartY = active.pos.y;
+    }
+
+    this.stepCrates(dt);
+    this.checkCratePickups();
+    const mineTriggered = this.stepMines(dt, true);
+
+    this.events.push({
+      type: 'TOOL_TICK',
+      tool: 'jetpack',
+      unitId: active.id,
+      pos: { ...active.pos },
+      dir: getAimDirection(active.aimYaw, active.aimPitch),
+      active: tool.thrusting,
+    });
+
+    const activeDamaged = unitStep.activeDamaged || active.hp < activeHpBefore || !active.alive;
+    if (activeDamaged) {
+      this.activeUnitDamagedThisTurn = true;
+      this.activeTool = null;
+      this.enterResolving();
+      return;
+    }
+
+    if (mineTriggered) {
+      this.activeTool = null;
+      this.enterRetreat(MINE_FUSE_TIME);
+      return;
+    }
+
+    if (tool.fuel <= 0) {
+      this.detachJetpack();
+      if (input.fireHeld) {
+        this.chargeSuppressed = true;
+      }
+      return;
+    }
+
+    if (this.turnTimer <= 0) {
+      this.activeTool = null;
+      if (!active.grounded) {
+        this.enterResolving();
+      } else {
+        this.enterTurnEnd();
+      }
+    }
+  }
+
+  private releaseChargedWeapon(active: UnitState): void {
+    const team = this.teams[this.activeTeamIndex];
+    const weaponId = this.selectedWeapon;
+    const def = WEAPONS[weaponId];
+    if (!team || team.ammo[weaponId] <= 0) {
+      this.isCharging = false;
+      this.chargeRatio = 0;
+      return;
+    }
+
+    if (Number.isFinite(team.ammo[weaponId])) {
+      team.ammo[weaponId]--;
+    }
+
+    if (weaponId === 'poland_rocket') {
+      const dist = def.minSpeed + (def.maxSpeed - def.minSpeed) * clamp(this.chargeRatio, 0, 1);
+      const wobbleX = (this.rng() * 2 - 1) * 3;
+      const wobbleZ = (this.rng() * 2 - 1) * 3;
+      const targetX = clamp(
+        active.pos.x + Math.sin(active.aimYaw) * dist + wobbleX,
+        4,
+        this.grid.sizeX - 5,
+      );
+      const targetZ = clamp(
+        active.pos.z + Math.cos(active.aimYaw) * dist + wobbleZ,
+        4,
+        this.grid.sizeZ - 5,
+      );
+      const surfaceY = this.grid.getSurfaceY(targetX, targetZ);
+      const targetY = surfaceY >= 0 ? surfaceY + 1 : this.waterLevel;
+      const spawnPos: Vec3 = {
+        x: active.pos.x,
+        y: active.pos.y + 1.2,
+        z: active.pos.z,
+      };
+
+      this.projectiles.push({
+        id: this.nextId('proj'),
+        weaponId,
+        ownerId: active.id,
+        pos: spawnPos,
+        vel: { x: 0, y: 26, z: 0 },
+        fuse: DEFAULT_SAFETY_FUSE,
+        age: 0,
+        bounces: false,
+        bounceRestitution: 0,
+        windFactor: 0,
+        blastRadius: def.blastRadius,
+        maxDamage: def.maxDamage,
+        knockbackStrength: def.knockbackStrength,
+        polandPhase: 'climb',
+        polandTarget: { x: targetX, y: targetY, z: targetZ },
+        polandSpinPhase: 0,
+        gravityScale: 0,
+      });
+
+      this.isCharging = false;
+      this.chargeRatio = 0;
+      this.stats.shotsFired++;
+      this.events.push({
+        type: 'WEAPON_FIRED',
+        unitId: active.id,
+        weaponId,
+        pos: { ...spawnPos },
+      });
+      this.events.push({
+        type: 'SPEECH',
+        unitId: active.id,
+        text: 'POLAN CAN INTO SPACE?!',
+        teamColor: team.color,
+      });
+      this.enterResolving();
+      return;
+    }
+
+    const aimDir = getAimDirection(active.aimYaw, active.aimPitch);
+    const speed = def.minSpeed + (def.maxSpeed - def.minSpeed) * clamp(this.chargeRatio, 0, 1);
+
+    const baseOrigin: Vec3 = {
+      x: active.pos.x,
+      y: active.pos.y + 0.35,
+      z: active.pos.z,
+    };
+    const offsetOrigin: Vec3 = {
+      x: baseOrigin.x + aimDir.x * 1.3,
+      y: baseOrigin.y + aimDir.y * 1.3,
+      z: baseOrigin.z + aimDir.z * 1.3,
+    };
+    const spawnPos = this.grid.isSolid(offsetOrigin.x, offsetOrigin.y, offsetOrigin.z)
+      ? baseOrigin
+      : offsetOrigin;
+
+    const isHoly = weaponId === 'holy_grenade';
+    const fuse = isHoly ? def.defaultFuse : def.hasFuse ? this.fuseSeconds : DEFAULT_SAFETY_FUSE;
+    const homingTarget =
+      weaponId === 'homing' && this.homingTarget ? { ...this.homingTarget } : undefined;
+    if (weaponId === 'homing') {
+      this.homingTarget = null;
+    }
+
+    this.projectiles.push({
+      id: this.nextId('proj'),
+      weaponId,
+      ownerId: active.id,
+      pos: spawnPos,
+      vel: {
+        x: aimDir.x * speed,
+        y: aimDir.y * speed,
+        z: aimDir.z * speed,
+      },
+      fuse,
+      age: 0,
+      bounces: def.bounces,
+      bounceRestitution: def.bounceRestitution,
+      windFactor: def.windFactor,
+      blastRadius: def.blastRadius,
+      maxDamage: def.maxDamage,
+      knockbackStrength: def.knockbackStrength,
+      isClusterParent: weaponId === 'cluster',
+      isMortarParent: weaponId === 'mortar',
+      isBananaParent: weaponId === 'banana',
+      isHolyGrenade: isHoly || undefined,
+      holySinging: isHoly ? false : undefined,
+      homingTarget,
+      homingElapsed: weaponId === 'homing' ? 0 : undefined,
+      isMolotov: weaponId === 'molotov' || undefined,
+      isMustardGas: weaponId === 'mustard_gas' || undefined,
+      isStickyClay: weaponId === 'sticky_clay' || undefined,
+    });
+
+    this.isCharging = false;
+    this.chargeRatio = 0;
+    this.stats.shotsFired++;
+    this.events.push({
+      type: 'WEAPON_FIRED',
+      unitId: active.id,
+      weaponId,
+      pos: { ...spawnPos },
+    });
+    this.emitQuip(active, 'fire');
+    this.enterResolving();
+  }
+
+  private fireSniper(active: UnitState, team: TeamState): void {
+    const def = WEAPONS.sniper;
+    if (Number.isFinite(team.ammo.sniper)) {
+      team.ammo.sniper--;
+    }
+
+    const origin: Vec3 = {
+      x: active.pos.x,
+      y: active.pos.y + 0.35,
+      z: active.pos.z,
+    };
+    const dir = getAimDirection(active.aimYaw, active.aimPitch);
+    const voxelHit = raycastVoxels(this.grid, origin, dir, SNIPER_RANGE);
+    const unitHit = raycastUnits(this.units, origin, dir, SNIPER_RANGE, active.id);
+
+    const hitUnitFirst =
+      unitHit !== null && (!voxelHit.hit || unitHit.distance <= voxelHit.distance);
+    const traceEnd = hitUnitFirst && unitHit ? unitHit.point : voxelHit.point;
+
+    this.stats.shotsFired++;
+    this.events.push({
+      type: 'WEAPON_FIRED',
+      unitId: active.id,
+      weaponId: 'sniper',
+      pos: { ...origin },
+    });
+    this.events.push({
+      type: 'SNIPER_TRACE',
+      from: { ...origin },
+      to: { ...traceEnd },
+    });
+    this.emitQuip(active, 'fire');
+
+    if (hitUnitFirst && unitHit) {
+      this.applyDirectDamage(unitHit.unit, def.maxDamage, active.teamIndex, 'sniper');
+      const kbDir = normalize3({ x: dir.x, y: dir.y + SHOTGUN_LIFT, z: dir.z });
+      unitHit.unit.vel.x += kbDir.x * def.knockbackStrength;
+      unitHit.unit.vel.y += kbDir.y * def.knockbackStrength;
+      unitHit.unit.vel.z += kbDir.z * def.knockbackStrength;
+      unitHit.unit.grounded = false;
+      unitHit.unit.settled = false;
+      unitHit.unit.sleepTimer = 0;
+      unitHit.unit.fallStartY = unitHit.unit.pos.y;
+
+      const { rubble } = this.grid.carveCrater(unitHit.point, def.blastRadius);
+      this.revealExplosionToTeams(unitHit.point, def.blastRadius, active.teamIndex);
+      this.events.push({
+        type: 'EXPLOSION',
+        pos: { ...unitHit.point },
+        radius: def.blastRadius,
+        maxDamage: def.maxDamage,
+        rubble,
+      });
+      this.triggerChainReactions(unitHit.point, def.blastRadius, active.teamIndex);
+    } else if (voxelHit.hit) {
+      this.triggerExplosion(
+        voxelHit.point,
+        def.blastRadius,
+        def.maxDamage,
+        def.knockbackStrength,
+        active.teamIndex,
+        'sniper',
+      );
+    }
+
+    this.enterResolving();
+  }
+
+  private fireShotgun(active: UnitState): void {
+    const def = WEAPONS.shotgun;
+    const origin: Vec3 = {
+      x: active.pos.x,
+      y: active.pos.y + 0.35,
+      z: active.pos.z,
+    };
+    const dir = getAimDirection(active.aimYaw, active.aimPitch);
+    const voxelHit = raycastVoxels(this.grid, origin, dir, SHOTGUN_RANGE);
+    const unitHit = raycastUnits(this.units, origin, dir, SHOTGUN_RANGE, active.id);
+
+    const hitUnitFirst =
+      unitHit !== null && (!voxelHit.hit || unitHit.distance <= voxelHit.distance);
+    const traceEnd = hitUnitFirst && unitHit ? unitHit.point : voxelHit.point;
+
+    this.stats.shotsFired++;
+    this.events.push({
+      type: 'WEAPON_FIRED',
+      unitId: active.id,
+      weaponId: 'shotgun',
+      pos: { ...origin },
+    });
+    this.events.push({
+      type: 'SHOTGUN_TRACE',
+      from: { ...origin },
+      to: { ...traceEnd },
+    });
+    if (this.shotgunShotsLeft === WEAPONS.shotgun.shotsPerTurn) {
+      this.emitQuip(active, 'fire');
+    }
+
+    const activeHpBefore = active.hp;
+
+    if (hitUnitFirst && unitHit) {
+      this.applyDirectDamage(unitHit.unit, def.maxDamage, active.teamIndex, 'shotgun');
+      const kbDir = normalize3({ x: dir.x, y: dir.y + SHOTGUN_LIFT, z: dir.z });
+      unitHit.unit.vel.x += kbDir.x * def.knockbackStrength;
+      unitHit.unit.vel.y += kbDir.y * def.knockbackStrength;
+      unitHit.unit.vel.z += kbDir.z * def.knockbackStrength;
+      unitHit.unit.grounded = false;
+      unitHit.unit.settled = false;
+      unitHit.unit.sleepTimer = 0;
+      unitHit.unit.fallStartY = unitHit.unit.pos.y;
+
+      const { rubble } = this.grid.carveCrater(unitHit.point, def.blastRadius);
+      this.revealExplosionToTeams(unitHit.point, def.blastRadius, active.teamIndex);
+      this.events.push({
+        type: 'EXPLOSION',
+        pos: { ...unitHit.point },
+        radius: def.blastRadius,
+        maxDamage: def.maxDamage,
+        rubble,
+      });
+      this.triggerChainReactions(unitHit.point, def.blastRadius, active.teamIndex);
+    } else if (voxelHit.hit) {
+      this.triggerExplosion(
+        voxelHit.point,
+        def.blastRadius,
+        def.maxDamage,
+        def.knockbackStrength,
+        active.teamIndex,
+        'shotgun',
+      );
+    }
+
+    this.shotgunShotsLeft = Math.max(0, this.shotgunShotsLeft - 1);
+    const selfDamaged = active.hp < activeHpBefore || !active.alive;
+    if (selfDamaged) {
+      this.activeUnitDamagedThisTurn = true;
+    }
+
+    if (this.shotgunShotsLeft === 1 && !selfDamaged) {
+      this.selectedWeapon = 'shotgun';
+      this.shotgunPendingSecondShot = true;
+    } else {
+      this.shotgunPendingSecondShot = false;
+    }
+
+    this.enterResolving();
+  }
+
+  private dropDynamite(active: UnitState, team: TeamState): void {
+    const def = WEAPONS.dynamite;
+    if (Number.isFinite(team.ammo.dynamite)) {
+      team.ammo.dynamite--;
+    }
+
+    const dropPos: Vec3 = {
+      x: active.pos.x,
+      y: Math.max(this.waterLevel + 0.5, active.pos.y - UNIT_COLLISION_RADIUS + DYNAMITE_RADIUS),
+      z: active.pos.z,
+    };
+
+    this.projectiles.push({
+      id: this.nextId('dyn'),
+      weaponId: 'dynamite',
+      ownerId: active.id,
+      pos: dropPos,
+      vel: { x: 0, y: 0, z: 0 },
+      fuse: def.defaultFuse,
+      age: 0,
+      bounces: false,
+      bounceRestitution: 0,
+      windFactor: 0,
+      blastRadius: def.blastRadius,
+      maxDamage: def.maxDamage,
+      knockbackStrength: def.knockbackStrength,
+    });
+
+    this.stats.shotsFired++;
+    this.events.push({
+      type: 'WEAPON_FIRED',
+      unitId: active.id,
+      weaponId: 'dynamite',
+      pos: { ...dropPos },
+    });
+    this.emitQuip(active, 'fire');
+    this.enterRetreat(def.retreatSeconds);
+  }
+
+  private dropMine(active: UnitState, team: TeamState): void {
+    const def = WEAPONS.mine;
+    if (Number.isFinite(team.ammo.mine)) {
+      team.ammo.mine--;
+    }
+
+    const dropPos: Vec3 = {
+      x: active.pos.x,
+      y: Math.max(this.waterLevel + 0.5, active.pos.y - UNIT_COLLISION_RADIUS + MINE_RADIUS),
+      z: active.pos.z,
+    };
+
+    this.mines.push({
+      id: this.nextId('mine'),
+      ownerId: active.id,
+      pos: dropPos,
+      vel: { x: 0, y: 0, z: 0 },
+      armed: false,
+      armTimer: MINE_ARM_TIME,
+      triggered: false,
+      fuseTimer: MINE_FUSE_TIME,
+      grounded: false,
+    });
+
+    this.stats.shotsFired++;
+    this.events.push({
+      type: 'WEAPON_FIRED',
+      unitId: active.id,
+      weaponId: 'mine',
+      pos: { ...dropPos },
+    });
+    this.emitQuip(active, 'fire');
+    this.enterRetreat(def.retreatSeconds);
+  }
+
+  private swingBat(active: UnitState): void {
+    const def = WEAPONS.bat;
+    const aimDir = getAimDirection(active.aimYaw, active.aimPitch);
+    const launchDir = normalize3({ x: aimDir.x, y: aimDir.y + BAT_LIFT, z: aimDir.z });
+
+    for (const target of this.units) {
+      if (!target.alive || target.id === active.id) continue;
+      const dx = target.pos.x - active.pos.x;
+      const dy = target.pos.y - active.pos.y;
+      const dz = target.pos.z - active.pos.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist > BAT_RANGE) continue;
+
+      if (dist > 1e-6) {
+        const dot = (dx * aimDir.x + dy * aimDir.y + dz * aimDir.z) / dist;
+        if (dot <= BAT_CONE_DOT) continue;
+      }
+
+      this.applyDirectDamage(target, def.maxDamage, active.teamIndex, 'bat');
+      target.vel.x += launchDir.x * def.knockbackStrength;
+      target.vel.y += launchDir.y * def.knockbackStrength;
+      target.vel.z += launchDir.z * def.knockbackStrength;
+      target.grounded = false;
+      target.settled = false;
+      target.sleepTimer = 0;
+      target.fallStartY = target.pos.y;
+    }
+
+    this.stats.shotsFired++;
+    this.events.push({
+      type: 'WEAPON_FIRED',
+      unitId: active.id,
+      weaponId: 'bat',
+      pos: { ...active.pos },
+    });
+    this.events.push({
+      type: 'BAT_SWING',
+      pos: { ...active.pos },
+      dir: { ...aimDir },
+    });
+    this.emitQuip(active, 'fire');
+    this.enterResolving();
+  }
+
+  private performUppercut(active: UnitState): void {
+    const def = WEAPONS.uppercut;
+    const fwd: Vec3 = {
+      x: Math.sin(active.aimYaw),
+      y: 0,
+      z: Math.cos(active.aimYaw),
+    };
+
+    const carvePos: Vec3 = {
+      x: active.pos.x + fwd.x * 0.6,
+      y: active.pos.y + 2.0,
+      z: active.pos.z + fwd.z * 0.6,
+    };
+    this.grid.carveCrater(carvePos, UPPERCUT_CARVE_RADIUS);
+    this.revealExplosionToTeams(carvePos, UPPERCUT_CARVE_RADIUS, active.teamIndex);
+
+    active.vel.x += fwd.x * UPPERCUT_SELF_FWD;
+    active.vel.y = UPPERCUT_SELF_LIFT;
+    active.vel.z += fwd.z * UPPERCUT_SELF_FWD;
+    active.grounded = false;
+    active.settled = false;
+    active.sleepTimer = 0;
+    active.fallStartY = active.pos.y;
+
+    const launchDir = normalize3({ x: fwd.x * 0.55, y: 0.85, z: fwd.z * 0.55 });
+    let firstHitUnitId: string | undefined;
+
+    for (const target of this.units) {
+      if (!target.alive || target.id === active.id) continue;
+      const dx = target.pos.x - active.pos.x;
+      const dy = target.pos.y - active.pos.y;
+      const dz = target.pos.z - active.pos.z;
+      const horizDist = Math.hypot(dx, dz);
+      if (horizDist > UPPERCUT_RANGE_HORIZ) continue;
+      if (dy < UPPERCUT_DY_MIN || dy > UPPERCUT_DY_MAX) continue;
+
+      if (horizDist > UPPERCUT_NEAR_DIST) {
+        const dot = (dx * fwd.x + dz * fwd.z) / horizDist;
+        if (dot < UPPERCUT_CONE_DOT) continue;
+      }
+
+      if (firstHitUnitId === undefined) {
+        firstHitUnitId = target.id;
+      }
+      this.applyDirectDamage(target, def.maxDamage, active.teamIndex, 'uppercut');
+      target.vel.x += launchDir.x * def.knockbackStrength;
+      target.vel.y += launchDir.y * def.knockbackStrength;
+      target.vel.z += launchDir.z * def.knockbackStrength;
+      target.grounded = false;
+      target.settled = false;
+      target.sleepTimer = 0;
+      target.fallStartY = target.pos.y;
+    }
+
+    this.stats.shotsFired++;
+    this.events.push({
+      type: 'WEAPON_FIRED',
+      unitId: active.id,
+      weaponId: 'uppercut',
+      pos: { ...active.pos },
+    });
+    this.events.push({
+      type: 'MELEE_STRIKE',
+      kind: 'uppercut',
+      unitId: active.id,
+      pos: { ...active.pos },
+      dir: { ...fwd },
+      hitUnitId: firstHitUnitId,
+    });
+    this.emitQuip(active, 'fire');
+    this.enterResolving();
+  }
+
+  private findNearestFrontUnit(
+    active: UnitState,
+    fwd: Vec3,
+    maxDist: number,
+    minDot: number,
+    nearDist: number,
+  ): UnitState | null {
+    let best: UnitState | null = null;
+    let bestDist = maxDist;
+
+    for (const target of this.units) {
+      if (!target.alive || target.id === active.id) continue;
+      const dx = target.pos.x - active.pos.x;
+      const dy = target.pos.y - active.pos.y;
+      const dz = target.pos.z - active.pos.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist > bestDist) continue;
+
+      if (dist > nearDist) {
+        const dot = (dx * fwd.x + dz * fwd.z) / dist;
+        if (dot < minDot) continue;
+      }
+
+      best = target;
+      bestDist = dist;
+    }
+
+    return best;
+  }
+
+  private performPoke(active: UnitState): void {
+    const def = WEAPONS.poke;
+    const fwd: Vec3 = {
+      x: Math.sin(active.aimYaw),
+      y: 0,
+      z: Math.cos(active.aimYaw),
+    };
+    const target = this.findNearestFrontUnit(active, fwd, POKE_RANGE, POKE_CONE_DOT, POKE_NEAR_DIST);
+
+    if (target) {
+      const pushDir = normalize3({ x: fwd.x, y: 0.25, z: fwd.z });
+      target.vel.x += pushDir.x * def.knockbackStrength;
+      target.vel.y += pushDir.y * def.knockbackStrength;
+      target.vel.z += pushDir.z * def.knockbackStrength;
+      target.grounded = false;
+      target.settled = false;
+      target.sleepTimer = 0;
+      target.fallStartY = target.pos.y;
+    }
+
+    this.stats.shotsFired++;
+    this.events.push({
+      type: 'WEAPON_FIRED',
+      unitId: active.id,
+      weaponId: 'poke',
+      pos: { ...active.pos },
+    });
+    this.events.push({
+      type: 'MELEE_STRIKE',
+      kind: 'poke',
+      unitId: active.id,
+      pos: { ...active.pos },
+      dir: { ...fwd },
+      hitUnitId: target?.id,
+    });
+    this.emitQuip(active, 'fire');
+    this.enterResolving();
+  }
+
+  private performBattleAxe(active: UnitState, team: TeamState): void {
+    const def = WEAPONS.battle_axe;
+    if (Number.isFinite(team.ammo.battle_axe)) {
+      team.ammo.battle_axe--;
+    }
+
+    const fwd: Vec3 = {
+      x: Math.sin(active.aimYaw),
+      y: 0,
+      z: Math.cos(active.aimYaw),
+    };
+    const target = this.findNearestFrontUnit(active, fwd, AXE_RANGE, AXE_CONE_DOT, AXE_NEAR_DIST);
+
+    if (target) {
+      const dmg = Math.max(1, Math.floor(target.hp / 2));
+      this.applyDirectDamage(target, dmg, active.teamIndex, 'battle_axe');
+      const kbDir = normalize3({ x: fwd.x, y: 0.3, z: fwd.z });
+      target.vel.x += kbDir.x * def.knockbackStrength;
+      target.vel.y += kbDir.y * def.knockbackStrength;
+      target.vel.z += kbDir.z * def.knockbackStrength;
+      target.grounded = false;
+      target.settled = false;
+      target.sleepTimer = 0;
+      target.fallStartY = target.pos.y;
+    }
+
+    this.stats.shotsFired++;
+    this.events.push({
+      type: 'WEAPON_FIRED',
+      unitId: active.id,
+      weaponId: 'battle_axe',
+      pos: { ...active.pos },
+    });
+    this.events.push({
+      type: 'MELEE_STRIKE',
+      kind: 'battle_axe',
+      unitId: active.id,
+      pos: { ...active.pos },
+      dir: { ...fwd },
+      hitUnitId: target?.id,
+    });
+    this.emitQuip(active, 'fire');
+    this.enterResolving();
+  }
+
+  private stepRetreat(input: PlayerInput, dt: number): void {
+    const active = this.getActiveUnit();
+    this.retreatTimer = Math.max(0, this.retreatTimer - dt);
+
+    const activeHpBefore = active ? active.hp : 0;
+    if (active && active.alive) {
+      this.applyUnitLookAndHeading(active, input, dt, true);
+    }
+
+    const unitStep = this.stepAllUnits({ x: input.moveX, z: input.moveZ }, input.jump, dt);
+    this.stepProjectiles(dt);
+    this.stepMines(dt, true);
+    this.stepCrates(dt);
+    this.checkCratePickups();
+
+    const activeDamaged =
+      !active || !active.alive || unitStep.activeDamaged || active.hp < activeHpBefore;
+
+    if (activeDamaged) {
+      this.activeUnitDamagedThisTurn = true;
+      this.retreatTimer = 0;
+      this.enterResolving();
+      return;
+    }
+
+    if (this.retreatTimer <= 0) {
+      this.enterResolving();
+    }
+  }
+
+  private stepResolving(dt: number): void {
+    this.resolveIdleTimer += dt;
+
+    this.stepProjectiles(dt);
+    this.stepHazards(dt);
+    this.stepMines(dt, true);
+    this.stepCrates(dt);
+    this.stepAllUnits({ x: 0, z: 0 }, false, dt);
+    this.checkCratePickups();
+
+    if (this.resolveIdleTimer >= RESOLVING_SAFETY_TIMEOUT) {
+      this.forceSettleResolving();
+      this.finishResolving();
+      return;
+    }
+
+    const noProjectiles = this.projectiles.length === 0;
+    const noActiveHazards = !this.hazards.hasActiveHazards();
+    const noTriggeredMines = this.mines.every((m) => !m.triggered);
+    const allUnitsSettled = this.units.every((u) => !u.alive || u.settled);
+    const allMinesGrounded = this.mines.every((m) => m.grounded);
+    const allCratesGrounded = this.crates.every((c) => !c.parachuting && c.grounded);
+
+    if (
+      noProjectiles &&
+      noActiveHazards &&
+      noTriggeredMines &&
+      allUnitsSettled &&
+      allMinesGrounded &&
+      allCratesGrounded
+    ) {
+      this.finishResolving();
+    }
+  }
+
+  private stepHazards(dt: number): void {
+    if (!this.hazards.hasActiveHazards()) return;
+    this.hazards.step(dt, this.grid, this.units, this.mines, this.waterLevel, this.wind, {
+      onFireDamage: (unit, amount, _emberPos, ownerTeamIndex) => {
+        this.applyDirectDamage(
+          unit,
+          amount,
+          ownerTeamIndex >= 0 ? ownerTeamIndex : null,
+          'fire',
+        );
+        this.events.push({
+          type: 'FIRE_TICK',
+          unitId: unit.id,
+          pos: { ...unit.pos },
+          amount,
+        });
+      },
+      onGasPoison: (unit, amount, _cloudPos, ownerTeamIndex) => {
+        if (amount > 0) {
+          unit.hp = Math.max(1, unit.hp - amount);
+          unit.hurtTimer = 0.6;
+          unit.eyeState = 'hurt';
+          if (
+            ownerTeamIndex >= 0 &&
+            ownerTeamIndex < this.stats.totalDamageByTeam.length &&
+            ownerTeamIndex !== unit.teamIndex
+          ) {
+            this.stats.totalDamageByTeam[ownerTeamIndex] += amount;
+          }
+          if (amount > this.stats.biggestSingleHit.damage) {
+            this.stats.biggestSingleHit = { unitName: unit.name, damage: amount };
+          }
+          this.events.push({
+            type: 'UNIT_DAMAGED',
+            unitId: unit.id,
+            pos: { ...unit.pos },
+            damage: amount,
+            killed: false,
+            source: 'poison',
+          });
+        }
+        this.events.push({
+          type: 'POISON_TICK',
+          unitId: unit.id,
+          pos: { ...unit.pos },
+          amount,
+        });
+      },
+      onMineTriggered: (mine) => {
+        mine.fuseTimer = MINE_FUSE_TIME;
+        this.resolveIdleTimer = 0;
+        this.events.push({
+          type: 'MINE_TRIGGERED',
+          mineId: mine.id,
+          pos: { ...mine.pos },
+        });
+      },
+    });
+  }
+
+  private forceSettleResolving(): void {
+    // Force-clear any stuck projectiles, active hazards, and triggered mines so turns never soft-lock
+    this.projectiles.length = 0;
+    this.hazards.clear();
+    for (let i = this.mines.length - 1; i >= 0; i--) {
+      if (this.mines[i].triggered) {
+        this.mines.splice(i, 1);
+      } else {
+        this.mines[i].vel = { x: 0, y: 0, z: 0 };
+        this.mines[i].grounded = true;
+      }
+    }
+    for (const crate of this.crates) {
+      crate.parachuting = false;
+      crate.vel = { x: 0, y: 0, z: 0 };
+      crate.grounded = true;
+    }
+    for (const unit of this.units) {
+      if (!unit.alive) continue;
+      unit.vel = { x: 0, y: 0, z: 0 };
+      unit.settled = true;
+    }
+  }
+
+  private finishResolving(): void {
+    const active = this.getActiveUnit();
+    const aliveTeams = this.getAliveTeamIndices();
+
+    if (
+      this.shotgunPendingSecondShot &&
+      aliveTeams.length > 1 &&
+      active &&
+      active.alive &&
+      !this.activeUnitDamagedThisTurn &&
+      this.turnTimer > 0
+    ) {
+      this.shotgunPendingSecondShot = false;
+      this.selectedWeapon = 'shotgun';
+      this.enterActing(false);
+      return;
+    }
+
+    this.shotgunPendingSecondShot = false;
+    this.enterTurnEnd();
+  }
+
+  private stepTurnEnd(dt: number): void {
+    this.phaseTimer -= dt;
+    this.stepAllUnits({ x: 0, z: 0 }, false, dt);
+    this.stepMines(dt, false);
+    this.stepCrates(dt);
+
+    if (this.phaseTimer > 0) return;
+
+    if (this.checkMatchOver()) return;
+
+    const prevTeamIndex = this.activeTeamIndex;
+    const aliveTeams = this.getAliveTeamIndices();
+    let nextTeamIndex = aliveTeams.find((idx) => idx > prevTeamIndex);
+    if (nextTeamIndex === undefined) {
+      nextTeamIndex = aliveTeams[0];
+    }
+
+    this.activeTeamIndex = nextTeamIndex;
+
+    // Round wrap detection works even after Team 0 is eliminated
+    if (nextTeamIndex <= prevTeamIndex) {
+      this.roundNumber++;
+      if (
+        this.config.suddenDeathRound > 0 &&
+        this.roundNumber >= this.config.suddenDeathRound
+      ) {
+        this.applySuddenDeathStep();
+        if (this.checkMatchOver()) return;
+
+        // If the chosen next team drowned during Sudden Death, advance to next surviving team
+        const remainingTeams = this.getAliveTeamIndices();
+        if (!remainingTeams.includes(this.activeTeamIndex)) {
+          const fallback = remainingTeams.find((idx) => idx > prevTeamIndex);
+          this.activeTeamIndex = fallback !== undefined ? fallback : remainingTeams[0];
+        }
+      }
+    }
+
+    this.turnCount++;
+    this.rollWind();
+    this.activeUnitId = this.pickNextAliveUnit(this.activeTeamIndex);
+    this.activeUnitDamagedThisTurn = false;
+
+    if (
+      this.config.crateIntervalTurns > 0 &&
+      this.turnCount % this.config.crateIntervalTurns === 0 &&
+      this.crates.length < MAX_CRATES
+    ) {
+      if (this.spawnParachuteCrate()) {
+        this.phase = 'CRATE_DROP';
+        this.phaseTimer = CRATE_DROP_TIMEOUT;
+        return;
+      }
+    }
+
+    this.beginTurnIntro();
+  }
+
+  private applySuddenDeathStep(): void {
+    const firstTrigger = !this.suddenDeathActive;
+    if (firstTrigger) {
+      this.suddenDeathActive = true;
+      if (this.config.suddenDeathOneHp) {
+        for (const unit of this.units) {
+          if (unit.alive) {
+            unit.hp = Math.min(unit.hp, 1);
+          }
+        }
+      }
+    }
+
+    this.waterLevel += SUDDEN_DEATH_WATER_STEP;
+    this.events.push({
+      type: 'SUDDEN_DEATH',
+      waterLevel: this.waterLevel,
+      firstTrigger,
+    });
+
+    // Simultaneous drowning check across all alive units
+    for (const unit of this.units) {
+      if (!unit.alive) continue;
+      if (unit.pos.y < this.waterLevel) {
+        this.drownUnit(unit);
+      }
+    }
+
+    // Remove submerged mines and crates
+    for (let i = this.mines.length - 1; i >= 0; i--) {
+      if (this.mines[i].pos.y < this.waterLevel) {
+        this.events.push({ type: 'SPLASH', pos: { ...this.mines[i].pos } });
+        this.mines.splice(i, 1);
+      }
+    }
+    for (let i = this.crates.length - 1; i >= 0; i--) {
+      if (this.crates[i].pos.y < this.waterLevel) {
+        this.events.push({ type: 'SPLASH', pos: { ...this.crates[i].pos } });
+        this.crates.splice(i, 1);
+      }
+    }
+  }
+
+  private spawnParachuteCrate(): boolean {
+    const spots = findSpawnPoints(this.grid, 1, this.waterLevel, this.rng);
+    if (spots.length === 0) return false;
+    const sp = spots[0];
+
+    const isHealth = this.rng() < 0.5;
+    const weaponId = isHealth
+      ? undefined
+      : CRATE_WEAPON_POOL[Math.floor(this.rng() * CRATE_WEAPON_POOL.length)];
+
+    this.crates.push({
+      id: this.nextId('crate'),
+      kind: isHealth ? 'health' : 'weapon',
+      weaponId,
+      pos: { x: sp.x, y: sp.y + CRATE_DROP_HEIGHT, z: sp.z },
+      vel: { x: 0, y: -CRATE_PARACHUTE_SPEED, z: 0 },
+      parachuting: true,
+      grounded: false,
+    });
+
+    return true;
+  }
+
+  private checkMatchOver(): boolean {
+    const aliveTeams = this.getAliveTeamIndices();
+    if (aliveTeams.length > 1) return false;
+
+    this.activeTool = null;
+    this.phase = 'MATCH_OVER';
+    if (aliveTeams.length === 1) {
+      this.winnerTeamIndex = aliveTeams[0];
+      this.isDraw = false;
+      this.events.push({
+        type: 'MATCH_ENDED',
+        winnerTeamIndex: this.winnerTeamIndex,
+        isDraw: false,
+      });
+      const victor = this.units.find(
+        (u) => u.alive && u.teamIndex === this.winnerTeamIndex,
+      );
+      if (victor) {
+        this.emitQuip(victor, 'victory');
+      }
+    } else {
+      this.winnerTeamIndex = null;
+      this.isDraw = true;
+      this.events.push({
+        type: 'MATCH_ENDED',
+        winnerTeamIndex: null,
+        isDraw: true,
+      });
+    }
+    return true;
+  }
+
+  private stepAllUnits(
+    activeMoveDir: { x: number; z: number },
+    activeJump: boolean,
+    dt: number,
+    skipActiveUnit = false,
+  ): { activeDamaged: boolean } {
+    let activeDamaged = false;
+
+    for (const unit of this.units) {
+      if (!unit.alive) continue;
+      const isActive = unit.id === this.activeUnitId;
+      if (skipActiveUnit && isActive) continue;
+      const moveDir = isActive ? activeMoveDir : { x: 0, z: 0 };
+      const jump = isActive ? activeJump : false;
+
+      const res = stepUnitMovement(this.grid, unit, moveDir, jump, this.waterLevel, dt);
+
+      if (res.jumped) {
+        this.events.push({ type: 'JUMP', pos: { ...unit.pos } });
+      }
+
+      if (res.drowned) {
+        this.drownUnit(unit);
+        if (isActive) activeDamaged = true;
+        continue;
+      }
+
+      if (res.fallDamage > 0) {
+        const killed = !unit.alive;
+        unit.hurtTimer = 1.0;
+        unit.eyeState = killed ? 'dead' : 'hurt';
+        if (res.fallDamage > this.stats.biggestSingleHit.damage) {
+          this.stats.biggestSingleHit = { unitName: unit.name, damage: res.fallDamage };
+        }
+        this.events.push({
+          type: 'UNIT_DAMAGED',
+          unitId: unit.id,
+          pos: { ...unit.pos },
+          damage: res.fallDamage,
+          killed,
+          source: 'fall',
+        });
+        if (!killed) {
+          this.emitQuip(unit, 'hurt');
+        }
+        if (isActive) activeDamaged = true;
+      }
+    }
+
+    return { activeDamaged };
+  }
+
+  private drownUnit(unit: UnitState): void {
+    unit.hp = 0;
+    unit.alive = false;
+    unit.settled = true;
+    unit.grounded = false;
+    unit.vel = { x: 0, y: 0, z: 0 };
+    unit.eyeState = 'dead';
+    this.stats.drownings++;
+
+    this.events.push({
+      type: 'UNIT_DROWNED',
+      unitId: unit.id,
+      pos: { ...unit.pos },
+    });
+    this.events.push({
+      type: 'SPLASH',
+      pos: { x: unit.pos.x, y: this.waterLevel, z: unit.pos.z },
+    });
+    this.emitQuip(unit, 'drown');
+    if (unit.id === this.activeUnitId) {
+      this.activeUnitDamagedThisTurn = true;
+    }
+  }
+
+  private stepProjectiles(dt: number): void {
+    if (this.projectiles.length === 0) return;
+
+    const remaining: ProjectileState[] = [];
+    const newlySpawned: ProjectileState[] = [];
+
+    for (const proj of this.projectiles) {
+      if (proj.isStickyClay && proj.stuck) {
+        if (
+          proj.stuckVoxel &&
+          !this.grid.isSolid(proj.stuckVoxel.x, proj.stuckVoxel.y, proj.stuckVoxel.z)
+        ) {
+          proj.stuck = false;
+          proj.stuckVoxel = undefined;
+        } else {
+          proj.age += dt;
+          proj.fuse -= dt;
+          if (proj.fuse <= 0) {
+            this.detonateProjectile(proj, newlySpawned);
+            continue;
+          }
+          remaining.push(proj);
+          continue;
+        }
+      }
+
+      if (proj.weaponId === 'dynamite') {
+        proj.age += dt;
+        proj.fuse -= dt;
+        const fall = stepFallingObject(
+          this.grid,
+          proj.pos,
+          proj.vel,
+          DYNAMITE_RADIUS,
+          this.waterLevel,
+          dt,
+        );
+        if (fall.drowned) {
+          this.events.push({ type: 'SPLASH', pos: { ...proj.pos } });
+          continue;
+        }
+        if (proj.fuse <= 0) {
+          this.detonateProjectile(proj, newlySpawned);
+          continue;
+        }
+        remaining.push(proj);
+        continue;
+      }
+
+      // Homing Missile active guidance
+      if (proj.weaponId === 'homing' && proj.homingTarget && proj.age >= HOMING_CLIMB_SECONDS) {
+        proj.homingElapsed = (proj.homingElapsed ?? 0) + dt;
+        if (proj.homingElapsed <= HOMING_MAX_STEER_SECONDS) {
+          if (distance3(proj.pos, proj.homingTarget) <= HOMING_PROXIMITY_DETONATE) {
+            this.detonateProjectile(proj, newlySpawned);
+            continue;
+          }
+          const toTarget = normalize3({
+            x: proj.homingTarget.x - proj.pos.x,
+            y: proj.homingTarget.y - proj.pos.y,
+            z: proj.homingTarget.z - proj.pos.z,
+          });
+          const curSpeed = Math.max(24, Math.hypot(proj.vel.x, proj.vel.y, proj.vel.z));
+          const curDir = normalize3(proj.vel);
+          const nextDir = rotateDirectionToward(curDir, toTarget, HOMING_TURN_RATE * dt);
+          proj.vel.x = nextDir.x * curSpeed;
+          proj.vel.y = nextDir.y * curSpeed;
+          proj.vel.z = nextDir.z * curSpeed;
+          proj.gravityScale = 0.08;
+        } else {
+          proj.gravityScale = 1;
+        }
+      }
+
+      // Poland Space Rocket corkscrew climb -> apex sputter -> nose-dive
+      if (proj.weaponId === 'poland_rocket' && proj.polandPhase === 'climb') {
+        if (proj.age >= POLAND_CLIMB_SECONDS) {
+          proj.polandPhase = 'dive';
+          this.events.push({
+            type: 'POLAND_ROCKET_APEX',
+            pos: { ...proj.pos },
+            ownerId: proj.ownerId,
+          });
+          const owner = this.units.find((u) => u.id === proj.ownerId);
+          const ownerTeam = owner ? this.teams[owner.teamIndex] : undefined;
+          this.events.push({
+            type: 'SPEECH',
+            unitId: proj.ownerId,
+            text: 'oh kurwa...',
+            teamColor: ownerTeam ? ownerTeam.color : '#ffffff',
+          });
+          if (proj.polandTarget) {
+            const sy = this.grid.getSurfaceY(proj.polandTarget.x, proj.polandTarget.z);
+            const aimTarget: Vec3 = {
+              x: proj.polandTarget.x,
+              y: sy >= 0 ? sy + 1 : this.waterLevel,
+              z: proj.polandTarget.z,
+            };
+            const diveDir = normalize3({
+              x: aimTarget.x - proj.pos.x,
+              y: aimTarget.y - proj.pos.y,
+              z: aimTarget.z - proj.pos.z,
+            });
+            proj.vel.x = diveDir.x * POLAND_DIVE_SPEED;
+            proj.vel.y = diveDir.y * POLAND_DIVE_SPEED;
+            proj.vel.z = diveDir.z * POLAND_DIVE_SPEED;
+          }
+          proj.gravityScale = 0.25;
+        } else {
+          proj.gravityScale = 0;
+          proj.polandSpinPhase = (proj.polandSpinPhase ?? 0) + dt * 16;
+          proj.vel.x = Math.cos(proj.polandSpinPhase) * 3.5;
+          proj.vel.y = 26;
+          proj.vel.z = Math.sin(proj.polandSpinPhase) * 3.5;
+        }
+      }
+
+      const res = stepProjectile(this.grid, this.units, proj, this.wind, this.waterLevel, dt);
+      if (res.bounced) {
+        this.events.push({ type: 'BOUNCE', pos: { ...proj.pos } });
+      }
+      if (res.drowned) {
+        this.events.push({ type: 'SPLASH', pos: { ...proj.pos } });
+        continue;
+      }
+
+      // Post-step proximity detonate for actively homing missile
+      if (
+        proj.weaponId === 'homing' &&
+        proj.homingTarget &&
+        proj.age >= HOMING_CLIMB_SECONDS &&
+        (proj.homingElapsed ?? 0) <= HOMING_MAX_STEER_SECONDS &&
+        distance3(proj.pos, proj.homingTarget) <= HOMING_PROXIMITY_DETONATE
+      ) {
+        this.detonateProjectile(proj, newlySpawned);
+        continue;
+      }
+
+      if (proj.isStickyClay) {
+        if (res.hit && res.hitUnitId) {
+          this.detonateProjectile(proj, newlySpawned);
+          continue;
+        }
+        if (res.hit && res.hitPoint) {
+          const n = res.normal ?? { x: 0, y: 1, z: 0 };
+          proj.pos = {
+            x: res.hitPoint.x + n.x * STICKY_SURFACE_OFFSET,
+            y: res.hitPoint.y + n.y * STICKY_SURFACE_OFFSET,
+            z: res.hitPoint.z + n.z * STICKY_SURFACE_OFFSET,
+          };
+          proj.vel = { x: 0, y: 0, z: 0 };
+          proj.stuck = true;
+          proj.stuckVoxel = res.hitVoxel ? { ...res.hitVoxel } : undefined;
+          this.events.push({ type: 'STICKY_ATTACH', pos: { ...proj.pos } });
+          if (proj.fuse <= 0) {
+            this.detonateProjectile(proj, newlySpawned);
+            continue;
+          }
+          remaining.push(proj);
+          continue;
+        }
+        if (proj.fuse <= 0) {
+          this.detonateProjectile(proj, newlySpawned);
+          continue;
+        }
+        remaining.push(proj);
+        continue;
+      }
+
+      if (proj.bounces) {
+        // Timed bouncing explosives (grenade, cluster, banana, holy grenade) wait for fuse; deflect gently off units
+        if (res.hit) {
+          proj.vel.x *= -0.35;
+          proj.vel.z *= -0.35;
+          proj.vel.y = Math.max(2, Math.abs(proj.vel.y) * 0.25);
+
+          // Nudge projectile clear of the hit unit's capsule surface to prevent consecutive-tick BOUNCE spam
+          if (res.hitUnitId) {
+            const hitUnit = this.units.find((u) => u.id === res.hitUnitId);
+            if (hitUnit) {
+              const dx = proj.pos.x - hitUnit.pos.x;
+              const dz = proj.pos.z - hitUnit.pos.z;
+              const hDist = Math.hypot(dx, dz);
+              if (hDist > 1e-4) {
+                const nx = dx / hDist;
+                const nz = dz / hDist;
+                proj.pos.x += nx * 0.14;
+                proj.pos.z += nz * 0.14;
+              } else {
+                proj.pos.y += 0.14;
+              }
+            }
+          }
+
+          this.events.push({ type: 'BOUNCE', pos: { ...proj.pos } });
+        }
+
+        if (proj.isHolyGrenade && !proj.holySinging) {
+          const speed = Math.hypot(proj.vel.x, proj.vel.y, proj.vel.z);
+          const settled =
+            speed < 1.2 && this.grid.isSolid(proj.pos.x, proj.pos.y - 0.5, proj.pos.z);
+          if (settled || proj.fuse <= HOLY_CHOIR_DURATION) {
+            proj.holySinging = true;
+            proj.fuse = HOLY_CHOIR_DURATION;
+            this.events.push({ type: 'HOLY_CHOIR', pos: { ...proj.pos } });
+            this.resolveIdleTimer = 0;
+          }
+        }
+
+        if (proj.fuse <= 0) {
+          this.detonateProjectile(proj, newlySpawned);
+          continue;
+        }
+      } else if (res.hit || proj.fuse <= 0) {
+        this.detonateProjectile(proj, newlySpawned);
+        continue;
+      }
+
+      remaining.push(proj);
+    }
+
+    this.projectiles = remaining.concat(newlySpawned);
+  }
+
+  private detonateProjectile(proj: ProjectileState, newlySpawned: ProjectileState[]): void {
+    const owner = this.units.find((u) => u.id === proj.ownerId);
+    const attackerTeam = owner ? owner.teamIndex : null;
+    const ownerTeamIndex = attackerTeam ?? -1;
+
+    if (proj.isMolotov) {
+      this.events.push({
+        type: 'FIRE_SHATTER',
+        pos: { ...proj.pos },
+        count: MOLOTOV_EMBER_COUNT,
+      });
+      this.hazards.spawnFireBurst(proj.pos, MOLOTOV_EMBER_COUNT, ownerTeamIndex, this.rng);
+      this.triggerExplosion(proj.pos, 1.8, 10, 10, attackerTeam, 'molotov');
+      return;
+    }
+
+    if (proj.isNapalmCanister) {
+      this.events.push({
+        type: 'FIRE_SHATTER',
+        pos: { ...proj.pos },
+        count: NAPALM_EMBER_COUNT,
+      });
+      this.hazards.spawnFireBurst(proj.pos, NAPALM_EMBER_COUNT, ownerTeamIndex, this.rng);
+      this.triggerExplosion(proj.pos, 2.0, 12, 10, attackerTeam, 'napalm_strike');
+      return;
+    }
+
+    if (proj.isMustardGas) {
+      this.events.push({
+        type: 'GAS_RELEASE',
+        pos: { ...proj.pos },
+        radius: GAS_CLOUD_RADIUS,
+      });
+      this.hazards.spawnGasCloud(proj.pos, ownerTeamIndex);
+      this.revealExplosionToTeams(proj.pos, GAS_CLOUD_RADIUS, attackerTeam);
+      this.resolveIdleTimer = 0;
+      return;
+    }
+
+    const knockback = proj.knockbackStrength ?? WEAPONS[proj.weaponId].knockbackStrength;
+
+    this.triggerExplosion(
+      proj.pos,
+      proj.blastRadius,
+      proj.maxDamage,
+      knockback,
+      attackerTeam,
+      proj.weaponId,
+    );
+
+    if (proj.isClusterParent) {
+      const baseAngle = this.rng() * Math.PI * 2;
+      for (let i = 0; i < CLUSTER_BOMBLET_COUNT; i++) {
+        const azimuth =
+          baseAngle + (i * Math.PI * 2) / CLUSTER_BOMBLET_COUNT + (this.rng() - 0.5) * 0.25;
+        const pitchDeg = 50 + this.rng() * 25;
+        const pitch = (pitchDeg * Math.PI) / 180;
+        const speed = 11 + this.rng() * 4;
+        const cosP = Math.cos(pitch);
+
+        newlySpawned.push({
+          id: this.nextId('bomblet'),
+          weaponId: 'cluster',
+          ownerId: proj.ownerId,
+          pos: { x: proj.pos.x, y: proj.pos.y + 0.8, z: proj.pos.z },
+          vel: {
+            x: Math.cos(azimuth) * cosP * speed,
+            y: Math.sin(pitch) * speed,
+            z: Math.sin(azimuth) * cosP * speed,
+          },
+          fuse: DEFAULT_SAFETY_FUSE,
+          age: 0,
+          bounces: false,
+          bounceRestitution: 0,
+          windFactor: 0,
+          blastRadius: CLUSTER_BOMBLET_RADIUS,
+          maxDamage: CLUSTER_BOMBLET_DAMAGE,
+          knockbackStrength: CLUSTER_BOMBLET_KNOCKBACK,
+          isBomblet: true,
+        });
+      }
+      this.resolveIdleTimer = 0;
+    }
+
+    if (proj.isMortarParent) {
+      const baseAngle = this.rng() * Math.PI * 2;
+      for (let i = 0; i < MORTAR_SHRAPNEL_COUNT; i++) {
+        const azimuth =
+          baseAngle + (i * Math.PI * 2) / MORTAR_SHRAPNEL_COUNT + (this.rng() - 0.5) * 0.2;
+        const pitchDeg = 55 + this.rng() * 17;
+        const pitch = (pitchDeg * Math.PI) / 180;
+        const speed = 10 + this.rng() * 4;
+        const cosP = Math.cos(pitch);
+
+        newlySpawned.push({
+          id: this.nextId('shrapnel'),
+          weaponId: 'mortar',
+          ownerId: proj.ownerId,
+          pos: { x: proj.pos.x, y: proj.pos.y + 0.8, z: proj.pos.z },
+          vel: {
+            x: Math.cos(azimuth) * cosP * speed,
+            y: Math.sin(pitch) * speed,
+            z: Math.sin(azimuth) * cosP * speed,
+          },
+          fuse: DEFAULT_SAFETY_FUSE,
+          age: 0,
+          bounces: false,
+          bounceRestitution: 0,
+          windFactor: 0,
+          blastRadius: MORTAR_SHRAPNEL_RADIUS,
+          maxDamage: MORTAR_SHRAPNEL_DAMAGE,
+          knockbackStrength: MORTAR_SHRAPNEL_KNOCKBACK,
+          isBomblet: true,
+        });
+      }
+      this.resolveIdleTimer = 0;
+    }
+
+    if (proj.isBananaParent) {
+      const baseAngle = this.rng() * Math.PI * 2;
+      for (let i = 0; i < BANANA_MINI_COUNT; i++) {
+        const azimuth =
+          baseAngle + (i * Math.PI * 2) / BANANA_MINI_COUNT + (this.rng() - 0.5) * 0.2;
+        const pitchDeg = 48 + this.rng() * 22;
+        const pitch = (pitchDeg * Math.PI) / 180;
+        const speed = 11 + this.rng() * 5;
+        const cosP = Math.cos(pitch);
+
+        newlySpawned.push({
+          id: this.nextId('minibanana'),
+          weaponId: 'banana',
+          ownerId: proj.ownerId,
+          pos: { x: proj.pos.x, y: proj.pos.y + 0.8, z: proj.pos.z },
+          vel: {
+            x: Math.cos(azimuth) * cosP * speed,
+            y: Math.sin(pitch) * speed,
+            z: Math.sin(azimuth) * cosP * speed,
+          },
+          fuse: 0.6 + i * 0.14,
+          age: 0,
+          bounces: true,
+          bounceRestitution: 0.78,
+          windFactor: 0,
+          blastRadius: BANANA_MINI_RADIUS,
+          maxDamage: BANANA_MINI_DAMAGE,
+          knockbackStrength: BANANA_MINI_KNOCKBACK,
+          isBomblet: true,
+        });
+      }
+      this.resolveIdleTimer = 0;
+    }
+  }
+
+  private stepMines(dt: number, allowTriggerAndDetonate: boolean): boolean {
+    let triggeredAny = false;
+    const toDetonate: MineState[] = [];
+
+    for (let i = this.mines.length - 1; i >= 0; i--) {
+      const mine = this.mines[i];
+      const fall = stepFallingObject(
+        this.grid,
+        mine.pos,
+        mine.vel,
+        MINE_RADIUS,
+        this.waterLevel,
+        dt,
+      );
+      mine.grounded = fall.grounded;
+
+      if (fall.drowned) {
+        this.events.push({ type: 'SPLASH', pos: { ...mine.pos } });
+        this.mines.splice(i, 1);
+        continue;
+      }
+
+      if (!mine.armed) {
+        mine.armTimer = Math.max(0, mine.armTimer - dt);
+        if (mine.armTimer <= 0) {
+          mine.armed = true;
+        }
+      }
+
+      if (!allowTriggerAndDetonate) continue;
+
+      if (mine.armed && !mine.triggered) {
+        const nearUnit = this.units.some(
+          (u) => u.alive && distance3(u.pos, mine.pos) <= MINE_TRIGGER_DIST,
+        );
+        if (nearUnit) {
+          mine.triggered = true;
+          mine.fuseTimer = MINE_FUSE_TIME;
+          triggeredAny = true;
+          this.resolveIdleTimer = 0;
+          this.events.push({
+            type: 'MINE_TRIGGERED',
+            mineId: mine.id,
+            pos: { ...mine.pos },
+          });
+        }
+      }
+
+      if (mine.triggered) {
+        mine.fuseTimer -= dt;
+        if (mine.fuseTimer <= 0) {
+          toDetonate.push(mine);
+          this.mines.splice(i, 1);
+        }
+      }
+    }
+
+    for (const mine of toDetonate) {
+      const owner = this.units.find((u) => u.id === mine.ownerId);
+      const attackerTeam = owner ? owner.teamIndex : null;
+      this.triggerExplosion(
+        mine.pos,
+        WEAPONS.mine.blastRadius,
+        WEAPONS.mine.maxDamage,
+        WEAPONS.mine.knockbackStrength,
+        attackerTeam,
+        'mine',
+      );
+    }
+
+    return triggeredAny;
+  }
+
+  private stepCrates(dt: number): void {
+    for (let i = this.crates.length - 1; i >= 0; i--) {
+      const crate = this.crates[i];
+      if (crate.parachuting) continue;
+
+      const fall = stepFallingObject(
+        this.grid,
+        crate.pos,
+        crate.vel,
+        CRATE_RADIUS,
+        this.waterLevel,
+        dt,
+      );
+      crate.grounded = fall.grounded;
+
+      if (fall.drowned) {
+        this.events.push({ type: 'SPLASH', pos: { ...crate.pos } });
+        this.crates.splice(i, 1);
+      }
+    }
+  }
+
+  private checkCratePickups(): void {
+    for (let i = this.crates.length - 1; i >= 0; i--) {
+      const crate = this.crates[i];
+      if (crate.parachuting) continue;
+
+      let collector: UnitState | null = null;
+      let bestDist = CRATE_PICKUP_DIST;
+      for (const unit of this.units) {
+        if (!unit.alive) continue;
+        const dist = distance3(unit.pos, crate.pos);
+        if (dist <= bestDist) {
+          bestDist = dist;
+          collector = unit;
+        }
+      }
+
+      if (!collector) continue;
+
+      this.crates.splice(i, 1);
+      this.stats.cratesCollected++;
+
+      if (crate.kind === 'health') {
+        collector.hp = Math.min(collector.maxHp, collector.hp + CRATE_HEALTH_AMOUNT);
+        collector.poisoned = false;
+      } else if (crate.weaponId) {
+        const team = this.teams[collector.teamIndex];
+        if (team && Number.isFinite(team.ammo[crate.weaponId])) {
+          team.ammo[crate.weaponId] += 1;
+        }
+      }
+
+      this.events.push({
+        type: 'CRATE_COLLECTED',
+        unitId: collector.id,
+        pos: { ...crate.pos },
+        kind: crate.kind,
+        weaponId: crate.weaponId,
+      });
+      this.emitQuip(collector, 'crate');
+    }
+  }
+
+  private triggerExplosion(
+    center: Vec3,
+    radius: number,
+    maxDamage: number,
+    knockback: number,
+    attackerTeamIndex: number | null,
+    source: string,
+  ): void {
+    const queue: PendingExplosion[] = [
+      { pos: { ...center }, radius, maxDamage, knockback, attackerTeamIndex, source },
+    ];
+
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      this.resolveIdleTimer = 0;
+
+      const { rubble, hits } = applyExplosion(
+        this.grid,
+        this.units,
+        current.pos,
+        current.radius,
+        current.maxDamage,
+        current.knockback,
+      );
+
+      this.revealExplosionToTeams(current.pos, current.radius, current.attackerTeamIndex);
+
+      this.events.push({
+        type: 'EXPLOSION',
+        pos: { ...current.pos },
+        radius: current.radius,
+        maxDamage: current.maxDamage,
+        rubble,
+      });
+
+      for (const hit of hits) {
+        const unit = this.units.find((u) => u.id === hit.unitId);
+        if (!unit) continue;
+        this.recordDamageOutcome(unit, hit.damage, hit.killed, current.attackerTeamIndex, current.source);
+      }
+
+      this.collectChainReactions(current.pos, current.radius, current.attackerTeamIndex, queue);
+    }
+  }
+
+  private triggerChainReactions(
+    center: Vec3,
+    radius: number,
+    attackerTeamIndex: number | null,
+  ): void {
+    const queue: PendingExplosion[] = [];
+    this.collectChainReactions(center, radius, attackerTeamIndex, queue);
+    for (const next of queue) {
+      this.triggerExplosion(
+        next.pos,
+        next.radius,
+        next.maxDamage,
+        next.knockback,
+        next.attackerTeamIndex,
+        next.source,
+      );
+    }
+  }
+
+  private revealExplosionToTeams(
+    pos: Vec3,
+    radius: number,
+    attackerTeamIndex: number | null,
+  ): void {
+    if (!this.fog.enabled) return;
+    const revealRadius = Math.max(12, radius * 2.2);
+    if (attackerTeamIndex !== null) {
+      this.fog.addTemporaryReveal(attackerTeamIndex, pos, revealRadius);
+    }
+    for (const team of this.teams) {
+      if (team.index === attackerTeamIndex) continue;
+      if (this.fog.isNearVisibleArea(team.index, pos, 16)) {
+        this.fog.addTemporaryReveal(team.index, pos, Math.max(10, radius * 1.8));
+      }
+    }
+  }
+
+  private collectChainReactions(
+    center: Vec3,
+    radius: number,
+    attackerTeamIndex: number | null,
+    queue: PendingExplosion[],
+  ): void {
+    const triggerRadius = radius + CHAIN_REACTION_PADDING;
+
+    for (let i = this.mines.length - 1; i >= 0; i--) {
+      const mine = this.mines[i];
+      if (distance3(mine.pos, center) <= triggerRadius) {
+        this.mines.splice(i, 1);
+        queue.push({
+          pos: { ...mine.pos },
+          radius: WEAPONS.mine.blastRadius,
+          maxDamage: WEAPONS.mine.maxDamage,
+          knockback: WEAPONS.mine.knockbackStrength,
+          attackerTeamIndex,
+          source: 'mine',
+        });
+      }
+    }
+
+    for (let i = this.crates.length - 1; i >= 0; i--) {
+      const crate = this.crates[i];
+      if (distance3(crate.pos, center) <= triggerRadius) {
+        this.crates.splice(i, 1);
+        queue.push({
+          pos: { ...crate.pos },
+          radius: CRATE_BLAST_RADIUS,
+          maxDamage: CRATE_BLAST_DAMAGE,
+          knockback: CRATE_BLAST_KNOCKBACK,
+          attackerTeamIndex,
+          source: 'crate',
+        });
+      }
+    }
+  }
+
+  private applyDirectDamage(
+    unit: UnitState,
+    damage: number,
+    attackerTeamIndex: number | null,
+    source: string,
+  ): void {
+    if (!unit.alive || damage <= 0) return;
+    unit.hp = Math.max(0, unit.hp - damage);
+    const killed = unit.hp === 0;
+    if (killed) {
+      unit.alive = false;
+    }
+    this.recordDamageOutcome(unit, damage, killed, attackerTeamIndex, source);
+  }
+
+  private recordDamageOutcome(
+    unit: UnitState,
+    damage: number,
+    killed: boolean,
+    attackerTeamIndex: number | null,
+    source: string,
+  ): void {
+    unit.hurtTimer = 1.0;
+    unit.eyeState = killed ? 'dead' : 'hurt';
+
+    if (
+      attackerTeamIndex !== null &&
+      attackerTeamIndex >= 0 &&
+      attackerTeamIndex < this.stats.totalDamageByTeam.length &&
+      attackerTeamIndex !== unit.teamIndex
+    ) {
+      this.stats.totalDamageByTeam[attackerTeamIndex] += damage;
+    }
+
+    if (damage > this.stats.biggestSingleHit.damage) {
+      this.stats.biggestSingleHit = { unitName: unit.name, damage };
+    }
+
+    if (unit.id === this.activeUnitId) {
+      this.activeUnitDamagedThisTurn = true;
+    }
+
+    this.events.push({
+      type: 'UNIT_DAMAGED',
+      unitId: unit.id,
+      pos: { ...unit.pos },
+      damage,
+      killed,
+      source,
+    });
+
+    if (!killed) {
+      this.emitQuip(unit, 'hurt');
+    }
+  }
+
+  private emitQuip(unit: UnitState, category: QuipCategory): void {
+    const team = this.teams[unit.teamIndex];
+    const text = pickQuip(unit.nationId, category, this.rng);
+    this.events.push({
+      type: 'SPEECH',
+      unitId: unit.id,
+      text,
+      teamColor: team ? team.color : '#ffffff',
+    });
+  }
+
+  private updateUnitEyes(dt: number): void {
+    for (const unit of this.units) {
+      if (!unit.alive) {
+        unit.eyeState = 'dead';
+        continue;
+      }
+
+      if (unit.hurtTimer > 0) {
+        unit.hurtTimer = Math.max(0, unit.hurtTimer - dt);
+        unit.eyeState = 'hurt';
+        continue;
+      }
+
+      const fallingFast = !unit.grounded && unit.vel.y < -8;
+      const nearWater = unit.pos.y < this.waterLevel + 3;
+      const nearDanger =
+        this.mines.some((m) => m.triggered && distance3(m.pos, unit.pos) < 6) ||
+        this.projectiles.some((p) => distance3(p.pos, unit.pos) < 6);
+
+      if (fallingFast || nearWater || nearDanger) {
+        unit.eyeState = 'panic';
+        continue;
+      }
+
+      if (
+        unit.id === this.activeUnitId &&
+        this.phase === 'ACTING' &&
+        (this.isCharging ||
+          this.selectedWeapon === 'shotgun' ||
+          this.selectedWeapon === 'sniper' ||
+          this.selectedWeapon === 'smg' ||
+          this.selectedWeapon === 'bazooka')
+      ) {
+        unit.eyeState = 'aiming';
+        continue;
+      }
+
+      unit.eyeState = 'idle';
+    }
+  }
+}

@@ -1,0 +1,779 @@
+import * as THREE from 'three';
+import type { MatchEngine } from '../sim/game/MatchEngine';
+import { GRID_X, GRID_Y, GRID_Z, type TurnPhase, type Vec3 } from '../sim/game/Types';
+import { raycastVoxels } from '../sim/physics/VoxelRaycast';
+import type { VoxelGrid } from '../sim/voxel/VoxelGrid';
+
+export type CameraMode = 'tabletop' | 'behind' | 'fps';
+
+export interface CameraUpdateResult {
+  activeUnitOpacity: number;
+  hideActiveIndicators: boolean;
+  fpsActive: boolean;
+}
+
+const DEFAULT_SETUP_DISTANCE = 92;
+const SETUP_PITCH = (34 * Math.PI) / 180;
+const SETUP_ORBIT_SPEED = 0.14;
+
+const DEFAULT_YAW = 0.65;
+const DEFAULT_PITCH = 0.58;
+const DEFAULT_DISTANCE = 72;
+const MIN_DISTANCE = 22;
+const DEFAULT_MAX_DISTANCE = 135;
+const MIN_PITCH = 0.18;
+const MAX_PITCH = 1.38;
+
+const ORBIT_SENSITIVITY = 0.006;
+const PAN_SENSITIVITY = 0.0016;
+
+const BEHIND_ARM_DIST = 11.0;
+const BEHIND_OCCLUSION_PADDING = 0.6;
+const BEHIND_MIN_DIST = 2.4;
+const BEHIND_FADE_THRESHOLD = 3.0;
+const BEHIND_FADE_OPACITY = 0.35;
+
+const DEFAULT_FOV = 44;
+const FPS_DEFAULT_FOV = 55;
+const FPS_MIN_FOV = 28;
+const FPS_MAX_FOV = 65;
+const FPS_EYE_OFFSET_Y = 0.35;
+const EDITOR_FLY_FOV = 68;
+const EDITOR_FLY_LOOK_SENS = 0.0024;
+const EDITOR_FLY_PITCH_LIMIT = (88 * Math.PI) / 180;
+const EDITOR_FLY_SPEED = 26;
+const EDITOR_FLY_FAST_MULT = 2.2;
+const EDITOR_FLY_MARGIN = 16;
+
+const EXPLOSION_HOLD_DURATION = 0.8;
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function wrapAngle(a: number): number {
+  let r = a;
+  while (r > Math.PI) r -= Math.PI * 2;
+  while (r < -Math.PI) r += Math.PI * 2;
+  return r;
+}
+
+/**
+ * Hybrid camera rig supporting:
+ * 1. Setup Preview turntable orbit around (64, 14, 64)
+ * 2. Tabletop Orbit (default) with turn-start auto-pan & manual orbit/pan/zoom
+ * 3. Behind-the-Ball Aim ([C] toggle) with padded voxel occlusion raycast & <3.0 opacity fade
+ * 4. Automatic Action Follow-Cam during RESOLVING / CRATE_DROP with explosion hold & trauma shake
+ *
+ * Strictly avoids Pointer Lock.
+ */
+export class HybridCamera {
+  mode: CameraMode = 'tabletop';
+
+  private lastNonFpsMode: 'tabletop' | 'behind' = 'tabletop';
+  private fpsFov = FPS_DEFAULT_FOV;
+  private setupPreview = false;
+  private setupYaw = DEFAULT_YAW;
+
+  private yaw = DEFAULT_YAW;
+  private pitch = DEFAULT_PITCH;
+  private distance = DEFAULT_DISTANCE;
+  private target: Vec3 = { x: GRID_X * 0.5, y: 14, z: GRID_Z * 0.5 };
+
+  private boardSizeX = GRID_X;
+  private boardSizeY = GRID_Y;
+  private boardSizeZ = GRID_Z;
+  private minDistance = MIN_DISTANCE;
+  private maxDistance = DEFAULT_MAX_DISTANCE;
+  private setupDistance = DEFAULT_SETUP_DISTANCE;
+
+  private lastActiveUnitId: string | null = null;
+  private lastPhase: TurnPhase | null = null;
+  private userControlledThisTurn = false;
+
+  private behindDist = BEHIND_ARM_DIST;
+  private wasBehindMode = false;
+
+  private lastActionFocus: Vec3 | null = null;
+  private hadActionObject = false;
+  private explosionHoldTimer = 0;
+
+  private shakeTrauma = 0;
+  private shakeClock = 0;
+  private cameraForwardYaw = wrapAngle(DEFAULT_YAW + Math.PI);
+
+  private editorFlyActive = false;
+  private flyPos: Vec3 = { x: GRID_X * 0.5, y: 32, z: GRID_Z * 0.5 + 32 };
+  private flyYaw = Math.PI;
+  private flyPitch = -0.35;
+
+  private readonly tmpLookDir = new THREE.Vector3();
+
+  setSetupPreview(enabled: boolean): void {
+    this.setupPreview = enabled;
+  }
+
+  /** Updates dynamic board dimensions and orbit/zoom distance limits for 128/192/256 maps. */
+  setBoardSize(
+    sizeX: number,
+    sizeY: number,
+    sizeZ: number,
+    maxOrbitDistance?: number,
+    setupOrbitDistance?: number,
+  ): void {
+    this.boardSizeX = sizeX;
+    this.boardSizeY = sizeY;
+    this.boardSizeZ = sizeZ;
+    const scale = Math.max(sizeX, sizeZ) / GRID_X;
+    this.maxDistance = maxOrbitDistance ?? Math.round(DEFAULT_MAX_DISTANCE * scale);
+    this.setupDistance = setupOrbitDistance ?? Math.round(DEFAULT_SETUP_DISTANCE * scale);
+    this.distance = clamp(this.distance, this.minDistance, this.maxDistance);
+    this.target.x = clamp(this.target.x, 0, this.boardSizeX);
+    this.target.y = clamp(this.target.y, 2, Math.max(8, this.boardSizeY - 8));
+    this.target.z = clamp(this.target.z, 0, this.boardSizeZ);
+  }
+
+  /** Sets the minimum tabletop orbit distance (clamped to `[8 .. 40]`, e.g. `14` for Editor mode). */
+  setMinDistance(minDist: number): void {
+    if (!Number.isFinite(minDist)) return;
+    this.minDistance = clamp(minDist, 8, 40);
+    this.distance = clamp(this.distance, this.minDistance, this.maxDistance);
+  }
+
+  /** Enables or disables Minecraft Creative free-fly camera mode for the Level Editor. */
+  setEditorFlyMode(enabled: boolean, camera?: THREE.PerspectiveCamera): void {
+    if (enabled === this.editorFlyActive) return;
+
+    if (enabled) {
+      if (camera) {
+        this.flyPos = {
+          x: clamp(camera.position.x, -EDITOR_FLY_MARGIN, this.boardSizeX + EDITOR_FLY_MARGIN),
+          y: clamp(camera.position.y, 2, this.boardSizeY + 32),
+          z: clamp(camera.position.z, -EDITOR_FLY_MARGIN, this.boardSizeZ + EDITOR_FLY_MARGIN),
+        };
+        camera.getWorldDirection(this.tmpLookDir);
+        if (this.tmpLookDir.lengthSq() > 1e-6) {
+          this.flyYaw = Math.atan2(this.tmpLookDir.x, this.tmpLookDir.z);
+          this.flyPitch = clamp(
+            Math.asin(clamp(this.tmpLookDir.y, -0.995, 0.995)),
+            -EDITOR_FLY_PITCH_LIMIT,
+            EDITOR_FLY_PITCH_LIMIT,
+          );
+        }
+      } else {
+        const cosP = Math.cos(this.pitch);
+        this.flyPos = {
+          x: clamp(this.target.x + Math.sin(this.yaw) * cosP * this.distance, -EDITOR_FLY_MARGIN, this.boardSizeX + EDITOR_FLY_MARGIN),
+          y: clamp(this.target.y + Math.sin(this.pitch) * this.distance, 2, this.boardSizeY + 32),
+          z: clamp(this.target.z + Math.cos(this.yaw) * cosP * this.distance, -EDITOR_FLY_MARGIN, this.boardSizeZ + EDITOR_FLY_MARGIN),
+        };
+        this.flyYaw = wrapAngle(this.yaw + Math.PI);
+        this.flyPitch = clamp(-this.pitch, -EDITOR_FLY_PITCH_LIMIT, EDITOR_FLY_PITCH_LIMIT);
+      }
+      this.editorFlyActive = true;
+    } else {
+      // Sync Tabletop Orbit smoothly ~24 voxels ahead of current fly position
+      const cosP = Math.cos(this.flyPitch);
+      const lookX = Math.sin(this.flyYaw) * cosP;
+      const lookY = Math.sin(this.flyPitch);
+      const lookZ = Math.cos(this.flyYaw) * cosP;
+      const focusDist = 24;
+      this.target = {
+        x: clamp(this.flyPos.x + lookX * focusDist, 0, this.boardSizeX),
+        y: clamp(this.flyPos.y + lookY * focusDist, 2, Math.max(12, this.boardSizeY - 4)),
+        z: clamp(this.flyPos.z + lookZ * focusDist, 0, this.boardSizeZ),
+      };
+      this.yaw = wrapAngle(this.flyYaw + Math.PI);
+      this.pitch = clamp(-this.flyPitch, MIN_PITCH, MAX_PITCH);
+      this.distance = clamp(
+        Math.hypot(
+          this.flyPos.x - this.target.x,
+          this.flyPos.y - this.target.y,
+          this.flyPos.z - this.target.z,
+        ),
+        this.minDistance,
+        this.maxDistance,
+      );
+      this.editorFlyActive = false;
+    }
+  }
+
+  isEditorFlyMode(): boolean {
+    return this.editorFlyActive;
+  }
+
+  getEditorFlyPosition(): Vec3 {
+    return { x: this.flyPos.x, y: this.flyPos.y, z: this.flyPos.z };
+  }
+
+  /** Applies mouse-look deltas in Creative Fly mode (clamped ±88° pitch). */
+  lookEditorFly(dx: number, dy: number): void {
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+    this.flyYaw = wrapAngle(this.flyYaw - dx * EDITOR_FLY_LOOK_SENS);
+    this.flyPitch = clamp(
+      this.flyPitch - dy * EDITOR_FLY_LOOK_SENS,
+      -EDITOR_FLY_PITCH_LIMIT,
+      EDITOR_FLY_PITCH_LIMIT,
+    );
+  }
+
+  /** Flies relative to look yaw (`forward`/`right`) and pure world Y (`vertical`: Space/Shift). */
+  moveEditorFly(forward: number, right: number, vertical: number, fast: boolean, dt: number): void {
+    const safeDt = Math.max(0, Math.min(dt, 0.1));
+    const speed = EDITOR_FLY_SPEED * (fast ? EDITOR_FLY_FAST_MULT : 1);
+    const sinY = Math.sin(this.flyYaw);
+    const cosY = Math.cos(this.flyYaw);
+
+    let mx = sinY * forward - cosY * right;
+    let mz = cosY * forward + sinY * right;
+    const horizLen = Math.hypot(mx, mz);
+    if (horizLen > 1) {
+      mx /= horizLen;
+      mz /= horizLen;
+    }
+
+    this.flyPos.x = clamp(
+      this.flyPos.x + mx * speed * safeDt,
+      -EDITOR_FLY_MARGIN,
+      this.boardSizeX + EDITOR_FLY_MARGIN,
+    );
+    this.flyPos.y = clamp(
+      this.flyPos.y + vertical * speed * safeDt,
+      2,
+      this.boardSizeY + 32,
+    );
+    this.flyPos.z = clamp(
+      this.flyPos.z + mz * speed * safeDt,
+      -EDITOR_FLY_MARGIN,
+      this.boardSizeZ + EDITOR_FLY_MARGIN,
+    );
+  }
+
+  toggleMode(): CameraMode {
+    if (this.mode === 'tabletop') {
+      this.mode = 'behind';
+      this.lastNonFpsMode = 'behind';
+      this.wasBehindMode = false;
+    } else if (this.mode === 'behind') {
+      this.mode = 'fps';
+      this.fpsFov = FPS_DEFAULT_FOV;
+    } else {
+      this.mode = 'tabletop';
+      this.lastNonFpsMode = 'tabletop';
+    }
+    return this.mode;
+  }
+
+  toggleFps(): CameraMode {
+    if (this.mode === 'fps') {
+      this.mode = this.lastNonFpsMode;
+      if (this.mode === 'behind') {
+        this.wasBehindMode = false;
+      }
+    } else {
+      this.lastNonFpsMode = this.mode;
+      this.mode = 'fps';
+      this.fpsFov = FPS_DEFAULT_FOV;
+    }
+    return this.mode;
+  }
+
+  exitFps(): CameraMode {
+    if (this.mode === 'fps') {
+      this.mode = this.lastNonFpsMode;
+      if (this.mode === 'behind') {
+        this.wasBehindMode = false;
+      }
+    }
+    return this.mode;
+  }
+
+  setMode(mode: CameraMode): void {
+    if (mode !== 'fps') {
+      this.lastNonFpsMode = mode;
+    } else {
+      this.fpsFov = FPS_DEFAULT_FOV;
+    }
+    this.mode = mode;
+    if (mode === 'behind') {
+      this.wasBehindMode = false;
+    }
+  }
+
+  recenter(target: Vec3): void {
+    this.target = {
+      x: clamp(target.x, 0, this.boardSizeX),
+      y: clamp(target.y, 2, Math.max(8, this.boardSizeY - 8)),
+      z: clamp(target.z, 0, this.boardSizeZ),
+    };
+    this.userControlledThisTurn = false;
+  }
+
+  /**
+   * Restores default Tabletop Orbit framing (yaw, pitch, distance) when starting a fresh match.
+   */
+  resetOrbit(): void {
+    this.yaw = DEFAULT_YAW;
+    this.pitch = DEFAULT_PITCH;
+    this.distance = clamp(DEFAULT_DISTANCE, this.minDistance, this.maxDistance);
+    this.userControlledThisTurn = false;
+  }
+
+  /**
+   * Orbit camera yaw & pitch using pointer drag pixel deltas (no Pointer Lock).
+   */
+  orbit(dx: number, dy: number): void {
+    this.yaw = wrapAngle(this.yaw - dx * ORBIT_SENSITIVITY);
+    this.pitch = clamp(this.pitch + dy * ORBIT_SENSITIVITY, MIN_PITCH, MAX_PITCH);
+    this.userControlledThisTurn = true;
+  }
+
+  /**
+   * Pan tabletop target on the XZ plane using pointer drag pixel deltas.
+   */
+  pan(dx: number, dy: number): void {
+    const scale = this.distance * PAN_SENSITIVITY;
+    const rightX = Math.cos(this.yaw);
+    const rightZ = -Math.sin(this.yaw);
+    const forwardX = -Math.sin(this.yaw);
+    const forwardZ = -Math.cos(this.yaw);
+
+    this.target.x = clamp(
+      this.target.x - rightX * dx * scale + forwardX * dy * scale,
+      0,
+      this.boardSizeX,
+    );
+    this.target.z = clamp(
+      this.target.z - rightZ * dx * scale + forwardZ * dy * scale,
+      0,
+      this.boardSizeZ,
+    );
+    this.userControlledThisTurn = true;
+  }
+
+  /**
+   * Pan tabletop target directly in world XZ units, clamped to `[0 .. boardSizeX/Z]`.
+   */
+  panWorld(dx: number, dz: number): void {
+    if (!Number.isFinite(dx) || !Number.isFinite(dz)) return;
+    this.target.x = clamp(this.target.x + dx, 0, this.boardSizeX);
+    this.target.z = clamp(this.target.z + dz, 0, this.boardSizeZ);
+    this.userControlledThisTurn = true;
+  }
+
+  /**
+   * Adjust tabletop orbit target height in world units, clamped to `[2 .. Math.max(12, boardSizeY - 4)]`.
+   */
+  adjustTargetY(dy: number): void {
+    if (!Number.isFinite(dy)) return;
+    this.target.y = clamp(this.target.y + dy, 2, Math.max(12, this.boardSizeY - 4));
+    this.userControlledThisTurn = true;
+  }
+
+  /**
+   * Adjust tabletop orbit distance in world units (positive zooms out, negative zooms in).
+   */
+  zoom(delta: number): void {
+    if (!Number.isFinite(delta)) return;
+    if (this.mode === 'fps') {
+      this.fpsFov = clamp(this.fpsFov + delta * 1.4, FPS_MIN_FOV, FPS_MAX_FOV);
+      return;
+    }
+    this.distance = clamp(this.distance + delta, this.minDistance, this.maxDistance);
+  }
+
+  getFpsFov(): number {
+    return this.fpsFov;
+  }
+
+  /**
+   * Add trauma-based camera screen shake (e.g. 0.4–1.2 for explosions).
+   */
+  addShake(intensity: number): void {
+    if (intensity <= 0) return;
+    this.shakeTrauma = Math.min(1.5, this.shakeTrauma + intensity);
+  }
+
+  /**
+   * Optional hook to pin the Action Follow-Cam onto a specific explosion position for 0.8s.
+   */
+  focusExplosion(pos: Vec3): void {
+    this.lastActionFocus = { x: pos.x, y: pos.y, z: pos.z };
+    this.explosionHoldTimer = EXPLOSION_HOLD_DURATION;
+  }
+
+  /**
+   * Returns the camera's forward XZ heading angle (radians) where
+   * forward = (sin(yaw), 0, cos(yaw)) for camera-relative WASD movement.
+   */
+  getCameraYaw(): number {
+    return this.cameraForwardYaw;
+  }
+
+  update(
+    camera: THREE.PerspectiveCamera,
+    engine: MatchEngine | null,
+    grid: VoxelGrid,
+    dt: number,
+  ): CameraUpdateResult {
+    const safeDt = Math.max(0, Math.min(dt, 0.1));
+    this.shakeClock += safeDt;
+
+    // Auto-sync dynamic board bounds from grid if caller hasn't resized explicitly yet
+    if (
+      grid.sizeX !== this.boardSizeX ||
+      grid.sizeY !== this.boardSizeY ||
+      grid.sizeZ !== this.boardSizeZ
+    ) {
+      this.setBoardSize(grid.sizeX, grid.sizeY, grid.sizeZ);
+    }
+
+    // 1. Setup Preview turntable mode
+    if (this.setupPreview) {
+      this.wasBehindMode = false;
+      this.applyCameraFov(camera, DEFAULT_FOV);
+      this.setupYaw = wrapAngle(this.setupYaw + safeDt * SETUP_ORBIT_SPEED);
+      const centerX = this.boardSizeX * 0.5;
+      const centerY = 14 + (this.boardSizeY - GRID_Y) * 0.25;
+      const centerZ = this.boardSizeZ * 0.5;
+      const cosP = Math.cos(SETUP_PITCH);
+      const camX = centerX + Math.sin(this.setupYaw) * cosP * this.setupDistance;
+      const camY = centerY + Math.sin(SETUP_PITCH) * this.setupDistance;
+      const camZ = centerZ + Math.cos(this.setupYaw) * cosP * this.setupDistance;
+
+      camera.position.set(camX, camY, camZ);
+      camera.lookAt(centerX, centerY, centerZ);
+      this.updateCameraForwardYaw(camera);
+      return { activeUnitOpacity: 1.0, hideActiveIndicators: false, fpsActive: false };
+    }
+
+    // 1b. Editor Minecraft Creative Free-Fly camera mode
+    if (this.editorFlyActive && engine === null) {
+      this.wasBehindMode = false;
+      this.applyCameraFov(camera, EDITOR_FLY_FOV);
+      const cosP = Math.cos(this.flyPitch);
+      const lookX = this.flyPos.x + Math.sin(this.flyYaw) * cosP * 24;
+      const lookY = this.flyPos.y + Math.sin(this.flyPitch) * 24;
+      const lookZ = this.flyPos.z + Math.cos(this.flyYaw) * cosP * 24;
+      camera.position.set(this.flyPos.x, this.flyPos.y, this.flyPos.z);
+      camera.lookAt(lookX, lookY, lookZ);
+      this.updateCameraForwardYaw(camera);
+      return { activeUnitOpacity: 1.0, hideActiveIndicators: false, fpsActive: false };
+    }
+
+    // Track turn / active unit transitions
+    if (engine) {
+      const enteredTurnIntro = engine.phase === 'TURN_INTRO' && this.lastPhase !== 'TURN_INTRO';
+      const activeUnitChanged = engine.activeUnitId !== this.lastActiveUnitId;
+      if (enteredTurnIntro || activeUnitChanged) {
+        this.userControlledThisTurn = false;
+        this.lastActiveUnitId = engine.activeUnitId;
+      }
+      this.lastPhase = engine.phase;
+    }
+
+    // Decay screen shake trauma
+    let shakeOffsetX = 0;
+    let shakeOffsetY = 0;
+    let shakeOffsetZ = 0;
+    if (this.shakeTrauma > 0) {
+      const mag = this.shakeTrauma * this.shakeTrauma * 1.35;
+      shakeOffsetX = Math.sin(this.shakeClock * 47.3) * mag;
+      shakeOffsetY = Math.cos(this.shakeClock * 53.1) * mag * 0.85;
+      shakeOffsetZ = Math.sin(this.shakeClock * 61.7 + 1.1) * mag;
+      this.shakeTrauma = Math.max(0, this.shakeTrauma - safeDt * 2.2);
+    }
+
+    // 2. Action Follow-Cam (automatic during RESOLVING and CRATE_DROP)
+    const isActionPhase =
+      engine !== null && (engine.phase === 'RESOLVING' || engine.phase === 'CRATE_DROP');
+
+    if (isActionPhase && engine) {
+      this.wasBehindMode = false;
+      this.applyCameraFov(camera, DEFAULT_FOV);
+      const focus = this.resolveActionFocus(engine, safeDt);
+      if (focus) {
+        const blend = 1 - Math.exp(-7.0 * safeDt);
+        const maxY = Math.max(8, this.boardSizeY - 8);
+        this.target.x += (clamp(focus.x, 0, this.boardSizeX) - this.target.x) * blend;
+        this.target.y += (clamp(focus.y, 2, maxY) - this.target.y) * blend;
+        this.target.z += (clamp(focus.z, 0, this.boardSizeZ) - this.target.z) * blend;
+      }
+
+      this.applyOrbitTransform(camera, grid, shakeOffsetX, shakeOffsetY, shakeOffsetZ);
+      return { activeUnitOpacity: 1.0, hideActiveIndicators: false, fpsActive: false };
+    }
+
+    // Clear action tracking once outside action phases
+    this.hadActionObject = false;
+    this.explosionHoldTimer = Math.max(0, this.explosionHoldTimer - safeDt);
+
+    const active = engine ? engine.getActiveUnit() : null;
+    const activeTeam = engine ? engine.teams[engine.activeTeamIndex] : null;
+    const isHumanActingOrRetreat =
+      engine !== null &&
+      !activeTeam?.isCpu &&
+      (engine.phase === 'ACTING' || engine.phase === 'RETREAT');
+
+    // 3. First-Person Aim mode (only on human ACTING/RETREAT turns so camera never traps inside a CPU ball)
+    if (this.mode === 'fps' && isHumanActingOrRetreat && active && active.alive) {
+      this.wasBehindMode = false;
+      this.applyCameraFov(camera, this.fpsFov);
+
+      const eyeX = active.pos.x + shakeOffsetX * 0.15;
+      const eyeY = active.pos.y + FPS_EYE_OFFSET_Y + shakeOffsetY * 0.15;
+      const eyeZ = active.pos.z + shakeOffsetZ * 0.15;
+
+      const cosAim = Math.cos(active.aimPitch);
+      const lookX = eyeX + Math.sin(active.aimYaw) * cosAim * 24;
+      const lookY = eyeY + Math.sin(active.aimPitch) * 24;
+      const lookZ = eyeZ + Math.cos(active.aimYaw) * cosAim * 24;
+
+      camera.position.set(eyeX, eyeY, eyeZ);
+      camera.lookAt(lookX, lookY, lookZ);
+      this.updateCameraForwardYaw(camera);
+
+      // Keep tabletop target synced so toggling back to tabletop feels seamless
+      this.target.x = active.pos.x;
+      this.target.y = active.pos.y;
+      this.target.z = active.pos.z;
+
+      return { activeUnitOpacity: 0, hideActiveIndicators: true, fpsActive: true };
+    }
+
+    this.applyCameraFov(camera, DEFAULT_FOV);
+
+    // 4. Behind-the-Ball Aim mode
+    if (this.mode === 'behind' && active && active.alive) {
+      const pivot: Vec3 = {
+        x: active.pos.x,
+        y: active.pos.y + 1.5,
+        z: active.pos.z,
+      };
+
+      const elev = clamp(0.24 - active.aimPitch * 0.22, 0.08, 0.52);
+      const cosE = Math.cos(elev);
+      const armDir: Vec3 = {
+        x: -Math.sin(active.aimYaw) * cosE,
+        y: Math.sin(elev),
+        z: -Math.cos(active.aimYaw) * cosE,
+      };
+
+      const hit = raycastVoxels(grid, pivot, armDir, BEHIND_ARM_DIST);
+      const desiredDist = hit.hit
+        ? clamp(hit.distance - BEHIND_OCCLUSION_PADDING, BEHIND_MIN_DIST, BEHIND_ARM_DIST)
+        : BEHIND_ARM_DIST;
+
+      // Snap inward immediately to prevent terrain clipping; ease smoothly outward
+      if (!this.wasBehindMode || desiredDist <= this.behindDist) {
+        this.behindDist = desiredDist;
+      } else {
+        const spring = 1 - Math.exp(-9.0 * safeDt);
+        this.behindDist += (desiredDist - this.behindDist) * spring;
+      }
+      this.wasBehindMode = true;
+
+      const camX = pivot.x + armDir.x * this.behindDist + shakeOffsetX;
+      const camY = pivot.y + armDir.y * this.behindDist + shakeOffsetY;
+      const camZ = pivot.z + armDir.z * this.behindDist + shakeOffsetZ;
+
+      const cosAim = Math.cos(active.aimPitch);
+      const lookX = pivot.x + Math.sin(active.aimYaw) * cosAim * 14;
+      const lookY = pivot.y + Math.sin(active.aimPitch) * 14;
+      const lookZ = pivot.z + Math.cos(active.aimYaw) * cosAim * 14;
+
+      camera.position.set(camX, camY, camZ);
+      camera.lookAt(lookX, lookY, lookZ);
+      this.updateCameraForwardYaw(camera);
+
+      // Keep tabletop target synced so toggling back to tabletop feels seamless
+      this.target.x = active.pos.x;
+      this.target.y = active.pos.y;
+      this.target.z = active.pos.z;
+
+      const activeUnitOpacity =
+        this.behindDist < BEHIND_FADE_THRESHOLD ? BEHIND_FADE_OPACITY : 1.0;
+      return { activeUnitOpacity, hideActiveIndicators: true, fpsActive: false };
+    }
+
+    this.wasBehindMode = false;
+
+    // 5. Tabletop Orbit mode (default, and fallback during CPU turns / TURN_INTRO when FPS is selected)
+    const viewerTeam = engine ? engine.getViewerTeamIndex() : null;
+    const activeVisibleToViewer =
+      engine !== null &&
+      active !== null &&
+      active.alive &&
+      engine.fog.isUnitVisibleToTeam(viewerTeam, active);
+
+    if (activeVisibleToViewer && active && !this.userControlledThisTurn) {
+      const blend = 1 - Math.exp(-5.5 * safeDt);
+      this.target.x += (active.pos.x - this.target.x) * blend;
+      this.target.y += (active.pos.y - this.target.y) * blend;
+      this.target.z += (active.pos.z - this.target.z) * blend;
+    }
+
+    this.applyOrbitTransform(camera, grid, shakeOffsetX, shakeOffsetY, shakeOffsetZ);
+    return { activeUnitOpacity: 1.0, hideActiveIndicators: false, fpsActive: false };
+  }
+
+  private applyCameraFov(camera: THREE.PerspectiveCamera, targetFov: number): void {
+    if (Math.abs(camera.fov - targetFov) > 0.05) {
+      camera.fov = targetFov;
+      camera.updateProjectionMatrix();
+    }
+  }
+
+  private resolveActionFocus(engine: MatchEngine, dt: number): Vec3 | null {
+    const viewerTeam = engine.getViewerTeamIndex();
+
+    // Priority 1: Visible active projectiles (friendly shots always visible via scout trail)
+    const visibleProjs = engine.projectiles.filter((p) => {
+      if (viewerTeam === null) return true;
+      const owner = engine.units.find((u) => u.id === p.ownerId);
+      if (owner && owner.teamIndex === viewerTeam) return true;
+      return engine.fog.isPointVisible(viewerTeam, p.pos);
+    });
+    if (visibleProjs.length > 0) {
+      let sx = 0;
+      let sy = 0;
+      let sz = 0;
+      for (const p of visibleProjs) {
+        sx += p.pos.x;
+        sy += p.pos.y;
+        sz += p.pos.z;
+      }
+      const inv = 1 / visibleProjs.length;
+      const centroid: Vec3 = { x: sx * inv, y: sy * inv, z: sz * inv };
+      this.lastActionFocus = centroid;
+      this.hadActionObject = true;
+      this.explosionHoldTimer = 0;
+      return centroid;
+    }
+
+    // Priority 2: Visible falling parachuting crate
+    const fallingCrate = engine.crates.find(
+      (c) => c.parachuting && engine.fog.isPointVisible(viewerTeam, c.pos),
+    );
+    if (fallingCrate) {
+      const focus: Vec3 = { ...fallingCrate.pos };
+      this.lastActionFocus = focus;
+      this.hadActionObject = true;
+      this.explosionHoldTimer = 0;
+      return focus;
+    }
+
+    // Priority 3: Visible triggered proximity mine
+    const triggeredMine = engine.mines.find(
+      (m) => m.triggered && engine.fog.isPointVisible(viewerTeam, m.pos),
+    );
+    if (triggeredMine) {
+      const focus: Vec3 = { ...triggeredMine.pos };
+      this.lastActionFocus = focus;
+      this.hadActionObject = true;
+      this.explosionHoldTimer = 0;
+      return focus;
+    }
+
+    // Priority 3b: During RESOLVING with no projectiles left, track active visible hazard centroid
+    if (engine.phase === 'RESOLVING' && engine.projectiles.length === 0) {
+      const hazardFocus = engine.getHazardFocusPoint();
+      if (
+        hazardFocus &&
+        (viewerTeam === null || engine.fog.isPointVisible(viewerTeam, hazardFocus))
+      ) {
+        const focus: Vec3 = { x: hazardFocus.x, y: hazardFocus.y, z: hazardFocus.z };
+        this.lastActionFocus = focus;
+        this.hadActionObject = true;
+        this.explosionHoldTimer = 0;
+        return focus;
+      }
+    }
+
+    // Priority 4: Hold last explosion / impact location for 0.8s
+    if (this.hadActionObject) {
+      this.hadActionObject = false;
+      this.explosionHoldTimer = EXPLOSION_HOLD_DURATION;
+    }
+
+    if (this.explosionHoldTimer > 0 && this.lastActionFocus) {
+      this.explosionHoldTimer = Math.max(0, this.explosionHoldTimer - dt);
+      return this.lastActionFocus;
+    }
+
+    // Fallback: track any visible moving/airborne unit being knocked back, else visible active unit
+    const flyingUnit = engine.units.find(
+      (u) =>
+        u.alive &&
+        engine.fog.isUnitVisibleToTeam(viewerTeam, u) &&
+        (!u.settled || Math.hypot(u.vel.x, u.vel.y, u.vel.z) > 1.5),
+    );
+    if (flyingUnit) {
+      return flyingUnit.pos;
+    }
+
+    const active = engine.getActiveUnit();
+    if (active && active.alive && engine.fog.isUnitVisibleToTeam(viewerTeam, active)) {
+      return active.pos;
+    }
+    return this.lastActionFocus;
+  }
+
+  private applyOrbitTransform(
+    camera: THREE.PerspectiveCamera,
+    grid: VoxelGrid,
+    shakeX: number,
+    shakeY: number,
+    shakeZ: number,
+  ): void {
+    const cosP = Math.cos(this.pitch);
+    const camX = this.target.x + Math.sin(this.yaw) * cosP * this.distance + shakeX;
+    let camY = this.target.y + Math.sin(this.pitch) * this.distance + shakeY;
+    const camZ = this.target.z + Math.cos(this.yaw) * cosP * this.distance + shakeZ;
+
+    // Prevent the Tabletop orbit lens from clipping inside solid foreground voxel hills
+    if (
+      camX >= -0.5 &&
+      camX <= grid.sizeX + 0.5 &&
+      camZ >= -0.5 &&
+      camZ <= grid.sizeZ + 0.5 &&
+      camY < grid.sizeY + 1.5
+    ) {
+      const pad = 0.55;
+      let highestSolidY = -1;
+      for (const ox of [-pad, 0, pad]) {
+        for (const oz of [-pad, 0, pad]) {
+          const sx = camX + ox;
+          const sz = camZ + oz;
+          if (grid.isSolid(sx, camY, sz) || grid.isSolid(sx, camY - 0.55, sz)) {
+            let y = Math.max(0, Math.floor(camY));
+            while (y < grid.sizeY && grid.isSolid(sx, y, sz)) {
+              y++;
+            }
+            if (y > highestSolidY) {
+              highestSolidY = y;
+            }
+          }
+        }
+      }
+      if (highestSolidY >= 0) {
+        camY = Math.max(camY, highestSolidY + 1.6);
+      }
+    }
+
+    camera.position.set(camX, camY, camZ);
+    camera.lookAt(
+      this.target.x + shakeX * 0.25,
+      this.target.y + shakeY * 0.25,
+      this.target.z + shakeZ * 0.25,
+    );
+    this.updateCameraForwardYaw(camera);
+  }
+
+  private updateCameraForwardYaw(camera: THREE.PerspectiveCamera): void {
+    camera.getWorldDirection(this.tmpLookDir);
+    if (Math.hypot(this.tmpLookDir.x, this.tmpLookDir.z) > 1e-5) {
+      this.cameraForwardYaw = Math.atan2(this.tmpLookDir.x, this.tmpLookDir.z);
+    }
+  }
+}

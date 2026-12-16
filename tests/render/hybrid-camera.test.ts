@@ -1,0 +1,447 @@
+import { describe, it, expect } from 'vitest';
+import * as THREE from 'three';
+import { HybridCamera } from '../../src/render/HybridCamera';
+import { MatchEngine } from '../../src/sim/game/MatchEngine';
+import {
+  GRID_X,
+  GRID_Z,
+  VoxelMaterial,
+  type MatchConfig,
+} from '../../src/sim/game/Types';
+import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
+
+function createFlatGrid(surfaceY = 14): VoxelGrid {
+  const grid = new VoxelGrid();
+  for (let x = 20; x < GRID_X - 20; x++) {
+    for (let z = 20; z < GRID_Z - 20; z++) {
+      for (let y = 0; y <= surfaceY; y++) {
+        grid.set(x, y, z, y === surfaceY ? VoxelMaterial.GRASS : VoxelMaterial.ROCK);
+      }
+    }
+  }
+  return grid;
+}
+
+function createTestConfig(): MatchConfig {
+  return {
+    seed: 'camera-test',
+    preset: 'fortress_mesa',
+    biome: 'temperate',
+    turnSeconds: 45,
+    suddenDeathRound: 8,
+    suddenDeathOneHp: false,
+    crateIntervalTurns: 3,
+    teams: [
+      { name: 'Red', color: '#e63946', isCpu: false, cpuDifficulty: 'normal', nations: ['poland'] },
+      { name: 'Blue', color: '#3a86ff', isCpu: false, cpuDifficulty: 'normal', nations: ['usa'] },
+    ],
+  };
+}
+
+describe('HybridCamera', () => {
+  it('orbits smoothly around (64, 14, 64) at distance 92 in setup preview mode', () => {
+    const grid = createFlatGrid(14);
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const hybrid = new HybridCamera();
+
+    hybrid.setSetupPreview(true);
+    const res1 = hybrid.update(cam, null, grid, 0.5);
+    expect(res1.activeUnitOpacity).toBe(1.0);
+
+    const center = new THREE.Vector3(64, 14, 64);
+    expect(cam.position.distanceTo(center)).toBeCloseTo(92, 1);
+
+    const pos1 = cam.position.clone();
+    hybrid.update(cam, null, grid, 1.0);
+    expect(cam.position.distanceTo(center)).toBeCloseTo(92, 1);
+    expect(cam.position.distanceTo(pos1)).toBeGreaterThan(1);
+  });
+
+  it('clamps tabletop zoom [22, 135] and pitch [0.18, 1.38] and toggles camera modes', () => {
+    const grid = createFlatGrid(14);
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const hybrid = new HybridCamera();
+
+    expect(hybrid.mode).toBe('tabletop');
+    hybrid.recenter({ x: 64, y: 15, z: 64 });
+
+    hybrid.zoom(-500);
+    hybrid.update(cam, null, grid, 0.016);
+    expect(cam.position.distanceTo(new THREE.Vector3(64, 15, 64))).toBeCloseTo(22, 1);
+
+    hybrid.zoom(500);
+    hybrid.update(cam, null, grid, 0.016);
+    expect(cam.position.distanceTo(new THREE.Vector3(64, 15, 64))).toBeCloseTo(135, 1);
+
+    // Extreme pitch inputs stay within [0.18, 1.38]
+    hybrid.orbit(0, -10000);
+    hybrid.update(cam, null, grid, 0.016);
+    const elevLow = Math.asin((cam.position.y - 15) / 135);
+    expect(elevLow).toBeCloseTo(0.18, 2);
+
+    hybrid.orbit(0, 10000);
+    hybrid.update(cam, null, grid, 0.016);
+    const elevHigh = Math.asin((cam.position.y - 15) / 135);
+    expect(elevHigh).toBeCloseTo(1.38, 2);
+
+    expect(hybrid.toggleMode()).toBe('behind');
+    expect(hybrid.toggleMode()).toBe('fps');
+    expect(hybrid.toggleMode()).toBe('tabletop');
+  });
+
+  it('auto-pans toward active unit on turn start and stops auto-pan after manual pan/orbit', () => {
+    const grid = createFlatGrid(14);
+    const engine = new MatchEngine(createTestConfig(), grid);
+    const active = engine.getActiveUnit()!;
+    active.pos = { x: 96, y: 16, z: 96 };
+
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const hybrid = new HybridCamera();
+    hybrid.recenter({ x: 32, y: 15, z: 32 });
+
+    // Auto-pan eases toward active unit during TURN_INTRO
+    hybrid.update(cam, engine, grid, 0.016);
+    const posStart = cam.position.clone();
+    for (let i = 0; i < 40; i++) {
+      hybrid.update(cam, engine, grid, 1 / 60);
+    }
+    const posAfterAutoPan = cam.position.clone();
+    expect(posAfterAutoPan.distanceTo(posStart)).toBeGreaterThan(15);
+
+    // Once user pans manually, auto-pan stops pulling back toward active unit
+    hybrid.pan(250, 0);
+    hybrid.update(cam, engine, grid, 1 / 60);
+    const posAfterManualPan = cam.position.clone();
+    for (let i = 0; i < 30; i++) {
+      hybrid.update(cam, engine, grid, 1 / 60);
+    }
+    expect(cam.position.distanceTo(posAfterManualPan)).toBeLessThan(0.01);
+  });
+
+  it('Behind-the-Ball raycasts occlusion with 0.6 padding and fades ball to 0.35 when arm < 3.0', () => {
+    const grid = createFlatGrid(14);
+    const engine = new MatchEngine(createTestConfig(), grid);
+    engine.phase = 'ACTING';
+
+    const active = engine.getActiveUnit()!;
+    active.pos = { x: 64.5, y: 16.2, z: 64.5 };
+    active.aimYaw = 0; // Facing +Z, so camera arm extends toward -Z
+    active.aimPitch = 0;
+
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const hybrid = new HybridCamera();
+    hybrid.toggleMode(); // 'behind'
+
+    // Unobstructed sky behind ball -> full armDist (~11) and full opacity 1.0
+    const openRes = hybrid.update(cam, engine, grid, 0.016);
+    const pivot = new THREE.Vector3(active.pos.x, active.pos.y + 1.5, active.pos.z);
+    expect(openRes.activeUnitOpacity).toBe(1.0);
+    expect(cam.position.distanceTo(pivot)).toBeCloseTo(11, 1);
+
+    // Build a solid stone wall 3 voxels behind the ball (at z = 61, back face at z = 62 -> dist ~2.5-3.1)
+    for (let x = 60; x <= 68; x++) {
+      for (let y = 14; y <= 26; y++) {
+        grid.set(x, y, 61, VoxelMaterial.ROCK);
+      }
+    }
+
+    const occludedRes = hybrid.update(cam, engine, grid, 0.016);
+    const occludedDist = cam.position.distanceTo(pivot);
+    expect(occludedDist).toBeLessThan(3.0);
+    expect(occludedDist).toBeGreaterThanOrEqual(2.39);
+    expect(occludedRes.activeUnitOpacity).toBe(0.35);
+  });
+
+  it('Action Follow-Cam tracks active projectiles during RESOLVING and applies decaying shake', () => {
+    const grid = createFlatGrid(14);
+    const engine = new MatchEngine(createTestConfig(), grid);
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const hybrid = new HybridCamera();
+    hybrid.recenter({ x: 30, y: 15, z: 30 });
+
+    engine.phase = 'RESOLVING';
+    engine.projectiles.push({
+      id: 'proj_1',
+      weaponId: 'bazooka',
+      ownerId: 't0_u0',
+      pos: { x: 90, y: 28, z: 90 },
+      vel: { x: 5, y: 2, z: 5 },
+      fuse: 5,
+      age: 0.2,
+      bounces: false,
+      windFactor: 1,
+      blastRadius: 4.5,
+      maxDamage: 45,
+    });
+
+    const beforePos = cam.position.clone();
+    hybrid.update(cam, engine, grid, 0.016);
+    for (let i = 0; i < 60; i++) {
+      hybrid.update(cam, engine, grid, 1 / 60);
+    }
+    const afterFollowPos = cam.position.clone();
+    expect(afterFollowPos.distanceTo(beforePos)).toBeGreaterThan(10);
+
+    // Screen shake offsets camera position and decays back to zero
+    const settledPos = cam.position.clone();
+    hybrid.addShake(1.0);
+    hybrid.update(cam, engine, grid, 0.016);
+    const shakenPos = cam.position.clone();
+    expect(shakenPos.distanceTo(settledPos)).toBeGreaterThan(0.05);
+
+    // After sufficient time, shake decays completely
+    for (let i = 0; i < 90; i++) {
+      hybrid.update(cam, engine, grid, 1 / 60);
+    }
+    const postDecayA = cam.position.clone();
+    hybrid.update(cam, engine, grid, 1 / 60);
+    const postDecayB = cam.position.clone();
+    expect(postDecayB.distanceTo(postDecayA)).toBeLessThan(0.05);
+  });
+
+  it('FPS Aim mode positions camera at eye center, hides active ball/indicators, zooms FOV, and falls back on CPU turns', () => {
+    const grid = createFlatGrid(14);
+    const config = createTestConfig();
+    config.teams[1].isCpu = true;
+    const engine = new MatchEngine(config, grid);
+    engine.phase = 'ACTING';
+
+    const active = engine.getActiveUnit()!;
+    active.pos = { x: 64.5, y: 16.2, z: 64.5 };
+    active.aimYaw = 0;
+    active.aimPitch = 0.2;
+
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.15, 500);
+    const hybrid = new HybridCamera();
+
+    // Toggle straight into FPS and verify remembered non-FPS mode
+    expect(hybrid.toggleFps()).toBe('fps');
+    const fpsRes = hybrid.update(cam, engine, grid, 0.016);
+    expect(fpsRes.fpsActive).toBe(true);
+    expect(fpsRes.activeUnitOpacity).toBe(0);
+    expect(fpsRes.hideActiveIndicators).toBe(true);
+    expect(cam.position.x).toBeCloseTo(active.pos.x, 3);
+    expect(cam.position.y).toBeCloseTo(active.pos.y + 0.35, 3);
+    expect(cam.position.z).toBeCloseTo(active.pos.z, 3);
+    expect(cam.fov).toBeCloseTo(55, 1);
+
+    // Scroll zoom narrows FPS FOV down to sniper clamp (28°)
+    hybrid.zoom(-100);
+    hybrid.update(cam, engine, grid, 0.016);
+    expect(cam.fov).toBeCloseTo(28, 1);
+
+    // On CPU turns, FPS mode automatically falls back to Tabletop so camera never traps inside a CPU ball
+    engine.activeTeamIndex = 1;
+    const cpuUnit = engine.units.find((u) => u.teamIndex === 1)!;
+    engine.activeUnitId = cpuUnit.id;
+    const cpuRes = hybrid.update(cam, engine, grid, 0.016);
+    expect(cpuRes.fpsActive).toBe(false);
+    expect(cpuRes.activeUnitOpacity).toBe(1.0);
+    expect(cam.fov).toBeCloseTo(44, 1);
+
+    // Toggling FPS off restores remembered 'tabletop'
+    expect(hybrid.toggleFps()).toBe('tabletop');
+  });
+
+  it('scales zoom limits and setup preview orbit to Large 256×80×256 board', () => {
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.15, 600);
+    const largeGrid = new VoxelGrid(256, 80, 256);
+    const hybrid = new HybridCamera();
+    hybrid.setBoardSize(256, 80, 256, 260, 175);
+    hybrid.setSetupPreview(true);
+    hybrid.update(cam, null, largeGrid, 0.016);
+    expect(cam.position.distanceTo(new THREE.Vector3(128, 18, 128))).toBeCloseTo(175, 0);
+
+    // Zoom max limit scales to 260 in tabletop mode
+    hybrid.setSetupPreview(false);
+    hybrid.recenter({ x: 200, y: 20, z: 200 });
+    hybrid.zoom(500);
+    hybrid.update(cam, null, largeGrid, 0.016);
+    expect(cam.position.distanceTo(new THREE.Vector3(200, 20, 200))).toBeCloseTo(260, 1);
+  });
+
+  it('supports editor close zoom (MIN=14), panWorld, and adjustTargetY clamping', () => {
+    const cam = new HybridCamera();
+    const threeCam = new THREE.PerspectiveCamera(44, 16 / 9, 0.15, 600);
+    const grid = new VoxelGrid(192, 72, 192);
+    cam.setBoardSize(192, 72, 192, 195, 132);
+    cam.setMinDistance(14);
+    cam.recenter({ x: 96, y: 14, z: 96 });
+    cam.zoom(-200);
+    cam.panWorld(10, -5);
+    cam.adjustTargetY(20);
+    cam.update(threeCam, null, grid, 0.016);
+    const dist = threeCam.position.distanceTo(new THREE.Vector3(106, 34, 91));
+    expect(dist).toBeCloseTo(14, 0);
+
+    // Verify bounds clamping on minDistance [8..40], panWorld [0..boardSize], adjustTargetY [2..sizeY-4]
+    cam.setMinDistance(2); // clamps to 8
+    cam.zoom(-200);
+    cam.panWorld(500, -500); // clamps to (192, 0)
+    cam.adjustTargetY(200); // clamps to 72 - 4 = 68
+    cam.update(threeCam, null, grid, 0.016);
+    expect(threeCam.position.distanceTo(new THREE.Vector3(192, 68, 0))).toBeCloseTo(8, 1);
+
+    cam.adjustTargetY(-500); // clamps to 2
+    cam.update(threeCam, null, grid, 0.016);
+    expect(threeCam.position.distanceTo(new THREE.Vector3(192, 2, 0))).toBeCloseTo(8, 1);
+  });
+
+  it('supports Minecraft Creative Fly mode (seamless transition, 68deg FOV, WASD/Space/Shift flight, look pitch clamp)', () => {
+    const cam = new HybridCamera();
+    const threeCam = new THREE.PerspectiveCamera(44, 16 / 9, 0.15, 600);
+    const grid = new VoxelGrid(128, 64, 128);
+    cam.recenter({ x: 64, y: 16, z: 64 });
+    cam.update(threeCam, null, grid, 0.016);
+    const orbitPos = threeCam.position.clone();
+
+    // Enter Creative Fly -> starts seamlessly at current camera position with 68° FOV
+    cam.setEditorFlyMode(true, threeCam);
+    expect(cam.isEditorFlyMode()).toBe(true);
+    cam.update(threeCam, null, grid, 0.016);
+    expect(threeCam.fov).toBeCloseTo(68, 1);
+    expect(threeCam.position.distanceTo(orbitPos)).toBeLessThan(0.5);
+
+    // Move upward (+vertical) and forward across 5 ticks of 0.1s, verify fast speed scales distance
+    const startY = cam.getEditorFlyPosition().y;
+    for (let i = 0; i < 5; i++) cam.moveEditorFly(1, 0, 1, false, 0.1);
+    const midY = cam.getEditorFlyPosition().y;
+    expect(midY).toBeGreaterThan(startY + 10);
+
+    for (let i = 0; i < 5; i++) cam.moveEditorFly(0, 0, -1, true, 0.1);
+    expect(cam.getEditorFlyPosition().y).toBeLessThan(midY - 20);
+
+    // Extreme look pitch clamps cleanly without flipping upside-down
+    cam.lookEditorFly(0, -10000);
+    cam.update(threeCam, null, grid, 0.016);
+    const lookDir = new THREE.Vector3();
+    threeCam.getWorldDirection(lookDir);
+    expect(lookDir.y).toBeGreaterThan(0.95);
+    expect(lookDir.y).toBeLessThan(1.0);
+
+    // Exiting Creative Fly restores default 44° FOV and tabletop orbit
+    cam.setEditorFlyMode(false, threeCam);
+    expect(cam.isEditorFlyMode()).toBe(false);
+    cam.update(threeCam, null, grid, 0.016);
+    expect(threeCam.fov).toBeCloseTo(44, 1);
+  });
+
+  it('tracks active hazard centroid during RESOLVING when no projectiles remain and respects fog visibility', () => {
+    const grid = createFlatGrid(14);
+    const engine = new MatchEngine(createTestConfig(), grid);
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const hybrid = new HybridCamera();
+    hybrid.recenter({ x: 30, y: 15, z: 30 });
+    hybrid.update(cam, engine, grid, 0.016);
+
+    engine.phase = 'RESOLVING';
+    engine.projectiles.length = 0;
+
+    // Place a burning ember far from current camera target at (92, 16, 88)
+    const mutableEmbers = engine.fireEmbers as unknown as Array<{
+      id: string;
+      ownerTeamIndex: number;
+      pos: { x: number; y: number; z: number };
+      vel: { x: number; y: number; z: number };
+      life: number;
+      maxLife: number;
+      grounded: boolean;
+      lastScorchedKey: string | null;
+      burnCooldowns: Record<string, number>;
+    }>;
+    mutableEmbers.push({
+      id: 'ember_cam_1',
+      ownerTeamIndex: 0,
+      pos: { x: 92, y: 16, z: 88 },
+      vel: { x: 0, y: 0, z: 0 },
+      life: 2.5,
+      maxLife: 3.0,
+      grounded: true,
+      lastScorchedKey: null,
+      burnCooldowns: {},
+    });
+
+    const beforePos = cam.position.clone();
+    for (let i = 0; i < 60; i++) {
+      hybrid.update(cam, engine, grid, 1 / 60);
+    }
+    const afterPos = cam.position.clone();
+    expect(afterPos.distanceTo(beforePos)).toBeGreaterThan(20);
+
+    // With Fog of War enabled and hazard outside viewerTeam vision, camera does NOT pull to hidden hazard
+    const fogConfig = createTestConfig();
+    fogConfig.fogOfWar = true;
+    fogConfig.fogVisionRadius = 15;
+    fogConfig.teams[1].isCpu = true;
+    const fogEngine = new MatchEngine(fogConfig, grid);
+    fogEngine.units[0].pos = { x: 30, y: 16, z: 30 };
+    fogEngine.units[1].pos = { x: 96, y: 16, z: 96 };
+    fogEngine.fog.update(fogEngine.units, fogEngine.projectiles, fogEngine.waterLevel, 0);
+    fogEngine.phase = 'RESOLVING';
+    fogEngine.projectiles.length = 0;
+
+    const fogEmbers = fogEngine.fireEmbers as unknown as typeof mutableEmbers;
+    fogEmbers.push({
+      id: 'ember_hidden',
+      ownerTeamIndex: 1,
+      pos: { x: 96, y: 16, z: 96 },
+      vel: { x: 0, y: 0, z: 0 },
+      life: 2.5,
+      maxLife: 3.0,
+      grounded: true,
+      lastScorchedKey: null,
+      burnCooldowns: {},
+    });
+
+    const fogCam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const fogHybrid = new HybridCamera();
+    fogHybrid.recenter({ x: 30, y: 16, z: 30 });
+    fogHybrid.update(fogCam, fogEngine, grid, 0.016);
+    const fogStartPos = fogCam.position.clone();
+    for (let i = 0; i < 40; i++) {
+      fogHybrid.update(fogCam, fogEngine, grid, 1 / 60);
+    }
+    expect(fogCam.position.distanceTo(fogStartPos)).toBeLessThan(1.0);
+  });
+
+  it('resetOrbit restores default tabletop framing after editor close zoom or fly mode', () => {
+    const grid = createFlatGrid(14);
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const hybrid = new HybridCamera();
+    hybrid.setMinDistance(14);
+    hybrid.recenter({ x: 64, y: 15, z: 64 });
+    hybrid.zoom(-200);
+    hybrid.orbit(400, -1000);
+    hybrid.update(cam, null, grid, 0.016);
+    expect(cam.position.distanceTo(new THREE.Vector3(64, 15, 64))).toBeCloseTo(14, 1);
+
+    hybrid.setMinDistance(22);
+    hybrid.resetOrbit();
+    hybrid.update(cam, null, grid, 0.016);
+    expect(cam.position.distanceTo(new THREE.Vector3(64, 15, 64))).toBeCloseTo(72, 1);
+    const elev = Math.asin((cam.position.y - 15) / 72);
+    expect(elev).toBeCloseTo(0.58, 2);
+  });
+
+  it('lifts Tabletop camera clear of solid voxel hills so it never clips inside terrain', () => {
+    const grid = createFlatGrid(14);
+    // Build a tall hill directly where the tabletop camera would sit when looking from +Z/+X at low pitch
+    for (let x = 64; x <= 105; x++) {
+      for (let z = 64; z <= 105; z++) {
+        for (let y = 14; y <= 34; y++) {
+          grid.set(x, y, z, VoxelMaterial.GRASS);
+        }
+      }
+    }
+
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const hybrid = new HybridCamera();
+    hybrid.recenter({ x: 64, y: 16, z: 64 });
+    hybrid.zoom(-50); // distance = 22
+    hybrid.orbit(0, -1000); // min pitch = 0.18 -> raw camY ~ 20, right inside the y<=34 hill
+    hybrid.update(cam, null, grid, 0.016);
+
+    expect(grid.isSolid(cam.position.x, cam.position.y, cam.position.z)).toBe(false);
+    expect(cam.position.y).toBeGreaterThan(34);
+  });
+});

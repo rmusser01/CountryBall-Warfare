@@ -1,0 +1,1063 @@
+import * as THREE from 'three';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MatchEngine } from '../../src/sim/game/MatchEngine';
+import { TEAM_COLORS, type MatchConfig, type UnitState } from '../../src/sim/game/Types';
+import { QUICK_BAR_WEAPONS, WEAPON_ORDER } from '../../src/sim/game/Weapons';
+import { EndOverlay } from '../../src/ui/EndOverlay';
+import { MatchHud } from '../../src/ui/MatchHud';
+import { SetupOverlay } from '../../src/ui/SetupOverlay';
+import { SpeechBubbles } from '../../src/ui/SpeechBubbles';
+
+class FakeClassList {
+  private readonly set = new Set<string>();
+
+  constructor(private readonly sync: (value: string) => void) {}
+
+  setFromString(value: string): void {
+    this.set.clear();
+    for (const part of value.split(/\s+/)) {
+      if (part) this.set.add(part);
+    }
+  }
+
+  add(...tokens: string[]): void {
+    for (const t of tokens) {
+      if (t) this.set.add(t);
+    }
+    this.sync(Array.from(this.set).join(' '));
+  }
+
+  remove(...tokens: string[]): void {
+    for (const t of tokens) {
+      this.set.delete(t);
+    }
+    this.sync(Array.from(this.set).join(' '));
+  }
+
+  toggle(token: string, force?: boolean): boolean {
+    const shouldHave = force !== undefined ? force : !this.set.has(token);
+    if (shouldHave) this.set.add(token);
+    else this.set.delete(token);
+    this.sync(Array.from(this.set).join(' '));
+    return shouldHave;
+  }
+
+  contains(token: string): boolean {
+    return this.set.has(token);
+  }
+}
+
+class FakeElement {
+  readonly tagName: string;
+  children: FakeElement[] = [];
+  parentNode: FakeElement | null = null;
+  style: Record<string, string> = {};
+  dataset: Record<string, string> = {};
+  attributes: Record<string, string> = {};
+  readonly classList: FakeClassList;
+  private _className = '';
+  private _textContent = '';
+
+  type = '';
+  value = '';
+  checked = false;
+  disabled = false;
+  title = '';
+  placeholder = '';
+  src = '';
+  alt = '';
+  min = '';
+  max = '';
+  step = '';
+  maxLength = 0;
+  accept = '';
+  files: Array<{ text: () => Promise<string> }> | null = null;
+  offsetWidth = 0;
+  offsetHeight = 0;
+  blurCount = 0;
+
+  private readonly listeners = new Map<string, Array<(e: unknown) => void>>();
+
+  constructor(tagName: string) {
+    this.tagName = tagName.toUpperCase();
+    this.classList = new FakeClassList((joined) => {
+      this._className = joined;
+    });
+  }
+
+  get className(): string {
+    return this._className;
+  }
+
+  set className(val: string) {
+    this._className = val;
+    this.classList.setFromString(val);
+  }
+
+  get textContent(): string {
+    if (this.children.length === 0) {
+      return this._textContent;
+    }
+    return this._textContent + this.children.map((c) => c.textContent).join('');
+  }
+
+  set textContent(val: string) {
+    this._textContent = val;
+    this.children = [];
+  }
+
+  get innerHTML(): string {
+    return this.textContent;
+  }
+
+  set innerHTML(val: string) {
+    if (val === '') {
+      for (const child of this.children) {
+        child.parentNode = null;
+      }
+      this.children = [];
+      this._textContent = '';
+    }
+  }
+
+  appendChild(child: FakeElement): FakeElement {
+    if (child.parentNode) {
+      child.parentNode.removeChild(child);
+    }
+    child.parentNode = this;
+    this.children.push(child);
+    return child;
+  }
+
+  removeChild(child: FakeElement): FakeElement {
+    const idx = this.children.indexOf(child);
+    if (idx >= 0) {
+      this.children.splice(idx, 1);
+      child.parentNode = null;
+    }
+    return child;
+  }
+
+  setAttribute(name: string, value: string): void {
+    this.attributes[name] = value;
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attributes[name] ?? null;
+  }
+
+  addEventListener(type: string, handler: (e: unknown) => void): void {
+    const list = this.listeners.get(type) ?? [];
+    list.push(handler);
+    this.listeners.set(type, list);
+  }
+
+  dispatch(type: string): void {
+    const list = this.listeners.get(type) ?? [];
+    for (const fn of list) {
+      fn({ currentTarget: this, target: this });
+    }
+  }
+
+  click(): void {
+    if (this.disabled) return;
+    this.dispatch('click');
+  }
+
+  blur(): void {
+    this.blurCount++;
+  }
+
+  findAll(predicate: (el: FakeElement) => boolean): FakeElement[] {
+    const out: FakeElement[] = [];
+    const visit = (node: FakeElement): void => {
+      if (predicate(node)) out.push(node);
+      for (const child of node.children) visit(child);
+    };
+    visit(this);
+    return out;
+  }
+
+  find(predicate: (el: FakeElement) => boolean): FakeElement | undefined {
+    return this.findAll(predicate)[0];
+  }
+}
+
+function findAll(
+  root: FakeElement,
+  predicate: (el: FakeElement) => boolean,
+): FakeElement[] {
+  return root.findAll(predicate);
+}
+
+function createFakeDocument(): { createElement: (tag: string) => FakeElement } {
+  return {
+    createElement(tag: string): FakeElement {
+      return new FakeElement(tag);
+    },
+  };
+}
+
+function makeTestConfig(overrides: Partial<MatchConfig> = {}): MatchConfig {
+  return {
+    seed: 'ui-test-seed',
+    preset: 'archipelago',
+    biome: 'temperate',
+    turnSeconds: 45,
+    suddenDeathRound: 10,
+    suddenDeathOneHp: false,
+    crateIntervalTurns: 3,
+    teams: [
+      {
+        name: 'Allies',
+        color: TEAM_COLORS[0],
+        isCpu: false,
+        cpuDifficulty: 'normal',
+        nations: ['poland', 'uk'],
+      },
+      {
+        name: 'Axis',
+        color: TEAM_COLORS[1],
+        isCpu: true,
+        cpuDifficulty: 'normal',
+        nations: ['germany', 'reichtangle'],
+      },
+    ],
+    ...overrides,
+  };
+}
+
+describe('UI Overlays (Task 10)', () => {
+  const originalDocument = (globalThis as { document?: unknown }).document;
+
+  beforeEach(() => {
+    (globalThis as { document?: unknown }).document = createFakeDocument();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    (globalThis as { document?: unknown }).document = originalDocument;
+  });
+
+  describe('SetupOverlay', () => {
+    it('debounces seed input by 250ms while Preset/Biome/Randomize trigger instant preview', () => {
+      vi.useFakeTimers();
+      const parent = new FakeElement('div');
+      const onPreviewChange = vi.fn();
+      const onStartMatch = vi.fn();
+
+      const setup = new SetupOverlay(parent as unknown as HTMLElement, {
+        onPreviewChange,
+        onStartMatch,
+      });
+
+      const seedInput = parent.find((el) => el.classList.contains('seed-input'))!;
+      expect(seedInput).toBeDefined();
+
+      // Rapid typing should coalesce into a single debounced callback after 250ms
+      seedInput.value = 'clay-1';
+      seedInput.dispatch('input');
+      vi.advanceTimersByTime(150);
+      seedInput.value = 'clay-123';
+      seedInput.dispatch('input');
+      vi.advanceTimersByTime(249);
+      expect(onPreviewChange).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(1);
+      expect(onPreviewChange).toHaveBeenCalledTimes(1);
+      expect(onPreviewChange).toHaveBeenLastCalledWith({
+        seed: 'clay-123',
+        preset: 'archipelago',
+        biome: 'temperate',
+        mapSize: 'medium',
+      });
+
+      // Preset & Biome fire immediately
+      const atollBtn = parent.find((el) => el.dataset.preset === 'atoll')!;
+      atollBtn.click();
+      expect(onPreviewChange).toHaveBeenCalledTimes(2);
+      expect(onPreviewChange).toHaveBeenLastCalledWith({
+        seed: 'clay-123',
+        preset: 'atoll',
+        biome: 'temperate',
+        mapSize: 'medium',
+      });
+
+      const volcanicBtn = parent.find((el) => el.dataset.biome === 'volcanic')!;
+      volcanicBtn.click();
+      expect(onPreviewChange).toHaveBeenCalledTimes(3);
+      expect(onPreviewChange).toHaveBeenLastCalledWith({
+        seed: 'clay-123',
+        preset: 'atoll',
+        biome: 'volcanic',
+        mapSize: 'medium',
+      });
+
+      // Randomize cancels any pending seed debounce and fires immediately
+      seedInput.value = 'pending-seed';
+      seedInput.dispatch('input');
+      const randBtn = parent.find(
+        (el) => el.tagName === 'BUTTON' && el.textContent.includes('Randomize'),
+      )!;
+      randBtn.click();
+      expect(onPreviewChange).toHaveBeenCalledTimes(4);
+      expect(randBtn.blurCount).toBe(1);
+
+      vi.advanceTimersByTime(500);
+      expect(onPreviewChange).toHaveBeenCalledTimes(4);
+
+      setup.dispose();
+    });
+
+    it('launches curated Allies vs Axis on Quick Play and enforces 2-4 teams & 1-5 countryballs', () => {
+      const parent = new FakeElement('div');
+      const onStartMatch = vi.fn();
+      const setup = new SetupOverlay(parent as unknown as HTMLElement, {
+        onPreviewChange: vi.fn(),
+        onStartMatch,
+      });
+
+      // Quick Play curated default roster
+      const quickBtn = parent.find((el) => el.classList.contains('setup-quickplay-btn'))!;
+      quickBtn.click();
+      expect(onStartMatch).toHaveBeenCalledTimes(1);
+      const qpConfig = onStartMatch.mock.calls[0][0] as MatchConfig;
+      expect(qpConfig.teams).toHaveLength(2);
+      expect(qpConfig.teams[0].nations).toEqual(['poland', 'uk', 'usa', 'israel']);
+      expect(qpConfig.teams[1].nations).toEqual(['germany', 'russia', 'nepal', 'reichtangle']);
+      expect(qpConfig.teams[0].isCpu).toBe(false);
+      expect(qpConfig.teams[1].isCpu).toBe(true);
+      expect(qpConfig.crateIntervalTurns).toBe(2);
+
+      // Add up to 4 teams
+      const addTeamBtn = parent.find(
+        (el) => el.tagName === 'BUTTON' && el.textContent.includes('+ Add Team'),
+      )!;
+      addTeamBtn.click();
+      addTeamBtn.click();
+      expect(setup.getCurrentConfig().teams).toHaveLength(4);
+      expect(addTeamBtn.disabled).toBe(true);
+
+      // Verify shape badges exist in expanded 16-nation picker
+      const badges = parent
+        .findAll((el) => el.classList.contains('nation-shape-badge'))
+        .map((el) => el.textContent);
+      expect(badges).toEqual(expect.arrayContaining(['CUBE', 'BRICK', 'RAWR', 'SLAB']));
+
+      // Add nations up to max 5 on the currently open team (team 3 started with 3 nations)
+      for (let i = 0; i < 4; i++) {
+        const polandPick = parent.find((el) => el.dataset.nationId === 'poland');
+        if (polandPick && !polandPick.disabled) polandPick.click();
+      }
+      expect(setup.getCurrentConfig().teams[3].nations).toHaveLength(5);
+
+      setup.dispose();
+    });
+  });
+
+  describe('MatchHud', () => {
+    it('reuses button DOM nodes across updates and blurs every clickable button on click', () => {
+      const parent = new FakeElement('div');
+      const onSelectWeapon = vi.fn();
+      const onToggleCamera = vi.fn();
+      const onToggleFps = vi.fn();
+      const onSkipTurn = vi.fn();
+      const onOpenPause = vi.fn();
+      const onToggleMute = vi.fn();
+
+      const hud = new MatchHud(parent as unknown as HTMLElement, {
+        onSelectWeapon,
+        onToggleCamera,
+        onToggleFps,
+        onSkipTurn,
+        onOpenPause,
+        onToggleMute,
+      });
+
+      const engine = new MatchEngine(makeTestConfig());
+      // Advance past TURN_INTRO into ACTING
+      for (let i = 0; i < 90; i++) {
+        engine.step({
+          moveX: 0,
+          moveZ: 0,
+          jump: false,
+          aimDeltaYaw: 0,
+          aimDeltaPitch: 0,
+          fireHeld: false,
+        });
+      }
+
+      hud.show();
+      hud.update(engine, 'tabletop', false);
+
+      const initialButtons = parent.findAll((el) => el.tagName === 'BUTTON');
+      // 8 quick-bar slots + 26 arsenal drawer items + Arsenal toggle + [?] + Cam + FPS + Skip + Mute + Menu
+      expect(initialButtons.length).toBe(QUICK_BAR_WEAPONS.length + WEAPON_ORDER.length + 7);
+
+      // Update again — exact same button instances must remain
+      hud.update(engine, 'behind', true);
+      const afterButtons = parent.findAll((el) => el.tagName === 'BUTTON');
+      expect(afterButtons.length).toBe(initialButtons.length);
+      for (let i = 0; i < initialButtons.length; i++) {
+        expect(afterButtons[i]).toBe(initialButtons[i]);
+      }
+
+      // Click every button and verify blur() is called on every single one
+      for (const btn of afterButtons) {
+        btn.disabled = false;
+        btn.click();
+        expect(btn.blurCount).toBeGreaterThanOrEqual(1);
+      }
+
+      expect(onSelectWeapon).toHaveBeenCalledTimes(QUICK_BAR_WEAPONS.length + WEAPON_ORDER.length);
+      expect(onToggleCamera).toHaveBeenCalledTimes(1);
+      expect(onToggleFps).toHaveBeenCalledTimes(1);
+      expect(onSkipTurn).toHaveBeenCalledTimes(1);
+      expect(onToggleMute).toHaveBeenCalledTimes(1);
+      expect(onOpenPause).toHaveBeenCalledTimes(1);
+
+      // Verify FPS crosshair reticle visibility & pitch readout
+      hud.update(engine, 'fps', false, true);
+      const fpsReticle = parent.find((el) => el.classList.contains('fps-reticle'))!;
+      expect(fpsReticle.style.display).toBe('flex');
+      hud.update(engine, 'tabletop', false, false);
+      expect(fpsReticle.style.display).toBe('none');
+
+      // Check urgent timer, retreat, airstrike prompt, and shotgun ammo formatting
+      engine.selectedWeapon = 'airstrike';
+      engine.turnTimer = 7.4;
+      hud.update(engine, 'tabletop', false);
+      const timerEl = parent.find((el) => el.classList.contains('hud-timer'))!;
+      expect(timerEl.classList.contains('hud-timer-urgent')).toBe(true);
+      const airstrikePrompt = parent.find((el) => el.classList.contains('hud-airstrike-prompt'))!;
+      expect(airstrikePrompt.style.display).toBe('block');
+
+      engine.phase = 'RETREAT';
+      engine.retreatTimer = 3.2;
+      hud.update(engine, 'tabletop', false);
+      expect(timerEl.textContent).toBe('RETREAT 4s');
+      expect(timerEl.classList.contains('hud-timer-retreat')).toBe(true);
+
+      engine.phase = 'ACTING';
+      engine.selectedWeapon = 'shotgun';
+      engine.shotgunShotsLeft = 1;
+      hud.update(engine, 'tabletop', false);
+      const weaponLine = parent.find((el) => el.classList.contains('hud-line-weapon'))!;
+      expect(weaponLine.textContent).toContain('1/2 shots');
+
+      // Weapon hotbar locks non-active slots during TURN_END and CRATE_DROP
+      engine.selectedWeapon = 'bazooka';
+      engine.shotgunShotsLeft = 2;
+      for (const lockedPhase of ['TURN_END', 'CRATE_DROP'] as const) {
+        engine.phase = lockedPhase;
+        hud.update(engine, 'tabletop', false);
+        const grenadeBtn = parent.find((el) => el.dataset.weaponId === 'grenade')!;
+        expect(grenadeBtn.disabled).toBe(true);
+        expect(grenadeBtn.classList.contains('locked')).toBe(true);
+      }
+
+      // Jetpack slot locks/disables after jetpackUsedThisTurn === true when not actively flying
+      engine.phase = 'ACTING';
+      engine.selectedWeapon = 'bazooka';
+      engine.jetpackUsedThisTurn = true;
+      hud.update(engine, 'tabletop', false);
+      const jetpackBtn = parent.find((el) => el.dataset.weaponId === 'jetpack')!;
+      expect(jetpackBtn.disabled).toBe(true);
+      expect(jetpackBtn.classList.contains('locked')).toBe(true);
+
+      hud.dispose();
+    });
+  });
+
+  describe('SpeechBubbles', () => {
+    function makeUnit(id: string, x: number, y: number, z: number): UnitState {
+      return {
+        id,
+        teamIndex: 0,
+        nationId: 'poland',
+        name: 'Poland',
+        hp: 100,
+        maxHp: 150,
+        alive: true,
+        poisoned: false,
+        pos: { x, y, z },
+        vel: { x: 0, y: 0, z: 0 },
+        yaw: 0,
+        aimYaw: 0,
+        aimPitch: 0,
+        grounded: true,
+        settled: true,
+        sleepTimer: 0,
+        fallStartY: y,
+        eyeState: 'idle',
+        hurtTimer: 0,
+        capsuleRadius: 1.2,
+        capsuleHeight: 2.4,
+      };
+    }
+
+    it('caps at 3 concurrent bubbles, deduplicates by unitId, clamps margins, hides behind camera, and expires after 2.2s', () => {
+      const parent = new FakeElement('div');
+      const bubbles = new SpeechBubbles(parent as unknown as HTMLElement);
+
+      const camera = new THREE.PerspectiveCamera(50, 1280 / 720, 0.1, 300);
+      camera.position.set(0, 10, 30);
+      camera.lookAt(0, 10, 0);
+      camera.updateMatrixWorld();
+      camera.updateProjectionMatrix();
+
+      const units: UnitState[] = [
+        makeUnit('u1', 0, 8, 0),
+        makeUnit('u2', 50, 8, 0), // far right -> clamped to width - 16
+        makeUnit('u3', 0, 8, 60), // behind camera -> hidden
+        makeUnit('u4', -50, 8, 0), // far left -> clamped to 16
+      ];
+
+      // Push 4 bubbles -> max 3 concurrent (u1 evicted)
+      bubbles.push('u1', 'first!', '#e63946');
+      bubbles.push('u2', 'second!', '#3a86ff');
+      bubbles.push('u3', 'behind!', '#ffb703');
+      bubbles.push('u4', 'fourth!', '#2ec4b6');
+
+      const layer = parent.children[0];
+      expect(layer.children).toHaveLength(3);
+      expect(layer.children.map((c) => c.textContent)).toEqual(['second!', 'behind!', 'fourth!']);
+
+      // Deduplicate u2 -> still 3 bubbles, text replaced
+      bubbles.push('u2', 'updated!', '#3a86ff');
+      expect(layer.children).toHaveLength(3);
+      expect(layer.children.map((c) => c.textContent)).toEqual(['behind!', 'fourth!', 'updated!']);
+
+      bubbles.update(0.2, units, camera, 1280, 720);
+
+      const behindEl = layer.children.find((c) => c.textContent === 'behind!')!;
+      const leftEl = layer.children.find((c) => c.textContent === 'fourth!')!;
+      const rightEl = layer.children.find((c) => c.textContent === 'updated!')!;
+
+      expect(behindEl.style.display).toBe('none');
+      expect(leftEl.style.display).toBe('block');
+      expect(rightEl.style.display).toBe('block');
+      expect(parseFloat(leftEl.style.left)).toBeGreaterThanOrEqual(16);
+      expect(parseFloat(rightEl.style.left)).toBeLessThanOrEqual(1280 - 16);
+
+      // Advance past 2.2s lifetime -> all expired and removed
+      bubbles.update(2.1, units, camera, 1280, 720);
+      expect(layer.children).toHaveLength(0);
+
+      bubbles.dispose();
+    });
+  });
+
+  describe('EndOverlay', () => {
+    it('supports pause modal controls and match over podium (winner & draw)', () => {
+      const parent = new FakeElement('div');
+      const onResume = vi.fn();
+      const onRestartSameSeed = vi.fn();
+      const onNewIsland = vi.fn();
+      const onBackToSetup = vi.fn();
+      const onVolumeChange = vi.fn();
+      const onMuteToggle = vi.fn();
+
+      const overlay = new EndOverlay(parent as unknown as HTMLElement, {
+        onResume,
+        onRestartSameSeed,
+        onNewIsland,
+        onBackToSetup,
+        onVolumeChange,
+        onMuteToggle,
+      });
+
+      expect(overlay.isOpen()).toBe(false);
+      expect(overlay.isPauseOpen()).toBe(false);
+
+      overlay.showPause(0.65, false);
+      expect(overlay.isOpen()).toBe(true);
+      expect(overlay.isPauseOpen()).toBe(true);
+
+      const slider = parent.find((el) => el.classList.contains('volume-slider'))!;
+      expect(slider.value).toBe('65');
+      slider.value = '40';
+      slider.dispatch('input');
+      expect(onVolumeChange).toHaveBeenCalledWith(0.4);
+
+      const resumeBtn = parent.find((el) => el.tagName === 'BUTTON' && el.textContent === 'Resume')!;
+      resumeBtn.click();
+      expect(onResume).toHaveBeenCalledTimes(1);
+      expect(resumeBtn.blurCount).toBe(1);
+
+      const muteBtn = parent.find(
+        (el) => el.tagName === 'BUTTON' && el.textContent.includes('Mute Audio'),
+      )!;
+      muteBtn.click();
+      expect(onMuteToggle).toHaveBeenCalledTimes(1);
+      expect(muteBtn.textContent).toContain('Unmute Audio');
+
+      // Match over winner state
+      const engine = new MatchEngine(makeTestConfig());
+      engine.phase = 'MATCH_OVER';
+      engine.winnerTeamIndex = 0;
+      engine.isDraw = false;
+      engine.stats.totalDamageByTeam[0] = 185;
+      engine.stats.biggestSingleHit = { unitName: 'Reichtangle', damage: 70 };
+      engine.stats.drownings = 2;
+      engine.stats.shotsFired = 9;
+      engine.stats.cratesCollected = 1;
+
+      overlay.showMatchOver(engine);
+      expect(overlay.isOpen()).toBe(true);
+      expect(overlay.isPauseOpen()).toBe(false);
+
+      const banner = parent.find((el) => el.classList.contains('victory-banner'))!;
+      expect(banner.textContent).toContain('Allies WINS!');
+      expect(parent.textContent).toContain('185 dmg');
+      expect(parent.textContent).toContain('70 dmg (Reichtangle)');
+
+      // Match over draw state
+      engine.winnerTeamIndex = null;
+      engine.isDraw = true;
+      overlay.showMatchOver(engine);
+      const drawBanner = parent.find((el) => el.classList.contains('victory-banner'))!;
+      expect(drawBanner.textContent).toBe('DRAW — MUTUAL ANNIHILATION!');
+
+      const rematchBtn = parent.find(
+        (el) => el.tagName === 'BUTTON' && el.textContent === 'Rematch (New Island)',
+      )!;
+      rematchBtn.click();
+      expect(onNewIsland).toHaveBeenCalledTimes(1);
+      expect(rematchBtn.blurCount).toBe(1);
+
+      overlay.hide();
+      expect(overlay.isOpen()).toBe(false);
+      expect(overlay.isPauseOpen()).toBe(false);
+
+      overlay.dispose();
+    });
+  });
+});
+
+describe('Map Size selector and 4-category Arsenal Drawer', () => {
+  const originalDocument = (globalThis as { document?: unknown }).document;
+
+  beforeEach(() => {
+    (globalThis as { document?: unknown }).document = createFakeDocument();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    (globalThis as { document?: unknown }).document = originalDocument;
+  });
+
+  it('SetupOverlay defaults mapSize to medium and emits preview/start changes', () => {
+    const root = new FakeElement('div');
+    const onPreviewChange = vi.fn();
+    const onStartMatch = vi.fn();
+    const overlay = new SetupOverlay(root as unknown as HTMLElement, {
+      onPreviewChange,
+      onStartMatch,
+    });
+
+    expect(overlay.getPreviewParams().mapSize).toBe('medium');
+    const largeBtn = findAll(root, (el) => el.dataset.mapSize === 'large')[0];
+    expect(largeBtn).toBeDefined();
+    largeBtn.click();
+    expect(onPreviewChange).toHaveBeenCalledWith(expect.objectContaining({ mapSize: 'large' }));
+    expect(largeBtn.blurCount).toBeGreaterThan(0);
+
+    const startBtn = findAll(root, (el) => el.className.includes('setup-start-btn'))[0];
+    startBtn.click();
+    expect(onStartMatch).toHaveBeenCalledWith(expect.objectContaining({ mapSize: 'large' }));
+    overlay.dispose();
+  });
+
+  it('MatchHud renders 8 quick-bar slots, toggles 26-weapon Arsenal drawer, and displays FPS Sniper range', () => {
+    const root = new FakeElement('div');
+    const onSelectWeapon = vi.fn();
+    const onDetachJetpack = vi.fn();
+    const hud = new MatchHud(root as unknown as HTMLElement, {
+      onSelectWeapon,
+      onToggleCamera: vi.fn(),
+      onToggleFps: vi.fn(),
+      onSkipTurn: vi.fn(),
+      onOpenPause: vi.fn(),
+      onToggleMute: vi.fn(),
+      onDetachJetpack,
+    });
+
+    const quickSlots = findAll(root, (el) => el.className.includes('weapon-slot'));
+    expect(quickSlots).toHaveLength(8);
+
+    expect(hud.isArsenalDrawerOpen()).toBe(false);
+    hud.toggleArsenalDrawer();
+    expect(hud.isArsenalDrawerOpen()).toBe(true);
+
+    const drawerItems = findAll(root, (el) => el.className.includes('arsenal-item'));
+    expect(drawerItems).toHaveLength(26);
+
+    const bananaBtn = drawerItems.find((el) => el.dataset.weaponId === 'banana')!;
+    expect(bananaBtn.textContent).toContain('Potassium Cluster');
+
+    const holyBtn = drawerItems.find((el) => el.dataset.weaponId === 'holy_grenade')!;
+    expect(holyBtn.textContent).toContain('Sacred Choir Orb');
+
+    for (const wave1Id of [
+      'napalm_strike',
+      'molotov',
+      'mustard_gas',
+      'sticky_clay',
+      'smg',
+      'uppercut',
+      'poke',
+      'battle_axe',
+    ] as const) {
+      expect(drawerItems.some((el) => el.dataset.weaponId === wave1Id)).toBe(true);
+    }
+
+    holyBtn.click();
+    expect(onSelectWeapon).toHaveBeenCalledWith('holy_grenade');
+    expect(holyBtn.blurCount).toBeGreaterThan(0);
+    expect(hud.isArsenalDrawerOpen()).toBe(false);
+
+    const engine = new MatchEngine({
+      seed: 'hud-sniper',
+      preset: 'archipelago',
+      biome: 'temperate',
+      turnSeconds: 45,
+      suddenDeathRound: 0,
+      suddenDeathOneHp: false,
+      crateIntervalTurns: 0,
+      teams: [
+        { name: 'Red', color: TEAM_COLORS[0], isCpu: false, cpuDifficulty: 'normal', nations: ['poland'] },
+        { name: 'Blue', color: TEAM_COLORS[1], isCpu: true, cpuDifficulty: 'normal', nations: ['germany'] },
+      ],
+    });
+    for (let i = 0; i < 120 && engine.phase !== 'ACTING'; i++) {
+      engine.step({ moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false }, 1 / 60);
+    }
+    engine.selectWeapon('sniper');
+    hud.update(engine, 'fps', false, true, 74.2);
+    const rangeEl = findAll(root, (el) => el.className.includes('fps-range-readout'))[0];
+    expect(rangeEl.textContent).toContain('74m');
+
+    // Non-quick-bar weapon highlights Arsenal toggle button with short-name badge
+    engine.selectWeapon('holy_grenade');
+    hud.update(engine, 'tabletop', false, false, null);
+    const arsenalToggle = findAll(root, (el) => el.className.includes('arsenal-toggle-btn'))[0];
+    expect(arsenalToggle.textContent).toContain('ORB');
+    expect(arsenalToggle.classList.contains('active')).toBe(true);
+
+    // Jetpack fuel meter + clicking active jetpack pill calls onDetachJetpack
+    engine.selectWeapon('jetpack');
+    engine.activeTool = { kind: 'jetpack', fuel: 4.5, maxFuel: 6.0, thrusting: true };
+    hud.update(engine, 'tabletop', false, false, null);
+    const chargeFill = findAll(root, (el) => el.className.includes('charge-bar-fill'))[0];
+    expect(chargeFill.classList.contains('fuel-mode')).toBe(true);
+    expect(chargeFill.style.width).toBe('75%');
+    const promptEl = findAll(root, (el) => el.className.includes('hud-airstrike-prompt'))[0];
+    expect(promptEl.style.display).toBe('block');
+    expect(promptEl.textContent).toContain('JETPACK FUEL 75%');
+    const jetSlot = quickSlots.find((el) => el.dataset.weaponId === 'jetpack')!;
+    expect(jetSlot.disabled).toBe(false);
+    jetSlot.click();
+    expect(onDetachJetpack).toHaveBeenCalledTimes(1);
+
+    // Blowtorch dig timer meter
+    engine.activeTool = {
+      kind: 'blowtorch',
+      timeLeft: 1.75,
+      maxTime: 3.5,
+      distSinceCarve: 0,
+      burnCooldowns: {},
+    };
+    hud.update(engine, 'tabletop', false, false, null);
+    expect(chargeFill.classList.contains('dig-mode')).toBe(true);
+    expect(chargeFill.style.width).toBe('50%');
+    expect(promptEl.textContent).toContain('TUNNELING');
+
+    // Homing, Napalm Strike & Teleport contextual prompts
+    engine.activeTool = null;
+    engine.selectWeapon('homing');
+    hud.update(engine, 'tabletop', false, false, null);
+    expect(promptEl.textContent).toContain('HOMING MISSILE');
+    expect(promptEl.textContent).toContain('unlocked');
+    engine.setHomingTarget({ x: 30, y: 12, z: 30 });
+    hud.update(engine, 'tabletop', false, false, null);
+    expect(promptEl.textContent).toContain('LOCKED');
+
+    engine.selectWeapon('napalm_strike');
+    hud.update(engine, 'tabletop', false, false, null);
+    expect(promptEl.style.display).toBe('block');
+    expect(promptEl.textContent).toContain('Napalm Strike');
+    const fpsBtn = findAll(root, (el) => el.tagName === 'BUTTON' && el.textContent.includes('FPS'))[0];
+    expect(fpsBtn.disabled).toBe(true);
+
+    engine.selectWeapon('teleport');
+    hud.update(engine, 'tabletop', false, false, null);
+    expect(promptEl.textContent).toContain('TELEPORT');
+    expect(fpsBtn.disabled).toBe(true);
+
+    hud.dispose();
+  });
+
+  it('MatchHud displays .hud-poison-badge when active unit is poisoned and hides it otherwise', () => {
+    const root = new FakeElement('div');
+    const hud = new MatchHud(root as unknown as HTMLElement, {
+      onSelectWeapon: vi.fn(),
+      onToggleCamera: vi.fn(),
+      onToggleFps: vi.fn(),
+      onSkipTurn: vi.fn(),
+      onOpenPause: vi.fn(),
+      onToggleMute: vi.fn(),
+    });
+
+    const engine = new MatchEngine({
+      seed: 'hud-poison',
+      preset: 'archipelago',
+      biome: 'temperate',
+      turnSeconds: 45,
+      suddenDeathRound: 0,
+      suddenDeathOneHp: false,
+      crateIntervalTurns: 0,
+      teams: [
+        { name: 'Red', color: TEAM_COLORS[0], isCpu: false, cpuDifficulty: 'normal', nations: ['poland'] },
+        { name: 'Blue', color: TEAM_COLORS[1], isCpu: true, cpuDifficulty: 'normal', nations: ['germany'] },
+      ],
+    });
+    for (let i = 0; i < 120 && engine.phase !== 'ACTING'; i++) {
+      engine.step({ moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false }, 1 / 60);
+    }
+
+    const activeUnit = engine.getActiveUnit()!;
+    expect(activeUnit).toBeDefined();
+
+    // Not poisoned -> hidden
+    activeUnit.poisoned = false;
+    hud.update(engine, 'tabletop', false, false, null);
+    const badge = findAll(root, (el) => el.classList.contains('hud-poison-badge'))[0];
+    expect(badge).toBeDefined();
+    expect(badge.textContent).toContain('☠');
+    expect(badge.title).toBe('Poisoned (-5 HP/turn)');
+    expect(badge.style.display).toBe('none');
+
+    // Poisoned and alive -> visible
+    activeUnit.poisoned = true;
+    hud.update(engine, 'tabletop', false, false, null);
+    expect(badge.style.display).not.toBe('none');
+
+    // Dead -> hidden even if poisoned flag is set
+    activeUnit.alive = false;
+    hud.update(engine, 'tabletop', false, false, null);
+    expect(badge.style.display).toBe('none');
+
+    hud.dispose();
+  });
+});
+
+describe('SetupOverlay Custom Maps & EndOverlay Edit Map controls', () => {
+  const originalDocument = (globalThis as { document?: unknown }).document;
+
+  beforeEach(() => {
+    (globalThis as { document?: unknown }).document = createFakeDocument();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    (globalThis as { document?: unknown }).document = originalDocument;
+  });
+
+  it('SetupOverlay exposes Level Editor button, Custom Maps library, disables procedural fields on custom select, and blurs buttons', async () => {
+    const root = new FakeElement('div');
+    const onOpenEditor = vi.fn();
+    const onSelectCustomMap = vi.fn();
+    const onEditCustomMap = vi.fn();
+    const onDeleteCustomMap = vi.fn();
+    const onImportCustomMapFile = vi.fn();
+
+    const setup = new SetupOverlay(root as unknown as HTMLElement, {
+      onPreviewChange: vi.fn(),
+      onStartMatch: vi.fn(),
+      onOpenEditor,
+      onSelectCustomMap,
+      onEditCustomMap,
+      onDeleteCustomMap,
+      onImportCustomMapFile,
+    });
+
+    const editorBtn = root.find((el) => el.classList.contains('setup-editor-btn'))!;
+    expect(editorBtn).toBeDefined();
+    expect(editorBtn.textContent).toContain('Level Editor');
+    editorBtn.click();
+    expect(onOpenEditor).toHaveBeenCalledTimes(1);
+    expect(editorBtn.blurCount).toBe(1);
+
+    setup.setCustomMaps(
+      [
+        {
+          id: 'map_alpha',
+          name: 'Bunker Ridge',
+          mapSize: 'small',
+          biome: 'alpine',
+          waterLevel: 6.5,
+          spawnCount: 4,
+          updatedAt: 1000,
+        },
+        {
+          id: 'map_beta',
+          name: 'Volcano Ring',
+          mapSize: 'large',
+          biome: 'volcanic',
+          waterLevel: 8.0,
+          spawnCount: 2,
+          updatedAt: 900,
+        },
+      ],
+      null,
+    );
+
+    const alphaSelectBtn = root.find((el) => el.dataset.customMapId === 'map_alpha')!;
+    expect(alphaSelectBtn).toBeDefined();
+    alphaSelectBtn.click();
+    expect(onSelectCustomMap).toHaveBeenCalledWith('map_alpha');
+    expect(alphaSelectBtn.blurCount).toBe(1);
+
+    // Selecting a custom map disables procedural controls visually & functionally
+    const seedInput = root.find((el) => el.classList.contains('seed-input'))!;
+    const atollBtn = root.find((el) => el.dataset.preset === 'atoll')!;
+    expect(seedInput.disabled).toBe(true);
+    expect(atollBtn.disabled).toBe(true);
+    expect(setup.getCurrentConfig().customMapId).toBe('map_alpha');
+    expect(setup.getCurrentConfig().customMapName).toBe('Bunker Ridge');
+
+    // Edit & Delete buttons on custom map chips
+    const editAlphaBtn = root.find((el) => el.dataset.editCustomMap === 'map_alpha')!;
+    editAlphaBtn.click();
+    expect(onEditCustomMap).toHaveBeenCalledWith('map_alpha');
+    expect(editAlphaBtn.blurCount).toBe(1);
+
+    const deleteBetaBtn = root.find((el) => el.dataset.deleteCustomMap === 'map_beta')!;
+    deleteBetaBtn.click();
+    expect(onDeleteCustomMap).toHaveBeenCalledWith('map_beta');
+    expect(deleteBetaBtn.blurCount).toBe(1);
+
+    // Import .cbmap file input
+    const importInput = root.find((el) => el.tagName === 'INPUT' && el.type === 'file')!;
+    importInput.files = [{ text: async () => '{"version":1,"id":"imp"}' }];
+    importInput.dispatch('change');
+    await Promise.resolve();
+    expect(onImportCustomMapFile).toHaveBeenCalledWith('{"version":1,"id":"imp"}');
+
+    // Switching back to Procedural Island re-enables procedural controls
+    const procBtn = root.find((el) => el.dataset.customMap === 'procedural')!;
+    procBtn.click();
+    expect(onSelectCustomMap).toHaveBeenCalledWith(null);
+    expect(procBtn.blurCount).toBe(1);
+    expect(seedInput.disabled).toBe(false);
+    expect(atollBtn.disabled).toBe(false);
+    expect(setup.getCurrentConfig().customMapId).toBeUndefined();
+
+    setup.dispose();
+  });
+
+  it('SetupOverlay.showCustomMapNotice displays inline error/success messages and auto-clears after 4s', () => {
+    vi.useFakeTimers();
+    const root = new FakeElement('div');
+    const setup = new SetupOverlay(root as unknown as HTMLElement, {
+      onPreviewChange: vi.fn(),
+      onStartMatch: vi.fn(),
+    });
+
+    const notice = root.find((el) => el.classList.contains('custom-map-notice'))!;
+    expect(notice).toBeDefined();
+    expect(notice.style.display).toBe('none');
+
+    setup.showCustomMapNotice('Invalid .cbmap', true);
+    expect(notice.style.display).toBe('block');
+    expect(notice.textContent).toBe('Invalid .cbmap');
+    expect(notice.classList.contains('error')).toBe(true);
+
+    vi.advanceTimersByTime(4000);
+    expect(notice.style.display).toBe('none');
+    expect(notice.classList.contains('error')).toBe(false);
+
+    setup.showCustomMapNotice('Imported "Alpine Fortress"!');
+    expect(notice.style.display).toBe('block');
+    expect(notice.textContent).toBe('Imported "Alpine Fortress"!');
+    expect(notice.classList.contains('error')).toBe(false);
+
+    setup.dispose();
+  });
+
+  it('EndOverlay shows Restart Custom Map & Edit Map in pause and Rematch (Same Map) & Edit Map in match over', () => {
+    const parent = new FakeElement('div');
+    const onRestartSameSeed = vi.fn();
+    const onEditMap = vi.fn();
+    const onBackToSetup = vi.fn();
+
+    const overlay = new EndOverlay(parent as unknown as HTMLElement, {
+      onResume: vi.fn(),
+      onRestartSameSeed,
+      onNewIsland: vi.fn(),
+      onBackToSetup,
+      onEditMap,
+      onVolumeChange: vi.fn(),
+      onMuteToggle: vi.fn(),
+    });
+
+    // Pause on custom map
+    overlay.showPause(0.8, false, true);
+    const restartCustomBtn = parent.find(
+      (el) => el.tagName === 'BUTTON' && el.textContent === 'Restart Custom Map',
+    )!;
+    const pauseEditBtn = parent.find(
+      (el) => el.tagName === 'BUTTON' && el.textContent === 'Edit Map',
+    )!;
+    expect(restartCustomBtn).toBeDefined();
+    expect(pauseEditBtn).toBeDefined();
+
+    restartCustomBtn.click();
+    expect(onRestartSameSeed).toHaveBeenCalledTimes(1);
+    expect(restartCustomBtn.blurCount).toBe(1);
+
+    pauseEditBtn.click();
+    expect(onEditMap).toHaveBeenCalledTimes(1);
+    expect(pauseEditBtn.blurCount).toBe(1);
+
+    // Match Over on custom map
+    const customEngine = new MatchEngine(
+      makeTestConfig({
+        customMapId: 'map_custom_1',
+        customMapName: 'Bunker Ridge',
+      }),
+    );
+    customEngine.phase = 'MATCH_OVER';
+    customEngine.winnerTeamIndex = 0;
+    overlay.showMatchOver(customEngine);
+
+    const rematchSameBtn = parent.find(
+      (el) => el.tagName === 'BUTTON' && el.textContent === 'Rematch (Same Map)',
+    )!;
+    const endEditBtn = parent.find(
+      (el) => el.tagName === 'BUTTON' && el.textContent === 'Edit Map',
+    )!;
+    const backBtn = parent.find(
+      (el) => el.tagName === 'BUTTON' && el.textContent === 'Back to Setup',
+    )!;
+
+    expect(rematchSameBtn).toBeDefined();
+    expect(endEditBtn).toBeDefined();
+    expect(backBtn).toBeDefined();
+
+    rematchSameBtn.click();
+    expect(onRestartSameSeed).toHaveBeenCalledTimes(2);
+    expect(rematchSameBtn.blurCount).toBe(1);
+
+    endEditBtn.click();
+    expect(onEditMap).toHaveBeenCalledTimes(2);
+    expect(endEditBtn.blurCount).toBe(1);
+
+    backBtn.click();
+    expect(onBackToSetup).toHaveBeenCalledTimes(1);
+    expect(backBtn.blurCount).toBe(1);
+
+    overlay.dispose();
+  });
+});

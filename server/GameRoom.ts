@@ -387,7 +387,7 @@ export class GameRoom {
       matched.name = playerName;
     }
     this.clearPlayerGraceTimer(matched);
-    this.clearIdleTimers();
+    this.clearIdleLobbyTimer();
 
     if (this.status === 'PLAYING' && this.engine) {
       if (matched.cpuTakeover && matched.teamIndex !== null) {
@@ -410,12 +410,16 @@ export class GameRoom {
           if (team) {
             team.isCpu = false;
           }
-          this.resetHumanInput();
+          if (matched.teamIndex === this.engine.activeTeamIndex) {
+            this.resetHumanInput();
+          }
           this.forceImmediateBroadcast = true;
           this.broadcastNotice(`${matched.name} reclaimed control`, 'info');
         }
       } else {
-        this.resetHumanInput();
+        if (matched.teamIndex === this.engine.activeTeamIndex) {
+          this.resetHumanInput();
+        }
         this.broadcastNotice(`${matched.name} reconnected`, 'info');
       }
 
@@ -1648,11 +1652,15 @@ export class GameRoom {
     }, this.finishedRoomMs);
   }
 
-  private clearIdleTimers(): void {
+  private clearIdleLobbyTimer(): void {
     if (this.idleLobbyTimer !== null) {
       clearTimeout(this.idleLobbyTimer);
       this.idleLobbyTimer = null;
     }
+  }
+
+  private clearIdleTimers(): void {
+    this.clearIdleLobbyTimer();
     if (this.finishedRoomTimer !== null) {
       clearTimeout(this.finishedRoomTimer);
       this.finishedRoomTimer = null;

@@ -1306,4 +1306,197 @@ describe('Authoritative Multiplayer Server Integration', () => {
     await new Promise((r) => setTimeout(r, 300));
     expect(srv.roomManager.getRoomCount()).toBe(0);
   }, 15_000);
+
+  it('8a. Opponent reconnect while active player is charging does NOT prematurely release active player weapon', async () => {
+    const srv = await startServer({ graceMs: 5_000 });
+    const p1 = await connectClient(srv.port);
+    const p2 = await connectClient(srv.port);
+
+    p1.send({ type: 'create_room', playerName: 'Charger' });
+    const s1 = await p1.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+    p2.send({ type: 'join_room', roomCode: s1.roomCode, playerName: 'Dropper' });
+    const s2 = await p2.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+
+    const { mapJson } = buildTwoIslandCustomMap({ bridge: true });
+    p1.send({ type: 'set_custom_map', mapJson });
+    await p2.waitForNext((m) => m.type === 'room_state' && m.customMapSummary !== null);
+    p1.send({ type: 'update_team_roster', nations: ['poland'] });
+    p2.send({ type: 'update_team_roster', nations: ['usa'] });
+    p2.send({ type: 'set_ready', ready: true });
+    await p1.waitForNext(
+      (m) => m.type === 'room_state' && m.players.some((p) => !p.isHost && p.ready),
+    );
+
+    p1.send({ type: 'start_match' });
+    await Promise.all([
+      p1.waitFor((m) => m.type === 'match_init'),
+      p2.waitFor((m) => m.type === 'match_init'),
+    ]);
+
+    // Wait for Team 0 (P1) ACTING
+    await p1.waitFor(
+      (m) => m.type === 'match_tick' && m.snapshot.phase === 'ACTING' && m.snapshot.activeTeamIndex === 0,
+      6_000,
+    );
+
+    // P2 drops offline during P1's turn
+    const p1IdxAtDrop = p1.messages.length;
+    p2.terminate();
+    await p1.waitFor(
+      (m) => m.type === 'room_state' && m.players.some((p) => p.playerId === s2.playerId && !p.connected),
+      4_000,
+      p1IdxAtDrop,
+    );
+
+    // P1 begins charging Bazooka (1.1s charge duration)
+    p1.send({
+      type: 'input',
+      seq: 1,
+      moveX: 0,
+      moveZ: 0,
+      jumpPressed: false,
+      jumpHeld: false,
+      firePressed: true,
+      fireHeld: true,
+      aimMode: 'absolute',
+      aimYaw: Math.PI / 2,
+      aimPitch: 0.25,
+    });
+    await p1.waitForNext((m) => m.type === 'match_tick' && m.snapshot.isCharging, 4_000);
+
+    // While P1 is actively holding charge, P2 reconnects!
+    const p1IdxBeforeRejoin = p1.messages.length;
+    const p2Rejoined = await connectClient(srv.port);
+    p2Rejoined.send({
+      type: 'join_room',
+      roomCode: s1.roomCode,
+      playerName: 'Dropper',
+      reconnectToken: s2.reconnectToken,
+    });
+    await p2Rejoined.waitFor((m) => m.type === 'match_init', 4_000);
+
+    // Wait for 3 more match_ticks (~150ms) while P1 is still holding fireHeld: true
+    const ticksAfterRejoinStart = p1.messages
+      .slice(p1IdxBeforeRejoin)
+      .filter((m) => m.type === 'match_tick').length;
+    await p1.waitFor(
+      () =>
+        p1.messages
+          .slice(p1IdxBeforeRejoin)
+          .filter((m) => m.type === 'match_tick').length >=
+        ticksAfterRejoinStart + 3,
+      4_000,
+    );
+
+    // P1 must STILL be charging in ACTING — no premature WEAPON_FIRED!
+    const ticksSinceRejoin = p1.messages
+      .slice(p1IdxBeforeRejoin)
+      .filter((m): m is Extract<ServerMessage, { type: 'match_tick' }> => m.type === 'match_tick');
+    expect(ticksSinceRejoin.length).toBeGreaterThanOrEqual(3);
+    for (const t of ticksSinceRejoin) {
+      expect(t.events.some((e) => e.type === 'WEAPON_FIRED')).toBe(false);
+      expect(t.snapshot.phase).toBe('ACTING');
+      expect(t.snapshot.isCharging).toBe(true);
+    }
+
+    // Now P1 releases fire -> Bazooka fires cleanly
+    const p1IdxBeforeRelease = p1.messages.length;
+    p1.send({
+      type: 'input',
+      seq: 2,
+      moveX: 0,
+      moveZ: 0,
+      jumpPressed: false,
+      jumpHeld: false,
+      firePressed: false,
+      fireHeld: false,
+      aimMode: 'absolute',
+      aimYaw: Math.PI / 2,
+      aimPitch: 0.25,
+    });
+    const firedTick = await p1.waitFor<Extract<ServerMessage, { type: 'match_tick' }>>(
+      (m) => m.type === 'match_tick' && m.events.some((e) => e.type === 'WEAPON_FIRED'),
+      4_000,
+      p1IdxBeforeRelease,
+    );
+    expect(firedTick.events.some((e) => e.type === 'WEAPON_FIRED')).toBe(true);
+  }, 15_000);
+
+  it('8b. Reconnecting during MATCH_OVER does NOT cancel finishedRoomTimer eviction', async () => {
+    const srv = await startServer({ finishedRoomMs: 400 });
+    const p1 = await connectClient(srv.port);
+    const p2 = await connectClient(srv.port);
+
+    p1.send({ type: 'create_room', playerName: 'EndHost' });
+    const s1 = await p1.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+    p2.send({ type: 'join_room', roomCode: s1.roomCode, playerName: 'EndGuest' });
+    const s2 = await p2.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+
+    const { mapJson } = buildTwoIslandCustomMap({
+      name: 'Fast End',
+      p0: { x: 24, z: 24, radius: 3, height: 9 },
+      p1: { x: 102, z: 102, radius: 5, height: 12 },
+    });
+    p1.send({ type: 'set_custom_map', mapJson });
+    await p2.waitForNext((m) => m.type === 'room_state' && m.customMapSummary !== null);
+    p1.send({ type: 'update_team_roster', nations: ['poland'] });
+    p2.send({ type: 'update_team_roster', nations: ['germany'] });
+    p2.send({ type: 'set_ready', ready: true });
+    await p1.waitForNext(
+      (m) => m.type === 'room_state' && m.players.some((p) => !p.isHost && p.ready),
+    );
+    p1.send({ type: 'start_match' });
+    await Promise.all([
+      p1.waitFor((m) => m.type === 'match_init'),
+      p2.waitFor((m) => m.type === 'match_init'),
+    ]);
+
+    // Walk P1 into water to trigger MATCH_OVER
+    await p1.waitFor(
+      (m) => m.type === 'match_tick' && m.snapshot.phase === 'ACTING' && m.snapshot.activeTeamIndex === 0,
+      6_000,
+    );
+    p1.send({
+      type: 'input',
+      seq: 1,
+      moveX: 1,
+      moveZ: 0,
+      jumpPressed: true,
+      jumpHeld: false,
+      firePressed: false,
+      fireHeld: false,
+      aimMode: 'absolute',
+      aimYaw: Math.PI / 2,
+      aimPitch: 0,
+    });
+
+    await p1.waitFor((m) => m.type === 'room_state' && m.status === 'MATCH_OVER', 10_000);
+    expect(srv.roomManager.getRoomCount()).toBe(1);
+
+    // P2 reconnects (replaces socket with valid reconnectToken) during MATCH_OVER
+    const p2Rejoined = await connectClient(srv.port);
+    p2Rejoined.send({
+      type: 'join_room',
+      roomCode: s1.roomCode,
+      playerName: 'EndGuest',
+      reconnectToken: s2.reconnectToken,
+    });
+    const rejoinInit = await p2Rejoined.waitFor<Extract<ServerMessage, { type: 'match_init' }>>(
+      (m) => m.type === 'match_init',
+      4_000,
+    );
+    expect(rejoinInit.snapshot.phase).toBe('MATCH_OVER');
+
+    // finishedRoomTimer (400ms) must STILL evict the room!
+    await new Promise((r) => setTimeout(r, 550));
+    expect(srv.roomManager.getRoomCount()).toBe(0);
+  }, 15_000);
 });

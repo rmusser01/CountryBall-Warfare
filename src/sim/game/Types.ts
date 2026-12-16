@@ -117,7 +117,8 @@ export interface NationDef {
   quips: Record<QuipCategory, readonly string[]>;
 }
 
-export type WeaponCategory = 'artillery' | 'explosives' | 'precision' | 'utility';
+export type WeaponCategory = 'artillery' | 'explosives' | 'precision' | 'utility' | 'super';
+export type SuperWeaponMode = 'off' | 'crates' | 'sandbox';
 export type BridgeShape = 'flat' | 'ramp' | 'wall';
 
 export type WeaponId =
@@ -156,7 +157,46 @@ export type WeaponId =
   | 'parachute'
   | 'freeze'
   | 'low_gravity'
-  | 'double_damage';
+  | 'double_damage'
+  | 'obelisk'
+  | 'earthquake'
+  | 'nuke'
+  | 'meteor_barrage'
+  | 'orbital_laser'
+  | 'bomb_500kg';
+
+export type DisasterKind = 'obelisk' | 'earthquake' | 'meteor_barrage' | 'orbital_laser' | 'bomb_500kg';
+
+export interface DisasterState {
+  id: string;
+  kind: DisasterKind;
+  ownerId: string;
+  ownerTeamIndex: number;
+  phase: 'lock' | 'beam' | 'beacon' | 'falling' | 'embedded' | 'quake' | 'barrage' | 'done';
+  /** Seconds remaining in the current phase. */
+  timer: number;
+  age: number;
+  /** Placement target (or island center for instant kinds). Laser: `y` becomes the beam top on beam start. */
+  target: Vec3;
+  /** Current falling object / beam head position (meteor barrage: island center focus point). */
+  pos: Vec3;
+  /** Falling velocity (meteor barrage: unit horizontal back-offset direction of the fixed azimuth). */
+  vel: Vec3;
+  /** Obelisk slams remaining. */
+  slamsLeft: number;
+  /** Earthquake jolt / laser carve / meteor launch interval countdown. */
+  tickTimer: number;
+  /** Meteor barrage launches remaining. */
+  meteorsLeft: number;
+  /** Meteor barrage dry-land targets, launched in order. */
+  meteorTargets: Vec3[];
+  /** Per-unit remaining post-multiplier damage cap (lazily `cap × damageMultiplier`). */
+  remainingCap: Record<string, number>;
+  /** Laser per-unit burn cooldowns (seconds). */
+  burnCooldowns: Record<string, number>;
+  /** Laser descent floor `max(1, floor(waterLevel) - 1)`. */
+  carveFloorY: number;
+}
 
 export type CritterKind = 'ram' | 'hussar' | 'babushka' | 'bison' | 'falcon';
 
@@ -315,6 +355,7 @@ export interface ProjectileState {
   isNapalmCanister?: boolean;
   isMustardGas?: boolean;
   isStickyClay?: boolean;
+  isMeteor?: boolean;
 }
 
 export interface FireEmberState {
@@ -402,6 +443,7 @@ export interface MatchConfig {
   crateIntervalTurns: number;
   fogOfWar?: boolean;
   fogVisionRadius?: number;
+  superWeapons?: SuperWeaponMode;
   teams: TeamConfig[];
 }
 
@@ -447,4 +489,10 @@ export type SimEvent =
   | { type: 'BRIDGE_PLACED'; pos: Vec3; yaw: number; shape: BridgeShape; voxelCount: number }
   | { type: 'CHUTE_DEPLOYED'; unitId: string; pos: Vec3 }
   | { type: 'BUFF_ACTIVATED'; kind: 'freeze' | 'low_gravity' | 'double_damage'; unitId: string; teamIndex: number; pos: Vec3 }
-  | { type: 'UNIT_THAWED'; unitId: string; pos: Vec3 };
+  | { type: 'UNIT_THAWED'; unitId: string; pos: Vec3 }
+  | { type: 'DISASTER_WARNING'; kind: DisasterKind; pos: Vec3; ownerTeamIndex: number }
+  | { type: 'OBELISK_SLAM'; pos: Vec3 }
+  | { type: 'EARTHQUAKE_TICK'; intensity: number }
+  | { type: 'NUKE_DETONATED'; waterLevel: number; teamIndex: number }
+  | { type: 'LASER_TICK'; pos: Vec3; topY: number }
+  | { type: 'BOMB_EMBEDDED'; pos: Vec3 };

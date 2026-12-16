@@ -27,6 +27,9 @@ export interface ExplosionHit {
  * Carves a spherical voxel crater, applies radial falloff damage against unit capsules
  * across the blast envelope (`getExplosionDamageRadius`), and launches affected units
  * with a +0.45 upward vertical knockback bias.
+ *
+ * When `remainingDamage` contains a unit's id, that unit's damage is clamped to its remaining
+ * budget (no minimum-damage floor) and the budget is decremented; knockback still applies.
  */
 export function applyExplosion(
   grid: VoxelGrid,
@@ -35,6 +38,7 @@ export function applyExplosion(
   radius: number,
   maxDamage: number,
   knockbackStrength: number,
+  remainingDamage?: Record<string, number>,
 ): { carvedCount: number; rubble: Vec3[]; hits: ExplosionHit[] } {
   if (radius <= 0) {
     return { carvedCount: 0, rubble: [], hits: [] };
@@ -51,10 +55,14 @@ export function applyExplosion(
     if (dist > damageRadius) continue;
 
     const falloffRatio = dist / damageRadius;
-    const damage =
+    let damage =
       maxDamage > 0
         ? Math.max(MIN_EXPLOSION_DAMAGE, Math.round(maxDamage * (1 - DAMAGE_FALLOFF_FACTOR * falloffRatio)))
         : 0;
+    if (remainingDamage && unit.id in remainingDamage) {
+      damage = Math.min(damage, Math.max(0, remainingDamage[unit.id]));
+      remainingDamage[unit.id] -= damage;
+    }
 
     unit.hp = Math.max(0, unit.hp - damage);
     const killed = unit.hp === 0;

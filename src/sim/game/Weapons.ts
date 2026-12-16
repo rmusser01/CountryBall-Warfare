@@ -1,4 +1,14 @@
-import type { WeaponCategory, WeaponDef, WeaponId } from './Types';
+import type { SuperWeaponMode, WeaponCategory, WeaponDef, WeaponId } from './Types';
+
+/** Crate-only super weapons (Wave 4), in drawer order. */
+export const SUPER_WEAPONS: readonly WeaponId[] = [
+  'obelisk',
+  'orbital_laser',
+  'bomb_500kg',
+  'meteor_barrage',
+  'earthquake',
+  'nuke',
+];
 
 export const WEAPON_ORDER: readonly WeaponId[] = [
   'bazooka',
@@ -37,6 +47,7 @@ export const WEAPON_ORDER: readonly WeaponId[] = [
   'freeze',
   'low_gravity',
   'double_damage',
+  ...SUPER_WEAPONS,
 ];
 
 export const QUICK_BAR_WEAPONS: readonly WeaponId[] = [
@@ -105,7 +116,46 @@ export const WEAPON_CATEGORIES: ReadonlyArray<{
       'double_damage',
     ],
   },
+  {
+    id: 'super',
+    label: 'Super Weapons',
+    accent: '#facc15',
+    weapons: SUPER_WEAPONS,
+  },
 ];
+
+/** Shared shape for crate-only super weapons: non-chargeable, single-shot, no fuse/wind/bounce. */
+function superWeapon(
+  id: WeaponId,
+  name: string,
+  shortName: string,
+  blastRadius: number,
+  maxDamage: number,
+  knockbackStrength: number,
+  tip: string,
+): WeaponDef {
+  return {
+    id,
+    category: 'super',
+    name,
+    shortName,
+    initialAmmo: 0,
+    blastRadius,
+    maxDamage,
+    knockbackStrength,
+    windFactor: 0,
+    bounces: false,
+    bounceRestitution: 0,
+    hasFuse: false,
+    defaultFuse: 0,
+    chargeable: false,
+    minSpeed: 0,
+    maxSpeed: 0,
+    shotsPerTurn: 1,
+    retreatSeconds: 0,
+    tip,
+  };
+}
 
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
   bazooka: {
@@ -864,15 +914,28 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     retreatSeconds: 0,
     tip: 'Free action (1/turn): doubles all outgoing weapon & blast damage this turn!',
   },
+  obelisk: superWeapon('obelisk', 'Marble Obelisk', 'OBL', 6.0, 75, 30,
+    'Crate-only super: click to drop a colossal marble obelisk that slams down repeatedly.'),
+  earthquake: superWeapon('earthquake', 'Tectonic Tremor', 'EQK', 0, 0, 0,
+    'Crate-only super: shakes the whole island for 3 seconds, sliding everyone toward the edges.'),
+  nuke: superWeapon('nuke', 'Fallout Surge', 'NUK', 0, 5, 0,
+    'Crate-only super: poisons all enemies and raises the ocean by 3.5 voxels.'),
+  meteor_barrage: superWeapon('meteor_barrage', 'Meteor Barrage', 'MTR', 4.5, 45, 24,
+    'Crate-only super: rains blazing meteors across the island.'),
+  orbital_laser: superWeapon('orbital_laser', 'Orbital Laser', 'LSR', 3.6, 85, 14,
+    'Crate-only super: click to lock a satellite beam that burns straight down.'),
+  bomb_500kg: superWeapon('bomb_500kg', '500KG Bomb', '500', 10.0, 100, 48,
+    'Crate-only super: click to call in a 500KG bomb. Get well clear!'),
 };
 
 /**
  * Create a fresh per-team ammo inventory initialized from weapon defaults.
+ * Super weapons start with 1 each in `'sandbox'` mode, otherwise 0 (crate-only).
  */
-export function createInitialTeamAmmo(): Record<WeaponId, number> {
+export function createInitialTeamAmmo(superWeapons: SuperWeaponMode = 'crates'): Record<WeaponId, number> {
   const ammo = {} as Record<WeaponId, number>;
   for (const id of WEAPON_ORDER) {
-    ammo[id] = WEAPONS[id].initialAmmo;
+    ammo[id] = WEAPONS[id].category === 'super' && superWeapons === 'sandbox' ? 1 : WEAPONS[id].initialAmmo;
   }
   return ammo;
 }

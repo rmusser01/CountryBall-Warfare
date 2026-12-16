@@ -7,6 +7,7 @@ import {
   QUICK_BAR_WEAPONS,
   WEAPON_CATEGORIES,
   createInitialTeamAmmo,
+  SUPER_WEAPONS,
 } from '../../src/sim/game/Weapons';
 
 describe('Roster & Weapons definitions', () => {
@@ -39,14 +40,15 @@ describe('Roster & Weapons definitions', () => {
     expect(getMapSizePreset('large').sizeX).toBe(256);
   });
 
-  it('defines 36 weapons across 4 categories with spec-compliant ammo, renames, and quick bar', () => {
-    expect(WEAPON_ORDER).toHaveLength(36);
+  it('defines 42 weapons across 5 categories with spec-compliant ammo, renames, and quick bar', () => {
+    expect(WEAPON_ORDER).toHaveLength(42);
     expect(QUICK_BAR_WEAPONS).toHaveLength(8);
-    expect(WEAPON_CATEGORIES).toHaveLength(4);
+    expect(WEAPON_CATEGORIES).toHaveLength(5);
+    expect(WEAPON_CATEGORIES.map((c) => c.weapons.length)).toEqual([6, 14, 7, 9, 6]);
 
     const categorizedIds = WEAPON_CATEGORIES.flatMap((c) => [...c.weapons]);
-    expect(categorizedIds).toHaveLength(36);
-    expect(new Set(categorizedIds).size).toBe(36);
+    expect(categorizedIds).toHaveLength(42);
+    expect(new Set(categorizedIds).size).toBe(42);
     expect(WEAPON_ORDER).toEqual(categorizedIds);
 
     expect(WEAPON_CATEGORIES[0].weapons).toEqual([
@@ -93,6 +95,10 @@ describe('Roster & Weapons definitions', () => {
       'low_gravity',
       'double_damage',
     ]);
+    expect(WEAPON_CATEGORIES[4]).toMatchObject({ id: 'super', label: 'Super Weapons', accent: '#facc15' });
+    expect(WEAPON_CATEGORIES[4].weapons).toEqual([...SUPER_WEAPONS]);
+    expect(SUPER_WEAPONS).toEqual(['obelisk', 'orbital_laser', 'bomb_500kg', 'meteor_barrage', 'earthquake', 'nuke']);
+    expect(WEAPON_ORDER.slice(36)).toEqual([...SUPER_WEAPONS]);
 
     // Verify renamed display metadata while preserving internal WeaponId keys
     expect(WEAPONS.banana.name).toBe('Potassium Cluster');
@@ -393,5 +399,102 @@ describe('Roster & Weapons definitions', () => {
       initialAmmo: 1,
       tip: 'Free action (1/turn): doubles all outgoing weapon & blast damage this turn!',
     });
+  });
+
+  it('defines 6 crate-only super weapons with spec-compliant metadata', () => {
+    const sharedSuper = {
+      category: 'super',
+      initialAmmo: 0,
+      chargeable: false,
+      shotsPerTurn: 1,
+      retreatSeconds: 0,
+      windFactor: 0,
+      bounces: false,
+      bounceRestitution: 0,
+      hasFuse: false,
+      defaultFuse: 0,
+      minSpeed: 0,
+      maxSpeed: 0,
+    };
+    expect(WEAPONS.obelisk).toMatchObject({
+      ...sharedSuper,
+      id: 'obelisk',
+      name: 'Marble Obelisk',
+      shortName: 'OBL',
+      blastRadius: 6.0,
+      maxDamage: 75,
+      knockbackStrength: 30,
+      tip: 'Crate-only super: click to drop a colossal marble obelisk that slams down repeatedly.',
+    });
+    expect(WEAPONS.earthquake).toMatchObject({
+      ...sharedSuper,
+      id: 'earthquake',
+      name: 'Tectonic Tremor',
+      shortName: 'EQK',
+      blastRadius: 0,
+      maxDamage: 0,
+      knockbackStrength: 0,
+      tip: 'Crate-only super: shakes the whole island for 3 seconds, sliding everyone toward the edges.',
+    });
+    expect(WEAPONS.nuke).toMatchObject({
+      ...sharedSuper,
+      id: 'nuke',
+      name: 'Fallout Surge',
+      shortName: 'NUK',
+      blastRadius: 0,
+      maxDamage: 5,
+      knockbackStrength: 0,
+      tip: 'Crate-only super: poisons all enemies and raises the ocean by 3.5 voxels.',
+    });
+    expect(WEAPONS.meteor_barrage).toMatchObject({
+      ...sharedSuper,
+      id: 'meteor_barrage',
+      name: 'Meteor Barrage',
+      shortName: 'MTR',
+      blastRadius: 4.5,
+      maxDamage: 45,
+      knockbackStrength: 24,
+      tip: 'Crate-only super: rains blazing meteors across the island.',
+    });
+    expect(WEAPONS.orbital_laser).toMatchObject({
+      ...sharedSuper,
+      id: 'orbital_laser',
+      name: 'Orbital Laser',
+      shortName: 'LSR',
+      blastRadius: 3.6,
+      maxDamage: 85,
+      knockbackStrength: 14,
+      tip: 'Crate-only super: click to lock a satellite beam that burns straight down.',
+    });
+    expect(WEAPONS.bomb_500kg).toMatchObject({
+      ...sharedSuper,
+      id: 'bomb_500kg',
+      name: '500KG Bomb',
+      shortName: '500',
+      blastRadius: 10.0,
+      maxDamage: 100,
+      knockbackStrength: 48,
+      tip: 'Crate-only super: click to call in a 500KG bomb. Get well clear!',
+    });
+  });
+
+  it('grants super weapon ammo only in sandbox mode', () => {
+    const defaults = createInitialTeamAmmo();
+    const crates = createInitialTeamAmmo('crates');
+    const off = createInitialTeamAmmo('off');
+    const sandbox = createInitialTeamAmmo('sandbox');
+
+    for (const id of SUPER_WEAPONS) {
+      expect(WEAPONS[id].initialAmmo).toBe(0);
+      expect(defaults[id]).toBe(0);
+      expect(crates[id]).toBe(0);
+      expect(off[id]).toBe(0);
+      expect(sandbox[id]).toBe(1);
+    }
+
+    // Non-super weapons are unaffected by the mode
+    expect(sandbox.bazooka).toBe(Infinity);
+    expect(sandbox.mortar).toBe(3);
+    expect(off.double_damage).toBe(1);
   });
 });

@@ -6,6 +6,7 @@ import { generateIsland } from '../voxel/IslandGenerator';
 import { createRng } from '../voxel/Prng';
 import { findSpawnPoints } from '../voxel/SpawnValidator';
 import { VoxelGrid } from '../voxel/VoxelGrid';
+import { CritterSystem, type CritterStepCallbacks } from './CritterSystem';
 import { DEFAULT_FOG_VISION_RADIUS, FogOfWar } from './FogOfWar';
 import { GAS_CLOUD_RADIUS, HazardSystem } from './HazardSystem';
 import { getNationDef, pickQuip } from './Roster';
@@ -21,6 +22,7 @@ import {
   VoxelMaterial,
   type ActiveToolState,
   type CrateState,
+  type CritterState,
   type CustomSpawnPin,
   type FireEmberState,
   type GasCloudState,
@@ -143,6 +145,7 @@ const CRATE_WEAPON_POOL: readonly WeaponId[] = [
   'cluster',
   'mortar',
   'homing',
+  'falcon',
   'airstrike',
   'napalm_strike',
   'sniper',
@@ -154,6 +157,10 @@ const CRATE_WEAPON_POOL: readonly WeaponId[] = [
   'molotov',
   'mustard_gas',
   'sticky_clay',
+  'ram',
+  'hussar',
+  'babushka',
+  'bison',
   'dynamite',
   'mine',
   'blowtorch',
@@ -285,6 +292,7 @@ export class MatchEngine {
   private readonly rng: () => number;
   private readonly events: SimEvent[] = [];
   private readonly hazards = new HazardSystem();
+  private readonly critters = new CritterSystem();
   private nextEntitySeq = 1;
   private prevFireHeld = false;
   private chargeSuppressed = false;
@@ -345,7 +353,7 @@ export class MatchEngine {
       this.grid.sizeX,
       this.grid.sizeZ,
     );
-    this.fog.update(this.units, this.projectiles, this.waterLevel, 0);
+    this.fog.update(this.units, this.projectiles, this.waterLevel, 0, this.critters.critters);
     this.rollWind();
 
     const aliveTeams = this.getAliveTeamIndices();
@@ -707,8 +715,22 @@ export class MatchEngine {
     }
   }
 
-  setHomingTarget(target: Vec3): void {
+  setHomingTarget(target: Vec3): boolean {
+    if (this.phase !== 'ACTING' || this.activeTool !== null) return false;
+    if (this.selectedWeapon !== 'homing' && this.selectedWeapon !== 'falcon') return false;
+    if (
+      !Number.isFinite(target.x) ||
+      !Number.isFinite(target.y) ||
+      !Number.isFinite(target.z) ||
+      target.x < 0 ||
+      target.x >= this.grid.sizeX ||
+      target.z < 0 ||
+      target.z >= this.grid.sizeZ
+    ) {
+      return false;
+    }
     this.homingTarget = { x: target.x, y: target.y, z: target.z };
+    return true;
   }
 
   clearHomingTarget(): void {
@@ -929,6 +951,23 @@ export class MatchEngine {
     return this.hazards.getFocusCentroid();
   }
 
+  get activeCritters(): readonly CritterState[] {
+    return this.critters.critters;
+  }
+
+  getControlledCritter(): CritterState | null {
+    if (this.activeTool?.kind !== 'critter_control') return null;
+    return this.critters.getCritterById(this.activeTool.critterId);
+  }
+
+  getCritterFocusPoint(): Vec3 | null {
+    const controlled = this.getControlledCritter();
+    if (controlled) {
+      return { x: controlled.pos.x, y: controlled.pos.y, z: controlled.pos.z };
+    }
+    return this.critters.getFocusPoint();
+  }
+
   drainEvents(): SimEvent[] {
     if (this.events.length === 0) return [];
     const drained = this.events.slice();
@@ -996,7 +1035,7 @@ export class MatchEngine {
     }
 
     this.updateUnitEyes(dt);
-    this.fog.update(this.units, this.projectiles, this.waterLevel, dt);
+    this.fog.update(this.units, this.projectiles, this.waterLevel, dt, this.critters.critters);
     this.prevFireHeld = input.fireHeld;
   }
 
@@ -1083,7 +1122,7 @@ export class MatchEngine {
       return;
     }
 
-    if (this.activeTool?.kind !== 'smg') {
+    if (this.activeTool?.kind !== 'smg' && this.activeTool?.kind !== 'critter_control') {
       this.turnTimer = Math.max(0, this.turnTimer - dt);
     }
 
@@ -1311,6 +1350,87 @@ export class MatchEngine {
       case 'sniper':
         this.fireSniper(active, team);
         break;
+      case 'ram':
+      case 'hussar': {
+        if (Number.isFinite(team.ammo[weaponId])) {
+          team.ammo[weaponId]--;
+        }
+        const critter = this.critters.spawnCritter(weaponId, active, this.grid, active.aimYaw);
+        this.activeTool = {
+          kind: 'critter_control',
+          critterId: critter.id,
+          critterKind: weaponId,
+        };
+        this.stats.shotsFired++;
+        this.events.push({
+          type: 'WEAPON_FIRED',
+          unitId: active.id,
+          weaponId,
+          pos: { ...active.pos },
+        });
+        this.events.push({
+          type: 'CRITTER_LAUNCH',
+          kind: weaponId,
+          pos: { ...critter.pos },
+        });
+        this.emitQuip(active, 'fire');
+        this.fog.update(this.units, this.projectiles, this.waterLevel, 0, this.critters.critters);
+        break;
+      }
+      case 'babushka':
+      case 'bison': {
+        if (Number.isFinite(team.ammo[weaponId])) {
+          team.ammo[weaponId]--;
+        }
+        const critter = this.critters.spawnCritter(weaponId, active, this.grid, active.aimYaw);
+        this.stats.shotsFired++;
+        this.events.push({
+          type: 'WEAPON_FIRED',
+          unitId: active.id,
+          weaponId,
+          pos: { ...active.pos },
+        });
+        this.events.push({
+          type: 'CRITTER_LAUNCH',
+          kind: weaponId,
+          pos: { ...critter.pos },
+        });
+        this.emitQuip(active, 'fire');
+        this.enterResolving();
+        break;
+      }
+      case 'falcon': {
+        if (this.homingTarget === null) {
+          return;
+        }
+        if (Number.isFinite(team.ammo.falcon)) {
+          team.ammo.falcon--;
+        }
+        const lockedTarget = { ...this.homingTarget };
+        this.homingTarget = null;
+        const critter = this.critters.spawnCritter(
+          'falcon',
+          active,
+          this.grid,
+          active.aimYaw,
+          lockedTarget,
+        );
+        this.stats.shotsFired++;
+        this.events.push({
+          type: 'WEAPON_FIRED',
+          unitId: active.id,
+          weaponId: 'falcon',
+          pos: { ...active.pos },
+        });
+        this.events.push({
+          type: 'CRITTER_LAUNCH',
+          kind: 'falcon',
+          pos: { ...critter.pos },
+        });
+        this.emitQuip(active, 'fire');
+        this.enterResolving();
+        break;
+      }
     }
   }
 
@@ -1331,6 +1451,53 @@ export class MatchEngine {
       case 'smg':
         this.stepSmg(active, tool, input, dt);
         break;
+      case 'critter_control':
+        this.stepCritterControl(active, tool, input, dt);
+        break;
+    }
+  }
+
+  private stepCritterControl(
+    active: UnitState,
+    tool: Extract<ActiveToolState, { kind: 'critter_control' }>,
+    input: PlayerInput,
+    dt: number,
+  ): void {
+    const activeHpBefore = active.hp;
+    const unitStep = this.stepAllUnits({ x: 0, z: 0 }, false, dt);
+    this.stepCrates(dt);
+    this.checkCratePickups();
+    this.stepMines(dt, true);
+    this.stepHazards(dt);
+
+    const activeDamagedBeforeControl =
+      unitStep.activeDamaged || active.hp < activeHpBefore || !active.alive;
+    if (activeDamagedBeforeControl) {
+      this.activeTool = null;
+      this.activeUnitDamagedThisTurn = true;
+      this.enterResolving();
+      return;
+    }
+
+    const firePressed = input.fireHeld && !this.prevFireHeld;
+    const callbacks = this.getCritterCallbacks();
+    this.critters.applyControlInput(
+      tool.critterId,
+      input.aimDeltaYaw,
+      input.aimDeltaPitch,
+      firePressed,
+      callbacks,
+    );
+    this.stepCritters(dt);
+
+    const activeDamaged = unitStep.activeDamaged || active.hp < activeHpBefore || !active.alive;
+    if (activeDamaged) {
+      this.activeUnitDamagedThisTurn = true;
+    }
+
+    if (this.critters.getCritterById(tool.critterId) === null || activeDamaged) {
+      this.activeTool = null;
+      this.enterResolving();
     }
   }
 
@@ -2399,6 +2566,7 @@ export class MatchEngine {
     this.resolveIdleTimer += dt;
 
     this.stepProjectiles(dt);
+    this.stepCritters(dt);
     this.stepHazards(dt);
     this.stepMines(dt, true);
     this.stepCrates(dt);
@@ -2412,6 +2580,7 @@ export class MatchEngine {
     }
 
     const noProjectiles = this.projectiles.length === 0;
+    const noActiveCritters = !this.critters.hasActiveCritters();
     const noActiveHazards = !this.hazards.hasActiveHazards();
     const noTriggeredMines = this.mines.every((m) => !m.triggered);
     const allUnitsSettled = this.units.every((u) => !u.alive || u.settled);
@@ -2420,6 +2589,7 @@ export class MatchEngine {
 
     if (
       noProjectiles &&
+      noActiveCritters &&
       noActiveHazards &&
       noTriggeredMines &&
       allUnitsSettled &&
@@ -2428,6 +2598,69 @@ export class MatchEngine {
     ) {
       this.finishResolving();
     }
+  }
+
+  private getCritterCallbacks(): CritterStepCallbacks {
+    return {
+      onExplode: (critter) => {
+        this.triggerExplosion(
+          critter.pos,
+          critter.blastRadius,
+          critter.maxDamage,
+          critter.knockbackStrength,
+          critter.ownerTeamIndex,
+          critter.kind,
+        );
+      },
+      onDrown: (critter) => {
+        this.events.push({
+          type: 'SPLASH',
+          pos: { x: critter.pos.x, y: this.waterLevel, z: critter.pos.z },
+        });
+      },
+      onHop: (critter) => {
+        this.events.push({
+          type: 'CRITTER_HOP',
+          kind: critter.kind,
+          pos: { ...critter.pos },
+        });
+      },
+      onWingDeploy: (critter) => {
+        this.events.push({
+          type: 'CRITTER_WING_DEPLOY',
+          critterId: critter.id,
+          pos: { ...critter.pos },
+        });
+      },
+      onSpawn: (critter) => {
+        this.events.push({
+          type: 'CRITTER_LAUNCH',
+          kind: critter.kind,
+          pos: { ...critter.pos },
+        });
+      },
+      onMineTriggered: (mine) => {
+        mine.fuseTimer = MINE_FUSE_TIME;
+        this.resolveIdleTimer = 0;
+        this.events.push({
+          type: 'MINE_TRIGGERED',
+          mineId: mine.id,
+          pos: { ...mine.pos },
+        });
+      },
+    };
+  }
+
+  private stepCritters(dt: number): void {
+    if (!this.critters.hasActiveCritters()) return;
+    this.critters.step(
+      dt,
+      this.grid,
+      this.units,
+      this.mines,
+      this.waterLevel,
+      this.getCritterCallbacks(),
+    );
   }
 
   private stepHazards(dt: number): void {
@@ -2491,8 +2724,9 @@ export class MatchEngine {
   }
 
   private forceSettleResolving(): void {
-    // Force-clear any stuck projectiles, active hazards, and triggered mines so turns never soft-lock
+    // Force-clear any stuck projectiles, active critters, active hazards, and triggered mines so turns never soft-lock
     this.projectiles.length = 0;
+    this.critters.clear();
     this.hazards.clear();
     for (let i = this.mines.length - 1; i >= 0; i--) {
       if (this.mines[i].triggered) {

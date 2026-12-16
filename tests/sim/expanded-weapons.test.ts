@@ -317,12 +317,13 @@ describe('Expanded Offensive Arsenal', () => {
     expect(blastX).toBeGreaterThan(75);
   });
 
-  it('Crate weapon pool draws from the expanded 20-weapon limited arsenal', () => {
+  it('Crate weapon pool draws from the expanded 25-weapon limited arsenal', () => {
     const seen = new Set<WeaponId>();
     const expectedNewPool = new Set<WeaponId>([
       'cluster',
       'mortar',
       'homing',
+      'falcon',
       'airstrike',
       'napalm_strike',
       'sniper',
@@ -334,6 +335,10 @@ describe('Expanded Offensive Arsenal', () => {
       'molotov',
       'mustard_gas',
       'sticky_clay',
+      'ram',
+      'hussar',
+      'babushka',
+      'bison',
       'dynamite',
       'mine',
       'blowtorch',
@@ -341,6 +346,7 @@ describe('Expanded Offensive Arsenal', () => {
       'jetpack',
       'teleport',
     ]);
+    expect(expectedNewPool.size).toBe(25);
 
     const smallGrid = new VoxelGrid(64, 32, 64);
     for (let z = 8; z < 56; z++) {
@@ -352,7 +358,7 @@ describe('Expanded Offensive Arsenal', () => {
       }
     }
 
-    for (let s = 0; s < 40; s++) {
+    for (let s = 0; s < 60; s++) {
       const engine = new MatchEngine(
         makeConfig({
           seed: `crate-pool-${s}`,
@@ -377,6 +383,8 @@ describe('Expanded Offensive Arsenal', () => {
     }
 
     expect(seen.size).toBeGreaterThan(4);
+    const wave2Critters: WeaponId[] = ['ram', 'hussar', 'babushka', 'bison', 'falcon'];
+    expect(wave2Critters.some((w) => seen.has(w))).toBe(true);
     for (const w of seen) {
       expect(expectedNewPool.has(w)).toBe(true);
     }

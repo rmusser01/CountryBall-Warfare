@@ -57,7 +57,7 @@ All six: `category: 'super'`, `initialAmmo: 0`, `chargeable: false`, `shotsPerTu
 - `SetupOverlay` gets a **Super Weapons** select (`Rare Crates` / `Off` / `Sandbox (start with 1)`), stored in `MatchConfig` and carried through rematch / `cloneMatchConfig`.
 
 ### 2.4 Overcharge Interaction
-`damageMultiplier` (Overcharge `2×`) applies to super weapon explosions and direct/burn damage through the existing single source of truth (`triggerExplosion` / `applyDirectDamage`). Radiation and poison are excluded (`'poison'` source). Per-unit damage caps (Obelisk 95, Laser 85) are checked against **pre-multiplier** damage so Overcharge still doubles the cap.
+`damageMultiplier` (Overcharge `2×`) applies to super weapon explosions and direct/burn damage through the existing single source of truth (`triggerExplosion` / `applyDirectDamage`). Radiation and poison are excluded (`'poison'` source). Per-unit damage caps (Obelisk 95, Laser 85) are tracked in **post-multiplier** damage with the cap scaled by the multiplier (`cap × damageMultiplier`), so Overcharge still doubles the effective cap (see §5.1).
 
 ---
 
@@ -113,14 +113,14 @@ All six: `category: 'super'`, `initialAmmo: 0`, `chargeable: false`, `shotsPerTu
   }
   ```
 - `hasActiveDisasters(): boolean`, `getFocusPoint(): Vec3 | null` (bomb / laser / obelisk position; `null` for earthquake), `clear(): void`.
-- Per-unit caps: `explode` receives `capFor` so `MatchEngine` skips units whose `damageDealt[unit.id] >= cap` and clamps the damage to `cap - dealt` (tracked pre-multiplier).
+- Per-unit caps: `explode` receives `capFor`; `MatchEngine` passes remaining post-multiplier cap per unit into `applyExplosion(..., remainingDamage)` (see §5.1).
 - Laser burn uses `burnCooldowns` (0.3s) and the 85 cap.
 - Earthquake jolt direction: `angle = rng() * 2π`, magnitude `5 + rng() * 4`. Frozen units are skipped.
 
 ### 3.3 `MatchEngine` Integration
 - `private readonly disasters = new DisasterSystem()`; getters `activeDisasters`, `getDisasterFocusPoint()`.
 - **`raiseWaterLevel(delta: number): void`** — extracted from `applySuddenDeathStep()`. Clamps to `grid.sizeY * 0.6`, drowns alive units below the line, and removes submerged mines and crates. `applySuddenDeathStep()` now calls it.
-- **Placement method:** `fireSuperStrike(target: Vec3): boolean` for `obelisk`, `orbital_laser`, `bomb_500kg`. Validates `ACTING`, selected weapon, ammo > 0, `activeTool === null`, finite in-board target, and Fog-explored target (`fog.isPointExplored`). Consumes ammo, `disasters.start(...)`, emits `WEAPON_FIRED` + `DISASTER_WARNING`, `enterResolving()`.
+- **Placement method:** `fireSuperStrike(target: Vec3): boolean` for `obelisk`, `orbital_laser`, `bomb_500kg`. Validates `ACTING`, selected weapon, ammo > 0, `activeTool === null`, finite in-board target. Unexplored targets ARE allowed (matching Airstrike / Napalm Strike; see §5.8). Consumes ammo, `disasters.start(...)`, emits `WEAPON_FIRED` + `DISASTER_WARNING`, `enterResolving()`.
 - **Instant weapons** in `handleActingWeaponInput()` on `firePressed`: `earthquake`, `meteor_barrage` → `disasters.start(...)` + `enterResolving()`. `nuke` → immediate radiation/poison on enemies, `raiseWaterLevel(3.5)`, emit `NUKE_DETONATED` + `WEAPON_FIRED`, `enterResolving()`.
 - `stepResolving()` steps `disasters`. `allCalm` requires `!disasters.hasActiveDisasters()`. The safety timeout calls `disasters.clear()`.
 - Meteors detonate through existing projectile flow (`detonateProjectile`: `isMeteor` → `triggerExplosion(R 4.5, 45, 24)` + `hazards.spawnFireBurst(pos, 2, ...)`).
@@ -155,3 +155,42 @@ All super candidates are ammo-gated and Fog-compliant, scored against unfrozen v
 4. **Render / audio / UI tests:** new meshes, previews, fog gating, `.dispose()`; all 6 events produce sound without throwing; drawer shows 42 weapons across 5 columns with "Crate only" tooltips; super-strike banners; Setup select persists into `MatchConfig`.
 5. **Gate:** `npm test && npm run build`. Browser verification in **Sandbox** mode: `ARSENAL (42)` with 5 columns and no clipping, call in a 500KG Bomb (beacon → embed → mushroom cloud), fire Orbital Laser, zero console/WebGL errors, and check frame pacing on a **Large** map.
 6. Mark backlog `TASK-1` and `TASK-2` Done via `backlog-py`.
+
+---
+
+## 5. Review Refinements (binding; override earlier sections on conflict)
+
+### 5.1 Per-Unit Damage Caps in `applyExplosion`
+- Extend `applyExplosion(grid, units, center, radius, maxDamage, knockback, remainingDamage?: Record<string, number>)`.
+- When `remainingDamage` is provided and contains `unit.id`:
+  - `damage = Math.min(computedDamage, Math.max(0, remainingDamage[unit.id]))` — **no** `MIN_EXPLOSION_DAMAGE` floor when capped.
+  - Decrement `remainingDamage[unit.id]` by the applied damage.
+  - Knockback still applies even when damage is 0.
+- Caps are post-multiplier: `DisasterSystem` initializes per-unit remaining cap lazily as `cap × damageMultiplier` the first time a unit is hit by that disaster instance. Laser burn ticks (direct damage) clamp against the same remaining cap.
+- Chain-reaction explosions (mines/crates) triggered by a disaster do **not** use the cap.
+
+### 5.2 Panic Eyes via `updateUnitEyes`
+- `DisasterSystem` does not set `eyeState`. Instead `MatchEngine.updateUnitEyes()` adds disaster proximity to `nearDanger`: within **14v** of an `embedded` / `falling` 500KG bomb, within **8v** horizontal of an active laser column (lock or beam), within **8v** of a falling Obelisk.
+
+### 5.3 Earthquake Wakes Units
+- Each jolt sets `vel` as specified **and** `settled = false`, `sleepTimer = 0`, `grounded = false`, `fallStartY = pos.y`.
+
+### 5.4 500KG Dive Start & Swept Collision
+- Start point = target offset back along the seeded yaw by `(startY - target.y) / tan(70°)`, then clamped to `[2, sizeX-3] × [2, sizeZ-3]` horizontally (direction recomputed to aim at the target).
+- The bomb moves via swept `raycastVoxels` + `raycastUnits` each step; it embeds at the **first** solid voxel or unit it hits (overhangs, Steel Bridges and roofs stop it). Entering water (`y < waterLevel`) → splash, no detonation, disaster ends.
+
+### 5.5 Water-Line Limits (Laser & Obelisk)
+- Laser descent floor: `max(1, Math.floor(waterLevel) - 1)`; beam continues burning for the remaining beam time without further carving once the floor is reached.
+- Obelisk: if an impact point is below `waterLevel`, emit `SPLASH` and end (no further slams).
+
+### 5.6 Sandbox Ammo & CPU Super Throttle
+- `createInitialTeamAmmo(superWeapons: 'off' | 'crates' | 'sandbox' = 'crates')`: super weapons get `1` in sandbox, else `0`.
+- `CpuPlanner` super-weapon throttle: per CPU team, at most **one super weapon every 2 rounds** (track `lastSuperRound` per team inside `CpuPlanner`, keyed by team index), and only when expected damage ≥ **60** or ≥ **2** unfrozen visible targets are hit.
+
+### 5.7 Meteor Targeting & Camera
+- `DisasterSystem.start('meteor_barrage')` calls `findSpawnPoints(grid, count, waterLevel, rng)` **once**; if fewer than `count` points return, fill the remainder with seeded random columns whose `getSurfaceY >= waterLevel + 1` (max 64 attempts each; skip if none).
+- Meteor projectiles carry `isMeteor: true`. `HybridCamera.resolveActionFocus` excludes `isMeteor` projectiles from the projectile centroid; while a `meteor_barrage` disaster is active, `getDisasterFocusPoint()` returns the island center and the camera holds a pulled-back view.
+
+### 5.8 Drawer Layout & Unexplored Targeting
+- `.arsenal-grid`: `grid-template-columns: repeat(5, minmax(0, 1fr))`; ≤ 1100px → `repeat(3, …)`; ≤ 760px → `repeat(2, …)`. Update UI tests that count categories/columns (4 → 5).
+- `fireSuperStrike` accepts unexplored targets (matching Airstrike / Napalm Strike). Only Steel Bridge and Teleport require explored ground.

@@ -472,7 +472,8 @@ export class RemoteMatchView implements MatchView {
   }
 
   isLocalPlayerControllingTurn(): boolean {
-    return this.activeTeamIndex === this.localTeamIndex && !this.teams[this.activeTeamIndex]?.isCpu;
+    const activeTeam = this.teams[this.activeTeamIndex];
+    return this.activeTeamIndex === this.localTeamIndex && Boolean(activeTeam && !activeTeam.isCpu);
   }
 
   private applySnapshot(snapshot: FilteredMatchSnapshot, interpolate: boolean): void {
@@ -550,9 +551,15 @@ export class RemoteMatchView implements MatchView {
     if (canKeepLocalAim && this.localAimOverride) {
       const active = this.getActiveUnit();
       if (active && active.alive) {
+        const minPitch =
+          this.activeTool?.kind === 'blowtorch' ? -BLOWTORCH_MAX_PITCH : AIM_PITCH_MIN;
+        const maxPitch =
+          this.activeTool?.kind === 'blowtorch' ? BLOWTORCH_MAX_PITCH : AIM_PITCH_MAX;
+        const clampedPitch = clamp(this.localAimOverride.pitch, minPitch, maxPitch);
+        this.localAimOverride.pitch = clampedPitch;
         active.aimYaw = this.localAimOverride.yaw;
         active.yaw = this.localAimOverride.yaw;
-        active.aimPitch = this.localAimOverride.pitch;
+        active.aimPitch = clampedPitch;
       } else {
         this.localAimOverride = null;
       }

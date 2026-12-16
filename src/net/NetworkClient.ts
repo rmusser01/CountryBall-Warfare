@@ -137,6 +137,7 @@ export class NetworkClient {
   private intentionalDisconnect = false;
   private suppressAutoReconnect = false;
   private disposed = false;
+  private rejectPendingConnect: ((reason: Error) => void) | null = null;
 
   constructor(callbacks: NetworkClientCallbacks = {}, options: NetworkClientOptions = {}) {
     this.callbacks = callbacks;
@@ -191,6 +192,7 @@ export class NetworkClient {
       }
     }
 
+    this.cancelPendingConnect(new Error('Connection cancelled'));
     this.setConnectionState('disconnected');
   }
 
@@ -348,9 +350,18 @@ export class NetworkClient {
     }, this.pingIntervalMs);
   }
 
+  private cancelPendingConnect(reason: Error): void {
+    const rejectPending = this.rejectPendingConnect;
+    if (rejectPending) {
+      this.rejectPendingConnect = null;
+      rejectPending(reason);
+    }
+  }
+
   private openSocket(url: string, isAutoReconnect: boolean): Promise<void> {
     this.clearConnectTimeout();
     this.clearPingInterval();
+    this.cancelPendingConnect(new Error('Connection superseded'));
 
     if (this.ws) {
       const prev = this.ws;
@@ -373,28 +384,48 @@ export class NetworkClient {
       let opened = false;
       let socket: WebSocketLike;
 
-      try {
-        socket = this.webSocketFactory(url);
-      } catch {
-        this.setConnectionState('disconnected');
-        if (!isAutoReconnect) {
-          this.callbacks.onError?.('CONNECT_ERROR', CONNECT_TIMEOUT_ERROR);
+      const cancelSelf = (reason: Error) => {
+        if (settled) return;
+        settled = true;
+        if (this.rejectPendingConnect === cancelSelf) {
+          this.rejectPendingConnect = null;
         }
-        reject(new Error(CONNECT_TIMEOUT_ERROR));
-        return;
-      }
+        reject(reason);
+      };
 
-      this.ws = socket;
+      const finishResolve = () => {
+        if (settled) return;
+        settled = true;
+        if (this.rejectPendingConnect === cancelSelf) {
+          this.rejectPendingConnect = null;
+        }
+        resolve();
+      };
 
       const finishReject = (code: string, message: string) => {
         if (settled) return;
         settled = true;
+        if (this.rejectPendingConnect === cancelSelf) {
+          this.rejectPendingConnect = null;
+        }
         this.clearConnectTimeout();
         if (!isAutoReconnect) {
           this.callbacks.onError?.(code, message);
         }
         reject(new Error(message));
       };
+
+      this.rejectPendingConnect = cancelSelf;
+
+      try {
+        socket = this.webSocketFactory(url);
+      } catch {
+        this.setConnectionState('disconnected');
+        finishReject('CONNECT_ERROR', CONNECT_TIMEOUT_ERROR);
+        return;
+      }
+
+      this.ws = socket;
 
       this.connectTimeoutId = setTimeout(() => {
         if (this.ws !== socket || opened) return;
@@ -410,9 +441,8 @@ export class NetworkClient {
         }
 
         if (isAutoReconnect && this.canAutoReconnect()) {
-          settled = true;
           this.scheduleAutoReconnect();
-          resolve();
+          finishResolve();
           return;
         }
 
@@ -441,11 +471,7 @@ export class NetworkClient {
         }
 
         this.send({ type: 'ping', clientTime: this.now() });
-
-        if (!settled) {
-          settled = true;
-          resolve();
-        }
+        finishResolve();
       };
 
       socket.onmessage = (event) => {
@@ -473,19 +499,13 @@ export class NetworkClient {
         }
 
         if (this.canAutoReconnect()) {
-          if (!settled) {
-            settled = true;
-            resolve();
-          }
+          finishResolve();
           this.scheduleAutoReconnect();
           return;
         }
 
         this.setConnectionState('disconnected');
-        if (!settled) {
-          settled = true;
-          resolve();
-        }
+        finishResolve();
       };
     });
   }

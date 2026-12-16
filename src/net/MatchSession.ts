@@ -123,7 +123,7 @@ export class LocalMatchSession implements ActiveMatchSession {
               : {
                   moveX: humanInput.moveX,
                   moveZ: humanInput.moveZ,
-                  jump: false,
+                  jump: this.engine.activeTool?.kind === 'jetpack' ? humanInput.jump : false,
                   aimDeltaYaw: 0,
                   aimDeltaPitch: 0,
                   fireHeld: humanInput.fireHeld,

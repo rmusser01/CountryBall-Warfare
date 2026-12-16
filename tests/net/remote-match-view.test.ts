@@ -617,6 +617,61 @@ describe('RemoteMatchView', () => {
     );
     expect(blocked.valid).toBe(false);
   });
+
+  it('returns false from isLocalPlayerControllingTurn() before applyMatchInit()', () => {
+    const uninitializedView = new RemoteMatchView();
+    expect(uninitializedView.isLocalPlayerControllingTurn()).toBe(false);
+  });
+
+  it('clamps preserved localAimOverride pitch to blowtorch bounds when blowtorch activates on a tick', () => {
+    const grid = makeFlatGrid();
+    const view = new RemoteMatchView();
+    view.applyMatchInit(makeRleMatchInit(grid, makeSnapshot(), { localTeamIndex: 0 }));
+
+    // Aim steeply upward while holding normal weapon
+    const steepPitch = (75 * Math.PI) / 180;
+    view.setLocalAim(0.8, steepPitch);
+    expect(view.getActiveUnit()!.aimPitch).toBeCloseTo(steepPitch, 5);
+
+    // Server activates blowtorch on next tick (blowtorch max pitch is 32 deg)
+    const blowtorchMaxPitch = (32 * Math.PI) / 180;
+    view.applyTick({
+      type: 'match_tick',
+      tick: 15,
+      snapshot: makeSnapshot({
+        units: [makeUnit({ aimYaw: 0.8, aimPitch: blowtorchMaxPitch })],
+        activeTool: {
+          kind: 'blowtorch',
+          timeLeft: 2.5,
+          maxTime: 2.6,
+          distSinceCarve: 0,
+          burnCooldowns: {},
+        },
+      }),
+      events: [],
+    });
+
+    expect(view.getActiveUnit()!.aimPitch).toBeCloseTo(blowtorchMaxPitch, 5);
+
+    // Subsequent tick while still blowtorching stays clamped
+    view.applyTick({
+      type: 'match_tick',
+      tick: 16,
+      snapshot: makeSnapshot({
+        units: [makeUnit({ aimYaw: 0.8, aimPitch: blowtorchMaxPitch })],
+        activeTool: {
+          kind: 'blowtorch',
+          timeLeft: 2.4,
+          maxTime: 2.6,
+          distSinceCarve: 0.1,
+          burnCooldowns: {},
+        },
+      }),
+      events: [],
+    });
+
+    expect(view.getActiveUnit()!.aimPitch).toBeCloseTo(blowtorchMaxPitch, 5);
+  });
 });
 
 describe('OnlineMatchSession', () => {
@@ -1103,6 +1158,35 @@ describe('NetworkClient', () => {
     expect(client.getConnectionState()).toBe('disconnected');
     client.dispose();
   });
+
+  it('rejects in-flight connect() promise cleanly on disconnect(), dispose(), or a second connect()', async () => {
+    const sockets: FakeWebSocket[] = [];
+    const client = new NetworkClient(
+      {},
+      {
+        webSocketFactory: (url) => {
+          const ws = new FakeWebSocket(url);
+          sockets.push(ws);
+          return ws;
+        },
+        storage: createMemoryStorage(),
+      },
+    );
+
+    // 1. Cancelled by disconnect()
+    const firstPromise = client.connect('ws://localhost:8787/ws');
+    client.disconnect(true);
+    await expect(firstPromise).rejects.toThrow(/cancel/i);
+
+    // 2. Superseded by a second connect()
+    const secondPromise = client.connect('ws://localhost:8787/ws');
+    const thirdPromise = client.connect('ws://localhost:8787/ws');
+    await expect(secondPromise).rejects.toThrow(/supersed/i);
+
+    // 3. Cancelled by dispose()
+    client.dispose();
+    await expect(thirdPromise).rejects.toThrow(/cancel/i);
+  });
 });
 
 describe('LocalMatchSession', () => {
@@ -1127,6 +1211,37 @@ describe('LocalMatchSession', () => {
     expect(engine.selectedWeapon).toBe('grenade');
     session.cycleFuse();
     expect(engine.fuseSeconds).toBe(4);
+    session.dispose();
+  });
+
+  it('preserves held jetpack thrust across multi-substep frames', () => {
+    const grid = makeFlatGrid(128, 64, 128, 16);
+    const engine = new MatchEngine(makeTestConfig({ fogOfWar: false }), grid);
+    const session = new LocalMatchSession(engine);
+
+    // Advance out of TURN_INTRO into ACTING
+    for (let i = 0; i < 20; i++) {
+      session.step(0.08, IDLE_INPUT);
+    }
+    expect(engine.phase).toBe('ACTING');
+
+    // Equip and activate jetpack
+    session.selectWeapon('jetpack');
+    session.step(FIXED_DT, { ...IDLE_INPUT, fireHeld: true });
+    expect(engine.activeTool?.kind).toBe('jetpack');
+
+    const startFuel = engine.activeTool?.kind === 'jetpack' ? engine.activeTool.fuel : 0;
+
+    // Simulate a slow frame (~30fps = 3 fixed substeps) with jump held for jetpack thrust
+    session.step(FIXED_DT * 3, { ...IDLE_INPUT, jump: true });
+
+    expect(engine.activeTool?.kind).toBe('jetpack');
+    if (engine.activeTool?.kind === 'jetpack') {
+      // All 3 substeps must have been thrusting (thrusting stays true & fuel consumed for all 3 ticks)
+      expect(engine.activeTool.thrusting).toBe(true);
+      expect(startFuel - engine.activeTool.fuel).toBeCloseTo(FIXED_DT * 3, 5);
+    }
+
     session.dispose();
   });
 });

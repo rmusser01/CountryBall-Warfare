@@ -81,8 +81,9 @@ export type BridgeShape = 'flat' | 'ramp' | 'wall';
   - Rotates each local `(lx, ly, lz)` around Y by `yaw` (snapping to unique integer `(gx, gy, gz)` via `Math.round` + deduplication key `"gx,gy,gz"`), anchored at `base = { x: Math.round(center.x), y: Math.floor(center.y), z: Math.round(center.z) }`.
 - **`validateBridgePlacement(center, yaw, shape, grid, waterLevel, units, fog, viewerTeam): { valid: boolean; voxels: Vec3[] }`:**
   - Computes `voxels = computeBridgeVoxels(center, yaw, shape)`.
+  - Partial overlap with existing solid cliff voxels IS allowed (so clicking a cliff wall anchors a horizontal cantilever bridge over a chasm cleanly!), while requiring at least 1 empty voxel (`emptyCount >= 1`) so players can never waste a bridge burying 100% of it inside solid rock.
   - Rejects (`valid: false`) if:
-    - `voxels.length === 0`, OR
+    - `voxels.length === 0` or `emptyCount === 0`, OR
     - Any voxel has `gx < 1 || gx >= grid.sizeX - 1 || gz < 1 || gz >= grid.sizeZ - 1 || gy < 1 || gy >= grid.sizeY - 2` (protects `y = 0` bedrock and ceiling margin), OR
     - Any voxel has `gy < Math.floor(waterLevel)`, OR
     - Fog is enabled and `!fog.isPointExplored(viewerTeam, center)`, OR
@@ -90,13 +91,15 @@ export type BridgeShape = 'flat' | 'ramp' | 'wall';
 - **`stampBridgeVoxels(grid: VoxelGrid, voxels: readonly Vec3[]): number`:**
   - Writes `VoxelMaterial.ROCK` to every non-solid voxel in `voxels` (skipping already-solid voxels & `y = 0` bedrock), returning count of newly placed voxels.
 
-### 3.2 `PhysicsStepper.ts` & `Explosion.ts` Updates
+### 3.2 `PhysicsStepper.ts`, `Explosion.ts` & `HazardSystem.ts` Updates
 - **`stepUnitMovement(grid, unit, moveDir, jump, waterLevel, dt, gravityScale = 1.0)`:**
   - Applies `GRAVITY * gravityScale * dt` (default `1.0`, backwards-compatible!).
   - Scales fall damage using `effectiveFallDist = landedFallDist * gravityScale` so Lunar Boots (`0.48×`) soften landings cleanly.
   - When `unit.frozen === true`, `fallDamage = 0` (immune to fall damage while frozen; drowning still kills!).
-- **`applyExplosionToUnits(...)` in `src/sim/physics/Explosion.ts`:**
-  - Skip any unit with `unit.frozen === true` (0 damage, 0 knockback impulse!).
+- **`applyExplosion(...)` in `src/sim/physics/Explosion.ts`:**
+  - Guard `if (!unit.alive || unit.frozen) continue;` (0 damage, 0 knockback impulse!).
+- **`HazardSystem.ts`:**
+  - Guard `if (!unit.alive || unit.frozen) continue;` at the top of the unit loops in `stepFireEmbers()`, `stepGasClouds()`, and `applyTurnEndPoisonTicks()` so frozen units take 0 ember knockback, 0 fire burn, and 0 poison!
 
 ### 3.3 `MatchEngine.ts` & `HazardSystem.ts` Integration
 - **New Public State Fields on `MatchEngine`:**
@@ -115,9 +118,10 @@ export type BridgeShape = 'flat' | 'ramp' | 'wall';
     - If `!unit.alive || unit.frozen` → return immediately (`0` damage!).
     - Compute `const scaledAmount = source !== 'fall' && source !== 'poison' ? Math.round(amount * this.damageMultiplier) : amount;`
   - In `triggerExplosion(pos, radius, maxDamage, knockback, attackerTeamIndex, source)`:
-    - Compute `const effectiveMaxDamage = Math.round(maxDamage * this.damageMultiplier);` and pass to `applyExplosionToUnits(...)` (which already skips `unit.frozen`).
-  - In melee attacks (`swingBat`, `performUppercut`, `performPoke`, `performBattleAxe`): if `target.frozen`, skip BOTH damage AND knockback!
-  - In `HazardSystem.step()` & `applyTurnEndPoisonTicks()`: skip any unit with `unit.frozen === true` (frozen units are immune to fire burn ticks, new gas poison, and turn-end poison ticks!).
+    - Compute `const effectiveMaxDamage = Math.round(maxDamage * this.damageMultiplier);` and pass to `applyExplosion(...)` (which already skips `unit.frozen`).
+  - Guard `!target.frozen` before adding velocity knockback in ALL direct-hit & melee paths: `stepBlowtorch`, `fireShotgun`, `fireSniper`, `stepSmg`, `swingBat`, `performUppercut`, `performPoke`, and `performBattleAxe`!
+  - Global `suddenDeathOneHp` still sets all alive units to `1 HP` regardless of freeze (preventing a frozen team from permanently dodging Sudden Death 1-HP), while `unit.frozen` continues blocking all combat/hazard/fall damage until thaw.
+  - In `selectWeapon(weaponId)`: reject re-selecting spent per-turn free-action utilities (`girder` when `bridgeUsedThisTurn`, `parachute` when `parachuteUsedThisTurn`, `low_gravity` when `lowGravityUsedThisTurn`, `double_damage` when `doubleDamageUsedThisTurn`) matching `jetpackUsedThisTurn`.
 - **`placeSteelBridge(hitPoint: Vec3, yaw: number, shape: BridgeShape): boolean`:**
   - Validates `phase === 'ACTING'`, `selectedWeapon === 'girder'`, `activeTool === null`, `!bridgeUsedThisTurn`, `team.ammo.girder > 0`, and `validateBridgePlacement(...)`.
   - Consumes 1 `girder` ammo, stamps voxels via `stampBridgeVoxels(this.grid, check.voxels)`, sets `bridgeUsedThisTurn = true`, emits `WEAPON_FIRED` + `BRIDGE_PLACED`, auto-selects `'bazooka'` (fallback to first available weapon), does **NOT** end the turn!

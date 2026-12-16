@@ -33,7 +33,8 @@ Add real-time, turn-based **Network Multiplayer** to CountryBall Warfare 3D usin
 src/sim/            Pure TypeScript simulation (ZERO DOM, Three.js, ws, Node, or src/net imports)
   └── Types.ts      Adds narrow read-only MatchView interface satisfied natively by MatchEngine
   └── VoxelGrid.ts  Adds opt-in sparse delta recorder (off by default, zero single-player cost)
-  └── FogOfWar.ts   Adds replaceTeamGrid() helper for server-driven client fog texture sync
+  └── FogOfWar.ts   Adds replaceTeamGrid() + per-team dirty flag for efficient fog sync
+  └── MatchEngine.ts Adds safe setActiveAim(yaw, pitch) respecting phase/tool locks
 
 src/net/            Transport-agnostic client networking + shared protocol
   ├── Protocol.ts        Message schemas + strict zero-dependency runtime validators (shared with server)
@@ -66,7 +67,7 @@ To avoid tangling `if (online)` conditionals across `main.ts` (2,848 LOC) and to
      - `getLocalTeamIndex(): number | null` — returns `null` in local hotseat, or the bound team index in online multiplayer.
      - `isLocalPlayerControllingTurn(): boolean` — in `MatchEngine`, returns `!activeTeam?.isCpu`; in `RemoteMatchView`, returns `activeTeamIndex === localTeamIndex && !activeTeam?.isCpu`.
    - `MatchHud`, `HybridCamera`, `EffectsRenderer`, and `main.ts` use `view.isLocalPlayerControllingTurn()` instead of `!activeTeam.isCpu` so remote human turns never unlock local weapon buttons, show enemy weapon/charge HUD, or lock the camera into FPS inside an opponent's countryball.
-   - `RemoteMatchView.getViewerTeamIndex()` permanently returns `this.fog.enabled ? this.localTeamIndex : null` (never flipping to another team on opponent turns).
+   - `RemoteMatchView.getViewerTeamIndex()` returns `!this.fog.enabled || this.phase === 'MATCH_OVER' ? null : this.localTeamIndex` (staying locked to the player's own team across all opponent turns, and clearing Fog across the entire battlefield on `MATCH_OVER` so the Victory Podium shows the full island).
 
 2. **`ActiveMatchSession` (`src/net/MatchSession.ts`):**
    - Uniform session interface used by `main.ts`: `readonly mode: 'local' | 'online'`, `readonly view: MatchView`, `step(frameDt: number, humanInput: PlayerInput | null): SimEvent[]`, `selectWeapon`, `cycleWeapon`, `cycleFuse`, `skipTurn`, `cancelCharge`, `setHomingTarget`, `clearHomingTarget`, `detachJetpack`, `executeTeleport`, `fireAirstrike`, `fireNapalmStrike`, `dispose()`.
@@ -96,7 +97,7 @@ All messages are UTF-8 JSON frames over WebSocket (`/ws`), validated by strict z
 | `join_room` | `{ roomCode: string, playerName: string, reconnectToken?: string }` | 6-char uppercase code. If `reconnectToken` provided, verified via `crypto.timingSafeEqual` against stored token. |
 | `leave_room` | `{}` | Intentional leave. In `LOBBY`/`MATCH_OVER`: removes player immediately. In `PLAYING`: skips grace timer and immediately hands team to Normal CPU. |
 | `update_room_config` | `{ preset?, biome?, mapSize?, seed?, turnSeconds?, suddenDeathRound?, suddenDeathOneHp?, crateIntervalTurns?, fogOfWar?, fogVisionRadius?, teamSlots?: Array<{ kind: 'human' \| 'cpu', cpuDifficulty?: CpuDifficulty }> }` | Host only, `LOBBY` only. Resets non-host `ready = false`. Rejects shrinking `teamSlots` if dropped slot holds a connected player. |
-| `set_custom_map` | `{ mapJson: string \| null }` | Host only, `LOBBY` only. `null` clears back to procedural. Non-null validated via `decodeCustomMap()` + `findSpawnPoints()` (at least 2 valid dry spawns above `waterLevel`). Resets non-host `ready = false`. |
+| `set_custom_map` | `{ mapJson: string \| null }` | Host only, `LOBBY` only. `null` clears back to procedural. Non-null validated via `parseCustomMapJson()` + `findSpawnPoints()` (at least 2 valid dry spawns above `waterLevel`). Resets non-host `ready = false`. |
 | `select_team` | `{ teamIndex: number }` | `LOBBY` only. Claims an open `human` slot and frees previous slot. |
 | `update_team_roster` | `{ name?: string, nations?: string[] }` | `LOBBY` only. Updates caller's own team name (1–20 chars) and `1–5` valid canon nation IDs. |
 | `set_ready` | `{ ready: boolean }` | `LOBBY` only, non-host players. |
@@ -114,7 +115,7 @@ All messages are UTF-8 JSON frames over WebSocket (`/ws`), validated by strict z
 | `session_assigned` | `{ roomCode, playerId, reconnectToken, localTeamIndex }` | Sent privately ONLY to the joining/creating socket (never broadcast). |
 | `room_state` | `{ roomCode, status: 'LOBBY' \| 'PLAYING' \| 'MATCH_OVER', hostPlayerId, configSummary, customMapSummary: CustomMapSummary \| null, teamSlots: RoomTeamSlotState[], players: RoomPlayerPublicState[] }` | Never includes `reconnectToken` or raw `.cbmap` voxels. Includes `connected`, `graceEndsAt`, `cpuTakeover`, `pendingHumanReclaim`, `ready`. |
 | `match_init` | `{ snapshotTick: number, localTeamIndex: number, config: MatchConfig, terrain: { kind: 'procedural', seed, preset, biome, mapSize, waterLevel } \| { kind: 'rle', sizeX, sizeY, sizeZ, voxelsRle: string }, snapshot: FilteredMatchSnapshot, fogRle: string \| null }` | Sent once at match start and on every mid-match reconnect. Client discards any `match_tick` with `tick <= snapshotTick`. |
-| `match_tick` | `{ tick: number, snapshot: FilteredMatchSnapshot, events: SimEvent[], voxelDeltas?: number[], fogRle?: string }` | Broadcast at `20Hz` (every 3 server ticks) plus immediate push on phase transitions, weapon fires, and explosions. `voxelDeltas` and `fogRle` (encoded via `CustomMapFormat`'s `encodeVoxelsRle` + Base64) omitted when empty/unchanged. |
+| `match_tick` | `{ tick: number, snapshot: FilteredMatchSnapshot, events: SimEvent[], voxelDeltas?: number[], fogRle?: string }` | Broadcast at `20Hz` (every 3 server ticks) plus immediate push on phase transitions, weapon fires, and explosions. `voxelDeltas` omitted when empty; `fogRle` (encoded via `CustomMapFormat`'s exported `encodeVoxelsRle` + `encodeBase64`) encoded and sent only when `FogOfWar.consumeTeamDirty(teamIndex)` is true. |
 | `notice` | `{ text: string, level: 'info' \| 'warn' }` | Transient room notifications (disconnect countdown, CPU takeover, reclaim next turn, host migration). |
 | `error` | `{ code: string, message: string }` | Structured client-displayable errors (`ROOM_NOT_FOUND`, `ROOM_FULL`, `INVALID_TOKEN`, `NOT_READY`, `SLOT_OCCUPIED`, `INVALID_MAP`, `RATE_LIMITED`, etc.). |
 | `pong` | `{ clientTime: number }` | Used for live HUD latency readout (`ms`). |
@@ -140,13 +141,14 @@ The server maintains **one** authoritative `VoxelGrid` per room (5 MB on Large `
 
 ### 4.3 Aiming, Interpolation & Dynamic Unit Visuals (`src/net/RemoteMatchView.ts`, `src/main.ts`)
 - **Aiming responsiveness:**
-  - When `isLocalPlayerControllingTurn()` is true and `activeTool?.kind !== 'smg'`, the client updates local `aimYaw`/`aimPitch` immediately at 60fps from mouse/keyboard input and sends `aimMode: 'absolute'` (server clamps to `[AIM_PITCH_MIN, AIM_PITCH_MAX]`).
+  - When `isLocalPlayerControllingTurn()` is true and `activeTool?.kind !== 'smg'`, the client updates local `aimYaw`/`aimPitch` immediately at 60fps from mouse/keyboard input and sends `aimMode: 'absolute'`. Server applies it via `MatchEngine.setActiveAim(yaw, pitch)` (which enforces finite bounds, `[AIM_PITCH_MIN, AIM_PITCH_MAX]`, and phase/tool locks so `RESOLVING`/`TURN_INTRO`/`smg`/`drill` cannot be overwritten).
   - During an active SMG burst (`activeTool?.kind === 'smg'`), the client sends `aimMode: 'delta'` so server-applied recoil kick stays authoritative without rubber-banding.
 - **Entity interpolation (`~60ms` buffer):**
   - `RemoteMatchView` retains `(prevSnapshot, nextSnapshot)` and linearly interpolates positions of `units`, `projectiles`, `crates`, `fireEmbers`, and `gasClouds` at 60fps.
   - Entities snap immediately (no lerp smear) when newly appearing in the snapshot (emerging from Fog or spawning) or when position delta exceeds `6.0` voxels (e.g., `Teleport`).
-- **Dynamic unit mesh lifecycle (`src/main.ts`):**
+- **Dynamic unit mesh lifecycle & initial Fog sync (`src/main.ts`):**
   - `syncAllUnitVisuals()` lazily instantiates `CountryballMesh` + `NameplateSprite` whenever a previously unseen `unit.id` enters `view.units` (e.g., enemy emerging from Fog) and sets `visible = false` for any cached `unitVisuals` entry absent from the current snapshot.
+  - On `match_init` (including mid-match reconnect), the client decodes/builds `VoxelGrid`, calls `diorama.mesher.syncDirtyChunks(grid)`, populates `FogOfWar.replaceTeamGrid(...)`, and calls `diorama.fogTexture.resetImmediate(...)` so the board never flashes bright for one frame before Fog applies.
 - **Local hover feedback:**
   - Placement rings (`Airstrike`, `Napalm Strike`, `Homing Missile`, `Teleport`) validate and render locally at 60fps against `RemoteMatchView.grid` + `RemoteMatchView.fog`, while the server re-validates authoritatively on click.
 
@@ -189,8 +191,8 @@ The server maintains **one** authoritative `VoxelGrid` per room (5 MB on Large `
 - **`MatchHud.ts` & `EndOverlay.ts`:**
   - Compact top-right network pill (`ROOM <CODE> · 24ms`) and disconnect/reconnect/reclaim status toast bar.
   - Remote human turns display `"<TeamName>'s Turn"` (or `"<TeamName> · Hidden"` under Fog) with weapon/skip/charge controls disabled.
-  - Online `[Esc]` Pause menu offers Volume, Mute, and `Leave Match` (explicitly noting the match continues live on the server).
-  - Online `EndOverlay` replaces local restart buttons with `Return to Lobby` (Host triggers `rematch`) and `Leave Room`.
+  - Online `[Esc]` Pause menu (`EndOverlay.showPause(..., { isOnline: true })`) hides `Restart`/`New Island`/`Edit Map` and offers Volume, Mute, and `Leave Match` (explicitly noting the match continues live on the server).
+  - Online `EndOverlay.showMatchOver(..., { isOnline: true, isHost })` replaces local restart buttons with `Return to Lobby` (Host triggers `rematch`; Guests see `"Waiting for Host..."`) and `Leave Room`.
 
 ### 6.2 Scripts, Dependencies & Config
 - **Dependencies:** `ws` (runtime), `@types/ws`, `@types/node`, `tsx` (devDependencies).

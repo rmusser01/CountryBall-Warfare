@@ -908,4 +908,189 @@ describe('EffectsRenderer', () => {
 
     expect(() => fx.dispose()).not.toThrow();
   });
+
+  it('renders voxel-accurate Steel Bridge ghost preview with valid/invalid material swap and zero allocations', () => {
+    const fx = new EffectsRenderer();
+    const preview = fx.group.getObjectByName('bridge-preview') as THREE.Group;
+    expect(preview).toBeDefined();
+    expect(preview.visible).toBe(false);
+    expect(preview.children.length).toBe(80);
+
+    const sampleVoxels: Vec3[] = [
+      { x: 60, y: 15, z: 64 },
+      { x: 61, y: 15, z: 64 },
+      { x: 62, y: 15, z: 64 },
+      { x: 63, y: 15, z: 64 },
+      { x: 64, y: 15, z: 64 },
+    ];
+
+    // Valid placement -> green #22c55e, opacity 0.38, positioned at v + 0.5
+    fx.setBridgePreview(true, sampleVoxels, true);
+    expect(preview.visible).toBe(true);
+    const visibleValid = preview.children.filter((c) => c.visible) as THREE.Mesh[];
+    expect(visibleValid.length).toBe(5);
+    expect(visibleValid[0].position.x).toBeCloseTo(60.5, 4);
+    expect(visibleValid[0].position.y).toBeCloseTo(15.5, 4);
+    expect(visibleValid[0].position.z).toBeCloseTo(64.5, 4);
+    expect(visibleValid[0].scale.x).toBeCloseTo(1.02, 4);
+    const validMat = visibleValid[0].material as THREE.MeshBasicMaterial;
+    expect(validMat.color.getHexString()).toBe('22c55e');
+    expect(validMat.opacity).toBeCloseTo(0.38, 3);
+    expect(validMat.depthWrite).toBe(false);
+
+    // Invalid placement -> red #ef4444, opacity 0.38
+    fx.setBridgePreview(true, sampleVoxels, false);
+    expect(preview.visible).toBe(true);
+    const invalidMat = visibleValid[0].material as THREE.MeshBasicMaterial;
+    expect(invalidMat).not.toBe(validMat);
+    expect(invalidMat.color.getHexString()).toBe('ef4444');
+    expect(invalidMat.opacity).toBeCloseTo(0.38, 3);
+    expect(invalidMat.depthWrite).toBe(false);
+
+    // Exceeding pool cap of 80 clamps cleanly without allocating new meshes
+    const hugeVoxels: Vec3[] = Array.from({ length: 100 }, (_, i) => ({ x: i, y: 15, z: 64 }));
+    fx.setBridgePreview(true, hugeVoxels, true);
+    expect(preview.children.length).toBe(80);
+    expect(preview.children.filter((c) => c.visible).length).toBe(80);
+
+    // Empty voxels or visible=false hides preview
+    fx.setBridgePreview(true, [], true);
+    expect(preview.visible).toBe(false);
+
+    fx.setBridgePreview(true, sampleVoxels, true);
+    expect(preview.visible).toBe(true);
+    fx.setBridgePreview(false, sampleVoxels, true);
+    expect(preview.visible).toBe(false);
+
+    // clear() hides preview
+    fx.setBridgePreview(true, sampleVoxels, true);
+    fx.clear();
+    expect(preview.visible).toBe(false);
+
+    const validDisposeSpy = vi.spyOn(validMat, 'dispose');
+    const invalidDisposeSpy = vi.spyOn(invalidMat, 'dispose');
+    expect(() => fx.dispose()).not.toThrow();
+    expect(() => fx.dispose()).not.toThrow();
+    expect(validDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(invalidDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows Glide Chute canopy when activeTool is parachute and respects hideActiveAim and Fog of War', () => {
+    const grid = createFlatGrid(14);
+    const config = createTestConfig();
+    config.fogOfWar = true;
+    config.fogVisionRadius = 18;
+    const engine = new MatchEngine(config, grid);
+    const fx = new EffectsRenderer();
+
+    const canopy = fx.group.getObjectByName('glide-chute-canopy') as THREE.Group;
+    expect(canopy).toBeDefined();
+    expect(canopy.visible).toBe(false);
+
+    // Position Team 0 active unit at (40, 22, 40) and Team 1 unit far away in fog at (96, 16, 96)
+    const active = engine.getActiveUnit()!;
+    active.pos = { x: 40, y: 22, z: 40 };
+    engine.units[1].pos = { x: 96, y: 16, z: 96 };
+    engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
+
+    // Without activeTool parachute -> hidden
+    engine.activeTool = null;
+    fx.syncEntities(engine, 0.5, false, null);
+    expect(canopy.visible).toBe(false);
+
+    // With activeTool parachute -> visible above active unit with gentle sway
+    engine.activeTool = { kind: 'parachute' };
+    fx.syncEntities(engine, 0.4, false, null);
+    expect(canopy.visible).toBe(true);
+    expect(canopy.position.x).toBeCloseTo(40, 4);
+    expect(canopy.position.y).toBeCloseTo(24.3, 4);
+    expect(canopy.position.z).toBeCloseTo(40, 4);
+    expect(canopy.rotation.z).toBeCloseTo(Math.sin(0.4 * 3.5) * 0.08, 4);
+
+    // FPS self-view (hideActiveAim = true) -> hidden!
+    fx.syncEntities(engine, 0.5, true, null);
+    expect(canopy.visible).toBe(false);
+
+    // Fog of War: hidden from Team 1 (out of vision), visible to Team 0 (own unit)
+    fx.syncEntities(engine, 0.6, false, 1);
+    expect(canopy.visible).toBe(false);
+    fx.syncEntities(engine, 0.6, false, 0);
+    expect(canopy.visible).toBe(true);
+
+    // Dead active unit -> hidden
+    active.alive = false;
+    fx.syncEntities(engine, 0.7, false, null);
+    expect(canopy.visible).toBe(false);
+
+    // clear() hides canopy
+    active.alive = true;
+    fx.syncEntities(engine, 0.8, false, null);
+    expect(canopy.visible).toBe(true);
+    fx.clear();
+    expect(canopy.visible).toBe(false);
+
+    // Every unique geometry & material on the canopy is disposed exactly once
+    const uniqueDisposables = new Set<{ dispose(): void }>();
+    for (const child of canopy.children) {
+      if (child instanceof THREE.Mesh) {
+        uniqueDisposables.add(child.geometry);
+        if (child.material instanceof THREE.Material) {
+          uniqueDisposables.add(child.material);
+        }
+      }
+    }
+    expect(uniqueDisposables.size).toBeGreaterThanOrEqual(5);
+    const disposeSpies = Array.from(uniqueDisposables).map((res) => vi.spyOn(res, 'dispose'));
+
+    expect(() => fx.dispose()).not.toThrow();
+    expect(() => fx.dispose()).not.toThrow();
+    for (const spy of disposeSpies) {
+      expect(spy).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('spawns and cleans up transient VFX for BRIDGE_PLACED, CHUTE_DEPLOYED, BUFF_ACTIVATED (3 kinds), and UNIT_THAWED', () => {
+    const fx = new EffectsRenderer();
+    const vfxGroup = fx.group.getObjectByName('transient-vfx') as THREE.Group;
+
+    fx.handleEvents([
+      { type: 'BRIDGE_PLACED', pos: { x: 50, y: 15, z: 50 }, yaw: 0, shape: 'flat', voxelCount: 24 },
+      { type: 'CHUTE_DEPLOYED', unitId: 'u1', pos: { x: 52, y: 20, z: 50 } },
+      { type: 'BUFF_ACTIVATED', kind: 'freeze', unitId: 'u1', teamIndex: 0, pos: { x: 54, y: 16, z: 50 } },
+      { type: 'BUFF_ACTIVATED', kind: 'low_gravity', unitId: 'u1', teamIndex: 0, pos: { x: 56, y: 16, z: 50 } },
+      { type: 'BUFF_ACTIVATED', kind: 'double_damage', unitId: 'u1', teamIndex: 0, pos: { x: 58, y: 16, z: 50 } },
+      { type: 'UNIT_THAWED', unitId: 'u1', pos: { x: 60, y: 16, z: 50 } },
+    ]);
+
+    expect(vfxGroup.getObjectByName('bridge-placed-ring')).toBeDefined();
+    expect(vfxGroup.getObjectByName('bridge-placed-dust')).toBeDefined();
+    const chuteRing = vfxGroup.getObjectByName('chute-deployed-ring') as THREE.Mesh;
+    expect(chuteRing).toBeDefined();
+    expect(chuteRing.position.y).toBeCloseTo(21.8, 3);
+    expect(vfxGroup.getObjectByName('buff-freeze-ring')).toBeDefined();
+    expect(vfxGroup.getObjectByName('buff-lowg-ring')).toBeDefined();
+    expect(vfxGroup.getObjectByName('buff-overcharge-ring')).toBeDefined();
+    expect(vfxGroup.getObjectByName('buff-overcharge-spark')).toBeDefined();
+    expect(vfxGroup.getObjectByName('unit-thawed-shard')).toBeDefined();
+
+    // Spy on transient material disposal
+    const matSpies: ReturnType<typeof vi.spyOn>[] = [];
+    for (const child of vfxGroup.children) {
+      if (child instanceof THREE.Mesh && child.material instanceof THREE.Material) {
+        matSpies.push(vi.spyOn(child.material, 'dispose'));
+      }
+    }
+    expect(matSpies.length).toBeGreaterThanOrEqual(8);
+
+    // Advance until all transient VFX expire
+    for (let i = 0; i < 40; i++) {
+      fx.update(0.05);
+    }
+    expect(vfxGroup.children.length).toBe(0);
+    for (const spy of matSpies) {
+      expect(spy).toHaveBeenCalledTimes(1);
+    }
+
+    expect(() => fx.dispose()).not.toThrow();
+  });
 });

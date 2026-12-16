@@ -188,6 +188,18 @@ export class SoundEngine {
         case 'CRITTER_LAUNCH':
           this.playCritterLaunch(event.kind);
           break;
+        case 'BRIDGE_PLACED':
+          this.playBridgePlaced();
+          break;
+        case 'CHUTE_DEPLOYED':
+          this.playChuteDeployed();
+          break;
+        case 'BUFF_ACTIVATED':
+          this.playBuffActivated(event.kind);
+          break;
+        case 'UNIT_THAWED':
+          this.playUnitThawed();
+          break;
         default:
           break;
       }
@@ -1537,5 +1549,189 @@ export class SoundEngine {
     gain.connect(this.masterGain);
     osc.start(now);
     osc.stop(now + dur + 0.02);
+  }
+
+  private playBridgePlaced(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const pitch = this.jitterPitch();
+
+    // Metallic steel clang + solid thud
+    const thud = this.ctx.createOscillator();
+    const thudGain = this.ctx.createGain();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(165 * pitch, now);
+    thud.frequency.exponentialRampToValueAtTime(55 * pitch, now + 0.16);
+    thudGain.gain.setValueAtTime(0.32, now);
+    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    thud.connect(thudGain);
+    thudGain.connect(this.masterGain);
+    thud.start(now);
+    thud.stop(now + 0.2);
+
+    const clang = this.ctx.createOscillator();
+    const clangFilter = this.ctx.createBiquadFilter();
+    const clangGain = this.ctx.createGain();
+    clang.type = 'square';
+    clang.frequency.setValueAtTime(920 * pitch, now);
+    clang.frequency.exponentialRampToValueAtTime(640 * pitch, now + 0.24);
+    clangFilter.type = 'bandpass';
+    clangFilter.frequency.setValueAtTime(1100 * pitch, now);
+    clangFilter.Q.setValueAtTime(4.5, now);
+    clangGain.gain.setValueAtTime(0.18, now);
+    clangGain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    clang.connect(clangFilter);
+    clangFilter.connect(clangGain);
+    clangGain.connect(this.masterGain);
+    clang.start(now);
+    clang.stop(now + 0.28);
+  }
+
+  private playChuteDeployed(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const pitch = this.jitterPitch();
+
+    // Crisp cloth snap + airy whoosh
+    const snap = this.ctx.createOscillator();
+    const snapGain = this.ctx.createGain();
+    snap.type = 'sine';
+    snap.frequency.setValueAtTime(240 * pitch, now);
+    snap.frequency.exponentialRampToValueAtTime(520 * pitch, now + 0.08);
+    snapGain.gain.setValueAtTime(0.22, now);
+    snapGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    snap.connect(snapGain);
+    snapGain.connect(this.masterGain);
+    snap.start(now);
+    snap.stop(now + 0.14);
+
+    if (this.noiseBuffer) {
+      const breeze = this.ctx.createBufferSource();
+      breeze.buffer = this.noiseBuffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1400 * pitch, now);
+      filter.frequency.exponentialRampToValueAtTime(520 * pitch, now + 0.34);
+      filter.Q.setValueAtTime(1.2, now);
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.22, now + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+      breeze.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain);
+      breeze.start(now);
+      breeze.stop(now + 0.38);
+    }
+  }
+
+  private playBuffActivated(kind: 'freeze' | 'low_gravity' | 'double_damage'): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const pitch = this.jitterPitch();
+
+    if (kind === 'freeze') {
+      // Shimmering crystalline ice chime arpeggio
+      const notes = [1046.5, 1318.5, 1567.98, 2093.0];
+      notes.forEach((freq, idx) => {
+        if (!this.ctx || !this.masterGain) return;
+        const t0 = now + idx * 0.055;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq * pitch, t0);
+        gain.gain.setValueAtTime(0.001, t0);
+        gain.gain.linearRampToValueAtTime(0.16, t0 + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.34);
+        osc.connect(gain);
+        gain.connect(this.masterGain);
+        osc.start(t0);
+        osc.stop(t0 + 0.36);
+      });
+      return;
+    }
+
+    if (kind === 'low_gravity') {
+      // Sci-fi upward warble/hum (fundamental + shimmering harmonic sweep)
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(220 * pitch, now);
+      osc.frequency.exponentialRampToValueAtTime(660 * pitch, now + 0.36);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.22, now + 0.05);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.44);
+
+      const shimmer = this.ctx.createOscillator();
+      const shimmerGain = this.ctx.createGain();
+      shimmer.type = 'triangle';
+      shimmer.frequency.setValueAtTime(445 * pitch, now);
+      shimmer.frequency.exponentialRampToValueAtTime(995 * pitch, now + 0.36);
+      shimmerGain.gain.setValueAtTime(0.001, now);
+      shimmerGain.gain.linearRampToValueAtTime(0.09, now + 0.06);
+      shimmerGain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+      shimmer.connect(shimmerGain);
+      shimmerGain.connect(this.masterGain);
+      shimmer.start(now);
+      shimmer.stop(now + 0.42);
+      return;
+    }
+
+    // 'double_damage': heroic rising power-up triad chord
+    const triad = [440, 554.37, 659.25, 880];
+    triad.forEach((freq, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const t0 = now + idx * 0.045;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq * pitch, t0);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(0.18, t0 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.32);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.34);
+    });
+  }
+
+  private playUnitThawed(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const pitch = this.jitterPitch();
+
+    // Crisp ice crackle burst
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1850 * pitch, now);
+    osc.frequency.exponentialRampToValueAtTime(620 * pitch, now + 0.14);
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.18);
+
+    if (this.noiseBuffer) {
+      const crack = this.ctx.createBufferSource();
+      crack.buffer = this.noiseBuffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'highpass';
+      filter.frequency.setValueAtTime(2400 * pitch, now);
+      const nGain = this.ctx.createGain();
+      nGain.gain.setValueAtTime(0.18, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      crack.connect(filter);
+      filter.connect(nGain);
+      nGain.connect(this.masterGain);
+      crack.start(now);
+      crack.stop(now + 0.16);
+    }
   }
 }

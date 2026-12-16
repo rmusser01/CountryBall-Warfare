@@ -277,6 +277,9 @@ export class CountryballMesh {
   private readonly indicatorBaseY: number;
   private readonly poisonIndicator: THREE.Group;
   private readonly poisonIndicatorBaseY: number;
+  private readonly iceShell: THREE.Group;
+  private readonly overchargeAura: THREE.Mesh;
+  private readonly lowgAura: THREE.Mesh;
 
   private hypercubeAura: THREE.Group | null = null;
   private sunglassesGroup: THREE.Group | null = null;
@@ -352,6 +355,67 @@ export class CountryballMesh {
     this.poisonIndicator.position.y = this.poisonIndicatorBaseY;
     this.poisonIndicator.visible = false;
     this.root.add(this.poisonIndicator);
+
+    // Build Permafrost Shell crystalline ice cube + frost edges (disposed in dispose())
+    this.iceShell = new THREE.Group();
+    this.iceShell.name = 'ice-shell';
+    const iceBoxGeo = this.trackGeometry(new THREE.BoxGeometry(2.65, 2.65, 2.65));
+    const iceMat = this.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color: '#a5f3fc',
+        transparent: true,
+        opacity: 0.42,
+        roughness: 0.15,
+        depthWrite: false,
+      }),
+    );
+    const iceCube = new THREE.Mesh(iceBoxGeo, iceMat);
+    const iceEdgesGeo = this.trackGeometry(new THREE.EdgesGeometry(iceBoxGeo));
+    const iceEdgesMat = this.trackMaterial(
+      new THREE.LineBasicMaterial({
+        color: '#e0f2fe',
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+      }),
+    );
+    const iceEdges = new THREE.LineSegments(iceEdgesGeo, iceEdgesMat);
+    this.iceShell.add(iceCube, iceEdges);
+    this.iceShell.visible = false;
+    this.root.add(this.iceShell);
+
+    // Build Overcharge golden halo ring
+    const overchargeGeo = this.trackGeometry(new THREE.TorusGeometry(1.45, 0.1, 8, 24));
+    overchargeGeo.rotateX(Math.PI * 0.5);
+    const overchargeMat = this.trackMaterial(
+      new THREE.MeshBasicMaterial({
+        color: '#facc15',
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+      }),
+    );
+    this.overchargeAura = new THREE.Mesh(overchargeGeo, overchargeMat);
+    this.overchargeAura.name = 'overcharge-aura';
+    this.overchargeAura.visible = false;
+    this.root.add(this.overchargeAura);
+
+    // Build Lunar Boots cyan under-ring
+    const lowgGeo = this.trackGeometry(new THREE.TorusGeometry(1.3, 0.08, 8, 24));
+    lowgGeo.rotateX(Math.PI * 0.5);
+    const lowgMat = this.trackMaterial(
+      new THREE.MeshBasicMaterial({
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0.8,
+        depthWrite: false,
+      }),
+    );
+    this.lowgAura = new THREE.Mesh(lowgGeo, lowgMat);
+    this.lowgAura.name = 'lowg-aura';
+    this.lowgAura.position.y = -0.95;
+    this.lowgAura.visible = false;
+    this.root.add(this.lowgAura);
   }
 
   private trackGeometry<T extends THREE.BufferGeometry>(geom: T): T {
@@ -1295,14 +1359,18 @@ export class CountryballMesh {
     unit: UnitState,
     isActive: boolean,
     time: number,
-    opacity: number,
+    opacity = 1.0,
     hideActiveIndicator = false,
+    activeBuffs?: { overcharge?: boolean; lowGravity?: boolean },
   ): void {
     if (this.disposed) return;
 
     if (!unit.alive) {
       this.root.visible = false;
       this.poisonIndicator.visible = false;
+      this.iceShell.visible = false;
+      this.overchargeAura.visible = false;
+      this.lowgAura.visible = false;
       if (this.isPoisonTinted) {
         for (const mat of this.bodyEmissiveMaterials) {
           mat.emissive.setHex(0x000000);
@@ -1413,6 +1481,38 @@ export class CountryballMesh {
       const poisonPulse = 0.94 + Math.sin(time * 4.5 + phaseOffset * 6.0) * 0.08;
       this.poisonIndicator.scale.set(poisonPulse, 1, poisonPulse);
       this.poisonIndicator.rotation.y = time * 1.4;
+    }
+
+    // Permafrost Shell ice cube & active-turn buff auras (Overcharge + Lunar Boots)
+    const showIce = unit.alive && unit.frozen && !hideActiveIndicator && !fullyHiddenForFps;
+    this.iceShell.visible = showIce;
+    if (showIce) {
+      this.iceShell.rotation.y = time * 0.25;
+    }
+
+    const showOvercharge =
+      unit.alive &&
+      isActive &&
+      Boolean(activeBuffs?.overcharge) &&
+      !hideActiveIndicator &&
+      !fullyHiddenForFps;
+    this.overchargeAura.visible = showOvercharge;
+    if (showOvercharge) {
+      const ovPulse = 0.96 + Math.sin(time * 6.5) * 0.1;
+      this.overchargeAura.scale.set(ovPulse, 1, ovPulse);
+      this.overchargeAura.rotation.y = time * 2.4;
+    }
+
+    const showLowg =
+      unit.alive &&
+      isActive &&
+      Boolean(activeBuffs?.lowGravity) &&
+      !hideActiveIndicator &&
+      !fullyHiddenForFps;
+    this.lowgAura.visible = showLowg;
+    if (showLowg) {
+      this.lowgAura.position.y = -0.95 + Math.sin(time * 4.2) * 0.12;
+      this.lowgAura.rotation.y = -time * 1.8;
     }
 
     // Dynamic white-only eyes

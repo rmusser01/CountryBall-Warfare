@@ -251,6 +251,18 @@ export class EffectsRenderer {
   private readonly matCritterWhite: THREE.MeshBasicMaterial;
   private readonly matCritterBlack: THREE.MeshBasicMaterial;
 
+  // Wave 3: Steel Bridge ghost preview & Glide Chute canopy
+  private readonly bridgePreviewGroup: THREE.Group;
+  private readonly bridgePreviewPool: THREE.Mesh[] = [];
+  private readonly matBridgeValid: THREE.MeshBasicMaterial;
+  private readonly matBridgeInvalid: THREE.MeshBasicMaterial;
+  private readonly parachuteGroup: THREE.Group;
+  private readonly glideCanopyGeo: THREE.SphereGeometry;
+  private readonly glideBandGeo: THREE.TorusGeometry;
+  private readonly glideLineGeo: THREE.CylinderGeometry;
+  private readonly matGlideCanopy: THREE.MeshStandardMaterial;
+  private readonly matGlideBand: THREE.MeshStandardMaterial;
+
   private readonly tmpDir = new THREE.Vector3();
   private readonly tmpQuat = new THREE.Quaternion();
   private disposed = false;
@@ -750,6 +762,77 @@ export class EffectsRenderer {
 
     this.teleportPreviewGroup.add(tpRing, this.teleportBeam);
     this.group.add(this.teleportPreviewGroup);
+
+    // Wave 3: Steel Bridge voxel-accurate ghost preview (80 pooled cubes, zero per-frame allocations)
+    this.bridgePreviewGroup = new THREE.Group();
+    this.bridgePreviewGroup.name = 'bridge-preview';
+    this.bridgePreviewGroup.visible = false;
+    this.matBridgeValid = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#22c55e',
+        transparent: true,
+        opacity: 0.38,
+        depthWrite: false,
+      }),
+    );
+    this.matBridgeInvalid = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#ef4444',
+        transparent: true,
+        opacity: 0.38,
+        depthWrite: false,
+      }),
+    );
+    for (let i = 0; i < 80; i++) {
+      const cube = new THREE.Mesh(this.unitBoxGeo, this.matBridgeValid);
+      cube.scale.setScalar(1.02);
+      cube.visible = false;
+      this.bridgePreviewPool.push(cube);
+      this.bridgePreviewGroup.add(cube);
+    }
+    this.group.add(this.bridgePreviewGroup);
+
+    // Wave 3: Glide Chute striped canopy + 4 suspension lines
+    this.parachuteGroup = new THREE.Group();
+    this.parachuteGroup.name = 'glide-chute-canopy';
+    this.parachuteGroup.visible = false;
+    this.glideCanopyGeo = this.track(
+      new THREE.SphereGeometry(1.75, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
+    );
+    this.glideBandGeo = this.track(new THREE.TorusGeometry(1.72, 0.08, 6, 20));
+    this.glideBandGeo.rotateX(Math.PI * 0.5);
+    this.glideLineGeo = this.track(new THREE.CylinderGeometry(0.025, 0.025, 2.25, 6));
+    this.matGlideCanopy = this.track(
+      new THREE.MeshStandardMaterial({
+        color: '#f8fafc',
+        roughness: 0.65,
+        side: THREE.DoubleSide,
+      }),
+    );
+    this.matGlideBand = this.track(
+      new THREE.MeshStandardMaterial({
+        color: '#ef4444',
+        roughness: 0.55,
+      }),
+    );
+    const glideDome = new THREE.Mesh(this.glideCanopyGeo, this.matGlideCanopy);
+    const glideBand = new THREE.Mesh(this.glideBandGeo, this.matGlideBand);
+    glideBand.position.y = 0.05;
+    this.parachuteGroup.add(glideDome, glideBand);
+    const glideCorners: Array<[number, number]> = [
+      [0.82, 0.82],
+      [-0.82, 0.82],
+      [0.82, -0.82],
+      [-0.82, -0.82],
+    ];
+    for (const [cx, cz] of glideCorners) {
+      const line = new THREE.Mesh(this.glideLineGeo, this.matChuteString);
+      line.position.set(cx * 0.65, -1.05, cz * 0.65);
+      line.rotation.z = -cx * 0.34;
+      line.rotation.x = cz * 0.34;
+      this.parachuteGroup.add(line);
+    }
+    this.group.add(this.parachuteGroup);
   }
 
   private track<T extends { dispose(): void }>(resource: T): T {
@@ -769,7 +852,28 @@ export class EffectsRenderer {
     this.syncCrates(engine, time, viewerTeamIndex);
     this.syncHazards(engine, time, viewerTeamIndex);
     this.syncCritters(engine, time, viewerTeamIndex);
+    this.syncParachute(engine, time, fpsActive, viewerTeamIndex);
     this.syncAimIndicator(engine, time, fpsActive, viewerTeamIndex);
+  }
+
+  private syncParachute(
+    engine: MatchEngine,
+    time: number,
+    hideActiveAim: boolean,
+    viewerTeamIndex: number | null,
+  ): void {
+    const active = engine.getActiveUnit();
+    const show =
+      engine.activeTool?.kind === 'parachute' &&
+      active !== null &&
+      active.alive &&
+      !hideActiveAim &&
+      (viewerTeamIndex === null || engine.fog.isUnitVisibleToTeam(viewerTeamIndex, active));
+    this.parachuteGroup.visible = show;
+    if (!show || !active) return;
+
+    this.parachuteGroup.position.set(active.pos.x, active.pos.y + 2.3, active.pos.z);
+    this.parachuteGroup.rotation.z = Math.sin(time * 3.5) * 0.08;
   }
 
   private syncHazards(
@@ -1929,6 +2033,30 @@ export class EffectsRenderer {
     this.teleportBeamMat.color.setHex(colorHex);
   }
 
+  /** Shows or hides the voxel-accurate Steel Bridge ghost preview (green when valid, red when invalid). */
+  setBridgePreview(visible: boolean, voxels: readonly Vec3[], valid: boolean): void {
+    if (this.disposed) return;
+    if (!visible || voxels.length === 0) {
+      this.bridgePreviewGroup.visible = false;
+      return;
+    }
+
+    this.bridgePreviewGroup.visible = true;
+    const mat = valid ? this.matBridgeValid : this.matBridgeInvalid;
+    const count = Math.min(voxels.length, this.bridgePreviewPool.length);
+    for (let i = 0; i < this.bridgePreviewPool.length; i++) {
+      const cube = this.bridgePreviewPool[i];
+      if (i < count) {
+        const v = voxels[i];
+        cube.visible = true;
+        cube.material = mat;
+        cube.position.set(v.x + 0.5, v.y + 0.5, v.z + 0.5);
+      } else {
+        cube.visible = false;
+      }
+    }
+  }
+
   handleEvents(events: readonly SimEvent[]): void {
     if (this.disposed) return;
 
@@ -2014,6 +2142,18 @@ export class EffectsRenderer {
           break;
         case 'CRITTER_LAUNCH':
           this.spawnCritterLaunchVfx(event.pos, event.kind);
+          break;
+        case 'BRIDGE_PLACED':
+          this.spawnBridgePlacedVfx(event.pos);
+          break;
+        case 'CHUTE_DEPLOYED':
+          this.spawnChuteDeployedVfx(event.pos);
+          break;
+        case 'BUFF_ACTIVATED':
+          this.spawnBuffActivatedVfx(event.kind, event.pos);
+          break;
+        case 'UNIT_THAWED':
+          this.spawnUnitThawedVfx(event.pos);
           break;
         default:
           break;
@@ -3126,6 +3266,188 @@ export class EffectsRenderer {
     });
   }
 
+  private spawnBridgePlacedVfx(pos: Vec3): void {
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: '#94a3b8',
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(this.shockwaveRingGeo, ringMat);
+    ring.name = 'bridge-placed-ring';
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(pos.x, pos.y + 0.25, pos.z);
+    ring.scale.setScalar(0.8);
+    this.addTransient({
+      object: ring,
+      age: 0,
+      lifetime: 0.42,
+      step: (_dt, p) => {
+        ring.scale.setScalar(0.8 + p * 4.2);
+        ringMat.opacity = Math.max(0, 0.85 * (1 - p));
+      },
+      disposeResources: () => ringMat.dispose(),
+    });
+
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2;
+      const dustMat = new THREE.MeshBasicMaterial({
+        color: '#cbd5e1',
+        transparent: true,
+        opacity: 0.75,
+        depthWrite: false,
+      });
+      const dust = new THREE.Mesh(this.unitBoxGeo, dustMat);
+      dust.name = 'bridge-placed-dust';
+      dust.position.set(pos.x + Math.cos(ang) * 0.9, pos.y + 0.4, pos.z + Math.sin(ang) * 0.9);
+      dust.scale.setScalar(0.32);
+      const vx = Math.cos(ang) * 3.8;
+      const vz = Math.sin(ang) * 3.8;
+      this.addTransient({
+        object: dust,
+        age: 0,
+        lifetime: 0.45,
+        step: (dt, p) => {
+          dust.position.x += vx * dt;
+          dust.position.y += (2.4 - p * 3.6) * dt;
+          dust.position.z += vz * dt;
+          dust.scale.setScalar(0.32 * (1 - p * 0.6));
+          dustMat.opacity = Math.max(0, 0.75 * (1 - p));
+        },
+        disposeResources: () => dustMat.dispose(),
+      });
+    }
+  }
+
+  private spawnChuteDeployedVfx(pos: Vec3): void {
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: '#ffffff',
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(this.shockwaveRingGeo, ringMat);
+    ring.name = 'chute-deployed-ring';
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(pos.x, pos.y + 1.8, pos.z);
+    ring.scale.setScalar(0.5);
+    this.addTransient({
+      object: ring,
+      age: 0,
+      lifetime: 0.36,
+      step: (dt, p) => {
+        ring.position.y += 1.2 * dt;
+        ring.scale.setScalar(0.5 + p * 2.4);
+        ringMat.opacity = Math.max(0, 0.88 * (1 - p));
+      },
+      disposeResources: () => ringMat.dispose(),
+    });
+  }
+
+  private spawnBuffActivatedVfx(
+    kind: 'freeze' | 'low_gravity' | 'double_damage',
+    pos: Vec3,
+  ): void {
+    const color =
+      kind === 'freeze' ? '#a5f3fc' : kind === 'low_gravity' ? '#38bdf8' : '#facc15';
+    const name =
+      kind === 'freeze'
+        ? 'buff-freeze-ring'
+        : kind === 'low_gravity'
+          ? 'buff-lowg-ring'
+          : 'buff-overcharge-ring';
+
+    const ringMat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(this.shockwaveRingGeo, ringMat);
+    ring.name = name;
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(pos.x, pos.y + 0.15, pos.z);
+    ring.scale.setScalar(0.6);
+    this.addTransient({
+      object: ring,
+      age: 0,
+      lifetime: 0.52,
+      step: (dt, p) => {
+        if (kind === 'low_gravity') {
+          ring.position.y += 3.2 * dt;
+        }
+        ring.scale.setScalar(0.6 + p * 3.4);
+        ringMat.opacity = Math.max(0, 0.9 * (1 - p));
+      },
+      disposeResources: () => ringMat.dispose(),
+    });
+
+    if (kind === 'double_damage') {
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2;
+        const sparkMat = new THREE.MeshBasicMaterial({
+          color: '#fde047',
+          transparent: true,
+          opacity: 0.92,
+          depthWrite: false,
+        });
+        const spark = new THREE.Mesh(this.sparkGeo, sparkMat);
+        spark.name = 'buff-overcharge-spark';
+        spark.position.set(pos.x + Math.cos(ang) * 0.7, pos.y + 0.4, pos.z + Math.sin(ang) * 0.7);
+        const vx = Math.cos(ang) * 3.2;
+        const vz = Math.sin(ang) * 3.2;
+        this.addTransient({
+          object: spark,
+          age: 0,
+          lifetime: 0.48,
+          step: (dt, p) => {
+            spark.position.x += vx * dt;
+            spark.position.y += 3.8 * dt;
+            spark.position.z += vz * dt;
+            spark.scale.setScalar(1.1 - p * 0.7);
+            sparkMat.opacity = Math.max(0, 0.92 * (1 - p));
+          },
+          disposeResources: () => sparkMat.dispose(),
+        });
+      }
+    }
+  }
+
+  private spawnUnitThawedVfx(pos: Vec3): void {
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2;
+      const shardMat = new THREE.MeshBasicMaterial({
+        color: '#bae6fd',
+        transparent: true,
+        opacity: 0.88,
+        depthWrite: false,
+      });
+      const shard = new THREE.Mesh(this.unitBoxGeo, shardMat);
+      shard.name = 'unit-thawed-shard';
+      shard.position.set(pos.x + Math.cos(ang) * 0.6, pos.y + 0.4, pos.z + Math.sin(ang) * 0.6);
+      shard.scale.set(0.24, 0.36, 0.24);
+      const vx = Math.cos(ang) * 4.2;
+      const vz = Math.sin(ang) * 4.2;
+      this.addTransient({
+        object: shard,
+        age: 0,
+        lifetime: 0.45,
+        step: (dt, p) => {
+          shard.position.x += vx * dt;
+          shard.position.y += (3.0 - p * 6.5) * dt;
+          shard.position.z += vz * dt;
+          shard.rotation.x += 5.5 * dt;
+          shard.rotation.z += 4.0 * dt;
+          shardMat.opacity = Math.max(0, 0.88 * (1 - p));
+        },
+        disposeResources: () => shardMat.dispose(),
+      });
+    }
+  }
+
   update(dt: number): void {
     if (this.disposed || dt <= 0) return;
     this.elapsedTime += dt;
@@ -3190,6 +3512,8 @@ export class EffectsRenderer {
     this.airstrikePreviewGroup.visible = false;
     this.homingBeaconGroup.visible = false;
     this.teleportPreviewGroup.visible = false;
+    this.bridgePreviewGroup.visible = false;
+    this.parachuteGroup.visible = false;
   }
 
   dispose(): void {

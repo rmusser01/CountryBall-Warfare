@@ -477,4 +477,30 @@ describe('Wave 2 Critters MatchEngine Integration', () => {
     expect(events.some((e) => e.type === 'SPLASH')).toBe(true);
     expect(engine.activeCritters).toHaveLength(0);
   });
+
+  it('skipTurn() during critter_control is ignored so live critters are never orphaned, and dead thrower enters RESOLVING', () => {
+    const { engine } = setupArena();
+    const active = engine.getActiveUnit()!;
+
+    engine.selectWeapon('ram');
+    stepTicks(engine, 1, { ...IDLE, fireHeld: true });
+    expect(engine.phase).toBe('ACTING');
+    expect(engine.activeTool?.kind).toBe('critter_control');
+    expect(engine.activeCritters).toHaveLength(1);
+
+    // Calling skipTurn() while steering a live critter must NOT clear activeTool or jump to TURN_END
+    engine.skipTurn();
+    expect(engine.phase).toBe('ACTING');
+    expect(engine.activeTool?.kind).toBe('critter_control');
+    expect(engine.activeCritters).toHaveLength(1);
+    expect(engine.getControlledCritter()).not.toBeNull();
+
+    // If the active unit dies while a critter is still live, stepActing must enter RESOLVING (not TURN_END)
+    active.alive = false;
+    active.hp = 0;
+    stepTicks(engine, 1, IDLE);
+    expect(engine.activeTool).toBeNull();
+    expect(engine.phase).toBe('RESOLVING');
+    expect(engine.activeCritters).toHaveLength(1);
+  });
 });

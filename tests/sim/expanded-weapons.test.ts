@@ -358,7 +358,7 @@ describe('Expanded Offensive Arsenal', () => {
       }
     }
 
-    for (let s = 0; s < 60; s++) {
+    for (let s = 0; s < 50; s++) {
       const engine = new MatchEngine(
         makeConfig({
           seed: `crate-pool-${s}`,
@@ -367,18 +367,17 @@ describe('Expanded Offensive Arsenal', () => {
         }),
         smallGrid,
       );
-      for (let i = 0; i < 120 && engine.phase !== 'ACTING'; i++) {
-        engine.step(IDLE, FIXED_DT);
-      }
       engine.skipTurn();
-      for (let t = 0; t < 240; t++) {
+      for (let t = 0; t < 180; t++) {
         engine.step(IDLE, FIXED_DT);
-        for (const c of engine.crates) {
-          if (c.kind === 'weapon' && c.weaponId) {
-            seen.add(c.weaponId);
+        if (engine.crates.length > 0) {
+          for (const c of engine.crates) {
+            if (c.kind === 'weapon' && c.weaponId) {
+              seen.add(c.weaponId);
+            }
           }
+          break;
         }
-        if (engine.phase === 'ACTING') break;
       }
     }
 

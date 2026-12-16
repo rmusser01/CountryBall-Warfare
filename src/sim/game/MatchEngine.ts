@@ -293,6 +293,54 @@ export class MatchEngine {
   private readonly events: SimEvent[] = [];
   private readonly hazards = new HazardSystem();
   private readonly critters = new CritterSystem();
+  private readonly critterCallbacks: CritterStepCallbacks = {
+    onExplode: (critter) => {
+      this.triggerExplosion(
+        critter.pos,
+        critter.blastRadius,
+        critter.maxDamage,
+        critter.knockbackStrength,
+        critter.ownerTeamIndex,
+        critter.kind,
+      );
+    },
+    onDrown: (critter) => {
+      this.events.push({
+        type: 'SPLASH',
+        pos: { x: critter.pos.x, y: this.waterLevel, z: critter.pos.z },
+      });
+    },
+    onHop: (critter) => {
+      this.events.push({
+        type: 'CRITTER_HOP',
+        kind: critter.kind,
+        pos: { ...critter.pos },
+      });
+    },
+    onWingDeploy: (critter) => {
+      this.events.push({
+        type: 'CRITTER_WING_DEPLOY',
+        critterId: critter.id,
+        pos: { ...critter.pos },
+      });
+    },
+    onSpawn: (critter) => {
+      this.events.push({
+        type: 'CRITTER_LAUNCH',
+        kind: critter.kind,
+        pos: { ...critter.pos },
+      });
+    },
+    onMineTriggered: (mine) => {
+      mine.fuseTimer = MINE_FUSE_TIME;
+      this.resolveIdleTimer = 0;
+      this.events.push({
+        type: 'MINE_TRIGGERED',
+        mineId: mine.id,
+        pos: { ...mine.pos },
+      });
+    },
+  };
   private nextEntitySeq = 1;
   private prevFireHeld = false;
   private chargeSuppressed = false;
@@ -699,6 +747,13 @@ export class MatchEngine {
 
   skipTurn(): void {
     if (this.phase !== 'ACTING' && this.phase !== 'TURN_INTRO') return;
+    if (
+      this.activeTool?.kind === 'critter_control' ||
+      this.activeTool?.kind === 'smg' ||
+      this.critters.hasActiveCritters()
+    ) {
+      return;
+    }
     this.cancelCharge();
     this.activeTool = null;
     this.shotgunPendingSecondShot = false;
@@ -1118,7 +1173,11 @@ export class MatchEngine {
     const active = this.getActiveUnit();
     if (!active || !active.alive) {
       this.activeTool = null;
-      this.enterTurnEnd();
+      if (this.critters.hasActiveCritters()) {
+        this.enterResolving();
+      } else {
+        this.enterTurnEnd();
+      }
       return;
     }
 
@@ -1480,22 +1539,21 @@ export class MatchEngine {
     }
 
     const firePressed = input.fireHeld && !this.prevFireHeld;
-    const callbacks = this.getCritterCallbacks();
     this.critters.applyControlInput(
       tool.critterId,
       input.aimDeltaYaw,
       input.aimDeltaPitch,
       firePressed,
-      callbacks,
+      this.critterCallbacks,
     );
     this.stepCritters(dt);
 
-    const activeDamaged = unitStep.activeDamaged || active.hp < activeHpBefore || !active.alive;
-    if (activeDamaged) {
+    const activeDamagedAfterControl = active.hp < activeHpBefore || !active.alive;
+    if (activeDamagedAfterControl) {
       this.activeUnitDamagedThisTurn = true;
     }
 
-    if (this.critters.getCritterById(tool.critterId) === null || activeDamaged) {
+    if (this.critters.getCritterById(tool.critterId) === null || activeDamagedAfterControl) {
       this.activeTool = null;
       this.enterResolving();
     }
@@ -2600,57 +2658,6 @@ export class MatchEngine {
     }
   }
 
-  private getCritterCallbacks(): CritterStepCallbacks {
-    return {
-      onExplode: (critter) => {
-        this.triggerExplosion(
-          critter.pos,
-          critter.blastRadius,
-          critter.maxDamage,
-          critter.knockbackStrength,
-          critter.ownerTeamIndex,
-          critter.kind,
-        );
-      },
-      onDrown: (critter) => {
-        this.events.push({
-          type: 'SPLASH',
-          pos: { x: critter.pos.x, y: this.waterLevel, z: critter.pos.z },
-        });
-      },
-      onHop: (critter) => {
-        this.events.push({
-          type: 'CRITTER_HOP',
-          kind: critter.kind,
-          pos: { ...critter.pos },
-        });
-      },
-      onWingDeploy: (critter) => {
-        this.events.push({
-          type: 'CRITTER_WING_DEPLOY',
-          critterId: critter.id,
-          pos: { ...critter.pos },
-        });
-      },
-      onSpawn: (critter) => {
-        this.events.push({
-          type: 'CRITTER_LAUNCH',
-          kind: critter.kind,
-          pos: { ...critter.pos },
-        });
-      },
-      onMineTriggered: (mine) => {
-        mine.fuseTimer = MINE_FUSE_TIME;
-        this.resolveIdleTimer = 0;
-        this.events.push({
-          type: 'MINE_TRIGGERED',
-          mineId: mine.id,
-          pos: { ...mine.pos },
-        });
-      },
-    };
-  }
-
   private stepCritters(dt: number): void {
     if (!this.critters.hasActiveCritters()) return;
     this.critters.step(
@@ -2659,7 +2666,7 @@ export class MatchEngine {
       this.units,
       this.mines,
       this.waterLevel,
-      this.getCritterCallbacks(),
+      this.critterCallbacks,
     );
   }
 

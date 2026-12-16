@@ -154,9 +154,57 @@ const AIRSTRIKE_BOMB_COUNT = 5;
 const AIRSTRIKE_SPACING = 3.8;
 const AIRSTRIKE_DROP_SPEED = -6;
 const BAZOOKA_MAX_SIM_SECONDS = 4.5;
+const BAZOOKA_LOW_G_MAX_SIM_SECONDS = 7.5;
+const MORTAR_LOW_G_MAX_SIM_SECONDS = 9.0;
 const AIRSTRIKE_MAX_SIM_SECONDS = 5.0;
 const DAMAGE_FALLOFF_FACTOR = 0.85;
 const MIN_EXPLOSION_DAMAGE = 5;
+const LOW_GRAVITY_SCALE = 0.48;
+const LOW_GRAVITY_MIN_TARGET_DIST = 52;
+const OVERCHARGE_ENEMY_HP_MIN = 55;
+const OVERCHARGE_SCORE = 85;
+const LOW_GRAVITY_SCORE = 84;
+const DEFENSIVE_FREEZE_HP_MAX = 45;
+const DEFENSIVE_FREEZE_MIN_OFFENSIVE_SCORE = 55;
+const DEFENSIVE_FREEZE_SCORE = 54;
+
+const OFFENSIVE_WEAPON_IDS: readonly WeaponId[] = [
+  'bazooka',
+  'mortar',
+  'homing',
+  'falcon',
+  'airstrike',
+  'napalm_strike',
+  'grenade',
+  'cluster',
+  'banana',
+  'holy_grenade',
+  'molotov',
+  'mustard_gas',
+  'sticky_clay',
+  'ram',
+  'hussar',
+  'babushka',
+  'bison',
+  'dynamite',
+  'shotgun',
+  'sniper',
+  'smg',
+  'bat',
+  'uppercut',
+  'battle_axe',
+];
+
+function isSelfCastUtilityWeapon(weaponId: WeaponId): boolean {
+  return weaponId === 'double_damage' || weaponId === 'low_gravity' || weaponId === 'freeze';
+}
+
+function hasUsableOffensiveWeapon(ammo: Record<WeaponId, number>): boolean {
+  for (const id of OFFENSIVE_WEAPON_IDS) {
+    if (ammo[id] > 0) return true;
+  }
+  return false;
+}
 
 const DIFFICULTY_JITTER: Record<
   CpuDifficulty,
@@ -384,7 +432,7 @@ function scoreExplosionImpact(
   }
 
   for (const unit of engine.units) {
-    if (!unit.alive) continue;
+    if (!unit.alive || unit.frozen) continue;
     if (ignoreSelf && unit.id === active.id) continue;
 
     const dist = distanceToUnitCapsule(impactPos, unit);
@@ -477,7 +525,7 @@ function isSafeHazardLanding(
     return false;
   }
   for (const u of engine.units) {
-    if (!u.alive || u.id === active.id || u.teamIndex !== active.teamIndex) continue;
+    if (!u.alive || u.frozen || u.id === active.id || u.teamIndex !== active.teamIndex) continue;
     if (distanceToUnitCapsule(landingPos, u) < allyMinDist) {
       return false;
     }
@@ -653,6 +701,8 @@ export class CpuPlanner {
   private thinkTicks = 0;
   private bestCandidate: Candidate | null = null;
   private bestScore = -Infinity;
+  private bestOffensiveCandidate: Candidate | null = null;
+  private bestOffensiveScore = -Infinity;
   private chosenPlan: ChosenPlan | null = null;
 
   private moveTarget: Vec3 | null = null;
@@ -685,6 +735,8 @@ export class CpuPlanner {
     this.thinkTicks = 0;
     this.bestCandidate = null;
     this.bestScore = -Infinity;
+    this.bestOffensiveCandidate = null;
+    this.bestOffensiveScore = -Infinity;
     this.chosenPlan = null;
     this.moveTarget = null;
     this.moveCrateId = null;
@@ -753,11 +805,29 @@ export class CpuPlanner {
     this.thinkTicks = 0;
     this.bestCandidate = null;
     this.bestScore = -Infinity;
+    this.bestOffensiveCandidate = null;
+    this.bestOffensiveScore = -Infinity;
     this.chosenPlan = null;
 
     if (this.topTargets.length === 0) {
+      if (this.canUseDefensiveFreeze(engine, active)) {
+        this.candidateQueue = [
+          {
+            weaponId: 'freeze',
+            targetUnitId: '',
+            aimYaw: active.aimYaw,
+            aimPitch: active.aimPitch,
+            power: 0,
+            fuseSeconds: 0,
+            preScored: DEFENSIVE_FREEZE_SCORE,
+          },
+        ];
+        this.stage = 'THINKING';
+        return;
+      }
+
       const anyEnemyAlive = engine.units.some(
-        (u) => u.alive && u.teamIndex !== active.teamIndex,
+        (u) => u.alive && !u.frozen && u.teamIndex !== active.teamIndex,
       );
       if (engine.fog.enabled && anyEnemyAlive) {
         const scoutPlan = this.buildFogScoutPlan(engine, active);
@@ -840,6 +910,19 @@ export class CpuPlanner {
       this.resetForTurn(engine);
     }
 
+    // Detect completed free-action buff (Overcharge / Lunar Boots) and re-plan attack in the same turn
+    if (
+      this.chosenPlan &&
+      ((this.chosenPlan.weaponId === 'double_damage' && engine.doubleDamageUsedThisTurn) ||
+        (this.chosenPlan.weaponId === 'low_gravity' && engine.lowGravityUsedThisTurn))
+    ) {
+      this.chosenPlan = null;
+      this.firePulseSent = false;
+      this.chargeReleased = false;
+      this.startThinking(engine, active);
+      return makeIdleCommand();
+    }
+
     switch (this.stage) {
       case 'THINKING':
         return this.tickThinking(engine, active);
@@ -854,11 +937,30 @@ export class CpuPlanner {
     }
   }
 
+  private canUseDefensiveFreeze(engine: MatchEngine, active: UnitState): boolean {
+    const team = engine.teams[active.teamIndex];
+    if (!team || team.ammo.freeze <= 0 || active.frozen) {
+      return false;
+    }
+    let aliveAllies = 0;
+    let aliveEnemies = 0;
+    for (const u of engine.units) {
+      if (!u.alive) continue;
+      if (u.teamIndex === active.teamIndex) {
+        aliveAllies++;
+      } else {
+        aliveEnemies++;
+      }
+    }
+    if (aliveEnemies === 0) return false;
+    return active.hp <= DEFENSIVE_FREEZE_HP_MAX || aliveEnemies > aliveAllies;
+  }
+
   private scoreEnemies(engine: MatchEngine, active: UnitState): ScoredEnemy[] {
     const scored: ScoredEnemy[] = [];
 
     for (const enemy of engine.units) {
-      if (!enemy.alive || enemy.teamIndex === active.teamIndex) continue;
+      if (!enemy.alive || enemy.frozen || enemy.teamIndex === active.teamIndex) continue;
       if (engine.fog.enabled && !engine.fog.isUnitVisibleToTeam(active.teamIndex, enemy)) {
         continue;
       }
@@ -870,7 +972,7 @@ export class CpuPlanner {
       }
 
       for (const other of engine.units) {
-        if (!other.alive || other.id === enemy.id) continue;
+        if (!other.alive || other.frozen || other.id === enemy.id) continue;
         const dist = distance3(enemy.pos, other.pos);
         if (dist <= 6) {
           if (other.teamIndex !== active.teamIndex) {
@@ -900,6 +1002,84 @@ export class CpuPlanner {
     const tactical: Candidate[] = [];
     const specialBallistic: Candidate[] = [];
     const ballistic: Candidate[] = [];
+
+    // 0. Wave 3 tactical utilities & free-action buffs (Overcharge, Lunar Boots, defensive Permafrost Shell)
+    if (team) {
+      let unfrozenVisibleCount = 0;
+      let anyEnemyHighHp = false;
+      let nearestUnfrozenDist = Infinity;
+      for (const u of engine.units) {
+        if (!u.alive || u.frozen || u.teamIndex === active.teamIndex) continue;
+        if (engine.fog.enabled && !engine.fog.isUnitVisibleToTeam(active.teamIndex, u)) {
+          continue;
+        }
+        unfrozenVisibleCount++;
+        if (u.hp >= OVERCHARGE_ENEMY_HP_MIN) {
+          anyEnemyHighHp = true;
+        }
+        const d = distance3(active.pos, u.pos);
+        if (d < nearestUnfrozenDist) {
+          nearestUnfrozenDist = d;
+        }
+      }
+
+      if (
+        !engine.doubleDamageUsedThisTurn &&
+        team.ammo.double_damage > 0 &&
+        engine.damageMultiplier <= 1 &&
+        unfrozenVisibleCount > 0 &&
+        (anyEnemyHighHp || unfrozenVisibleCount >= 2) &&
+        hasUsableOffensiveWeapon(team.ammo)
+      ) {
+        tactical.push({
+          weaponId: 'double_damage',
+          targetUnitId: targets[0]?.unit.id ?? '',
+          aimYaw: active.aimYaw,
+          aimPitch: active.aimPitch,
+          power: 0,
+          fuseSeconds: 0,
+          preScored: OVERCHARGE_SCORE,
+        });
+      }
+
+      if (
+        !engine.lowGravityUsedThisTurn &&
+        team.ammo.low_gravity > 0 &&
+        !engine.lowGravityActive &&
+        unfrozenVisibleCount > 0 &&
+        nearestUnfrozenDist >= LOW_GRAVITY_MIN_TARGET_DIST &&
+        (team.ammo.bazooka > 0 || team.ammo.grenade > 0) &&
+        team.ammo.sniper === 0 &&
+        team.ammo.mortar === 0 &&
+        team.ammo.airstrike === 0 &&
+        team.ammo.napalm_strike === 0 &&
+        team.ammo.falcon === 0 &&
+        team.ammo.homing === 0 &&
+        !hasRoofOverhead(engine.grid, active.pos)
+      ) {
+        tactical.push({
+          weaponId: 'low_gravity',
+          targetUnitId: targets[0]?.unit.id ?? '',
+          aimYaw: active.aimYaw,
+          aimPitch: active.aimPitch,
+          power: 0,
+          fuseSeconds: 0,
+          preScored: LOW_GRAVITY_SCORE,
+        });
+      }
+
+      if (this.canUseDefensiveFreeze(engine, active)) {
+        tactical.push({
+          weaponId: 'freeze',
+          targetUnitId: '',
+          aimYaw: active.aimYaw,
+          aimPitch: active.aimPitch,
+          power: 0,
+          fuseSeconds: 0,
+          preScored: DEFENSIVE_FREEZE_SCORE,
+        });
+      }
+    }
 
     for (let ti = 0; ti < targets.length; ti++) {
       const enemy = targets[ti].unit;
@@ -1143,7 +1323,7 @@ export class CpuPlanner {
           if (hussarImpact.enemyDamage > 0 && hussarImpact.selfOrAllyPenalty <= 0) {
             let clusteredCount = 0;
             for (const u of engine.units) {
-              if (!u.alive || u.teamIndex === active.teamIndex || u.id === enemy.id) continue;
+              if (!u.alive || u.frozen || u.teamIndex === active.teamIndex || u.id === enemy.id) continue;
               if (engine.fog.enabled && !engine.fog.isUnitVisibleToTeam(active.teamIndex, u)) {
                 continue;
               }
@@ -1275,6 +1455,7 @@ export class CpuPlanner {
         const nearbyEnemy = engine.units.find(
           (u) =>
             u.alive &&
+            !u.frozen &&
             u.teamIndex !== active.teamIndex &&
             u.id !== enemy.id &&
             (!engine.fog.enabled || engine.fog.isUnitVisibleToTeam(active.teamIndex, u)) &&
@@ -1327,6 +1508,7 @@ export class CpuPlanner {
         const nearbyEnemy = engine.units.find(
           (u) =>
             u.alive &&
+            !u.frozen &&
             u.teamIndex !== active.teamIndex &&
             u.id !== enemy.id &&
             (!engine.fog.enabled || engine.fog.isUnitVisibleToTeam(active.teamIndex, u)) &&
@@ -1406,6 +1588,7 @@ export class CpuPlanner {
         const clusteredNearbyEnemy = engine.units.find(
           (u) =>
             u.alive &&
+            !u.frozen &&
             u.teamIndex !== active.teamIndex &&
             u.id !== enemy.id &&
             (!engine.fog.enabled || engine.fog.isUnitVisibleToTeam(active.teamIndex, u)) &&
@@ -1478,6 +1661,7 @@ export class CpuPlanner {
             engine.units.some(
               (u) =>
                 u.alive &&
+                !u.frozen &&
                 u.teamIndex !== active.teamIndex &&
                 !u.poisoned &&
                 (!engine.fog.enabled || engine.fog.isUnitVisibleToTeam(active.teamIndex, u)) &&
@@ -1532,7 +1716,11 @@ export class CpuPlanner {
           const cosP = Math.max(0.2, Math.cos(pitchRad));
           for (const power of SAMPLE_POWERS) {
             const speed = bazDef.minSpeed + (bazDef.maxSpeed - bazDef.minSpeed) * power;
-            const estFlight = clamp(horizDist / (speed * cosP), 0.15, 3.8);
+            const estFlight = clamp(
+              horizDist / (speed * cosP),
+              0.15,
+              engine.lowGravityActive ? 6.5 : 3.8,
+            );
             const compX = enemy.pos.x - 0.5 * engine.wind.x * bazDef.windFactor * estFlight * estFlight;
             const compZ = enemy.pos.z - 0.5 * engine.wind.z * bazDef.windFactor * estFlight * estFlight;
             const yaw = Math.atan2(compX - active.pos.x, compZ - active.pos.z);
@@ -1614,7 +1802,7 @@ export class CpuPlanner {
       AXE_CONE_DOT,
       AXE_NEAR_DIST,
     );
-    if (!target || target.teamIndex === active.teamIndex) {
+    if (!target || target.frozen || target.teamIndex === active.teamIndex) {
       return 0;
     }
     if (engine.fog.enabled && !engine.fog.isUnitVisibleToTeam(active.teamIndex, target)) {
@@ -1648,7 +1836,7 @@ export class CpuPlanner {
       POKE_CONE_DOT,
       POKE_NEAR_DIST,
     );
-    if (!target || target.teamIndex === active.teamIndex) {
+    if (!target || target.frozen || target.teamIndex === active.teamIndex) {
       return 0;
     }
     if (engine.fog.enabled && !engine.fog.isUnitVisibleToTeam(active.teamIndex, target)) {
@@ -1700,7 +1888,7 @@ export class CpuPlanner {
     let score = 0;
 
     for (const target of engine.units) {
-      if (!target.alive || target.id === active.id) continue;
+      if (!target.alive || target.frozen || target.id === active.id) continue;
       const dx = target.pos.x - active.pos.x;
       const dy = target.pos.y - active.pos.y;
       const dz = target.pos.z - active.pos.z;
@@ -1747,7 +1935,7 @@ export class CpuPlanner {
     let score = 0;
 
     for (const target of engine.units) {
-      if (!target.alive || target.id === active.id) continue;
+      if (!target.alive || target.frozen || target.id === active.id) continue;
       const dx = target.pos.x - active.pos.x;
       const dy = target.pos.y - active.pos.y;
       const dz = target.pos.z - active.pos.z;
@@ -1809,6 +1997,7 @@ export class CpuPlanner {
     if (
       !hitUnitFirst ||
       !unitHit ||
+      unitHit.unit.frozen ||
       unitHit.unit.teamIndex === active.teamIndex ||
       (engine.fog.enabled && !engine.fog.isUnitVisibleToTeam(active.teamIndex, unitHit.unit))
     ) {
@@ -1872,6 +2061,7 @@ export class CpuPlanner {
     if (
       !hitUnitFirst ||
       !unitHit ||
+      unitHit.unit.frozen ||
       unitHit.unit.teamIndex === active.teamIndex ||
       (engine.fog.enabled && !engine.fog.isUnitVisibleToTeam(active.teamIndex, unitHit.unit))
     ) {
@@ -1939,6 +2129,7 @@ export class CpuPlanner {
     if (
       !hitUnitFirst ||
       !unitHit ||
+      unitHit.unit.frozen ||
       unitHit.unit.teamIndex === active.teamIndex ||
       (engine.fog.enabled && !engine.fog.isUnitVisibleToTeam(active.teamIndex, unitHit.unit))
     ) {
@@ -2107,7 +2298,7 @@ export class CpuPlanner {
       totalPenalty += impact.selfOrAllyPenalty;
 
       for (const unit of engine.units) {
-        if (!unit.alive) continue;
+        if (!unit.alive || unit.frozen) continue;
         if (unit.teamIndex === active.teamIndex) {
           if (distance3(impactPos, unit.pos) < 6.0) {
             totalPenalty += unit.id === active.id ? 60 : 45;
@@ -2196,7 +2387,7 @@ export class CpuPlanner {
       let allySoftPenalty = 0;
 
       for (const unit of engine.units) {
-        if (!unit.alive) continue;
+        if (!unit.alive || unit.frozen) continue;
         if (unit.teamIndex === active.teamIndex) {
           if (distance3(impact, unit.pos) < 7.0) {
             allySoftPenalty += 20;
@@ -2234,7 +2425,7 @@ export class CpuPlanner {
       let unpoisonedHit = 0;
 
       for (const unit of engine.units) {
-        if (!unit.alive) continue;
+        if (!unit.alive || unit.frozen) continue;
         const d = distanceToUnitCapsule(impact, unit);
         if (d > GAS_CLOUD_RADIUS) continue;
 
@@ -2300,8 +2491,12 @@ export class CpuPlanner {
     const fuse = def.hasFuse
       ? cand.fuseSeconds
       : cand.weaponId === 'mortar'
-        ? MORTAR_MAX_SIM_SECONDS
-        : BAZOOKA_MAX_SIM_SECONDS;
+        ? engine.lowGravityActive
+          ? MORTAR_LOW_G_MAX_SIM_SECONDS
+          : MORTAR_MAX_SIM_SECONDS
+        : engine.lowGravityActive
+          ? BAZOOKA_LOW_G_MAX_SIM_SECONDS
+          : BAZOOKA_MAX_SIM_SECONDS;
     const proj: ProjectileState = {
       id: 'sim_proj',
       weaponId: cand.weaponId,
@@ -2320,6 +2515,7 @@ export class CpuPlanner {
       blastRadius: def.blastRadius,
       maxDamage: def.maxDamage,
       knockbackStrength: def.knockbackStrength,
+      gravityScale: engine.lowGravityActive ? LOW_GRAVITY_SCALE : 1.0,
     };
 
     const maxSteps = Math.ceil(fuse / FIXED_DT) + 2;
@@ -2364,6 +2560,10 @@ export class CpuPlanner {
         this.bestScore = score;
         this.bestCandidate = cand;
       }
+      if (!isSelfCastUtilityWeapon(cand.weaponId) && score > this.bestOffensiveScore) {
+        this.bestOffensiveScore = score;
+        this.bestOffensiveCandidate = cand;
+      }
     }
     this.queueCursor = endIdx;
 
@@ -2385,8 +2585,54 @@ export class CpuPlanner {
     let selected: Candidate | null =
       this.bestCandidate && this.bestScore > 0 ? this.bestCandidate : null;
 
+    // Never pop Overcharge without a viable offensive follow-up, when defensive Freeze is preferred,
+    // or when the best offensive move is pure-knockback Poke (0 damage).
+    if (selected && selected.weaponId === 'double_damage') {
+      const defensiveFreezePreferred =
+        this.canUseDefensiveFreeze(engine, active) &&
+        this.bestOffensiveScore < DEFENSIVE_FREEZE_MIN_OFFENSIVE_SCORE;
+      const pokeOnly = this.bestOffensiveCandidate?.weaponId === 'poke';
+      if (this.bestOffensiveScore <= 0 || defensiveFreezePreferred || pokeOnly) {
+        const lowGravCand = this.candidateQueue.find((c) => c.weaponId === 'low_gravity') ?? null;
+        if (lowGravCand && !defensiveFreezePreferred) {
+          selected = lowGravCand;
+        } else if (defensiveFreezePreferred) {
+          selected = this.candidateQueue.find((c) => c.weaponId === 'freeze') ?? null;
+        } else if (this.bestOffensiveCandidate && this.bestOffensiveScore > 0) {
+          selected = this.bestOffensiveCandidate;
+        } else {
+          selected = null;
+        }
+      }
+    }
+
+    // Prefer defensive Permafrost Shell over weak (< 55) offensive shots when eligible
+    if (
+      selected &&
+      !isSelfCastUtilityWeapon(selected.weaponId) &&
+      this.bestOffensiveScore < DEFENSIVE_FREEZE_MIN_OFFENSIVE_SCORE &&
+      this.canUseDefensiveFreeze(engine, active)
+    ) {
+      const freezeCand = this.candidateQueue.find((c) => c.weaponId === 'freeze') ?? null;
+      if (freezeCand) {
+        selected = freezeCand;
+      }
+    }
+
     if (!selected) {
       selected = this.buildSafeFallbackBazooka(engine, active);
+    }
+
+    if (!selected && this.canUseDefensiveFreeze(engine, active)) {
+      selected = {
+        weaponId: 'freeze',
+        targetUnitId: '',
+        aimYaw: active.aimYaw,
+        aimPitch: active.aimPitch,
+        power: 0,
+        fuseSeconds: 0,
+        preScored: DEFENSIVE_FREEZE_SCORE,
+      };
     }
 
     if (!selected) {
@@ -2461,7 +2707,8 @@ export class CpuPlanner {
       this.chosenPlan.weaponId !== 'uppercut' &&
       this.chosenPlan.weaponId !== 'poke' &&
       this.chosenPlan.weaponId !== 'battle_axe' &&
-      this.chosenPlan.weaponId !== 'dynamite';
+      this.chosenPlan.weaponId !== 'dynamite' &&
+      this.chosenPlan.weaponId !== 'freeze';
     if (canMoveForCrate) {
       const safeCrate = this.findSafeNearbyCrate(engine, active);
       if (safeCrate) {
@@ -2475,6 +2722,14 @@ export class CpuPlanner {
         this.stage = 'MOVING';
         return;
       }
+    }
+
+    // Self-cast utilities (Overcharge, Lunar Boots, Permafrost Shell) activate immediately without aim rotation
+    if (isSelfCastUtilityWeapon(this.chosenPlan.weaponId)) {
+      this.stage = 'FIRING';
+      this.firePulseSent = false;
+      this.chargeReleased = false;
+      return;
     }
 
     this.enterAimingStage(AIM_MIN_TICKS, AIM_MAX_TICKS);
@@ -2499,7 +2754,11 @@ export class CpuPlanner {
       const cosP = Math.max(0.2, Math.cos(pitchRad));
       for (const power of [0.65, 0.85, 0.45, 0.95]) {
         const speed = bazDef.minSpeed + (bazDef.maxSpeed - bazDef.minSpeed) * power;
-        const estFlight = clamp(horizDist / (speed * cosP), 0.2, 3.8);
+        const estFlight = clamp(
+          horizDist / (speed * cosP),
+          0.2,
+          engine.lowGravityActive ? 6.5 : 3.8,
+        );
         const compX = topEnemy.pos.x - 0.5 * engine.wind.x * estFlight * estFlight;
         const compZ = topEnemy.pos.z - 0.5 * engine.wind.z * estFlight * estFlight;
         const yaw = Math.atan2(compX - active.pos.x, compZ - active.pos.z);
@@ -2899,7 +3158,7 @@ export class CpuPlanner {
     const visibleEnemies: UnitState[] = [];
     const allies: UnitState[] = [];
     for (const unit of engine.units) {
-      if (!unit.alive) continue;
+      if (!unit.alive || unit.frozen) continue;
       if (unit.teamIndex === critter.ownerTeamIndex) {
         allies.push(unit);
       } else if (

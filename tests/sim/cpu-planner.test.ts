@@ -240,6 +240,8 @@ describe('CpuPlanner', () => {
 
       planner.resetForTurn(engine);
       let thinkTicks = 0;
+      let currentThinkBurst = 0;
+      let maxThinkBurst = 0;
       let firedOrSkipped = false;
       const maxTicks = Math.ceil(12 / FIXED_DT);
 
@@ -249,7 +251,13 @@ describe('CpuPlanner', () => {
         }
         const wasThinking = planner.isThinking();
         const cmd = planner.tick(engine);
-        if (wasThinking) thinkTicks++;
+        if (wasThinking) {
+          thinkTicks++;
+          currentThinkBurst++;
+          if (currentThinkBurst > maxThinkBurst) maxThinkBurst = currentThinkBurst;
+        } else {
+          currentThinkBurst = 0;
+        }
 
         const events = applyCpuCommand(engine, cmd);
         if (events.some((e) => e.type === 'WEAPON_FIRED') || cmd.triggerSkip) {
@@ -257,7 +265,9 @@ describe('CpuPlanner', () => {
         }
       }
 
-      expect(thinkTicks).toBeLessThanOrEqual(25);
+      // Each time-sliced thinking pass stays <= 25 ticks; buff-chained turns (Overcharge -> Attack) stay <= 50 total
+      expect(maxThinkBurst).toBeLessThanOrEqual(25);
+      expect(thinkTicks).toBeLessThanOrEqual(50);
       expect(firedOrSkipped).toBe(true);
     }
   });
@@ -308,6 +318,7 @@ describe('CpuPlanner', () => {
     ally.pos = { x: 28.5, y: 17 + UNIT_COLLISION_RADIUS, z: 30.5 };
     enemies[0].pos = { x: 52.7, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
     enemies[1].pos = { x: 88.5, y: 17 + UNIT_COLLISION_RADIUS, z: 88.5 };
+    engine.teams[active.teamIndex].ammo.double_damage = 0;
 
     // Place a tempting crate nearby, guarded by an armed mine
     engine.crates.push({
@@ -893,6 +904,7 @@ describe('CpuPlanner Wave 1 arsenal heuristics', () => {
 
     const team = engine.teams[active.teamIndex];
     team.ammo.dynamite = 0;
+    team.ammo.double_damage = 0;
     team.ammo.battle_axe = 2;
 
     const planner = new CpuPlanner();
@@ -1110,6 +1122,7 @@ describe('CpuPlanner Wave 1 arsenal heuristics', () => {
     team.ammo.airstrike = 0;
     team.ammo.napalm_strike = 0;
     team.ammo.mortar = 0;
+    team.ammo.double_damage = 0;
     team.ammo.smg = 3;
 
     const planner = new CpuPlanner();
@@ -1551,5 +1564,301 @@ describe('CpuPlanner Wave 2 critters (live control, Falcon, ground safety)', () 
     }
 
     expect(['ram', 'babushka', 'bison']).toContain(firedFlatWeapon);
+  });
+});
+
+describe('CpuPlanner Wave 3 tactical utilities & buffs (Overcharge, Lunar Boots, Freeze, frozen awareness)', () => {
+  it('chains Overcharge -> Attack in a single turn without looping', () => {
+    const grid = makeFlatIslandGrid(16);
+    const engine = new MatchEngine(
+      makeCpuConfig('hard', { seed: 'cpu-wave3-overcharge-1', fogOfWar: false }),
+      grid,
+    );
+    advanceToActing(engine);
+
+    const active = engine.getActiveUnit()!;
+    const ally = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex)!;
+    const enemies = engine.units.filter((u) => u.alive && u.teamIndex !== active.teamIndex);
+
+    active.pos = { x: 40.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    ally.pos = { x: 22.5, y: 17 + UNIT_COLLISION_RADIUS, z: 24.5 };
+    enemies[0].pos = { x: 58.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies[0].hp = 100;
+    enemies[0].frozen = false;
+    enemies[1].alive = false;
+    enemies[1].hp = 0;
+    active.grounded = ally.grounded = enemies[0].grounded = true;
+    engine.wind = { x: 0, z: 0, strength: 0, angle: 0 };
+
+    const team = engine.teams[active.teamIndex];
+    for (const key of Object.keys(team.ammo) as Array<keyof typeof team.ammo>) {
+      team.ammo[key] = 0;
+    }
+    team.ammo.double_damage = 1;
+    team.ammo.bazooka = Infinity;
+
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+
+    const startTurn = engine.turnCount;
+    let doubleDamageCount = 0;
+    let sawBuffActive = false;
+    let reEnteredThinking = false;
+    let firedOffensiveWeapon: string | null = null;
+    let firedInSameTurn = false;
+
+    for (let i = 0; i < 480 && engine.phase !== 'TURN_END' && engine.phase !== 'MATCH_OVER'; i++) {
+      if (engine.phase === 'ACTING') {
+        if (sawBuffActive && planner.isThinking()) {
+          reEnteredThinking = true;
+        }
+        const cmd = planner.tick(engine);
+        const events = applyCpuCommand(engine, cmd);
+        if (engine.damageMultiplier === 2 && engine.doubleDamageUsedThisTurn) {
+          sawBuffActive = true;
+        }
+        for (const ev of events) {
+          if (ev.type === 'WEAPON_FIRED') {
+            if (ev.weaponId === 'double_damage') {
+              doubleDamageCount++;
+            } else {
+              firedOffensiveWeapon = ev.weaponId;
+              if (engine.turnCount === startTurn) {
+                firedInSameTurn = true;
+              }
+            }
+          }
+        }
+      } else {
+        engine.step(IDLE_INPUT, FIXED_DT);
+        engine.drainEvents();
+      }
+    }
+
+    expect(doubleDamageCount).toBe(1);
+    expect(sawBuffActive).toBe(true);
+    expect(reEnteredThinking).toBe(true);
+    expect(firedOffensiveWeapon).toBe('bazooka');
+    expect(firedInSameTurn).toBe(true);
+    expect(enemies[0].hp).toBeLessThan(100);
+  });
+
+  it('skips immune frozen enemies and skips turn when the only visible enemy is frozen with no freeze ammo', () => {
+    // Part A: 1 frozen enemy (close, low HP) + 1 unfrozen enemy (offset) -> CPU targets unfrozen enemy
+    const gridA = makeFlatIslandGrid(16);
+    const engineA = new MatchEngine(
+      makeCpuConfig('hard', { seed: 'cpu-wave3-frozen-skip-a', fogOfWar: false }),
+      gridA,
+    );
+    advanceToActing(engineA);
+
+    const activeA = engineA.getActiveUnit()!;
+    const allyA = engineA.units.find(
+      (u) => u.id !== activeA.id && u.teamIndex === activeA.teamIndex,
+    )!;
+    const enemiesA = engineA.units.filter((u) => u.alive && u.teamIndex !== activeA.teamIndex);
+
+    activeA.pos = { x: 40.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    allyA.pos = { x: 20.5, y: 17 + UNIT_COLLISION_RADIUS, z: 24.5 };
+    // Frozen enemy is very tempting (12v east, 20 HP), unfrozen enemy is 14v south
+    enemiesA[0].pos = { x: 52.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemiesA[0].hp = 20;
+    enemiesA[0].frozen = true;
+    enemiesA[1].pos = { x: 40.5, y: 17 + UNIT_COLLISION_RADIUS, z: 78.5 };
+    enemiesA[1].hp = 100;
+    enemiesA[1].frozen = false;
+    activeA.grounded = allyA.grounded = enemiesA[0].grounded = enemiesA[1].grounded = true;
+
+    const teamA = engineA.teams[activeA.teamIndex];
+    for (const key of Object.keys(teamA.ammo) as Array<keyof typeof teamA.ammo>) {
+      teamA.ammo[key] = 0;
+    }
+    teamA.ammo.shotgun = Infinity;
+
+    const plannerA = new CpuPlanner();
+    plannerA.resetForTurn(engineA);
+
+    for (let i = 0; i < 360 && engineA.phase !== 'TURN_END' && engineA.phase !== 'MATCH_OVER'; i++) {
+      if (engineA.phase === 'ACTING') {
+        const cmd = plannerA.tick(engineA);
+        applyCpuCommand(engineA, cmd);
+      } else {
+        engineA.step(IDLE_INPUT, FIXED_DT);
+        engineA.drainEvents();
+      }
+    }
+
+    expect(enemiesA[1].hp).toBeLessThan(100);
+    expect(enemiesA[0].hp).toBe(20);
+
+    // Part B: ONLY visible enemy is frozen and freeze ammo is 0 -> CPU skips without wasting ammo
+    const gridB = makeFlatIslandGrid(16);
+    const engineB = new MatchEngine(
+      makeCpuConfig('hard', { seed: 'cpu-wave3-frozen-skip-b', fogOfWar: false }),
+      gridB,
+    );
+    advanceToActing(engineB);
+
+    const activeB = engineB.getActiveUnit()!;
+    const allyB = engineB.units.find(
+      (u) => u.id !== activeB.id && u.teamIndex === activeB.teamIndex,
+    )!;
+    const enemiesB = engineB.units.filter((u) => u.alive && u.teamIndex !== activeB.teamIndex);
+
+    activeB.pos = { x: 40.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    allyB.pos = { x: 20.5, y: 17 + UNIT_COLLISION_RADIUS, z: 24.5 };
+    enemiesB[0].pos = { x: 54.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemiesB[0].frozen = true;
+    enemiesB[1].alive = false;
+    enemiesB[1].hp = 0;
+    activeB.grounded = allyB.grounded = enemiesB[0].grounded = true;
+
+    const teamB = engineB.teams[activeB.teamIndex];
+    teamB.ammo.freeze = 0;
+
+    const plannerB = new CpuPlanner();
+    plannerB.resetForTurn(engineB);
+
+    let skippedB = false;
+    let firedAnyB = false;
+    for (let i = 0; i < 120; i++) {
+      if (engineB.phase === 'TURN_END' || engineB.phase === 'MATCH_OVER') break;
+      const cmd = plannerB.tick(engineB);
+      if (cmd.triggerSkip) skippedB = true;
+      const events = applyCpuCommand(engineB, cmd);
+      if (events.some((e) => e.type === 'WEAPON_FIRED')) {
+        firedAnyB = true;
+      }
+      if (skippedB || firedAnyB) break;
+    }
+
+    expect(firedAnyB).toBe(false);
+    expect(skippedB).toBe(true);
+  });
+
+  it('uses Permafrost Shell (freeze) defensively at low HP when no high-value offensive shot exists', () => {
+    const grid = makeFlatIslandGrid(16);
+    const engine = new MatchEngine(
+      makeCpuConfig('hard', { seed: 'cpu-wave3-freeze-def-1', fogOfWar: false }),
+      grid,
+    );
+    advanceToActing(engine);
+
+    const active = engine.getActiveUnit()!;
+    const ally = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex)!;
+    const enemies = engine.units.filter((u) => u.alive && u.teamIndex !== active.teamIndex);
+
+    active.pos = { x: 40.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    active.hp = 30;
+    ally.pos = { x: 24.5, y: 17 + UNIT_COLLISION_RADIUS, z: 24.5 };
+    ally.hp = 80;
+    // Only enemy is frozen (no offensive shot >= 55)
+    enemies[0].pos = { x: 60.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies[0].frozen = true;
+    enemies[1].alive = false;
+    enemies[1].hp = 0;
+    active.grounded = ally.grounded = enemies[0].grounded = true;
+
+    const team = engine.teams[active.teamIndex];
+    team.ammo.freeze = 1;
+    team.ammo.double_damage = 1;
+
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+
+    let firedFreeze = false;
+    for (let i = 0; i < 120 && engine.phase === 'ACTING'; i++) {
+      const cmd = planner.tick(engine);
+      const events = applyCpuCommand(engine, cmd);
+      if (events.some((e) => e.type === 'WEAPON_FIRED' && e.weaponId === 'freeze')) {
+        firedFreeze = true;
+      }
+    }
+
+    expect(firedFreeze).toBe(true);
+    expect(active.frozen).toBe(true);
+    expect(ally.frozen).toBe(true);
+    expect(engine.phase).toBe('TURN_END');
+    expect(team.ammo.freeze).toBe(0);
+    expect(engine.doubleDamageUsedThisTurn).toBe(false);
+  });
+
+  it('chains Lunar Boots (low_gravity) on a distant 60v target and fires a lofted shot in the same turn', () => {
+    const grid = new VoxelGrid(192, 72, 192);
+    for (let z = 20; z < 170; z++) {
+      for (let x = 20; x < 170; x++) {
+        grid.set(x, 0, z, VoxelMaterial.BEDROCK);
+        for (let y = 1; y <= 14; y++) grid.set(x, y, z, VoxelMaterial.ROCK);
+      }
+    }
+    const cfg = makeCpuConfig('hard', {
+      seed: 'cpu-wave3-lowg-1',
+      mapSize: 'medium',
+      fogOfWar: false,
+    });
+    const engine = new MatchEngine(cfg, grid);
+    advanceToActing(engine);
+
+    const active = engine.getActiveUnit()!;
+    const ally = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex)!;
+    const enemies = engine.units.filter((u) => u.alive && u.teamIndex !== active.teamIndex);
+
+    active.pos = { x: 40.5, y: 15 + UNIT_COLLISION_RADIUS, z: 96.5 };
+    ally.pos = { x: 25.5, y: 15 + UNIT_COLLISION_RADIUS, z: 30.5 };
+    enemies[0].pos = { x: 100.5, y: 15 + UNIT_COLLISION_RADIUS, z: 96.5 };
+    enemies[0].hp = 100;
+    enemies[0].frozen = false;
+    enemies[1].alive = false;
+    enemies[1].hp = 0;
+    active.grounded = ally.grounded = enemies[0].grounded = true;
+    active.vel = { x: 0, y: 0, z: 0 };
+    enemies[0].vel = { x: 0, y: 0, z: 0 };
+    engine.wind = { x: 0, z: 0, strength: 0, angle: 0 };
+
+    const team = engine.teams[active.teamIndex];
+    for (const key of Object.keys(team.ammo) as Array<keyof typeof team.ammo>) {
+      team.ammo[key] = 0;
+    }
+    team.ammo.low_gravity = 1;
+    team.ammo.bazooka = Infinity;
+
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+
+    const startTurn = engine.turnCount;
+    let lowGravCount = 0;
+    let sawLowGravActive = false;
+    let firedLoftedShotSameTurn = false;
+
+    for (let i = 0; i < 600 && engine.phase !== 'TURN_END' && engine.phase !== 'MATCH_OVER'; i++) {
+      if (engine.phase === 'ACTING') {
+        const cmd = planner.tick(engine);
+        const events = applyCpuCommand(engine, cmd);
+        if (engine.lowGravityActive && engine.lowGravityUsedThisTurn) {
+          sawLowGravActive = true;
+        }
+        for (const ev of events) {
+          if (ev.type === 'WEAPON_FIRED') {
+            if (ev.weaponId === 'low_gravity') {
+              lowGravCount++;
+            } else if (
+              ev.weaponId === 'bazooka' &&
+              engine.turnCount === startTurn &&
+              engine.lowGravityActive
+            ) {
+              firedLoftedShotSameTurn = true;
+            }
+          }
+        }
+      } else {
+        engine.step(IDLE_INPUT, FIXED_DT);
+        engine.drainEvents();
+      }
+    }
+
+    expect(lowGravCount).toBe(1);
+    expect(sawLowGravActive).toBe(true);
+    expect(firedLoftedShotSameTurn).toBe(true);
+    expect(enemies[0].hp).toBeLessThan(100);
   });
 });

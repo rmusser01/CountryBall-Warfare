@@ -56,7 +56,6 @@ const FALCON_LOOKAHEAD_PROBES = [3, 7, 12] as const;
 const MAX_SUBSTEP_DIST = 0.35;
 const OVERLAP_EPS = 1e-3;
 const GROUND_PROBE_DIST = 0.08;
-const NEAR_GROUND_PROBE_DIST = 0.2;
 const STEP_UP_MAX_HEIGHT = 1.15;
 
 export interface CritterStepCallbacks {
@@ -196,10 +195,7 @@ function tryStepUp(
   targetX: number,
   targetZ: number,
   radius: number,
-  canStepUp: boolean,
 ): boolean {
-  if (!canStepUp) return false;
-
   const effectiveR = Math.max(0, radius - OVERLAP_EPS);
   const rSq = effectiveR * effectiveR;
 
@@ -703,7 +699,9 @@ export class CritterSystem {
   ): void {
     critter.age += dt;
     critter.fuse -= dt;
-    critter.hopCooldown = Math.max(0, critter.hopCooldown - dt);
+    if (critter.grounded) {
+      critter.hopCooldown = Math.max(0, critter.hopCooldown - dt);
+    }
     critter.wallBounceCooldown = Math.max(0, critter.wallBounceCooldown - dt);
 
     if (critter.pos.y <= waterLevel + CRITTER_WATER_MARGIN || isCritterOutOfBoard(critter.pos, grid)) {
@@ -738,16 +736,6 @@ export class CritterSystem {
     const subDt = dt / steps;
 
     for (let s = 0; s < steps; s++) {
-      const canStepUp =
-        critter.grounded ||
-        overlapsSolid(
-          grid,
-          critter.pos.x,
-          critter.pos.y - NEAR_GROUND_PROBE_DIST,
-          critter.pos.z,
-          CRITTER_RADIUS,
-        );
-
       const dx = critter.vel.x * subDt;
       const dz = critter.vel.z * subDt;
       if (dx !== 0 || dz !== 0) {
@@ -756,7 +744,7 @@ export class CritterSystem {
         if (!overlapsSolid(grid, nextX, critter.pos.y, nextZ, CRITTER_RADIUS)) {
           critter.pos.x = nextX;
           critter.pos.z = nextZ;
-        } else if (!tryStepUp(grid, critter.pos, nextX, nextZ, CRITTER_RADIUS, canStepUp)) {
+        } else if (!tryStepUp(grid, critter.pos, nextX, nextZ, CRITTER_RADIUS)) {
           // Steep wall hit
           if (critter.kind === 'bison') {
             this.removeCritter(critter.id);

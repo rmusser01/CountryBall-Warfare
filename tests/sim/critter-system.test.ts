@@ -214,6 +214,81 @@ describe('CritterSystem', () => {
     expect(bounced).toBe(true);
   });
 
+  it('hopping bison and ram cleanly cross 1-voxel ledges mid-hop while still detonating/reversing on steep walls', () => {
+    const grid = makeFlatGrid(12);
+    // 1-voxel ledge starting at z = 44 (y = 13, top = 14.0)
+    for (let x = 34; x <= 46; x++) {
+      for (let z = 44; z <= 54; z++) {
+        grid.set(x, 13, z, VoxelMaterial.GRASS);
+      }
+    }
+    // Steep wall starting at z = 52 (3 voxels tall above the ledge: y = 14..16)
+    for (let x = 34; x <= 46; x++) {
+      for (let y = 14; y <= 16; y++) {
+        grid.set(x, y, 52, VoxelMaterial.ROCK);
+      }
+    }
+
+    const owner = makeUnit({ id: 'u0', teamIndex: 0, pos: { x: 40, y: 14.2, z: 36 } });
+
+    // 1. Hopping Bison hitting 1-voxel ledge mid-hop (airborne > 0.2v above floor, lower hemisphere clips y=13)
+    const bisonSys = new CritterSystem();
+    const bisonCb = makeCallbacks();
+    const bison = bisonSys.spawnCritter('bison', owner, grid, 0);
+    // Position mid-hop right before z = 44 (floor top = 13.0, resting y = 13.85; pos.y = 14.35 is 0.5v airborne)
+    bison.pos = { x: 40, y: 14.35, z: 42.9 };
+    bison.vel = { x: 0, y: 1.5, z: BISON_SPEED };
+    bison.grounded = false;
+
+    let crossedLedgeAirborne = false;
+    for (let i = 0; i < 12; i++) {
+      bisonSys.step(FIXED_DT, grid, [owner], [], INITIAL_WATER_LEVEL, bisonCb.callbacks);
+      if (bison.pos.z > 44.2) {
+        crossedLedgeAirborne = true;
+        break;
+      }
+    }
+    expect(crossedLedgeAirborne).toBe(true);
+    expect(bisonCb.exploded).toHaveLength(0); // Must NOT explode on 1-voxel ledge!
+    expect(bison.pos.y).toBeGreaterThanOrEqual(14.0 + CRITTER_RADIUS - 0.1);
+
+    // Continue into steep wall at z = 52 -> Bison MUST explode on steep wall
+    for (let i = 0; i < 60 && bisonCb.exploded.length === 0; i++) {
+      bisonSys.step(FIXED_DT, grid, [owner], [], INITIAL_WATER_LEVEL, bisonCb.callbacks);
+    }
+    expect(bisonCb.exploded.some((c) => c.id === bison.id)).toBe(true);
+
+    // 2. Hopping Ram hitting 1-voxel ledge mid-hop -> must cross without reversing, then reverse on steep wall
+    const ramSys = new CritterSystem();
+    const ramCb = makeCallbacks();
+    const ram = ramSys.spawnCritter('ram', owner, grid, 0);
+    ram.pos = { x: 40, y: 14.3, z: 42.9 };
+    ram.vel = { x: 0, y: 2.0, z: RAM_SPEED };
+    ram.grounded = false;
+
+    let ramCrossedLedge = false;
+    for (let i = 0; i < 18; i++) {
+      ramSys.step(FIXED_DT, grid, [owner], [], INITIAL_WATER_LEVEL, ramCb.callbacks);
+      if (ram.pos.z > 44.5) {
+        ramCrossedLedge = true;
+        break;
+      }
+    }
+    expect(ramCrossedLedge).toBe(true);
+    expect(Math.abs(ram.yaw)).toBeLessThan(0.05); // Did NOT reverse off 1-voxel ledge!
+
+    // Continue into steep wall at z = 52 -> Ram MUST reverse heading
+    let ramBounced = false;
+    for (let i = 0; i < 90; i++) {
+      ramSys.step(FIXED_DT, grid, [owner], [], INITIAL_WATER_LEVEL, ramCb.callbacks);
+      if (Math.abs(Math.abs(ram.yaw) - Math.PI) < 0.05) {
+        ramBounced = true;
+        break;
+      }
+    }
+    expect(ramBounced).toBe(true);
+  });
+
   it('Woolly Ram hops periodically, respects 0.25s arming grace on remote detonation, and explodes on 8s fuse', () => {
     const grid = makeFlatGrid(12);
     const owner = makeUnit({ id: 'u0', teamIndex: 0, pos: { x: 30, y: 14.2, z: 30 } });

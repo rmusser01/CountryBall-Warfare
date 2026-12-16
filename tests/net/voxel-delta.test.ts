@@ -318,4 +318,32 @@ describe('MatchEngine MatchView & setActiveAim', () => {
     expect(unit.aimYaw).toBeCloseTo(0.9, 6);
     expect(unit.aimPitch).toBeCloseTo(0.3, 6);
   });
+
+  it('normalizes huge aimYaw values in O(1) without hanging and rejects non-finite napalm sweepYaw', () => {
+    const grid = makeFlatIslandGrid(16);
+    const engine = new MatchEngine(makeConfig(), grid);
+    while (engine.phase === 'TURN_INTRO') {
+      engine.step(IDLE_INPUT, FIXED_DT);
+    }
+    const unit = engine.getActiveUnit()!;
+
+    const t0 = performance.now();
+    engine.setActiveAim(1e20, 0);
+    engine.setActiveAim(-1e20, 0.25);
+    const elapsedMs = performance.now() - t0;
+
+    expect(elapsedMs).toBeLessThan(100);
+    expect(Number.isFinite(unit.aimYaw)).toBe(true);
+    expect(unit.aimYaw).toBeGreaterThanOrEqual(-Math.PI);
+    expect(unit.aimYaw).toBeLessThanOrEqual(Math.PI);
+    expect(unit.aimPitch).toBeCloseTo(0.25, 6);
+
+    // fireNapalmStrike rejects NaN and Infinity sweepYaw
+    engine.selectWeapon('napalm_strike');
+    const ammoBefore = engine.teams[0].ammo.napalm_strike;
+    expect(engine.fireNapalmStrike({ x: 40, y: 16, z: 40 }, Number.NaN)).toBe(false);
+    expect(engine.fireNapalmStrike({ x: 40, y: 16, z: 40 }, Number.POSITIVE_INFINITY)).toBe(false);
+    expect(engine.teams[0].ammo.napalm_strike).toBe(ammoBefore);
+    expect(engine.phase).toBe('ACTING');
+  });
 });

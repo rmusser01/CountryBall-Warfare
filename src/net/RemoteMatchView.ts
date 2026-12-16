@@ -48,11 +48,11 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
-function wrapAngle(angle: number): number {
-  let a = angle;
-  while (a > Math.PI) a -= Math.PI * 2;
-  while (a < -Math.PI) a += Math.PI * 2;
-  return a;
+function wrapAngle(a: number): number {
+  if (!Number.isFinite(a)) return 0;
+  const twoPi = Math.PI * 2;
+  const r = ((((a + Math.PI) % twoPi) + twoPi) % twoPi) - Math.PI;
+  return r === -Math.PI ? Math.PI : r;
 }
 
 function cloneVec3(v: Vec3): Vec3 {
@@ -385,6 +385,11 @@ export class RemoteMatchView implements MatchView {
       yaw: wrappedYaw,
       pitch: clampedPitch,
     };
+  }
+
+  /** Clears the client-side aim override so server walk-heading updates apply cleanly. */
+  clearLocalAimOverride(): void {
+    this.localAimOverride = null;
   }
 
   drainEvents(): SimEvent[] {

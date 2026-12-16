@@ -8,6 +8,7 @@ import {
   type Vec3,
   type WeaponId,
 } from '../sim/game/Types';
+import { WEAPONS } from '../sim/game/Weapons';
 import type { NetworkClient } from './NetworkClient';
 import type { ClientMessage } from './Protocol';
 import type { RemoteMatchView } from './RemoteMatchView';
@@ -38,8 +39,8 @@ export interface ActiveMatchSession {
   readonly mode: 'local' | 'online';
   readonly view: MatchView;
   step(frameDt: number, humanInput: PlayerInput | null): SimEvent[];
-  selectWeapon(weapon: WeaponId): void;
-  cycleWeapon(delta: -1 | 1): void;
+  selectWeapon(weapon: WeaponId): boolean;
+  cycleWeapon(delta: -1 | 1): boolean;
   cycleFuse(): void;
   skipTurn(): void;
   cancelCharge(): void;
@@ -147,12 +148,15 @@ export class LocalMatchSession implements ActiveMatchSession {
     return collected;
   }
 
-  selectWeapon(weapon: WeaponId): void {
+  selectWeapon(weapon: WeaponId): boolean {
     this.engine.selectWeapon(weapon);
+    return this.engine.selectedWeapon === weapon;
   }
 
-  cycleWeapon(delta: -1 | 1): void {
+  cycleWeapon(delta: -1 | 1): boolean {
+    const prev = this.engine.selectedWeapon;
     this.engine.cycleWeapon(delta);
+    return this.engine.selectedWeapon !== prev;
   }
 
   cycleFuse(): void {
@@ -233,6 +237,7 @@ export class OnlineMatchSession implements ActiveMatchSession {
   private pendingFirePressed = false;
   private pendingAimDeltaYaw = 0;
   private pendingAimDeltaPitch = 0;
+  private aimDirty = false;
 
   constructor(client: NetworkClient | NetworkMessageSender, view: RemoteMatchView) {
     this.client = client;
@@ -259,6 +264,7 @@ export class OnlineMatchSession implements ActiveMatchSession {
     if (isSmgBurst) {
       this.pendingAimDeltaYaw += input.aimDeltaYaw;
       this.pendingAimDeltaPitch += input.aimDeltaPitch;
+      this.aimDirty = false;
     } else {
       this.pendingAimDeltaYaw = 0;
       this.pendingAimDeltaPitch = 0;
@@ -269,6 +275,7 @@ export class OnlineMatchSession implements ActiveMatchSession {
             active.aimYaw + input.aimDeltaYaw,
             active.aimPitch + input.aimDeltaPitch,
           );
+          this.aimDirty = true;
         }
       }
     }
@@ -277,6 +284,16 @@ export class OnlineMatchSession implements ActiveMatchSession {
     const jumpHeld = Boolean(input.jump);
     const moveX = clamp(input.moveX, -1, 1);
     const moveZ = clamp(input.moveZ, -1, 1);
+
+    if (
+      !isSmgBurst &&
+      !isDrill &&
+      !this.remoteView.isCharging &&
+      Math.hypot(moveX, moveZ) > 0.1 &&
+      !this.aimDirty
+    ) {
+      this.remoteView.clearLocalAimOverride();
+    }
 
     if (fireHeld && !this.prevFireHeld) {
       this.pendingFirePressed = true;
@@ -315,11 +332,16 @@ export class OnlineMatchSession implements ActiveMatchSession {
         aimPitch = this.pendingAimDeltaPitch;
         this.pendingAimDeltaYaw = 0;
         this.pendingAimDeltaPitch = 0;
-      } else {
+      } else if (!isDrill && this.aimDirty) {
         aimMode = 'absolute';
         const active = this.remoteView.getActiveUnit();
         aimYaw = active ? active.aimYaw : 0;
         aimPitch = active ? active.aimPitch : 0;
+        this.aimDirty = false;
+      } else {
+        aimMode = 'delta';
+        aimYaw = 0;
+        aimPitch = 0;
       }
 
       this.inputSeq++;
@@ -344,14 +366,54 @@ export class OnlineMatchSession implements ActiveMatchSession {
     return this.remoteView.drainEvents();
   }
 
-  selectWeapon(weapon: WeaponId): void {
-    if (!this.remoteView.isLocalPlayerControllingTurn()) return;
-    this.client.send({ type: 'action', kind: 'select_weapon', weaponId: weapon });
+  private canSwitchWeapon(): boolean {
+    if (!this.remoteView.isLocalPlayerControllingTurn()) return false;
+    if (this.remoteView.phase !== 'ACTING' && this.remoteView.phase !== 'TURN_INTRO') {
+      return false;
+    }
+    if (this.remoteView.isCharging) return false;
+    if (this.remoteView.activeTool !== null) return false;
+    if (
+      this.remoteView.phase === 'ACTING' &&
+      this.remoteView.selectedWeapon === 'shotgun' &&
+      this.remoteView.shotgunShotsLeft < WEAPONS.shotgun.shotsPerTurn
+    ) {
+      return false;
+    }
+    return true;
   }
 
-  cycleWeapon(delta: -1 | 1): void {
-    if (!this.remoteView.isLocalPlayerControllingTurn()) return;
+  selectWeapon(weapon: WeaponId): boolean {
+    if (!this.canSwitchWeapon()) return false;
+    if (
+      weapon === 'jetpack' &&
+      this.remoteView.jetpackUsedThisTurn &&
+      this.remoteView.activeTool?.kind !== 'jetpack'
+    ) {
+      return false;
+    }
+    const localIdx = this.remoteView.getLocalTeamIndex();
+    const localTeam =
+      localIdx !== null
+        ? this.remoteView.teams[localIdx]
+        : this.remoteView.teams[this.remoteView.activeTeamIndex];
+    if (!localTeam || (localTeam.ammo[weapon] ?? 0) <= 0) {
+      return false;
+    }
+    this.client.send({ type: 'action', kind: 'select_weapon', weaponId: weapon });
+    return true;
+  }
+
+  cycleWeapon(delta: -1 | 1): boolean {
+    if (!this.canSwitchWeapon()) return false;
+    const localIdx = this.remoteView.getLocalTeamIndex();
+    const localTeam =
+      localIdx !== null
+        ? this.remoteView.teams[localIdx]
+        : this.remoteView.teams[this.remoteView.activeTeamIndex];
+    if (!localTeam) return false;
     this.client.send({ type: 'action', kind: 'cycle_weapon', delta: delta < 0 ? -1 : 1 });
+    return true;
   }
 
   cycleFuse(): void {
@@ -455,6 +517,16 @@ export class OnlineMatchSession implements ActiveMatchSession {
 
   setLocalAim(yaw: number, pitch: number): void {
     this.remoteView.setLocalAim(yaw, pitch);
+    if (
+      Number.isFinite(yaw) &&
+      Number.isFinite(pitch) &&
+      this.remoteView.isLocalPlayerControllingTurn() &&
+      (this.remoteView.phase === 'ACTING' || this.remoteView.phase === 'RETREAT') &&
+      this.remoteView.activeTool?.kind !== 'smg' &&
+      this.remoteView.activeTool?.kind !== 'drill'
+    ) {
+      this.aimDirty = true;
+    }
   }
 
   isCpuThinking(): boolean {
@@ -479,5 +551,6 @@ export class OnlineMatchSession implements ActiveMatchSession {
     this.pendingFirePressed = false;
     this.pendingAimDeltaYaw = 0;
     this.pendingAimDeltaPitch = 0;
+    this.aimDirty = false;
   }
 }

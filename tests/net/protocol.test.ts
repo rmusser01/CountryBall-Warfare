@@ -522,6 +522,66 @@ describe('parseClientMessage — rejections', () => {
     ).toBe(false);
   });
 
+  it('rejects absurd angle magnitudes (> 100 rad) in input and airstrike/napalm actions', () => {
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: 'input',
+          seq: 1,
+          moveX: 0,
+          moveZ: 0,
+          jumpPressed: false,
+          jumpHeld: false,
+          firePressed: false,
+          fireHeld: false,
+          aimMode: 'absolute',
+          aimYaw: 1e20,
+          aimPitch: 0,
+        }),
+      ).ok,
+    ).toBe(false);
+
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: 'input',
+          seq: 2,
+          moveX: 0,
+          moveZ: 0,
+          jumpPressed: false,
+          jumpHeld: false,
+          firePressed: false,
+          fireHeld: false,
+          aimMode: 'absolute',
+          aimYaw: 0,
+          aimPitch: -101,
+        }),
+      ).ok,
+    ).toBe(false);
+
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: 'action',
+          kind: 'fire_airstrike',
+          target: { x: 20, y: 15, z: 20 },
+          sweepYaw: 1e20,
+        }),
+      ).ok,
+    ).toBe(false);
+
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: 'action',
+          kind: 'fire_napalm_strike',
+          target: { x: 20, y: 15, z: 20 },
+          sweepYaw: -150,
+        }),
+      ).ok,
+    ).toBe(false);
+  });
+
   it('rejects out-of-range teamIndex, teamSlots, and config numeric bounds', () => {
     expect(
       parseClientMessage(JSON.stringify({ type: 'select_team', teamIndex: -1 })).ok,

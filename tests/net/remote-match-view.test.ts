@@ -672,6 +672,20 @@ describe('RemoteMatchView', () => {
 
     expect(view.getActiveUnit()!.aimPitch).toBeCloseTo(blowtorchMaxPitch, 5);
   });
+
+  it('normalizes huge setLocalAim yaw values in O(1) without hanging', () => {
+    const grid = makeFlatGrid();
+    const view = new RemoteMatchView();
+    view.applyMatchInit(makeRleMatchInit(grid, makeSnapshot(), { localTeamIndex: 0 }));
+
+    const t0 = performance.now();
+    view.setLocalAim(1e20, 0);
+    view.setLocalAim(-1e20, 0.2);
+    expect(performance.now() - t0).toBeLessThan(100);
+    expect(Number.isFinite(view.getActiveUnit()!.aimYaw)).toBe(true);
+    expect(view.getActiveUnit()!.aimYaw).toBeGreaterThanOrEqual(-Math.PI);
+    expect(view.getActiveUnit()!.aimYaw).toBeLessThanOrEqual(Math.PI);
+  });
 });
 
 describe('OnlineMatchSession', () => {
@@ -693,7 +707,7 @@ describe('OnlineMatchSession', () => {
   it('sends immediate input on fireHeld and jump rising & falling edges with latched pressed flags', () => {
     const { sent, session } = createSession();
 
-    // Frame 1: fireHeld rising edge
+    // Frame 1: fireHeld rising edge (without prior aim change -> aimMode 'delta' 0/0)
     session.step(FIXED_DT, { ...IDLE_INPUT, fireHeld: true });
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({
@@ -702,7 +716,9 @@ describe('OnlineMatchSession', () => {
       fireHeld: true,
       jumpPressed: false,
       jumpHeld: false,
-      aimMode: 'absolute',
+      aimMode: 'delta',
+      aimYaw: 0,
+      aimPitch: 0,
     });
 
     // Frame 2: fireHeld falling edge
@@ -873,6 +889,123 @@ describe('OnlineMatchSession', () => {
       'execute_teleport',
       'skip_turn',
     ]);
+  });
+
+  it('sends aimMode "absolute" once after setLocalAim(), then sends "delta" 0/0 and clears localAimOverride while walking', () => {
+    const { sent, view, session } = createSession();
+
+    // Explicit local aim -> sends aimMode 'absolute' once on next send
+    session.setLocalAim(1.1, 0.3);
+    session.step(0.06, IDLE_INPUT);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      type: 'input',
+      aimMode: 'absolute',
+    });
+    if (sent[0].type === 'input') {
+      expect(sent[0].aimYaw).toBeCloseTo(1.1, 5);
+      expect(sent[0].aimPitch).toBeCloseTo(0.3, 5);
+    }
+
+    // Subsequent heartbeat with no further aiming -> sends aimMode 'delta' 0/0
+    session.step(0.06, IDLE_INPUT);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toMatchObject({
+      type: 'input',
+      aimMode: 'delta',
+      aimYaw: 0,
+      aimPitch: 0,
+    });
+
+    // Walking horizontally without aiming -> sends 'delta' 0/0 and clears localAimOverride
+    session.step(FIXED_DT, { ...IDLE_INPUT, moveX: 1, moveZ: 0 });
+    expect(sent).toHaveLength(3);
+    expect(sent[2]).toMatchObject({
+      type: 'input',
+      moveX: 1,
+      moveZ: 0,
+      aimMode: 'delta',
+      aimYaw: 0,
+      aimPitch: 0,
+    });
+
+    // Server walk heading update on next match_tick must NOT be overwritten by stale localAimOverride (1.1)
+    view.applyTick({
+      type: 'match_tick',
+      tick: 30,
+      snapshot: makeSnapshot({
+        units: [makeUnit({ yaw: 1.55, aimYaw: 1.55, aimPitch: 0.3 })],
+      }),
+      events: [],
+    });
+    expect(view.getActiveUnit()!.yaw).toBeCloseTo(1.55, 5);
+    expect(view.getActiveUnit()!.aimYaw).toBeCloseTo(1.55, 5);
+  });
+
+  it('pre-validates selectWeapon and cycleWeapon locally and rejects empty/locked weapons without sending', () => {
+    const { sent, view, session } = createSession();
+
+    // Empty weapon (banana not in test snapshot ammo -> 0) rejected locally
+    expect(session.selectWeapon('banana')).toBe(false);
+    expect(sent).toHaveLength(0);
+
+    // Valid weapon with ammo > 0 succeeds and sends
+    expect(session.selectWeapon('grenade')).toBe(true);
+    expect(sent).toHaveLength(1);
+
+    // Blocked while charging
+    view.applyTick({
+      type: 'match_tick',
+      tick: 31,
+      snapshot: makeSnapshot({ isCharging: true }),
+      events: [],
+    });
+    expect(session.selectWeapon('airstrike')).toBe(false);
+    expect(session.cycleWeapon(1)).toBe(false);
+
+    // Blocked while activeTool is non-null
+    view.applyTick({
+      type: 'match_tick',
+      tick: 32,
+      snapshot: makeSnapshot({
+        activeTool: { kind: 'jetpack', fuel: 3, maxFuel: 4.5, thrusting: true },
+      }),
+      events: [],
+    });
+    expect(session.selectWeapon('grenade')).toBe(false);
+    expect(session.cycleWeapon(-1)).toBe(false);
+
+    // Blocked while shotgun-locked (1/2 shots fired)
+    view.applyTick({
+      type: 'match_tick',
+      tick: 33,
+      snapshot: makeSnapshot({ selectedWeapon: 'shotgun', shotgunShotsLeft: 1 }),
+      events: [],
+    });
+    expect(session.selectWeapon('grenade')).toBe(false);
+    expect(session.cycleWeapon(1)).toBe(false);
+
+    // Blocked for spent jetpack
+    view.applyTick({
+      type: 'match_tick',
+      tick: 34,
+      snapshot: makeSnapshot({ jetpackUsedThisTurn: true }),
+      events: [],
+    });
+    expect(session.selectWeapon('jetpack')).toBe(false);
+
+    // Blocked during RETREAT phase
+    view.applyTick({
+      type: 'match_tick',
+      tick: 35,
+      snapshot: makeSnapshot({ phase: 'RETREAT' }),
+      events: [],
+    });
+    expect(session.selectWeapon('grenade')).toBe(false);
+    expect(session.cycleWeapon(1)).toBe(false);
+
+    // Only the single valid selectWeapon('grenade') was ever sent
+    expect(sent).toHaveLength(1);
   });
 });
 
@@ -1187,6 +1320,67 @@ describe('NetworkClient', () => {
     client.dispose();
     await expect(thirdPromise).rejects.toThrow(/cancel/i);
   });
+
+  it('closes socket, clears session, and stops pinging when INVALID_TOKEN or ROOM_NOT_FOUND arrives after reconnect onopen', async () => {
+    for (const terminalCode of ['INVALID_TOKEN', 'ROOM_NOT_FOUND'] as const) {
+      const sockets: FakeWebSocket[] = [];
+      const errors: Array<{ code: string; message: string }> = [];
+      const storage = createMemoryStorage();
+      const client = new NetworkClient(
+        {
+          onError: (code, message) => errors.push({ code, message }),
+        },
+        {
+          webSocketFactory: (url) => {
+            const ws = new FakeWebSocket(url);
+            sockets.push(ws);
+            return ws;
+          },
+          storage,
+        },
+      );
+
+      const p = client.connect('ws://localhost:8787/ws');
+      sockets[0].triggerOpen();
+      await p;
+
+      sockets[0].triggerMessage({
+        type: 'session_assigned',
+        roomCode: 'ABC234',
+        playerId: 'p1',
+        reconnectToken: 'tok_terminal_test',
+        localTeamIndex: 0,
+      });
+      sockets[0].triggerMessage({ type: 'room_state', ...makePlayingRoomState() });
+
+      // Drop mid-match -> reconnect opens second socket -> becomes 'connected' awaiting join_room ack
+      sockets[0].triggerUnexpectedClose();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(sockets).toHaveLength(2);
+      sockets[1].triggerOpen();
+      expect(client.getConnectionState()).toBe('connected');
+
+      const sentBeforeError = sockets[1].sent.length;
+      // Server rejects join_room with terminal error while connectionState === 'connected'
+      sockets[1].triggerMessage({
+        type: 'error',
+        code: terminalCode,
+        message: `Rejected: ${terminalCode}`,
+      });
+
+      expect(sockets[1].readyState).toBe(FakeWebSocket.CLOSED);
+      expect(client.getConnectionState()).toBe('disconnected');
+      expect(client.getSavedSession()).toBeNull();
+      expect(errors).toEqual([{ code: terminalCode, message: `Rejected: ${terminalCode}` }]);
+
+      // Advance 15s: no further pings sent and no further reconnect sockets created
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(sockets[1].sent.length).toBe(sentBeforeError);
+      expect(sockets).toHaveLength(2);
+
+      client.dispose();
+    }
+  });
 });
 
 describe('LocalMatchSession', () => {
@@ -1207,7 +1401,10 @@ describe('LocalMatchSession', () => {
     expect(engine.phase).toBe('ACTING');
     expect(eventsCount).toBeGreaterThanOrEqual(1);
 
-    session.selectWeapon('grenade');
+    expect(session.selectWeapon('grenade')).toBe(true);
+    expect(engine.selectedWeapon).toBe('grenade');
+    engine.teams[0].ammo.banana = 0;
+    expect(session.selectWeapon('banana')).toBe(false);
     expect(engine.selectedWeapon).toBe('grenade');
     session.cycleFuse();
     expect(engine.fuseSeconds).toBe(4);

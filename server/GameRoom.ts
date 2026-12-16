@@ -113,7 +113,7 @@ interface HumanInputState {
   aimPitch: number;
   pendingAimDeltaYaw: number;
   pendingAimDeltaPitch: number;
-  hasAbsoluteAim: boolean;
+  hasPendingAbsoluteAim: boolean;
 }
 
 export interface GameRoomOptions {
@@ -142,7 +142,7 @@ function createEmptyHumanInput(): HumanInputState {
     aimPitch: 0,
     pendingAimDeltaYaw: 0,
     pendingAimDeltaPitch: 0,
-    hasAbsoluteAim: false,
+    hasPendingAbsoluteAim: false,
   };
 }
 
@@ -524,6 +524,7 @@ export class GameRoom {
     // PLAYING: unexpected drop enters grace period
     this.clearPlayerGraceTimer(player);
     player.connected = false;
+    player.pendingHumanReclaim = false;
     player.graceEndsAt = Date.now() + this.graceMs;
 
     if (
@@ -717,9 +718,11 @@ export class GameRoom {
       this.teamSlots = nextSlots;
     }
 
-    if (patch.preset !== undefined) this.configSummary.preset = patch.preset;
-    if (patch.biome !== undefined) this.configSummary.biome = patch.biome;
-    if (patch.mapSize !== undefined) this.configSummary.mapSize = patch.mapSize;
+    if (this.customMapSummary === null) {
+      if (patch.preset !== undefined) this.configSummary.preset = patch.preset;
+      if (patch.biome !== undefined) this.configSummary.biome = patch.biome;
+      if (patch.mapSize !== undefined) this.configSummary.mapSize = patch.mapSize;
+    }
     if (patch.seed !== undefined) this.configSummary.seed = patch.seed;
     if (patch.turnSeconds !== undefined) this.configSummary.turnSeconds = patch.turnSeconds;
     if (patch.suddenDeathRound !== undefined) {
@@ -1105,7 +1108,7 @@ export class GameRoom {
     const activeTeam = this.engine.teams[this.engine.activeTeamIndex];
     if (!activeTeam || activeTeam.isCpu) return;
 
-    if (msg.seq < this.humanInput.lastSeq) {
+    if (msg.seq <= this.humanInput.lastSeq) {
       return;
     }
     this.humanInput.lastSeq = msg.seq;
@@ -1124,7 +1127,9 @@ export class GameRoom {
       this.humanInput.aimMode = 'absolute';
       this.humanInput.aimYaw = msg.aimYaw;
       this.humanInput.aimPitch = msg.aimPitch;
-      this.humanInput.hasAbsoluteAim = true;
+      this.humanInput.hasPendingAbsoluteAim = true;
+      this.humanInput.pendingAimDeltaYaw = 0;
+      this.humanInput.pendingAimDeltaPitch = 0;
     } else {
       this.humanInput.aimMode = 'delta';
       this.humanInput.pendingAimDeltaYaw += msg.aimYaw;
@@ -1343,9 +1348,11 @@ export class GameRoom {
     let aimDeltaYaw = 0;
     let aimDeltaPitch = 0;
 
-    if (this.humanInput.aimMode === 'absolute' && this.humanInput.hasAbsoluteAim) {
+    if (this.humanInput.hasPendingAbsoluteAim) {
       engine.setActiveAim(this.humanInput.aimYaw, this.humanInput.aimPitch);
-    } else if (this.humanInput.aimMode === 'delta') {
+      this.humanInput.hasPendingAbsoluteAim = false;
+    }
+    if (this.humanInput.pendingAimDeltaYaw !== 0 || this.humanInput.pendingAimDeltaPitch !== 0) {
       aimDeltaYaw = this.humanInput.pendingAimDeltaYaw;
       aimDeltaPitch = this.humanInput.pendingAimDeltaPitch;
       this.humanInput.pendingAimDeltaYaw = 0;

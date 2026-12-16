@@ -821,8 +821,11 @@ export class MatchHud {
       engine.phase === 'CRATE_DROP' ||
       engine.phase === 'MATCH_OVER';
 
+    const localIdx = engine.getLocalTeamIndex();
+    const ammoTeam = localIdx !== null ? (engine.teams[localIdx] ?? activeTeam) : activeTeam;
+
     const syncSlotNode = (id: WeaponId, slot: WeaponSlotNodes): void => {
-      const slotAmmo = activeTeam ? activeTeam.ammo[id] : 0;
+      const slotAmmo = ammoTeam ? ammoTeam.ammo[id] : 0;
       const isActive = localControlsTurn && engine.selectedWeapon === id;
       const isJetpackDetachSlot =
         id === 'jetpack' &&

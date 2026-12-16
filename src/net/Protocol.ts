@@ -498,7 +498,7 @@ function parseClientAction(
         action: { kind: 'execute_teleport', hitPoint: obj.hitPoint, hitNormal: obj.hitNormal },
       };
     case 'fire_airstrike':
-      if (!isVec3(obj.target) || !isFiniteNumber(obj.sweepYaw)) {
+      if (!isVec3(obj.target) || !isFiniteNumber(obj.sweepYaw) || Math.abs(obj.sweepYaw) > 100) {
         return { ok: false, error: 'Invalid airstrike parameters' };
       }
       return {
@@ -506,7 +506,7 @@ function parseClientAction(
         action: { kind: 'fire_airstrike', target: obj.target, sweepYaw: obj.sweepYaw },
       };
     case 'fire_napalm_strike':
-      if (!isVec3(obj.target) || !isFiniteNumber(obj.sweepYaw)) {
+      if (!isVec3(obj.target) || !isFiniteNumber(obj.sweepYaw) || Math.abs(obj.sweepYaw) > 100) {
         return { ok: false, error: 'Invalid napalm strike parameters' };
       }
       return {
@@ -649,7 +649,9 @@ export function parseClientMessage(
         typeof obj.fireHeld !== 'boolean' ||
         (obj.aimMode !== 'absolute' && obj.aimMode !== 'delta') ||
         !isFiniteNumber(obj.aimYaw) ||
-        !isFiniteNumber(obj.aimPitch)
+        Math.abs(obj.aimYaw) > 100 ||
+        !isFiniteNumber(obj.aimPitch) ||
+        Math.abs(obj.aimPitch) > 100
       ) {
         return { ok: false, error: 'Invalid input payload' };
       }

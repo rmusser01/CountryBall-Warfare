@@ -1296,6 +1296,29 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
     const fpsBtn = root.find((el) => el.tagName === 'BUTTON' && el.textContent.includes('FPS'))!;
     expect(fpsBtn.disabled).toBe(true);
 
+    // Hotbar & Arsenal still display the local team's own real ammo (including ∞) even when opponent ammo is redacted to 0
+    for (const k of Object.keys(engine.teams[1].ammo) as Array<keyof (typeof engine.teams)[1]['ammo']>) {
+      engine.teams[1].ammo[k] = 0;
+    }
+    engine.teams[0].ammo.bazooka = Infinity;
+    engine.teams[0].ammo.grenade = 4;
+    hud.update(visibleRemoteView, 'tabletop', false, true, null, {
+      roomCode: 'K7M4QX',
+      pingMs: 24,
+      bannerText: 'Axis disconnected — 45s to reconnect',
+      bannerWarn: true,
+    });
+    const bazookaSlot = root.find(
+      (el) => el.classList.contains('weapon-slot') && el.dataset.weaponId === 'bazooka',
+    )!;
+    const grenadeSlot = root.find(
+      (el) => el.classList.contains('weapon-slot') && el.dataset.weaponId === 'grenade',
+    )!;
+    expect(bazookaSlot.textContent).toContain('∞');
+    expect(grenadeSlot.textContent).toContain('4');
+    expect(bazookaSlot.disabled).toBe(true);
+    expect(grenadeSlot.disabled).toBe(true);
+
     // Charge bar, placement prompt, and FPS reticle stay hidden on remote human turn
     const chargeWrap = root.find((el) => el.classList.contains('charge-bar-wrap'))!;
     expect(chargeWrap.classList.contains('hidden-meter')).toBe(true);

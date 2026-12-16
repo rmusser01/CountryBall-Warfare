@@ -58,29 +58,32 @@ function cloneCrate(c: CrateState): CrateState {
   };
 }
 
-function cloneFireEmber(e: FireEmberState): FireEmberState {
+function cloneFireEmber(e: FireEmberState, stripUnitIds: boolean): FireEmberState {
   return {
     ...e,
     pos: cloneVec3(e.pos),
     vel: cloneVec3(e.vel),
-    burnCooldowns: { ...e.burnCooldowns },
+    burnCooldowns: stripUnitIds ? {} : { ...e.burnCooldowns },
   };
 }
 
-function cloneGasCloud(g: GasCloudState): GasCloudState {
+function cloneGasCloud(g: GasCloudState, stripUnitIds: boolean): GasCloudState {
   return {
     ...g,
     pos: cloneVec3(g.pos),
-    affectedUnitIds: g.affectedUnitIds.slice(),
+    affectedUnitIds: stripUnitIds ? [] : g.affectedUnitIds.slice(),
   };
 }
 
-function cloneActiveTool(tool: ActiveToolState | null): ActiveToolState | null {
+function cloneActiveTool(
+  tool: ActiveToolState | null,
+  stripUnitIds: boolean,
+): ActiveToolState | null {
   if (!tool) return null;
   if (tool.kind === 'blowtorch') {
     return {
       ...tool,
-      burnCooldowns: { ...tool.burnCooldowns },
+      burnCooldowns: stripUnitIds ? {} : { ...tool.burnCooldowns },
     };
   }
   return { ...tool };
@@ -180,16 +183,20 @@ export function buildTeamSnapshot(
       engine.fireEmbers,
       fogActive,
       (e) => engine.fog.isPointVisible(viewerTeamIndex, e.pos),
-      cloneFireEmber,
+      (e) => cloneFireEmber(e, fogActive),
     ),
     gasClouds: filterEntities(
       engine.gasClouds,
       fogActive,
       (g) => engine.fog.isPointVisible(viewerTeamIndex, g.pos),
-      cloneGasCloud,
+      (g) => cloneGasCloud(g, fogActive),
     ),
     activeTeamIndex: engine.activeTeamIndex,
-    activeUnitId: activeUnitHidden ? null : engine.activeUnitId,
+    activeUnitId:
+      fogActive &&
+      ((activeUnit === null && engine.activeTeamIndex !== viewerTeamIndex) || activeUnitHidden)
+        ? null
+        : engine.activeUnitId,
     turnTimer: engine.turnTimer,
     retreatTimer: engine.retreatTimer,
     selectedWeapon: hideTurnSecrets ? 'bazooka' : engine.selectedWeapon,
@@ -197,7 +204,7 @@ export function buildTeamSnapshot(
     isCharging: hideTurnSecrets ? false : engine.isCharging,
     chargeRatio: hideTurnSecrets ? 0 : engine.chargeRatio,
     shotgunShotsLeft: hideTurnSecrets ? 2 : engine.shotgunShotsLeft,
-    activeTool: hideActiveTool ? null : cloneActiveTool(engine.activeTool),
+    activeTool: hideActiveTool ? null : cloneActiveTool(engine.activeTool, fogActive),
     jetpackUsedThisTurn: hideTurnSecrets ? false : engine.jetpackUsedThisTurn,
     homingTarget: hideTurnSecrets || !engine.homingTarget ? null : cloneVec3(engine.homingTarget),
     winnerTeamIndex: engine.winnerTeamIndex,

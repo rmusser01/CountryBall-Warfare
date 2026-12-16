@@ -339,6 +339,67 @@ describe('FogFilter', () => {
     expect(snap.gasClouds.map((g) => g.id)).toEqual(['g_visible']);
   });
 
+  it('strips hidden enemy unitIds from fireEmbers, gasClouds, blowtorch, and missing-active-unit snapshots under Fog', () => {
+    const engine = makeFogEngine(true);
+    const team0Unit = engine.units.find((u) => u.teamIndex === 0)!;
+    const team1Unit = engine.units.find((u) => u.teamIndex === 1)!;
+    engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
+
+    const visiblePos = { x: 26, y: 17, z: 25 };
+
+    // Populate burnCooldowns / affectedUnitIds with hidden enemy unitId on visible hazards
+    (engine.fireEmbers as FireEmberState[]).push({
+      id: 'f_visible_leak_check',
+      ownerTeamIndex: 0,
+      pos: { ...visiblePos },
+      vel: { x: 0, y: 0, z: 0 },
+      life: 3,
+      maxLife: 5,
+      grounded: true,
+      lastScorchedKey: null,
+      burnCooldowns: { [team1Unit.id]: 0.4, [team0Unit.id]: 0.2 },
+    });
+
+    (engine.gasClouds as GasCloudState[]).push({
+      id: 'g_visible_leak_check',
+      ownerTeamIndex: 0,
+      pos: { ...visiblePos },
+      radius: 5,
+      life: 4,
+      maxLife: 8,
+      affectedUnitIds: [team1Unit.id, team0Unit.id],
+    });
+
+    engine.phase = 'ACTING';
+    engine.activeTeamIndex = 0;
+    engine.activeUnitId = team0Unit.id;
+    engine.activeTool = {
+      kind: 'blowtorch',
+      timeLeft: 1.8,
+      maxTime: 2.6,
+      distSinceCarve: 0.1,
+      burnCooldowns: { [team1Unit.id]: 0.5 },
+    };
+
+    const snap = buildTeamSnapshot(engine, 0);
+    expect(snap.fireEmbers).toHaveLength(1);
+    expect(snap.fireEmbers[0].burnCooldowns).toEqual({});
+    expect(snap.gasClouds).toHaveLength(1);
+    expect(snap.gasClouds[0].affectedUnitIds).toEqual([]);
+    expect(snap.activeTool?.kind).toBe('blowtorch');
+    if (snap.activeTool?.kind === 'blowtorch') {
+      expect(snap.activeTool.burnCooldowns).toEqual({});
+    }
+    // Hidden enemy unitId must not appear anywhere in serialized snapshot
+    expect(JSON.stringify(snap)).not.toContain(team1Unit.id);
+
+    // Also redact activeUnitId when activeUnit lookup returns null on an enemy turn under Fog
+    engine.activeTeamIndex = 1;
+    engine.activeUnitId = 'ghost_enemy_unit';
+    const missingEnemySnap = buildTeamSnapshot(engine, 0);
+    expect(missingEnemySnap.activeUnitId).toBeNull();
+  });
+
   it('filters hidden enemy SimEvents, redacts TURN_STARTED.unitId when hidden, and keeps global/visible/own events', () => {
     const engine = makeFogEngine(true);
     const team0Unit = engine.units.find((u) => u.teamIndex === 0)!;

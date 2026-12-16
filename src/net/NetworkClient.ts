@@ -608,9 +608,7 @@ export class NetworkClient {
           this.suppressAutoReconnect = true;
           this.clearReconnectTimer();
           this.clearSavedSession();
-          if (this.connectionState === 'reconnecting') {
-            this.setConnectionState('disconnected');
-          }
+          this.disconnect(true);
         }
         this.callbacks.onError?.(msg.code, msg.message);
         break;

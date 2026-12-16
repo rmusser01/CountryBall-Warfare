@@ -1602,9 +1602,9 @@ function bootstrap(): void {
       init.config.mapSize ??
       (init.terrain.kind === 'procedural'
         ? init.terrain.mapSize
-        : init.terrain.sizeX === 96
+        : init.terrain.sizeX === 128
           ? 'small'
-          : init.terrain.sizeX === 192
+          : init.terrain.sizeX === 256
             ? 'large'
             : 'medium');
     const baseWater =
@@ -1678,10 +1678,24 @@ function bootstrap(): void {
     setupOverlay.show();
   };
 
+  const clearJoinParamFromUrl = (): void => {
+    try {
+      if (typeof window.history?.replaceState !== 'function') return;
+      const url = new URL(window.location.href);
+      if (!url.searchParams.has('join')) return;
+      url.searchParams.delete('join');
+      const cleanUrl = `${url.pathname}${url.search}${url.hash}`;
+      window.history.replaceState(null, '', cleanUrl);
+    } catch {
+      // Ignore restricted history/URL environments
+    }
+  };
+
   // Authoritative Multiplayer WebSocket Client
   const networkClient = new NetworkClient({
     onSessionAssigned: (msg) => {
       silentAutoRejoinInFlight = false;
+      clearJoinParamFromUrl();
       setupOverlay.setRejoinRoomCode(msg.roomCode);
       if (appMode === 'lobby') {
         lobbyOverlay.setConnectionStatus('Connected', false);
@@ -1716,6 +1730,7 @@ function bootstrap(): void {
     },
     onMatchInit: (init) => {
       silentAutoRejoinInFlight = false;
+      clearJoinParamFromUrl();
       startOnlineMatch(init);
     },
     onMatchTick: (msg) => {
@@ -1750,7 +1765,13 @@ function bootstrap(): void {
         return;
       }
 
-      if (code === 'KICKED' || code === 'ROOM_CLOSED') {
+      const isTerminalExitError =
+        code === 'KICKED' ||
+        code === 'ROOM_CLOSED' ||
+        (appMode === 'match' &&
+          (code === 'INVALID_TOKEN' || code === 'ROOM_NOT_FOUND' || code === 'SESSION_EXPIRED'));
+
+      if (isTerminalExitError) {
         lobbyRoomActive = false;
         lobbyCustomMapPreviewId = null;
         lastLobbyPreviewKey = null;
@@ -2223,8 +2244,9 @@ function bootstrap(): void {
     onSelectWeapon: (weaponId) => {
       sound.unlock();
       if (!session || paused || endOverlay.isOpen() || !isHumanTurn()) return;
-      session.selectWeapon(weaponId);
-      applyPostWeaponSelect(weaponId);
+      if (session.selectWeapon(weaponId)) {
+        applyPostWeaponSelect(weaponId);
+      }
     },
     onToggleCamera: () => {
       sound.unlock();
@@ -2330,10 +2352,11 @@ function bootstrap(): void {
   setupOverlay.setRejoinRoomCode(savedSession?.roomCode ?? null);
 
   const joinParamRaw = new URLSearchParams(window.location.search).get('join');
-  const joinParamCode = joinParamRaw ? joinParamRaw.trim().toUpperCase() : null;
-  if (joinParamCode && isValidRoomCode(joinParamCode)) {
-    openLobbyMode(joinParamCode);
-  } else if (savedSession !== null) {
+  const parsedJoinCode = joinParamRaw ? joinParamRaw.trim().toUpperCase() : null;
+  const joinParamCode =
+    parsedJoinCode && isValidRoomCode(parsedJoinCode) ? parsedJoinCode : null;
+
+  if (savedSession !== null && (!joinParamCode || savedSession.roomCode === joinParamCode)) {
     silentAutoRejoinInFlight = true;
     connectAndSend(
       savedSession.serverUrl,
@@ -2347,6 +2370,8 @@ function bootstrap(): void {
       },
       { silent: true },
     );
+  } else if (joinParamCode) {
+    openLobbyMode(joinParamCode);
   }
 
   // Input listeners (Pointer Lock is used exclusively in Level Editor Creative Fly mode; never in matches)
@@ -2983,21 +3008,24 @@ function bootstrap(): void {
       return;
     }
     if (e.code === 'KeyQ') {
-      session.cycleWeapon(-1);
-      applyPostWeaponSelect();
+      if (session.cycleWeapon(-1)) {
+        applyPostWeaponSelect();
+      }
       return;
     }
     if (e.code === 'KeyE') {
-      session.cycleWeapon(1);
-      applyPostWeaponSelect();
+      if (session.cycleWeapon(1)) {
+        applyPostWeaponSelect();
+      }
       return;
     }
     if (e.code.startsWith('Digit')) {
       const num = Number(e.code.slice(5));
       if (num >= 1 && num <= QUICK_BAR_WEAPONS.length) {
         const weaponId = QUICK_BAR_WEAPONS[num - 1];
-        session.selectWeapon(weaponId);
-        applyPostWeaponSelect(weaponId);
+        if (session.selectWeapon(weaponId)) {
+          applyPostWeaponSelect(weaponId);
+        }
       }
       return;
     }

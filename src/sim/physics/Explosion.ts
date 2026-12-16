@@ -45,7 +45,7 @@ export function applyExplosion(
   const hits: ExplosionHit[] = [];
 
   for (const unit of units) {
-    if (!unit.alive) continue;
+    if (!unit.alive || unit.frozen) continue;
 
     const dist = distanceToUnitCapsule(center, unit);
     if (dist > damageRadius) continue;

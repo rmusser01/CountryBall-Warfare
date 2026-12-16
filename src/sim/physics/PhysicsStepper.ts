@@ -246,6 +246,7 @@ export function stepUnitMovement(
   jump: boolean,
   waterLevel: number,
   dt: number,
+  gravityScale = 1.0,
 ): { landedFallDist: number; fallDamage: number; drowned: boolean; jumped: boolean } {
   if (!unit.alive) {
     return { landedFallDist: 0, fallDamage: 0, drowned: false, jumped: false };
@@ -290,7 +291,7 @@ export function stepUnitMovement(
   }
 
   // Gravity
-  unit.vel.y -= GRAVITY * dt;
+  unit.vel.y -= GRAVITY * gravityScale * dt;
 
   // Swept substeps (max displacement <= 0.35 <= 0.4 voxels per substep)
   const speed = Math.hypot(unit.vel.x, unit.vel.y, unit.vel.z);
@@ -394,10 +395,11 @@ export function stepUnitMovement(
 
   // Fall damage
   let fallDamage = 0;
-  if (!wasGrounded && unit.grounded && landedFallDist > FALL_DAMAGE_MIN_DIST) {
+  const effectiveFallDist = landedFallDist * gravityScale;
+  if (!unit.frozen && !wasGrounded && unit.grounded && effectiveFallDist > FALL_DAMAGE_MIN_DIST) {
     fallDamage = Math.min(
       FALL_DAMAGE_MAX,
-      Math.floor((landedFallDist - FALL_DAMAGE_MIN_DIST) * FALL_DAMAGE_SCALE),
+      Math.floor((effectiveFallDist - FALL_DAMAGE_MIN_DIST) * FALL_DAMAGE_SCALE),
     );
     unit.hp = Math.max(0, unit.hp - fallDamage);
     if (unit.hp === 0) {

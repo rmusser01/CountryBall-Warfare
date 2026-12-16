@@ -118,6 +118,7 @@ export interface NationDef {
 }
 
 export type WeaponCategory = 'artillery' | 'explosives' | 'precision' | 'utility';
+export type BridgeShape = 'flat' | 'ramp' | 'wall';
 
 export type WeaponId =
   | 'bazooka'
@@ -150,7 +151,12 @@ export type WeaponId =
   | 'blowtorch'
   | 'drill'
   | 'jetpack'
-  | 'teleport';
+  | 'teleport'
+  | 'girder'
+  | 'parachute'
+  | 'freeze'
+  | 'low_gravity'
+  | 'double_damage';
 
 export type CritterKind = 'ram' | 'hussar' | 'babushka' | 'bison' | 'falcon';
 
@@ -229,7 +235,8 @@ export type ActiveToolState =
       kind: 'critter_control';
       critterId: string;
       critterKind: 'ram' | 'hussar';
-    };
+    }
+  | { kind: 'parachute' };
 
 export type TurnPhase =
   | 'CRATE_DROP'
@@ -260,6 +267,7 @@ export interface UnitState {
   maxHp: number;
   alive: boolean;
   poisoned: boolean;
+  frozen: boolean;
   pos: Vec3;
   vel: Vec3;
   yaw: number;
@@ -435,4 +443,8 @@ export type SimEvent =
   | { type: 'STICKY_ATTACH'; pos: Vec3 }
   | { type: 'CRITTER_HOP'; kind: CritterKind; pos: Vec3 }
   | { type: 'CRITTER_WING_DEPLOY'; critterId: string; pos: Vec3 }
-  | { type: 'CRITTER_LAUNCH'; kind: CritterKind; pos: Vec3 };
+  | { type: 'CRITTER_LAUNCH'; kind: CritterKind; pos: Vec3 }
+  | { type: 'BRIDGE_PLACED'; pos: Vec3; yaw: number; shape: BridgeShape; voxelCount: number }
+  | { type: 'CHUTE_DEPLOYED'; unitId: string; pos: Vec3 }
+  | { type: 'BUFF_ACTIVATED'; kind: 'freeze' | 'low_gravity' | 'double_damage'; unitId: string; teamIndex: number; pos: Vec3 }
+  | { type: 'UNIT_THAWED'; unitId: string; pos: Vec3 };

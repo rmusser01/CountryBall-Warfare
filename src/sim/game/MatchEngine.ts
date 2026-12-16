@@ -558,6 +558,7 @@ export class MatchEngine {
         maxHp: UNIT_MAX_HP,
         alive: true,
         poisoned: false,
+        frozen: false,
         pos,
         vel: { x: 0, y: 0, z: 0 },
         yaw: facingYaw,

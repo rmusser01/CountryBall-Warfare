@@ -480,6 +480,7 @@ describe('UI Overlays (Task 10)', () => {
         maxHp: 150,
         alive: true,
         poisoned: false,
+        frozen: false,
         pos: { x, y, z },
         vel: { x: 0, y: 0, z: 0 },
         yaw: 0,

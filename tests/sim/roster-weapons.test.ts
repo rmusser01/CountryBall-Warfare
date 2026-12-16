@@ -39,14 +39,14 @@ describe('Roster & Weapons definitions', () => {
     expect(getMapSizePreset('large').sizeX).toBe(256);
   });
 
-  it('defines 31 weapons across 4 categories with spec-compliant ammo, renames, and quick bar', () => {
-    expect(WEAPON_ORDER).toHaveLength(31);
+  it('defines 36 weapons across 4 categories with spec-compliant ammo, renames, and quick bar', () => {
+    expect(WEAPON_ORDER).toHaveLength(36);
     expect(QUICK_BAR_WEAPONS).toHaveLength(8);
     expect(WEAPON_CATEGORIES).toHaveLength(4);
 
     const categorizedIds = WEAPON_CATEGORIES.flatMap((c) => [...c.weapons]);
-    expect(categorizedIds).toHaveLength(31);
-    expect(new Set(categorizedIds).size).toBe(31);
+    expect(categorizedIds).toHaveLength(36);
+    expect(new Set(categorizedIds).size).toBe(36);
     expect(WEAPON_ORDER).toEqual(categorizedIds);
 
     expect(WEAPON_CATEGORIES[0].weapons).toEqual([
@@ -87,6 +87,11 @@ describe('Roster & Weapons definitions', () => {
       'drill',
       'jetpack',
       'teleport',
+      'girder',
+      'parachute',
+      'freeze',
+      'low_gravity',
+      'double_damage',
     ]);
 
     // Verify renamed display metadata while preserving internal WeaponId keys
@@ -129,6 +134,11 @@ describe('Roster & Weapons definitions', () => {
     expect(ammo.drill).toBe(3);
     expect(ammo.jetpack).toBe(2);
     expect(ammo.teleport).toBe(2);
+    expect(ammo.girder).toBe(3);
+    expect(ammo.parachute).toBe(3);
+    expect(ammo.freeze).toBe(1);
+    expect(ammo.low_gravity).toBe(2);
+    expect(ammo.double_damage).toBe(1);
 
     expect(WEAPONS.bazooka.maxSpeed).toBe(48);
     expect(WEAPONS.mortar.maxSpeed).toBe(58);
@@ -323,6 +333,65 @@ describe('Roster & Weapons definitions', () => {
       shotsPerTurn: 1,
       retreatSeconds: 0,
       tip: 'Left-click target to lock beacon, then press [Space] to fly over cliffs!',
+    });
+
+    // Verify all 5 Wave 3 Tactical Utility & Buff weapon definitions
+    const sharedUtilityZeroes = {
+      category: 'utility',
+      chargeable: false,
+      shotsPerTurn: 1,
+      retreatSeconds: 0,
+      windFactor: 0,
+      bounces: false,
+      bounceRestitution: 0,
+      hasFuse: false,
+      defaultFuse: 0,
+      minSpeed: 0,
+      maxSpeed: 0,
+      blastRadius: 0,
+      maxDamage: 0,
+      knockbackStrength: 0,
+    };
+
+    expect(WEAPONS.girder).toMatchObject({
+      ...sharedUtilityZeroes,
+      id: 'girder',
+      name: 'Steel Bridge',
+      shortName: 'BRG',
+      initialAmmo: 3,
+      tip: 'Free action (1/turn): click to place destructible bridge/ramp/wall. [R] rotate, [F] shape.',
+    });
+    expect(WEAPONS.parachute).toMatchObject({
+      ...sharedUtilityZeroes,
+      id: 'parachute',
+      name: 'Glide Chute',
+      shortName: 'CHT',
+      initialAmmo: 3,
+      tip: 'Free action (1/turn): press [Space] in air or arm on ground to auto-glide off ledges.',
+    });
+    expect(WEAPONS.freeze).toMatchObject({
+      ...sharedUtilityZeroes,
+      id: 'freeze',
+      name: 'Permafrost Shell',
+      shortName: 'FRZ',
+      initialAmmo: 1,
+      tip: 'Encases your whole team in invulnerable ice armor for 1 round (ends turn).',
+    });
+    expect(WEAPONS.low_gravity).toMatchObject({
+      ...sharedUtilityZeroes,
+      id: 'low_gravity',
+      name: 'Lunar Boots',
+      shortName: 'LNR',
+      initialAmmo: 2,
+      tip: 'Free action (1/turn): halves gravity for huge jumps and lofted shots this turn.',
+    });
+    expect(WEAPONS.double_damage).toMatchObject({
+      ...sharedUtilityZeroes,
+      id: 'double_damage',
+      name: 'Overcharge',
+      shortName: 'OVR',
+      initialAmmo: 1,
+      tip: 'Free action (1/turn): doubles all outgoing weapon & blast damage this turn!',
     });
   });
 });

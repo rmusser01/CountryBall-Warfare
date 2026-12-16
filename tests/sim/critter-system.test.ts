@@ -61,6 +61,7 @@ function makeUnit(partial: Partial<UnitState> & { id: string; teamIndex: number 
     maxHp: 150,
     alive: true,
     poisoned: false,
+    frozen: false,
     pos,
     vel: { x: 0, y: 0, z: 0 },
     yaw: 0,

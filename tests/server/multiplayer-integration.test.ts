@@ -1,0 +1,1502 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import WebSocket from 'ws';
+import { createGameServer, type GameServerHandle } from '../../server/index';
+import {
+  decodeBase64,
+  decodeVoxelsRle,
+  serializeCustomMap,
+} from '../../src/sim/editor/CustomMapFormat';
+import {
+  VoxelMaterial,
+  type CustomSpawnPin,
+  type SimEvent,
+} from '../../src/sim/game/Types';
+import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
+import {
+  parseServerMessage,
+  ROOM_CODE_ALPHABET,
+  ROOM_CODE_LENGTH,
+  type ClientMessage,
+  type FilteredMatchSnapshot,
+  type RoomStatePayload,
+  type ServerMessage,
+} from '../../src/net/Protocol';
+
+type TestServerHandle = GameServerHandle;
+
+class TestWsClient {
+  readonly ws: WebSocket;
+  readonly messages: ServerMessage[] = [];
+  readonly rawFrames: string[] = [];
+  closed = false;
+  closeCode: number | null = null;
+  private waiters: Array<{
+    predicate: (msg: ServerMessage) => boolean;
+    resolve: (msg: ServerMessage) => void;
+    reject: (err: Error) => void;
+    timer: ReturnType<typeof setTimeout>;
+  }> = [];
+
+  private constructor(ws: WebSocket) {
+    this.ws = ws;
+    ws.on('message', (data) => {
+      const raw = typeof data === 'string' ? data : data.toString('utf8');
+      this.rawFrames.push(raw);
+      const parsed = parseServerMessage(raw);
+      if (!parsed.ok) {
+        throw new Error(`Server sent invalid message: ${parsed.error} -> ${raw.slice(0, 200)}`);
+      }
+      const msg = parsed.msg;
+      this.messages.push(msg);
+
+      for (let i = this.waiters.length - 1; i >= 0; i--) {
+        const w = this.waiters[i];
+        if (w.predicate(msg)) {
+          clearTimeout(w.timer);
+          this.waiters.splice(i, 1);
+          w.resolve(msg);
+        }
+      }
+    });
+
+    ws.on('close', (code) => {
+      this.closed = true;
+      this.closeCode = code;
+    });
+  }
+
+  static connect(port: number): Promise<TestWsClient> {
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+      const client = new TestWsClient(ws);
+      ws.once('open', () => resolve(client));
+      ws.once('error', (err) => reject(err));
+    });
+  }
+
+  send(msg: ClientMessage): void {
+    this.ws.send(JSON.stringify(msg));
+  }
+
+  waitFor<T extends ServerMessage = ServerMessage>(
+    predicate: (msg: ServerMessage) => boolean,
+    timeoutMs = 8_000,
+    startIndex = 0,
+    label = '',
+  ): Promise<T> {
+    for (let i = startIndex; i < this.messages.length; i++) {
+      if (predicate(this.messages[i])) {
+        return Promise.resolve(this.messages[i] as T);
+      }
+    }
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const idx = this.waiters.findIndex((w) => w.timer === timer);
+        if (idx >= 0) this.waiters.splice(idx, 1);
+        const lastSnap = this.latestSnapshot();
+        reject(
+          new Error(
+            `Timed out waiting for WS message${label ? ` (${label})` : ''} after ${timeoutMs}ms (received ${this.messages.length} msgs, last=${JSON.stringify(this.messages[this.messages.length - 1]?.type)}, phase=${lastSnap?.phase}, activeTeam=${lastSnap?.activeTeamIndex}, turnTimer=${lastSnap?.turnTimer?.toFixed(2)}, isCharging=${lastSnap?.isCharging})`,
+          ),
+        );
+      }, timeoutMs);
+
+      this.waiters.push({
+        predicate,
+        resolve: resolve as (msg: ServerMessage) => void,
+        reject,
+        timer,
+      });
+    });
+  }
+
+  waitForNext<T extends ServerMessage = ServerMessage>(
+    predicate: (msg: ServerMessage) => boolean,
+    timeoutMs = 8_000,
+    label = '',
+  ): Promise<T> {
+    return this.waitFor<T>(predicate, timeoutMs, this.messages.length, label);
+  }
+
+  waitForClose(timeoutMs = 5_000): Promise<number> {
+    if (this.closed) return Promise.resolve(this.closeCode ?? 1000);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Timed out waiting for WS close')), timeoutMs);
+      this.ws.once('close', (code) => {
+        clearTimeout(timer);
+        resolve(code);
+      });
+    });
+  }
+
+  latestRoomState(): RoomStatePayload | null {
+    for (let i = this.messages.length - 1; i >= 0; i--) {
+      const m = this.messages[i];
+      if (m.type === 'room_state') return m;
+    }
+    return null;
+  }
+
+  latestSnapshot(): FilteredMatchSnapshot | null {
+    for (let i = this.messages.length - 1; i >= 0; i--) {
+      const m = this.messages[i];
+      if (m.type === 'match_tick' || m.type === 'match_init') return m.snapshot;
+    }
+    return null;
+  }
+
+  close(): void {
+    for (const w of this.waiters) clearTimeout(w.timer);
+    this.waiters = [];
+    if (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING) {
+      this.ws.close();
+    }
+  }
+
+  terminate(): void {
+    for (const w of this.waiters) clearTimeout(w.timer);
+    this.waiters = [];
+    this.ws.terminate();
+  }
+}
+
+function httpGet(
+  port: number,
+  urlPath: string,
+): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port,
+        path: urlPath,
+        method: 'GET',
+      },
+      (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          body += chunk;
+        });
+        res.on('end', () => {
+          resolve({ status: res.statusCode ?? 0, headers: res.headers, body });
+        });
+      },
+    );
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+function buildTwoIslandCustomMap(options: {
+  name?: string;
+  p0?: { x: number; z: number; radius?: number; height?: number };
+  p1?: { x: number; z: number; radius?: number; height?: number };
+  bridge?: boolean;
+}): { mapJson: string; grid: VoxelGrid } {
+  const grid = new VoxelGrid(128, 64, 128);
+  // Bedrock floor at y = 0
+  for (let z = 0; z < 128; z++) {
+    for (let x = 0; x < 128; x++) {
+      grid.set(x, 0, z, VoxelMaterial.BEDROCK);
+    }
+  }
+
+  const p0 = { x: options.p0?.x ?? 42, z: options.p0?.z ?? 64, radius: options.p0?.radius ?? 10, height: options.p0?.height ?? 14 };
+  const p1 = { x: options.p1?.x ?? 86, z: options.p1?.z ?? 64, radius: options.p1?.radius ?? 10, height: options.p1?.height ?? 14 };
+
+  const stampPlatform = (cx: number, cz: number, r: number, topY: number) => {
+    for (let z = cz - r; z <= cz + r; z++) {
+      for (let x = cx - r; x <= cx + r; x++) {
+        if ((x - cx) * (x - cx) + (z - cz) * (z - cz) <= r * r) {
+          for (let y = 1; y <= topY; y++) {
+            grid.set(x, y, z, y === topY ? VoxelMaterial.GRASS : VoxelMaterial.DIRT);
+          }
+        }
+      }
+    }
+  };
+
+  stampPlatform(p0.x, p0.z, p0.radius, p0.height);
+  stampPlatform(p1.x, p1.z, p1.radius, p1.height);
+
+  if (options.bridge) {
+    const minX = Math.min(p0.x, p1.x);
+    const maxX = Math.max(p0.x, p1.x);
+    for (let x = minX; x <= maxX; x++) {
+      for (let z = p0.z - 4; z <= p0.z + 4; z++) {
+        for (let y = 1; y <= p0.height; y++) {
+          grid.set(x, y, z, y === p0.height ? VoxelMaterial.GRASS : VoxelMaterial.DIRT);
+        }
+      }
+    }
+  }
+
+  const spawns: CustomSpawnPin[] = [
+    { id: 'sp0', x: p0.x + 0.5, y: p0.height + 1, z: p0.z + 0.5, teamIndex: 0 },
+    { id: 'sp1', x: p1.x + 0.5, y: p1.height + 1, z: p1.z + 0.5, teamIndex: 1 },
+  ];
+
+  const data = serializeCustomMap({
+    id: 'test-two-island',
+    name: options.name ?? 'Twin Forts',
+    mapSize: 'small',
+    biome: 'desert',
+    waterLevel: 6.0,
+    spawns,
+    grid,
+  });
+
+  return { mapJson: JSON.stringify(data), grid };
+}
+
+describe('Authoritative Multiplayer Server Integration', () => {
+  const activeServers: TestServerHandle[] = [];
+  const activeClients: TestWsClient[] = [];
+  const tempDirs: string[] = [];
+
+  async function startServer(
+    opts: Parameters<typeof createGameServer>[0] = {},
+  ): Promise<TestServerHandle> {
+    const srv = await createGameServer({
+      port: 0,
+      host: '127.0.0.1',
+      ...opts,
+    });
+    activeServers.push(srv);
+    return srv;
+  }
+
+  async function connectClient(port: number): Promise<TestWsClient> {
+    const client = await TestWsClient.connect(port);
+    activeClients.push(client);
+    return client;
+  }
+
+  afterEach(async () => {
+    for (const c of activeClients.splice(0)) {
+      c.terminate();
+    }
+    for (const s of activeServers.splice(0)) {
+      await s.close();
+    }
+    for (const dir of tempDirs.splice(0)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('1. Lobby lifecycle: create, join, team claim, roster update, ready reset, shrink guard, kick, start 2H and 4T(2H+2CPU)', async () => {
+    const srv = await startServer();
+    const host = await connectClient(srv.port);
+    const guest1 = await connectClient(srv.port);
+    const guest2 = await connectClient(srv.port);
+
+    // Host creates room
+    host.send({ type: 'create_room', playerName: 'HostOne' });
+    const hostSession = await host.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+    expect(hostSession.roomCode).toHaveLength(ROOM_CODE_LENGTH);
+    for (const ch of hostSession.roomCode) {
+      expect(ROOM_CODE_ALPHABET).toContain(ch);
+    }
+    expect(hostSession.reconnectToken).toMatch(/^[0-9a-f]{32}$/);
+    expect(hostSession.localTeamIndex).toBe(0);
+
+    const initialRoomState = await host.waitFor<Extract<ServerMessage, { type: 'room_state' }>>(
+      (m) => m.type === 'room_state',
+    );
+    expect(initialRoomState.status).toBe('LOBBY');
+    expect(initialRoomState.hostPlayerId).toBe(hostSession.playerId);
+    // Reconnect token must NEVER leak in room_state
+    expect(JSON.stringify(initialRoomState)).not.toContain(hostSession.reconnectToken);
+
+    // Expand to 3 human slots so guest1 and guest2 can both join
+    host.send({
+      type: 'update_room_config',
+      teamSlots: [{ kind: 'human' }, { kind: 'human' }, { kind: 'human' }],
+    });
+    await host.waitForNext((m) => m.type === 'room_state' && m.teamSlots.length === 3);
+
+    // Guest 1 joins
+    guest1.send({ type: 'join_room', roomCode: hostSession.roomCode, playerName: 'GuestOne' });
+    const g1Session = await guest1.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+    expect(g1Session.localTeamIndex).toBe(1);
+
+    // Guest 2 joins
+    guest2.send({ type: 'join_room', roomCode: hostSession.roomCode, playerName: 'GuestTwo' });
+    const g2Session = await guest2.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+    expect(g2Session.localTeamIndex).toBe(2);
+
+    // Guest 1 updates roster (name + nations)
+    guest1.send({
+      type: 'update_team_roster',
+      name: 'Tea Brigade',
+      nations: ['uk', 'canada'],
+    });
+    const afterRoster = await host.waitForNext<Extract<ServerMessage, { type: 'room_state' }>>(
+      (m) => m.type === 'room_state' && m.teamSlots[1]?.name === 'Tea Brigade',
+    );
+    expect(afterRoster.teamSlots[1].nations).toEqual(['uk', 'canada']);
+
+    // Guest 1 readies up
+    guest1.send({ type: 'set_ready', ready: true });
+    await host.waitForNext(
+      (m) =>
+        m.type === 'room_state' &&
+        m.players.some((p) => p.playerId === g1Session.playerId && p.ready),
+    );
+
+    // Host attempts to shrink teamSlots while Guest 2 occupies slot 2 -> SLOT_OCCUPIED
+    host.send({
+      type: 'update_room_config',
+      teamSlots: [{ kind: 'human' }, { kind: 'human' }],
+    });
+    const shrinkErr = await host.waitForNext<Extract<ServerMessage, { type: 'error' }>>(
+      (m) => m.type === 'error',
+    );
+    expect(shrinkErr.code).toBe('SLOT_OCCUPIED');
+
+    // Host updates rules -> resets Guest 1 ready to false
+    host.send({ type: 'update_room_config', turnSeconds: 30, fogOfWar: false });
+    const afterConfig = await guest1.waitForNext<Extract<ServerMessage, { type: 'room_state' }>>(
+      (m) => m.type === 'room_state' && m.configSummary.turnSeconds === 30,
+    );
+    expect(afterConfig.players.find((p) => p.playerId === g1Session.playerId)?.ready).toBe(false);
+
+    // Host kicks Guest 2 -> Guest 2 receives KICKED error and closes
+    const g2ClosePromise = guest2.waitForClose();
+    host.send({ type: 'kick_player', playerId: g2Session.playerId });
+    const kickErr = await guest2.waitFor<Extract<ServerMessage, { type: 'error' }>>(
+      (m) => m.type === 'error' && m.code === 'KICKED',
+    );
+    expect(kickErr.code).toBe('KICKED');
+    await g2ClosePromise;
+
+    // Guest 1 swaps to slot 2, then back to slot 1
+    guest1.send({ type: 'select_team', teamIndex: 2 });
+    await host.waitForNext(
+      (m) => m.type === 'room_state' && m.teamSlots[2]?.playerId === g1Session.playerId,
+    );
+    guest1.send({ type: 'select_team', teamIndex: 1 });
+    await host.waitForNext(
+      (m) => m.type === 'room_state' && m.teamSlots[1]?.playerId === g1Session.playerId,
+    );
+
+    // Now configure 4 teams (2 Human + 2 CPU)
+    host.send({
+      type: 'update_room_config',
+      seed: 'lobby-4t-seed',
+      teamSlots: [
+        { kind: 'human' },
+        { kind: 'human' },
+        { kind: 'cpu', cpuDifficulty: 'easy' },
+        { kind: 'cpu', cpuDifficulty: 'normal' },
+      ],
+    });
+    await guest1.waitForNext((m) => m.type === 'room_state' && m.teamSlots.length === 4);
+
+    // Attempting start_match while Guest 1 is NOT ready -> NOT_READY
+    host.send({ type: 'start_match' });
+    const notReadyErr = await host.waitForNext<Extract<ServerMessage, { type: 'error' }>>(
+      (m) => m.type === 'error',
+    );
+    expect(notReadyErr.code).toBe('NOT_READY');
+
+    // Guest 1 readies up -> Host starts 4-team (2H + 2CPU) match!
+    guest1.send({ type: 'set_ready', ready: true });
+    await host.waitForNext(
+      (m) =>
+        m.type === 'room_state' &&
+        m.players.some((p) => p.playerId === g1Session.playerId && p.ready),
+    );
+
+    host.send({ type: 'start_match' });
+    const [hostInit, guestInit] = await Promise.all([
+      host.waitFor<Extract<ServerMessage, { type: 'match_init' }>>((m) => m.type === 'match_init'),
+      guest1.waitFor<Extract<ServerMessage, { type: 'match_init' }>>((m) => m.type === 'match_init'),
+    ]);
+
+    expect(hostInit.localTeamIndex).toBe(0);
+    expect(guestInit.localTeamIndex).toBe(1);
+    expect(hostInit.config.teams).toHaveLength(4);
+    expect(hostInit.config.teams[0].isCpu).toBe(false);
+    expect(hostInit.config.teams[1].isCpu).toBe(false);
+    expect(hostInit.config.teams[2].isCpu).toBe(true);
+    expect(hostInit.config.teams[3].isCpu).toBe(true);
+    expect(hostInit.terrain.kind).toBe('procedural');
+  }, 15_000);
+
+  it('2. Real multi-turn combat over WebSocket: Player 1 aims/charges/fires Bazooka -> matching voxelDeltas & EXPLOSION -> turn hands off to Player 2 -> Player 2 fires cleanly', async () => {
+    const srv = await startServer();
+    const p1 = await connectClient(srv.port);
+    const p2 = await connectClient(srv.port);
+
+    p1.send({ type: 'create_room', playerName: 'Alpha' });
+    const s1 = await p1.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+    p2.send({ type: 'join_room', roomCode: s1.roomCode, playerName: 'Bravo' });
+    await p2.waitFor((m) => m.type === 'session_assigned');
+
+    // Use a deterministic two-island custom map with a bridge so firing straight down/forward guarantees immediate terrain crater
+    const { mapJson } = buildTwoIslandCustomMap({ bridge: true });
+    p1.send({ type: 'set_custom_map', mapJson });
+    await p2.waitForNext((m) => m.type === 'room_state' && m.customMapSummary !== null);
+
+    p1.send({ type: 'update_team_roster', nations: ['poland'] });
+    p2.send({ type: 'update_team_roster', nations: ['usa'] });
+    p2.send({ type: 'set_ready', ready: true });
+    await p1.waitForNext(
+      (m) => m.type === 'room_state' && m.players.some((p) => !p.isHost && p.ready),
+    );
+
+    p1.send({ type: 'start_match' });
+    const [init1, init2] = await Promise.all([
+      p1.waitFor<Extract<ServerMessage, { type: 'match_init' }>>((m) => m.type === 'match_init'),
+      p2.waitFor<Extract<ServerMessage, { type: 'match_init' }>>((m) => m.type === 'match_init'),
+    ]);
+
+    expect(init1.terrain.kind).toBe('rle');
+    expect(init2.terrain.kind).toBe('rle');
+
+    // Wait for Team 0 ACTING
+    await p1.waitFor(
+      (m) => m.type === 'match_tick' && m.snapshot.phase === 'ACTING' && m.snapshot.activeTeamIndex === 0,
+      6_000,
+    );
+
+    // Player 1 aims slightly down and toward center (+X) and fires Bazooka
+    p1.send({ type: 'action', kind: 'select_weapon', weaponId: 'bazooka' });
+    p1.send({
+      type: 'input',
+      seq: 1,
+      moveX: 0,
+      moveZ: 0,
+      jumpPressed: false,
+      jumpHeld: false,
+      firePressed: true,
+      fireHeld: true,
+      aimMode: 'absolute',
+      aimYaw: Math.PI / 2,
+      aimPitch: -0.25,
+    });
+
+    // Wait until charging starts on server
+    await p1.waitForNext(
+      (m) => m.type === 'match_tick' && m.snapshot.isCharging,
+      4_000,
+    );
+
+    // Release fire to launch bazooka!
+    const p1IdxBeforeFire = p1.messages.length;
+    const p2IdxBeforeFire = p2.messages.length;
+    p1.send({
+      type: 'input',
+      seq: 2,
+      moveX: 0,
+      moveZ: 0,
+      jumpPressed: false,
+      jumpHeld: false,
+      firePressed: false,
+      fireHeld: false,
+      aimMode: 'absolute',
+      aimYaw: Math.PI / 2,
+      aimPitch: -0.25,
+    });
+
+    // Both clients must receive EXPLOSION and voxelDeltas
+    const [p1ExpTick, p2ExpTick] = await Promise.all([
+      p1.waitFor<Extract<ServerMessage, { type: 'match_tick' }>>(
+        (m) =>
+          m.type === 'match_tick' &&
+          m.events.some((e: SimEvent) => e.type === 'EXPLOSION') &&
+          Array.isArray(m.voxelDeltas) &&
+          m.voxelDeltas.length > 0,
+        8_000,
+        p1IdxBeforeFire,
+      ),
+      p2.waitFor<Extract<ServerMessage, { type: 'match_tick' }>>(
+        (m) =>
+          m.type === 'match_tick' &&
+          m.events.some((e: SimEvent) => e.type === 'EXPLOSION') &&
+          Array.isArray(m.voxelDeltas) &&
+          m.voxelDeltas.length > 0,
+        8_000,
+        p2IdxBeforeFire,
+      ),
+    ]);
+
+    expect(p1ExpTick.voxelDeltas).toEqual(p2ExpTick.voxelDeltas);
+
+    // Turn hands off to Player 2 (Team 1 ACTING)
+    await p2.waitFor(
+      (m) =>
+        m.type === 'match_tick' &&
+        m.snapshot.phase === 'ACTING' &&
+        m.snapshot.activeTeamIndex === 1,
+      10_000,
+      p2IdxBeforeFire,
+    );
+
+    // Player 2 fires Bazooka toward -X
+    p2.send({ type: 'action', kind: 'select_weapon', weaponId: 'bazooka' });
+    p2.send({
+      type: 'input',
+      seq: 1,
+      moveX: 0,
+      moveZ: 0,
+      jumpPressed: false,
+      jumpHeld: false,
+      firePressed: true,
+      fireHeld: true,
+      aimMode: 'absolute',
+      aimYaw: -Math.PI / 2,
+      aimPitch: -0.25,
+    });
+
+    await p2.waitForNext((m) => m.type === 'match_tick' && m.snapshot.isCharging, 4_000);
+
+    const p1IdxBeforeP2Fire = p1.messages.length;
+    const p2IdxBeforeP2Fire = p2.messages.length;
+    p2.send({
+      type: 'input',
+      seq: 2,
+      moveX: 0,
+      moveZ: 0,
+      jumpPressed: false,
+      jumpHeld: false,
+      firePressed: false,
+      fireHeld: false,
+      aimMode: 'absolute',
+      aimYaw: -Math.PI / 2,
+      aimPitch: -0.25,
+    });
+
+    const [p1P2Exp, p2P2Exp] = await Promise.all([
+      p1.waitFor<Extract<ServerMessage, { type: 'match_tick' }>>(
+        (m) =>
+          m.type === 'match_tick' &&
+          m.events.some((e: SimEvent) => e.type === 'EXPLOSION') &&
+          Array.isArray(m.voxelDeltas) &&
+          m.voxelDeltas.length > 0,
+        8_000,
+        p1IdxBeforeP2Fire,
+      ),
+      p2.waitFor<Extract<ServerMessage, { type: 'match_tick' }>>(
+        (m) =>
+          m.type === 'match_tick' &&
+          m.events.some((e: SimEvent) => e.type === 'EXPLOSION') &&
+          Array.isArray(m.voxelDeltas) &&
+          m.voxelDeltas.length > 0,
+        8_000,
+        p2IdxBeforeP2Fire,
+      ),
+    ]);
+
+    expect(p1P2Exp.voxelDeltas).toEqual(p2P2Exp.voxelDeltas);
+  }, 25_000);
+
+  it('3. Wire-level Fog of War leak test: hidden Player 2 unit, holy_grenade selection, and JUMP event NEVER appear in Player 1 raw WS JSON', async () => {
+    const srv = await startServer();
+    const p1 = await connectClient(srv.port);
+    const p2 = await connectClient(srv.port);
+
+    p1.send({ type: 'create_room', playerName: 'FogHost' });
+    const s1 = await p1.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+    p2.send({ type: 'join_room', roomCode: s1.roomCode, playerName: 'FogGuest' });
+    await p2.waitFor((m) => m.type === 'session_assigned');
+
+    // Place islands far apart: (22, 22) vs (106, 106) -> distance ~118 voxels >> fogVisionRadius (14)
+    const { mapJson } = buildTwoIslandCustomMap({
+      name: 'Fog Archipelago',
+      p0: { x: 22, z: 22, radius: 8, height: 12 },
+      p1: { x: 106, z: 106, radius: 8, height: 12 },
+    });
+    p1.send({ type: 'set_custom_map', mapJson });
+    await p2.waitForNext((m) => m.type === 'room_state' && m.customMapSummary !== null);
+
+    p1.send({ type: 'update_room_config', fogOfWar: true, fogVisionRadius: 14 });
+    p1.send({ type: 'update_team_roster', nations: ['poland'] });
+    p2.send({ type: 'update_team_roster', nations: ['reichtangle'] });
+    p2.send({ type: 'set_ready', ready: true });
+    await p1.waitForNext(
+      (m) =>
+        m.type === 'room_state' &&
+        m.configSummary.fogOfWar &&
+        m.players.some((p) => !p.isHost && p.ready),
+    );
+
+    p1.send({ type: 'start_match' });
+    const [init1, init2] = await Promise.all([
+      p1.waitFor<Extract<ServerMessage, { type: 'match_init' }>>((m) => m.type === 'match_init'),
+      p2.waitFor<Extract<ServerMessage, { type: 'match_init' }>>((m) => m.type === 'match_init'),
+    ]);
+
+    expect(init1.fogRle).toBeTruthy();
+    expect(init2.fogRle).toBeTruthy();
+    // Initial snapshot for P1 must NOT include P2's unit
+    expect(init1.snapshot.units.every((u) => u.teamIndex === 0)).toBe(true);
+
+    // Wait for P1 ACTING, then P1 skips turn so P2 acts under Fog
+    await p1.waitFor(
+      (m) => m.type === 'match_tick' && m.snapshot.phase === 'ACTING' && m.snapshot.activeTeamIndex === 0,
+      6_000,
+    );
+    p1.send({ type: 'action', kind: 'skip_turn' });
+
+    // Wait for P2 ACTING
+    await p2.waitFor(
+      (m) => m.type === 'match_tick' && m.snapshot.phase === 'ACTING' && m.snapshot.activeTeamIndex === 1,
+      8_000,
+    );
+
+    const p1RawStart = p1.rawFrames.length;
+    const p2MsgStart = p2.messages.length;
+
+    // Player 2 selects secret weapon holy_grenade and jumps + begins charging
+    p2.send({ type: 'action', kind: 'select_weapon', weaponId: 'holy_grenade' });
+    p2.send({
+      type: 'input',
+      seq: 1,
+      moveX: 0,
+      moveZ: 0,
+      jumpPressed: true,
+      jumpHeld: false,
+      firePressed: false,
+      fireHeld: false,
+      aimMode: 'absolute',
+      aimYaw: 0,
+      aimPitch: 0.3,
+    });
+
+    // Confirm P2 itself observes holy_grenade AND the JUMP event
+    await p2.waitFor(
+      (m) =>
+        m.type === 'match_tick' &&
+        m.snapshot.selectedWeapon === 'holy_grenade',
+      4_000,
+      p2MsgStart,
+    );
+    await p2.waitFor(
+      (m) => m.type === 'match_tick' && m.events.some((e: SimEvent) => e.type === 'JUMP'),
+      4_000,
+      p2MsgStart,
+    );
+
+    // Wait for a couple more match_ticks to arrive at P1 during P2's hidden turn
+    const p1TickCount = p1.messages.filter((m) => m.type === 'match_tick').length;
+    await p1.waitFor(
+      () => p1.messages.filter((m) => m.type === 'match_tick').length >= p1TickCount + 3,
+      4_000,
+    );
+
+    // Inspect EVERY raw wire frame sent to Player 1 since P2 started acting!
+    const p1FramesDuringP2Turn = p1.rawFrames.slice(p1RawStart);
+    expect(p1FramesDuringP2Turn.length).toBeGreaterThan(0);
+
+    for (const raw of p1FramesDuringP2Turn) {
+      expect(raw).not.toContain('t1_u0');
+      expect(raw).not.toContain('reichtangle');
+      expect(raw).not.toContain('"selectedWeapon":"holy_grenade"');
+      expect(raw).not.toContain('"JUMP"');
+      // P2's coordinates around (106.5, ..., 106.5) must never appear
+      expect(raw).not.toContain('106.5');
+    }
+
+    // Also verify snapshot activeUnitId & opponent ammo/weapon are redacted while P2 is hidden
+    const p1Latest = p1.latestSnapshot();
+    expect(p1Latest?.activeTeamIndex).toBe(1);
+    expect(p1Latest?.activeUnitId).toBeNull();
+    expect(p1Latest?.selectedWeapon).toBe('bazooka');
+    expect(p1Latest?.teams[1]?.ammo).toEqual({});
+    expect(p1Latest?.units.every((u) => u.teamIndex === 0)).toBe(true);
+  }, 20_000);
+
+  it('4. Custom .cbmap upload & sync: room_state carries only customMapSummary (no raw voxels) and Guest match_init decodes to bit-identical VoxelGrid', async () => {
+    const srv = await startServer();
+    const host = await connectClient(srv.port);
+    const guest = await connectClient(srv.port);
+
+    host.send({ type: 'create_room', playerName: 'MapHost' });
+    const sHost = await host.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+    guest.send({ type: 'join_room', roomCode: sHost.roomCode, playerName: 'MapGuest' });
+    await guest.waitFor((m) => m.type === 'session_assigned');
+
+    // Verify invalid all-water custom map is rejected with INVALID_MAP
+    const emptyGrid = new VoxelGrid(128, 64, 128);
+    const emptyMapJson = JSON.stringify(
+      serializeCustomMap({
+        id: 'bad-map',
+        name: 'All Water',
+        mapSize: 'small',
+        biome: 'temperate',
+        waterLevel: 6,
+        spawns: [],
+        grid: emptyGrid,
+      }),
+    );
+    host.send({ type: 'set_custom_map', mapJson: emptyMapJson });
+    const badMapErr = await host.waitForNext<Extract<ServerMessage, { type: 'error' }>>(
+      (m) => m.type === 'error',
+    );
+    expect(badMapErr.code).toBe('INVALID_MAP');
+
+    // Upload valid custom map
+    const { mapJson, grid: uploadedGrid } = buildTwoIslandCustomMap({ name: 'Bit-Exact Fort' });
+    const guestRawBefore = guest.rawFrames.length;
+    host.send({ type: 'set_custom_map', mapJson });
+
+    const guestRoomState = await guest.waitForNext<Extract<ServerMessage, { type: 'room_state' }>>(
+      (m) => m.type === 'room_state' && m.customMapSummary !== null,
+    );
+    expect(guestRoomState.customMapSummary).toMatchObject({
+      name: 'Bit-Exact Fort',
+      mapSize: 'small',
+      biome: 'desert',
+      waterLevel: 6.0,
+      spawnCount: 2,
+    });
+    expect(guestRoomState.customMapSummary!.byteSize).toBeGreaterThan(0);
+
+    // Ensure room_state raw JSON NEVER contains raw voxelsRle
+    const roomStateRaw = guest.rawFrames.slice(guestRawBefore).join('\n');
+    expect(roomStateRaw).not.toContain('voxelsRle');
+    expect(roomStateRaw).not.toContain('voxelsRleBase64');
+
+    // Start match and verify Guest match_init decodes to bit-identical VoxelGrid
+    guest.send({ type: 'set_ready', ready: true });
+    await host.waitForNext(
+      (m) => m.type === 'room_state' && m.players.some((p) => !p.isHost && p.ready),
+    );
+    host.send({ type: 'start_match' });
+
+    const guestInit = await guest.waitFor<Extract<ServerMessage, { type: 'match_init' }>>(
+      (m) => m.type === 'match_init',
+    );
+    expect(guestInit.terrain.kind).toBe('rle');
+    if (guestInit.terrain.kind !== 'rle') throw new Error('Expected RLE terrain');
+
+    const rleBytes = decodeBase64(guestInit.terrain.voxelsRle);
+    expect(rleBytes).not.toBeNull();
+    const expectedLen =
+      guestInit.terrain.sizeX * guestInit.terrain.sizeY * guestInit.terrain.sizeZ;
+    const decoded = decodeVoxelsRle(rleBytes!, expectedLen);
+    expect(decoded).not.toBeNull();
+    expect(Buffer.compare(Buffer.from(decoded!), Buffer.from(uploadedGrid.rawData()))).toBe(0);
+  }, 15_000);
+
+  it('5a. Unexpected mid-match drop cancels charge, caps turnTimer <= 10, starts grace; reconnect within grace restores RLE terrain (with crater) & state', async () => {
+    const srv = await startServer({ graceMs: 3_000 });
+    const p1 = await connectClient(srv.port);
+    const p2 = await connectClient(srv.port);
+
+    p1.send({ type: 'create_room', playerName: 'DropHost' });
+    const s1 = await p1.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+    p2.send({ type: 'join_room', roomCode: s1.roomCode, playerName: 'DropGuest' });
+    const s2 = await p2.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+
+    const { mapJson, grid: originalGrid } = buildTwoIslandCustomMap({ bridge: true });
+    p1.send({ type: 'set_custom_map', mapJson });
+    await p2.waitForNext((m) => m.type === 'room_state' && m.customMapSummary !== null);
+    p1.send({ type: 'update_room_config', turnSeconds: 45 });
+    p1.send({ type: 'update_team_roster', nations: ['poland'] });
+    p2.send({ type: 'update_team_roster', nations: ['usa'] });
+    p2.send({ type: 'set_ready', ready: true });
+    await p1.waitForNext(
+      (m) => m.type === 'room_state' && m.players.some((p) => !p.isHost && p.ready),
+    );
+    p1.send({ type: 'start_match' });
+    await Promise.all([
+      p1.waitFor((m) => m.type === 'match_init'),
+      p2.waitFor((m) => m.type === 'match_init'),
+    ]);
+
+    // Turn 1: P1 fires bazooka to carve a crater
+    await p1.waitFor(
+      (m) => m.type === 'match_tick' && m.snapshot.phase === 'ACTING' && m.snapshot.activeTeamIndex === 0,
+      6_000,
+    );
+    p1.send({
+      type: 'input',
+      seq: 1,
+      moveX: 0,
+      moveZ: 0,
+      jumpPressed: false,
+      jumpHeld: false,
+      firePressed: true,
+      fireHeld: true,
+      aimMode: 'absolute',
+      aimYaw: Math.PI / 2,
+      aimPitch: -0.3,
+    });
+    await p1.waitForNext((m) => m.type === 'match_tick' && m.snapshot.isCharging, 4_000);
+    p1.send({
+      type: 'input',
+      seq: 2,
+      moveX: 0,
+      moveZ: 0,
+      jumpPressed: false,
+      jumpHeld: false,
+      firePressed: false,
+      fireHeld: false,
+      aimMode: 'absolute',
+      aimYaw: Math.PI / 2,
+      aimPitch: -0.3,
+    });
+
+    // Wait for crater explosion and handoff to Team 1 (P2)
+    await p1.waitFor(
+      (m) =>
+        m.type === 'match_tick' &&
+        Array.isArray(m.voxelDeltas) &&
+        m.voxelDeltas.length > 0,
+      8_000,
+    );
+    await p2.waitFor(
+      (m) =>
+        m.type === 'match_tick' &&
+        m.snapshot.phase === 'ACTING' &&
+        m.snapshot.activeTeamIndex === 1,
+      10_000,
+    );
+
+    // P2 begins charging bazooka (turnTimer is ~44s), then abruptly drops connection!
+    p2.send({
+      type: 'input',
+      seq: 1,
+      moveX: 0,
+      moveZ: 0,
+      jumpPressed: false,
+      jumpHeld: false,
+      firePressed: true,
+      fireHeld: true,
+      aimMode: 'absolute',
+      aimYaw: -Math.PI / 2,
+      aimPitch: 0.2,
+    });
+    await p2.waitForNext((m) => m.type === 'match_tick' && m.snapshot.isCharging, 4_000, 'p2-charging');
+
+    const p1IdxAtDrop = p1.messages.length;
+    p2.terminate();
+
+    // P1 observes room_state showing P2 offline with graceEndsAt set
+    const dropRoomState = await p1.waitFor<Extract<ServerMessage, { type: 'room_state' }>>(
+      (m) =>
+        m.type === 'room_state' &&
+        m.players.some((p) => p.playerId === s2.playerId && !p.connected && p.graceEndsAt !== null),
+      4_000,
+      p1IdxAtDrop,
+      'p1-drop-room-state',
+    );
+    expect(dropRoomState.players.find((p) => p.playerId === s2.playerId)?.cpuTakeover).toBe(false);
+
+    // P1 observes turnTimer capped <= 10 and charge cancelled
+    const afterDropTick = await p1.waitFor<Extract<ServerMessage, { type: 'match_tick' }>>(
+      (m) =>
+        m.type === 'match_tick' &&
+        m.snapshot.activeTeamIndex === 1 &&
+        !m.snapshot.isCharging &&
+        m.snapshot.turnTimer <= 10.01,
+      4_000,
+      p1IdxAtDrop,
+      'p1-after-drop-tick',
+    );
+    expect(afterDropTick.snapshot.isCharging).toBe(false);
+    expect(afterDropTick.snapshot.turnTimer).toBeLessThanOrEqual(10.01);
+
+    // P2 reconnects within grace window with reconnectToken
+    const p1IdxBeforeRejoin = p1.messages.length;
+    const p2Reconnected = await connectClient(srv.port);
+    p2Reconnected.send({
+      type: 'join_room',
+      roomCode: s1.roomCode,
+      playerName: 'DropGuest',
+      reconnectToken: s2.reconnectToken,
+    });
+
+    const rejoinSession = await p2Reconnected.waitFor<
+      Extract<ServerMessage, { type: 'session_assigned' }>
+    >((m) => m.type === 'session_assigned');
+    expect(rejoinSession.playerId).toBe(s2.playerId);
+    expect(rejoinSession.localTeamIndex).toBe(1);
+
+    const rejoinInit = await p2Reconnected.waitFor<Extract<ServerMessage, { type: 'match_init' }>>(
+      (m) => m.type === 'match_init',
+    );
+    expect(rejoinInit.terrain.kind).toBe('rle');
+    expect(rejoinInit.snapshotTick).toBeGreaterThan(0);
+
+    // Verify RLE terrain includes the crater (differs from pristine originalGrid)
+    if (rejoinInit.terrain.kind !== 'rle') throw new Error('Expected RLE terrain on reconnect');
+    const rleBytes = decodeBase64(rejoinInit.terrain.voxelsRle)!;
+    const decoded = decodeVoxelsRle(
+      rleBytes,
+      rejoinInit.terrain.sizeX * rejoinInit.terrain.sizeY * rejoinInit.terrain.sizeZ,
+    )!;
+    expect(Buffer.compare(Buffer.from(decoded), Buffer.from(originalGrid.rawData()))).not.toBe(0);
+
+    // Verify room_state cleared graceEndsAt
+    const restoredRoom = await p1.waitFor<Extract<ServerMessage, { type: 'room_state' }>>(
+      (m) =>
+        m.type === 'room_state' &&
+        m.players.some((p) => p.playerId === s2.playerId && p.connected && p.graceEndsAt === null),
+      4_000,
+      p1IdxBeforeRejoin,
+    );
+    expect(restoredRoom.players.find((p) => p.playerId === s2.playerId)?.cpuTakeover).toBe(false);
+  }, 25_000);
+
+  it('5b. Grace expiry flips team to Normal CPU & migrates Host; mid-turn reconnect sets pendingHumanReclaim and reclaims cleanly at TURN_END', async () => {
+    const srv = await startServer({ graceMs: 250 });
+    const host = await connectClient(srv.port);
+    const guest = await connectClient(srv.port);
+
+    host.send({ type: 'create_room', playerName: 'OrigHost' });
+    const sHost = await host.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+    guest.send({ type: 'join_room', roomCode: sHost.roomCode, playerName: 'NewHost' });
+    const sGuest = await guest.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+
+    const { mapJson } = buildTwoIslandCustomMap({ bridge: true });
+    host.send({ type: 'set_custom_map', mapJson });
+    await guest.waitForNext((m) => m.type === 'room_state' && m.customMapSummary !== null);
+    host.send({ type: 'update_team_roster', nations: ['poland'] });
+    guest.send({ type: 'update_team_roster', nations: ['usa'] });
+    guest.send({ type: 'set_ready', ready: true });
+    await host.waitForNext(
+      (m) => m.type === 'room_state' && m.players.some((p) => !p.isHost && p.ready),
+    );
+    host.send({ type: 'start_match' });
+    await Promise.all([
+      host.waitFor((m) => m.type === 'match_init'),
+      guest.waitFor((m) => m.type === 'match_init'),
+    ]);
+
+    // Wait for Team 0 (OrigHost) ACTING
+    await guest.waitFor(
+      (m) => m.type === 'match_tick' && m.snapshot.phase === 'ACTING' && m.snapshot.activeTeamIndex === 0,
+      6_000,
+    );
+
+    // OrigHost abruptly drops -> graceMs is 250ms
+    const guestIdxAtDrop = guest.messages.length;
+    host.terminate();
+
+    // Wait for grace expiry: Host migrates to Guest & Team 0 flips to Normal CPU
+    const takeoverRoom = await guest.waitFor<Extract<ServerMessage, { type: 'room_state' }>>(
+      (m) =>
+        m.type === 'room_state' &&
+        m.hostPlayerId === sGuest.playerId &&
+        m.players.some((p) => p.playerId === sHost.playerId && p.cpuTakeover),
+      5_000,
+      guestIdxAtDrop,
+    );
+    expect(takeoverRoom.hostPlayerId).toBe(sGuest.playerId);
+
+    const cpuTick = await guest.waitFor<Extract<ServerMessage, { type: 'match_tick' }>>(
+      (m) =>
+        m.type === 'match_tick' &&
+        m.snapshot.teams[0]?.isCpu === true &&
+        m.snapshot.teams[0]?.cpuDifficulty === 'normal',
+      5_000,
+      guestIdxAtDrop,
+    );
+    expect(cpuTick.snapshot.teams[0].isCpu).toBe(true);
+    expect(cpuTick.snapshot.teams[0].cpuDifficulty).toBe('normal');
+
+    // Immediately reconnect OrigHost while Team 0's takeover CPU is still mid-turn (ACTING/RETREAT/RESOLVING)
+    const hostRejoined = await connectClient(srv.port);
+    hostRejoined.send({
+      type: 'join_room',
+      roomCode: sHost.roomCode,
+      playerName: 'OrigHost',
+      reconnectToken: sHost.reconnectToken,
+    });
+
+    const reclaimRoom = await hostRejoined.waitFor<Extract<ServerMessage, { type: 'room_state' }>>(
+      (m) =>
+        m.type === 'room_state' &&
+        m.players.some((p) => p.playerId === sHost.playerId && p.connected),
+      5_000,
+    );
+    const rejoinedEntry = reclaimRoom.players.find((p) => p.playerId === sHost.playerId)!;
+    // Since Team 0 CPU is mid-turn, pendingHumanReclaim should be set (unless the CPU finished in <10ms, which takes ~1s+)
+    expect(rejoinedEntry.pendingHumanReclaim).toBe(true);
+
+    // Wait for CPU's turn to reach TURN_END and reclaim control cleanly!
+    const afterReclaimRoom = await hostRejoined.waitFor<
+      Extract<ServerMessage, { type: 'room_state' }>
+    >(
+      (m) =>
+        m.type === 'room_state' &&
+        m.players.some(
+          (p) =>
+            p.playerId === sHost.playerId &&
+            p.connected &&
+            !p.cpuTakeover &&
+            !p.pendingHumanReclaim,
+        ),
+      15_000,
+    );
+    expect(
+      afterReclaimRoom.players.find((p) => p.playerId === sHost.playerId)?.cpuTakeover,
+    ).toBe(false);
+
+    // Confirm match_tick now shows Team 0 back to human (isCpu === false)
+    const humanRestoredTick = await hostRejoined.waitFor<
+      Extract<ServerMessage, { type: 'match_tick' }>
+    >((m) => m.type === 'match_tick' && m.snapshot.teams[0]?.isCpu === false, 5_000);
+    expect(humanRestoredTick.snapshot.teams[0].isCpu).toBe(false);
+  }, 25_000);
+
+  it('5c. Intentional leave_room immediately hands team to Normal CPU without waiting for grace timeout', async () => {
+    const srv = await startServer({ graceMs: 60_000 });
+    const host = await connectClient(srv.port);
+    const guest = await connectClient(srv.port);
+
+    host.send({ type: 'create_room', playerName: 'StayHost' });
+    const sHost = await host.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+    guest.send({ type: 'join_room', roomCode: sHost.roomCode, playerName: 'Leaver' });
+    await guest.waitFor((m) => m.type === 'session_assigned');
+
+    guest.send({ type: 'set_ready', ready: true });
+    await host.waitForNext(
+      (m) => m.type === 'room_state' && m.players.some((p) => !p.isHost && p.ready),
+    );
+    host.send({ type: 'start_match' });
+    await Promise.all([
+      host.waitFor((m) => m.type === 'match_init'),
+      guest.waitFor((m) => m.type === 'match_init'),
+    ]);
+
+    const hostIdxBeforeLeave = host.messages.length;
+    const t0 = Date.now();
+    guest.send({ type: 'leave_room' });
+
+    const cpuTick = await host.waitFor<Extract<ServerMessage, { type: 'match_tick' }>>(
+      (m) =>
+        m.type === 'match_tick' &&
+        m.snapshot.teams[1]?.isCpu === true &&
+        m.snapshot.teams[1]?.cpuDifficulty === 'normal',
+      3_000,
+      hostIdxBeforeLeave,
+    );
+    const elapsed = Date.now() - t0;
+    expect(cpuTick.snapshot.teams[1].isCpu).toBe(true);
+    expect(elapsed).toBeLessThan(3_000); // Well below 60_000ms graceMs!
+  }, 15_000);
+
+  it('6. MATCH_OVER full Fog reveal + Host rematch back to LOBBY + static HTTP traversal returns 404', async () => {
+    // Prepare a temp distDir with an index.html and a disallowed .env file
+    const distDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cbw-dist-'));
+    tempDirs.push(distDir);
+    fs.writeFileSync(path.join(distDir, 'index.html'), '<!doctype html><html><body>OK</body></html>');
+    fs.writeFileSync(path.join(distDir, '.env'), 'SECRET=1');
+
+    const srv = await startServer({ distDir });
+
+    // Static HTTP checks
+    const okRes = await httpGet(srv.port, '/');
+    expect(okRes.status).toBe(200);
+    expect(okRes.headers['content-type']).toContain('text/html');
+    expect(okRes.body).toContain('OK');
+
+    const trav1 = await httpGet(srv.port, '/../../package.json');
+    expect(trav1.status).toBe(404);
+
+    const trav2 = await httpGet(srv.port, '/%2e%2e/%2e%2e/package.json');
+    expect(trav2.status).toBe(404);
+
+    const disallowedExt = await httpGet(srv.port, '/.env');
+    expect(disallowedExt.status).toBe(404);
+
+    // Set up a 2-human Fog of War match on narrow pedestals so Player 1 walks right into water -> instant MATCH_OVER!
+    const p1 = await connectClient(srv.port);
+    const p2 = await connectClient(srv.port);
+
+    p1.send({ type: 'create_room', playerName: 'RematchHost' });
+    const s1 = await p1.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+    p2.send({ type: 'join_room', roomCode: s1.roomCode, playerName: 'RematchGuest' });
+    await p2.waitFor((m) => m.type === 'session_assigned');
+
+    const { mapJson } = buildTwoIslandCustomMap({
+      name: 'Tiny Pedestals',
+      p0: { x: 24, z: 24, radius: 3, height: 9 },
+      p1: { x: 102, z: 102, radius: 5, height: 12 },
+    });
+    p1.send({ type: 'set_custom_map', mapJson });
+    await p2.waitForNext((m) => m.type === 'room_state' && m.customMapSummary !== null);
+
+    p1.send({ type: 'update_room_config', fogOfWar: true, fogVisionRadius: 14 });
+    p1.send({ type: 'update_team_roster', nations: ['poland'] });
+    p2.send({ type: 'update_team_roster', nations: ['germany'] });
+    p2.send({ type: 'set_ready', ready: true });
+    await p1.waitForNext(
+      (m) => m.type === 'room_state' && m.players.some((p) => !p.isHost && p.ready),
+    );
+
+    p1.send({ type: 'start_match' });
+    const init1 = await p1.waitFor<Extract<ServerMessage, { type: 'match_init' }>>(
+      (m) => m.type === 'match_init',
+    );
+    // Before MATCH_OVER, P1 only sees its own unit (Team 1 is hidden in Fog)
+    expect(init1.snapshot.units).toHaveLength(1);
+    expect(init1.snapshot.units[0].teamIndex).toBe(0);
+
+    // Wait for Team 0 ACTING, then walk off the 3-voxel pedestal into water!
+    await p1.waitFor(
+      (m) => m.type === 'match_tick' && m.snapshot.phase === 'ACTING' && m.snapshot.activeTeamIndex === 0,
+      6_000,
+    );
+    p1.send({
+      type: 'input',
+      seq: 1,
+      moveX: 1,
+      moveZ: 0,
+      jumpPressed: true,
+      jumpHeld: false,
+      firePressed: false,
+      fireHeld: false,
+      aimMode: 'absolute',
+      aimYaw: Math.PI / 2,
+      aimPitch: 0,
+    });
+
+    // Wait for MATCH_OVER tick on P1 -> full Fog reveal must now expose BOTH teams' units!
+    const matchOverTick = await p1.waitFor<Extract<ServerMessage, { type: 'match_tick' }>>(
+      (m) => m.type === 'match_tick' && m.snapshot.phase === 'MATCH_OVER',
+      10_000,
+    );
+    expect(matchOverTick.snapshot.winnerTeamIndex).toBe(1);
+    expect(matchOverTick.snapshot.units).toHaveLength(2);
+    expect(matchOverTick.snapshot.units.some((u) => u.teamIndex === 1 && u.nationId === 'germany')).toBe(
+      true,
+    );
+
+    // Room status transitions to MATCH_OVER
+    await p1.waitFor(
+      (m) => m.type === 'room_state' && m.status === 'MATCH_OVER',
+      5_000,
+    );
+
+    // Host sends rematch -> both players return to LOBBY preserving players & teams
+    const p1IdxBeforeRematch = p1.messages.length;
+    const p2IdxBeforeRematch = p2.messages.length;
+    p1.send({ type: 'rematch' });
+
+    const [p1Lobby, p2Lobby] = await Promise.all([
+      p1.waitFor<Extract<ServerMessage, { type: 'room_state' }>>(
+        (m) => m.type === 'room_state' && m.status === 'LOBBY',
+        5_000,
+        p1IdxBeforeRematch,
+      ),
+      p2.waitFor<Extract<ServerMessage, { type: 'room_state' }>>(
+        (m) => m.type === 'room_state' && m.status === 'LOBBY',
+        5_000,
+        p2IdxBeforeRematch,
+      ),
+    ]);
+
+    expect(p1Lobby.players).toHaveLength(2);
+    expect(p2Lobby.players).toHaveLength(2);
+    expect(p1Lobby.players.every((p) => p.connected && !p.ready)).toBe(true);
+  }, 20_000);
+
+  it('7. Caps, rate limits, ping/pong, invalid token, empty lobby eviction, and all-offline grace expiry cleanup', async () => {
+    const srv = await startServer({
+      maxRooms: 1,
+      graceMs: 150,
+      idleLobbyMs: 120,
+    });
+
+    const c1 = await connectClient(srv.port);
+    const c2 = await connectClient(srv.port);
+
+    // Ping / pong echo
+    c1.send({ type: 'ping', clientTime: 123456 });
+    const pong = await c1.waitFor<Extract<ServerMessage, { type: 'pong' }>>(
+      (m) => m.type === 'pong',
+    );
+    expect(pong.clientTime).toBe(123456);
+
+    // Create 1 room -> hits maxRooms: 1
+    c1.send({ type: 'create_room', playerName: 'OnlyHost' });
+    const s1 = await c1.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+
+    c2.send({ type: 'create_room', playerName: 'BlockedHost' });
+    const fullErr = await c2.waitForNext<Extract<ServerMessage, { type: 'error' }>>(
+      (m) => m.type === 'error',
+    );
+    expect(fullErr.code).toBe('SERVER_FULL');
+
+    // Invalid reconnect token returns INVALID_TOKEN
+    c2.send({
+      type: 'join_room',
+      roomCode: s1.roomCode,
+      playerName: 'Spoofer',
+      reconnectToken: '00000000000000000000000000000000',
+    });
+    const badTokErr = await c2.waitForNext<Extract<ServerMessage, { type: 'error' }>>(
+      (m) => m.type === 'error',
+    );
+    expect(badTokErr.code).toBe('INVALID_TOKEN');
+
+    // Failed join_room cap (10/min -> 11th returns RATE_LIMITED; 1 already failed above)
+    for (let i = 0; i < 9; i++) {
+      c2.send({ type: 'join_room', roomCode: 'ZZZZZZ', playerName: 'Prober' });
+      const err = await c2.waitForNext<Extract<ServerMessage, { type: 'error' }>>(
+        (m) => m.type === 'error',
+      );
+      expect(err.code).toBe('ROOM_NOT_FOUND');
+    }
+    c2.send({ type: 'join_room', roomCode: 'ZZZZZZ', playerName: 'Prober' });
+    const rateErr = await c2.waitForNext<Extract<ServerMessage, { type: 'error' }>>(
+      (m) => m.type === 'error',
+    );
+    expect(rateErr.code).toBe('RATE_LIMITED');
+
+    // Disconnect only host in LOBBY -> empty lobby evicts after idleLobbyMs (120ms)
+    c1.terminate();
+    await new Promise((r) => setTimeout(r, 250));
+    expect(srv.roomManager.getRoomCount()).toBe(0);
+
+    // Start a 1-Human + 1-CPU match, then disconnect only human -> all grace expire closes room
+    const c3 = await connectClient(srv.port);
+    c3.send({ type: 'create_room', playerName: 'SoloHost' });
+    const s3 = await c3.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+    c3.send({
+      type: 'update_room_config',
+      teamSlots: [{ kind: 'human' }, { kind: 'cpu', cpuDifficulty: 'easy' }],
+    });
+    await c3.waitForNext((m) => m.type === 'room_state' && m.teamSlots[1]?.kind === 'cpu');
+    c3.send({ type: 'start_match' });
+    await c3.waitFor((m) => m.type === 'match_init');
+    expect(srv.roomManager.getRoomCount()).toBe(1);
+    expect(srv.roomManager.getRoom(s3.roomCode)?.getStatus()).toBe('PLAYING');
+
+    c3.terminate();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(srv.roomManager.getRoomCount()).toBe(0);
+  }, 15_000);
+
+  it('8a. Opponent reconnect while active player is charging does NOT prematurely release active player weapon', async () => {
+    const srv = await startServer({ graceMs: 5_000 });
+    const p1 = await connectClient(srv.port);
+    const p2 = await connectClient(srv.port);
+
+    p1.send({ type: 'create_room', playerName: 'Charger' });
+    const s1 = await p1.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+    p2.send({ type: 'join_room', roomCode: s1.roomCode, playerName: 'Dropper' });
+    const s2 = await p2.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+
+    const { mapJson } = buildTwoIslandCustomMap({ bridge: true });
+    p1.send({ type: 'set_custom_map', mapJson });
+    await p2.waitForNext((m) => m.type === 'room_state' && m.customMapSummary !== null);
+    p1.send({ type: 'update_team_roster', nations: ['poland'] });
+    p2.send({ type: 'update_team_roster', nations: ['usa'] });
+    p2.send({ type: 'set_ready', ready: true });
+    await p1.waitForNext(
+      (m) => m.type === 'room_state' && m.players.some((p) => !p.isHost && p.ready),
+    );
+
+    p1.send({ type: 'start_match' });
+    await Promise.all([
+      p1.waitFor((m) => m.type === 'match_init'),
+      p2.waitFor((m) => m.type === 'match_init'),
+    ]);
+
+    // Wait for Team 0 (P1) ACTING
+    await p1.waitFor(
+      (m) => m.type === 'match_tick' && m.snapshot.phase === 'ACTING' && m.snapshot.activeTeamIndex === 0,
+      6_000,
+    );
+
+    // P2 drops offline during P1's turn
+    const p1IdxAtDrop = p1.messages.length;
+    p2.terminate();
+    await p1.waitFor(
+      (m) => m.type === 'room_state' && m.players.some((p) => p.playerId === s2.playerId && !p.connected),
+      4_000,
+      p1IdxAtDrop,
+    );
+
+    // P1 begins charging Bazooka (1.1s charge duration)
+    p1.send({
+      type: 'input',
+      seq: 1,
+      moveX: 0,
+      moveZ: 0,
+      jumpPressed: false,
+      jumpHeld: false,
+      firePressed: true,
+      fireHeld: true,
+      aimMode: 'absolute',
+      aimYaw: Math.PI / 2,
+      aimPitch: 0.25,
+    });
+    await p1.waitForNext((m) => m.type === 'match_tick' && m.snapshot.isCharging, 4_000);
+
+    // While P1 is actively holding charge, P2 reconnects!
+    const p1IdxBeforeRejoin = p1.messages.length;
+    const p2Rejoined = await connectClient(srv.port);
+    p2Rejoined.send({
+      type: 'join_room',
+      roomCode: s1.roomCode,
+      playerName: 'Dropper',
+      reconnectToken: s2.reconnectToken,
+    });
+    await p2Rejoined.waitFor((m) => m.type === 'match_init', 4_000);
+
+    // Wait for 3 more match_ticks (~150ms) while P1 is still holding fireHeld: true
+    const ticksAfterRejoinStart = p1.messages
+      .slice(p1IdxBeforeRejoin)
+      .filter((m) => m.type === 'match_tick').length;
+    await p1.waitFor(
+      () =>
+        p1.messages
+          .slice(p1IdxBeforeRejoin)
+          .filter((m) => m.type === 'match_tick').length >=
+        ticksAfterRejoinStart + 3,
+      4_000,
+    );
+
+    // P1 must STILL be charging in ACTING — no premature WEAPON_FIRED!
+    const ticksSinceRejoin = p1.messages
+      .slice(p1IdxBeforeRejoin)
+      .filter((m): m is Extract<ServerMessage, { type: 'match_tick' }> => m.type === 'match_tick');
+    expect(ticksSinceRejoin.length).toBeGreaterThanOrEqual(3);
+    for (const t of ticksSinceRejoin) {
+      expect(t.events.some((e) => e.type === 'WEAPON_FIRED')).toBe(false);
+      expect(t.snapshot.phase).toBe('ACTING');
+      expect(t.snapshot.isCharging).toBe(true);
+    }
+
+    // Now P1 releases fire -> Bazooka fires cleanly
+    const p1IdxBeforeRelease = p1.messages.length;
+    p1.send({
+      type: 'input',
+      seq: 2,
+      moveX: 0,
+      moveZ: 0,
+      jumpPressed: false,
+      jumpHeld: false,
+      firePressed: false,
+      fireHeld: false,
+      aimMode: 'absolute',
+      aimYaw: Math.PI / 2,
+      aimPitch: 0.25,
+    });
+    const firedTick = await p1.waitFor<Extract<ServerMessage, { type: 'match_tick' }>>(
+      (m) => m.type === 'match_tick' && m.events.some((e) => e.type === 'WEAPON_FIRED'),
+      4_000,
+      p1IdxBeforeRelease,
+    );
+    expect(firedTick.events.some((e) => e.type === 'WEAPON_FIRED')).toBe(true);
+  }, 15_000);
+
+  it('8b. Reconnecting during MATCH_OVER does NOT cancel finishedRoomTimer eviction', async () => {
+    const srv = await startServer({ finishedRoomMs: 400 });
+    const p1 = await connectClient(srv.port);
+    const p2 = await connectClient(srv.port);
+
+    p1.send({ type: 'create_room', playerName: 'EndHost' });
+    const s1 = await p1.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+    p2.send({ type: 'join_room', roomCode: s1.roomCode, playerName: 'EndGuest' });
+    const s2 = await p2.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+
+    const { mapJson } = buildTwoIslandCustomMap({
+      name: 'Fast End',
+      p0: { x: 24, z: 24, radius: 3, height: 9 },
+      p1: { x: 102, z: 102, radius: 5, height: 12 },
+    });
+    p1.send({ type: 'set_custom_map', mapJson });
+    await p2.waitForNext((m) => m.type === 'room_state' && m.customMapSummary !== null);
+    p1.send({ type: 'update_team_roster', nations: ['poland'] });
+    p2.send({ type: 'update_team_roster', nations: ['germany'] });
+    p2.send({ type: 'set_ready', ready: true });
+    await p1.waitForNext(
+      (m) => m.type === 'room_state' && m.players.some((p) => !p.isHost && p.ready),
+    );
+    p1.send({ type: 'start_match' });
+    await Promise.all([
+      p1.waitFor((m) => m.type === 'match_init'),
+      p2.waitFor((m) => m.type === 'match_init'),
+    ]);
+
+    // Walk P1 into water to trigger MATCH_OVER
+    await p1.waitFor(
+      (m) => m.type === 'match_tick' && m.snapshot.phase === 'ACTING' && m.snapshot.activeTeamIndex === 0,
+      6_000,
+    );
+    p1.send({
+      type: 'input',
+      seq: 1,
+      moveX: 1,
+      moveZ: 0,
+      jumpPressed: true,
+      jumpHeld: false,
+      firePressed: false,
+      fireHeld: false,
+      aimMode: 'absolute',
+      aimYaw: Math.PI / 2,
+      aimPitch: 0,
+    });
+
+    await p1.waitFor((m) => m.type === 'room_state' && m.status === 'MATCH_OVER', 10_000);
+    expect(srv.roomManager.getRoomCount()).toBe(1);
+
+    // P2 reconnects (replaces socket with valid reconnectToken) during MATCH_OVER
+    const p2Rejoined = await connectClient(srv.port);
+    p2Rejoined.send({
+      type: 'join_room',
+      roomCode: s1.roomCode,
+      playerName: 'EndGuest',
+      reconnectToken: s2.reconnectToken,
+    });
+    const rejoinInit = await p2Rejoined.waitFor<Extract<ServerMessage, { type: 'match_init' }>>(
+      (m) => m.type === 'match_init',
+      4_000,
+    );
+    expect(rejoinInit.snapshot.phase).toBe('MATCH_OVER');
+
+    // finishedRoomTimer (400ms) must STILL evict the room!
+    await new Promise((r) => setTimeout(r, 550));
+    expect(srv.roomManager.getRoomCount()).toBe(0);
+  }, 15_000);
+});

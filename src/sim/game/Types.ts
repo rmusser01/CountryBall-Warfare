@@ -1,3 +1,6 @@
+import type { VoxelGrid } from '../voxel/VoxelGrid';
+import type { FogOfWar } from './FogOfWar';
+
 export const FIXED_DT = 1 / 60;
 export const GRID_X = 128;
 export const GRID_Y = 64;
@@ -398,3 +401,57 @@ export type SimEvent =
   | { type: 'FIRE_TICK'; unitId: string; pos: Vec3; amount: number }
   | { type: 'POISON_TICK'; unitId: string; pos: Vec3; amount: number }
   | { type: 'STICKY_ATTACH'; pos: Vec3 };
+
+/**
+ * Read-only view of match state consumed by rendering, camera, and HUD layers
+ * (implemented by both local `MatchEngine` and networked `RemoteMatchView`).
+ */
+export interface MatchView {
+  readonly config: MatchConfig;
+  readonly grid: VoxelGrid;
+  readonly fog: FogOfWar;
+  readonly phase: TurnPhase;
+  readonly roundNumber: number;
+  readonly turnCount: number;
+  readonly waterLevel: number;
+  readonly suddenDeathActive: boolean;
+  readonly wind: {
+    readonly x: number;
+    readonly z: number;
+    readonly strength: number;
+    readonly angle: number;
+  };
+  readonly teams: readonly TeamState[];
+  readonly units: readonly UnitState[];
+  readonly projectiles: readonly ProjectileState[];
+  readonly mines: readonly MineState[];
+  readonly crates: readonly CrateState[];
+  readonly fireEmbers: readonly FireEmberState[];
+  readonly gasClouds: readonly GasCloudState[];
+  readonly activeTeamIndex: number;
+  readonly activeUnitId: string | null;
+  readonly turnTimer: number;
+  readonly retreatTimer: number;
+  readonly selectedWeapon: WeaponId;
+  readonly fuseSeconds: number;
+  readonly isCharging: boolean;
+  readonly chargeRatio: number;
+  readonly shotgunShotsLeft: number;
+  readonly activeTool: ActiveToolState | null;
+  readonly jetpackUsedThisTurn: boolean;
+  readonly homingTarget: Vec3 | null;
+  readonly winnerTeamIndex: number | null;
+  readonly isDraw: boolean;
+  readonly stats: MatchStats;
+  getActiveUnit(): UnitState | null;
+  getTeamTotalHp(teamIndex: number): number;
+  getViewerTeamIndex(): number | null;
+  getHazardFocusPoint(): Vec3 | null;
+  validateTeleportTarget(
+    hitPoint: Vec3,
+    hitNormal: Vec3,
+    viewerTeam: number | null,
+  ): { valid: boolean; landingPos: Vec3 };
+  getLocalTeamIndex(): number | null;
+  isLocalPlayerControllingTurn(): boolean;
+}

@@ -1,0 +1,1203 @@
+import { ROSTER } from '../sim/game/Roster';
+import type {
+  ActiveToolState,
+  BiomeId,
+  CpuDifficulty,
+  CrateState,
+  FireEmberState,
+  GasCloudState,
+  IslandPreset,
+  MapSizeId,
+  MatchConfig,
+  MatchStats,
+  MineState,
+  ProjectileState,
+  SimEvent,
+  TurnPhase,
+  UnitState,
+  Vec3,
+  WeaponId,
+} from '../sim/game/Types';
+import { WEAPONS } from '../sim/game/Weapons';
+
+export const MAX_WS_PAYLOAD_BYTES = 2_621_440;
+export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export const ROOM_CODE_LENGTH = 6;
+export const MAX_PLAYER_NAME_LEN = 20;
+export const MAX_TEAM_NAME_LEN = 20;
+
+export type RoomStatus = 'LOBBY' | 'PLAYING' | 'MATCH_OVER';
+
+export interface WindState {
+  x: number;
+  z: number;
+  strength: number;
+  angle: number;
+}
+
+export interface CustomMapSummary {
+  name: string;
+  mapSize: MapSizeId;
+  biome: BiomeId;
+  waterLevel: number;
+  spawnCount: number;
+  byteSize: number;
+}
+
+export interface RoomTeamSlotConfig {
+  kind: 'human' | 'cpu';
+  cpuDifficulty?: CpuDifficulty;
+}
+
+export interface RoomConfigPatch {
+  preset?: IslandPreset;
+  biome?: BiomeId;
+  mapSize?: MapSizeId;
+  seed?: string;
+  turnSeconds?: number;
+  suddenDeathRound?: number;
+  suddenDeathOneHp?: boolean;
+  crateIntervalTurns?: number;
+  fogOfWar?: boolean;
+  fogVisionRadius?: number;
+  teamSlots?: RoomTeamSlotConfig[];
+}
+
+export interface RoomConfigSummary {
+  preset: IslandPreset;
+  biome: BiomeId;
+  mapSize: MapSizeId;
+  seed: string;
+  turnSeconds: number;
+  suddenDeathRound: number;
+  suddenDeathOneHp: boolean;
+  crateIntervalTurns: number;
+  fogOfWar: boolean;
+  fogVisionRadius: number;
+}
+
+export interface RoomTeamSlotState {
+  teamIndex: number;
+  kind: 'human' | 'cpu';
+  cpuDifficulty: CpuDifficulty;
+  name: string;
+  color: string;
+  nations: string[];
+  playerId: string | null;
+}
+
+export interface RoomPlayerPublicState {
+  playerId: string;
+  name: string;
+  teamIndex: number | null;
+  isHost: boolean;
+  ready: boolean;
+  connected: boolean;
+  graceEndsAt: number | null;
+  cpuTakeover: boolean;
+  pendingHumanReclaim: boolean;
+}
+
+export interface RoomStatePayload {
+  roomCode: string;
+  status: RoomStatus;
+  hostPlayerId: string;
+  configSummary: RoomConfigSummary;
+  customMapSummary: CustomMapSummary | null;
+  teamSlots: RoomTeamSlotState[];
+  players: RoomPlayerPublicState[];
+}
+
+export interface TeamSnapshot {
+  index: number;
+  name: string;
+  color: string;
+  isCpu: boolean;
+  cpuDifficulty: CpuDifficulty;
+  ammo: Partial<Record<WeaponId, number>>;
+  nextUnitCursor: number;
+  totalHp: number;
+}
+
+export interface FilteredMatchSnapshot {
+  phase: TurnPhase;
+  roundNumber: number;
+  turnCount: number;
+  waterLevel: number;
+  suddenDeathActive: boolean;
+  wind: WindState;
+  teams: TeamSnapshot[];
+  units: UnitState[];
+  projectiles: ProjectileState[];
+  mines: MineState[];
+  crates: CrateState[];
+  fireEmbers: FireEmberState[];
+  gasClouds: GasCloudState[];
+  activeTeamIndex: number;
+  activeUnitId: string | null;
+  turnTimer: number;
+  retreatTimer: number;
+  selectedWeapon: WeaponId;
+  fuseSeconds: number;
+  isCharging: boolean;
+  chargeRatio: number;
+  shotgunShotsLeft: number;
+  activeTool: ActiveToolState | null;
+  jetpackUsedThisTurn: boolean;
+  homingTarget: Vec3 | null;
+  winnerTeamIndex: number | null;
+  isDraw: boolean;
+  stats: MatchStats;
+}
+
+export type MatchTerrainInit =
+  | {
+      kind: 'procedural';
+      seed: string;
+      preset: IslandPreset;
+      biome: BiomeId;
+      mapSize: MapSizeId;
+      waterLevel: number;
+    }
+  | {
+      kind: 'rle';
+      sizeX: number;
+      sizeY: number;
+      sizeZ: number;
+      voxelsRle: string;
+    };
+
+export interface ClientInputPayload {
+  seq: number;
+  moveX: number;
+  moveZ: number;
+  jumpPressed: boolean;
+  jumpHeld: boolean;
+  firePressed: boolean;
+  fireHeld: boolean;
+  aimMode: 'absolute' | 'delta';
+  aimYaw: number;
+  aimPitch: number;
+}
+
+export type ClientActionPayload =
+  | { kind: 'select_weapon'; weaponId: WeaponId }
+  | { kind: 'cycle_weapon'; delta: -1 | 1 }
+  | { kind: 'cycle_fuse' }
+  | { kind: 'skip_turn' }
+  | { kind: 'cancel_charge' }
+  | { kind: 'set_homing_target'; target: Vec3 }
+  | { kind: 'clear_homing_target' }
+  | { kind: 'detach_jetpack' }
+  | { kind: 'execute_teleport'; hitPoint: Vec3; hitNormal: Vec3 }
+  | { kind: 'fire_airstrike'; target: Vec3; sweepYaw: number }
+  | { kind: 'fire_napalm_strike'; target: Vec3; sweepYaw: number };
+
+export type ClientMessage =
+  | { type: 'create_room'; playerName: string }
+  | { type: 'join_room'; roomCode: string; playerName: string; reconnectToken?: string }
+  | { type: 'leave_room' }
+  | ({ type: 'update_room_config' } & RoomConfigPatch)
+  | { type: 'set_custom_map'; mapJson: string | null }
+  | { type: 'select_team'; teamIndex: number }
+  | { type: 'update_team_roster'; name?: string; nations?: string[] }
+  | { type: 'set_ready'; ready: boolean }
+  | { type: 'kick_player'; playerId: string }
+  | { type: 'start_match' }
+  | { type: 'rematch' }
+  | ({ type: 'input' } & ClientInputPayload)
+  | ({ type: 'action' } & ClientActionPayload)
+  | { type: 'ping'; clientTime: number };
+
+export type ServerMessage =
+  | {
+      type: 'session_assigned';
+      roomCode: string;
+      playerId: string;
+      reconnectToken: string;
+      localTeamIndex: number | null;
+    }
+  | ({ type: 'room_state' } & RoomStatePayload)
+  | {
+      type: 'match_init';
+      snapshotTick: number;
+      localTeamIndex: number;
+      config: MatchConfig;
+      terrain: MatchTerrainInit;
+      snapshot: FilteredMatchSnapshot;
+      fogRle: string | null;
+    }
+  | {
+      type: 'match_tick';
+      tick: number;
+      snapshot: FilteredMatchSnapshot;
+      events: SimEvent[];
+      voxelDeltas?: number[];
+      fogRle?: string;
+    }
+  | { type: 'notice'; text: string; level: 'info' | 'warn' }
+  | { type: 'error'; code: string; message: string }
+  | { type: 'pong'; clientTime: number };
+
+const ROOM_CODE_CHARS = new Set(ROOM_CODE_ALPHABET);
+const VALID_PRESETS = new Set<string>(['archipelago', 'twin_peaks', 'atoll', 'fortress_mesa']);
+const VALID_BIOMES = new Set<string>(['temperate', 'alpine', 'desert', 'volcanic']);
+const VALID_MAP_SIZES = new Set<string>(['small', 'medium', 'large']);
+const VALID_DIFFICULTIES = new Set<string>(['easy', 'normal', 'hard']);
+const VALID_ROOM_STATUSES = new Set<string>(['LOBBY', 'PLAYING', 'MATCH_OVER']);
+const VALID_PHASES = new Set<string>([
+  'CRATE_DROP',
+  'TURN_INTRO',
+  'ACTING',
+  'RETREAT',
+  'RESOLVING',
+  'TURN_END',
+  'MATCH_OVER',
+]);
+const VALID_EYE_STATES = new Set<string>(['idle', 'aiming', 'panic', 'hurt', 'dead']);
+const VALID_WEAPON_IDS = new Set<string>(Object.keys(WEAPONS));
+const VALID_NATION_IDS = new Set<string>(ROSTER.map((nation) => nation.id));
+const VALID_SIM_EVENT_TYPES = new Set<string>([
+  'EXPLOSION',
+  'UNIT_DAMAGED',
+  'UNIT_DROWNED',
+  'WEAPON_FIRED',
+  'SHOTGUN_TRACE',
+  'BAT_SWING',
+  'BOUNCE',
+  'SPLASH',
+  'JUMP',
+  'MINE_TRIGGERED',
+  'CRATE_COLLECTED',
+  'SUDDEN_DEATH',
+  'SPEECH',
+  'TURN_STARTED',
+  'MATCH_ENDED',
+  'HOLY_CHOIR',
+  'TOOL_TICK',
+  'TELEPORT',
+  'SNIPER_TRACE',
+  'POLAND_ROCKET_APEX',
+  'SMG_TRACE',
+  'MELEE_STRIKE',
+  'FIRE_SHATTER',
+  'GAS_RELEASE',
+  'FIRE_TICK',
+  'POISON_TICK',
+  'STICKY_ATTACH',
+]);
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function isFiniteNumber(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
+function isFiniteInRange(v: unknown, min: number, max: number): v is number {
+  return isFiniteNumber(v) && v >= min && v <= max;
+}
+
+function isIntInRange(v: unknown, min: number, max: number): v is number {
+  return isFiniteNumber(v) && Number.isInteger(v) && v >= min && v <= max;
+}
+
+function isVec3(v: unknown): v is Vec3 {
+  return isRecord(v) && isFiniteNumber(v.x) && isFiniteNumber(v.y) && isFiniteNumber(v.z);
+}
+
+function isStringArray(v: unknown): v is string[] {
+  return Array.isArray(v) && v.every((item) => typeof item === 'string');
+}
+
+function isWeaponId(v: unknown): v is WeaponId {
+  return typeof v === 'string' && VALID_WEAPON_IDS.has(v);
+}
+
+function isPreset(v: unknown): v is IslandPreset {
+  return typeof v === 'string' && VALID_PRESETS.has(v);
+}
+
+function isBiome(v: unknown): v is BiomeId {
+  return typeof v === 'string' && VALID_BIOMES.has(v);
+}
+
+function isMapSize(v: unknown): v is MapSizeId {
+  return typeof v === 'string' && VALID_MAP_SIZES.has(v);
+}
+
+function isCpuDifficulty(v: unknown): v is CpuDifficulty {
+  return typeof v === 'string' && VALID_DIFFICULTIES.has(v);
+}
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, v));
+}
+
+/**
+ * Trim, strip control characters, and bound display names to 1..maxLen characters.
+ */
+export function sanitizeDisplayName(
+  raw: unknown,
+  fallback: string,
+  maxLen = MAX_PLAYER_NAME_LEN,
+): string {
+  if (typeof raw !== 'string') return fallback;
+  const limit = Math.max(1, Math.floor(maxLen));
+  const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, '').trim();
+  if (cleaned.length === 0) return fallback;
+  const sliced = cleaned.slice(0, limit).trim();
+  return sliced.length > 0 ? sliced : fallback;
+}
+
+/**
+ * Check that `code` is an exact 6-character uppercase room code from `ROOM_CODE_ALPHABET`.
+ */
+export function isValidRoomCode(code: unknown): code is string {
+  if (typeof code !== 'string' || code.length !== ROOM_CODE_LENGTH) return false;
+  for (let i = 0; i < code.length; i++) {
+    if (!ROOM_CODE_CHARS.has(code[i])) return false;
+  }
+  return true;
+}
+
+function parseRawEnvelope(
+  raw: string,
+): { ok: true; obj: Record<string, unknown> & { type: string } } | { ok: false; error: string } {
+  if (typeof raw !== 'string') {
+    return { ok: false, error: 'Payload must be a string' };
+  }
+  if (raw.length > MAX_WS_PAYLOAD_BYTES) {
+    return { ok: false, error: 'Payload exceeds max WebSocket size' };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { ok: false, error: 'Malformed JSON' };
+  }
+  if (!isRecord(parsed) || typeof parsed.type !== 'string') {
+    return { ok: false, error: 'Message must be an object with a string type' };
+  }
+  return { ok: true, obj: parsed as Record<string, unknown> & { type: string } };
+}
+
+function parseRoomConfigPatch(
+  obj: Record<string, unknown>,
+): { ok: true; patch: RoomConfigPatch } | { ok: false; error: string } {
+  const patch: RoomConfigPatch = {};
+
+  if (obj.preset !== undefined) {
+    if (!isPreset(obj.preset)) return { ok: false, error: 'Invalid preset' };
+    patch.preset = obj.preset;
+  }
+  if (obj.biome !== undefined) {
+    if (!isBiome(obj.biome)) return { ok: false, error: 'Invalid biome' };
+    patch.biome = obj.biome;
+  }
+  if (obj.mapSize !== undefined) {
+    if (!isMapSize(obj.mapSize)) return { ok: false, error: 'Invalid mapSize' };
+    patch.mapSize = obj.mapSize;
+  }
+  if (obj.seed !== undefined) {
+    if (typeof obj.seed !== 'string' || obj.seed.length > 64) {
+      return { ok: false, error: 'Invalid seed' };
+    }
+    patch.seed = obj.seed;
+  }
+  if (obj.turnSeconds !== undefined) {
+    if (!isFiniteInRange(obj.turnSeconds, 10, 120)) {
+      return { ok: false, error: 'Invalid turnSeconds' };
+    }
+    patch.turnSeconds = obj.turnSeconds;
+  }
+  if (obj.suddenDeathRound !== undefined) {
+    if (!isIntInRange(obj.suddenDeathRound, 0, 50)) {
+      return { ok: false, error: 'Invalid suddenDeathRound' };
+    }
+    patch.suddenDeathRound = obj.suddenDeathRound;
+  }
+  if (obj.suddenDeathOneHp !== undefined) {
+    if (typeof obj.suddenDeathOneHp !== 'boolean') {
+      return { ok: false, error: 'Invalid suddenDeathOneHp' };
+    }
+    patch.suddenDeathOneHp = obj.suddenDeathOneHp;
+  }
+  if (obj.crateIntervalTurns !== undefined) {
+    if (!isIntInRange(obj.crateIntervalTurns, 0, 20)) {
+      return { ok: false, error: 'Invalid crateIntervalTurns' };
+    }
+    patch.crateIntervalTurns = obj.crateIntervalTurns;
+  }
+  if (obj.fogOfWar !== undefined) {
+    if (typeof obj.fogOfWar !== 'boolean') {
+      return { ok: false, error: 'Invalid fogOfWar' };
+    }
+    patch.fogOfWar = obj.fogOfWar;
+  }
+  if (obj.fogVisionRadius !== undefined) {
+    if (!isFiniteInRange(obj.fogVisionRadius, 10, 96)) {
+      return { ok: false, error: 'Invalid fogVisionRadius' };
+    }
+    patch.fogVisionRadius = obj.fogVisionRadius;
+  }
+  if (obj.teamSlots !== undefined) {
+    if (!Array.isArray(obj.teamSlots) || obj.teamSlots.length < 2 || obj.teamSlots.length > 4) {
+      return { ok: false, error: 'Invalid teamSlots length' };
+    }
+    const slots: RoomTeamSlotConfig[] = [];
+    for (const rawSlot of obj.teamSlots) {
+      if (!isRecord(rawSlot) || (rawSlot.kind !== 'human' && rawSlot.kind !== 'cpu')) {
+        return { ok: false, error: 'Invalid teamSlot kind' };
+      }
+      if (rawSlot.cpuDifficulty !== undefined && !isCpuDifficulty(rawSlot.cpuDifficulty)) {
+        return { ok: false, error: 'Invalid teamSlot cpuDifficulty' };
+      }
+      slots.push(
+        rawSlot.cpuDifficulty !== undefined
+          ? { kind: rawSlot.kind, cpuDifficulty: rawSlot.cpuDifficulty }
+          : { kind: rawSlot.kind },
+      );
+    }
+    patch.teamSlots = slots;
+  }
+
+  return { ok: true, patch };
+}
+
+function parseClientAction(
+  obj: Record<string, unknown>,
+): { ok: true; action: ClientActionPayload } | { ok: false; error: string } {
+  switch (obj.kind) {
+    case 'select_weapon':
+      if (!isWeaponId(obj.weaponId)) return { ok: false, error: 'Unknown weaponId' };
+      return { ok: true, action: { kind: 'select_weapon', weaponId: obj.weaponId } };
+    case 'cycle_weapon':
+      if (obj.delta !== -1 && obj.delta !== 1) return { ok: false, error: 'Invalid cycle delta' };
+      return { ok: true, action: { kind: 'cycle_weapon', delta: obj.delta } };
+    case 'cycle_fuse':
+      return { ok: true, action: { kind: 'cycle_fuse' } };
+    case 'skip_turn':
+      return { ok: true, action: { kind: 'skip_turn' } };
+    case 'cancel_charge':
+      return { ok: true, action: { kind: 'cancel_charge' } };
+    case 'set_homing_target':
+      if (!isVec3(obj.target)) return { ok: false, error: 'Invalid homing target' };
+      return { ok: true, action: { kind: 'set_homing_target', target: obj.target } };
+    case 'clear_homing_target':
+      return { ok: true, action: { kind: 'clear_homing_target' } };
+    case 'detach_jetpack':
+      return { ok: true, action: { kind: 'detach_jetpack' } };
+    case 'execute_teleport':
+      if (!isVec3(obj.hitPoint) || !isVec3(obj.hitNormal)) {
+        return { ok: false, error: 'Invalid teleport coordinates' };
+      }
+      return {
+        ok: true,
+        action: { kind: 'execute_teleport', hitPoint: obj.hitPoint, hitNormal: obj.hitNormal },
+      };
+    case 'fire_airstrike':
+      if (!isVec3(obj.target) || !isFiniteNumber(obj.sweepYaw) || Math.abs(obj.sweepYaw) > 100) {
+        return { ok: false, error: 'Invalid airstrike parameters' };
+      }
+      return {
+        ok: true,
+        action: { kind: 'fire_airstrike', target: obj.target, sweepYaw: obj.sweepYaw },
+      };
+    case 'fire_napalm_strike':
+      if (!isVec3(obj.target) || !isFiniteNumber(obj.sweepYaw) || Math.abs(obj.sweepYaw) > 100) {
+        return { ok: false, error: 'Invalid napalm strike parameters' };
+      }
+      return {
+        ok: true,
+        action: { kind: 'fire_napalm_strike', target: obj.target, sweepYaw: obj.sweepYaw },
+      };
+    default:
+      return { ok: false, error: 'Unknown action kind' };
+  }
+}
+
+/**
+ * Parse and strictly validate an incoming client WebSocket JSON frame.
+ */
+export function parseClientMessage(
+  raw: string,
+): { ok: true; msg: ClientMessage } | { ok: false; error: string } {
+  const env = parseRawEnvelope(raw);
+  if (!env.ok) return env;
+  const obj = env.obj;
+
+  switch (obj.type) {
+    case 'create_room': {
+      if (typeof obj.playerName !== 'string') {
+        return { ok: false, error: 'playerName must be a string' };
+      }
+      return {
+        ok: true,
+        msg: {
+          type: 'create_room',
+          playerName: sanitizeDisplayName(obj.playerName, 'Player', MAX_PLAYER_NAME_LEN),
+        },
+      };
+    }
+
+    case 'join_room': {
+      if (typeof obj.roomCode !== 'string') {
+        return { ok: false, error: 'roomCode must be a string' };
+      }
+      const roomCode = obj.roomCode.trim().toUpperCase();
+      if (!isValidRoomCode(roomCode)) {
+        return { ok: false, error: 'Invalid roomCode' };
+      }
+      if (typeof obj.playerName !== 'string') {
+        return { ok: false, error: 'playerName must be a string' };
+      }
+      if (
+        obj.reconnectToken !== undefined &&
+        (typeof obj.reconnectToken !== 'string' ||
+          obj.reconnectToken.length === 0 ||
+          obj.reconnectToken.length > 256)
+      ) {
+        return { ok: false, error: 'Invalid reconnectToken' };
+      }
+      const playerName = sanitizeDisplayName(obj.playerName, 'Player', MAX_PLAYER_NAME_LEN);
+      return {
+        ok: true,
+        msg:
+          obj.reconnectToken !== undefined
+            ? { type: 'join_room', roomCode, playerName, reconnectToken: obj.reconnectToken }
+            : { type: 'join_room', roomCode, playerName },
+      };
+    }
+
+    case 'leave_room':
+      return { ok: true, msg: { type: 'leave_room' } };
+
+    case 'update_room_config': {
+      const patchRes = parseRoomConfigPatch(obj);
+      if (!patchRes.ok) return patchRes;
+      return { ok: true, msg: { type: 'update_room_config', ...patchRes.patch } };
+    }
+
+    case 'set_custom_map': {
+      if (obj.mapJson !== null && typeof obj.mapJson !== 'string') {
+        return { ok: false, error: 'mapJson must be a string or null' };
+      }
+      return { ok: true, msg: { type: 'set_custom_map', mapJson: obj.mapJson } };
+    }
+
+    case 'select_team': {
+      if (!isIntInRange(obj.teamIndex, 0, 3)) {
+        return { ok: false, error: 'Invalid teamIndex' };
+      }
+      return { ok: true, msg: { type: 'select_team', teamIndex: obj.teamIndex } };
+    }
+
+    case 'update_team_roster': {
+      const msg: { type: 'update_team_roster'; name?: string; nations?: string[] } = {
+        type: 'update_team_roster',
+      };
+      if (obj.name !== undefined) {
+        if (typeof obj.name !== 'string') return { ok: false, error: 'Invalid team name' };
+        msg.name = sanitizeDisplayName(obj.name, 'Team', MAX_TEAM_NAME_LEN);
+      }
+      if (obj.nations !== undefined) {
+        if (
+          !Array.isArray(obj.nations) ||
+          obj.nations.length < 1 ||
+          obj.nations.length > 5 ||
+          !obj.nations.every((id) => typeof id === 'string' && VALID_NATION_IDS.has(id))
+        ) {
+          return { ok: false, error: 'Invalid nations list' };
+        }
+        msg.nations = obj.nations as string[];
+      }
+      return { ok: true, msg };
+    }
+
+    case 'set_ready': {
+      if (typeof obj.ready !== 'boolean') return { ok: false, error: 'ready must be boolean' };
+      return { ok: true, msg: { type: 'set_ready', ready: obj.ready } };
+    }
+
+    case 'kick_player': {
+      if (
+        typeof obj.playerId !== 'string' ||
+        obj.playerId.trim().length === 0 ||
+        obj.playerId.length > 128
+      ) {
+        return { ok: false, error: 'Invalid playerId' };
+      }
+      return { ok: true, msg: { type: 'kick_player', playerId: obj.playerId } };
+    }
+
+    case 'start_match':
+      return { ok: true, msg: { type: 'start_match' } };
+
+    case 'rematch':
+      return { ok: true, msg: { type: 'rematch' } };
+
+    case 'input': {
+      if (
+        !isIntInRange(obj.seq, 0, Number.MAX_SAFE_INTEGER) ||
+        !isFiniteNumber(obj.moveX) ||
+        !isFiniteNumber(obj.moveZ) ||
+        typeof obj.jumpPressed !== 'boolean' ||
+        typeof obj.jumpHeld !== 'boolean' ||
+        typeof obj.firePressed !== 'boolean' ||
+        typeof obj.fireHeld !== 'boolean' ||
+        (obj.aimMode !== 'absolute' && obj.aimMode !== 'delta') ||
+        !isFiniteNumber(obj.aimYaw) ||
+        Math.abs(obj.aimYaw) > 100 ||
+        !isFiniteNumber(obj.aimPitch) ||
+        Math.abs(obj.aimPitch) > 100
+      ) {
+        return { ok: false, error: 'Invalid input payload' };
+      }
+      return {
+        ok: true,
+        msg: {
+          type: 'input',
+          seq: obj.seq,
+          moveX: clamp(obj.moveX, -1, 1),
+          moveZ: clamp(obj.moveZ, -1, 1),
+          jumpPressed: obj.jumpPressed,
+          jumpHeld: obj.jumpHeld,
+          firePressed: obj.firePressed,
+          fireHeld: obj.fireHeld,
+          aimMode: obj.aimMode,
+          aimYaw: obj.aimYaw,
+          aimPitch: obj.aimPitch,
+        },
+      };
+    }
+
+    case 'action': {
+      const actionRes = parseClientAction(obj);
+      if (!actionRes.ok) return actionRes;
+      return { ok: true, msg: { type: 'action', ...actionRes.action } };
+    }
+
+    case 'ping': {
+      if (!isFiniteNumber(obj.clientTime)) {
+        return { ok: false, error: 'Invalid clientTime' };
+      }
+      return { ok: true, msg: { type: 'ping', clientTime: obj.clientTime } };
+    }
+
+    default:
+      return { ok: false, error: `Unknown client message type: ${obj.type}` };
+  }
+}
+
+function validateRoomStatePayload(obj: Record<string, unknown>): obj is Record<string, unknown> &
+  RoomStatePayload {
+  if (!isValidRoomCode(obj.roomCode)) return false;
+  if (typeof obj.status !== 'string' || !VALID_ROOM_STATUSES.has(obj.status)) return false;
+  if (typeof obj.hostPlayerId !== 'string' || obj.hostPlayerId.length === 0) return false;
+
+  const cfg = obj.configSummary;
+  if (
+    !isRecord(cfg) ||
+    !isPreset(cfg.preset) ||
+    !isBiome(cfg.biome) ||
+    !isMapSize(cfg.mapSize) ||
+    typeof cfg.seed !== 'string' ||
+    !isFiniteNumber(cfg.turnSeconds) ||
+    !isFiniteNumber(cfg.suddenDeathRound) ||
+    typeof cfg.suddenDeathOneHp !== 'boolean' ||
+    !isFiniteNumber(cfg.crateIntervalTurns) ||
+    typeof cfg.fogOfWar !== 'boolean' ||
+    !isFiniteNumber(cfg.fogVisionRadius)
+  ) {
+    return false;
+  }
+
+  if (obj.customMapSummary !== null) {
+    const map = obj.customMapSummary;
+    if (
+      !isRecord(map) ||
+      typeof map.name !== 'string' ||
+      !isMapSize(map.mapSize) ||
+      !isBiome(map.biome) ||
+      !isFiniteNumber(map.waterLevel) ||
+      !isFiniteNumber(map.spawnCount) ||
+      !isFiniteNumber(map.byteSize)
+    ) {
+      return false;
+    }
+  }
+
+  if (!Array.isArray(obj.teamSlots) || obj.teamSlots.length < 2 || obj.teamSlots.length > 4) {
+    return false;
+  }
+  for (const slot of obj.teamSlots) {
+    if (
+      !isRecord(slot) ||
+      !isIntInRange(slot.teamIndex, 0, 3) ||
+      (slot.kind !== 'human' && slot.kind !== 'cpu') ||
+      !isCpuDifficulty(slot.cpuDifficulty) ||
+      typeof slot.name !== 'string' ||
+      typeof slot.color !== 'string' ||
+      !isStringArray(slot.nations) ||
+      (slot.playerId !== null && typeof slot.playerId !== 'string')
+    ) {
+      return false;
+    }
+  }
+
+  if (!Array.isArray(obj.players)) return false;
+  for (const player of obj.players) {
+    if (
+      !isRecord(player) ||
+      typeof player.playerId !== 'string' ||
+      typeof player.name !== 'string' ||
+      (player.teamIndex !== null && !isIntInRange(player.teamIndex, 0, 3)) ||
+      typeof player.isHost !== 'boolean' ||
+      typeof player.ready !== 'boolean' ||
+      typeof player.connected !== 'boolean' ||
+      (player.graceEndsAt !== null && !isFiniteNumber(player.graceEndsAt)) ||
+      typeof player.cpuTakeover !== 'boolean' ||
+      typeof player.pendingHumanReclaim !== 'boolean'
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function validateMatchConfig(raw: unknown): raw is MatchConfig {
+  if (
+    !isRecord(raw) ||
+    typeof raw.seed !== 'string' ||
+    !isPreset(raw.preset) ||
+    !isBiome(raw.biome) ||
+    !isFiniteNumber(raw.turnSeconds) ||
+    !isFiniteNumber(raw.suddenDeathRound) ||
+    typeof raw.suddenDeathOneHp !== 'boolean' ||
+    !isFiniteNumber(raw.crateIntervalTurns) ||
+    !Array.isArray(raw.teams) ||
+    raw.teams.length < 2 ||
+    raw.teams.length > 4
+  ) {
+    return false;
+  }
+  if (raw.mapSize !== undefined && !isMapSize(raw.mapSize)) return false;
+  if (raw.customWaterLevel !== undefined && !isFiniteNumber(raw.customWaterLevel)) return false;
+  if (raw.customMapId !== undefined && typeof raw.customMapId !== 'string') return false;
+  if (raw.customMapName !== undefined && typeof raw.customMapName !== 'string') return false;
+  if (raw.fogOfWar !== undefined && typeof raw.fogOfWar !== 'boolean') return false;
+  if (raw.fogVisionRadius !== undefined && !isFiniteNumber(raw.fogVisionRadius)) return false;
+  if (raw.customSpawns !== undefined) {
+    if (!Array.isArray(raw.customSpawns)) return false;
+    for (const sp of raw.customSpawns) {
+      if (
+        !isRecord(sp) ||
+        typeof sp.id !== 'string' ||
+        !isFiniteNumber(sp.x) ||
+        !isFiniteNumber(sp.y) ||
+        !isFiniteNumber(sp.z) ||
+        (sp.teamIndex !== null && !isIntInRange(sp.teamIndex, 0, 3))
+      ) {
+        return false;
+      }
+    }
+  }
+  for (const team of raw.teams) {
+    if (
+      !isRecord(team) ||
+      typeof team.name !== 'string' ||
+      typeof team.color !== 'string' ||
+      typeof team.isCpu !== 'boolean' ||
+      !isCpuDifficulty(team.cpuDifficulty) ||
+      !isStringArray(team.nations)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function validateTerrainInit(raw: unknown): raw is MatchTerrainInit {
+  if (!isRecord(raw) || typeof raw.kind !== 'string') return false;
+  if (raw.kind === 'procedural') {
+    return (
+      typeof raw.seed === 'string' &&
+      isPreset(raw.preset) &&
+      isBiome(raw.biome) &&
+      isMapSize(raw.mapSize) &&
+      isFiniteNumber(raw.waterLevel)
+    );
+  }
+  if (raw.kind === 'rle') {
+    return (
+      isIntInRange(raw.sizeX, 1, 1024) &&
+      isIntInRange(raw.sizeY, 1, 1024) &&
+      isIntInRange(raw.sizeZ, 1, 1024) &&
+      typeof raw.voxelsRle === 'string'
+    );
+  }
+  return false;
+}
+
+function normalizeTeamAmmo(raw: unknown): Partial<Record<WeaponId, number>> | null {
+  if (!isRecord(raw)) return null;
+  const normalized: Partial<Record<WeaponId, number>> = {};
+  for (const [key, val] of Object.entries(raw)) {
+    if (!isWeaponId(key)) return null;
+    if (val === null) {
+      // JSON.stringify(Infinity) produces null; restore Infinity on receive.
+      normalized[key] = Infinity;
+    } else if (isFiniteNumber(val) && val >= 0) {
+      normalized[key] = val;
+    } else {
+      return null;
+    }
+  }
+  return normalized;
+}
+
+function validateUnitState(raw: unknown): raw is UnitState {
+  return (
+    isRecord(raw) &&
+    typeof raw.id === 'string' &&
+    isIntInRange(raw.teamIndex, 0, 3) &&
+    typeof raw.nationId === 'string' &&
+    typeof raw.name === 'string' &&
+    isFiniteNumber(raw.hp) &&
+    isFiniteNumber(raw.maxHp) &&
+    typeof raw.alive === 'boolean' &&
+    typeof raw.poisoned === 'boolean' &&
+    isVec3(raw.pos) &&
+    isVec3(raw.vel) &&
+    isFiniteNumber(raw.yaw) &&
+    isFiniteNumber(raw.aimYaw) &&
+    isFiniteNumber(raw.aimPitch) &&
+    typeof raw.grounded === 'boolean' &&
+    typeof raw.settled === 'boolean' &&
+    isFiniteNumber(raw.sleepTimer) &&
+    isFiniteNumber(raw.fallStartY) &&
+    typeof raw.eyeState === 'string' &&
+    VALID_EYE_STATES.has(raw.eyeState) &&
+    isFiniteNumber(raw.hurtTimer) &&
+    isFiniteNumber(raw.capsuleRadius) &&
+    isFiniteNumber(raw.capsuleHeight)
+  );
+}
+
+function validateProjectileState(raw: unknown): raw is ProjectileState {
+  if (
+    !isRecord(raw) ||
+    typeof raw.id !== 'string' ||
+    !isWeaponId(raw.weaponId) ||
+    typeof raw.ownerId !== 'string' ||
+    !isVec3(raw.pos) ||
+    !isVec3(raw.vel) ||
+    !isFiniteNumber(raw.fuse) ||
+    !isFiniteNumber(raw.age) ||
+    typeof raw.bounces !== 'boolean' ||
+    !isFiniteNumber(raw.windFactor) ||
+    !isFiniteNumber(raw.blastRadius) ||
+    !isFiniteNumber(raw.maxDamage)
+  ) {
+    return false;
+  }
+  if (raw.homingTarget !== undefined && !isVec3(raw.homingTarget)) return false;
+  if (raw.polandTarget !== undefined && !isVec3(raw.polandTarget)) return false;
+  if (raw.stuckVoxel !== undefined && !isVec3(raw.stuckVoxel)) return false;
+  return true;
+}
+
+function validateMineState(raw: unknown): raw is MineState {
+  return (
+    isRecord(raw) &&
+    typeof raw.id === 'string' &&
+    typeof raw.ownerId === 'string' &&
+    isVec3(raw.pos) &&
+    isVec3(raw.vel) &&
+    typeof raw.armed === 'boolean' &&
+    isFiniteNumber(raw.armTimer) &&
+    typeof raw.triggered === 'boolean' &&
+    isFiniteNumber(raw.fuseTimer) &&
+    typeof raw.grounded === 'boolean'
+  );
+}
+
+function validateCrateState(raw: unknown): raw is CrateState {
+  if (
+    !isRecord(raw) ||
+    typeof raw.id !== 'string' ||
+    (raw.kind !== 'health' && raw.kind !== 'weapon') ||
+    !isVec3(raw.pos) ||
+    !isVec3(raw.vel) ||
+    typeof raw.parachuting !== 'boolean' ||
+    typeof raw.grounded !== 'boolean'
+  ) {
+    return false;
+  }
+  if (raw.weaponId !== undefined && !isWeaponId(raw.weaponId)) return false;
+  return true;
+}
+
+function validateFireEmberState(raw: unknown): raw is FireEmberState {
+  return (
+    isRecord(raw) &&
+    typeof raw.id === 'string' &&
+    isIntInRange(raw.ownerTeamIndex, 0, 3) &&
+    isVec3(raw.pos) &&
+    isVec3(raw.vel) &&
+    isFiniteNumber(raw.life) &&
+    isFiniteNumber(raw.maxLife) &&
+    typeof raw.grounded === 'boolean' &&
+    (raw.lastScorchedKey === null || typeof raw.lastScorchedKey === 'string') &&
+    isRecord(raw.burnCooldowns)
+  );
+}
+
+function validateGasCloudState(raw: unknown): raw is GasCloudState {
+  return (
+    isRecord(raw) &&
+    typeof raw.id === 'string' &&
+    isIntInRange(raw.ownerTeamIndex, 0, 3) &&
+    isVec3(raw.pos) &&
+    isFiniteNumber(raw.radius) &&
+    isFiniteNumber(raw.life) &&
+    isFiniteNumber(raw.maxLife) &&
+    isStringArray(raw.affectedUnitIds)
+  );
+}
+
+function validateActiveToolState(raw: unknown): raw is ActiveToolState {
+  if (!isRecord(raw) || typeof raw.kind !== 'string') return false;
+  switch (raw.kind) {
+    case 'blowtorch':
+      return (
+        isFiniteNumber(raw.timeLeft) &&
+        isFiniteNumber(raw.maxTime) &&
+        isFiniteNumber(raw.distSinceCarve) &&
+        isRecord(raw.burnCooldowns)
+      );
+    case 'drill':
+      return (
+        isFiniteNumber(raw.timeLeft) &&
+        isFiniteNumber(raw.maxTime) &&
+        isFiniteNumber(raw.distSinceCarve)
+      );
+    case 'jetpack':
+      return (
+        isFiniteNumber(raw.fuel) &&
+        isFiniteNumber(raw.maxFuel) &&
+        typeof raw.thrusting === 'boolean'
+      );
+    case 'smg':
+      return (
+        isFiniteNumber(raw.shotsRemaining) &&
+        isFiniteNumber(raw.shotCooldown) &&
+        isFiniteNumber(raw.shotsFired)
+      );
+    default:
+      return false;
+  }
+}
+
+function validateSnapshot(raw: unknown): raw is FilteredMatchSnapshot {
+  if (
+    !isRecord(raw) ||
+    typeof raw.phase !== 'string' ||
+    !VALID_PHASES.has(raw.phase) ||
+    !isFiniteNumber(raw.roundNumber) ||
+    !isFiniteNumber(raw.turnCount) ||
+    !isFiniteNumber(raw.waterLevel) ||
+    typeof raw.suddenDeathActive !== 'boolean' ||
+    !isRecord(raw.wind) ||
+    !isFiniteNumber(raw.wind.x) ||
+    !isFiniteNumber(raw.wind.z) ||
+    !isFiniteNumber(raw.wind.strength) ||
+    !isFiniteNumber(raw.wind.angle) ||
+    !Array.isArray(raw.teams) ||
+    !Array.isArray(raw.units) ||
+    !Array.isArray(raw.projectiles) ||
+    !Array.isArray(raw.mines) ||
+    !Array.isArray(raw.crates) ||
+    !Array.isArray(raw.fireEmbers) ||
+    !Array.isArray(raw.gasClouds) ||
+    !isIntInRange(raw.activeTeamIndex, 0, 3) ||
+    (raw.activeUnitId !== null && typeof raw.activeUnitId !== 'string') ||
+    !isFiniteNumber(raw.turnTimer) ||
+    !isFiniteNumber(raw.retreatTimer) ||
+    !isWeaponId(raw.selectedWeapon) ||
+    !isFiniteNumber(raw.fuseSeconds) ||
+    typeof raw.isCharging !== 'boolean' ||
+    !isFiniteNumber(raw.chargeRatio) ||
+    !isFiniteNumber(raw.shotgunShotsLeft) ||
+    (raw.activeTool !== null && !validateActiveToolState(raw.activeTool)) ||
+    typeof raw.jetpackUsedThisTurn !== 'boolean' ||
+    (raw.homingTarget !== null && !isVec3(raw.homingTarget)) ||
+    (raw.winnerTeamIndex !== null && !isIntInRange(raw.winnerTeamIndex, 0, 3)) ||
+    typeof raw.isDraw !== 'boolean'
+  ) {
+    return false;
+  }
+
+  for (const team of raw.teams) {
+    if (
+      !isRecord(team) ||
+      !isIntInRange(team.index, 0, 3) ||
+      typeof team.name !== 'string' ||
+      typeof team.color !== 'string' ||
+      typeof team.isCpu !== 'boolean' ||
+      !isCpuDifficulty(team.cpuDifficulty) ||
+      !isFiniteNumber(team.nextUnitCursor) ||
+      !isFiniteNumber(team.totalHp)
+    ) {
+      return false;
+    }
+    const normalizedAmmo = normalizeTeamAmmo(team.ammo);
+    if (!normalizedAmmo) return false;
+    team.ammo = normalizedAmmo;
+  }
+
+  if (
+    !raw.units.every(validateUnitState) ||
+    !raw.projectiles.every(validateProjectileState) ||
+    !raw.mines.every(validateMineState) ||
+    !raw.crates.every(validateCrateState) ||
+    !raw.fireEmbers.every(validateFireEmberState) ||
+    !raw.gasClouds.every(validateGasCloudState)
+  ) {
+    return false;
+  }
+
+  const stats = raw.stats;
+  if (
+    !isRecord(stats) ||
+    !Array.isArray(stats.totalDamageByTeam) ||
+    !stats.totalDamageByTeam.every(isFiniteNumber) ||
+    !isRecord(stats.biggestSingleHit) ||
+    typeof stats.biggestSingleHit.unitName !== 'string' ||
+    !isFiniteNumber(stats.biggestSingleHit.damage) ||
+    !isFiniteNumber(stats.drownings) ||
+    !isFiniteNumber(stats.shotsFired) ||
+    !isFiniteNumber(stats.cratesCollected)
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+function validateSimEvent(raw: unknown): raw is SimEvent {
+  if (!isRecord(raw) || typeof raw.type !== 'string' || !VALID_SIM_EVENT_TYPES.has(raw.type)) {
+    return false;
+  }
+  if (raw.pos !== undefined && !isVec3(raw.pos)) return false;
+  if (raw.from !== undefined && !isVec3(raw.from)) return false;
+  if (raw.to !== undefined && !isVec3(raw.to)) return false;
+  if (raw.dir !== undefined && !isVec3(raw.dir)) return false;
+  if (raw.rubble !== undefined && (!Array.isArray(raw.rubble) || !raw.rubble.every(isVec3))) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Parse and validate an incoming server WebSocket JSON frame.
+ */
+export function parseServerMessage(
+  raw: string,
+): { ok: true; msg: ServerMessage } | { ok: false; error: string } {
+  const env = parseRawEnvelope(raw);
+  if (!env.ok) return env;
+  const obj = env.obj;
+
+  switch (obj.type) {
+    case 'session_assigned': {
+      if (
+        !isValidRoomCode(obj.roomCode) ||
+        typeof obj.playerId !== 'string' ||
+        obj.playerId.length === 0 ||
+        typeof obj.reconnectToken !== 'string' ||
+        obj.reconnectToken.length === 0 ||
+        (obj.localTeamIndex !== null && !isIntInRange(obj.localTeamIndex, 0, 3))
+      ) {
+        return { ok: false, error: 'Invalid session_assigned payload' };
+      }
+      return { ok: true, msg: obj as unknown as ServerMessage };
+    }
+
+    case 'room_state': {
+      if (!validateRoomStatePayload(obj)) {
+        return { ok: false, error: 'Invalid room_state payload' };
+      }
+      return { ok: true, msg: obj as unknown as ServerMessage };
+    }
+
+    case 'match_init': {
+      if (
+        !isIntInRange(obj.snapshotTick, 0, Number.MAX_SAFE_INTEGER) ||
+        !isIntInRange(obj.localTeamIndex, 0, 3) ||
+        !validateMatchConfig(obj.config) ||
+        !validateTerrainInit(obj.terrain) ||
+        !validateSnapshot(obj.snapshot) ||
+        (obj.fogRle !== null && typeof obj.fogRle !== 'string')
+      ) {
+        return { ok: false, error: 'Invalid match_init payload' };
+      }
+      return { ok: true, msg: obj as unknown as ServerMessage };
+    }
+
+    case 'match_tick': {
+      if (
+        !isIntInRange(obj.tick, 0, Number.MAX_SAFE_INTEGER) ||
+        !validateSnapshot(obj.snapshot) ||
+        !Array.isArray(obj.events) ||
+        !obj.events.every(validateSimEvent)
+      ) {
+        return { ok: false, error: 'Invalid match_tick payload' };
+      }
+      if (obj.voxelDeltas !== undefined) {
+        if (
+          !Array.isArray(obj.voxelDeltas) ||
+          obj.voxelDeltas.length % 2 !== 0 ||
+          !obj.voxelDeltas.every((n) => isIntInRange(n, 0, Number.MAX_SAFE_INTEGER))
+        ) {
+          return { ok: false, error: 'Invalid voxelDeltas' };
+        }
+      }
+      if (obj.fogRle !== undefined && typeof obj.fogRle !== 'string') {
+        return { ok: false, error: 'Invalid fogRle' };
+      }
+      return { ok: true, msg: obj as unknown as ServerMessage };
+    }
+
+    case 'notice': {
+      if (typeof obj.text !== 'string' || (obj.level !== 'info' && obj.level !== 'warn')) {
+        return { ok: false, error: 'Invalid notice payload' };
+      }
+      return { ok: true, msg: { type: 'notice', text: obj.text, level: obj.level } };
+    }
+
+    case 'error': {
+      if (
+        typeof obj.code !== 'string' ||
+        obj.code.length === 0 ||
+        typeof obj.message !== 'string'
+      ) {
+        return { ok: false, error: 'Invalid error payload' };
+      }
+      return { ok: true, msg: { type: 'error', code: obj.code, message: obj.message } };
+    }
+
+    case 'pong': {
+      if (!isFiniteNumber(obj.clientTime)) {
+        return { ok: false, error: 'Invalid pong payload' };
+      }
+      return { ok: true, msg: { type: 'pong', clientTime: obj.clientTime } };
+    }
+
+    default:
+      return { ok: false, error: `Unknown server message type: ${obj.type}` };
+  }
+}

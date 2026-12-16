@@ -7,6 +7,7 @@ import {
   GRID_Z,
   VoxelMaterial,
   type MatchConfig,
+  type MatchView,
   type SimEvent,
   type Vec3,
 } from '../../src/sim/game/Types';
@@ -771,5 +772,60 @@ describe('EffectsRenderer', () => {
     expect(vfxGroup.children.length).toBe(0);
 
     expect(() => fx.dispose()).not.toThrow();
+  });
+
+  it('hides 3D aim arrow and trajectory dots on remote human turns when isLocalPlayerControllingTurn() is false', () => {
+    const grid = createFlatGrid(14);
+    const engine = new MatchEngine(createTestConfig(), grid);
+    engine.phase = 'ACTING';
+    engine.selectedWeapon = 'bazooka';
+
+    const fx = new EffectsRenderer();
+    const remoteView: MatchView = {
+      config: engine.config,
+      grid: engine.grid,
+      fog: engine.fog,
+      phase: engine.phase,
+      roundNumber: engine.roundNumber,
+      turnCount: engine.turnCount,
+      waterLevel: engine.waterLevel,
+      suddenDeathActive: engine.suddenDeathActive,
+      wind: engine.wind,
+      teams: engine.teams,
+      units: engine.units,
+      projectiles: engine.projectiles,
+      mines: engine.mines,
+      crates: engine.crates,
+      fireEmbers: engine.fireEmbers,
+      gasClouds: engine.gasClouds,
+      activeTeamIndex: engine.activeTeamIndex,
+      activeUnitId: engine.activeUnitId,
+      turnTimer: engine.turnTimer,
+      retreatTimer: engine.retreatTimer,
+      selectedWeapon: engine.selectedWeapon,
+      fuseSeconds: engine.fuseSeconds,
+      isCharging: engine.isCharging,
+      chargeRatio: engine.chargeRatio,
+      shotgunShotsLeft: engine.shotgunShotsLeft,
+      activeTool: engine.activeTool,
+      jetpackUsedThisTurn: engine.jetpackUsedThisTurn,
+      homingTarget: engine.homingTarget,
+      winnerTeamIndex: engine.winnerTeamIndex,
+      isDraw: engine.isDraw,
+      stats: engine.stats,
+      getActiveUnit: () => engine.getActiveUnit(),
+      getTeamTotalHp: (idx) => engine.getTeamTotalHp(idx),
+      getViewerTeamIndex: () => null,
+      getHazardFocusPoint: () => engine.getHazardFocusPoint(),
+      validateTeleportTarget: (hp, hn, vt) => engine.validateTeleportTarget(hp, hn, vt),
+      getLocalTeamIndex: () => 1,
+      isLocalPlayerControllingTurn: () => false,
+    };
+
+    fx.syncEntities(remoteView, 0.6, false, null);
+    const aimGroup = fx.group.getObjectByName('aim-indicator') as THREE.Group;
+    expect(aimGroup.visible).toBe(false);
+
+    fx.dispose();
   });
 });

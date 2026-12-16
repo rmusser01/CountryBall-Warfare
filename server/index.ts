@@ -1,0 +1,219 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { WebSocketServer } from 'ws';
+import { MAX_WS_PAYLOAD_BYTES } from '../src/net/Protocol';
+import { RoomManager, type RoomManagerOptions } from './RoomManager';
+
+const DEFAULT_PORT = 8787;
+const DEFAULT_HOST = '0.0.0.0';
+
+const ALLOWED_MIME_TYPES: Readonly<Record<string, string>> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.json': 'application/json; charset=utf-8',
+  '.woff2': 'font/woff2',
+};
+
+export interface GameServerOptions extends RoomManagerOptions {
+  port?: number;
+  host?: string;
+  distDir?: string;
+}
+
+export interface GameServerHandle {
+  server: http.Server;
+  wss: WebSocketServer;
+  port: number;
+  roomManager: RoomManager;
+  close: () => Promise<void>;
+}
+
+function sendNotFound(res: http.ServerResponse): void {
+  res.writeHead(404, {
+    'Content-Type': 'text/plain; charset=utf-8',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end('Not Found');
+}
+
+function createStaticRequestHandler(distDir: string): http.RequestListener {
+  const distRoot = path.resolve(distDir);
+
+  return (req: http.IncomingMessage, res: http.ServerResponse) => {
+    void serveStatic(req, res, distRoot);
+  };
+}
+
+async function serveStatic(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  distRoot: string,
+): Promise<void> {
+  const method = req.method ?? 'GET';
+  if (method !== 'GET' && method !== 'HEAD') {
+    res.writeHead(405, {
+      'Content-Type': 'text/plain; charset=utf-8',
+      Allow: 'GET, HEAD',
+    });
+    res.end('Method Not Allowed');
+    return;
+  }
+
+  const rawUrl = req.url ?? '/';
+  const rawPathname = rawUrl.split('?')[0] ?? '/';
+
+  let decodedPathname: string;
+  try {
+    decodedPathname = decodeURIComponent(rawPathname);
+  } catch {
+    sendNotFound(res);
+    return;
+  }
+
+  if (decodedPathname.includes('\0')) {
+    sendNotFound(res);
+    return;
+  }
+
+  const normalizedRel = (decodedPathname === '/' ? 'index.html' : decodedPathname).replace(
+    /^\/+/,
+    '',
+  );
+  if (normalizedRel.length === 0) {
+    sendNotFound(res);
+    return;
+  }
+
+  const resolved = path.resolve(distRoot, normalizedRel);
+  if (!resolved.startsWith(distRoot + path.sep)) {
+    sendNotFound(res);
+    return;
+  }
+
+  const ext = path.extname(resolved).toLowerCase();
+  const contentType = ALLOWED_MIME_TYPES[ext];
+  if (!contentType) {
+    sendNotFound(res);
+    return;
+  }
+
+  try {
+    const [realRoot, realTarget] = await Promise.all([
+      fs.promises.realpath(distRoot),
+      fs.promises.realpath(resolved),
+    ]);
+    if (!realTarget.startsWith(realRoot + path.sep)) {
+      sendNotFound(res);
+      return;
+    }
+
+    const stat = await fs.promises.stat(realTarget);
+    if (!stat.isFile()) {
+      sendNotFound(res);
+      return;
+    }
+
+    const body = method === 'HEAD' ? null : await fs.promises.readFile(realTarget);
+    res.writeHead(200, {
+      'Content-Type': contentType,
+      'Content-Length': stat.size,
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(body ?? undefined);
+  } catch {
+    sendNotFound(res);
+  }
+}
+
+/**
+ * Creates and starts the authoritative HTTP static + `/ws` WebSocket multiplayer server.
+ */
+export function createGameServer(options: GameServerOptions = {}): Promise<GameServerHandle> {
+  const currentDir = path.dirname(fileURLToPath(import.meta.url));
+  const distDir = options.distDir ?? path.resolve(currentDir, '..', 'dist');
+  const port = options.port ?? Number(process.env.PORT ?? process.env.WS_PORT ?? DEFAULT_PORT);
+  const host = options.host ?? process.env.HOST ?? DEFAULT_HOST;
+
+  const roomManager = new RoomManager({
+    maxRooms: options.maxRooms,
+    graceMs: options.graceMs,
+    heartbeatMs: options.heartbeatMs,
+    idleLobbyMs: options.idleLobbyMs,
+    finishedRoomMs: options.finishedRoomMs,
+  });
+
+  const server = http.createServer(createStaticRequestHandler(distDir));
+  const wss = new WebSocketServer({
+    server,
+    path: '/ws',
+    maxPayload: MAX_WS_PAYLOAD_BYTES,
+  });
+  roomManager.attach(wss);
+
+  let closingPromise: Promise<void> | null = null;
+  const close = (): Promise<void> => {
+    if (closingPromise) return closingPromise;
+    closingPromise = new Promise<void>((resolve) => {
+      roomManager.dispose();
+      wss.close(() => {
+        server.close(() => {
+          resolve();
+        });
+      });
+    });
+    return closingPromise;
+  };
+
+  return new Promise<GameServerHandle>((resolve, reject) => {
+    const onListenError = (err: Error) => {
+      roomManager.dispose();
+      wss.close();
+      reject(err);
+    };
+
+    server.once('error', onListenError);
+    server.listen(port, host, () => {
+      server.off('error', onListenError);
+      const addr = server.address();
+      const boundPort = typeof addr === 'object' && addr !== null ? addr.port : port;
+      resolve({ server, wss, port: boundPort, roomManager, close });
+    });
+  });
+}
+
+function isDirectCliEntry(): boolean {
+  try {
+    if (!process.argv[1]) return false;
+    const entryPath = fs.realpathSync(path.resolve(process.argv[1]));
+    const selfPath = fs.realpathSync(fileURLToPath(import.meta.url));
+    return entryPath === selfPath;
+  } catch {
+    return false;
+  }
+}
+
+if (isDirectCliEntry()) {
+  void createGameServer()
+    .then((handle) => {
+      const host = process.env.HOST ?? DEFAULT_HOST;
+      console.log(`CountryBall Warfare server listening on http://${host}:${handle.port} (/ws)`);
+
+      const shutdown = () => {
+        void handle.close().finally(() => {
+          process.exit(0);
+        });
+      };
+      process.once('SIGINT', shutdown);
+      process.once('SIGTERM', shutdown);
+    })
+    .catch((err) => {
+      console.error('Failed to start CountryBall Warfare server:', err);
+      process.exit(1);
+    });
+}

@@ -52,6 +52,8 @@ export class FogOfWar {
   readonly sizeZ: number;
 
   private readonly grids: Uint8Array[];
+  private readonly prevGrids: Uint8Array[];
+  private readonly dirtyByTeam: boolean[];
   private readonly tempReveals: TemporaryReveal[] = [];
   private readonly lastKnownByTeam: Array<Map<string, RememberedEnemy>>;
 
@@ -70,6 +72,8 @@ export class FogOfWar {
 
     const cellCount = this.sizeX * this.sizeZ;
     this.grids = [];
+    this.prevGrids = [];
+    this.dirtyByTeam = new Array(this.teamCount).fill(true);
     this.lastKnownByTeam = [];
     for (let t = 0; t < this.teamCount; t++) {
       const grid = new Uint8Array(cellCount);
@@ -77,6 +81,7 @@ export class FogOfWar {
         grid.fill(FOG_VISIBLE);
       }
       this.grids.push(grid);
+      this.prevGrids.push(enabled ? new Uint8Array(cellCount) : new Uint8Array(0));
       this.lastKnownByTeam.push(new Map());
     }
   }
@@ -112,7 +117,9 @@ export class FogOfWar {
       ttl: duration,
     });
     // Immediately stamp so events emitted on the exact same tick see the reveal
-    this.stampCircle(this.grids[teamIndex], pos.x, pos.z, radius);
+    if (this.stampCircle(this.grids[teamIndex], pos.x, pos.z, radius)) {
+      this.dirtyByTeam[teamIndex] = true;
+    }
   }
 
   /**
@@ -141,6 +148,13 @@ export class FogOfWar {
     const ownerTeamById = new Map<string, number>();
     for (const unit of units) {
       ownerTeamById.set(unit.id, unit.teamIndex);
+    }
+
+    // Snapshot clean team grids before recomputing visibility so stationary frames stay clean
+    for (let t = 0; t < this.teamCount; t++) {
+      if (!this.dirtyByTeam[t]) {
+        this.prevGrids[t].set(this.grids[t]);
+      }
     }
 
     // 2. Downgrade VISIBLE -> EXPLORED on every team grid
@@ -172,6 +186,19 @@ export class FogOfWar {
     for (const rev of this.tempReveals) {
       if (rev.teamIndex < 0 || rev.teamIndex >= this.teamCount) continue;
       this.stampCircle(this.grids[rev.teamIndex], rev.x, rev.z, rev.radius);
+    }
+
+    // Detect real byte-level visibility changes per team
+    for (let t = 0; t < this.teamCount; t++) {
+      if (this.dirtyByTeam[t]) continue;
+      const cur = this.grids[t];
+      const prev = this.prevGrids[t];
+      for (let i = 0; i < cur.length; i++) {
+        if (cur[i] !== prev[i]) {
+          this.dirtyByTeam[t] = true;
+          break;
+        }
+      }
     }
 
     // 6. Update per-team remembered last-known enemy positions
@@ -209,12 +236,13 @@ export class FogOfWar {
     }
   }
 
-  private stampCircle(grid: Uint8Array, cx: number, cz: number, radius: number): void {
+  private stampCircle(grid: Uint8Array, cx: number, cz: number, radius: number): boolean {
     const rSq = radius * radius;
     const minX = Math.max(0, Math.floor(cx - radius));
     const maxX = Math.min(this.sizeX - 1, Math.ceil(cx + radius));
     const minZ = Math.max(0, Math.floor(cz - radius));
     const maxZ = Math.min(this.sizeZ - 1, Math.ceil(cz + radius));
+    let changed = false;
 
     for (let z = minZ; z <= maxZ; z++) {
       const dz = z + 0.5 - cz;
@@ -223,10 +251,41 @@ export class FogOfWar {
       for (let x = minX; x <= maxX; x++) {
         const dx = x + 0.5 - cx;
         if (dx * dx + dzSq <= rSq) {
-          grid[rowOffset + x] = FOG_VISIBLE;
+          const idx = rowOffset + x;
+          if (grid[idx] !== FOG_VISIBLE) {
+            grid[idx] = FOG_VISIBLE;
+            changed = true;
+          }
         }
       }
     }
+    return changed;
+  }
+
+  /** Replaces a team's Fog grid with a defensive copy of `data`. */
+  replaceTeamGrid(teamIndex: number, data: Uint8Array): void {
+    if (teamIndex < 0 || teamIndex >= this.teamCount) return;
+    const target = this.grids[teamIndex];
+    if (data.length !== target.length) return;
+    let changed = false;
+    for (let i = 0; i < target.length; i++) {
+      if (target[i] !== data[i]) {
+        changed = true;
+        break;
+      }
+    }
+    target.set(data);
+    if (changed) {
+      this.dirtyByTeam[teamIndex] = true;
+    }
+  }
+
+  /** Returns whether `teamIndex`'s Fog grid changed since the last consume call and clears the flag. */
+  consumeTeamDirty(teamIndex: number): boolean {
+    if (teamIndex < 0 || teamIndex >= this.teamCount) return false;
+    const dirty = this.dirtyByTeam[teamIndex];
+    this.dirtyByTeam[teamIndex] = false;
+    return dirty;
   }
 
   getCellState(teamIndex: number, x: number, z: number): FogCellState {

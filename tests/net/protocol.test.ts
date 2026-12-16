@@ -1,0 +1,766 @@
+import { describe, expect, it } from 'vitest';
+import {
+  MAX_PLAYER_NAME_LEN,
+  MAX_TEAM_NAME_LEN,
+  MAX_WS_PAYLOAD_BYTES,
+  ROOM_CODE_ALPHABET,
+  ROOM_CODE_LENGTH,
+  isValidRoomCode,
+  parseClientMessage,
+  parseServerMessage,
+  sanitizeDisplayName,
+  type ClientActionPayload,
+  type FilteredMatchSnapshot,
+  type RoomStatePayload,
+  type ServerMessage,
+} from '../../src/net/Protocol';
+import type { MatchConfig, SimEvent, UnitState } from '../../src/sim/game/Types';
+
+function makeUnit(overrides: Partial<UnitState> = {}): UnitState {
+  return {
+    id: 'u1',
+    teamIndex: 0,
+    nationId: 'poland',
+    name: 'Poland 1',
+    hp: 100,
+    maxHp: 150,
+    alive: true,
+    poisoned: false,
+    pos: { x: 40, y: 18, z: 40 },
+    vel: { x: 0, y: 0, z: 0 },
+    yaw: 0,
+    aimYaw: 0,
+    aimPitch: 0,
+    grounded: true,
+    settled: true,
+    sleepTimer: 0,
+    fallStartY: 18,
+    eyeState: 'idle',
+    hurtTimer: 0,
+    capsuleRadius: 1.2,
+    capsuleHeight: 2.4,
+    ...overrides,
+  };
+}
+
+function makeSnapshot(overrides: Partial<FilteredMatchSnapshot> = {}): FilteredMatchSnapshot {
+  return {
+    phase: 'ACTING',
+    roundNumber: 1,
+    turnCount: 1,
+    waterLevel: 6,
+    suddenDeathActive: false,
+    wind: { x: 1.2, z: -0.5, strength: 1.3, angle: 0.4 },
+    teams: [
+      {
+        index: 0,
+        name: 'Red',
+        color: '#e63946',
+        isCpu: false,
+        cpuDifficulty: 'normal',
+        ammo: { bazooka: Infinity, mortar: 3 },
+        nextUnitCursor: 1,
+        totalHp: 100,
+      },
+      {
+        index: 1,
+        name: 'Blue',
+        color: '#3a86ff',
+        isCpu: true,
+        cpuDifficulty: 'normal',
+        ammo: {},
+        nextUnitCursor: 0,
+        totalHp: 100,
+      },
+    ],
+    units: [makeUnit()],
+    projectiles: [],
+    mines: [],
+    crates: [],
+    fireEmbers: [],
+    gasClouds: [],
+    activeTeamIndex: 0,
+    activeUnitId: 'u1',
+    turnTimer: 42.5,
+    retreatTimer: 0,
+    selectedWeapon: 'bazooka',
+    fuseSeconds: 3,
+    isCharging: false,
+    chargeRatio: 0,
+    shotgunShotsLeft: 2,
+    activeTool: null,
+    jetpackUsedThisTurn: false,
+    homingTarget: null,
+    winnerTeamIndex: null,
+    isDraw: false,
+    stats: {
+      totalDamageByTeam: [0, 0],
+      biggestSingleHit: { unitName: 'None', damage: 0 },
+      drownings: 0,
+      shotsFired: 0,
+      cratesCollected: 0,
+    },
+    ...overrides,
+  };
+}
+
+function makeRoomStatePayload(overrides: Partial<RoomStatePayload> = {}): RoomStatePayload {
+  return {
+    roomCode: 'AB23CD',
+    status: 'LOBBY',
+    hostPlayerId: 'p1',
+    configSummary: {
+      preset: 'archipelago',
+      biome: 'temperate',
+      mapSize: 'small',
+      seed: 'seed-1',
+      turnSeconds: 45,
+      suddenDeathRound: 8,
+      suddenDeathOneHp: false,
+      crateIntervalTurns: 2,
+      fogOfWar: true,
+      fogVisionRadius: 34,
+    },
+    customMapSummary: null,
+    teamSlots: [
+      {
+        teamIndex: 0,
+        kind: 'human',
+        cpuDifficulty: 'normal',
+        name: 'Red',
+        color: '#e63946',
+        nations: ['poland'],
+        playerId: 'p1',
+      },
+      {
+        teamIndex: 1,
+        kind: 'cpu',
+        cpuDifficulty: 'normal',
+        name: 'Blue',
+        color: '#3a86ff',
+        nations: ['uk'],
+        playerId: null,
+      },
+    ],
+    players: [
+      {
+        playerId: 'p1',
+        name: 'Alice',
+        teamIndex: 0,
+        isHost: true,
+        ready: true,
+        connected: true,
+        graceEndsAt: null,
+        cpuTakeover: false,
+        pendingHumanReclaim: false,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function makeMatchConfig(): MatchConfig {
+  return {
+    seed: 'seed-1',
+    preset: 'archipelago',
+    biome: 'temperate',
+    mapSize: 'small',
+    turnSeconds: 45,
+    suddenDeathRound: 8,
+    suddenDeathOneHp: false,
+    crateIntervalTurns: 2,
+    fogOfWar: true,
+    fogVisionRadius: 34,
+    teams: [
+      {
+        name: 'Red',
+        color: '#e63946',
+        isCpu: false,
+        cpuDifficulty: 'normal',
+        nations: ['poland'],
+      },
+      {
+        name: 'Blue',
+        color: '#3a86ff',
+        isCpu: true,
+        cpuDifficulty: 'normal',
+        nations: ['uk'],
+      },
+    ],
+  };
+}
+
+describe('Protocol constants & helpers', () => {
+  it('exports exact protocol constants', () => {
+    expect(MAX_WS_PAYLOAD_BYTES).toBe(2_621_440);
+    expect(ROOM_CODE_ALPHABET).toBe('ABCDEFGHJKLMNPQRSTUVWXYZ23456789');
+    expect(ROOM_CODE_LENGTH).toBe(6);
+    expect(MAX_PLAYER_NAME_LEN).toBe(20);
+    expect(MAX_TEAM_NAME_LEN).toBe(20);
+    expect(ROOM_CODE_ALPHABET).not.toMatch(/[0O1I]/);
+  });
+
+  it('sanitizes display names with trimming, maxLen, control-char removal, and fallback', () => {
+    expect(sanitizeDisplayName('  Alice  ', 'Player')).toBe('Alice');
+    expect(sanitizeDisplayName('   ', 'Player')).toBe('Player');
+    expect(sanitizeDisplayName(12345, 'Player')).toBe('Player');
+    expect(sanitizeDisplayName('A'.repeat(30), 'Player')).toHaveLength(MAX_PLAYER_NAME_LEN);
+    expect(sanitizeDisplayName('CustomName', 'Team', 6)).toBe('Custom');
+    expect(sanitizeDisplayName('Bo\x00\nb\x7f', 'Player')).toBe('Bob');
+  });
+
+  it('validates 6-char room codes against alphabet', () => {
+    expect(isValidRoomCode('AB23CD')).toBe(true);
+    expect(isValidRoomCode('ZZZZ99')).toBe(true);
+    expect(isValidRoomCode('ab23cd')).toBe(false);
+    expect(isValidRoomCode('AB01OI')).toBe(false);
+    expect(isValidRoomCode('AB02CD')).toBe(false);
+    expect(isValidRoomCode('ABOCD2')).toBe(false);
+    expect(isValidRoomCode('AB12CD')).toBe(false);
+    expect(isValidRoomCode('ABI2CD')).toBe(false);
+    expect(isValidRoomCode('ABC23')).toBe(false);
+    expect(isValidRoomCode('ABC2345')).toBe(false);
+    expect(isValidRoomCode(null)).toBe(false);
+  });
+});
+
+describe('parseClientMessage — valid messages', () => {
+  it('parses all lobby messages', () => {
+    const createRes = parseClientMessage(
+      JSON.stringify({ type: 'create_room', playerName: '  Commander  ' }),
+    );
+    expect(createRes).toEqual({
+      ok: true,
+      msg: { type: 'create_room', playerName: 'Commander' },
+    });
+
+    const joinRes = parseClientMessage(
+      JSON.stringify({
+        type: 'join_room',
+        roomCode: '  ab23cd ',
+        playerName: 'Guest',
+        reconnectToken: 'tok-123',
+      }),
+    );
+    expect(joinRes).toEqual({
+      ok: true,
+      msg: {
+        type: 'join_room',
+        roomCode: 'AB23CD',
+        playerName: 'Guest',
+        reconnectToken: 'tok-123',
+      },
+    });
+
+    expect(parseClientMessage(JSON.stringify({ type: 'leave_room' }))).toEqual({
+      ok: true,
+      msg: { type: 'leave_room' },
+    });
+
+    const cfgRes = parseClientMessage(
+      JSON.stringify({
+        type: 'update_room_config',
+        preset: 'atoll',
+        biome: 'volcanic',
+        mapSize: 'medium',
+        seed: 'new-seed',
+        turnSeconds: 60,
+        suddenDeathRound: 10,
+        suddenDeathOneHp: true,
+        crateIntervalTurns: 3,
+        fogOfWar: false,
+        fogVisionRadius: 48,
+        teamSlots: [
+          { kind: 'human' },
+          { kind: 'cpu', cpuDifficulty: 'hard' },
+          { kind: 'cpu', cpuDifficulty: 'easy' },
+        ],
+      }),
+    );
+    expect(cfgRes.ok).toBe(true);
+
+    expect(parseClientMessage(JSON.stringify({ type: 'set_custom_map', mapJson: null }))).toEqual({
+      ok: true,
+      msg: { type: 'set_custom_map', mapJson: null },
+    });
+    expect(
+      parseClientMessage(JSON.stringify({ type: 'set_custom_map', mapJson: '{"version":1}' })),
+    ).toEqual({
+      ok: true,
+      msg: { type: 'set_custom_map', mapJson: '{"version":1}' },
+    });
+
+    expect(parseClientMessage(JSON.stringify({ type: 'select_team', teamIndex: 2 }))).toEqual({
+      ok: true,
+      msg: { type: 'select_team', teamIndex: 2 },
+    });
+
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: 'update_team_roster',
+          name: '  Poland Stronk  ',
+          nations: ['poland', 'ukraine', 'usa'],
+        }),
+      ),
+    ).toEqual({
+      ok: true,
+      msg: {
+        type: 'update_team_roster',
+        name: 'Poland Stronk',
+        nations: ['poland', 'ukraine', 'usa'],
+      },
+    });
+
+    expect(parseClientMessage(JSON.stringify({ type: 'set_ready', ready: true }))).toEqual({
+      ok: true,
+      msg: { type: 'set_ready', ready: true },
+    });
+
+    expect(parseClientMessage(JSON.stringify({ type: 'kick_player', playerId: 'p2' }))).toEqual({
+      ok: true,
+      msg: { type: 'kick_player', playerId: 'p2' },
+    });
+
+    expect(parseClientMessage(JSON.stringify({ type: 'start_match' }))).toEqual({
+      ok: true,
+      msg: { type: 'start_match' },
+    });
+
+    expect(parseClientMessage(JSON.stringify({ type: 'rematch' }))).toEqual({
+      ok: true,
+      msg: { type: 'rematch' },
+    });
+
+    expect(parseClientMessage(JSON.stringify({ type: 'ping', clientTime: 12345.5 }))).toEqual({
+      ok: true,
+      msg: { type: 'ping', clientTime: 12345.5 },
+    });
+  });
+
+  it('parses input and clamps moveX/moveZ to [-1, 1]', () => {
+    const res = parseClientMessage(
+      JSON.stringify({
+        type: 'input',
+        seq: 7,
+        moveX: 2.5,
+        moveZ: -4.2,
+        jumpPressed: true,
+        jumpHeld: true,
+        firePressed: false,
+        fireHeld: true,
+        aimMode: 'absolute',
+        aimYaw: 1.25,
+        aimPitch: 0.35,
+      }),
+    );
+    expect(res).toEqual({
+      ok: true,
+      msg: {
+        type: 'input',
+        seq: 7,
+        moveX: 1,
+        moveZ: -1,
+        jumpPressed: true,
+        jumpHeld: true,
+        firePressed: false,
+        fireHeld: true,
+        aimMode: 'absolute',
+        aimYaw: 1.25,
+        aimPitch: 0.35,
+      },
+    });
+  });
+
+  it('parses all 11 action kinds', () => {
+    const actions: ClientActionPayload[] = [
+      { kind: 'select_weapon', weaponId: 'holy_grenade' },
+      { kind: 'cycle_weapon', delta: -1 },
+      { kind: 'cycle_weapon', delta: 1 },
+      { kind: 'cycle_fuse' },
+      { kind: 'skip_turn' },
+      { kind: 'cancel_charge' },
+      { kind: 'set_homing_target', target: { x: 10, y: 20, z: 30 } },
+      { kind: 'clear_homing_target' },
+      { kind: 'detach_jetpack' },
+      {
+        kind: 'execute_teleport',
+        hitPoint: { x: 50, y: 16, z: 50 },
+        hitNormal: { x: 0, y: 1, z: 0 },
+      },
+      { kind: 'fire_airstrike', target: { x: 64, y: 20, z: 64 }, sweepYaw: 0.5 },
+      { kind: 'fire_napalm_strike', target: { x: 64, y: 20, z: 64 }, sweepYaw: -1.1 },
+    ];
+
+    for (const action of actions) {
+      const res = parseClientMessage(JSON.stringify({ type: 'action', ...action }));
+      expect(res).toEqual({
+        ok: true,
+        msg: { type: 'action', ...action },
+      });
+    }
+  });
+});
+
+describe('parseClientMessage — rejections', () => {
+  it('rejects oversized payloads BEFORE JSON.parse', () => {
+    const oversizedInvalidJson = '{not-json' + 'x'.repeat(MAX_WS_PAYLOAD_BYTES);
+    const res = parseClientMessage(oversizedInvalidJson);
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.error.toLowerCase()).toContain('size');
+    }
+  });
+
+  it('rejects malformed JSON, non-objects, and unknown message types', () => {
+    expect(parseClientMessage('{bad json').ok).toBe(false);
+    expect(parseClientMessage('[]').ok).toBe(false);
+    expect(parseClientMessage('"hello"').ok).toBe(false);
+    expect(parseClientMessage('null').ok).toBe(false);
+    expect(parseClientMessage(JSON.stringify({ type: 'nuke_server' })).ok).toBe(false);
+  });
+
+  it('rejects invalid room codes including 0/O/1/I and wrong lengths', () => {
+    for (const badCode of ['AB01CD', 'ABOCDE', 'AB1CDE', 'ABICDE', 'ABC', 'ABCDEFG', '']) {
+      const res = parseClientMessage(
+        JSON.stringify({ type: 'join_room', roomCode: badCode, playerName: 'Guest' }),
+      );
+      expect(res.ok).toBe(false);
+    }
+  });
+
+  it('rejects unknown weapon IDs and invalid cycle_weapon deltas', () => {
+    expect(
+      parseClientMessage(
+        JSON.stringify({ type: 'action', kind: 'select_weapon', weaponId: 'laser_cannon' }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseClientMessage(JSON.stringify({ type: 'action', kind: 'cycle_weapon', delta: 0 })).ok,
+    ).toBe(false);
+    expect(
+      parseClientMessage(JSON.stringify({ type: 'action', kind: 'cycle_weapon', delta: 2 })).ok,
+    ).toBe(false);
+  });
+
+  it('rejects invalid nation IDs and out-of-bounds nation counts', () => {
+    expect(
+      parseClientMessage(
+        JSON.stringify({ type: 'update_team_roster', nations: ['atlantis'] }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseClientMessage(JSON.stringify({ type: 'update_team_roster', nations: [] })).ok,
+    ).toBe(false);
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: 'update_team_roster',
+          nations: ['poland', 'usa', 'uk', 'france', 'germany', 'italy'],
+        }),
+      ).ok,
+    ).toBe(false);
+  });
+
+  it('rejects non-finite numbers (NaN/Infinity serialized as null or strings) in inputs and Vec3s', () => {
+    // JSON.stringify turns NaN and Infinity into null
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: 'input',
+          seq: 1,
+          moveX: NaN,
+          moveZ: 0,
+          jumpPressed: false,
+          jumpHeld: false,
+          firePressed: false,
+          fireHeld: false,
+          aimMode: 'absolute',
+          aimYaw: 0,
+          aimPitch: 0,
+        }),
+      ).ok,
+    ).toBe(false);
+
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: 'input',
+          seq: 1,
+          moveX: 0,
+          moveZ: 0,
+          jumpPressed: false,
+          jumpHeld: false,
+          firePressed: false,
+          fireHeld: false,
+          aimMode: 'delta',
+          aimYaw: Infinity,
+          aimPitch: 0,
+        }),
+      ).ok,
+    ).toBe(false);
+
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: 'action',
+          kind: 'set_homing_target',
+          target: { x: 10, y: NaN, z: 20 },
+        }),
+      ).ok,
+    ).toBe(false);
+
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: 'action',
+          kind: 'fire_airstrike',
+          target: { x: 10, y: 20, z: 30 },
+          sweepYaw: 'NaN',
+        }),
+      ).ok,
+    ).toBe(false);
+  });
+
+  it('rejects absurd angle magnitudes (> 100 rad) in input and airstrike/napalm actions', () => {
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: 'input',
+          seq: 1,
+          moveX: 0,
+          moveZ: 0,
+          jumpPressed: false,
+          jumpHeld: false,
+          firePressed: false,
+          fireHeld: false,
+          aimMode: 'absolute',
+          aimYaw: 1e20,
+          aimPitch: 0,
+        }),
+      ).ok,
+    ).toBe(false);
+
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: 'input',
+          seq: 2,
+          moveX: 0,
+          moveZ: 0,
+          jumpPressed: false,
+          jumpHeld: false,
+          firePressed: false,
+          fireHeld: false,
+          aimMode: 'absolute',
+          aimYaw: 0,
+          aimPitch: -101,
+        }),
+      ).ok,
+    ).toBe(false);
+
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: 'action',
+          kind: 'fire_airstrike',
+          target: { x: 20, y: 15, z: 20 },
+          sweepYaw: 1e20,
+        }),
+      ).ok,
+    ).toBe(false);
+
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: 'action',
+          kind: 'fire_napalm_strike',
+          target: { x: 20, y: 15, z: 20 },
+          sweepYaw: -150,
+        }),
+      ).ok,
+    ).toBe(false);
+  });
+
+  it('rejects out-of-range teamIndex, teamSlots, and config numeric bounds', () => {
+    expect(
+      parseClientMessage(JSON.stringify({ type: 'select_team', teamIndex: -1 })).ok,
+    ).toBe(false);
+    expect(
+      parseClientMessage(JSON.stringify({ type: 'select_team', teamIndex: 4 })).ok,
+    ).toBe(false);
+    expect(
+      parseClientMessage(JSON.stringify({ type: 'select_team', teamIndex: 1.5 })).ok,
+    ).toBe(false);
+
+    expect(
+      parseClientMessage(
+        JSON.stringify({ type: 'update_room_config', teamSlots: [{ kind: 'human' }] }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: 'update_room_config',
+          teamSlots: [
+            { kind: 'human' },
+            { kind: 'cpu' },
+            { kind: 'cpu' },
+            { kind: 'cpu' },
+            { kind: 'cpu' },
+          ],
+        }),
+      ).ok,
+    ).toBe(false);
+
+    expect(
+      parseClientMessage(JSON.stringify({ type: 'update_room_config', turnSeconds: 9 })).ok,
+    ).toBe(false);
+    expect(
+      parseClientMessage(JSON.stringify({ type: 'update_room_config', turnSeconds: 121 })).ok,
+    ).toBe(false);
+    expect(
+      parseClientMessage(JSON.stringify({ type: 'update_room_config', suddenDeathRound: 51 })).ok,
+    ).toBe(false);
+    expect(
+      parseClientMessage(JSON.stringify({ type: 'update_room_config', crateIntervalTurns: 21 })).ok,
+    ).toBe(false);
+    expect(
+      parseClientMessage(JSON.stringify({ type: 'update_room_config', fogVisionRadius: 9 })).ok,
+    ).toBe(false);
+    expect(
+      parseClientMessage(JSON.stringify({ type: 'update_room_config', fogVisionRadius: 97 })).ok,
+    ).toBe(false);
+  });
+});
+
+describe('parseServerMessage', () => {
+  it('parses all valid ServerMessage variants and restores Infinity ammo from JSON null', () => {
+    const messages: ServerMessage[] = [
+      {
+        type: 'session_assigned',
+        roomCode: 'AB23CD',
+        playerId: 'p1',
+        reconnectToken: 'secret-token',
+        localTeamIndex: 0,
+      },
+      {
+        type: 'room_state',
+        ...makeRoomStatePayload(),
+      },
+      {
+        type: 'match_init',
+        snapshotTick: 0,
+        localTeamIndex: 0,
+        config: makeMatchConfig(),
+        terrain: {
+          kind: 'procedural',
+          seed: 'seed-1',
+          preset: 'archipelago',
+          biome: 'temperate',
+          mapSize: 'small',
+          waterLevel: 6,
+        },
+        snapshot: makeSnapshot(),
+        fogRle: null,
+      },
+      {
+        type: 'match_init',
+        snapshotTick: 120,
+        localTeamIndex: 1,
+        config: makeMatchConfig(),
+        terrain: {
+          kind: 'rle',
+          sizeX: 128,
+          sizeY: 64,
+          sizeZ: 128,
+          voxelsRle: 'AAAA',
+        },
+        snapshot: makeSnapshot(),
+        fogRle: 'BBBB',
+      },
+      {
+        type: 'match_tick',
+        tick: 123,
+        snapshot: makeSnapshot(),
+        events: [
+          { type: 'TURN_STARTED', teamIndex: 0, unitId: 'u1', roundNumber: 1 },
+          {
+            type: 'EXPLOSION',
+            pos: { x: 40, y: 18, z: 40 },
+            radius: 4.5,
+            maxDamage: 45,
+            rubble: [{ x: 41, y: 19, z: 40 }],
+          },
+        ] satisfies SimEvent[],
+        voxelDeltas: [100, 0, 101, 6],
+        fogRle: 'CCCC',
+      },
+      { type: 'notice', text: 'Player 2 disconnected', level: 'warn' },
+      { type: 'error', code: 'ROOM_NOT_FOUND', message: 'Room not found' },
+      { type: 'pong', clientTime: 98765 },
+    ];
+
+    for (const msg of messages) {
+      const res = parseServerMessage(JSON.stringify(msg));
+      expect(res.ok).toBe(true);
+      if (res.ok && res.msg.type === 'match_init') {
+        expect(res.msg.snapshot.teams[0].ammo.bazooka).toBe(Infinity);
+        expect(res.msg.snapshot.teams[0].ammo.mortar).toBe(3);
+      }
+    }
+  });
+
+  it('rejects invalid or corrupted ServerMessages', () => {
+    expect(parseServerMessage('{bad').ok).toBe(false);
+    expect(parseServerMessage('x'.repeat(MAX_WS_PAYLOAD_BYTES + 1)).ok).toBe(false);
+    expect(parseServerMessage(JSON.stringify({ type: 'unknown_server_msg' })).ok).toBe(false);
+    expect(parseServerMessage(JSON.stringify({ type: 'pong', clientTime: null })).ok).toBe(false);
+    expect(
+      parseServerMessage(JSON.stringify({ type: 'notice', text: 'hi', level: 'fatal' })).ok,
+    ).toBe(false);
+    expect(
+      parseServerMessage(JSON.stringify({ type: 'error', code: '', message: 'bad' })).ok,
+    ).toBe(false);
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'session_assigned',
+          roomCode: 'BAD01O',
+          playerId: 'p1',
+          reconnectToken: 'tok',
+          localTeamIndex: 0,
+        }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'room_state',
+          ...makeRoomStatePayload({ roomCode: 'BAD' }),
+        }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'match_tick',
+          tick: 10,
+          snapshot: makeSnapshot({ selectedWeapon: 'invalid_weapon' as never }),
+          events: [],
+        }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'match_tick',
+          tick: 10,
+          snapshot: makeSnapshot(),
+          events: [],
+          voxelDeltas: [100],
+        }),
+      ).ok,
+    ).toBe(false);
+  });
+});

@@ -123,14 +123,15 @@ Add 3 new `SimEvent` variants in `src/sim/game/Types.ts`:
     - Fuse expiry (`fuse <= 0`): detonate!
   - **Flying `Winged Hussar` (`flying === true`):**
     - Advance `flightAge += dt`, `fuse -= dt`.
+    - Soft-clamp flying altitude to `y <= grid.sizeY + 10` (clamping upward pitch to `<= 0` when at ceiling so it never escapes the skybox).
     - Move along `getAimDirection(yaw, pitch) * HUSSAR_FLIGHT_SPEED` with swept raycast collision check (`raycastVoxels` + `raycastUnits` ignoring `ownerId` for `age < CRITTER_OWNER_GRACE`).
-    - Water / out-of-board check → drown cleanly (no explosion).
+    - Horizontal out-of-board (`x/z` outside `[-6..sizeX+6]`) or water (`y <= waterLevel + 0.15`) → drown cleanly (no explosion).
     - Terrain hit, unit hit, or `fuse <= 0` → detonate (`R = 7.0v`, `80 maxDamage`, `36` knockback)!
   - **Arched `Carrier Falcon` (`kind === 'falcon'`):**
     - Three smooth phases toward `targetPos`:
       1. `'climb'`: rises steeply (`pitch ≈ +60°`) until `pos.y >= Math.max(startY + 8, localSurfaceY + FALCON_CLEARANCE)`.
-      2. `'cruise'`: flies horizontally toward `targetPos` while dynamically maintaining `desiredY = Math.max(targetPos.y + FALCON_CLEARANCE, aheadSurfaceY + FALCON_CLEARANCE)` (probing `grid.getSurfaceY` ahead so it crests mountains and fort walls!), transitioning to `'dive'` once horizontal distance `<= 10v`.
-      3. `'dive'`: steers sharply toward `targetPos` (`FALCON_TURN_RATE * 1.6`), detonating on proximity (`<= 1.5v`), terrain impact, unit hit, or `fuse <= 0`.
+      2. `'cruise'`: flies horizontally toward `targetPos` while probing `grid.getSurfaceY` at **3 lookahead distances (`+3v`, `+7v`, `+12v`)** ahead along the horizontal heading and maintaining `desiredY = Math.max(targetPos.y + FALCON_CLEARANCE, maxAheadSurfaceY + FALCON_CLEARANCE)` so it climbs smoothly *before* sheer cliffs, transitioning to `'dive'` once horizontal distance `<= 10v`.
+      3. `'dive'`: steers sharply toward `targetPos` (`FALCON_TURN_RATE * 1.6`), detonating on proximity (`<= 1.5v`), terrain impact (swept `raycastVoxels`), unit hit, or `fuse <= 0`.
 - **`hasActiveCritters(): boolean`** → `this.critters.length > 0 || this.pendingSpawns.length > 0`.
 - **`getCritterById(id: string): CritterState | null`**
 - **`getFocusPoint(): Vec3 | null`** → returns active controlled critter pos or first active critter pos.
@@ -174,16 +175,16 @@ Add 3 new `SimEvent` variants in `src/sim/game/Types.ts`:
   - Handle `CRITTER_HOP`, `CRITTER_WING_DEPLOY` (burst of white-and-gold feathers!), and `CRITTER_LAUNCH` transient VFX; dispose all geometries/materials in `dispose()`.
   - Extend `setHomingBeacon` to render for both `'homing'` and `'falcon'`.
 - **`HybridCamera.ts`:**
-  - When `const controlled = engine.getControlledCritter()` is non-null:
-    - If `controlled.kind === 'hussar' && controlled.flying` (and viewer is the owner team or omniscient): smoothly position camera `9.0v` behind and `3.5v` above the Hussar's flight direction, looking `10v` ahead of the Hussar (non-destructive override — does NOT mutate `this.mode`!).
-    - Else (ground controlled Ram/Hussar): smoothly track `controlled.pos` when fog-visible.
+  - Check `const controlled = engine.getControlledCritter()` **before** the `fps` / `behind` / `tabletop` branches in `HybridCamera.update()` so launching a Woolly Ram or Winged Hussar from FPS/Behind/Orbited Tabletop always follows the critter seamlessly without mutating `this.mode`:
+    - If `controlled.kind === 'hussar' && controlled.flying` and `(viewerTeam === null || controlled.ownerTeamIndex === viewerTeam)`: smoothly position behind-the-Hussar Chase Cam `9.0v` behind and `3.5v` above flight heading with `raycastVoxels` terrain pull-in (so it never clips inside cliffs), looking `10v` ahead of the Hussar.
+    - Else (ground controlled Ram/Hussar or fog-visible enemy critter): smoothly track `controlled.pos` via orbit transform (`activeUnitOpacity = 1.0, hideActiveIndicators = false, fpsActive = false`).
   - During `RESOLVING`: if `projectiles.length === 0`, prioritize `engine.getCritterFocusPoint()` (fog-gated) before `engine.getHazardFocusPoint()`.
 - **`SoundEngine.ts`:**
   - Synthesize procedural SFX for `CRITTER_HOP` (light sheep bleat / hoof thump), `CRITTER_WING_DEPLOY` (heroic brassy chord + wing whoosh), and `CRITTER_LAUNCH` (kind-specific: ram baa, babushka mutter, bison snort/moo, falcon screech).
 - **`MatchHud.ts` & `main.ts`:**
   - `main.ts`:
-    - When `activeEngine.activeTool?.kind === 'critter_control'`, map `[A/D]`/`ArrowLeft/Right` → `aimDeltaYaw` (`2.4 rad/s`), `[W/S]`/`ArrowUp/Down` → `aimDeltaPitch` (`1.9 rad/s`), lock `moveX = moveZ = 0`, `jump = false`.
-    - Add `'falcon'` to `getPlacementMode()` (`'homing'` placement mode), `setHomingBeacon`, and `MatchHud` lock banner (`CARRIER FALCON · Left-click target to lock · [Space] launch`).
+    - When `activeEngine.activeTool?.kind === 'critter_control'`, map right-handed steering explicitly: `KeyA / ArrowLeft -> +2.4 rad/s` (turn LEFT), `KeyD / ArrowRight -> -2.4 rad/s` (turn RIGHT), `KeyW / ArrowUp -> +1.9 rad/s` (climb UP), `KeyS / ArrowDown -> -1.9 rad/s` (dive DOWN), locking `moveX = moveZ = 0`, `jump = false`.
+    - Add `'falcon'` to `getPlacementMode()` (`'homing'` placement mode), `setHomingBeacon` (including scanning `engine.activeCritters.find((c) => c.kind === 'falcon' && c.targetPos)` during `RESOLVING`!), and `MatchHud` lock banner (`CARRIER FALCON · Left-click target to lock · [Space] launch`).
     - Gate `CRITTER_HOP`, `CRITTER_WING_DEPLOY`, and `CRITTER_LAUNCH` in `isSimEventVisuallyRevealed()`.
   - `MatchHud.ts`: Show live control prompt banner while `engine.activeTool?.kind === 'critter_control'` (`WOOLLY RAM · [Space] Detonate`, `WINGED HUSSAR · [Space] Unfold Wings`, or `WINGED HUSSAR · [WASD/Arrows] Steer · [Space] Detonate`).
 

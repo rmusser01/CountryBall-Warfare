@@ -288,6 +288,44 @@ describe('HazardSystem', () => {
     expect(onFireDamage.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 
+  it('enforces burn cooldown per unit across overlapping embers from a single burst', () => {
+    const grid = new VoxelGrid();
+    fillFlatSurface(grid, 20, 60, 20, 60, 9, VoxelMaterial.DIRT);
+
+    const hs = new HazardSystem();
+    const { callbacks, onFireDamage } = makeCallbacks();
+    const rng = createRng('direct-hit-burst-seed');
+
+    const target = makeUnit({
+      id: 'victim',
+      teamIndex: 1,
+      pos: { x: 40.5, y: 11.2, z: 40.5 },
+      grounded: true,
+      settled: true,
+    });
+
+    // Spawn 12 overlapping embers directly at the unit (Molotov direct-hit scenario)
+    hs.spawnFireBurst({ x: 40.5, y: 11.2, z: 40.5 }, 12, 0, rng);
+    hs.step(FIXED_DT, grid, [target], [], 2, { x: 0, z: 0 }, callbacks);
+
+    // Must trigger at most ONCE on the burst tick, not 12x simultaneously
+    expect(onFireDamage).toHaveBeenCalledTimes(1);
+    expect(target.vel.y).toBeCloseTo(4.0, 5);
+    expect(Math.hypot(target.vel.x, target.vel.z)).toBeCloseTo(FIRE_EMBER_SLIDE_KNOCKBACK, 5);
+
+    // Once cooldown elapses, a nearby ember can burn the unit again
+    const cooldownTicks = Math.ceil(FIRE_EMBER_BURN_COOLDOWN / FIXED_DT) + 1;
+    // Keep target near a grounded ember so it remains in range after cooldown
+    hs.fireEmbers[0].pos = { x: 40.5, y: 10.1, z: 40.5 };
+    hs.fireEmbers[0].vel = { x: 0, y: 0, z: 0 };
+    hs.fireEmbers[0].grounded = true;
+    for (let i = 0; i < cooldownTicks; i++) {
+      hs.step(FIXED_DT, grid, [target], [], 2, { x: 0, z: 0 }, callbacks);
+    }
+    expect(onFireDamage.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(onFireDamage.mock.calls.length).toBeLessThanOrEqual(3);
+  });
+
   it('extinguishes fire embers immediately on water contact or board exit', () => {
     const grid = new VoxelGrid();
     const hs = new HazardSystem();

@@ -240,7 +240,7 @@ function rotateDirectionToward(curDir: Vec3, targetDir: Vec3, maxAngle: number):
 
 /**
  * Authoritative pure-TypeScript match simulation engine.
- * Drives the full turn state machine, all 18 weapons & tools, mines, crates, wind, and Sudden Death.
+ * Drives the full turn state machine, all 26 weapons & tools, hazards, mines, crates, wind, and Sudden Death.
  */
 export class MatchEngine {
   readonly grid: VoxelGrid;
@@ -659,6 +659,9 @@ export class MatchEngine {
 
   selectWeapon(weapon: WeaponId): void {
     if (this.isWeaponSwitchLocked()) return;
+    if (weapon === 'jetpack' && this.jetpackUsedThisTurn && this.activeTool?.kind !== 'jetpack') {
+      return;
+    }
     const team = this.teams[this.activeTeamIndex];
     if (!team || team.ammo[weapon] <= 0) return;
     this.selectedWeapon = weapon;
@@ -677,6 +680,9 @@ export class MatchEngine {
     for (let i = 1; i <= len; i++) {
       const nextIdx = (baseIdx + step * i + len * 10) % len;
       const candidate = WEAPON_ORDER[nextIdx];
+      if (candidate === 'jetpack' && this.jetpackUsedThisTurn && this.activeTool?.kind !== 'jetpack') {
+        continue;
+      }
       if (team.ammo[candidate] > 0) {
         this.selectedWeapon = candidate;
         return;
@@ -804,6 +810,18 @@ export class MatchEngine {
   fireAirstrike(target: Vec3, sweepYaw: number): boolean {
     if (this.phase !== 'ACTING' || this.activeTool !== null) return false;
     if (this.selectedWeapon !== 'airstrike') return false;
+    if (
+      !Number.isFinite(target.x) ||
+      !Number.isFinite(target.y) ||
+      !Number.isFinite(target.z) ||
+      !Number.isFinite(sweepYaw) ||
+      target.x < 0 ||
+      target.x >= this.grid.sizeX ||
+      target.z < 0 ||
+      target.z >= this.grid.sizeZ
+    ) {
+      return false;
+    }
 
     const active = this.getActiveUnit();
     const team = this.teams[this.activeTeamIndex];
@@ -2943,6 +2961,25 @@ export class MatchEngine {
           proj.vel.x *= -0.35;
           proj.vel.z *= -0.35;
           proj.vel.y = Math.max(2, Math.abs(proj.vel.y) * 0.25);
+
+          // Nudge projectile clear of the hit unit's capsule surface to prevent consecutive-tick BOUNCE spam
+          if (res.hitUnitId) {
+            const hitUnit = this.units.find((u) => u.id === res.hitUnitId);
+            if (hitUnit) {
+              const dx = proj.pos.x - hitUnit.pos.x;
+              const dz = proj.pos.z - hitUnit.pos.z;
+              const hDist = Math.hypot(dx, dz);
+              if (hDist > 1e-4) {
+                const nx = dx / hDist;
+                const nz = dz / hDist;
+                proj.pos.x += nx * 0.14;
+                proj.pos.z += nz * 0.14;
+              } else {
+                proj.pos.y += 0.14;
+              }
+            }
+          }
+
           this.events.push({ type: 'BOUNCE', pos: { ...proj.pos } });
         }
 

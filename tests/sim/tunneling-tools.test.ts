@@ -335,8 +335,9 @@ describe('Tunneling & Mobility Tools', () => {
     engine.step({ ...IDLE, fireHeld: true }, FIXED_DT);
     expect(engine.isCharging).toBe(false);
 
-    // Cannot ignite a second jetpack on the same turn
+    // Cannot select or ignite a second jetpack on the same turn
     engine.selectWeapon('jetpack');
+    expect(engine.selectedWeapon).toBe('bazooka');
     engine.step(IDLE, FIXED_DT);
     engine.step({ ...IDLE, fireHeld: true }, FIXED_DT);
     expect(engine.activeTool).toBeNull();

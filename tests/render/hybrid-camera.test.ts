@@ -403,4 +403,45 @@ describe('HybridCamera', () => {
     }
     expect(fogCam.position.distanceTo(fogStartPos)).toBeLessThan(1.0);
   });
+
+  it('resetOrbit restores default tabletop framing after editor close zoom or fly mode', () => {
+    const grid = createFlatGrid(14);
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const hybrid = new HybridCamera();
+    hybrid.setMinDistance(14);
+    hybrid.recenter({ x: 64, y: 15, z: 64 });
+    hybrid.zoom(-200);
+    hybrid.orbit(400, -1000);
+    hybrid.update(cam, null, grid, 0.016);
+    expect(cam.position.distanceTo(new THREE.Vector3(64, 15, 64))).toBeCloseTo(14, 1);
+
+    hybrid.setMinDistance(22);
+    hybrid.resetOrbit();
+    hybrid.update(cam, null, grid, 0.016);
+    expect(cam.position.distanceTo(new THREE.Vector3(64, 15, 64))).toBeCloseTo(72, 1);
+    const elev = Math.asin((cam.position.y - 15) / 72);
+    expect(elev).toBeCloseTo(0.58, 2);
+  });
+
+  it('lifts Tabletop camera clear of solid voxel hills so it never clips inside terrain', () => {
+    const grid = createFlatGrid(14);
+    // Build a tall hill directly where the tabletop camera would sit when looking from +Z/+X at low pitch
+    for (let x = 64; x <= 105; x++) {
+      for (let z = 64; z <= 105; z++) {
+        for (let y = 14; y <= 34; y++) {
+          grid.set(x, y, z, VoxelMaterial.GRASS);
+        }
+      }
+    }
+
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const hybrid = new HybridCamera();
+    hybrid.recenter({ x: 64, y: 16, z: 64 });
+    hybrid.zoom(-50); // distance = 22
+    hybrid.orbit(0, -1000); // min pitch = 0.18 -> raw camY ~ 20, right inside the y<=34 hill
+    hybrid.update(cam, null, grid, 0.016);
+
+    expect(grid.isSolid(cam.position.x, cam.position.y, cam.position.z)).toBe(false);
+    expect(cam.position.y).toBeGreaterThan(34);
+  });
 });

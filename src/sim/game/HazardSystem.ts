@@ -59,6 +59,7 @@ export class HazardSystem {
   readonly gasClouds: GasCloudState[] = [];
 
   private nextIdCounter = 1;
+  private readonly unitBurnCooldowns = new Map<string, number>();
 
   /**
    * Spawn a radial burst of burning fire embers, enforcing `MAX_ACTIVE_FIRE_EMBERS` via FIFO eviction.
@@ -170,6 +171,7 @@ export class HazardSystem {
   clear(): void {
     this.fireEmbers.length = 0;
     this.gasClouds.length = 0;
+    this.unitBurnCooldowns.clear();
     this.nextIdCounter = 1;
   }
 
@@ -182,6 +184,16 @@ export class HazardSystem {
     wind: { x: number; z: number },
     callbacks: HazardStepCallbacks,
   ): void {
+    // Decrement shared per-unit burn cooldowns once per step so overlapping embers cannot stack
+    for (const [unitId, cooldown] of this.unitBurnCooldowns) {
+      const remaining = cooldown - dt;
+      if (remaining <= 0) {
+        this.unitBurnCooldowns.delete(unitId);
+      } else {
+        this.unitBurnCooldowns.set(unitId, remaining);
+      }
+    }
+
     let writeIdx = 0;
 
     for (let i = 0; i < this.fireEmbers.length; i++) {
@@ -295,20 +307,10 @@ export class HazardSystem {
         }
       }
 
-      // Decrement per-unit burn cooldowns
-      for (const unitId of Object.keys(ember.burnCooldowns)) {
-        const remaining = ember.burnCooldowns[unitId] - dt;
-        if (remaining <= 0) {
-          delete ember.burnCooldowns[unitId];
-        } else {
-          ember.burnCooldowns[unitId] = remaining;
-        }
-      }
-
-      // Burn nearby alive units
+      // Burn nearby alive units (cooldown enforced per unit across all active embers)
       for (const unit of units) {
         if (!unit.alive) continue;
-        if ((ember.burnCooldowns[unit.id] ?? 0) > 0) continue;
+        if ((this.unitBurnCooldowns.get(unit.id) ?? 0) > 0) continue;
 
         const dx = unit.pos.x - ember.pos.x;
         const dy = unit.pos.y - ember.pos.y;
@@ -316,6 +318,7 @@ export class HazardSystem {
         const dist = Math.hypot(dx, dy, dz);
         if (dist > FIRE_EMBER_BURN_RADIUS) continue;
 
+        this.unitBurnCooldowns.set(unit.id, FIRE_EMBER_BURN_COOLDOWN);
         ember.burnCooldowns[unit.id] = FIRE_EMBER_BURN_COOLDOWN;
 
         const hDist = Math.hypot(dx, dz);

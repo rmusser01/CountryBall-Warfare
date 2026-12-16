@@ -1024,7 +1024,7 @@ function bootstrap(): void {
         : events.filter((ev) => isSimEventVisuallyRevealed(ev, viewerTeam));
 
     effects.handleEvents(visibleEvents);
-    sound.handleEvents(events);
+    sound.handleEvents(visibleEvents);
 
     for (const ev of events) {
       if (ev.type === 'TURN_STARTED') {
@@ -1291,6 +1291,7 @@ function bootstrap(): void {
 
     hybridCamera.setSetupPreview(false);
     hybridCamera.setMode('tabletop');
+    hybridCamera.resetOrbit();
     const active = engine.getActiveUnit();
     if (active && engine.fog.isUnitVisibleToTeam(viewerTeam, active)) {
       hybridCamera.recenter(active.pos);
@@ -1597,6 +1598,7 @@ function bootstrap(): void {
         return;
       }
       editorSession = EditorSession.fromCustomMap(imported.map, imported.grid);
+      editorSession.radius = editorCreativeFly ? creativeRadius : orbitRadius;
       refreshSetupCustomMaps(selectedSetupCustomMapId);
       const preset = ensureBoardSize(editorSession.mapSize, editorSession.waterLevel);
       diorama.mesher.setBiome(editorSession.biome);
@@ -1652,10 +1654,11 @@ function bootstrap(): void {
     onToggleCamera: () => {
       sound.unlock();
       if (!engine || paused || endOverlay.isOpen()) return;
-      hybridCamera.toggleMode();
-      if (hybridCamera.mode === 'fps' && isTabletopForcedWeapon(engine.selectedWeapon)) {
+      if (isTabletopForcedWeapon(engine.selectedWeapon)) {
         hybridCamera.setMode('tabletop');
+        return;
       }
+      hybridCamera.toggleMode();
     },
     onToggleFps: () => {
       sound.unlock();
@@ -1772,7 +1775,14 @@ function bootstrap(): void {
         if (!isEditorPointerLocked()) {
           if (e.button === 0) {
             try {
-              diorama.canvas.requestPointerLock?.();
+              const lockPromise = diorama.canvas.requestPointerLock?.() as
+                | Promise<void>
+                | undefined;
+              if (lockPromise && typeof lockPromise.catch === 'function') {
+                void lockPromise.catch(() => {
+                  // Ignore async Pointer Lock rejections (e.g., WrongDocumentError / embedded webviews)
+                });
+              }
             } catch {
               // Ignore if Pointer Lock is unavailable
             }
@@ -2284,9 +2294,10 @@ function bootstrap(): void {
 
     // Camera controls
     if (e.code === 'KeyC') {
-      hybridCamera.toggleMode();
-      if (hybridCamera.mode === 'fps' && isTabletopForcedWeapon(engine.selectedWeapon)) {
+      if (isTabletopForcedWeapon(engine.selectedWeapon)) {
         hybridCamera.setMode('tabletop');
+      } else {
+        hybridCamera.toggleMode();
       }
       return;
     }
@@ -2358,7 +2369,7 @@ function bootstrap(): void {
       engine.skipTurn();
       return;
     }
-    if (e.code === 'KeyJ' && isHumanControlling()) {
+    if (e.code === 'KeyJ' && isHumanControlling() && !matchHud.isArsenalDrawerOpen()) {
       pendingJump = true;
     }
   });
@@ -2372,7 +2383,7 @@ function bootstrap(): void {
       spaceReleaseSuppressed = false;
     }
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
-      if (wasHeld && !shiftDragged && isHumanControlling()) {
+      if (wasHeld && !shiftDragged && isHumanControlling() && !matchHud.isArsenalDrawerOpen()) {
         pendingJump = true;
       }
       shiftDragged = false;
@@ -2393,6 +2404,13 @@ function bootstrap(): void {
 
   // Build per-tick PlayerInput for a human-controlled turn
   const buildHumanTickInput = (activeEngine: MatchEngine): PlayerInput => {
+    if (matchHud.isArsenalDrawerOpen()) {
+      pendingJump = false;
+      pendingAimDeltaYaw = 0;
+      pendingAimDeltaPitch = 0;
+      return IDLE_INPUT;
+    }
+
     const active = activeEngine.getActiveUnit();
     const refYaw =
       (hybridCamera.mode === 'behind' || hybridCamera.mode === 'fps') && active

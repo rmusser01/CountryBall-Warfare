@@ -609,7 +609,9 @@ describe('CpuPlanner expanded arsenal (Sniper, Mortar, Homing, Holy/Banana, Fog 
     }
     const cfg = makeCpuConfig('hard', { seed: 'cpu-homing-1', fogOfWar: false });
     const engine = new MatchEngine(cfg, grid);
-    engine.teams[engine.activeTeamIndex].ammo.airstrike = 0; // force Homing over Airstrike
+    engine.teams[engine.activeTeamIndex].ammo.airstrike = 0; // force Homing over Airstrike & Wave 2 flyers
+    engine.teams[engine.activeTeamIndex].ammo.falcon = 0;
+    engine.teams[engine.activeTeamIndex].ammo.hussar = 0;
     const planner = new CpuPlanner();
     for (let i = 0; i < 120 && engine.phase !== 'ACTING'; i++) engine.step(IDLE_INPUT, FIXED_DT);
 
@@ -1246,5 +1248,308 @@ describe('CpuPlanner Wave 1 arsenal heuristics', () => {
     }
 
     expect(['molotov', 'mustard_gas']).toContain(firedWeapon);
+  });
+});
+
+describe('CpuPlanner Wave 2 critters (live control, Falcon, ground safety)', () => {
+  it('remote-detonates a live Woolly Ram after age >= 0.3s when within 3.5v of a visible enemy away from allies', () => {
+    const grid = makeFlatIslandGrid(16);
+    const engine = new MatchEngine(
+      makeCpuConfig('hard', { seed: 'cpu-ram-detonate-1', fogOfWar: false }),
+      grid,
+    );
+    advanceToActing(engine);
+
+    const active = engine.getActiveUnit()!;
+    const ally = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex)!;
+    const enemies = engine.units.filter((u) => u.alive && u.teamIndex !== active.teamIndex);
+
+    active.pos = { x: 40.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    active.aimYaw = Math.PI / 2; // facing +X
+    ally.pos = { x: 24.5, y: 17 + UNIT_COLLISION_RADIUS, z: 24.5 };
+    enemies[0].pos = { x: 56.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies[1].pos = { x: 96.5, y: 17 + UNIT_COLLISION_RADIUS, z: 96.5 };
+    active.grounded = ally.grounded = enemies[0].grounded = enemies[1].grounded = true;
+
+    // Launch Woolly Ram into live critter_control
+    engine.selectWeapon('ram');
+    engine.step({ ...IDLE_INPUT, fireHeld: true }, FIXED_DT);
+    engine.drainEvents();
+    expect(engine.phase).toBe('ACTING');
+    expect(engine.activeTool?.kind).toBe('critter_control');
+
+    const ram = engine.getControlledCritter()!;
+    expect(ram).not.toBeNull();
+    expect(ram.kind).toBe('ram');
+
+    // Position the live Ram 2.8v from enemies[0] (well away from active & ally)
+    ram.pos = { x: 53.7, y: 17 + 0.85, z: 64.5 };
+    ram.age = 0.1;
+
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+
+    // Release prevFireHeld & verify CPU does NOT detonate while age < 0.3s
+    const earlyCmd = planner.tick(engine);
+    expect(earlyCmd.fireHeld).toBe(false);
+    engine.step(earlyCmd, FIXED_DT);
+    engine.drainEvents();
+    expect(engine.getControlledCritter()).not.toBeNull();
+
+    // Advance Ram past age >= 0.3s while within 3.5v of enemies[0]
+    ram.pos = { x: 54.0, y: 17 + 0.85, z: 64.5 };
+    ram.age = 0.35;
+
+    let emittedFire = false;
+    let exploded = false;
+    for (let i = 0; i < 6 && !exploded; i++) {
+      const cmd = planner.tick(engine);
+      if (cmd.fireHeld) emittedFire = true;
+      engine.step(cmd, FIXED_DT);
+      const events = engine.drainEvents();
+      if (events.some((e) => e.type === 'EXPLOSION')) {
+        exploded = true;
+      }
+    }
+
+    expect(emittedFire).toBe(true);
+    expect(exploded).toBe(true);
+    expect(engine.getControlledCritter()).toBeNull();
+    expect(enemies[0].hp).toBeLessThan(100);
+  });
+
+  it('unfolds Winged Hussar wings after age >= 0.4s and steers yaw & pitch toward an offset visible enemy', () => {
+    const grid = makeFlatIslandGrid(16);
+    const engine = new MatchEngine(
+      makeCpuConfig('hard', { seed: 'cpu-hussar-steer-1', fogOfWar: false }),
+      grid,
+    );
+    advanceToActing(engine);
+
+    const active = engine.getActiveUnit()!;
+    const ally = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex)!;
+    const enemies = engine.units.filter((u) => u.alive && u.teamIndex !== active.teamIndex);
+
+    // Active faces +X (yaw = +PI/2); target enemy sits offset in -Z (left of +X -> +aimDeltaYaw) and higher Y (+aimDeltaPitch)
+    active.pos = { x: 36.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    active.aimYaw = Math.PI / 2;
+    ally.pos = { x: 20.5, y: 17 + UNIT_COLLISION_RADIUS, z: 24.5 };
+
+    // Build an elevated hill platform for enemies[0] so target is clearly above flight launch altitude
+    for (let x = 66; x <= 74; x++) {
+      for (let z = 44; z <= 52; z++) {
+        for (let y = 17; y <= 28; y++) {
+          grid.set(x, y, z, VoxelMaterial.ROCK);
+        }
+      }
+    }
+    enemies[0].pos = { x: 70.5, y: 29 + UNIT_COLLISION_RADIUS, z: 48.5 };
+    enemies[1].pos = { x: 105.5, y: 17 + UNIT_COLLISION_RADIUS, z: 105.5 };
+    active.grounded = ally.grounded = enemies[0].grounded = enemies[1].grounded = true;
+
+    // Launch Winged Hussar into live critter_control
+    engine.selectWeapon('hussar');
+    engine.step({ ...IDLE_INPUT, fireHeld: true }, FIXED_DT);
+    engine.drainEvents();
+    expect(engine.phase).toBe('ACTING');
+    expect(engine.activeTool?.kind).toBe('critter_control');
+
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+
+    let wingDeployed = false;
+    let sawPositiveYawSteer = false;
+    let sawPitchSteer = false;
+
+    for (let i = 0; i < 120 && engine.activeTool?.kind === 'critter_control'; i++) {
+      const critterBefore = engine.getControlledCritter();
+      const wasFlying = Boolean(critterBefore?.flying);
+      const cmd = planner.tick(engine);
+      if (wasFlying) {
+        if (cmd.aimDeltaYaw > 0.005) sawPositiveYawSteer = true;
+        if (Math.abs(cmd.aimDeltaPitch) > 0.005) sawPitchSteer = true;
+      }
+      engine.step(cmd, FIXED_DT);
+      const events = engine.drainEvents();
+      if (events.some((e) => e.type === 'CRITTER_WING_DEPLOY')) {
+        wingDeployed = true;
+      }
+      if (wingDeployed && sawPositiveYawSteer && sawPitchSteer) {
+        break;
+      }
+    }
+
+    expect(wingDeployed).toBe(true);
+    expect(sawPositiveYawSteer).toBe(true);
+    expect(sawPitchSteer).toBe(true);
+  });
+
+  it('locks homingTarget, selects Carrier Falcon, and fires it over a tall blocking wall when only falcon and bazooka have ammo', () => {
+    const grid = makeFlatIslandGrid(16);
+    // Tall solid rock wall at x = 56..60 rising to y = 30 completely blocking straight-line LOS
+    for (let x = 56; x <= 60; x++) {
+      for (let z = 44; z <= 84; z++) {
+        for (let y = 17; y <= 30; y++) {
+          grid.set(x, y, z, VoxelMaterial.ROCK);
+        }
+      }
+    }
+
+    const engine = new MatchEngine(
+      makeCpuConfig('hard', { seed: 'cpu-falcon-wall-1', fogOfWar: false }),
+      grid,
+    );
+    advanceToActing(engine);
+
+    const active = engine.getActiveUnit()!;
+    const ally = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex)!;
+    const enemies = engine.units.filter((u) => u.alive && u.teamIndex !== active.teamIndex);
+
+    active.pos = { x: 40.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    ally.pos = { x: 24.5, y: 17 + UNIT_COLLISION_RADIUS, z: 24.5 };
+    enemies[0].pos = { x: 78.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies[1].alive = false;
+    enemies[1].hp = 0;
+    active.grounded = ally.grounded = enemies[0].grounded = true;
+
+    // Strip all weapons except falcon and bazooka
+    const team = engine.teams[active.teamIndex];
+    for (const key of Object.keys(team.ammo) as Array<keyof typeof team.ammo>) {
+      team.ammo[key] = 0;
+    }
+    team.ammo.bazooka = Infinity;
+    team.ammo.falcon = 2;
+
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+
+    let lockedHomingTarget = false;
+    let firedFalcon = false;
+    let launchedFalcon = false;
+
+    for (let i = 0; i < 480 && engine.phase !== 'TURN_END' && engine.phase !== 'MATCH_OVER'; i++) {
+      if (engine.phase === 'ACTING') {
+        const cmd = planner.tick(engine);
+        if (engine.selectedWeapon === 'falcon' && engine.homingTarget !== null) {
+          lockedHomingTarget = true;
+        }
+        const events = applyCpuCommand(engine, cmd);
+        for (const ev of events) {
+          if (ev.type === 'WEAPON_FIRED' && ev.weaponId === 'falcon') firedFalcon = true;
+          if (ev.type === 'CRITTER_LAUNCH' && ev.kind === 'falcon') launchedFalcon = true;
+        }
+      } else {
+        engine.step(IDLE_INPUT, FIXED_DT);
+        engine.drainEvents();
+      }
+    }
+
+    expect(lockedHomingTarget).toBe(true);
+    expect(firedFalcon).toBe(true);
+    expect(launchedFalcon).toBe(true);
+    expect(enemies[0].hp).toBeLessThan(100);
+  });
+
+  it('refuses to walk ground critters into an immediate water pit and fires ram/babushka/bison cleanly across flat land', () => {
+    // Part A: Immediate water pit 3..8v ahead of active unit -> CPU must NOT walk critters into water
+    const waterGrid = makeFlatIslandGrid(16);
+    for (let x = 43; x <= 50; x++) {
+      for (let z = 48; z <= 80; z++) {
+        for (let y = 1; y <= 16; y++) {
+          waterGrid.set(x, y, z, VoxelMaterial.AIR);
+        }
+      }
+    }
+    const waterEngine = new MatchEngine(
+      makeCpuConfig('hard', { seed: 'cpu-critter-water-1', fogOfWar: false }),
+      waterGrid,
+    );
+    advanceToActing(waterEngine);
+
+    const wActive = waterEngine.getActiveUnit()!;
+    const wAlly = waterEngine.units.find(
+      (u) => u.id !== wActive.id && u.teamIndex === wActive.teamIndex,
+    )!;
+    const wEnemies = waterEngine.units.filter((u) => u.alive && u.teamIndex !== wActive.teamIndex);
+
+    wActive.pos = { x: 40.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    wAlly.pos = { x: 22.5, y: 17 + UNIT_COLLISION_RADIUS, z: 24.5 };
+    wEnemies[0].pos = { x: 58.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    wEnemies[1].alive = false;
+    wEnemies[1].hp = 0;
+    wActive.grounded = wAlly.grounded = wEnemies[0].grounded = true;
+
+    const wTeam = waterEngine.teams[wActive.teamIndex];
+    for (const key of Object.keys(wTeam.ammo) as Array<keyof typeof wTeam.ammo>) {
+      wTeam.ammo[key] = 0;
+    }
+    wTeam.ammo.ram = 2;
+    wTeam.ammo.babushka = 2;
+    wTeam.ammo.bison = 1;
+
+    const waterPlanner = new CpuPlanner();
+    waterPlanner.resetForTurn(waterEngine);
+
+    let firedIntoWater = false;
+    let skippedWater = false;
+    for (let i = 0; i < 200; i++) {
+      if (waterEngine.phase === 'TURN_END' || waterEngine.phase === 'MATCH_OVER') break;
+      const cmd = waterPlanner.tick(waterEngine);
+      if (cmd.triggerSkip) skippedWater = true;
+      const events = applyCpuCommand(waterEngine, cmd);
+      if (events.some((e) => e.type === 'WEAPON_FIRED')) {
+        firedIntoWater = true;
+      }
+      if (skippedWater || firedIntoWater) break;
+    }
+
+    expect(firedIntoWater).toBe(false);
+    expect(skippedWater).toBe(true);
+
+    // Part B: Continuous flat land with only ram/babushka/bison ammo -> CPU fires one of them
+    const flatGrid = makeFlatIslandGrid(16);
+    const flatEngine = new MatchEngine(
+      makeCpuConfig('hard', { seed: 'cpu-critter-flat-1', fogOfWar: false }),
+      flatGrid,
+    );
+    advanceToActing(flatEngine);
+
+    const fActive = flatEngine.getActiveUnit()!;
+    const fAlly = flatEngine.units.find(
+      (u) => u.id !== fActive.id && u.teamIndex === fActive.teamIndex,
+    )!;
+    const fEnemies = flatEngine.units.filter((u) => u.alive && u.teamIndex !== fActive.teamIndex);
+
+    fActive.pos = { x: 40.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    fAlly.pos = { x: 22.5, y: 17 + UNIT_COLLISION_RADIUS, z: 24.5 };
+    fEnemies[0].pos = { x: 58.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    fEnemies[1].alive = false;
+    fEnemies[1].hp = 0;
+    fActive.grounded = fAlly.grounded = fEnemies[0].grounded = true;
+
+    const fTeam = flatEngine.teams[fActive.teamIndex];
+    for (const key of Object.keys(fTeam.ammo) as Array<keyof typeof fTeam.ammo>) {
+      fTeam.ammo[key] = 0;
+    }
+    fTeam.ammo.ram = 2;
+    fTeam.ammo.babushka = 2;
+    fTeam.ammo.bison = 1;
+
+    const flatPlanner = new CpuPlanner();
+    flatPlanner.resetForTurn(flatEngine);
+
+    let firedFlatWeapon: string | null = null;
+    for (let i = 0; i < 240 && !firedFlatWeapon; i++) {
+      if (flatEngine.phase === 'TURN_END' || flatEngine.phase === 'MATCH_OVER') break;
+      const cmd = flatPlanner.tick(flatEngine);
+      const events = applyCpuCommand(flatEngine, cmd);
+      for (const ev of events) {
+        if (ev.type === 'WEAPON_FIRED') {
+          firedFlatWeapon = ev.weaponId;
+        }
+      }
+    }
+
+    expect(['ram', 'babushka', 'bison']).toContain(firedFlatWeapon);
   });
 });

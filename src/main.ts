@@ -268,6 +268,8 @@ function bootstrap(): void {
   let netBannerTimer: ReturnType<typeof setTimeout> | null = null;
   let lastLobbyPreviewKey: string | null = null;
   let lobbyCustomMapPreviewId: string | null = null;
+  let lobbyRoomActive = false;
+  let suppressLobbyDisconnectNotice = false;
   let silentAutoRejoinInFlight = false;
 
   const unitVisuals = new Map<string, UnitVisual>();
@@ -1263,7 +1265,10 @@ function bootstrap(): void {
       });
   };
 
-  const openLobbyMode = (prefillJoinCode?: string | null): void => {
+  const openLobbyMode = (
+    prefillJoinCode?: string | null,
+    activeRoom: RoomStatePayload | null = null,
+  ): void => {
     cancelSilentAutoRejoin();
     editorSession?.commitStroke();
     leaveEditorVisuals();
@@ -1287,11 +1292,16 @@ function bootstrap(): void {
     lastLobbyPreviewKey = null;
     hybridCamera.setSetupPreview(true);
     lobbyOverlay.setCustomMaps(customMapStore.listMaps());
-    const currentRoom = networkClient.getRoomState();
-    lobbyOverlay.syncRoomState(currentRoom, networkClient.getLocalPlayerId());
+    const currentRoom = activeRoom && networkClient.isConnected() ? activeRoom : null;
+    lobbyRoomActive = currentRoom !== null;
+    lobbyOverlay.syncRoomState(
+      currentRoom,
+      currentRoom ? networkClient.getLocalPlayerId() : null,
+    );
     if (currentRoom === null) {
       lobbyOverlay.setConnectionStatus('', false);
     } else {
+      lobbyOverlay.setConnectionStatus('Connected', false);
       syncLobbyPreview(currentRoom);
     }
     lobbyOverlay.show(prefillJoinCode);
@@ -1315,6 +1325,7 @@ function bootstrap(): void {
     clearNetBanner();
 
     appMode = 'lobby';
+    lobbyRoomActive = true;
     lastLobbyPreviewKey = null;
     previewGridDirty = true;
     hybridCamera.setSetupPreview(true);
@@ -1342,6 +1353,7 @@ function bootstrap(): void {
 
     clearMatchSession();
     clearNetBanner();
+    lobbyRoomActive = false;
     paused = false;
     matchOverShown = false;
     wasCpuThinking = false;
@@ -1520,6 +1532,7 @@ function bootstrap(): void {
     leaveEditorVisuals();
     clearMatchSession();
     clearNetBanner();
+    lobbyRoomActive = false;
     appMode = 'match';
 
     const safeConfig = cloneMatchConfig(config);
@@ -1576,6 +1589,7 @@ function bootstrap(): void {
     leaveEditorVisuals();
     clearMatchSession();
     clearNetBanner();
+    lobbyRoomActive = false;
     appMode = 'match';
     previewGridDirty = true;
 
@@ -1644,6 +1658,7 @@ function bootstrap(): void {
 
     clearMatchSession();
     clearNetBanner();
+    lobbyRoomActive = false;
     editorSession = null;
     paused = false;
     matchOverShown = false;
@@ -1690,12 +1705,12 @@ function bootstrap(): void {
       }
 
       if (appMode === 'setup' && room.status === 'LOBBY') {
-        openLobbyMode();
-        syncLobbyPreview(room);
+        openLobbyMode(null, room);
         return;
       }
 
       if (appMode === 'lobby') {
+        lobbyRoomActive = true;
         syncLobbyPreview(room);
       }
     },
@@ -1736,13 +1751,21 @@ function bootstrap(): void {
       }
 
       if (code === 'KICKED' || code === 'ROOM_CLOSED') {
+        lobbyRoomActive = false;
         lobbyCustomMapPreviewId = null;
+        lastLobbyPreviewKey = null;
+        suppressLobbyDisconnectNotice = true;
+        try {
+          networkClient.disconnect(true);
+        } finally {
+          suppressLobbyDisconnectNotice = false;
+        }
         lobbyOverlay.syncRoomState(null, null);
         if (appMode === 'match') {
-          openLobbyMode();
-          lobbyOverlay.setConnectionStatus(message, true);
-          return;
+          openLobbyMode(null, null);
         }
+        lobbyOverlay.setConnectionStatus(message, true);
+        return;
       }
 
       if (appMode === 'lobby') {
@@ -1769,6 +1792,14 @@ function bootstrap(): void {
           lobbyOverlay.setConnectionStatus('Reconnecting...', true);
         } else if (state === 'connected') {
           lobbyOverlay.setConnectionStatus('Connected', false);
+        } else if (state === 'disconnected') {
+          if (!suppressLobbyDisconnectNotice && lobbyRoomActive) {
+            lobbyRoomActive = false;
+            lobbyCustomMapPreviewId = null;
+            lastLobbyPreviewKey = null;
+            lobbyOverlay.syncRoomState(null, null);
+            lobbyOverlay.setConnectionStatus('Disconnected from server', true);
+          }
         }
       }
     },
@@ -1911,9 +1942,15 @@ function bootstrap(): void {
       );
     },
     onLeaveRoom: () => {
-      networkClient.send({ type: 'leave_room' });
-      networkClient.disconnect(true);
-      networkClient.clearSavedSession();
+      lobbyRoomActive = false;
+      suppressLobbyDisconnectNotice = true;
+      try {
+        networkClient.send({ type: 'leave_room' });
+        networkClient.disconnect(true);
+        networkClient.clearSavedSession();
+      } finally {
+        suppressLobbyDisconnectNotice = false;
+      }
       setupOverlay.setRejoinRoomCode(null);
       lobbyCustomMapPreviewId = null;
       lastLobbyPreviewKey = null;
@@ -1975,10 +2012,16 @@ function bootstrap(): void {
       networkClient.send({ type: 'start_match' });
     },
     onBackToSetup: () => {
-      if (networkClient.getRoomState() !== null) {
-        networkClient.send({ type: 'leave_room' });
+      lobbyRoomActive = false;
+      suppressLobbyDisconnectNotice = true;
+      try {
+        if (networkClient.getRoomState() !== null) {
+          networkClient.send({ type: 'leave_room' });
+        }
+        networkClient.disconnect(true);
+      } finally {
+        suppressLobbyDisconnectNotice = false;
       }
-      networkClient.disconnect(true);
       lobbyCustomMapPreviewId = null;
       lobbyOverlay.syncRoomState(null, null);
       lobbyOverlay.hide();

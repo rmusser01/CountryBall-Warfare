@@ -660,7 +660,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     overlay.dispose();
   });
 
-  it('MatchHud renders 8 quick-bar slots, toggles 26-weapon Arsenal drawer, and displays FPS Sniper range', () => {
+  it('MatchHud renders 8 quick-bar slots, toggles 31-weapon Arsenal drawer, and displays FPS Sniper range', () => {
     const root = new FakeElement('div');
     const onSelectWeapon = vi.fn();
     const onDetachJetpack = vi.fn();
@@ -682,7 +682,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     expect(hud.isArsenalDrawerOpen()).toBe(true);
 
     const drawerItems = findAll(root, (el) => el.className.includes('arsenal-item'));
-    expect(drawerItems).toHaveLength(26);
+    expect(drawerItems).toHaveLength(31);
 
     const bananaBtn = drawerItems.find((el) => el.dataset.weaponId === 'banana')!;
     expect(bananaBtn.textContent).toContain('Potassium Cluster');
@@ -701,6 +701,18 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
       'battle_axe',
     ] as const) {
       expect(drawerItems.some((el) => el.dataset.weaponId === wave1Id)).toBe(true);
+    }
+
+    for (const [wave2Id, wave2Name] of [
+      ['ram', 'Woolly Ram'],
+      ['hussar', 'Winged Hussar'],
+      ['babushka', 'Babushka Walker'],
+      ['bison', 'Bison Stampede'],
+      ['falcon', 'Carrier Falcon'],
+    ] as const) {
+      const btn = drawerItems.find((el) => el.dataset.weaponId === wave2Id);
+      expect(btn).toBeDefined();
+      expect(btn!.textContent).toContain(wave2Name);
     }
 
     holyBtn.click();
@@ -838,6 +850,107 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     activeUnit.alive = false;
     hud.update(engine, 'tabletop', false, false, null);
     expect(badge.style.display).toBe('none');
+
+    hud.dispose();
+  });
+
+  it('MatchHud displays Carrier Falcon placement prompt and live Ram / Winged Hussar critter control banners', () => {
+    const root = new FakeElement('div');
+    const hud = new MatchHud(root as unknown as HTMLElement, {
+      onSelectWeapon: vi.fn(),
+      onToggleCamera: vi.fn(),
+      onToggleFps: vi.fn(),
+      onSkipTurn: vi.fn(),
+      onOpenPause: vi.fn(),
+      onToggleMute: vi.fn(),
+    });
+
+    const makeActingEngine = (seed: string): MatchEngine => {
+      const engine = new MatchEngine({
+        seed,
+        preset: 'archipelago',
+        biome: 'temperate',
+        turnSeconds: 45,
+        suddenDeathRound: 0,
+        suddenDeathOneHp: false,
+        crateIntervalTurns: 0,
+        teams: [
+          { name: 'Red', color: TEAM_COLORS[0], isCpu: false, cpuDifficulty: 'normal', nations: ['poland'] },
+          { name: 'Blue', color: TEAM_COLORS[1], isCpu: true, cpuDifficulty: 'normal', nations: ['germany'] },
+        ],
+      });
+      for (let i = 0; i < 120 && engine.phase !== 'ACTING'; i++) {
+        engine.step(
+          { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false },
+          1 / 60,
+        );
+      }
+      return engine;
+    };
+
+    const promptEl = findAll(root, (el) => el.className.includes('hud-airstrike-prompt'))[0];
+    const fpsBtn = findAll(root, (el) => el.tagName === 'BUTTON' && el.textContent.includes('FPS'))[0];
+
+    // 1. Carrier Falcon placement prompt (unlocked -> locked)
+    const falconEngine = makeActingEngine('hud-falcon');
+    falconEngine.selectWeapon('falcon');
+    hud.update(falconEngine, 'tabletop', false, false, null);
+    expect(promptEl.style.display).toBe('block');
+    expect(promptEl.textContent).toBe(
+      'CARRIER FALCON · Left-click target to lock (unlocked) · [Space] launch',
+    );
+    expect(fpsBtn.disabled).toBe(false);
+
+    expect(falconEngine.setHomingTarget({ x: 32, y: 14, z: 32 })).toBe(true);
+    hud.update(falconEngine, 'tabletop', false, false, null);
+    expect(promptEl.style.display).toBe('block');
+    expect(promptEl.textContent).toBe('CARRIER FALCON · Target locked · Press [Space] to launch');
+
+    // 2. Woolly Ram live critter control banner
+    const ramEngine = makeActingEngine('hud-ram');
+    ramEngine.selectWeapon('ram');
+    ramEngine.step(
+      { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: true },
+      1 / 60,
+    );
+    expect(ramEngine.activeTool?.kind).toBe('critter_control');
+    expect(ramEngine.getControlledCritter()?.kind).toBe('ram');
+    hud.update(ramEngine, 'tabletop', false, false, null);
+    expect(promptEl.style.display).toBe('block');
+    expect(promptEl.textContent).toBe('WOOLLY RAM · [Space] Detonate');
+    expect(fpsBtn.disabled).toBe(true);
+
+    // 3. Winged Hussar ground -> flying live critter control banners
+    const hussarEngine = makeActingEngine('hud-hussar');
+    hussarEngine.selectWeapon('hussar');
+    hussarEngine.step(
+      { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: true },
+      1 / 60,
+    );
+    expect(hussarEngine.activeTool?.kind).toBe('critter_control');
+    expect(hussarEngine.getControlledCritter()?.kind).toBe('hussar');
+    expect(hussarEngine.getControlledCritter()?.flying).toBe(false);
+    hud.update(hussarEngine, 'tabletop', false, false, null);
+    expect(promptEl.style.display).toBe('block');
+    expect(promptEl.textContent).toBe('WINGED HUSSAR · [Space] Unfold Wings');
+    expect(fpsBtn.disabled).toBe(true);
+
+    // Advance past CRITTER_ACTION_GRACE with Space released, then press Space to unfold wings
+    for (let i = 0; i < 18; i++) {
+      hussarEngine.step(
+        { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false },
+        1 / 60,
+      );
+    }
+    hussarEngine.step(
+      { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: true },
+      1 / 60,
+    );
+    expect(hussarEngine.getControlledCritter()?.flying).toBe(true);
+    hud.update(hussarEngine, 'tabletop', false, false, null);
+    expect(promptEl.style.display).toBe('block');
+    expect(promptEl.textContent).toBe('WINGED HUSSAR · [WASD/Arrows] Steer · [Space] Detonate');
+    expect(fpsBtn.disabled).toBe(true);
 
     hud.dispose();
   });

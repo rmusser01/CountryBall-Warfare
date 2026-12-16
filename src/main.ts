@@ -85,6 +85,8 @@ const EDITOR_MATERIAL_NAMES: Record<number, string> = {
 
 const KEY_AIM_YAW_SPEED = 1.65;
 const KEY_AIM_PITCH_SPEED = 1.25;
+const HUSSAR_YAW_RATE = 2.4;
+const HUSSAR_PITCH_RATE = 1.9;
 const BEHIND_DRAG_YAW_SENSITIVITY = 0.0065;
 const BEHIND_DRAG_PITCH_SENSITIVITY = 0.0055;
 const FPS_DRAG_YAW_SENSITIVITY = 0.0045;
@@ -316,7 +318,7 @@ function bootstrap(): void {
     if (!isHumanActing() || !engine || engine.activeTool !== null) return null;
     if (engine.selectedWeapon === 'airstrike') return 'airstrike';
     if (engine.selectedWeapon === 'napalm_strike') return 'napalm_strike';
-    if (engine.selectedWeapon === 'homing') return 'homing';
+    if (engine.selectedWeapon === 'homing' || engine.selectedWeapon === 'falcon') return 'homing';
     if (engine.selectedWeapon === 'teleport') return 'teleport';
     return null;
   };
@@ -968,6 +970,9 @@ function bootstrap(): void {
       case 'FIRE_SHATTER':
       case 'GAS_RELEASE':
       case 'STICKY_ATTACH':
+      case 'CRITTER_HOP':
+      case 'CRITTER_WING_DEPLOY':
+      case 'CRITTER_LAUNCH':
         return engine.fog.isPointVisible(viewerTeam, ev.pos);
       case 'SHOTGUN_TRACE':
       case 'SNIPER_TRACE':
@@ -2393,6 +2398,22 @@ function bootstrap(): void {
 
   // Build per-tick PlayerInput for a human-controlled turn
   const buildHumanTickInput = (activeEngine: MatchEngine): PlayerInput => {
+    if (activeEngine.activeTool?.kind === 'critter_control') {
+      const steerYawInput =
+        (heldKeys.has('KeyA') || heldKeys.has('ArrowLeft') ? 1 : 0) -
+        (heldKeys.has('KeyD') || heldKeys.has('ArrowRight') ? 1 : 0);
+      const steerPitchInput =
+        (heldKeys.has('KeyW') || heldKeys.has('ArrowUp') ? 1 : 0) -
+        (heldKeys.has('KeyS') || heldKeys.has('ArrowDown') ? 1 : 0);
+      const aimDeltaYaw = steerYawInput * HUSSAR_YAW_RATE * FIXED_DT + pendingAimDeltaYaw;
+      const aimDeltaPitch = steerPitchInput * HUSSAR_PITCH_RATE * FIXED_DT + pendingAimDeltaPitch;
+      pendingAimDeltaYaw = 0;
+      pendingAimDeltaPitch = 0;
+      pendingJump = false;
+      const fireHeld = heldKeys.has('Space') && !spaceReleaseSuppressed;
+      return { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw, aimDeltaPitch, fireHeld };
+    }
+
     const active = activeEngine.getActiveUnit();
     const refYaw =
       (hybridCamera.mode === 'behind' || hybridCamera.mode === 'fps') && active
@@ -2619,7 +2640,12 @@ function bootstrap(): void {
       }
 
       let homingBeaconPos: Vec3 | null = null;
-      if (isHumanActing() && engine.selectedWeapon === 'homing' && engine.homingTarget) {
+      if (
+        isHumanActing() &&
+        engine.activeTool === null &&
+        (engine.selectedWeapon === 'homing' || engine.selectedWeapon === 'falcon') &&
+        engine.homingTarget
+      ) {
         homingBeaconPos = engine.homingTarget;
       } else if (engine.phase === 'RESOLVING') {
         const homingProj = engine.projectiles.find((p) => p.homingTarget);
@@ -2628,6 +2654,19 @@ function bootstrap(): void {
           (viewerTeam === null || engine.fog.isPointVisible(viewerTeam, homingProj.homingTarget))
         ) {
           homingBeaconPos = homingProj.homingTarget;
+        }
+        if (!homingBeaconPos) {
+          const falconCritter = engine.activeCritters.find(
+            (c) => c.kind === 'falcon' && c.targetPos,
+          );
+          if (
+            falconCritter?.targetPos &&
+            (viewerTeam === null ||
+              falconCritter.ownerTeamIndex === viewerTeam ||
+              engine.fog.isPointVisible(viewerTeam, falconCritter.targetPos))
+          ) {
+            homingBeaconPos = falconCritter.targetPos;
+          }
         }
       }
       effects.setHomingBeacon(homingBeaconPos !== null, homingBeaconPos);

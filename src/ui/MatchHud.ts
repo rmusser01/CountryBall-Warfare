@@ -302,7 +302,7 @@ export class MatchHud {
     const bottomCenter = document.createElement('div');
     bottomCenter.className = 'hud-bottom-center';
 
-    // Floating 4-category 26-weapon Arsenal Drawer (toggled via [Tab] or Arsenal button)
+    // Floating 4-category 31-weapon Arsenal Drawer (toggled via [Tab] or Arsenal button)
     this.arsenalDrawerEl = document.createElement('div');
     this.arsenalDrawerEl.className = 'arsenal-drawer hud-interactive';
     this.arsenalDrawerEl.style.display = 'none';
@@ -673,7 +673,7 @@ export class MatchHud {
       this.sdBannerEl.style.display = 'none';
     }
 
-    // Contextual prompt (Jetpack / Tunneling / Airstrike / Homing / Teleport)
+    // Contextual prompt (Jetpack / Tunneling / Critter Control / Airstrike / Homing / Falcon / Teleport)
     const activeTool = engine.activeTool;
     this.jetpackActiveNow = activeTool?.kind === 'jetpack';
 
@@ -686,14 +686,29 @@ export class MatchHud {
         promptText = `JETPACK FUEL ${fuelPct}% · [Space]/[J] thrust · [WASD] steer · [X] detach`;
       } else if (activeTool?.kind === 'blowtorch' || activeTool?.kind === 'drill') {
         promptText = 'TUNNELING · [Arrows] steer · [Space] stop early';
-      } else if (engine.selectedWeapon === 'airstrike') {
-        promptText = 'Click island to drop Airstrike · [R] rotate sweep';
-      } else if (engine.selectedWeapon === 'napalm_strike') {
-        promptText = 'Click island to drop Napalm Strike · [R] rotate sweep';
-      } else if (engine.selectedWeapon === 'homing') {
-        promptText = `HOMING MISSILE · Left-click target to lock (${engine.homingTarget ? 'LOCKED' : 'unlocked'}) · [Space] launch`;
-      } else if (engine.selectedWeapon === 'teleport') {
-        promptText = 'TELEPORT · Click explored dry ground or cave floor (cyan = valid)';
+      } else if (activeTool?.kind === 'critter_control') {
+        const controlled = engine.getControlledCritter();
+        if (controlled?.kind === 'ram') {
+          promptText = 'WOOLLY RAM · [Space] Detonate';
+        } else if (controlled?.kind === 'hussar') {
+          promptText = controlled.flying
+            ? 'WINGED HUSSAR · [WASD/Arrows] Steer · [Space] Detonate'
+            : 'WINGED HUSSAR · [Space] Unfold Wings';
+        }
+      } else if (activeTool === null) {
+        if (engine.selectedWeapon === 'airstrike') {
+          promptText = 'Click island to drop Airstrike · [R] rotate sweep';
+        } else if (engine.selectedWeapon === 'napalm_strike') {
+          promptText = 'Click island to drop Napalm Strike · [R] rotate sweep';
+        } else if (engine.selectedWeapon === 'homing') {
+          promptText = `HOMING MISSILE · Left-click target to lock (${engine.homingTarget ? 'LOCKED' : 'unlocked'}) · [Space] launch`;
+        } else if (engine.selectedWeapon === 'falcon') {
+          promptText = engine.homingTarget
+            ? 'CARRIER FALCON · Target locked · Press [Space] to launch'
+            : 'CARRIER FALCON · Left-click target to lock (unlocked) · [Space] launch';
+        } else if (engine.selectedWeapon === 'teleport') {
+          promptText = 'TELEPORT · Click explored dry ground or cave floor (cyan = valid)';
+        }
       }
     }
     if (promptText) {
@@ -821,6 +836,7 @@ export class MatchHud {
     this.fpsBtn.textContent = camMode === 'fps' ? '[V] Exit FPS' : '[V] FPS Aim';
     this.fpsBtn.disabled =
       isCpuTurn ||
+      activeTool?.kind === 'critter_control' ||
       engine.selectedWeapon === 'airstrike' ||
       engine.selectedWeapon === 'napalm_strike' ||
       engine.selectedWeapon === 'teleport';

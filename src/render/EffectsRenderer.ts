@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import type { MatchEngine } from '../sim/game/MatchEngine';
 import {
   INITIAL_WATER_LEVEL,
   type CrateState,
+  type MatchView,
   type MineState,
   type ProjectileState,
   type SimEvent,
@@ -660,7 +660,7 @@ export class EffectsRenderer {
   }
 
   syncEntities(
-    engine: MatchEngine,
+    engine: MatchView,
     time: number,
     fpsActive = false,
     viewerTeamIndex: number | null = null,
@@ -674,7 +674,7 @@ export class EffectsRenderer {
   }
 
   private syncHazards(
-    engine: MatchEngine,
+    engine: MatchView,
     time: number,
     viewerTeamIndex: number | null,
   ): void {
@@ -729,7 +729,7 @@ export class EffectsRenderer {
   }
 
   private syncProjectiles(
-    engine: MatchEngine,
+    engine: MatchView,
     time: number,
     viewerTeamIndex: number | null,
   ): void {
@@ -1119,7 +1119,7 @@ export class EffectsRenderer {
     return visual;
   }
 
-  private syncMines(engine: MatchEngine, time: number, viewerTeamIndex: number | null): void {
+  private syncMines(engine: MatchView, time: number, viewerTeamIndex: number | null): void {
     const mines = engine.mines;
     const activeIds = new Set<string>();
 
@@ -1181,7 +1181,7 @@ export class EffectsRenderer {
     return { group, ledMat };
   }
 
-  private syncCrates(engine: MatchEngine, time: number, viewerTeamIndex: number | null): void {
+  private syncCrates(engine: MatchView, time: number, viewerTeamIndex: number | null): void {
     const crates = engine.crates;
     const activeIds = new Set<string>();
 
@@ -1303,7 +1303,7 @@ export class EffectsRenderer {
   }
 
   private syncAimIndicator(
-    engine: MatchEngine,
+    engine: MatchView,
     time: number,
     fpsActive = false,
     viewerTeamIndex: number | null = null,
@@ -1314,6 +1314,7 @@ export class EffectsRenderer {
       (viewerTeamIndex === null || engine.fog.isUnitVisibleToTeam(viewerTeamIndex, active));
     const shouldShow =
       engine.phase === 'ACTING' &&
+      engine.isLocalPlayerControllingTurn() &&
       active !== null &&
       active.alive &&
       activeVisible &&

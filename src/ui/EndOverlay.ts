@@ -1,12 +1,13 @@
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
-import type { MatchEngine } from '../sim/game/MatchEngine';
 import { getNationDef } from '../sim/game/Roster';
+import type { MatchView } from '../sim/game/Types';
 
 export interface EndOverlayCallbacks {
   onResume: () => void;
   onRestartSameSeed: () => void;
   onNewIsland: () => void;
   onBackToSetup: () => void;
+  onReturnToLobby?: () => void;
   onEditMap?: () => void;
   onVolumeChange: (v: number) => void;
   onMuteToggle: () => void;
@@ -51,7 +52,13 @@ export class EndOverlay {
     this.parent.appendChild(this.backdrop);
   }
 
-  showPause(volume: number, muted: boolean, isCustomMap = false): void {
+  showPause(
+    volume: number,
+    muted: boolean,
+    isCustomMap = false,
+    opts?: { isOnline?: boolean },
+  ): void {
+    const isOnline = Boolean(opts?.isOnline);
     this.mode = 'pause';
     this.pausedMuted = muted;
     this.backdrop.innerHTML = '';
@@ -123,46 +130,53 @@ export class EndOverlay {
     });
     actions.appendChild(muteBtn);
 
-    // Restart Same Seed / Restart Custom Map
-    const restartBtn = document.createElement('button');
-    restartBtn.type = 'button';
-    restartBtn.className = 'btn';
-    restartBtn.textContent = isCustomMap ? 'Restart Custom Map' : 'Restart Same Seed';
-    restartBtn.addEventListener('click', (e) => {
-      blurTarget(e);
-      this.callbacks.onRestartSameSeed();
-    });
-    actions.appendChild(restartBtn);
-
-    if (isCustomMap) {
-      // Edit Map
-      const editMapBtn = document.createElement('button');
-      editMapBtn.type = 'button';
-      editMapBtn.className = 'btn end-edit-map-btn';
-      editMapBtn.textContent = 'Edit Map';
-      editMapBtn.addEventListener('click', (e) => {
-        blurTarget(e);
-        this.callbacks.onEditMap?.();
-      });
-      actions.appendChild(editMapBtn);
+    if (isOnline) {
+      const note = document.createElement('div');
+      note.className = 'pause-online-note';
+      note.textContent = 'Match continues live on server';
+      actions.appendChild(note);
     } else {
-      // New Random Island
-      const newIslandBtn = document.createElement('button');
-      newIslandBtn.type = 'button';
-      newIslandBtn.className = 'btn';
-      newIslandBtn.textContent = 'New Random Island';
-      newIslandBtn.addEventListener('click', (e) => {
+      // Restart Same Seed / Restart Custom Map
+      const restartBtn = document.createElement('button');
+      restartBtn.type = 'button';
+      restartBtn.className = 'btn';
+      restartBtn.textContent = isCustomMap ? 'Restart Custom Map' : 'Restart Same Seed';
+      restartBtn.addEventListener('click', (e) => {
         blurTarget(e);
-        this.callbacks.onNewIsland();
+        this.callbacks.onRestartSameSeed();
       });
-      actions.appendChild(newIslandBtn);
+      actions.appendChild(restartBtn);
+
+      if (isCustomMap) {
+        // Edit Map
+        const editMapBtn = document.createElement('button');
+        editMapBtn.type = 'button';
+        editMapBtn.className = 'btn end-edit-map-btn';
+        editMapBtn.textContent = 'Edit Map';
+        editMapBtn.addEventListener('click', (e) => {
+          blurTarget(e);
+          this.callbacks.onEditMap?.();
+        });
+        actions.appendChild(editMapBtn);
+      } else {
+        // New Random Island
+        const newIslandBtn = document.createElement('button');
+        newIslandBtn.type = 'button';
+        newIslandBtn.className = 'btn';
+        newIslandBtn.textContent = 'New Random Island';
+        newIslandBtn.addEventListener('click', (e) => {
+          blurTarget(e);
+          this.callbacks.onNewIsland();
+        });
+        actions.appendChild(newIslandBtn);
+      }
     }
 
-    // Back to Setup
+    // Back to Setup / Leave Match
     const setupBtn = document.createElement('button');
     setupBtn.type = 'button';
     setupBtn.className = 'btn';
-    setupBtn.textContent = 'Back to Setup';
+    setupBtn.textContent = isOnline ? 'Leave Match' : 'Back to Setup';
     setupBtn.addEventListener('click', (e) => {
       blurTarget(e);
       this.callbacks.onBackToSetup();
@@ -174,7 +188,12 @@ export class EndOverlay {
     this.backdrop.style.display = 'flex';
   }
 
-  showMatchOver(engine: MatchEngine): void {
+  showMatchOver(
+    engine: MatchView,
+    opts?: { isOnline?: boolean; isHost?: boolean },
+  ): void {
+    const isOnline = Boolean(opts?.isOnline);
+    const isHost = Boolean(opts?.isHost);
     this.mode = 'match_over';
     this.backdrop.innerHTML = '';
 
@@ -301,41 +320,66 @@ export class EndOverlay {
     const endActions = document.createElement('div');
     endActions.className = 'end-actions';
 
-    const rematchBtn = document.createElement('button');
-    rematchBtn.type = 'button';
-    rematchBtn.className = 'btn btn-primary';
-    rematchBtn.textContent = isCustomMap ? 'Rematch (Same Map)' : 'Rematch (New Island)';
-    rematchBtn.addEventListener('click', (e) => {
-      blurTarget(e);
-      if (isCustomMap) {
-        this.callbacks.onRestartSameSeed();
-      } else {
-        this.callbacks.onNewIsland();
-      }
-    });
-    endActions.appendChild(rematchBtn);
-
-    if (isCustomMap) {
-      const editMapBtn = document.createElement('button');
-      editMapBtn.type = 'button';
-      editMapBtn.className = 'btn end-edit-map-btn';
-      editMapBtn.textContent = 'Edit Map';
-      editMapBtn.addEventListener('click', (e) => {
+    if (isOnline) {
+      const lobbyBtn = document.createElement('button');
+      lobbyBtn.type = 'button';
+      lobbyBtn.className = 'btn btn-primary';
+      lobbyBtn.textContent = isHost ? 'Return to Lobby' : 'Waiting for Host...';
+      lobbyBtn.disabled = !isHost;
+      lobbyBtn.addEventListener('click', (e) => {
         blurTarget(e);
-        this.callbacks.onEditMap?.();
+        if (isHost) {
+          this.callbacks.onReturnToLobby?.();
+        }
       });
-      endActions.appendChild(editMapBtn);
-    }
+      endActions.appendChild(lobbyBtn);
 
-    const setupBtn = document.createElement('button');
-    setupBtn.type = 'button';
-    setupBtn.className = 'btn';
-    setupBtn.textContent = 'Back to Setup';
-    setupBtn.addEventListener('click', (e) => {
-      blurTarget(e);
-      this.callbacks.onBackToSetup();
-    });
-    endActions.appendChild(setupBtn);
+      const leaveRoomBtn = document.createElement('button');
+      leaveRoomBtn.type = 'button';
+      leaveRoomBtn.className = 'btn';
+      leaveRoomBtn.textContent = 'Leave Room';
+      leaveRoomBtn.addEventListener('click', (e) => {
+        blurTarget(e);
+        this.callbacks.onBackToSetup();
+      });
+      endActions.appendChild(leaveRoomBtn);
+    } else {
+      const rematchBtn = document.createElement('button');
+      rematchBtn.type = 'button';
+      rematchBtn.className = 'btn btn-primary';
+      rematchBtn.textContent = isCustomMap ? 'Rematch (Same Map)' : 'Rematch (New Island)';
+      rematchBtn.addEventListener('click', (e) => {
+        blurTarget(e);
+        if (isCustomMap) {
+          this.callbacks.onRestartSameSeed();
+        } else {
+          this.callbacks.onNewIsland();
+        }
+      });
+      endActions.appendChild(rematchBtn);
+
+      if (isCustomMap) {
+        const editMapBtn = document.createElement('button');
+        editMapBtn.type = 'button';
+        editMapBtn.className = 'btn end-edit-map-btn';
+        editMapBtn.textContent = 'Edit Map';
+        editMapBtn.addEventListener('click', (e) => {
+          blurTarget(e);
+          this.callbacks.onEditMap?.();
+        });
+        endActions.appendChild(editMapBtn);
+      }
+
+      const setupBtn = document.createElement('button');
+      setupBtn.type = 'button';
+      setupBtn.className = 'btn';
+      setupBtn.textContent = 'Back to Setup';
+      setupBtn.addEventListener('click', (e) => {
+        blurTarget(e);
+        this.callbacks.onBackToSetup();
+      });
+      endActions.appendChild(setupBtn);
+    }
 
     card.appendChild(endActions);
 

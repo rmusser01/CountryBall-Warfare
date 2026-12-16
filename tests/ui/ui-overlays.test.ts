@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
-import { TEAM_COLORS, type MatchConfig, type UnitState } from '../../src/sim/game/Types';
+import { TEAM_COLORS, type MatchConfig, type MatchView, type UnitState } from '../../src/sim/game/Types';
 import { QUICK_BAR_WEAPONS, WEAPON_ORDER } from '../../src/sim/game/Weapons';
 import { EndOverlay } from '../../src/ui/EndOverlay';
 import { MatchHud } from '../../src/ui/MatchHud';
@@ -1059,5 +1059,386 @@ describe('SetupOverlay Custom Maps & EndOverlay Edit Map controls', () => {
     expect(backBtn.blurCount).toBe(1);
 
     overlay.dispose();
+  });
+});
+
+describe('Online Multiplayer UI & MatchView adaptation', () => {
+  const originalDocument = (globalThis as { document?: unknown }).document;
+
+  beforeEach(() => {
+    (globalThis as { document?: unknown }).document = createFakeDocument();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    (globalThis as { document?: unknown }).document = originalDocument;
+  });
+
+  function makeRemoteHumanView(
+    engine: MatchEngine,
+    opts: {
+      localTeamIndex?: number | null;
+      viewerTeamIndex?: number | null;
+      localControls?: boolean;
+      redactActiveUnit?: boolean;
+    } = {},
+  ): MatchView {
+    const localTeamIndex = opts.localTeamIndex ?? 0;
+    const viewerTeamIndex = opts.viewerTeamIndex ?? null;
+    const localControls = opts.localControls ?? false;
+    const redactActiveUnit = opts.redactActiveUnit ?? false;
+
+    return {
+      get config() {
+        return engine.config;
+      },
+      get grid() {
+        return engine.grid;
+      },
+      get fog() {
+        return engine.fog;
+      },
+      get phase() {
+        return engine.phase;
+      },
+      get roundNumber() {
+        return engine.roundNumber;
+      },
+      get turnCount() {
+        return engine.turnCount;
+      },
+      get waterLevel() {
+        return engine.waterLevel;
+      },
+      get suddenDeathActive() {
+        return engine.suddenDeathActive;
+      },
+      get wind() {
+        return engine.wind;
+      },
+      get teams() {
+        return engine.teams;
+      },
+      get units() {
+        return engine.units;
+      },
+      get projectiles() {
+        return engine.projectiles;
+      },
+      get mines() {
+        return engine.mines;
+      },
+      get crates() {
+        return engine.crates;
+      },
+      get fireEmbers() {
+        return engine.fireEmbers;
+      },
+      get gasClouds() {
+        return engine.gasClouds;
+      },
+      get activeTeamIndex() {
+        return engine.activeTeamIndex;
+      },
+      get activeUnitId() {
+        return redactActiveUnit ? null : engine.activeUnitId;
+      },
+      get turnTimer() {
+        return engine.turnTimer;
+      },
+      get retreatTimer() {
+        return engine.retreatTimer;
+      },
+      get selectedWeapon() {
+        return engine.selectedWeapon;
+      },
+      get fuseSeconds() {
+        return engine.fuseSeconds;
+      },
+      get isCharging() {
+        return engine.isCharging;
+      },
+      get chargeRatio() {
+        return engine.chargeRatio;
+      },
+      get shotgunShotsLeft() {
+        return engine.shotgunShotsLeft;
+      },
+      get activeTool() {
+        return engine.activeTool;
+      },
+      get jetpackUsedThisTurn() {
+        return engine.jetpackUsedThisTurn;
+      },
+      get homingTarget() {
+        return engine.homingTarget;
+      },
+      get winnerTeamIndex() {
+        return engine.winnerTeamIndex;
+      },
+      get isDraw() {
+        return engine.isDraw;
+      },
+      get stats() {
+        return engine.stats;
+      },
+      getActiveUnit() {
+        return redactActiveUnit ? null : engine.getActiveUnit();
+      },
+      getTeamTotalHp(teamIndex: number) {
+        return engine.getTeamTotalHp(teamIndex);
+      },
+      getViewerTeamIndex() {
+        return viewerTeamIndex;
+      },
+      getHazardFocusPoint() {
+        return engine.getHazardFocusPoint();
+      },
+      validateTeleportTarget(hitPoint, hitNormal, viewerTeam) {
+        return engine.validateTeleportTarget(hitPoint, hitNormal, viewerTeam);
+      },
+      getLocalTeamIndex() {
+        return localTeamIndex;
+      },
+      isLocalPlayerControllingTurn() {
+        return localControls;
+      },
+    };
+  }
+
+  it('MatchHud locks controls, hides opponent weapon/ammo, shows Hidden when activeUnitId is null, and renders network pill + banner', () => {
+    const root = new FakeElement('div');
+    const hud = new MatchHud(root as unknown as HTMLElement, {
+      onSelectWeapon: vi.fn(),
+      onToggleCamera: vi.fn(),
+      onToggleFps: vi.fn(),
+      onSkipTurn: vi.fn(),
+      onOpenPause: vi.fn(),
+      onToggleMute: vi.fn(),
+    });
+
+    const engine = new MatchEngine(
+      makeTestConfig({
+        teams: [
+          {
+            name: 'Allies',
+            color: TEAM_COLORS[0],
+            isCpu: false,
+            cpuDifficulty: 'normal',
+            nations: ['poland'],
+          },
+          {
+            name: 'Axis',
+            color: TEAM_COLORS[1],
+            isCpu: false,
+            cpuDifficulty: 'normal',
+            nations: ['germany'],
+          },
+        ],
+      }),
+    );
+
+    for (let i = 0; i < 120 && engine.phase !== 'ACTING'; i++) {
+      engine.step(
+        { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false },
+        1 / 60,
+      );
+    }
+
+    // Switch to remote human team (Axis, isCpu: false)
+    engine.activeTeamIndex = 1;
+    const axisUnit = engine.units.find((u) => u.teamIndex === 1)!;
+    engine.activeUnitId = axisUnit.id;
+    engine.selectedWeapon = 'airstrike';
+    engine.isCharging = true;
+    engine.chargeRatio = 0.7;
+    engine.turnTimer = 28.2;
+
+    // Open arsenal drawer first to verify it auto-closes on remote turn
+    hud.toggleArsenalDrawer();
+    expect(hud.isArsenalDrawerOpen()).toBe(true);
+
+    const visibleRemoteView = makeRemoteHumanView(engine, {
+      localTeamIndex: 0,
+      viewerTeamIndex: null,
+      localControls: false,
+      redactActiveUnit: false,
+    });
+
+    hud.update(visibleRemoteView, 'tabletop', false, true, null, {
+      roomCode: 'K7M4QX',
+      pingMs: 24,
+      bannerText: 'Axis disconnected — 45s to reconnect',
+      bannerWarn: true,
+    });
+
+    expect(hud.isArsenalDrawerOpen()).toBe(false);
+
+    const timerEl = root.find((el) => el.classList.contains('hud-timer'))!;
+    expect(timerEl.textContent).toBe("Axis's Turn · 29s");
+
+    const unitLine = root.find((el) => el.classList.contains('hud-line-unit'))!;
+    expect(unitLine.textContent).toContain(`Axis · ${axisUnit.name}`);
+    expect(unitLine.textContent).not.toContain('(CPU)');
+
+    const weaponLine = root.find((el) => el.classList.contains('hud-line-weapon'))!;
+    expect(weaponLine.textContent).toBe('> Opponent Turn');
+    const tipLine = root.find((el) => el.classList.contains('hud-line-tip'))!;
+    expect(tipLine.textContent).toBe('Waiting for Axis...');
+
+    // Controls locked on remote human turn
+    const weaponButtons = root.findAll((el) => el.classList.contains('weapon-slot'));
+    expect(weaponButtons.every((b) => b.disabled)).toBe(true);
+    const arsenalToggle = root.find((el) => el.classList.contains('arsenal-toggle-btn'))!;
+    expect(arsenalToggle.disabled).toBe(true);
+    const skipBtn = root.find((el) => el.tagName === 'BUTTON' && el.textContent === 'Skip')!;
+    expect(skipBtn.disabled).toBe(true);
+    const fpsBtn = root.find((el) => el.tagName === 'BUTTON' && el.textContent.includes('FPS'))!;
+    expect(fpsBtn.disabled).toBe(true);
+
+    // Charge bar, placement prompt, and FPS reticle stay hidden on remote human turn
+    const chargeWrap = root.find((el) => el.classList.contains('charge-bar-wrap'))!;
+    expect(chargeWrap.classList.contains('hidden-meter')).toBe(true);
+    const promptEl = root.find((el) => el.classList.contains('hud-airstrike-prompt'))!;
+    expect(promptEl.style.display).toBe('none');
+    const fpsReticle = root.find((el) => el.classList.contains('fps-reticle'))!;
+    expect(fpsReticle.style.display).toBe('none');
+
+    // Network pill & banner rendered
+    const netPill = root.find((el) => el.classList.contains('hud-net-pill'))!;
+    expect(netPill.style.display).not.toBe('none');
+    expect(netPill.textContent).toBe('ROOM K7M4QX · 24ms');
+    const netBanner = root.find((el) => el.classList.contains('hud-net-banner'))!;
+    expect(netBanner.style.display).not.toBe('none');
+    expect(netBanner.textContent).toBe('Axis disconnected — 45s to reconnect');
+
+    // Fog redacted activeUnitId === null
+    const shroudedView = makeRemoteHumanView(engine, {
+      localTeamIndex: 0,
+      viewerTeamIndex: 0,
+      localControls: false,
+      redactActiveUnit: true,
+    });
+    hud.update(shroudedView, 'tabletop', false, false, null, null);
+
+    expect(unitLine.textContent).toContain('Axis · Hidden');
+    expect(unitLine.textContent).toContain('HP ???');
+    expect(weaponLine.textContent).toBe('> ??? (Shrouded in Fog)');
+    expect(netPill.style.display).toBe('none');
+    expect(netBanner.style.display).toBe('none');
+
+    hud.dispose();
+  });
+
+  it('EndOverlay adapts Pause and Match Over modals for online mode (Host vs Guest)', () => {
+    const parent = new FakeElement('div');
+    const onBackToSetup = vi.fn();
+    const onReturnToLobby = vi.fn();
+
+    const overlay = new EndOverlay(parent as unknown as HTMLElement, {
+      onResume: vi.fn(),
+      onRestartSameSeed: vi.fn(),
+      onNewIsland: vi.fn(),
+      onBackToSetup,
+      onReturnToLobby,
+      onEditMap: vi.fn(),
+      onVolumeChange: vi.fn(),
+      onMuteToggle: vi.fn(),
+    });
+
+    // Online Pause
+    overlay.showPause(0.7, false, true, { isOnline: true });
+    expect(parent.textContent).toContain('Match continues live on server');
+    expect(parent.find((el) => el.tagName === 'BUTTON' && el.textContent.includes('Restart'))).toBeUndefined();
+    expect(parent.find((el) => el.tagName === 'BUTTON' && el.textContent === 'Edit Map')).toBeUndefined();
+    expect(parent.find((el) => el.tagName === 'BUTTON' && el.textContent === 'New Random Island')).toBeUndefined();
+
+    const leaveMatchBtn = parent.find(
+      (el) => el.tagName === 'BUTTON' && el.textContent === 'Leave Match',
+    )!;
+    expect(leaveMatchBtn).toBeDefined();
+    leaveMatchBtn.click();
+    expect(onBackToSetup).toHaveBeenCalledTimes(1);
+    expect(leaveMatchBtn.blurCount).toBe(1);
+
+    // Online Match Over (Host)
+    const engine = new MatchEngine(makeTestConfig());
+    engine.phase = 'MATCH_OVER';
+    engine.winnerTeamIndex = 0;
+    const view = makeRemoteHumanView(engine, { localTeamIndex: 0, localControls: true });
+
+    overlay.showMatchOver(view, { isOnline: true, isHost: true });
+    const returnBtn = parent.find(
+      (el) => el.tagName === 'BUTTON' && el.textContent === 'Return to Lobby',
+    )!;
+    const leaveRoomBtn = parent.find(
+      (el) => el.tagName === 'BUTTON' && el.textContent === 'Leave Room',
+    )!;
+    expect(returnBtn).toBeDefined();
+    expect(returnBtn.disabled).toBe(false);
+    expect(leaveRoomBtn).toBeDefined();
+    expect(parent.find((el) => el.tagName === 'BUTTON' && el.textContent.includes('Rematch'))).toBeUndefined();
+
+    returnBtn.click();
+    expect(onReturnToLobby).toHaveBeenCalledTimes(1);
+    expect(returnBtn.blurCount).toBe(1);
+
+    leaveRoomBtn.click();
+    expect(onBackToSetup).toHaveBeenCalledTimes(2);
+    expect(leaveRoomBtn.blurCount).toBe(1);
+
+    // Online Match Over (Guest)
+    overlay.showMatchOver(view, { isOnline: true, isHost: false });
+    const waitingBtn = parent.find(
+      (el) => el.tagName === 'BUTTON' && el.textContent === 'Waiting for Host...',
+    )!;
+    expect(waitingBtn).toBeDefined();
+    expect(waitingBtn.disabled).toBe(true);
+    expect(
+      parent.find((el) => el.tagName === 'BUTTON' && el.textContent === 'Leave Room'),
+    ).toBeDefined();
+
+    overlay.dispose();
+  });
+
+  it('SetupOverlay exposes Online Multiplayer button and Rejoin Room banner', () => {
+    const root = new FakeElement('div');
+    const onOpenMultiplayer = vi.fn();
+    const onRejoinRoom = vi.fn();
+
+    const setup = new SetupOverlay(root as unknown as HTMLElement, {
+      onPreviewChange: vi.fn(),
+      onStartMatch: vi.fn(),
+      onOpenMultiplayer,
+      onRejoinRoom,
+    });
+
+    const mpBtn = root.find((el) => el.classList.contains('setup-mp-btn'))!;
+    expect(mpBtn).toBeDefined();
+    expect(mpBtn.textContent).toContain('Online Multiplayer');
+    mpBtn.click();
+    expect(onOpenMultiplayer).toHaveBeenCalledTimes(1);
+    expect(mpBtn.blurCount).toBe(1);
+
+    const rejoinBanner = root.find((el) => el.classList.contains('setup-rejoin-banner'))!;
+    expect(rejoinBanner).toBeDefined();
+    expect(rejoinBanner.style.display).toBe('none');
+
+    setup.setRejoinRoomCode('K7M4QX');
+    expect(rejoinBanner.style.display).not.toBe('none');
+    expect(rejoinBanner.textContent).toContain('Active Match: Room K7M4QX');
+
+    const rejoinBtn = rejoinBanner.find(
+      (el) => el.tagName === 'BUTTON' && el.textContent === 'Rejoin',
+    )!;
+    expect(rejoinBtn).toBeDefined();
+    rejoinBtn.click();
+    expect(onRejoinRoom).toHaveBeenCalledTimes(1);
+    expect(rejoinBtn.blurCount).toBe(1);
+
+    setup.setRejoinRoomCode(null);
+    expect(rejoinBanner.style.display).toBe('none');
+
+    setup.dispose();
   });
 });

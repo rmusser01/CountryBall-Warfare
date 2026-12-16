@@ -1,7 +1,13 @@
 import type { CameraMode } from '../render/HybridCamera';
-import type { MatchEngine } from '../sim/game/MatchEngine';
-import type { WeaponId } from '../sim/game/Types';
+import type { MatchView, WeaponId } from '../sim/game/Types';
 import { QUICK_BAR_WEAPONS, WEAPON_CATEGORIES, WEAPON_ORDER, WEAPONS } from '../sim/game/Weapons';
+
+export interface MatchHudNetStatus {
+  roomCode: string;
+  pingMs: number | null;
+  bannerText?: string | null;
+  bannerWarn?: boolean;
+}
 
 export interface MatchHudCallbacks {
   onSelectWeapon: (w: WeaponId) => void;
@@ -84,6 +90,10 @@ export class MatchHud {
   private sdBannerEl!: HTMLDivElement;
   private airstrikePromptEl!: HTMLDivElement;
 
+  // Top-right network status elements (non-button div/span)
+  private netPillEl!: HTMLDivElement;
+  private netBannerEl!: HTMLDivElement;
+
   // Center FPS Aim reticle elements
   private fpsReticleEl!: HTMLDivElement;
   private fpsChargeArcEl!: HTMLDivElement;
@@ -121,6 +131,7 @@ export class MatchHud {
 
     this.buildTopLeft();
     this.buildTopCenter();
+    this.buildTopRight();
     this.buildFpsReticle();
     this.buildBottomCenter();
 
@@ -241,6 +252,24 @@ export class MatchHud {
     topCenter.appendChild(this.airstrikePromptEl);
 
     this.root.appendChild(topCenter);
+  }
+
+  private buildTopRight(): void {
+    const topRight = document.createElement('div');
+    topRight.className = 'hud-top-right';
+
+    this.netPillEl = document.createElement('div');
+    this.netPillEl.className = 'hud-net-pill hud-outline';
+    this.netPillEl.style.display = 'none';
+
+    this.netBannerEl = document.createElement('div');
+    this.netBannerEl.className = 'hud-net-banner hud-outline';
+    this.netBannerEl.style.display = 'none';
+
+    topRight.appendChild(this.netPillEl);
+    topRight.appendChild(this.netBannerEl);
+
+    this.root.appendChild(topRight);
   }
 
   private buildFpsReticle(): void {
@@ -505,7 +534,7 @@ export class MatchHud {
     this.root.appendChild(bottomCenter);
   }
 
-  private ensureTeamSummaryNodes(engine: MatchEngine): void {
+  private ensureTeamSummaryNodes(engine: MatchView): void {
     const signature = engine.teams.map((t) => `${t.index}:${t.name}:${t.color}`).join('|');
     if (signature === this.teamSummarySignature) {
       return;
@@ -566,20 +595,48 @@ export class MatchHud {
   }
 
   update(
-    engine: MatchEngine,
+    engine: MatchView,
     camMode: CameraMode,
     muted: boolean,
     fpsActive = false,
     fpsTargetDistance: number | null = null,
+    netStatus?: MatchHudNetStatus | null,
   ): void {
     const activeTeam = engine.teams[engine.activeTeamIndex] ?? null;
     const activeUnit = engine.getActiveUnit();
     const isCpuTurn = Boolean(activeTeam?.isCpu);
+    const localControlsTurn = engine.isLocalPlayerControllingTurn();
+    const isRemoteHumanTurn = !isCpuTurn && !localControlsTurn;
     const viewerTeam = engine.getViewerTeamIndex();
     const isActiveHiddenByFog =
       viewerTeam !== null &&
-      activeUnit !== null &&
-      !engine.fog.isUnitVisibleToTeam(viewerTeam, activeUnit);
+      (activeUnit === null || !engine.fog.isUnitVisibleToTeam(viewerTeam, activeUnit));
+
+    // Top-right: Network room pill & transient disconnect/reclaim banner
+    if (netStatus) {
+      const pingSuffix =
+        netStatus.pingMs !== null && Number.isFinite(netStatus.pingMs)
+          ? ` · ${Math.round(netStatus.pingMs)}ms`
+          : '';
+      this.netPillEl.textContent = `ROOM ${netStatus.roomCode}${pingSuffix}`;
+      this.netPillEl.style.display = 'inline-flex';
+
+      if (netStatus.bannerText) {
+        this.netBannerEl.textContent = netStatus.bannerText;
+        this.netBannerEl.classList.toggle('warn', Boolean(netStatus.bannerWarn));
+        this.netBannerEl.style.display = 'block';
+      } else {
+        this.netBannerEl.textContent = '';
+        this.netBannerEl.classList.remove('warn');
+        this.netBannerEl.style.display = 'none';
+      }
+    } else {
+      this.netPillEl.textContent = '';
+      this.netPillEl.style.display = 'none';
+      this.netBannerEl.textContent = '';
+      this.netBannerEl.classList.remove('warn');
+      this.netBannerEl.style.display = 'none';
+    }
 
     // Top-left Line 1: <TEAM> · <CountryName> [(CPU)]   HP <hp>
     const teamLabel = activeTeam ? activeTeam.name : 'Team';
@@ -596,7 +653,7 @@ export class MatchHud {
       !isActiveHiddenByFog && Boolean(activeUnit && activeUnit.alive && activeUnit.poisoned);
     this.unitPoisonBadgeSpan.style.display = showPoisonBadge ? 'inline-flex' : 'none';
 
-    // Top-left Line 2 & 3: Weapon details + tip
+    // Top-left Line 2 & 3: Weapon details + tip (redacted on remote human turns or Fog)
     const weaponId = engine.selectedWeapon;
     const weaponDef = WEAPONS[weaponId];
     const ammo = activeTeam ? activeTeam.ammo[weaponId] : 0;
@@ -613,12 +670,16 @@ export class MatchHud {
         ? `${engine.shotgunShotsLeft}/${weaponDef.shotsPerTurn} shots`
         : `x${Number.isFinite(ammo) ? ammo : '∞'}`;
 
-    this.weaponLineEl.textContent = isActiveHiddenByFog
-      ? '> ??? (Shrouded in Fog)'
-      : `> ${weaponDef.name}${fuseText}   ${ammoText}`;
-    this.tipLineEl.textContent = isActiveHiddenByFog
-      ? 'Enemy movement hidden outside your allied vision.'
-      : weaponDef.tip;
+    if (isActiveHiddenByFog) {
+      this.weaponLineEl.textContent = '> ??? (Shrouded in Fog)';
+      this.tipLineEl.textContent = 'Enemy movement hidden outside your allied vision.';
+    } else if (isRemoteHumanTurn) {
+      this.weaponLineEl.textContent = '> Opponent Turn';
+      this.tipLineEl.textContent = `Waiting for ${teamLabel}...`;
+    } else {
+      this.weaponLineEl.textContent = `> ${weaponDef.name}${fuseText}   ${ammoText}`;
+      this.tipLineEl.textContent = weaponDef.tip;
+    }
 
     // Top-left Line 4: Wind
     const windPct = Math.round(clamp((engine.wind.strength / MAX_WIND_STRENGTH) * 100, 0, 100));
@@ -641,6 +702,13 @@ export class MatchHud {
       this.timerEl.classList.add('hud-timer-retreat');
     } else if (isCpuTurn && (engine.phase === 'ACTING' || engine.phase === 'TURN_INTRO')) {
       this.timerEl.textContent = 'CPU THINKING...';
+      this.timerEl.classList.add('hud-timer-cpu');
+    } else if (isRemoteHumanTurn && (engine.phase === 'ACTING' || engine.phase === 'TURN_INTRO')) {
+      const secs =
+        engine.phase === 'TURN_INTRO'
+          ? Math.max(0, Math.ceil(engine.config.turnSeconds))
+          : Math.max(0, Math.ceil(engine.turnTimer));
+      this.timerEl.textContent = `${teamLabel}'s Turn · ${secs}s`;
       this.timerEl.classList.add('hud-timer-cpu');
     } else if (engine.phase === 'CRATE_DROP') {
       this.timerEl.textContent = 'SUPPLY DROP';
@@ -675,10 +743,10 @@ export class MatchHud {
 
     // Contextual prompt (Jetpack / Tunneling / Airstrike / Homing / Teleport)
     const activeTool = engine.activeTool;
-    this.jetpackActiveNow = activeTool?.kind === 'jetpack';
+    this.jetpackActiveNow = localControlsTurn && activeTool?.kind === 'jetpack';
 
     let promptText = '';
-    if (engine.phase === 'ACTING' && !isCpuTurn) {
+    if (engine.phase === 'ACTING' && localControlsTurn) {
       if (activeTool?.kind === 'jetpack') {
         const fuelPct = Math.round(
           clamp(activeTool.maxFuel > 0 ? activeTool.fuel / activeTool.maxFuel : 0, 0, 1) * 100,
@@ -705,7 +773,10 @@ export class MatchHud {
 
     // Bottom-center: Charge power / Fuel / Dig Timer meter
     this.chargeFillEl.classList.remove('fuel-mode', 'dig-mode');
-    if (activeTool?.kind === 'jetpack') {
+    if (!localControlsTurn) {
+      this.chargeWrapEl.classList.add('hidden-meter');
+      this.chargeFillEl.style.width = '0%';
+    } else if (activeTool?.kind === 'jetpack') {
       const fuelRatio = activeTool.maxFuel > 0 ? clamp(activeTool.fuel / activeTool.maxFuel, 0, 1) : 0;
       this.chargeWrapEl.classList.remove('hidden-meter');
       this.chargeFillEl.classList.add('fuel-mode');
@@ -723,10 +794,10 @@ export class MatchHud {
       this.chargeFillEl.style.width = `${chargePct}%`;
     }
 
-    // Auto-close Arsenal drawer when turn transitions away from human planning
+    // Auto-close Arsenal drawer when turn transitions away from local human planning
     if (
       this.arsenalOpen &&
-      (isCpuTurn ||
+      (!localControlsTurn ||
         engine.phase === 'RESOLVING' ||
         engine.phase === 'TURN_END' ||
         engine.phase === 'MATCH_OVER')
@@ -741,7 +812,7 @@ export class MatchHud {
       engine.shotgunShotsLeft < WEAPONS.shotgun.shotsPerTurn;
 
     const switchBlockedByPhase =
-      isCpuTurn ||
+      !localControlsTurn ||
       engine.isCharging ||
       activeTool !== null ||
       engine.phase === 'RETREAT' ||
@@ -752,12 +823,15 @@ export class MatchHud {
 
     const syncSlotNode = (id: WeaponId, slot: WeaponSlotNodes): void => {
       const slotAmmo = activeTeam ? activeTeam.ammo[id] : 0;
-      const isActive = engine.selectedWeapon === id;
+      const isActive = localControlsTurn && engine.selectedWeapon === id;
       const isJetpackDetachSlot =
-        id === 'jetpack' && this.jetpackActiveNow && !isCpuTurn && engine.phase === 'ACTING';
+        id === 'jetpack' &&
+        this.jetpackActiveNow &&
+        localControlsTurn &&
+        engine.phase === 'ACTING';
       const isJetpackSpent =
         id === 'jetpack' && engine.jetpackUsedThisTurn && !isJetpackDetachSlot;
-      const isEmpty = slotAmmo <= 0 && !isJetpackDetachSlot;
+      const isEmpty = !localControlsTurn || (slotAmmo <= 0 && !isJetpackDetachSlot);
       const isLockedOut =
         ((shotgunLocked && id !== 'shotgun') || switchBlockedByPhase || isJetpackSpent) &&
         !isJetpackDetachSlot;
@@ -766,7 +840,7 @@ export class MatchHud {
       slot.button.classList.toggle('active', isActive || isJetpackDetachSlot);
       slot.button.classList.toggle('empty', isEmpty);
       slot.button.classList.toggle('locked', !isEmpty && isLockedOut && !isActive);
-      slot.button.disabled = isEmpty || (isLockedOut && !isActive);
+      slot.button.disabled = !localControlsTurn || isEmpty || (isLockedOut && !isActive);
     };
 
     for (const id of QUICK_BAR_WEAPONS) {
@@ -779,7 +853,7 @@ export class MatchHud {
     }
 
     // Highlight Arsenal toggle button with short-name badge when a non-quick-bar weapon is equipped
-    const equippedOutsideQuickBar = !QUICK_BAR_SET.has(weaponId);
+    const equippedOutsideQuickBar = localControlsTurn && !QUICK_BAR_SET.has(weaponId);
     if (equippedOutsideQuickBar) {
       this.arsenalToggleBtn.textContent = `Arsenal · ${weaponDef.shortName}`;
       this.arsenalToggleBtn.classList.add('active');
@@ -787,10 +861,11 @@ export class MatchHud {
       this.arsenalToggleBtn.textContent = this.arsenalOpen ? 'Arsenal [Tab] ▾' : 'Arsenal [Tab]';
       this.arsenalToggleBtn.classList.toggle('active', this.arsenalOpen);
     }
-    this.arsenalToggleBtn.disabled = isCpuTurn;
+    this.arsenalToggleBtn.disabled = !localControlsTurn;
 
     // Center FPS Aim reticle overlay
-    const showFpsReticle = fpsActive && !isCpuTurn && engine.phase === 'ACTING' && activeUnit !== null;
+    const showFpsReticle =
+      fpsActive && localControlsTurn && engine.phase === 'ACTING' && activeUnit !== null;
     this.fpsReticleEl.style.display = showFpsReticle ? 'flex' : 'none';
     if (showFpsReticle && activeUnit) {
       const pitchDeg = Math.round((activeUnit.aimPitch * 180) / Math.PI);
@@ -823,12 +898,12 @@ export class MatchHud {
     this.fpsBtn.classList.toggle('active', camMode === 'fps');
     this.fpsBtn.textContent = camMode === 'fps' ? '[V] Exit FPS' : '[V] FPS Aim';
     this.fpsBtn.disabled =
-      isCpuTurn ||
+      !localControlsTurn ||
       engine.selectedWeapon === 'airstrike' ||
       engine.selectedWeapon === 'napalm_strike' ||
       engine.selectedWeapon === 'teleport';
     this.skipBtn.disabled =
-      isCpuTurn || (engine.phase !== 'ACTING' && engine.phase !== 'TURN_INTRO');
+      !localControlsTurn || (engine.phase !== 'ACTING' && engine.phase !== 'TURN_INTRO');
     this.muteBtn.textContent = muted ? '🔇' : '🔊';
     this.muteBtn.title = muted ? 'Unmute Audio' : 'Mute Audio';
   }

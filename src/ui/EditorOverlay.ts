@@ -953,7 +953,7 @@ export class EditorOverlay {
     this.hotbarEl.style.display = creativeFly ? 'flex' : 'none';
 
     this.controlsHintEl.textContent = creativeFly
-      ? 'WASD Fly · Space/Shift Up/Dn · LMB Break · RMB Place · MMB/P Pick · Wheel/1-6 Block · [/] Size · Q Fast · T Tunnel · Esc Cursor'
+      ? 'WASD Fly · Space/Shift Y · LMB Break · RMB Place · MMB/P Pick · 1-6/Wheel Block · [/] Size · Q Fast · Esc Cursor'
       : 'LMB Sculpt · RMB Orbit · Shift+Drag/WASD Pan · Wheel Zoom · [V] Creative Fly · [/] Size · Ctrl+Z Undo';
 
     this.undoBtn.disabled = !session.history.canUndo;

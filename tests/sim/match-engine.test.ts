@@ -816,4 +816,57 @@ describe('MatchEngine', () => {
     engine.cycleWeapon(-1);
     expect(engine.selectedWeapon).toBe(selectedInCrateDrop);
   });
+
+  it('fireAirstrike rejects out-of-bounds and non-finite targets without consuming ammo', () => {
+    const grid = makeFlatIslandGrid(16);
+    const engine = new MatchEngine(makeConfig(), grid);
+    stepUntil(engine, () => engine.phase === 'ACTING', 3);
+
+    const ammoBefore = engine.teams[0].ammo.airstrike;
+    engine.selectWeapon('airstrike');
+
+    expect(engine.fireAirstrike({ x: -5, y: 17, z: 64 }, 0)).toBe(false);
+    expect(engine.fireAirstrike({ x: grid.sizeX + 1, y: 17, z: 64 }, 0)).toBe(false);
+    expect(engine.fireAirstrike({ x: Number.NaN, y: 17, z: 64 }, 0)).toBe(false);
+    expect(engine.teams[0].ammo.airstrike).toBe(ammoBefore);
+    expect(engine.phase).toBe('ACTING');
+  });
+
+  it('deflects a bouncing grenade cleanly off a unit capsule without consecutive-frame BOUNCE spam', () => {
+    const grid = makeFlatIslandGrid(16);
+    const engine = new MatchEngine(makeConfig(), grid);
+    stepUntil(engine, () => engine.phase === 'ACTING', 3);
+
+    const active = engine.getActiveUnit()!;
+    const enemy = engine.units.find((u) => u.teamIndex !== active.teamIndex)!;
+    active.pos = { x: 40.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemy.pos = { x: 48.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+
+    engine.phase = 'RESOLVING';
+    engine.projectiles.push({
+      id: 'bounce_test_grenade',
+      weaponId: 'grenade',
+      ownerId: active.id,
+      pos: { x: 46.5, y: enemy.pos.y, z: 64.5 },
+      vel: { x: 18, y: 0, z: 0 },
+      fuse: 2.0,
+      age: 0.25,
+      bounces: true,
+      bounceRestitution: 0.52,
+      windFactor: 0,
+      blastRadius: 4.5,
+      maxDamage: 45,
+      knockbackStrength: 28,
+    });
+    engine.drainEvents();
+
+    // Step 10 ticks: grenade should hit enemy once and bounce away, not spam BOUNCE every frame
+    let bounceEvents = 0;
+    for (let i = 0; i < 10; i++) {
+      engine.step(IDLE_INPUT, FIXED_DT);
+      bounceEvents += engine.drainEvents().filter((e) => e.type === 'BOUNCE').length;
+    }
+    expect(bounceEvents).toBeGreaterThanOrEqual(1);
+    expect(bounceEvents).toBeLessThanOrEqual(2);
+  });
 });

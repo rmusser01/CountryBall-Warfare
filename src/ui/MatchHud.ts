@@ -770,9 +770,12 @@ export class MatchHud {
       const isActive = engine.selectedWeapon === id;
       const isJetpackDetachSlot =
         id === 'jetpack' && this.jetpackActiveNow && !isCpuTurn && engine.phase === 'ACTING';
+      const isJetpackSpent =
+        id === 'jetpack' && engine.jetpackUsedThisTurn && !isJetpackDetachSlot;
       const isEmpty = slotAmmo <= 0 && !isJetpackDetachSlot;
       const isLockedOut =
-        ((shotgunLocked && id !== 'shotgun') || switchBlockedByPhase) && !isJetpackDetachSlot;
+        ((shotgunLocked && id !== 'shotgun') || switchBlockedByPhase || isJetpackSpent) &&
+        !isJetpackDetachSlot;
 
       slot.ammoSpan.textContent = Number.isFinite(slotAmmo) ? String(slotAmmo) : '∞';
       slot.button.classList.toggle('active', isActive || isJetpackDetachSlot);

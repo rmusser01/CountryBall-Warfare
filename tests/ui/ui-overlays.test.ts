@@ -391,7 +391,7 @@ describe('UI Overlays (Task 10)', () => {
       hud.update(engine, 'tabletop', false);
 
       const initialButtons = parent.findAll((el) => el.tagName === 'BUTTON');
-      // 8 quick-bar slots + 18 arsenal drawer items + Arsenal toggle + [?] + Cam + FPS + Skip + Mute + Menu
+      // 8 quick-bar slots + 26 arsenal drawer items + Arsenal toggle + [?] + Cam + FPS + Skip + Mute + Menu
       expect(initialButtons.length).toBe(QUICK_BAR_WEAPONS.length + WEAPON_ORDER.length + 7);
 
       // Update again — exact same button instances must remain
@@ -455,6 +455,15 @@ describe('UI Overlays (Task 10)', () => {
         expect(grenadeBtn.disabled).toBe(true);
         expect(grenadeBtn.classList.contains('locked')).toBe(true);
       }
+
+      // Jetpack slot locks/disables after jetpackUsedThisTurn === true when not actively flying
+      engine.phase = 'ACTING';
+      engine.selectedWeapon = 'bazooka';
+      engine.jetpackUsedThisTurn = true;
+      hud.update(engine, 'tabletop', false);
+      const jetpackBtn = parent.find((el) => el.dataset.weaponId === 'jetpack')!;
+      expect(jetpackBtn.disabled).toBe(true);
+      expect(jetpackBtn.classList.contains('locked')).toBe(true);
 
       hud.dispose();
     });

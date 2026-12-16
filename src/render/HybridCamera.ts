@@ -318,6 +318,16 @@ export class HybridCamera {
   }
 
   /**
+   * Restores default Tabletop Orbit framing (yaw, pitch, distance) when starting a fresh match.
+   */
+  resetOrbit(): void {
+    this.yaw = DEFAULT_YAW;
+    this.pitch = DEFAULT_PITCH;
+    this.distance = clamp(DEFAULT_DISTANCE, this.minDistance, this.maxDistance);
+    this.userControlledThisTurn = false;
+  }
+
+  /**
    * Orbit camera yaw & pitch using pointer drag pixel deltas (no Pointer Lock).
    */
   orbit(dx: number, dy: number): void {
@@ -501,7 +511,7 @@ export class HybridCamera {
         this.target.z += (clamp(focus.z, 0, this.boardSizeZ) - this.target.z) * blend;
       }
 
-      this.applyOrbitTransform(camera, shakeOffsetX, shakeOffsetY, shakeOffsetZ);
+      this.applyOrbitTransform(camera, grid, shakeOffsetX, shakeOffsetY, shakeOffsetZ);
       return { activeUnitOpacity: 1.0, hideActiveIndicators: false, fpsActive: false };
     }
 
@@ -605,7 +615,7 @@ export class HybridCamera {
       this.target.y += (clamp(controlled.pos.y, 2, maxY) - this.target.y) * blend;
       this.target.z += (clamp(controlled.pos.z, 0, this.boardSizeZ) - this.target.z) * blend;
 
-      this.applyOrbitTransform(camera, shakeOffsetX, shakeOffsetY, shakeOffsetZ);
+      this.applyOrbitTransform(camera, grid, shakeOffsetX, shakeOffsetY, shakeOffsetZ);
       return { activeUnitOpacity: 1.0, hideActiveIndicators: false, fpsActive: false };
     }
 
@@ -715,7 +725,7 @@ export class HybridCamera {
       this.target.z += (active.pos.z - this.target.z) * blend;
     }
 
-    this.applyOrbitTransform(camera, shakeOffsetX, shakeOffsetY, shakeOffsetZ);
+    this.applyOrbitTransform(camera, grid, shakeOffsetX, shakeOffsetY, shakeOffsetZ);
     return { activeUnitOpacity: 1.0, hideActiveIndicators: false, fpsActive: false };
   }
 
@@ -837,14 +847,45 @@ export class HybridCamera {
 
   private applyOrbitTransform(
     camera: THREE.PerspectiveCamera,
+    grid: VoxelGrid,
     shakeX: number,
     shakeY: number,
     shakeZ: number,
   ): void {
     const cosP = Math.cos(this.pitch);
     const camX = this.target.x + Math.sin(this.yaw) * cosP * this.distance + shakeX;
-    const camY = this.target.y + Math.sin(this.pitch) * this.distance + shakeY;
+    let camY = this.target.y + Math.sin(this.pitch) * this.distance + shakeY;
     const camZ = this.target.z + Math.cos(this.yaw) * cosP * this.distance + shakeZ;
+
+    // Prevent the Tabletop orbit lens from clipping inside solid foreground voxel hills
+    if (
+      camX >= -0.5 &&
+      camX <= grid.sizeX + 0.5 &&
+      camZ >= -0.5 &&
+      camZ <= grid.sizeZ + 0.5 &&
+      camY < grid.sizeY + 1.5
+    ) {
+      const pad = 0.55;
+      let highestSolidY = -1;
+      for (const ox of [-pad, 0, pad]) {
+        for (const oz of [-pad, 0, pad]) {
+          const sx = camX + ox;
+          const sz = camZ + oz;
+          if (grid.isSolid(sx, camY, sz) || grid.isSolid(sx, camY - 0.55, sz)) {
+            let y = Math.max(0, Math.floor(camY));
+            while (y < grid.sizeY && grid.isSolid(sx, y, sz)) {
+              y++;
+            }
+            if (y > highestSolidY) {
+              highestSolidY = y;
+            }
+          }
+        }
+      }
+      if (highestSolidY >= 0) {
+        camY = Math.max(camY, highestSolidY + 1.6);
+      }
+    }
 
     camera.position.set(camX, camY, camZ);
     camera.lookAt(

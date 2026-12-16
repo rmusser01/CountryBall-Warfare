@@ -25,10 +25,16 @@ function stepCpuMatchTick(engine: MatchEngine, planner: CpuPlanner): SimEvent[] 
     if (cmd.triggerSkip) {
       engine.skipTurn();
     } else if (cmd.triggerAirstrike) {
-      const fired = engine.fireAirstrike(
-        cmd.triggerAirstrike.target,
-        cmd.triggerAirstrike.sweepYaw,
-      );
+      const fired =
+        cmd.triggerAirstrike.weaponId === 'napalm_strike'
+          ? engine.fireNapalmStrike(
+              cmd.triggerAirstrike.target,
+              cmd.triggerAirstrike.sweepYaw,
+            )
+          : engine.fireAirstrike(
+              cmd.triggerAirstrike.target,
+              cmd.triggerAirstrike.sweepYaw,
+            );
       if (!fired) {
         engine.step(IDLE_INPUT, FIXED_DT);
       }

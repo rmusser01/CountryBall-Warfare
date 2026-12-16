@@ -424,6 +424,49 @@ describe('Wave 1 Arsenal MatchEngine Simulation', () => {
       expect(charredCount).toBeGreaterThan(0);
     });
 
+    it('Molotov direct hit on an enemy does not stack all 12 embers in a single tick', () => {
+      const { engine } = setupArena();
+      const active = engine.getActiveUnit()!;
+      const enemy = engine.units.find((u) => u.id !== active.id)!;
+
+      // Place enemy right in front of active unit so the Molotov hits directly
+      enemy.pos = { x: active.pos.x + 5.0, y: active.pos.y, z: active.pos.z };
+      active.aimYaw = Math.PI / 2;
+      active.aimPitch = 0.05;
+
+      engine.selectWeapon('molotov');
+      stepFor(engine, 12, { ...IDLE, fireHeld: true });
+      engine.step(IDLE, FIXED_DT);
+      engine.drainEvents();
+
+      let sawShatter = false;
+      let maxShatterTickFireEvents = 0;
+      let peakVy = 0;
+      let hpRightAfterShatter = enemy.hp;
+
+      for (let i = 0; i < 420 && engine.phase === 'RESOLVING'; i++) {
+        engine.step(IDLE, FIXED_DT);
+        const tickEvents = engine.drainEvents();
+        const fireTicksThisFrame = tickEvents.filter(
+          (e) => e.type === 'FIRE_TICK' && e.unitId === enemy.id,
+        ).length;
+        maxShatterTickFireEvents = Math.max(maxShatterTickFireEvents, fireTicksThisFrame);
+        peakVy = Math.max(peakVy, enemy.vel.y);
+        if (tickEvents.some((e) => e.type === 'FIRE_SHATTER')) {
+          sawShatter = true;
+          hpRightAfterShatter = enemy.hp;
+        }
+      }
+
+      expect(sawShatter).toBe(true);
+      // At most 1 burn tick per frame per unit (never 12 stacked ticks)
+      expect(maxShatterTickFireEvents).toBeLessThanOrEqual(1);
+      // Bounded shatter-tick damage: <= 10 splash + 4 single ember burn = 14 (not 58+)
+      expect(100 - hpRightAfterShatter).toBeLessThanOrEqual(16);
+      // Bounded vertical impulse (not a ~58 v/s skyward launch)
+      expect(peakVy).toBeLessThan(20);
+    });
+
     it('Napalm Strike drops 5 wind-drifted fire canisters, shatters into 6 embers each, and scorches downwind', () => {
       const { engine, grid } = setupArena();
       const active = engine.getActiveUnit()!;

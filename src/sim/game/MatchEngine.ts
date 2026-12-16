@@ -6,6 +6,7 @@ import { generateIsland } from '../voxel/IslandGenerator';
 import { createRng } from '../voxel/Prng';
 import { findSpawnPoints } from '../voxel/SpawnValidator';
 import { VoxelGrid } from '../voxel/VoxelGrid';
+import { stampBridgeVoxels, validateBridgePlacement } from './BridgeBuilder';
 import { CritterSystem, type CritterStepCallbacks } from './CritterSystem';
 import { DEFAULT_FOG_VISION_RADIUS, FogOfWar } from './FogOfWar';
 import { GAS_CLOUD_RADIUS, HazardSystem } from './HazardSystem';
@@ -21,6 +22,7 @@ import {
   UNIT_START_HP,
   VoxelMaterial,
   type ActiveToolState,
+  type BridgeShape,
   type CrateState,
   type CritterState,
   type CustomSpawnPin,
@@ -141,6 +143,12 @@ const STICKY_SURFACE_OFFSET = 0.28;
 const MOLOTOV_EMBER_COUNT = 12;
 const NAPALM_EMBER_COUNT = 6;
 
+const LOW_GRAVITY_SCALE = 0.48;
+const PARACHUTE_MAX_FALL_SPEED = 4.5;
+const PARACHUTE_STEER_SPEED = 5.5;
+const PARACHUTE_WIND_FACTOR = 0.45;
+const PARACHUTE_AUTO_DEPLOY_VY = -2.5;
+
 const CRATE_WEAPON_POOL: readonly WeaponId[] = [
   'cluster',
   'mortar',
@@ -167,6 +175,11 @@ const CRATE_WEAPON_POOL: readonly WeaponId[] = [
   'drill',
   'jetpack',
   'teleport',
+  'girder',
+  'parachute',
+  'freeze',
+  'low_gravity',
+  'double_damage',
 ];
 
 interface PendingExplosion {
@@ -283,6 +296,13 @@ export class MatchEngine {
   shotgunShotsLeft: number = WEAPONS.shotgun.shotsPerTurn;
   activeTool: ActiveToolState | null = null;
   jetpackUsedThisTurn = false;
+  bridgeUsedThisTurn = false;
+  parachuteUsedThisTurn = false;
+  parachuteArmed = false;
+  lowGravityActive = false;
+  lowGravityUsedThisTurn = false;
+  damageMultiplier = 1;
+  doubleDamageUsedThisTurn = false;
   homingTarget: Vec3 | null = null;
   suddenDeathActive = false;
   winnerTeamIndex: number | null = null;
@@ -620,7 +640,25 @@ export class MatchEngine {
     this.chargeSuppressed = false;
     this.activeTool = null;
     this.jetpackUsedThisTurn = false;
+    this.bridgeUsedThisTurn = false;
+    this.parachuteUsedThisTurn = false;
+    this.parachuteArmed = false;
+    this.lowGravityActive = false;
+    this.lowGravityUsedThisTurn = false;
+    this.damageMultiplier = 1;
+    this.doubleDamageUsedThisTurn = false;
     this.homingTarget = null;
+
+    for (const u of this.units) {
+      if (u.alive && u.teamIndex === this.activeTeamIndex && u.frozen) {
+        u.frozen = false;
+        this.events.push({
+          type: 'UNIT_THAWED',
+          unitId: u.id,
+          pos: { ...u.pos },
+        });
+      }
+    }
 
     if (this.activeUnitId) {
       this.events.push({
@@ -672,6 +710,9 @@ export class MatchEngine {
     this.chargeRatio = 0;
     this.activeTool = null;
     this.shotgunPendingSecondShot = false;
+    this.lowGravityActive = false;
+    this.damageMultiplier = 1;
+    this.parachuteArmed = false;
 
     this.hazards.applyTurnEndPoisonTicks(this.units, (unit, damage) => {
       unit.eyeState = 'hurt';
@@ -714,14 +755,44 @@ export class MatchEngine {
     return false;
   }
 
-  selectWeapon(weapon: WeaponId): void {
-    if (this.isWeaponSwitchLocked()) return;
+  private isSpentFreeActionWeapon(weapon: WeaponId): boolean {
     if (weapon === 'jetpack' && this.jetpackUsedThisTurn && this.activeTool?.kind !== 'jetpack') {
+      return true;
+    }
+    if (weapon === 'girder' && this.bridgeUsedThisTurn) return true;
+    if (weapon === 'parachute' && this.parachuteUsedThisTurn) return true;
+    if (weapon === 'low_gravity' && this.lowGravityUsedThisTurn) return true;
+    if (weapon === 'double_damage' && this.doubleDamageUsedThisTurn) return true;
+    return false;
+  }
+
+  private selectPostFreeActionWeapon(team: TeamState): void {
+    if (team.ammo.bazooka > 0) {
+      this.selectedWeapon = 'bazooka';
+      this.parachuteArmed = false;
       return;
     }
+    for (const candidate of WEAPON_ORDER) {
+      if (this.isSpentFreeActionWeapon(candidate)) continue;
+      if (team.ammo[candidate] > 0) {
+        this.selectedWeapon = candidate;
+        if (candidate !== 'parachute') {
+          this.parachuteArmed = false;
+        }
+        return;
+      }
+    }
+  }
+
+  selectWeapon(weapon: WeaponId): void {
+    if (this.isWeaponSwitchLocked()) return;
+    if (this.isSpentFreeActionWeapon(weapon)) return;
     const team = this.teams[this.activeTeamIndex];
     if (!team || team.ammo[weapon] <= 0) return;
     this.selectedWeapon = weapon;
+    if (weapon !== 'parachute') {
+      this.parachuteArmed = false;
+    }
   }
 
   cycleWeapon(delta: number): void {
@@ -737,11 +808,14 @@ export class MatchEngine {
     for (let i = 1; i <= len; i++) {
       const nextIdx = (baseIdx + step * i + len * 10) % len;
       const candidate = WEAPON_ORDER[nextIdx];
-      if (candidate === 'jetpack' && this.jetpackUsedThisTurn && this.activeTool?.kind !== 'jetpack') {
+      if (this.isSpentFreeActionWeapon(candidate)) {
         continue;
       }
       if (team.ammo[candidate] > 0) {
         this.selectedWeapon = candidate;
+        if (candidate !== 'parachute') {
+          this.parachuteArmed = false;
+        }
         return;
       }
     }
@@ -757,6 +831,7 @@ export class MatchEngine {
     if (
       this.activeTool?.kind === 'critter_control' ||
       this.activeTool?.kind === 'smg' ||
+      this.activeTool?.kind === 'parachute' ||
       this.critters.hasActiveCritters()
     ) {
       return;
@@ -811,6 +886,85 @@ export class MatchEngine {
     if (team && this.selectedWeapon === 'jetpack') {
       this.selectedWeapon = 'bazooka';
     }
+    return true;
+  }
+
+  detachParachute(): boolean {
+    if (this.phase !== 'ACTING' || this.activeTool?.kind !== 'parachute') {
+      return false;
+    }
+    this.activeTool = null;
+    this.parachuteUsedThisTurn = true;
+    if (this.prevFireHeld) {
+      this.chargeSuppressed = true;
+    }
+    const active = this.getActiveUnit();
+    if (active) {
+      active.fallStartY = active.pos.y;
+    }
+    const team = this.teams[this.activeTeamIndex];
+    if (team) {
+      this.selectPostFreeActionWeapon(team);
+    }
+    return true;
+  }
+
+  placeSteelBridge(hitPoint: Vec3, yaw: number, shape: BridgeShape): boolean {
+    if (
+      this.phase !== 'ACTING' ||
+      this.selectedWeapon !== 'girder' ||
+      this.activeTool !== null ||
+      this.bridgeUsedThisTurn
+    ) {
+      return false;
+    }
+    if (
+      !Number.isFinite(hitPoint.x) ||
+      !Number.isFinite(hitPoint.y) ||
+      !Number.isFinite(hitPoint.z) ||
+      !Number.isFinite(yaw)
+    ) {
+      return false;
+    }
+    const active = this.getActiveUnit();
+    const team = this.teams[this.activeTeamIndex];
+    if (!active || !active.alive || !team || team.ammo.girder <= 0) {
+      return false;
+    }
+
+    const check = validateBridgePlacement(
+      hitPoint,
+      yaw,
+      shape,
+      this.grid,
+      this.waterLevel,
+      this.units,
+      this.fog,
+      active.teamIndex,
+    );
+    if (!check.valid) return false;
+
+    if (Number.isFinite(team.ammo.girder)) {
+      team.ammo.girder--;
+    }
+    const voxelCount = stampBridgeVoxels(this.grid, check.voxels);
+    this.bridgeUsedThisTurn = true;
+    this.stats.shotsFired++;
+    this.events.push({
+      type: 'WEAPON_FIRED',
+      unitId: active.id,
+      weaponId: 'girder',
+      pos: { ...active.pos },
+    });
+    this.events.push({
+      type: 'BRIDGE_PLACED',
+      pos: { ...hitPoint },
+      yaw,
+      shape,
+      voxelCount,
+    });
+    this.emitQuip(active, 'fire');
+    this.selectPostFreeActionWeapon(team);
     return true;
   }
 
@@ -1252,8 +1406,45 @@ export class MatchEngine {
       return;
     }
 
+    // Armed Glide Chute auto-deploy when falling off a ledge
+    const team = this.teams[this.activeTeamIndex];
+    if (
+      this.parachuteArmed &&
+      this.selectedWeapon === 'parachute' &&
+      !this.parachuteUsedThisTurn &&
+      !active.grounded &&
+      active.vel.y < PARACHUTE_AUTO_DEPLOY_VY &&
+      team &&
+      team.ammo.parachute > 0
+    ) {
+      this.deployParachute(active, team);
+      return;
+    }
+
     // Weapon charging & firing
     this.handleActingWeaponInput(active, input, dt);
+  }
+
+  private deployParachute(active: UnitState, team: TeamState): void {
+    if (Number.isFinite(team.ammo.parachute)) {
+      team.ammo.parachute--;
+    }
+    this.parachuteArmed = false;
+    this.activeTool = { kind: 'parachute' };
+    active.vel.y = Math.max(active.vel.y, -PARACHUTE_MAX_FALL_SPEED);
+    active.fallStartY = active.pos.y;
+    this.stats.shotsFired++;
+    this.events.push({
+      type: 'WEAPON_FIRED',
+      unitId: active.id,
+      weaponId: 'parachute',
+      pos: { ...active.pos },
+    });
+    this.events.push({
+      type: 'CHUTE_DEPLOYED',
+      unitId: active.id,
+      pos: { ...active.pos },
+    });
   }
 
   private applyUnitLookAndHeading(
@@ -1406,6 +1597,91 @@ export class MatchEngine {
       case 'teleport':
         // Fired explicitly via executeTeleport(hitPoint, hitNormal)
         break;
+      case 'girder':
+        // Fired explicitly via placeSteelBridge(hitPoint, yaw, shape)
+        break;
+      case 'parachute':
+        if (this.parachuteUsedThisTurn || team.ammo.parachute <= 0) break;
+        if (!active.grounded) {
+          this.deployParachute(active, team);
+        } else {
+          this.parachuteArmed = !this.parachuteArmed;
+        }
+        break;
+      case 'freeze':
+        if (Number.isFinite(team.ammo.freeze)) {
+          team.ammo.freeze--;
+        }
+        for (const u of this.units) {
+          if (u.alive && u.teamIndex === this.activeTeamIndex) {
+            u.frozen = true;
+          }
+        }
+        this.stats.shotsFired++;
+        this.events.push({
+          type: 'WEAPON_FIRED',
+          unitId: active.id,
+          weaponId: 'freeze',
+          pos: { ...active.pos },
+        });
+        this.events.push({
+          type: 'BUFF_ACTIVATED',
+          kind: 'freeze',
+          unitId: active.id,
+          teamIndex: this.activeTeamIndex,
+          pos: { ...active.pos },
+        });
+        this.emitQuip(active, 'fire');
+        this.enterTurnEnd();
+        break;
+      case 'low_gravity':
+        if (this.lowGravityUsedThisTurn) break;
+        if (Number.isFinite(team.ammo.low_gravity)) {
+          team.ammo.low_gravity--;
+        }
+        this.lowGravityActive = true;
+        this.lowGravityUsedThisTurn = true;
+        this.stats.shotsFired++;
+        this.events.push({
+          type: 'WEAPON_FIRED',
+          unitId: active.id,
+          weaponId: 'low_gravity',
+          pos: { ...active.pos },
+        });
+        this.events.push({
+          type: 'BUFF_ACTIVATED',
+          kind: 'low_gravity',
+          unitId: active.id,
+          teamIndex: this.activeTeamIndex,
+          pos: { ...active.pos },
+        });
+        this.chargeSuppressed = true;
+        this.selectPostFreeActionWeapon(team);
+        break;
+      case 'double_damage':
+        if (this.doubleDamageUsedThisTurn) break;
+        if (Number.isFinite(team.ammo.double_damage)) {
+          team.ammo.double_damage--;
+        }
+        this.damageMultiplier = 2;
+        this.doubleDamageUsedThisTurn = true;
+        this.stats.shotsFired++;
+        this.events.push({
+          type: 'WEAPON_FIRED',
+          unitId: active.id,
+          weaponId: 'double_damage',
+          pos: { ...active.pos },
+        });
+        this.events.push({
+          type: 'BUFF_ACTIVATED',
+          kind: 'double_damage',
+          unitId: active.id,
+          teamIndex: this.activeTeamIndex,
+          pos: { ...active.pos },
+        });
+        this.chargeSuppressed = true;
+        this.selectPostFreeActionWeapon(team);
+        break;
       case 'airstrike':
         // Fired explicitly via fireAirstrike(target, sweepYaw)
         break;
@@ -1532,6 +1808,79 @@ export class MatchEngine {
       case 'critter_control':
         this.stepCritterControl(active, tool, input, dt);
         break;
+      case 'parachute':
+        this.stepParachute(active, input, dt);
+        break;
+    }
+  }
+
+  private stepParachute(active: UnitState, input: PlayerInput, dt: number): void {
+    this.applyUnitLookAndHeading(active, input, dt, false);
+
+    const moveMag = Math.hypot(input.moveX, input.moveZ);
+    const moveDirX = moveMag > 0.01 ? input.moveX / moveMag : 0;
+    const moveDirZ = moveMag > 0.01 ? input.moveZ / moveMag : 0;
+    const targetVx = moveDirX * PARACHUTE_STEER_SPEED + this.wind.x * PARACHUTE_WIND_FACTOR;
+    const targetVz = moveDirZ * PARACHUTE_STEER_SPEED + this.wind.z * PARACHUTE_WIND_FACTOR;
+    const blend = Math.min(1, 8 * dt);
+    active.vel.x += (targetVx - active.vel.x) * blend;
+    active.vel.z += (targetVz - active.vel.z) * blend;
+    active.settled = false;
+    active.sleepTimer = 0;
+
+    if (active.vel.y < -PARACHUTE_MAX_FALL_SPEED) {
+      active.vel.y = -PARACHUTE_MAX_FALL_SPEED;
+    }
+    active.fallStartY = active.pos.y;
+
+    const activeHpBefore = active.hp;
+    const unitStep = this.stepAllUnits({ x: 0, z: 0 }, false, dt);
+
+    if (active.alive) {
+      if (active.vel.y < -PARACHUTE_MAX_FALL_SPEED) {
+        active.vel.y = -PARACHUTE_MAX_FALL_SPEED;
+      }
+      active.fallStartY = active.pos.y;
+    }
+
+    this.stepCrates(dt);
+    this.checkCratePickups();
+    const mineTriggered = this.stepMines(dt, true);
+
+    const activeDamaged = unitStep.activeDamaged || active.hp < activeHpBefore || !active.alive;
+    if (activeDamaged) {
+      this.activeTool = null;
+      this.parachuteUsedThisTurn = true;
+      this.activeUnitDamagedThisTurn = true;
+      this.enterResolving();
+      return;
+    }
+
+    if (mineTriggered) {
+      this.activeTool = null;
+      this.parachuteUsedThisTurn = true;
+      this.enterRetreat(MINE_FUSE_TIME);
+      return;
+    }
+
+    if (active.grounded) {
+      this.activeTool = null;
+      this.parachuteUsedThisTurn = true;
+      active.fallStartY = active.pos.y;
+      if (input.fireHeld) {
+        this.chargeSuppressed = true;
+      }
+      const team = this.teams[this.activeTeamIndex];
+      if (team) {
+        this.selectPostFreeActionWeapon(team);
+      }
+      return;
+    }
+
+    if (this.turnTimer <= 0) {
+      this.activeTool = null;
+      this.parachuteUsedThisTurn = true;
+      this.enterResolving();
     }
   }
 
@@ -1630,14 +1979,16 @@ export class MatchEngine {
 
       if (hitUnitFirst && unitHit) {
         this.applyDirectDamage(unitHit.unit, def.maxDamage, active.teamIndex, 'smg');
-        const kbDir = normalize3({ x: shotDir.x, y: shotDir.y + 0.25, z: shotDir.z });
-        unitHit.unit.vel.x += kbDir.x * def.knockbackStrength;
-        unitHit.unit.vel.y += kbDir.y * def.knockbackStrength;
-        unitHit.unit.vel.z += kbDir.z * def.knockbackStrength;
-        unitHit.unit.grounded = false;
-        unitHit.unit.settled = false;
-        unitHit.unit.sleepTimer = 0;
-        unitHit.unit.fallStartY = unitHit.unit.pos.y;
+        if (!unitHit.unit.frozen) {
+          const kbDir = normalize3({ x: shotDir.x, y: shotDir.y + 0.25, z: shotDir.z });
+          unitHit.unit.vel.x += kbDir.x * def.knockbackStrength;
+          unitHit.unit.vel.y += kbDir.y * def.knockbackStrength;
+          unitHit.unit.vel.z += kbDir.z * def.knockbackStrength;
+          unitHit.unit.grounded = false;
+          unitHit.unit.settled = false;
+          unitHit.unit.sleepTimer = 0;
+          unitHit.unit.fallStartY = unitHit.unit.pos.y;
+        }
         this.triggerChainReactions(unitHit.point, def.blastRadius, active.teamIndex);
       } else if (voxelHit.hit) {
         this.grid.carveCrater(voxelHit.point, def.blastRadius);
@@ -1761,14 +2112,16 @@ export class MatchEngine {
       if ((tool.burnCooldowns[target.id] ?? 0) > 0) continue;
 
       this.applyDirectDamage(target, WEAPONS.blowtorch.maxDamage, active.teamIndex, 'blowtorch');
-      const pushDir = normalize3({ x: dir.x, y: dir.y + 0.35, z: dir.z });
-      target.vel.x += pushDir.x * WEAPONS.blowtorch.knockbackStrength;
-      target.vel.y += pushDir.y * WEAPONS.blowtorch.knockbackStrength;
-      target.vel.z += pushDir.z * WEAPONS.blowtorch.knockbackStrength;
-      target.grounded = false;
-      target.settled = false;
-      target.sleepTimer = 0;
-      target.fallStartY = target.pos.y;
+      if (!target.frozen) {
+        const pushDir = normalize3({ x: dir.x, y: dir.y + 0.35, z: dir.z });
+        target.vel.x += pushDir.x * WEAPONS.blowtorch.knockbackStrength;
+        target.vel.y += pushDir.y * WEAPONS.blowtorch.knockbackStrength;
+        target.vel.z += pushDir.z * WEAPONS.blowtorch.knockbackStrength;
+        target.grounded = false;
+        target.settled = false;
+        target.sleepTimer = 0;
+        target.fallStartY = target.pos.y;
+      }
       tool.burnCooldowns[target.id] = BLOWTORCH_BURN_COOLDOWN;
     }
 
@@ -2137,6 +2490,7 @@ export class MatchEngine {
       holySinging: isHoly ? false : undefined,
       homingTarget,
       homingElapsed: weaponId === 'homing' ? 0 : undefined,
+      gravityScale: this.lowGravityActive ? LOW_GRAVITY_SCALE : undefined,
       isMolotov: weaponId === 'molotov' || undefined,
       isMustardGas: weaponId === 'mustard_gas' || undefined,
       isStickyClay: weaponId === 'sticky_clay' || undefined,
@@ -2190,14 +2544,16 @@ export class MatchEngine {
 
     if (hitUnitFirst && unitHit) {
       this.applyDirectDamage(unitHit.unit, def.maxDamage, active.teamIndex, 'sniper');
-      const kbDir = normalize3({ x: dir.x, y: dir.y + SHOTGUN_LIFT, z: dir.z });
-      unitHit.unit.vel.x += kbDir.x * def.knockbackStrength;
-      unitHit.unit.vel.y += kbDir.y * def.knockbackStrength;
-      unitHit.unit.vel.z += kbDir.z * def.knockbackStrength;
-      unitHit.unit.grounded = false;
-      unitHit.unit.settled = false;
-      unitHit.unit.sleepTimer = 0;
-      unitHit.unit.fallStartY = unitHit.unit.pos.y;
+      if (!unitHit.unit.frozen) {
+        const kbDir = normalize3({ x: dir.x, y: dir.y + SHOTGUN_LIFT, z: dir.z });
+        unitHit.unit.vel.x += kbDir.x * def.knockbackStrength;
+        unitHit.unit.vel.y += kbDir.y * def.knockbackStrength;
+        unitHit.unit.vel.z += kbDir.z * def.knockbackStrength;
+        unitHit.unit.grounded = false;
+        unitHit.unit.settled = false;
+        unitHit.unit.sleepTimer = 0;
+        unitHit.unit.fallStartY = unitHit.unit.pos.y;
+      }
 
       const { rubble } = this.grid.carveCrater(unitHit.point, def.blastRadius);
       this.revealExplosionToTeams(unitHit.point, def.blastRadius, active.teamIndex);
@@ -2205,7 +2561,7 @@ export class MatchEngine {
         type: 'EXPLOSION',
         pos: { ...unitHit.point },
         radius: def.blastRadius,
-        maxDamage: def.maxDamage,
+        maxDamage: Math.round(def.maxDamage * this.damageMultiplier),
         rubble,
       });
       this.triggerChainReactions(unitHit.point, def.blastRadius, active.teamIndex);
@@ -2258,14 +2614,16 @@ export class MatchEngine {
 
     if (hitUnitFirst && unitHit) {
       this.applyDirectDamage(unitHit.unit, def.maxDamage, active.teamIndex, 'shotgun');
-      const kbDir = normalize3({ x: dir.x, y: dir.y + SHOTGUN_LIFT, z: dir.z });
-      unitHit.unit.vel.x += kbDir.x * def.knockbackStrength;
-      unitHit.unit.vel.y += kbDir.y * def.knockbackStrength;
-      unitHit.unit.vel.z += kbDir.z * def.knockbackStrength;
-      unitHit.unit.grounded = false;
-      unitHit.unit.settled = false;
-      unitHit.unit.sleepTimer = 0;
-      unitHit.unit.fallStartY = unitHit.unit.pos.y;
+      if (!unitHit.unit.frozen) {
+        const kbDir = normalize3({ x: dir.x, y: dir.y + SHOTGUN_LIFT, z: dir.z });
+        unitHit.unit.vel.x += kbDir.x * def.knockbackStrength;
+        unitHit.unit.vel.y += kbDir.y * def.knockbackStrength;
+        unitHit.unit.vel.z += kbDir.z * def.knockbackStrength;
+        unitHit.unit.grounded = false;
+        unitHit.unit.settled = false;
+        unitHit.unit.sleepTimer = 0;
+        unitHit.unit.fallStartY = unitHit.unit.pos.y;
+      }
 
       const { rubble } = this.grid.carveCrater(unitHit.point, def.blastRadius);
       this.revealExplosionToTeams(unitHit.point, def.blastRadius, active.teamIndex);
@@ -2273,7 +2631,7 @@ export class MatchEngine {
         type: 'EXPLOSION',
         pos: { ...unitHit.point },
         radius: def.blastRadius,
-        maxDamage: def.maxDamage,
+        maxDamage: Math.round(def.maxDamage * this.damageMultiplier),
         rubble,
       });
       this.triggerChainReactions(unitHit.point, def.blastRadius, active.teamIndex);
@@ -2397,13 +2755,15 @@ export class MatchEngine {
       }
 
       this.applyDirectDamage(target, def.maxDamage, active.teamIndex, 'bat');
-      target.vel.x += launchDir.x * def.knockbackStrength;
-      target.vel.y += launchDir.y * def.knockbackStrength;
-      target.vel.z += launchDir.z * def.knockbackStrength;
-      target.grounded = false;
-      target.settled = false;
-      target.sleepTimer = 0;
-      target.fallStartY = target.pos.y;
+      if (!target.frozen) {
+        target.vel.x += launchDir.x * def.knockbackStrength;
+        target.vel.y += launchDir.y * def.knockbackStrength;
+        target.vel.z += launchDir.z * def.knockbackStrength;
+        target.grounded = false;
+        target.settled = false;
+        target.sleepTimer = 0;
+        target.fallStartY = target.pos.y;
+      }
     }
 
     this.stats.shotsFired++;
@@ -2467,13 +2827,15 @@ export class MatchEngine {
         firstHitUnitId = target.id;
       }
       this.applyDirectDamage(target, def.maxDamage, active.teamIndex, 'uppercut');
-      target.vel.x += launchDir.x * def.knockbackStrength;
-      target.vel.y += launchDir.y * def.knockbackStrength;
-      target.vel.z += launchDir.z * def.knockbackStrength;
-      target.grounded = false;
-      target.settled = false;
-      target.sleepTimer = 0;
-      target.fallStartY = target.pos.y;
+      if (!target.frozen) {
+        target.vel.x += launchDir.x * def.knockbackStrength;
+        target.vel.y += launchDir.y * def.knockbackStrength;
+        target.vel.z += launchDir.z * def.knockbackStrength;
+        target.grounded = false;
+        target.settled = false;
+        target.sleepTimer = 0;
+        target.fallStartY = target.pos.y;
+      }
     }
 
     this.stats.shotsFired++;
@@ -2534,7 +2896,7 @@ export class MatchEngine {
     };
     const target = this.findNearestFrontUnit(active, fwd, POKE_RANGE, POKE_CONE_DOT, POKE_NEAR_DIST);
 
-    if (target) {
+    if (target && !target.frozen) {
       const pushDir = normalize3({ x: fwd.x, y: 0.25, z: fwd.z });
       target.vel.x += pushDir.x * def.knockbackStrength;
       target.vel.y += pushDir.y * def.knockbackStrength;
@@ -2580,14 +2942,16 @@ export class MatchEngine {
     if (target) {
       const dmg = Math.max(1, Math.floor(target.hp / 2));
       this.applyDirectDamage(target, dmg, active.teamIndex, 'battle_axe');
-      const kbDir = normalize3({ x: fwd.x, y: 0.3, z: fwd.z });
-      target.vel.x += kbDir.x * def.knockbackStrength;
-      target.vel.y += kbDir.y * def.knockbackStrength;
-      target.vel.z += kbDir.z * def.knockbackStrength;
-      target.grounded = false;
-      target.settled = false;
-      target.sleepTimer = 0;
-      target.fallStartY = target.pos.y;
+      if (!target.frozen) {
+        const kbDir = normalize3({ x: fwd.x, y: 0.3, z: fwd.z });
+        target.vel.x += kbDir.x * def.knockbackStrength;
+        target.vel.y += kbDir.y * def.knockbackStrength;
+        target.vel.z += kbDir.z * def.knockbackStrength;
+        target.grounded = false;
+        target.settled = false;
+        target.sleepTimer = 0;
+        target.fallStartY = target.pos.y;
+      }
     }
 
     this.stats.shotsFired++;
@@ -2693,6 +3057,7 @@ export class MatchEngine {
     if (!this.hazards.hasActiveHazards()) return;
     this.hazards.step(dt, this.grid, this.units, this.mines, this.waterLevel, this.wind, {
       onFireDamage: (unit, amount, _emberPos, ownerTeamIndex) => {
+        if (!unit.alive || unit.frozen) return;
         this.applyDirectDamage(
           unit,
           amount,
@@ -2703,10 +3068,11 @@ export class MatchEngine {
           type: 'FIRE_TICK',
           unitId: unit.id,
           pos: { ...unit.pos },
-          amount,
+          amount: Math.round(amount * this.damageMultiplier),
         });
       },
       onGasPoison: (unit, amount, _cloudPos, ownerTeamIndex) => {
+        if (!unit.alive || unit.frozen) return;
         if (amount > 0) {
           unit.hp = Math.max(1, unit.hp - amount);
           unit.hurtTimer = 0.6;
@@ -2966,8 +3332,17 @@ export class MatchEngine {
       if (skipActiveUnit && isActive) continue;
       const moveDir = isActive ? activeMoveDir : { x: 0, z: 0 };
       const jump = isActive ? activeJump : false;
+      const gravityScale = this.lowGravityActive ? LOW_GRAVITY_SCALE : 1.0;
 
-      const res = stepUnitMovement(this.grid, unit, moveDir, jump, this.waterLevel, dt);
+      const res = stepUnitMovement(
+        this.grid,
+        unit,
+        moveDir,
+        jump,
+        this.waterLevel,
+        dt,
+        gravityScale,
+      );
 
       if (res.jumped) {
         this.events.push({ type: 'JUMP', pos: { ...unit.pos } });
@@ -3007,6 +3382,7 @@ export class MatchEngine {
   private drownUnit(unit: UnitState): void {
     unit.hp = 0;
     unit.alive = false;
+    unit.frozen = false;
     unit.settled = true;
     unit.grounded = false;
     unit.vel = { x: 0, y: 0, z: 0 };
@@ -3098,7 +3474,7 @@ export class MatchEngine {
           proj.vel.z = nextDir.z * curSpeed;
           proj.gravityScale = 0.08;
         } else {
-          proj.gravityScale = 1;
+          proj.gravityScale = this.lowGravityActive ? LOW_GRAVITY_SCALE : 1;
         }
       }
 
@@ -3558,12 +3934,15 @@ export class MatchEngine {
       const current = queue.shift()!;
       this.resolveIdleTimer = 0;
 
+      const effectiveMaxDamage =
+        current.maxDamage > 0 ? Math.round(current.maxDamage * this.damageMultiplier) : 0;
+
       const { rubble, hits } = applyExplosion(
         this.grid,
         this.units,
         current.pos,
         current.radius,
-        current.maxDamage,
+        effectiveMaxDamage,
         current.knockback,
       );
 
@@ -3573,7 +3952,7 @@ export class MatchEngine {
         type: 'EXPLOSION',
         pos: { ...current.pos },
         radius: current.radius,
-        maxDamage: current.maxDamage,
+        maxDamage: effectiveMaxDamage,
         rubble,
       });
 
@@ -3669,13 +4048,18 @@ export class MatchEngine {
     attackerTeamIndex: number | null,
     source: string,
   ): void {
-    if (!unit.alive || damage <= 0) return;
-    unit.hp = Math.max(0, unit.hp - damage);
+    if (!unit.alive || unit.frozen || damage <= 0) return;
+    const scaledDamage =
+      source !== 'fall' && source !== 'poison'
+        ? Math.round(damage * this.damageMultiplier)
+        : damage;
+    if (scaledDamage <= 0) return;
+    unit.hp = Math.max(0, unit.hp - scaledDamage);
     const killed = unit.hp === 0;
     if (killed) {
       unit.alive = false;
     }
-    this.recordDamageOutcome(unit, damage, killed, attackerTeamIndex, source);
+    this.recordDamageOutcome(unit, scaledDamage, killed, attackerTeamIndex, source);
   }
 
   private recordDamageOutcome(

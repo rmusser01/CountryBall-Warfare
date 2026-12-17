@@ -70,12 +70,12 @@ export const WEAPON_ICONS: Record<WeaponId, string> = {
 
 const CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['WASD', 'Roll'],
-  ['J', 'Jump'],
+  ['Space', 'Jump'],
   ['Arrows', 'Aim'],
-  ['Space', 'Hold to fire'],
+  ['F', 'Hold to fire'],
   ['Tab', 'Arsenal'],
   ['Q / E', 'Cycle weapon'],
-  ['F', 'Fuse / shape'],
+  ['G', 'Fuse / shape'],
   ['X', 'Detach'],
   ['V', 'FPS aim'],
   ['C', 'Camera'],
@@ -458,7 +458,7 @@ export class MatchHud {
     this.fpsHintEl = el(
       'div',
       'fps-hint hud-outline',
-      'Drag or [Arrows] aim · [Wheel] zoom · [Space] hold to fire · [V] exit FPS',
+      'Drag or [Arrows] aim · [Wheel] zoom · [F] hold to fire · [V] exit FPS',
     );
 
     this.fpsReticleEl.appendChild(ring);
@@ -967,19 +967,19 @@ export class MatchHud {
         const fuelPct = Math.round(
           clamp(activeTool.maxFuel > 0 ? activeTool.fuel / activeTool.maxFuel : 0, 0, 1) * 100,
         );
-        promptText = `JETPACK FUEL ${fuelPct}% · [Space]/[J] thrust · [WASD] steer · [X] detach`;
+        promptText = `JETPACK FUEL ${fuelPct}% · [Space] thrust · [WASD] steer · [X] detach`;
       } else if (activeTool?.kind === 'parachute') {
         promptText = 'GLIDE CHUTE · [WASD] steer · [X] detach';
       } else if (activeTool?.kind === 'blowtorch' || activeTool?.kind === 'drill') {
-        promptText = 'TUNNELING · [Arrows] steer · [Space] stop early';
+        promptText = 'TUNNELING · [Arrows] steer · [F] stop early';
       } else if (activeTool?.kind === 'critter_control') {
         const controlled = engine.getControlledCritter();
         if (controlled?.kind === 'ram') {
-          promptText = 'WOOLLY RAM · [Space] Detonate';
+          promptText = 'WOOLLY RAM · [F] Detonate';
         } else if (controlled?.kind === 'hussar') {
           promptText = controlled.flying
-            ? 'WINGED HUSSAR · [WASD/Arrows] Steer · [Space] Detonate'
-            : 'WINGED HUSSAR · [Space] Unfold Wings';
+            ? 'WINGED HUSSAR · [WASD/Arrows] Steer · [F] Detonate'
+            : 'WINGED HUSSAR · [F] Unfold Wings';
         }
       } else if (activeTool === null) {
         if (engine.selectedWeapon === 'airstrike') {
@@ -987,15 +987,15 @@ export class MatchHud {
         } else if (engine.selectedWeapon === 'napalm_strike') {
           promptText = 'Click island to drop Napalm Strike · [R] rotate sweep';
         } else if (engine.selectedWeapon === 'homing') {
-          promptText = `HOMING MISSILE · Left-click target to lock (${engine.homingTarget ? 'LOCKED' : 'unlocked'}) · [Space] launch`;
+          promptText = `HOMING MISSILE · Left-click target to lock (${engine.homingTarget ? 'LOCKED' : 'unlocked'}) · [F] launch`;
         } else if (engine.selectedWeapon === 'falcon') {
           promptText = engine.homingTarget
-            ? 'CARRIER FALCON · Target locked · Press [Space] to launch'
-            : 'CARRIER FALCON · Left-click target to lock (unlocked) · [Space] launch';
+            ? 'CARRIER FALCON · Target locked · Press [F] to launch'
+            : 'CARRIER FALCON · Left-click target to lock (unlocked) · [F] launch';
         } else if (engine.selectedWeapon === 'teleport') {
           promptText = 'TELEPORT · Click explored dry ground or cave floor (cyan = valid)';
         } else if (engine.selectedWeapon === 'girder') {
-          promptText = `STEEL BRIDGE · Click to place · [R] rotate · [F] shape (${BRIDGE_SHAPE_LABELS[bridgeShape]})`;
+          promptText = `STEEL BRIDGE · Click to place · [R] rotate · [G] shape (${BRIDGE_SHAPE_LABELS[bridgeShape]})`;
         } else if (engine.selectedWeapon === 'parachute' && engine.parachuteArmed) {
           promptText = 'GLIDE CHUTE ARMED · Step/jump off a ledge to glide!';
         }

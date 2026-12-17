@@ -288,7 +288,7 @@ function bootstrap(): void {
   const heldKeys = new Set<string>();
   let pendingJump = false;
   let shiftDragged = false;
-  let spaceReleaseSuppressed = false;
+  let fireReleaseSuppressed = false;
   let pendingAimDeltaYaw = 0;
   let pendingAimDeltaPitch = 0;
 
@@ -427,7 +427,7 @@ function bootstrap(): void {
     heldKeys.clear();
     pendingJump = false;
     shiftDragged = false;
-    spaceReleaseSuppressed = false;
+    fireReleaseSuppressed = false;
     pendingAimDeltaYaw = 0;
     pendingAimDeltaPitch = 0;
     placementHoverHit = null;
@@ -441,8 +441,8 @@ function bootstrap(): void {
     const view = session?.view ?? null;
     if (!session || !view || !view.isCharging) return;
     session.cancelCharge();
-    if (heldKeys.has('Space')) {
-      spaceReleaseSuppressed = true;
+    if (heldKeys.has('KeyF')) {
+      fireReleaseSuppressed = true;
     }
     sound.updateChargeHum(false, 0);
   };
@@ -2329,8 +2329,8 @@ function bootstrap(): void {
       if (!session || !view || !isHumanActing()) return;
       if (view.activeTool?.kind === 'jetpack') {
         session.detachJetpack();
-        if (heldKeys.has('Space')) {
-          spaceReleaseSuppressed = true;
+        if (heldKeys.has('KeyF')) {
+          fireReleaseSuppressed = true;
         }
       }
     },
@@ -2340,8 +2340,8 @@ function bootstrap(): void {
       if (!session || !view || !isHumanActing()) return;
       if (view.activeTool?.kind === 'parachute') {
         session.detachParachute();
-        if (heldKeys.has('Space')) {
-          spaceReleaseSuppressed = true;
+        if (heldKeys.has('KeyF')) {
+          fireReleaseSuppressed = true;
         }
       }
     },
@@ -3065,13 +3065,13 @@ function bootstrap(): void {
     if (e.code === 'KeyX' && isHumanActing()) {
       if (view.activeTool?.kind === 'jetpack') {
         session.detachJetpack();
-        if (heldKeys.has('Space')) {
-          spaceReleaseSuppressed = true;
+        if (heldKeys.has('KeyF')) {
+          fireReleaseSuppressed = true;
         }
       } else if (view.activeTool?.kind === 'parachute') {
         session.detachParachute();
-        if (heldKeys.has('Space')) {
-          spaceReleaseSuppressed = true;
+        if (heldKeys.has('KeyF')) {
+          fireReleaseSuppressed = true;
         }
       }
       return;
@@ -3098,7 +3098,7 @@ function bootstrap(): void {
       }
       return;
     }
-    if (e.code === 'KeyF') {
+    if (e.code === 'KeyG') {
       if (getPlacementMode() === 'girder') {
         bridgeShapeIdx = (bridgeShapeIdx + 1) % BRIDGE_SHAPE_ORDER.length;
       } else {
@@ -3121,7 +3121,7 @@ function bootstrap(): void {
       session.skipTurn();
       return;
     }
-    if (e.code === 'KeyJ' && isHumanControlling() && !matchHud.isArsenalDrawerOpen()) {
+    if (e.code === 'Space' && isHumanControlling() && !matchHud.isArsenalDrawerOpen()) {
       pendingJump = true;
     }
   });
@@ -3131,8 +3131,8 @@ function bootstrap(): void {
     if (e.code === 'KeyW') {
       wSprintActive = false;
     }
-    if (e.code === 'Space') {
-      spaceReleaseSuppressed = false;
+    if (e.code === 'KeyF') {
+      fireReleaseSuppressed = false;
     }
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
       if (wasHeld && !shiftDragged && isHumanControlling() && !matchHud.isArsenalDrawerOpen()) {
@@ -3176,7 +3176,7 @@ function bootstrap(): void {
       pendingAimDeltaYaw = 0;
       pendingAimDeltaPitch = 0;
       pendingJump = false;
-      const fireHeld = heldKeys.has('Space') && !spaceReleaseSuppressed;
+      const fireHeld = heldKeys.has('KeyF') && !fireReleaseSuppressed;
       return { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw, aimDeltaPitch, fireHeld };
     }
 
@@ -3231,12 +3231,12 @@ function bootstrap(): void {
       aimDeltaPitch = 0;
     }
 
-    const jump = pendingJump || (view.activeTool?.kind === 'jetpack' && heldKeys.has('KeyJ'));
+    const jump = pendingJump || (view.activeTool?.kind === 'jetpack' && heldKeys.has('Space'));
     pendingJump = false;
 
     const fireHeld =
-      heldKeys.has('Space') &&
-      !spaceReleaseSuppressed &&
+      heldKeys.has('KeyF') &&
+      !fireReleaseSuppressed &&
       view.phase === 'ACTING' &&
       view.selectedWeapon !== 'airstrike' &&
       view.selectedWeapon !== 'napalm_strike' &&

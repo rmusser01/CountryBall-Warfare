@@ -919,14 +919,14 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     hud.update(falconEngine, 'tabletop', false, false, null);
     expect(promptEl.style.display).toBe('block');
     expect(promptEl.textContent).toBe(
-      'CARRIER FALCON · Left-click target to lock (unlocked) · [Space] launch',
+      'CARRIER FALCON · Left-click target to lock (unlocked) · [F] launch',
     );
     expect(fpsBtn.disabled).toBe(false);
 
     expect(falconEngine.setHomingTarget({ x: 32, y: 14, z: 32 })).toBe(true);
     hud.update(falconEngine, 'tabletop', false, false, null);
     expect(promptEl.style.display).toBe('block');
-    expect(promptEl.textContent).toBe('CARRIER FALCON · Target locked · Press [Space] to launch');
+    expect(promptEl.textContent).toBe('CARRIER FALCON · Target locked · Press [F] to launch');
 
     // 2. Woolly Ram live critter control banner
     const ramEngine = makeActingEngine('hud-ram');
@@ -939,7 +939,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     expect(ramEngine.getControlledCritter()?.kind).toBe('ram');
     hud.update(ramEngine, 'tabletop', false, false, null);
     expect(promptEl.style.display).toBe('block');
-    expect(promptEl.textContent).toBe('WOOLLY RAM · [Space] Detonate');
+    expect(promptEl.textContent).toBe('WOOLLY RAM · [F] Detonate');
     expect(fpsBtn.disabled).toBe(true);
 
     // 3. Winged Hussar ground -> flying live critter control banners
@@ -954,7 +954,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     expect(hussarEngine.getControlledCritter()?.flying).toBe(false);
     hud.update(hussarEngine, 'tabletop', false, false, null);
     expect(promptEl.style.display).toBe('block');
-    expect(promptEl.textContent).toBe('WINGED HUSSAR · [Space] Unfold Wings');
+    expect(promptEl.textContent).toBe('WINGED HUSSAR · [F] Unfold Wings');
     expect(fpsBtn.disabled).toBe(true);
 
     // Advance past CRITTER_ACTION_GRACE with Space released, then press Space to unfold wings
@@ -971,7 +971,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     expect(hussarEngine.getControlledCritter()?.flying).toBe(true);
     hud.update(hussarEngine, 'tabletop', false, false, null);
     expect(promptEl.style.display).toBe('block');
-    expect(promptEl.textContent).toBe('WINGED HUSSAR · [WASD/Arrows] Steer · [Space] Detonate');
+    expect(promptEl.textContent).toBe('WINGED HUSSAR · [WASD/Arrows] Steer · [F] Detonate');
     expect(fpsBtn.disabled).toBe(true);
 
     hud.dispose();
@@ -1194,19 +1194,19 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     hud.update(engine, 'tabletop', false, false, null);
     expect(promptEl.style.display).toBe('block');
     expect(promptEl.textContent).toBe(
-      'STEEL BRIDGE · Click to place · [R] rotate · [F] shape (Flat Bridge)',
+      'STEEL BRIDGE · Click to place · [R] rotate · [G] shape (Flat Bridge)',
     );
     expect(fpsBtn.disabled).toBe(true);
 
     hud.update(engine, 'tabletop', false, false, null, 'ramp');
     expect(promptEl.textContent).toBe(
-      'STEEL BRIDGE · Click to place · [R] rotate · [F] shape (30° Ramp)',
+      'STEEL BRIDGE · Click to place · [R] rotate · [G] shape (30° Ramp)',
     );
     expect(fpsBtn.disabled).toBe(true);
 
     hud.update(engine, 'tabletop', false, false, null, 'wall');
     expect(promptEl.textContent).toBe(
-      'STEEL BRIDGE · Click to place · [R] rotate · [F] shape (Blast Wall)',
+      'STEEL BRIDGE · Click to place · [R] rotate · [G] shape (Blast Wall)',
     );
     expect(fpsBtn.disabled).toBe(true);
 

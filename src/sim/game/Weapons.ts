@@ -219,7 +219,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     maxSpeed: 42,
     shotsPerTurn: 1,
     retreatSeconds: 0,
-    tip: 'Left-click target to lock beacon, then hold [Space] to launch.',
+    tip: 'Left-click target to lock beacon, then hold [F] to launch.',
   },
   falcon: {
     id: 'falcon',
@@ -240,7 +240,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     maxSpeed: 0,
     shotsPerTurn: 1,
     retreatSeconds: 0,
-    tip: 'Left-click target to lock beacon, then press [Space] to fly over cliffs!',
+    tip: 'Left-click target to lock beacon, then press [F] to fly over cliffs!',
   },
   airstrike: {
     id: 'airstrike',
@@ -303,7 +303,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     maxSpeed: 36,
     shotsPerTurn: 1,
     retreatSeconds: 0,
-    tip: 'Bounces on terrain; ignores wind. Press [F] to cycle 1–5s fuse.',
+    tip: 'Bounces on terrain; ignores wind. Press [G] to cycle 1–5s fuse.',
   },
   cluster: {
     id: 'cluster',
@@ -324,7 +324,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     maxSpeed: 36,
     shotsPerTurn: 1,
     retreatSeconds: 0,
-    tip: 'Splits into 5 explosive bomblets after fuse. Press [F] for 1–5s fuse.',
+    tip: 'Splits into 5 explosive bomblets after fuse. Press [G] for 1–5s fuse.',
   },
   banana: {
     id: 'banana',
@@ -387,7 +387,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     maxSpeed: 95,
     shotsPerTurn: 1,
     retreatSeconds: 0,
-    tip: 'Hold [Space] to set target range (25–95v). Polan almost into space!',
+    tip: 'Hold [F] to set target range (25–95v). Polan almost into space!',
   },
   molotov: {
     id: 'molotov',
@@ -429,7 +429,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     maxSpeed: 36,
     shotsPerTurn: 1,
     retreatSeconds: 0,
-    tip: 'Bouncing gas canister ([F] 1–5s fuse). Poisons foes for -5 HP each turn.',
+    tip: 'Bouncing gas canister ([G] 1–5s fuse). Poisons foes for -5 HP each turn.',
   },
   sticky_clay: {
     id: 'sticky_clay',
@@ -450,7 +450,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     maxSpeed: 36,
     shotsPerTurn: 1,
     retreatSeconds: 0,
-    tip: 'Clings to walls, ceilings, or floors on contact. Press [F] for 1–5s fuse.',
+    tip: 'Clings to walls, ceilings, or floors on contact. Press [G] for 1–5s fuse.',
   },
   ram: {
     id: 'ram',
@@ -471,7 +471,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     maxSpeed: 0,
     shotsPerTurn: 1,
     retreatSeconds: 0,
-    tip: 'Hops across terrain and bounces off walls. Press [Space] again to detonate!',
+    tip: 'Hops across terrain and bounces off walls. Press [F] again to detonate!',
   },
   hussar: {
     id: 'hussar',
@@ -492,7 +492,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     maxSpeed: 0,
     shotsPerTurn: 1,
     retreatSeconds: 0,
-    tip: 'Launches hopping; press [Space] to unfold wings and fly with [WASD/Arrows]!',
+    tip: 'Launches hopping; press [F] to unfold wings and fly with [WASD/Arrows]!',
   },
   babushka: {
     id: 'babushka',
@@ -744,7 +744,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     maxSpeed: 0,
     shotsPerTurn: 1,
     retreatSeconds: 2.5,
-    tip: 'Press [Space] to tunnel forward (±32° pitch) and roast close foes.',
+    tip: 'Press [F] to tunnel forward (±32° pitch) and roast close foes.',
   },
   drill: {
     id: 'drill',
@@ -765,7 +765,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     maxSpeed: 0,
     shotsPerTurn: 1,
     retreatSeconds: 2.5,
-    tip: 'Press [Space] to bore straight down into shelter. Stops safely at bedrock/water.',
+    tip: 'Press [F] to bore straight down into shelter. Stops safely at bedrock/water.',
   },
   jetpack: {
     id: 'jetpack',
@@ -786,7 +786,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     maxSpeed: 0,
     shotsPerTurn: 1,
     retreatSeconds: 0,
-    tip: 'Fly with [Space]/[J] + [WASD]; press [X] to detach and still fire!',
+    tip: 'Fly with [Space] + [WASD]; press [X] to detach and still fire!',
   },
   teleport: {
     id: 'teleport',
@@ -828,7 +828,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     maxSpeed: 0,
     shotsPerTurn: 1,
     retreatSeconds: 0,
-    tip: 'Free action (1/turn): click to place destructible bridge/ramp/wall. [R] rotate, [F] shape.',
+    tip: 'Free action (1/turn): click to place destructible bridge/ramp/wall. [R] rotate, [G] shape.',
   },
   parachute: {
     id: 'parachute',
@@ -849,7 +849,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     maxSpeed: 0,
     shotsPerTurn: 1,
     retreatSeconds: 0,
-    tip: 'Free action (1/turn): press [Space] in air or arm on ground to auto-glide off ledges.',
+    tip: 'Free action (1/turn): press [F] in air or arm on ground to auto-glide off ledges.',
   },
   freeze: {
     id: 'freeze',

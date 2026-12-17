@@ -254,7 +254,7 @@ describe('Roster & Weapons definitions', () => {
       maxSpeed: 0,
       shotsPerTurn: 1,
       retreatSeconds: 0,
-      tip: 'Hops across terrain and bounces off walls. Press [Space] again to detonate!',
+      tip: 'Hops across terrain and bounces off walls. Press [F] again to detonate!',
     });
     expect(WEAPONS.hussar).toMatchObject({
       id: 'hussar',
@@ -275,7 +275,7 @@ describe('Roster & Weapons definitions', () => {
       maxSpeed: 0,
       shotsPerTurn: 1,
       retreatSeconds: 0,
-      tip: 'Launches hopping; press [Space] to unfold wings and fly with [WASD/Arrows]!',
+      tip: 'Launches hopping; press [F] to unfold wings and fly with [WASD/Arrows]!',
     });
     expect(WEAPONS.babushka).toMatchObject({
       id: 'babushka',
@@ -338,7 +338,7 @@ describe('Roster & Weapons definitions', () => {
       maxSpeed: 0,
       shotsPerTurn: 1,
       retreatSeconds: 0,
-      tip: 'Left-click target to lock beacon, then press [Space] to fly over cliffs!',
+      tip: 'Left-click target to lock beacon, then press [F] to fly over cliffs!',
     });
 
     // Verify all 5 Wave 3 Tactical Utility & Buff weapon definitions
@@ -365,7 +365,7 @@ describe('Roster & Weapons definitions', () => {
       name: 'Steel Bridge',
       shortName: 'BRG',
       initialAmmo: 3,
-      tip: 'Free action (1/turn): click to place destructible bridge/ramp/wall. [R] rotate, [F] shape.',
+      tip: 'Free action (1/turn): click to place destructible bridge/ramp/wall. [R] rotate, [G] shape.',
     });
     expect(WEAPONS.parachute).toMatchObject({
       ...sharedUtilityZeroes,
@@ -373,7 +373,7 @@ describe('Roster & Weapons definitions', () => {
       name: 'Glide Chute',
       shortName: 'CHT',
       initialAmmo: 3,
-      tip: 'Free action (1/turn): press [Space] in air or arm on ground to auto-glide off ledges.',
+      tip: 'Free action (1/turn): press [F] in air or arm on ground to auto-glide off ledges.',
     });
     expect(WEAPONS.freeze).toMatchObject({
       ...sharedUtilityZeroes,

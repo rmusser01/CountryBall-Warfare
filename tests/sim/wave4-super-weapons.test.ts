@@ -327,8 +327,8 @@ describe('Wave 4 super weapons — fireSuperStrike', () => {
   });
 });
 
-describe('Wave 4 super weapons — instant [Space] supers', () => {
-  it('placement supers do not fire from [Space]', () => {
+describe('Wave 4 super weapons — instant fire-key supers', () => {
+  it('placement supers do not fire from the fire key', () => {
     const { engine, active } = setupArena();
     for (const id of ['obelisk', 'orbital_laser', 'bomb_500kg'] as const) {
       engine.selectWeapon(id);
@@ -340,7 +340,7 @@ describe('Wave 4 super weapons — instant [Space] supers', () => {
     }
   });
 
-  it('Tectonic Tremor fires from [Space], shakes for ~3s and then resolves', () => {
+  it('Tectonic Tremor fires from the fire key, shakes for ~3s and then resolves', () => {
     const { engine, active } = setupArena();
     engine.selectWeapon('earthquake');
     const events = stepTicks(engine, 1, FIRE);
@@ -355,7 +355,7 @@ describe('Wave 4 super weapons — instant [Space] supers', () => {
     expect(engine.activeDisasters).toHaveLength(0);
   });
 
-  it('Meteor Barrage fires from [Space]; meteors are isMeteor projectiles that detonate with embers', () => {
+  it('Meteor Barrage fires from the fire key; meteors are isMeteor projectiles that detonate with embers', () => {
     const { engine, active } = setupArena();
     engine.selectWeapon('meteor_barrage');
     const events = stepTicks(engine, 1, FIRE);

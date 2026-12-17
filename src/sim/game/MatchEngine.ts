@@ -8,6 +8,7 @@ import { findSpawnPoints } from '../voxel/SpawnValidator';
 import { VoxelGrid } from '../voxel/VoxelGrid';
 import { stampBridgeVoxels, validateBridgePlacement } from './BridgeBuilder';
 import { CritterSystem, type CritterStepCallbacks } from './CritterSystem';
+import { DisasterSystem, type DisasterCallbacks } from './DisasterSystem';
 import { DEFAULT_FOG_VISION_RADIUS, FogOfWar } from './FogOfWar';
 import { GAS_CLOUD_RADIUS, HazardSystem } from './HazardSystem';
 import { getNationDef, pickQuip } from './Roster';
@@ -26,6 +27,8 @@ import {
   type CrateState,
   type CritterState,
   type CustomSpawnPin,
+  type DisasterKind,
+  type DisasterState,
   type FireEmberState,
   type GasCloudState,
   type MatchConfig,
@@ -41,7 +44,7 @@ import {
   type Vec3,
   type WeaponId,
 } from './Types';
-import { createInitialTeamAmmo, WEAPON_ORDER, WEAPONS } from './Weapons';
+import { createInitialTeamAmmo, SUPER_WEAPONS, WEAPON_ORDER, WEAPONS } from './Weapons';
 
 const TURN_INTRO_DURATION = 1.2;
 const TURN_END_DURATION = 1.2;
@@ -148,6 +151,15 @@ const PARACHUTE_MAX_FALL_SPEED = 4.5;
 const PARACHUTE_STEER_SPEED = 5.5;
 const PARACHUTE_WIND_FACTOR = 0.45;
 const PARACHUTE_AUTO_DEPLOY_VY = -2.5;
+
+const SUPER_WEAPON_CRATE_CHANCE = 0.06;
+const NUKE_RADIATION_DAMAGE = 5;
+const NUKE_WATER_RISE = 3.5;
+const MAX_WATER_LEVEL_RATIO = 0.6;
+const METEOR_BLAST_RADIUS = 4.5;
+const METEOR_DAMAGE = 45;
+const METEOR_KNOCKBACK = 24;
+const METEOR_EMBER_COUNT = 2;
 
 const CRATE_WEAPON_POOL: readonly WeaponId[] = [
   'cluster',
@@ -361,6 +373,39 @@ export class MatchEngine {
       });
     },
   };
+  private readonly disasters = new DisasterSystem();
+  private readonly disasterCallbacks: DisasterCallbacks = {
+    explode: (pos, radius, maxDamage, knockback, ownerTeamIndex, source, remainingDamage) => {
+      this.triggerExplosion(pos, radius, maxDamage, knockback, ownerTeamIndex, source, remainingDamage);
+    },
+    directDamage: (unit, amount, ownerTeamIndex, source) => {
+      this.resolveIdleTimer = 0;
+      this.applyDirectDamage(unit, amount, ownerTeamIndex, source);
+    },
+    spawnMeteor: (origin, vel, ownerId) => {
+      this.resolveIdleTimer = 0;
+      this.projectiles.push({
+        id: this.nextId('meteor'),
+        weaponId: 'meteor_barrage',
+        ownerId,
+        pos: { ...origin },
+        vel: { ...vel },
+        fuse: DEFAULT_SAFETY_FUSE,
+        age: 0,
+        bounces: false,
+        bounceRestitution: 0,
+        windFactor: 0,
+        blastRadius: METEOR_BLAST_RADIUS,
+        maxDamage: METEOR_DAMAGE,
+        knockbackStrength: METEOR_KNOCKBACK,
+        isMeteor: true,
+      });
+    },
+    emit: (ev) => {
+      this.resolveIdleTimer = 0;
+      this.events.push(ev);
+    },
+  };
   private nextEntitySeq = 1;
   private prevFireHeld = false;
   private chargeSuppressed = false;
@@ -401,7 +446,7 @@ export class MatchEngine {
       color: tc.color,
       isCpu: tc.isCpu,
       cpuDifficulty: tc.cpuDifficulty,
-      ammo: createInitialTeamAmmo(),
+      ammo: createInitialTeamAmmo(this.config.superWeapons ?? 'crates'),
       nextUnitCursor: 0,
     }));
 
@@ -1167,6 +1212,72 @@ export class MatchEngine {
     return true;
   }
 
+  /** Tabletop-click super strike (Marble Obelisk, Orbital Laser, 500KG Bomb). Unexplored targets are allowed. */
+  fireSuperStrike(target: Vec3): boolean {
+    if (this.phase !== 'ACTING' || this.activeTool !== null) return false;
+    const weapon = this.selectedWeapon;
+    if (weapon !== 'obelisk' && weapon !== 'orbital_laser' && weapon !== 'bomb_500kg') return false;
+    if (
+      !Number.isFinite(target.x) ||
+      !Number.isFinite(target.y) ||
+      !Number.isFinite(target.z) ||
+      target.x < 0 ||
+      target.x > this.grid.sizeX ||
+      target.z < 0 ||
+      target.z > this.grid.sizeZ
+    ) {
+      return false;
+    }
+
+    const active = this.getActiveUnit();
+    const team = this.teams[this.activeTeamIndex];
+    if (!active || !active.alive || !team || team.ammo[weapon] <= 0) {
+      return false;
+    }
+
+    if (Number.isFinite(team.ammo[weapon])) {
+      team.ammo[weapon]--;
+    }
+    this.launchDisaster(weapon, active, target);
+    return true;
+  }
+
+  /** Raise the ocean (clamped to 60% of the grid height), drowning units and sinking mines/crates below it. */
+  raiseWaterLevel(delta: number): void {
+    const cap = this.grid.sizeY * MAX_WATER_LEVEL_RATIO;
+    this.waterLevel = Math.max(this.waterLevel, Math.min(this.waterLevel + delta, cap));
+
+    // Simultaneous drowning check across all alive units
+    for (const unit of this.units) {
+      if (!unit.alive) continue;
+      if (unit.pos.y < this.waterLevel) {
+        this.drownUnit(unit);
+      }
+    }
+
+    // Remove submerged mines and crates
+    for (let i = this.mines.length - 1; i >= 0; i--) {
+      if (this.mines[i].pos.y < this.waterLevel) {
+        this.events.push({ type: 'SPLASH', pos: { ...this.mines[i].pos } });
+        this.mines.splice(i, 1);
+      }
+    }
+    for (let i = this.crates.length - 1; i >= 0; i--) {
+      if (this.crates[i].pos.y < this.waterLevel) {
+        this.events.push({ type: 'SPLASH', pos: { ...this.crates[i].pos } });
+        this.crates.splice(i, 1);
+      }
+    }
+  }
+
+  get activeDisasters(): readonly DisasterState[] {
+    return this.disasters.disasters;
+  }
+
+  getDisasterFocusPoint(): Vec3 | null {
+    return this.disasters.getFocusPoint(this.grid);
+  }
+
   get fireEmbers(): readonly FireEmberState[] {
     return this.hazards.fireEmbers;
   }
@@ -1785,7 +1896,76 @@ export class MatchEngine {
         this.enterResolving();
         break;
       }
+      case 'earthquake':
+      case 'meteor_barrage':
+        if (Number.isFinite(team.ammo[weaponId])) {
+          team.ammo[weaponId]--;
+        }
+        this.launchDisaster(weaponId, active, {
+          x: this.grid.sizeX / 2,
+          y: this.waterLevel,
+          z: this.grid.sizeZ / 2,
+        });
+        break;
+      case 'nuke':
+        this.fireFalloutSurge(active, team);
+        break;
+      case 'obelisk':
+      case 'orbital_laser':
+      case 'bomb_500kg':
+        // Fired explicitly via fireSuperStrike(target)
+        break;
     }
+  }
+
+  private launchDisaster(kind: DisasterKind, active: UnitState, target: Vec3): void {
+    this.disasters.start(kind, active, target, this.grid, this.waterLevel, this.rng);
+    this.stats.shotsFired++;
+    this.events.push({
+      type: 'WEAPON_FIRED',
+      unitId: active.id,
+      weaponId: kind,
+      pos: { ...active.pos },
+    });
+    this.events.push({
+      type: 'DISASTER_WARNING',
+      kind,
+      pos: { ...target },
+      ownerTeamIndex: active.teamIndex,
+    });
+    this.emitQuip(active, 'fire');
+    this.enterResolving();
+  }
+
+  /** Fallout Surge: radiation + poison on unfrozen enemies (never lethal), then the ocean rises. */
+  private fireFalloutSurge(active: UnitState, team: TeamState): void {
+    if (Number.isFinite(team.ammo.nuke)) {
+      team.ammo.nuke--;
+    }
+    for (const unit of this.units) {
+      if (!unit.alive || unit.frozen || unit.teamIndex === active.teamIndex) continue;
+      unit.poisoned = true;
+      const radiation = Math.min(NUKE_RADIATION_DAMAGE, Math.max(0, unit.hp - 1));
+      this.applyDirectDamage(unit, radiation, active.teamIndex, 'poison');
+    }
+    this.raiseWaterLevel(NUKE_WATER_RISE);
+
+    this.stats.shotsFired++;
+    this.events.push({
+      type: 'WEAPON_FIRED',
+      unitId: active.id,
+      weaponId: 'nuke',
+      pos: { ...active.pos },
+    });
+    this.events.push({
+      type: 'NUKE_DETONATED',
+      waterLevel: this.waterLevel,
+      teamIndex: active.teamIndex,
+    });
+    if (active.alive) {
+      this.emitQuip(active, 'fire');
+    }
+    this.enterResolving();
   }
 
   private stepActiveTool(active: UnitState, input: PlayerInput, dt: number): void {
@@ -3006,6 +3186,7 @@ export class MatchEngine {
   private stepResolving(dt: number): void {
     this.resolveIdleTimer += dt;
 
+    this.stepDisasters(dt);
     this.stepProjectiles(dt);
     this.stepCritters(dt);
     this.stepHazards(dt);
@@ -3021,6 +3202,7 @@ export class MatchEngine {
     }
 
     const noProjectiles = this.projectiles.length === 0;
+    const noActiveDisasters = !this.disasters.hasActiveDisasters();
     const noActiveCritters = !this.critters.hasActiveCritters();
     const noActiveHazards = !this.hazards.hasActiveHazards();
     const noTriggeredMines = this.mines.every((m) => !m.triggered);
@@ -3030,6 +3212,7 @@ export class MatchEngine {
 
     if (
       noProjectiles &&
+      noActiveDisasters &&
       noActiveCritters &&
       noActiveHazards &&
       noTriggeredMines &&
@@ -3039,6 +3222,19 @@ export class MatchEngine {
     ) {
       this.finishResolving();
     }
+  }
+
+  private stepDisasters(dt: number): void {
+    if (!this.disasters.hasActiveDisasters()) return;
+    this.disasters.step(
+      dt,
+      this.grid,
+      this.units,
+      this.waterLevel,
+      this.rng,
+      this.damageMultiplier,
+      this.disasterCallbacks,
+    );
   }
 
   private stepCritters(dt: number): void {
@@ -3118,6 +3314,7 @@ export class MatchEngine {
   private forceSettleResolving(): void {
     // Force-clear any stuck projectiles, active critters, active hazards, and triggered mines so turns never soft-lock
     this.projectiles.length = 0;
+    this.disasters.clear();
     this.critters.clear();
     this.hazards.clear();
     for (let i = this.mines.length - 1; i >= 0; i--) {
@@ -3233,34 +3430,12 @@ export class MatchEngine {
       }
     }
 
-    this.waterLevel += SUDDEN_DEATH_WATER_STEP;
+    this.raiseWaterLevel(SUDDEN_DEATH_WATER_STEP);
     this.events.push({
       type: 'SUDDEN_DEATH',
       waterLevel: this.waterLevel,
       firstTrigger,
     });
-
-    // Simultaneous drowning check across all alive units
-    for (const unit of this.units) {
-      if (!unit.alive) continue;
-      if (unit.pos.y < this.waterLevel) {
-        this.drownUnit(unit);
-      }
-    }
-
-    // Remove submerged mines and crates
-    for (let i = this.mines.length - 1; i >= 0; i--) {
-      if (this.mines[i].pos.y < this.waterLevel) {
-        this.events.push({ type: 'SPLASH', pos: { ...this.mines[i].pos } });
-        this.mines.splice(i, 1);
-      }
-    }
-    for (let i = this.crates.length - 1; i >= 0; i--) {
-      if (this.crates[i].pos.y < this.waterLevel) {
-        this.events.push({ type: 'SPLASH', pos: { ...this.crates[i].pos } });
-        this.crates.splice(i, 1);
-      }
-    }
   }
 
   private spawnParachuteCrate(): boolean {
@@ -3269,9 +3444,14 @@ export class MatchEngine {
     const sp = spots[0];
 
     const isHealth = this.rng() < 0.5;
-    const weaponId = isHealth
-      ? undefined
-      : CRATE_WEAPON_POOL[Math.floor(this.rng() * CRATE_WEAPON_POOL.length)];
+    let weaponId: WeaponId | undefined;
+    if (!isHealth) {
+      const superMode = this.config.superWeapons ?? 'crates';
+      weaponId =
+        superMode !== 'off' && this.rng() < SUPER_WEAPON_CRATE_CHANCE
+          ? SUPER_WEAPONS[Math.floor(this.rng() * SUPER_WEAPONS.length)]
+          : CRATE_WEAPON_POOL[Math.floor(this.rng() * CRATE_WEAPON_POOL.length)];
+    }
 
     this.crates.push({
       id: this.nextId('crate'),
@@ -3655,6 +3835,19 @@ export class MatchEngine {
       return;
     }
 
+    if (proj.isMeteor) {
+      this.triggerExplosion(
+        proj.pos,
+        METEOR_BLAST_RADIUS,
+        METEOR_DAMAGE,
+        METEOR_KNOCKBACK,
+        attackerTeam,
+        'meteor_barrage',
+      );
+      this.hazards.spawnFireBurst(proj.pos, METEOR_EMBER_COUNT, ownerTeamIndex, this.rng);
+      return;
+    }
+
     if (proj.isMustardGas) {
       this.events.push({
         type: 'GAS_RELEASE',
@@ -3925,10 +4118,13 @@ export class MatchEngine {
     knockback: number,
     attackerTeamIndex: number | null,
     source: string,
+    remainingDamage?: Record<string, number>,
   ): void {
     const queue: PendingExplosion[] = [
       { pos: { ...center }, radius, maxDamage, knockback, attackerTeamIndex, source },
     ];
+    // Per-unit caps (post-multiplier) apply to the primary blast only, never to chain reactions.
+    let caps = remainingDamage;
 
     while (queue.length > 0) {
       const current = queue.shift()!;
@@ -3944,7 +4140,9 @@ export class MatchEngine {
         current.radius,
         effectiveMaxDamage,
         current.knockback,
+        caps,
       );
+      caps = undefined;
 
       this.revealExplosionToTeams(current.pos, current.radius, current.attackerTeamIndex);
 
@@ -3958,7 +4156,7 @@ export class MatchEngine {
 
       for (const hit of hits) {
         const unit = this.units.find((u) => u.id === hit.unitId);
-        if (!unit) continue;
+        if (!unit || (hit.damage <= 0 && !hit.killed)) continue;
         this.recordDamageOutcome(unit, hit.damage, hit.killed, current.attackerTeamIndex, current.source);
       }
 
@@ -4115,6 +4313,7 @@ export class MatchEngine {
   }
 
   private updateUnitEyes(dt: number): void {
+    const dangerZones = this.disasters.getDangerZones();
     for (const unit of this.units) {
       if (!unit.alive) {
         unit.eyeState = 'dead';
@@ -4131,7 +4330,13 @@ export class MatchEngine {
       const nearWater = unit.pos.y < this.waterLevel + 3;
       const nearDanger =
         this.mines.some((m) => m.triggered && distance3(m.pos, unit.pos) < 6) ||
-        this.projectiles.some((p) => distance3(p.pos, unit.pos) < 6);
+        this.projectiles.some((p) => distance3(p.pos, unit.pos) < 6) ||
+        dangerZones.some(
+          (z) =>
+            (z.horizontal
+              ? Math.hypot(z.pos.x - unit.pos.x, z.pos.z - unit.pos.z)
+              : distance3(z.pos, unit.pos)) <= z.radius,
+        );
 
       if (fallingFast || nearWater || nearDanger) {
         unit.eyeState = 'panic';

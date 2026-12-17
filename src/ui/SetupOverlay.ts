@@ -24,6 +24,8 @@ export interface SetupOverlayCallbacks {
   onPreviewChange: (params: PreviewParams) => void;
   onStartMatch: (config: MatchConfig) => void;
   onOpenEditor?: () => void;
+  onOpenMultiplayer?: () => void;
+  onRejoinRoom?: () => void;
   onSelectCustomMap?: (mapId: string | null) => void;
   onEditCustomMap?: (mapId: string) => void;
   onDeleteCustomMap?: (mapId: string) => void;
@@ -230,8 +232,11 @@ export class SetupOverlay {
   private teamListEl!: HTMLDivElement;
   private addTeamBtn!: HTMLButtonElement;
   private footerHintEl!: HTMLDivElement;
+
   private menuEl!: HTMLDivElement;
   private lobbyEl!: HTMLDivElement;
+  private rejoinBannerEl!: HTMLDivElement;
+  private rejoinLabelEl!: HTMLSpanElement;
 
   constructor(parent: HTMLElement, callbacks: SetupOverlayCallbacks) {
     this.parent = parent;
@@ -270,6 +275,7 @@ export class SetupOverlay {
     const title = document.createElement('h1');
     title.className = 'setup-lobby-title hud-outline';
     title.textContent = 'Custom Match';
+
 
     header.appendChild(backBtn);
     header.appendChild(title);
@@ -388,8 +394,44 @@ export class SetupOverlay {
       this.callbacks.onOpenEditor?.();
     });
 
+    const mpBtn = menuButton(
+      'setup-mp-btn',
+      '🌐 Online Multiplayer',
+      'Create or join a private room with friends',
+    );
+    mpBtn.title = 'Create or join a private online multiplayer room';
+    mpBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      this.clearSeedDebounce();
+      this.clearCustomMapNotice();
+      this.callbacks.onOpenMultiplayer?.();
+    });
+
+    // Rejoin banner for an online match still in progress (toggled via setRejoinRoomCode)
+    this.rejoinBannerEl = document.createElement('div');
+    this.rejoinBannerEl.className = 'setup-rejoin-banner';
+    this.rejoinBannerEl.style.display = 'none';
+
+    this.rejoinLabelEl = document.createElement('span');
+    this.rejoinLabelEl.className = 'setup-rejoin-label';
+
+    const rejoinBtn = document.createElement('button');
+    rejoinBtn.type = 'button';
+    rejoinBtn.className = 'btn btn-sm btn-primary setup-rejoin-btn';
+    rejoinBtn.textContent = 'Rejoin';
+    rejoinBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      this.clearSeedDebounce();
+      this.clearCustomMapNotice();
+      this.callbacks.onRejoinRoom?.();
+    });
+
+    this.rejoinBannerEl.appendChild(this.rejoinLabelEl);
+    this.rejoinBannerEl.appendChild(rejoinBtn);
+
     menu.appendChild(logo);
     menu.appendChild(subtitle);
+    menu.appendChild(this.rejoinBannerEl);
     menu.appendChild(buttons);
     return menu;
   }
@@ -818,6 +860,18 @@ export class SetupOverlay {
       this.openPickerTeamIndex--;
     }
     this.renderTeams();
+  }
+
+  /** Shows or hides the active-match Rejoin Room banner in Setup. */
+  setRejoinRoomCode(code: string | null): void {
+    const trimmed = code?.trim() ?? '';
+    if (!trimmed) {
+      this.rejoinLabelEl.textContent = '';
+      this.rejoinBannerEl.style.display = 'none';
+      return;
+    }
+    this.rejoinLabelEl.textContent = `Active Match: Room ${trimmed}`;
+    this.rejoinBannerEl.style.display = 'flex';
   }
 
   setCustomMaps(maps: readonly CustomMapMeta[], selectedId: string | null): void {

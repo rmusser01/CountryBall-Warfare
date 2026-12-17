@@ -7,6 +7,7 @@ import {
   GRID_Z,
   VoxelMaterial,
   type MatchConfig,
+  type MatchView,
 } from '../../src/sim/game/Types';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 
@@ -653,5 +654,71 @@ describe('HybridCamera', () => {
 
     expect(grid.isSolid(cam.position.x, cam.position.y, cam.position.z)).toBe(false);
     expect(cam.position.y).toBeGreaterThan(34);
+  });
+
+  it('exits FPS fallback on remote human turns when isLocalPlayerControllingTurn() is false', () => {
+    const grid = createFlatGrid(14);
+    const engine = new MatchEngine(createTestConfig(), grid);
+    engine.phase = 'ACTING';
+
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.15, 500);
+    const hybrid = new HybridCamera();
+    hybrid.toggleFps();
+
+    const remoteView: MatchView = {
+      config: engine.config,
+      grid: engine.grid,
+      fog: engine.fog,
+      phase: engine.phase,
+      roundNumber: engine.roundNumber,
+      turnCount: engine.turnCount,
+      waterLevel: engine.waterLevel,
+      suddenDeathActive: engine.suddenDeathActive,
+      wind: engine.wind,
+      teams: engine.teams,
+      units: engine.units,
+      projectiles: engine.projectiles,
+      mines: engine.mines,
+      crates: engine.crates,
+      fireEmbers: engine.fireEmbers,
+      gasClouds: engine.gasClouds,
+      activeCritters: engine.activeCritters,
+      activeTeamIndex: engine.activeTeamIndex,
+      activeUnitId: engine.activeUnitId,
+      turnTimer: engine.turnTimer,
+      retreatTimer: engine.retreatTimer,
+      selectedWeapon: engine.selectedWeapon,
+      fuseSeconds: engine.fuseSeconds,
+      isCharging: engine.isCharging,
+      chargeRatio: engine.chargeRatio,
+      shotgunShotsLeft: engine.shotgunShotsLeft,
+      activeTool: engine.activeTool,
+      jetpackUsedThisTurn: engine.jetpackUsedThisTurn,
+      bridgeUsedThisTurn: engine.bridgeUsedThisTurn,
+      parachuteUsedThisTurn: engine.parachuteUsedThisTurn,
+      parachuteArmed: engine.parachuteArmed,
+      lowGravityActive: engine.lowGravityActive,
+      lowGravityUsedThisTurn: engine.lowGravityUsedThisTurn,
+      damageMultiplier: engine.damageMultiplier,
+      doubleDamageUsedThisTurn: engine.doubleDamageUsedThisTurn,
+      homingTarget: engine.homingTarget,
+      winnerTeamIndex: engine.winnerTeamIndex,
+      isDraw: engine.isDraw,
+      stats: engine.stats,
+      getActiveUnit: () => engine.getActiveUnit(),
+      getTeamTotalHp: (idx) => engine.getTeamTotalHp(idx),
+      getViewerTeamIndex: () => 1,
+      getHazardFocusPoint: () => engine.getHazardFocusPoint(),
+      getControlledCritter: () => engine.getControlledCritter(),
+      getCritterFocusPoint: () => engine.getCritterFocusPoint(),
+      validateTeleportTarget: (hp, hn, vt) => engine.validateTeleportTarget(hp, hn, vt),
+      getLocalTeamIndex: () => 1,
+      isLocalPlayerControllingTurn: () => false,
+    };
+
+    const res = hybrid.update(cam, remoteView, grid, 0.016);
+    expect(res.fpsActive).toBe(false);
+    expect(res.activeUnitOpacity).toBe(1.0);
+    expect(cam.fov).toBeCloseTo(44, 1);
   });
 });

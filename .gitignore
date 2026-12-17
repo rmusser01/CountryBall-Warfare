@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-server/
 .worktrees/
 .superpowers/
 .DS_Store

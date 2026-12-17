@@ -1,12 +1,13 @@
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
-import type { MatchEngine } from '../sim/game/MatchEngine';
 import { getNationDef } from '../sim/game/Roster';
+import type { MatchView } from '../sim/game/Types';
 
 export interface EndOverlayCallbacks {
   onResume: () => void;
   onRestartSameSeed: () => void;
   onNewIsland: () => void;
   onBackToSetup: () => void;
+  onReturnToLobby?: () => void;
   onEditMap?: () => void;
   onVolumeChange: (v: number) => void;
   onMuteToggle: () => void;
@@ -93,7 +94,13 @@ export class EndOverlay {
     this.parent.appendChild(this.backdrop);
   }
 
-  showPause(volume: number, muted: boolean, isCustomMap = false): void {
+  showPause(
+    volume: number,
+    muted: boolean,
+    isCustomMap = false,
+    opts?: { isOnline?: boolean },
+  ): void {
+    const isOnline = Boolean(opts?.isOnline);
     this.mode = 'pause';
     this.pausedMuted = muted;
     this.backdrop.innerHTML = '';
@@ -162,22 +169,31 @@ export class EndOverlay {
     dangerLabel.textContent = 'Leave this match';
     danger.appendChild(dangerLabel);
 
-    danger.appendChild(
-      makeConfirmButton(isCustomMap ? 'Restart Custom Map' : 'Restart Same Seed', 'btn', () =>
-        this.callbacks.onRestartSameSeed(),
-      ),
-    );
-    if (isCustomMap) {
-      danger.appendChild(
-        makeConfirmButton('Edit Map', 'btn end-edit-map-btn', () => this.callbacks.onEditMap?.()),
-      );
+    if (isOnline) {
+      const note = document.createElement('div');
+      note.className = 'pause-online-note';
+      note.textContent = 'Match continues live on server';
+      danger.appendChild(note);
     } else {
       danger.appendChild(
-        makeConfirmButton('New Random Island', 'btn', () => this.callbacks.onNewIsland()),
+        makeConfirmButton(isCustomMap ? 'Restart Custom Map' : 'Restart Same Seed', 'btn', () =>
+          this.callbacks.onRestartSameSeed(),
+        ),
       );
+      if (isCustomMap) {
+        danger.appendChild(
+          makeConfirmButton('Edit Map', 'btn end-edit-map-btn', () => this.callbacks.onEditMap?.()),
+        );
+      } else {
+        danger.appendChild(
+          makeConfirmButton('New Random Island', 'btn', () => this.callbacks.onNewIsland()),
+        );
+      }
     }
     danger.appendChild(
-      makeConfirmButton('Back to Setup', 'btn', () => this.callbacks.onBackToSetup()),
+      makeConfirmButton(isOnline ? 'Leave Match' : 'Back to Setup', 'btn', () =>
+        this.callbacks.onBackToSetup(),
+      ),
     );
     actions.appendChild(danger);
 
@@ -186,7 +202,12 @@ export class EndOverlay {
     this.backdrop.style.display = 'flex';
   }
 
-  showMatchOver(engine: MatchEngine): void {
+  showMatchOver(
+    engine: MatchView,
+    opts?: { isOnline?: boolean; isHost?: boolean },
+  ): void {
+    const isOnline = Boolean(opts?.isOnline);
+    const isHost = Boolean(opts?.isHost);
     this.mode = 'match_over';
     this.backdrop.innerHTML = '';
 
@@ -332,25 +353,42 @@ export class EndOverlay {
     const endActions = document.createElement('div');
     endActions.className = 'end-actions';
 
-    endActions.appendChild(
-      makeButton(
-        isCustomMap ? 'Rematch (Same Map)' : 'Rematch (New Island)',
+    if (isOnline) {
+      const lobbyBtn = makeButton(
+        isHost ? 'Return to Lobby' : 'Waiting for Host...',
         'btn btn-primary btn-lg',
         () => {
-          if (isCustomMap) {
-            this.callbacks.onRestartSameSeed();
-          } else {
-            this.callbacks.onNewIsland();
+          if (isHost) {
+            this.callbacks.onReturnToLobby?.();
           }
         },
-      ),
-    );
-    if (isCustomMap) {
+      );
+      lobbyBtn.disabled = !isHost;
+      endActions.appendChild(lobbyBtn);
+      endActions.appendChild(makeButton('Leave Room', 'btn', () => this.callbacks.onBackToSetup()));
+    } else {
       endActions.appendChild(
-        makeButton('Edit Map', 'btn end-edit-map-btn', () => this.callbacks.onEditMap?.()),
+        makeButton(
+          isCustomMap ? 'Rematch (Same Map)' : 'Rematch (New Island)',
+          'btn btn-primary btn-lg',
+          () => {
+            if (isCustomMap) {
+              this.callbacks.onRestartSameSeed();
+            } else {
+              this.callbacks.onNewIsland();
+            }
+          },
+        ),
+      );
+      if (isCustomMap) {
+        endActions.appendChild(
+          makeButton('Edit Map', 'btn end-edit-map-btn', () => this.callbacks.onEditMap?.()),
+        );
+      }
+      endActions.appendChild(
+        makeButton('Back to Setup', 'btn', () => this.callbacks.onBackToSetup()),
       );
     }
-    endActions.appendChild(makeButton('Back to Setup', 'btn', () => this.callbacks.onBackToSetup()));
 
     card.appendChild(endActions);
 

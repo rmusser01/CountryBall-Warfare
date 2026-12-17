@@ -1,13 +1,24 @@
 import './style.css';
 import * as THREE from 'three';
 import { SoundEngine } from './audio/SoundEngine';
+import {
+  LocalMatchSession,
+  OnlineMatchSession,
+  type ActiveMatchSession,
+} from './net/MatchSession';
+import { NetworkClient, type ConnectionState } from './net/NetworkClient';
+import {
+  isValidRoomCode,
+  type RoomStatePayload,
+  type ServerMessage,
+} from './net/Protocol';
+import { RemoteMatchView } from './net/RemoteMatchView';
 import { CountryballMesh } from './render/CountryballMesh';
 import { DioramaScene } from './render/DioramaScene';
 import { EditorRenderer } from './render/EditorRenderer';
 import { EffectsRenderer } from './render/EffectsRenderer';
 import { HybridCamera } from './render/HybridCamera';
 import { NameplateSprite } from './render/NameplateSprite';
-import { CpuPlanner } from './sim/ai/CpuPlanner';
 import { EditorSession } from './sim/editor/EditorSession';
 import type { EditorToolId } from './sim/editor/VoxelBrush';
 import { BRIDGE_SHAPE_ORDER, validateBridgePlacement } from './sim/game/BridgeBuilder';
@@ -33,7 +44,8 @@ import { hasRoofOverhead, VoxelGrid } from './sim/voxel/VoxelGrid';
 import { CustomMapStore, generateMapId, slugifyMapName } from './storage/CustomMapStore';
 import { EditorOverlay } from './ui/EditorOverlay';
 import { EndOverlay } from './ui/EndOverlay';
-import { MatchHud } from './ui/MatchHud';
+import { LobbyOverlay } from './ui/LobbyOverlay';
+import { MatchHud, type MatchHudNetStatus } from './ui/MatchHud';
 import { SetupOverlay, type PreviewParams } from './ui/SetupOverlay';
 import { SpeechBubbles } from './ui/SpeechBubbles';
 
@@ -56,6 +68,7 @@ const SPAWN_HOVER_RADIUS = 1.8;
 const AIRSTRIKE_ROTATE_STEP = Math.PI / 6;
 const SNIPER_RANGE_MAX_DIST = 105;
 const FPS_EYE_OFFSET_Y = 0.35;
+const NET_BANNER_AUTO_CLEAR_MS = 5000;
 
 const EDITOR_TOOL_HOTKEYS: readonly EditorToolId[] = [
   'add',
@@ -113,7 +126,7 @@ const GAME_PREVENT_DEFAULT_CODES = new Set<string>([
   'Backspace',
 ]);
 
-type AppMode = 'setup' | 'editor' | 'match';
+type AppMode = 'setup' | 'lobby' | 'editor' | 'match';
 type PlacementMode = 'airstrike' | 'napalm_strike' | 'homing' | 'teleport' | 'girder' | null;
 
 interface PlacementRayHit {
@@ -251,13 +264,22 @@ function bootstrap(): void {
   let activeCustomMapId: string | undefined = undefined;
   let activeCustomMapName: string | undefined = undefined;
 
-  let engine: MatchEngine | null = null;
+  let session: ActiveMatchSession | null = null;
+  let onlineRemoteView: RemoteMatchView | null = null;
   let lastMatchConfig: MatchConfig | null = null;
   let lastViewerTeamIndex: number | null = null;
-  let cpuPlanner = new CpuPlanner();
   let wasCpuThinking = false;
   let paused = false;
   let matchOverShown = false;
+
+  let netBannerText: string | null = null;
+  let netBannerWarn = false;
+  let netBannerTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastLobbyPreviewKey: string | null = null;
+  let lobbyCustomMapPreviewId: string | null = null;
+  let lobbyRoomActive = false;
+  let suppressLobbyDisconnectNotice = false;
+  let silentAutoRejoinInFlight = false;
 
   const unitVisuals = new Map<string, UnitVisual>();
 
@@ -299,39 +321,104 @@ function bootstrap(): void {
 
   // Helper predicates
   const isHumanTurn = (): boolean => {
-    if (!engine) return false;
-    const team = engine.teams[engine.activeTeamIndex];
-    return Boolean(team && !team.isCpu);
+    const view = session?.view ?? null;
+    return view !== null && view.isLocalPlayerControllingTurn();
   };
 
   const isHumanActing = (): boolean => {
+    const view = session?.view ?? null;
     return (
-      engine !== null &&
+      view !== null &&
       !paused &&
       !endOverlay.isOpen() &&
-      engine.phase === 'ACTING' &&
-      isHumanTurn()
+      view.phase === 'ACTING' &&
+      view.isLocalPlayerControllingTurn()
     );
   };
 
   const isHumanControlling = (): boolean => {
+    const view = session?.view ?? null;
     return (
-      engine !== null &&
+      view !== null &&
       !paused &&
       !endOverlay.isOpen() &&
-      (engine.phase === 'ACTING' || engine.phase === 'RETREAT') &&
-      isHumanTurn()
+      (view.phase === 'ACTING' || view.phase === 'RETREAT') &&
+      view.isLocalPlayerControllingTurn()
     );
   };
 
   const getPlacementMode = (): PlacementMode => {
-    if (!isHumanActing() || !engine || engine.activeTool !== null) return null;
-    if (engine.selectedWeapon === 'airstrike') return 'airstrike';
-    if (engine.selectedWeapon === 'napalm_strike') return 'napalm_strike';
-    if (engine.selectedWeapon === 'homing' || engine.selectedWeapon === 'falcon') return 'homing';
-    if (engine.selectedWeapon === 'teleport') return 'teleport';
-    if (engine.selectedWeapon === 'girder' && !engine.bridgeUsedThisTurn) return 'girder';
+    const view = session?.view ?? null;
+    if (!isHumanActing() || !view || view.activeTool !== null) return null;
+    if (view.selectedWeapon === 'airstrike') return 'airstrike';
+    if (view.selectedWeapon === 'napalm_strike') return 'napalm_strike';
+    if (view.selectedWeapon === 'homing' || view.selectedWeapon === 'falcon') return 'homing';
+    if (view.selectedWeapon === 'teleport') return 'teleport';
+    if (view.selectedWeapon === 'girder' && !view.bridgeUsedThisTurn) return 'girder';
     return null;
+  };
+
+  const clearNetBanner = (): void => {
+    if (netBannerTimer !== null) {
+      clearTimeout(netBannerTimer);
+      netBannerTimer = null;
+    }
+    netBannerText = null;
+    netBannerWarn = false;
+  };
+
+  const showTransientNetBanner = (text: string, warn = false): void => {
+    if (netBannerTimer !== null) {
+      clearTimeout(netBannerTimer);
+      netBannerTimer = null;
+    }
+    netBannerText = text;
+    netBannerWarn = warn;
+    netBannerTimer = setTimeout(() => {
+      netBannerTimer = null;
+      netBannerText = null;
+      netBannerWarn = false;
+    }, NET_BANNER_AUTO_CLEAR_MS);
+  };
+
+  const setPersistentNetBanner = (text: string, warn = false): void => {
+    if (netBannerTimer !== null) {
+      clearTimeout(netBannerTimer);
+      netBannerTimer = null;
+    }
+    netBannerText = text;
+    netBannerWarn = warn;
+  };
+
+  const clearMatchSession = (): void => {
+    session?.dispose();
+    session = null;
+    onlineRemoteView = null;
+  };
+
+  const isLocalHost = (): boolean => {
+    const room = networkClient.getRoomState();
+    const localId = networkClient.getLocalPlayerId();
+    return Boolean(room && localId && room.hostPlayerId === localId);
+  };
+
+  const getCurrentNetStatus = (): MatchHudNetStatus | null => {
+    if (session?.mode !== 'online') return null;
+    const roomCode = networkClient.getRoomCode() ?? '------';
+    const connState = networkClient.getConnectionState();
+    const isReconnecting = connState === 'reconnecting';
+    return {
+      roomCode,
+      pingMs: networkClient.getPingMs(),
+      bannerText: isReconnecting ? 'Connection lost — reconnecting...' : netBannerText,
+      bannerWarn: isReconnecting ? true : netBannerWarn,
+    };
+  };
+
+  const cancelSilentAutoRejoin = (): void => {
+    if (!silentAutoRejoinInFlight) return;
+    silentAutoRejoinInFlight = false;
+    networkClient.disconnect(true);
   };
 
   const resetInputState = (): void => {
@@ -349,8 +436,9 @@ function bootstrap(): void {
   };
 
   const cancelActiveCharge = (): void => {
-    if (!engine || !engine.isCharging) return;
-    engine.cancelCharge();
+    const view = session?.view ?? null;
+    if (!session || !view || !view.isCharging) return;
+    session.cancelCharge();
     if (heldKeys.has('Space')) {
       spaceReleaseSuppressed = true;
     }
@@ -533,23 +621,35 @@ function bootstrap(): void {
     hideActiveIndicators = false,
     viewerTeam: number | null = null,
   ): void => {
-    if (!engine) return;
+    const view = session?.view ?? null;
+    if (!view) return;
     const activeBuffs = {
-      overcharge: engine.damageMultiplier > 1,
-      lowGravity: engine.lowGravityActive,
+      overcharge: view.damageMultiplier > 1,
+      lowGravity: view.lowGravityActive,
     };
-    for (const unit of engine.units) {
-      const visual = unitVisuals.get(unit.id);
-      if (!visual) continue;
 
-      const visibleByFog = engine.fog.isUnitVisibleToTeam(viewerTeam, unit);
+    const presentIds = new Set<string>();
+    for (const unit of view.units) {
+      presentIds.add(unit.id);
+      let visual = unitVisuals.get(unit.id);
+      if (!visual) {
+        const teamColor = view.teams[unit.teamIndex]?.color ?? '#ffffff';
+        const mesh = new CountryballMesh(unit.nationId, teamColor);
+        const nameplate = new NameplateSprite(unit.name, unit.hp, teamColor);
+        unitGroup.add(mesh.root);
+        unitGroup.add(nameplate.sprite);
+        visual = { mesh, nameplate };
+        unitVisuals.set(unit.id, visual);
+      }
+
+      const visibleByFog = view.fog.isUnitVisibleToTeam(viewerTeam, unit);
       if (!unit.alive || !visibleByFog) {
         visual.mesh.root.visible = false;
         visual.nameplate.sprite.visible = false;
         continue;
       }
 
-      const isActive = unit.id === engine.activeUnitId;
+      const isActive = unit.id === view.activeUnitId;
       const opacity = isActive ? activeUnitOpacity : 1.0;
       visual.mesh.sync(
         unit,
@@ -571,6 +671,13 @@ function bootstrap(): void {
         );
       }
     }
+
+    for (const [unitId, visual] of unitVisuals) {
+      if (!presentIds.has(unitId)) {
+        visual.mesh.root.visible = false;
+        visual.nameplate.sprite.visible = false;
+      }
+    }
   };
 
   const raycastPlacementSurface = (
@@ -578,7 +685,8 @@ function bootstrap(): void {
     clientY: number,
     includeUnits: boolean,
   ): PlacementRayHit | null => {
-    if (!engine) return null;
+    const view = session?.view ?? null;
+    if (!view) return null;
     const rect = diorama.canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
 
@@ -606,12 +714,12 @@ function bootstrap(): void {
       z: raycaster.ray.direction.z,
     };
 
-    const voxelHit = raycastVoxels(engine.grid, origin, dir, PLACEMENT_RAY_MAX_DIST);
+    const voxelHit = raycastVoxels(view.grid, origin, dir, PLACEMENT_RAY_MAX_DIST);
 
     if (includeUnits) {
-      const viewerTeam = engine.getViewerTeamIndex();
-      const visibleUnits = engine.units.filter(
-        (u) => u.alive && engine!.fog.isUnitVisibleToTeam(viewerTeam, u),
+      const viewerTeam = view.getViewerTeamIndex();
+      const visibleUnits = view.units.filter(
+        (u) => u.alive && view.fog.isUnitVisibleToTeam(viewerTeam, u),
       );
       const maxUnitDist = voxelHit.hit ? voxelHit.distance : PLACEMENT_RAY_MAX_DIST;
       const unitHit = raycastUnits(
@@ -619,7 +727,7 @@ function bootstrap(): void {
         origin,
         dir,
         maxUnitDist,
-        engine.activeUnitId ?? undefined,
+        view.activeUnitId ?? undefined,
       );
       if (unitHit !== null) {
         return {
@@ -964,9 +1072,11 @@ function bootstrap(): void {
     }
   };
 
-  const applyPostWeaponSelect = (): void => {
-    if (!engine) return;
-    if (isTabletopForcedWeapon(engine.selectedWeapon)) {
+  const applyPostWeaponSelect = (weaponId?: WeaponId): void => {
+    const view = session?.view ?? null;
+    if (!view) return;
+    const targetWeapon = weaponId ?? view.selectedWeapon;
+    if (isTabletopForcedWeapon(targetWeapon)) {
       hybridCamera.setMode('tabletop');
       if (lastPointerClient) {
         placementHoverHit = raycastPlacementSurface(
@@ -979,7 +1089,8 @@ function bootstrap(): void {
   };
 
   const isSimEventVisuallyRevealed = (ev: SimEvent, viewerTeam: number | null): boolean => {
-    if (!engine || viewerTeam === null) return true;
+    const view = session?.view ?? null;
+    if (!view || viewerTeam === null) return true;
     switch (ev.type) {
       case 'EXPLOSION':
       case 'SPLASH':
@@ -996,52 +1107,52 @@ function bootstrap(): void {
       case 'CRITTER_WING_DEPLOY':
       case 'CRITTER_LAUNCH':
       case 'BRIDGE_PLACED':
-        return engine.fog.isPointVisible(viewerTeam, ev.pos);
+        return view.fog.isPointVisible(viewerTeam, ev.pos);
       case 'BUFF_ACTIVATED': {
         if (ev.teamIndex === viewerTeam) return true;
-        return engine.fog.isPointVisible(viewerTeam, ev.pos);
+        return view.fog.isPointVisible(viewerTeam, ev.pos);
       }
       case 'SHOTGUN_TRACE':
       case 'SNIPER_TRACE':
       case 'SMG_TRACE':
         return (
-          engine.fog.isPointVisible(viewerTeam, ev.from) ||
-          engine.fog.isPointVisible(viewerTeam, ev.to)
+          view.fog.isPointVisible(viewerTeam, ev.from) ||
+          view.fog.isPointVisible(viewerTeam, ev.to)
         );
       case 'TELEPORT': {
-        const u = engine.units.find((unit) => unit.id === ev.unitId);
+        const u = view.units.find((unit) => unit.id === ev.unitId);
         if (u && u.teamIndex === viewerTeam) return true;
         return (
-          engine.fog.isPointVisible(viewerTeam, ev.from) ||
-          engine.fog.isPointVisible(viewerTeam, ev.to)
+          view.fog.isPointVisible(viewerTeam, ev.from) ||
+          view.fog.isPointVisible(viewerTeam, ev.to)
         );
       }
       case 'TOOL_TICK':
       case 'MELEE_STRIKE': {
-        const u = engine.units.find((unit) => unit.id === ev.unitId);
+        const u = view.units.find((unit) => unit.id === ev.unitId);
         if (u && u.teamIndex === viewerTeam) return true;
-        return engine.fog.isPointVisible(viewerTeam, ev.pos);
+        return view.fog.isPointVisible(viewerTeam, ev.pos);
       }
       case 'BAT_SWING':
-        return engine.fog.isPointVisible(viewerTeam, ev.pos);
+        return view.fog.isPointVisible(viewerTeam, ev.pos);
       case 'FIRE_TICK':
       case 'POISON_TICK':
       case 'CHUTE_DEPLOYED':
       case 'UNIT_THAWED': {
-        const u = engine.units.find((unit) => unit.id === ev.unitId);
+        const u = view.units.find((unit) => unit.id === ev.unitId);
         if (u && u.teamIndex === viewerTeam) return true;
         return u
-          ? engine.fog.isUnitVisibleToTeam(viewerTeam, u)
-          : engine.fog.isPointVisible(viewerTeam, ev.pos);
+          ? view.fog.isUnitVisibleToTeam(viewerTeam, u)
+          : view.fog.isPointVisible(viewerTeam, ev.pos);
       }
       case 'UNIT_DAMAGED':
       case 'UNIT_DROWNED':
       case 'SPEECH': {
-        const u = engine.units.find((unit) => unit.id === ev.unitId);
+        const u = view.units.find((unit) => unit.id === ev.unitId);
         if (u && u.teamIndex === viewerTeam) return true;
         return u
-          ? engine.fog.isPointVisible(viewerTeam, u.pos)
-          : ev.type !== 'SPEECH' && engine.fog.isPointVisible(viewerTeam, ev.pos);
+          ? view.fog.isPointVisible(viewerTeam, u.pos)
+          : ev.type !== 'SPEECH' && view.fog.isPointVisible(viewerTeam, ev.pos);
       }
       default:
         return true;
@@ -1051,7 +1162,8 @@ function bootstrap(): void {
   const processSimEvents = (events: readonly SimEvent[]): void => {
     if (events.length === 0) return;
 
-    const viewerTeam = engine ? engine.getViewerTeamIndex() : null;
+    const view = session?.view ?? null;
+    const viewerTeam = view ? view.getViewerTeamIndex() : null;
     const visibleEvents =
       viewerTeam === null
         ? events
@@ -1093,31 +1205,178 @@ function bootstrap(): void {
   };
 
   const openPauseMenu = (): void => {
-    if (!engine || engine.phase === 'MATCH_OVER' || endOverlay.isOpen()) return;
+    const view = session?.view ?? null;
+    if (!session || !view || view.phase === 'MATCH_OVER' || endOverlay.isOpen()) return;
     paused = true;
     matchHud.closeArsenalDrawer();
     resetInputState();
     sound.updateChargeHum(false, 0);
-    const isCustomMap = Boolean(
-      engine.config.customMapId ||
-        engine.config.customMapName ||
-        activeCustomGridTemplate !== null ||
-        editorSession !== null,
-    );
-    endOverlay.showPause(sound.getVolume(), sound.isMuted(), isCustomMap);
+    const isOnline = session.mode === 'online';
+    const isCustomMap =
+      !isOnline &&
+      Boolean(
+        view.config.customMapId ||
+          view.config.customMapName ||
+          activeCustomGridTemplate !== null ||
+          editorSession !== null,
+      );
+    endOverlay.showPause(sound.getVolume(), sound.isMuted(), isCustomMap, { isOnline });
   };
 
   const resumeMatch = (): void => {
-    if (!engine) return;
+    if (!session) return;
     paused = false;
     simAccumulator = 0;
     endOverlay.hide();
+  };
+
+  const syncLobbyPreview = (room: RoomStatePayload): void => {
+    if (room.customMapSummary === null) {
+      lobbyCustomMapPreviewId = null;
+      const cfg = room.configSummary;
+      const key = `proc:${cfg.preset}|${cfg.biome}|${cfg.mapSize}|${cfg.seed}`;
+      if (key === lastLobbyPreviewKey) return;
+      lastLobbyPreviewKey = key;
+      buildPreviewIsland({
+        preset: cfg.preset,
+        biome: cfg.biome,
+        mapSize: cfg.mapSize,
+        seed: cfg.seed,
+      });
+      return;
+    }
+
+    const custom = room.customMapSummary;
+    const key = `custom:${custom.name}|${custom.biome}|${custom.mapSize}|${custom.waterLevel}|${lobbyCustomMapPreviewId ?? ''}`;
+    if (key === lastLobbyPreviewKey) return;
+    lastLobbyPreviewKey = key;
+
+    if (lobbyCustomMapPreviewId !== null) {
+      const loaded = customMapStore.loadMap(lobbyCustomMapPreviewId);
+      if (
+        loaded.ok &&
+        loaded.map.name === custom.name &&
+        loaded.map.biome === custom.biome &&
+        loaded.map.mapSize === custom.mapSize
+      ) {
+        previewGrid = loaded.grid;
+        previewGridDirty = true;
+        ensureBoardSize(loaded.map.mapSize, loaded.map.waterLevel);
+        diorama.mesher.setBiome(loaded.map.biome);
+        loaded.grid.markAllDirty();
+        diorama.mesher.syncDirtyChunks(loaded.grid);
+        diorama.setWaterLevel(loaded.map.waterLevel, true);
+        diorama.fogTexture.setEnabled(false);
+        diorama.fogTexture.setCutaway(false);
+        diorama.fogTexture.resetImmediate(null);
+        return;
+      }
+    }
+
+    buildPreviewIsland({
+      preset: room.configSummary.preset,
+      biome: custom.biome,
+      mapSize: custom.mapSize,
+      seed: room.configSummary.seed,
+    });
+  };
+
+  const connectAndSend = (
+    serverUrl: string | undefined,
+    onConnected: () => void,
+    opts?: { silent?: boolean; connectingText?: string },
+  ): void => {
+    if (!opts?.silent) {
+      lobbyOverlay.setConnectionStatus(opts?.connectingText ?? 'Connecting...', false);
+    }
+    void networkClient
+      .connect(serverUrl)
+      .then(() => {
+        onConnected();
+      })
+      .catch(() => {
+        if (opts?.silent) {
+          silentAutoRejoinInFlight = false;
+        }
+      });
+  };
+
+  const openLobbyMode = (
+    prefillJoinCode?: string | null,
+    activeRoom: RoomStatePayload | null = null,
+  ): void => {
+    cancelSilentAutoRejoin();
+    editorSession?.commitStroke();
+    leaveEditorVisuals();
+    sound.updateChargeHum(false, 0);
+    disposeUnitVisuals();
+    effects.clear();
+    speechBubbles.clear();
+    endOverlay.hide();
+    matchHud.hide();
+    setupOverlay.hide();
+    resetInputState();
+
+    clearMatchSession();
+    paused = false;
+    matchOverShown = false;
+    wasCpuThinking = false;
+    simAccumulator = 0;
+    clearNetBanner();
+
+    appMode = 'lobby';
+    lastLobbyPreviewKey = null;
+    hybridCamera.setSetupPreview(true);
+    lobbyOverlay.setCustomMaps(customMapStore.listMaps());
+    const currentRoom = activeRoom && networkClient.isConnected() ? activeRoom : null;
+    lobbyRoomActive = currentRoom !== null;
+    lobbyOverlay.syncRoomState(
+      currentRoom,
+      currentRoom ? networkClient.getLocalPlayerId() : null,
+    );
+    if (currentRoom === null) {
+      lobbyOverlay.setConnectionStatus('', false);
+    } else {
+      lobbyOverlay.setConnectionStatus('Connected', false);
+      syncLobbyPreview(currentRoom);
+    }
+    lobbyOverlay.show(prefillJoinCode);
+  };
+
+  const returnToOnlineLobby = (room: RoomStatePayload): void => {
+    sound.updateChargeHum(false, 0);
+    disposeUnitVisuals();
+    effects.clear();
+    speechBubbles.clear();
+    endOverlay.hide();
+    matchHud.hide();
+    setupOverlay.hide();
+    resetInputState();
+
+    clearMatchSession();
+    paused = false;
+    matchOverShown = false;
+    wasCpuThinking = false;
+    simAccumulator = 0;
+    clearNetBanner();
+
+    appMode = 'lobby';
+    lobbyRoomActive = true;
+    lastLobbyPreviewKey = null;
+    previewGridDirty = true;
+    hybridCamera.setSetupPreview(true);
+    lobbyOverlay.setCustomMaps(customMapStore.listMaps());
+    lobbyOverlay.syncRoomState(room, networkClient.getLocalPlayerId());
+    lobbyOverlay.setConnectionStatus('Connected', false);
+    lobbyOverlay.show();
+    syncLobbyPreview(room);
   };
 
   const enterEditorMode = (
     fromCustomMapId?: string | null,
     initialToast?: { msg: string; isError?: boolean },
   ): void => {
+    cancelSilentAutoRejoin();
     sound.updateChargeHum(false, 0);
     disposeUnitVisuals();
     effects.clear();
@@ -1125,9 +1384,12 @@ function bootstrap(): void {
     matchHud.hide();
     endOverlay.hide();
     setupOverlay.hide();
+    lobbyOverlay.hide();
     resetInputState();
 
-    engine = null;
+    clearMatchSession();
+    clearNetBanner();
+    lobbyRoomActive = false;
     paused = false;
     matchOverShown = false;
     wasCpuThinking = false;
@@ -1177,7 +1439,7 @@ function bootstrap(): void {
       });
     }
 
-    const session = editorSession;
+    const activeEditor = editorSession;
     appMode = 'editor';
     exitPointerLockSafe();
     editorHoverHit = null;
@@ -1189,14 +1451,14 @@ function bootstrap(): void {
     wSprintActive = false;
     creativeHoldButton = null;
     creativeRepeatTimer = 0;
-    orbitRadius = clamp(session.radius || 3, 1, 10);
+    orbitRadius = clamp(activeEditor.radius || 3, 1, 10);
     creativeRadius = 0;
 
-    const preset = ensureBoardSize(session.mapSize, session.waterLevel);
-    diorama.mesher.setBiome(session.biome);
-    session.grid.markAllDirty();
-    diorama.mesher.syncDirtyChunks(session.grid);
-    diorama.setWaterLevel(session.waterLevel, true);
+    const preset = ensureBoardSize(activeEditor.mapSize, activeEditor.waterLevel);
+    diorama.mesher.setBiome(activeEditor.biome);
+    activeEditor.grid.markAllDirty();
+    diorama.mesher.syncDirtyChunks(activeEditor.grid);
+    diorama.setWaterLevel(activeEditor.waterLevel, true);
     diorama.fogTexture.setEnabled(false);
     diorama.fogTexture.setCutaway(false);
     diorama.fogTexture.resetImmediate(null);
@@ -1207,49 +1469,45 @@ function bootstrap(): void {
     hybridCamera.setMinDistance(EDITOR_MIN_CAMERA_DIST);
     hybridCamera.recenter({
       x: preset.sizeX * 0.5,
-      y: Math.max(10, session.waterLevel + 4),
+      y: Math.max(10, activeEditor.waterLevel + 4),
       z: preset.sizeZ * 0.5,
     });
 
     editorRenderer.setVisible(true);
-    editorRenderer.updateBlockCursor(false, null, null, session.material);
+    editorRenderer.updateBlockCursor(false, null, null, activeEditor.material);
     editorRenderer.updateBrushCursor(
       false,
       null,
-      session.shape,
-      session.radius,
-      session.tool,
-      session.material,
+      activeEditor.shape,
+      activeEditor.radius,
+      activeEditor.tool,
+      activeEditor.material,
       null,
     );
     editorRenderer.syncSpawnPins(
-      session.spawns,
-      (pin) => session.validateSpawnPin(pin),
+      activeEditor.spawns,
+      (pin) => activeEditor.validateSpawnPin(pin),
       null,
       elapsedTime,
     );
 
     editorOverlay.show();
-    editorOverlay.sync(session, editorXrayEnabled, null, false, false, false);
+    editorOverlay.sync(activeEditor, editorXrayEnabled, null, false, false, false);
     if (toast) {
       editorOverlay.showToast(toast.msg, toast.isError);
     }
   };
 
-  const startMatch = (config: MatchConfig, customGrid?: VoxelGrid): void => {
-    sound.unlock();
-    leaveEditorVisuals();
-    appMode = 'match';
+  const initMatchPresentation = (activeSession: ActiveMatchSession): void => {
+    const view = activeSession.view;
 
-    const safeConfig = cloneMatchConfig(config);
-    lastMatchConfig = safeConfig;
-
-    // Clean up previous match resources
     sound.updateChargeHum(false, 0);
     disposeUnitVisuals();
     effects.clear();
     speechBubbles.clear();
     endOverlay.hide();
+    setupOverlay.hide();
+    lobbyOverlay.hide();
     resetInputState();
 
     paused = false;
@@ -1259,6 +1517,65 @@ function bootstrap(): void {
     bridgeYaw = 0;
     bridgeShapeIdx = 0;
     simAccumulator = 0;
+
+    diorama.fogTexture.setCutaway(false);
+    matchHud.closeArsenalDrawer();
+
+    // Drain initial turn-start event cleanly
+    const initialEvents = activeSession.drainEvents?.() ?? [];
+    if (initialEvents.length > 0) {
+      processSimEvents(initialEvents);
+    }
+
+    const viewerTeam = view.getViewerTeamIndex();
+    lastViewerTeamIndex = viewerTeam;
+    diorama.fogTexture.setEnabled(viewerTeam !== null);
+    diorama.fogTexture.resetImmediate(viewerTeam !== null ? view.fog.getGrid(viewerTeam) : null);
+
+    hybridCamera.setSetupPreview(false);
+    hybridCamera.setMode('tabletop');
+    hybridCamera.resetOrbit();
+    const active = view.getActiveUnit();
+    if (active && view.fog.isUnitVisibleToTeam(viewerTeam, active)) {
+      hybridCamera.recenter(active.pos);
+    } else {
+      const fallbackTeam = viewerTeam ?? view.getLocalTeamIndex();
+      const ownUnit =
+        fallbackTeam !== null
+          ? view.units.find((u) => u.alive && u.teamIndex === fallbackTeam)
+          : view.units.find((u) => u.alive);
+      if (ownUnit) {
+        hybridCamera.recenter(ownUnit.pos);
+      }
+    }
+
+    diorama.setWaterLevel(view.waterLevel, true);
+    syncAllUnitVisuals(elapsedTime, 1.0, false, viewerTeam);
+    effects.syncEntities(view, elapsedTime, false, viewerTeam);
+
+    matchHud.show();
+    matchHud.update(
+      view,
+      hybridCamera.mode,
+      sound.isMuted(),
+      false,
+      null,
+      getCurrentBridgeShape(),
+      getCurrentNetStatus(),
+    );
+  };
+
+  const startMatch = (config: MatchConfig, customGrid?: VoxelGrid): void => {
+    cancelSilentAutoRejoin();
+    sound.unlock();
+    leaveEditorVisuals();
+    clearMatchSession();
+    clearNetBanner();
+    lobbyRoomActive = false;
+    appMode = 'match';
+
+    const safeConfig = cloneMatchConfig(config);
+    lastMatchConfig = safeConfig;
 
     // Board & voxel grid handoff (custom map clone vs zero-stutter Setup preview reuse)
     const preset = ensureBoardSize(safeConfig.mapSize, safeConfig.customWaterLevel);
@@ -1302,51 +1619,43 @@ function bootstrap(): void {
       }
     }
 
-    engine = new MatchEngine(safeConfig, matchGrid);
-    cpuPlanner = new CpuPlanner();
-    diorama.fogTexture.setCutaway(false);
-    matchHud.closeArsenalDrawer();
+    const localEngine = new MatchEngine(safeConfig, matchGrid);
+    session = new LocalMatchSession(localEngine);
+    initMatchPresentation(session);
+  };
 
-    // Build 3D countryball meshes & billboarded nameplates for all spawned units
-    for (const unit of engine.units) {
-      const teamColor = engine.teams[unit.teamIndex]?.color ?? '#ffffff';
-      const mesh = new CountryballMesh(unit.nationId, teamColor);
-      const nameplate = new NameplateSprite(unit.name, unit.hp, teamColor);
-      unitGroup.add(mesh.root);
-      unitGroup.add(nameplate.sprite);
-      unitVisuals.set(unit.id, { mesh, nameplate });
-    }
+  const startOnlineMatch = (init: Extract<ServerMessage, { type: 'match_init' }>): void => {
+    leaveEditorVisuals();
+    clearMatchSession();
+    clearNetBanner();
+    lobbyRoomActive = false;
+    appMode = 'match';
+    previewGridDirty = true;
 
-    // Drain initial turn-start event cleanly
-    processSimEvents(engine.drainEvents());
+    const remoteView = new RemoteMatchView();
+    remoteView.applyMatchInit(init);
+    onlineRemoteView = remoteView;
+    session = new OnlineMatchSession(networkClient, remoteView);
 
-    const viewerTeam = engine.getViewerTeamIndex();
-    lastViewerTeamIndex = viewerTeam;
-    diorama.fogTexture.setEnabled(viewerTeam !== null);
-    diorama.fogTexture.resetImmediate(
-      viewerTeam !== null ? engine.fog.getGrid(viewerTeam) : null,
-    );
+    const inferredMapSize: MapSizeId | undefined =
+      init.config.mapSize ??
+      (init.terrain.kind === 'procedural'
+        ? init.terrain.mapSize
+        : init.terrain.sizeX === 128
+          ? 'small'
+          : init.terrain.sizeX === 256
+            ? 'large'
+            : 'medium');
+    const baseWater =
+      init.config.customWaterLevel ??
+      (init.terrain.kind === 'procedural' ? init.terrain.waterLevel : undefined);
 
-    hybridCamera.setSetupPreview(false);
-    hybridCamera.setMode('tabletop');
-    hybridCamera.resetOrbit();
-    const active = engine.getActiveUnit();
-    if (active && engine.fog.isUnitVisibleToTeam(viewerTeam, active)) {
-      hybridCamera.recenter(active.pos);
-    } else if (viewerTeam !== null) {
-      const ownUnit = engine.units.find((u) => u.alive && u.teamIndex === viewerTeam);
-      if (ownUnit) {
-        hybridCamera.recenter(ownUnit.pos);
-      }
-    }
+    ensureBoardSize(inferredMapSize, baseWater);
+    diorama.mesher.setBiome(init.config.biome);
+    remoteView.grid.markAllDirty();
+    diorama.mesher.syncDirtyChunks(remoteView.grid);
 
-    diorama.setWaterLevel(engine.waterLevel, true);
-    syncAllUnitVisuals(elapsedTime, 1.0, false, viewerTeam);
-    effects.syncEntities(engine, elapsedTime, false, viewerTeam);
-
-    setupOverlay.hide();
-    matchHud.show();
-    matchHud.update(engine, hybridCamera.mode, sound.isMuted(), false, null, getCurrentBridgeShape());
+    initMatchPresentation(session);
   };
 
   const restartSameSeed = (): void => {
@@ -1383,9 +1692,12 @@ function bootstrap(): void {
     speechBubbles.clear();
     endOverlay.hide();
     matchHud.hide();
+    lobbyOverlay.hide();
     resetInputState();
 
-    engine = null;
+    clearMatchSession();
+    clearNetBanner();
+    lobbyRoomActive = false;
     editorSession = null;
     paused = false;
     matchOverShown = false;
@@ -1393,6 +1705,7 @@ function bootstrap(): void {
     simAccumulator = 0;
     appMode = 'setup';
 
+    setupOverlay.setRejoinRoomCode(networkClient.getSavedSession()?.roomCode ?? null);
     refreshSetupCustomMaps(selectedSetupCustomMapId);
     if (selectedSetupCustomMapId !== null) {
       loadSetupCustomMapPreview(selectedSetupCustomMapId);
@@ -1403,6 +1716,154 @@ function bootstrap(): void {
     hybridCamera.setSetupPreview(true);
     setupOverlay.show();
   };
+
+  const clearJoinParamFromUrl = (): void => {
+    try {
+      if (typeof window.history?.replaceState !== 'function') return;
+      const url = new URL(window.location.href);
+      if (!url.searchParams.has('join')) return;
+      url.searchParams.delete('join');
+      const cleanUrl = `${url.pathname}${url.search}${url.hash}`;
+      window.history.replaceState(null, '', cleanUrl);
+    } catch {
+      // Ignore restricted history/URL environments
+    }
+  };
+
+  // Authoritative Multiplayer WebSocket Client
+  const networkClient = new NetworkClient({
+    onSessionAssigned: (msg) => {
+      silentAutoRejoinInFlight = false;
+      clearJoinParamFromUrl();
+      setupOverlay.setRejoinRoomCode(msg.roomCode);
+      if (appMode === 'lobby') {
+        lobbyOverlay.setConnectionStatus('Connected', false);
+      }
+    },
+    onRoomState: (room) => {
+      silentAutoRejoinInFlight = false;
+      lobbyOverlay.syncRoomState(room, networkClient.getLocalPlayerId());
+      setupOverlay.setRejoinRoomCode(networkClient.getSavedSession()?.roomCode ?? null);
+
+      if (appMode === 'match' && session?.mode === 'online') {
+        if (room.status === 'LOBBY') {
+          returnToOnlineLobby(room);
+        } else if (matchOverShown && endOverlay.isOpen() && !endOverlay.isPauseOpen()) {
+          endOverlay.showMatchOver(session.view, {
+            isOnline: true,
+            isHost: isLocalHost(),
+          });
+        }
+        return;
+      }
+
+      if (appMode === 'setup' && room.status === 'LOBBY') {
+        openLobbyMode(null, room);
+        return;
+      }
+
+      if (appMode === 'lobby') {
+        lobbyRoomActive = true;
+        syncLobbyPreview(room);
+      }
+    },
+    onMatchInit: (init) => {
+      silentAutoRejoinInFlight = false;
+      clearJoinParamFromUrl();
+      startOnlineMatch(init);
+    },
+    onMatchTick: (msg) => {
+      if (appMode !== 'match' || !onlineRemoteView || session?.mode !== 'online') return;
+      onlineRemoteView.applyTick(msg);
+      diorama.mesher.syncDirtyChunks(onlineRemoteView.grid);
+      const drained = onlineRemoteView.drainEvents();
+      if (drained.length > 0) {
+        processSimEvents(drained);
+      }
+      if (
+        onlineRemoteView.isLocalPlayerControllingTurn() &&
+        isTabletopForcedWeapon(onlineRemoteView.selectedWeapon) &&
+        hybridCamera.mode !== 'tabletop'
+      ) {
+        hybridCamera.setMode('tabletop');
+      }
+    },
+    onNotice: (text, level) => {
+      if (appMode === 'match') {
+        showTransientNetBanner(text, level === 'warn');
+      } else if (appMode === 'lobby') {
+        lobbyOverlay.setConnectionStatus(text, level === 'warn');
+      }
+    },
+    onError: (code, message) => {
+      setupOverlay.setRejoinRoomCode(networkClient.getSavedSession()?.roomCode ?? null);
+
+      if (silentAutoRejoinInFlight) {
+        silentAutoRejoinInFlight = false;
+        networkClient.disconnect(true);
+        return;
+      }
+
+      const isTerminalExitError =
+        code === 'KICKED' ||
+        code === 'ROOM_CLOSED' ||
+        (appMode === 'match' &&
+          (code === 'INVALID_TOKEN' || code === 'ROOM_NOT_FOUND' || code === 'SESSION_EXPIRED'));
+
+      if (isTerminalExitError) {
+        lobbyRoomActive = false;
+        lobbyCustomMapPreviewId = null;
+        lastLobbyPreviewKey = null;
+        suppressLobbyDisconnectNotice = true;
+        try {
+          networkClient.disconnect(true);
+        } finally {
+          suppressLobbyDisconnectNotice = false;
+        }
+        lobbyOverlay.syncRoomState(null, null);
+        if (appMode === 'match') {
+          openLobbyMode(null, null);
+        }
+        lobbyOverlay.setConnectionStatus(message, true);
+        return;
+      }
+
+      if (appMode === 'lobby') {
+        lobbyOverlay.setConnectionStatus(message, true);
+      } else if (appMode === 'match') {
+        showTransientNetBanner(message, true);
+      }
+    },
+    onConnectionStateChange: (state: ConnectionState) => {
+      if (appMode === 'match' && session?.mode === 'online') {
+        if (state === 'reconnecting') {
+          setPersistentNetBanner('Connection lost — reconnecting...', true);
+        } else if (state === 'connected') {
+          if (netBannerText === 'Connection lost — reconnecting...') {
+            clearNetBanner();
+          }
+        } else if (state === 'disconnected') {
+          setPersistentNetBanner('Disconnected from server', true);
+        }
+      } else if (appMode === 'lobby') {
+        if (state === 'connecting') {
+          lobbyOverlay.setConnectionStatus('Connecting...', false);
+        } else if (state === 'reconnecting') {
+          lobbyOverlay.setConnectionStatus('Reconnecting...', true);
+        } else if (state === 'connected') {
+          lobbyOverlay.setConnectionStatus('Connected', false);
+        } else if (state === 'disconnected') {
+          if (!suppressLobbyDisconnectNotice && lobbyRoomActive) {
+            lobbyRoomActive = false;
+            lobbyCustomMapPreviewId = null;
+            lastLobbyPreviewKey = null;
+            lobbyOverlay.syncRoomState(null, null);
+            lobbyOverlay.setConnectionStatus('Disconnected from server', true);
+          }
+        }
+      }
+    },
+  });
 
   // UI Overlays
   const setupOverlay = new SetupOverlay(appRoot, {
@@ -1452,6 +1913,31 @@ function bootstrap(): void {
       sound.unlock();
       enterEditorMode(selectedSetupCustomMapId);
     },
+    onOpenMultiplayer: () => {
+      sound.unlock();
+      openLobbyMode();
+    },
+    onRejoinRoom: () => {
+      sound.unlock();
+      const saved = networkClient.getSavedSession();
+      if (!saved) {
+        setupOverlay.setRejoinRoomCode(null);
+        return;
+      }
+      openLobbyMode();
+      connectAndSend(
+        saved.serverUrl,
+        () => {
+          networkClient.send({
+            type: 'join_room',
+            roomCode: saved.roomCode,
+            playerName: saved.playerName,
+            reconnectToken: saved.reconnectToken,
+          });
+        },
+        { connectingText: `Rejoining room ${saved.roomCode}...` },
+      );
+    },
     onSelectCustomMap: (mapId) => {
       if (appMode !== 'setup') return;
       if (mapId === null) {
@@ -1489,6 +1975,117 @@ function bootstrap(): void {
       refreshSetupCustomMaps(imported.meta.id);
       loadSetupCustomMapPreview(imported.meta.id);
       setupOverlay.showCustomMapNotice(`Imported "${imported.meta.name}"!`);
+    },
+  });
+
+  const lobbyOverlay = new LobbyOverlay(appRoot, {
+    onCreateRoom: (playerName, serverUrl) => {
+      sound.unlock();
+      silentAutoRejoinInFlight = false;
+      connectAndSend(
+        serverUrl,
+        () => {
+          networkClient.send({ type: 'create_room', playerName });
+        },
+        { connectingText: 'Connecting to server...' },
+      );
+    },
+    onJoinRoom: (roomCode, playerName, serverUrl) => {
+      sound.unlock();
+      silentAutoRejoinInFlight = false;
+      connectAndSend(
+        serverUrl,
+        () => {
+          networkClient.send({ type: 'join_room', roomCode, playerName });
+        },
+        { connectingText: `Joining room ${roomCode}...` },
+      );
+    },
+    onLeaveRoom: () => {
+      lobbyRoomActive = false;
+      suppressLobbyDisconnectNotice = true;
+      try {
+        networkClient.send({ type: 'leave_room' });
+        networkClient.disconnect(true);
+        networkClient.clearSavedSession();
+      } finally {
+        suppressLobbyDisconnectNotice = false;
+      }
+      setupOverlay.setRejoinRoomCode(null);
+      lobbyCustomMapPreviewId = null;
+      lastLobbyPreviewKey = null;
+      lobbyOverlay.syncRoomState(null, null);
+      lobbyOverlay.setConnectionStatus('', false);
+    },
+    onUpdateConfig: (patch) => {
+      networkClient.send({ type: 'update_room_config', ...patch });
+    },
+    onSelectCustomMap: (mapId) => {
+      if (mapId === null) {
+        lobbyCustomMapPreviewId = null;
+        networkClient.send({ type: 'set_custom_map', mapJson: null });
+        return;
+      }
+      const loaded = customMapStore.loadMap(mapId);
+      if (!loaded.ok) {
+        lobbyOverlay.setConnectionStatus(loaded.error, true);
+        return;
+      }
+      lobbyCustomMapPreviewId = loaded.map.id;
+      const mapJson = customMapStore.exportMapJson(loaded.map);
+      networkClient.send({ type: 'set_custom_map', mapJson });
+    },
+    onImportCustomMapFile: (rawJson) => {
+      const imported = customMapStore.importMapJson(rawJson);
+      if (!imported.ok) {
+        lobbyOverlay.setConnectionStatus(imported.error, true);
+        return;
+      }
+      const maps = customMapStore.listMaps();
+      setupOverlay.setCustomMaps(maps, selectedSetupCustomMapId);
+      lobbyOverlay.setCustomMaps(maps);
+      const loaded = customMapStore.loadMap(imported.meta.id);
+      if (loaded.ok) {
+        lobbyCustomMapPreviewId = loaded.map.id;
+        networkClient.send({
+          type: 'set_custom_map',
+          mapJson: customMapStore.exportMapJson(loaded.map),
+        });
+        lobbyOverlay.setConnectionStatus(`Uploaded "${imported.meta.name}"`, false);
+      }
+    },
+    onSelectTeam: (teamIndex) => {
+      networkClient.send({ type: 'select_team', teamIndex });
+    },
+    onUpdateTeamRoster: (name, nations) => {
+      networkClient.send({ type: 'update_team_roster', name, nations });
+    },
+    onSetReady: (ready) => {
+      sound.unlock();
+      networkClient.send({ type: 'set_ready', ready });
+    },
+    onKickPlayer: (playerId) => {
+      networkClient.send({ type: 'kick_player', playerId });
+    },
+    onStartMatch: () => {
+      sound.unlock();
+      networkClient.send({ type: 'start_match' });
+    },
+    onBackToSetup: () => {
+      lobbyRoomActive = false;
+      suppressLobbyDisconnectNotice = true;
+      try {
+        if (networkClient.getRoomState() !== null) {
+          networkClient.send({ type: 'leave_room' });
+        }
+        networkClient.disconnect(true);
+      } finally {
+        suppressLobbyDisconnectNotice = false;
+      }
+      lobbyCustomMapPreviewId = null;
+      lobbyOverlay.syncRoomState(null, null);
+      lobbyOverlay.hide();
+      returnToSetup();
     },
   });
 
@@ -1685,14 +2282,16 @@ function bootstrap(): void {
   const matchHud = new MatchHud(appRoot, {
     onSelectWeapon: (weaponId) => {
       sound.unlock();
-      if (!engine || paused || endOverlay.isOpen() || !isHumanTurn()) return;
-      engine.selectWeapon(weaponId);
-      applyPostWeaponSelect();
+      if (!session || paused || endOverlay.isOpen() || !isHumanTurn()) return;
+      if (session.selectWeapon(weaponId)) {
+        applyPostWeaponSelect(weaponId);
+      }
     },
     onToggleCamera: () => {
       sound.unlock();
-      if (!engine || paused || endOverlay.isOpen()) return;
-      if (isTabletopForcedWeapon(engine.selectedWeapon)) {
+      const view = session?.view ?? null;
+      if (!view || paused || endOverlay.isOpen()) return;
+      if (isTabletopForcedWeapon(view.selectedWeapon)) {
         hybridCamera.setMode('tabletop');
         return;
       }
@@ -1700,8 +2299,9 @@ function bootstrap(): void {
     },
     onToggleFps: () => {
       sound.unlock();
-      if (!engine || paused || endOverlay.isOpen()) return;
-      if (isTabletopForcedWeapon(engine.selectedWeapon)) {
+      const view = session?.view ?? null;
+      if (!view || paused || endOverlay.isOpen()) return;
+      if (isTabletopForcedWeapon(view.selectedWeapon)) {
         hybridCamera.setMode('tabletop');
         return;
       }
@@ -1709,8 +2309,8 @@ function bootstrap(): void {
     },
     onSkipTurn: () => {
       sound.unlock();
-      if (!engine || paused || endOverlay.isOpen() || !isHumanTurn()) return;
-      engine.skipTurn();
+      if (!session || paused || endOverlay.isOpen() || !isHumanTurn()) return;
+      session.skipTurn();
     },
     onOpenPause: () => {
       sound.unlock();
@@ -1722,9 +2322,10 @@ function bootstrap(): void {
     },
     onDetachJetpack: () => {
       sound.unlock();
-      if (!engine || !isHumanActing()) return;
-      if (engine.activeTool?.kind === 'jetpack') {
-        engine.detachJetpack();
+      const view = session?.view ?? null;
+      if (!session || !view || !isHumanActing()) return;
+      if (view.activeTool?.kind === 'jetpack') {
+        session.detachJetpack();
         if (heldKeys.has('Space')) {
           spaceReleaseSuppressed = true;
         }
@@ -1732,9 +2333,10 @@ function bootstrap(): void {
     },
     onDetachParachute: () => {
       sound.unlock();
-      if (!engine || !isHumanActing()) return;
-      if (engine.activeTool?.kind === 'parachute') {
-        engine.detachParachute();
+      const view = session?.view ?? null;
+      if (!session || !view || !isHumanActing()) return;
+      if (view.activeTool?.kind === 'parachute') {
+        session.detachParachute();
         if (heldKeys.has('Space')) {
           spaceReleaseSuppressed = true;
         }
@@ -1746,7 +2348,23 @@ function bootstrap(): void {
     onResume: () => resumeMatch(),
     onRestartSameSeed: () => restartSameSeed(),
     onNewIsland: () => startNewRandomIsland(),
-    onBackToSetup: () => returnToSetup(),
+    onReturnToLobby: () => {
+      if (session?.mode === 'online' && isLocalHost()) {
+        networkClient.send({ type: 'rematch' });
+      }
+    },
+    onBackToSetup: () => {
+      if (session?.mode === 'online') {
+        networkClient.send({ type: 'leave_room' });
+        networkClient.disconnect(true);
+        networkClient.clearSavedSession();
+        lobbyCustomMapPreviewId = null;
+        lobbyOverlay.syncRoomState(null, null);
+        lobbyOverlay.hide();
+        setupOverlay.setRejoinRoomCode(null);
+      }
+      returnToSetup();
+    },
     onEditMap: () => {
       if (editorSession !== null) {
         enterEditorMode();
@@ -1779,6 +2397,32 @@ function bootstrap(): void {
   buildPreviewIsland(setupOverlay.getPreviewParams());
   hybridCamera.setSetupPreview(true);
   setupOverlay.show();
+
+  const savedSession = networkClient.getSavedSession();
+  setupOverlay.setRejoinRoomCode(savedSession?.roomCode ?? null);
+
+  const joinParamRaw = new URLSearchParams(window.location.search).get('join');
+  const parsedJoinCode = joinParamRaw ? joinParamRaw.trim().toUpperCase() : null;
+  const joinParamCode =
+    parsedJoinCode && isValidRoomCode(parsedJoinCode) ? parsedJoinCode : null;
+
+  if (savedSession !== null && (!joinParamCode || savedSession.roomCode === joinParamCode)) {
+    silentAutoRejoinInFlight = true;
+    connectAndSend(
+      savedSession.serverUrl,
+      () => {
+        networkClient.send({
+          type: 'join_room',
+          roomCode: savedSession.roomCode,
+          playerName: savedSession.playerName,
+          reconnectToken: savedSession.reconnectToken,
+        });
+      },
+      { silent: true },
+    );
+  } else if (joinParamCode) {
+    openLobbyMode(joinParamCode);
+  }
 
   // Input listeners (Pointer Lock is used exclusively in Level Editor Creative Fly mode; never in matches)
   document.addEventListener('pointerlockchange', () => {
@@ -1911,10 +2555,11 @@ function bootstrap(): void {
       return;
     }
 
-    if (!engine || paused || endOverlay.isOpen()) return;
+    const view = session?.view ?? null;
+    if (!session || !view || paused || endOverlay.isOpen()) return;
 
     // Right-click while charging cancels charge safely
-    if (e.button === 2 && engine.isCharging) {
+    if (e.button === 2 && view.isCharging && isHumanControlling()) {
       cancelActiveCharge();
     }
 
@@ -1992,7 +2637,8 @@ function bootstrap(): void {
       return;
     }
 
-    if (!engine || paused || endOverlay.isOpen()) return;
+    const view = session?.view ?? null;
+    if (!session || !view || paused || endOverlay.isOpen()) return;
 
     const placementMode = getPlacementMode();
     if (placementMode) {
@@ -2024,8 +2670,22 @@ function bootstrap(): void {
           hybridCamera.mode === 'fps' ? FPS_DRAG_YAW_SENSITIVITY : BEHIND_DRAG_YAW_SENSITIVITY;
         const pitchSens =
           hybridCamera.mode === 'fps' ? FPS_DRAG_PITCH_SENSITIVITY : BEHIND_DRAG_PITCH_SENSITIVITY;
-        pendingAimDeltaYaw -= dx * yawSens;
-        pendingAimDeltaPitch -= dy * pitchSens;
+        const deltaYaw = -dx * yawSens;
+        const deltaPitch = -dy * pitchSens;
+        if (
+          session.mode === 'online' &&
+          view.isLocalPlayerControllingTurn() &&
+          view.activeTool?.kind !== 'smg' &&
+          view.activeTool?.kind !== 'drill'
+        ) {
+          const active = view.getActiveUnit();
+          if (active && active.alive) {
+            session.setLocalAim?.(active.aimYaw + deltaYaw, active.aimPitch + deltaPitch);
+          }
+        } else {
+          pendingAimDeltaYaw += deltaYaw;
+          pendingAimDeltaPitch += deltaPitch;
+        }
       }
       return;
     }
@@ -2077,8 +2737,9 @@ function bootstrap(): void {
     dragState.pointerId = -1;
     dragState.button = -1;
 
+    const view = session?.view ?? null;
     const placementMode = getPlacementMode();
-    if (wasShortLeftClick && placementMode && engine) {
+    if (wasShortLeftClick && placementMode && session && view) {
       const hit =
         raycastPlacementSurface(e.clientX, e.clientY, placementMode === 'homing') ??
         placementHoverHit;
@@ -2086,36 +2747,45 @@ function bootstrap(): void {
         if (placementMode === 'airstrike' || placementMode === 'napalm_strike') {
           const isNapalm = placementMode === 'napalm_strike';
           const fired = isNapalm
-            ? engine.fireNapalmStrike(hit.point, airstrikeSweepYaw)
-            : engine.fireAirstrike(hit.point, airstrikeSweepYaw);
+            ? session.fireNapalmStrike(hit.point, airstrikeSweepYaw)
+            : session.fireAirstrike(hit.point, airstrikeSweepYaw);
           if (fired) {
             placementHoverHit = null;
             effects.setAirstrikePreview(
               false,
               null,
               airstrikeSweepYaw,
-              engine.grid,
-              engine.waterLevel,
+              view.grid,
+              view.waterLevel,
               isNapalm,
             );
-            processSimEvents(engine.drainEvents());
+            const drained = session.drainEvents?.() ?? [];
+            if (drained.length > 0) {
+              processSimEvents(drained);
+            }
           }
         } else if (placementMode === 'homing') {
-          engine.setHomingTarget(hit.point);
+          session.setHomingTarget(hit.point);
         } else if (placementMode === 'teleport') {
-          const teleported = engine.executeTeleport(hit.point, hit.normal);
+          const teleported = session.executeTeleport(hit.point, hit.normal);
           if (teleported) {
             placementHoverHit = null;
             effects.setTeleportPreview(false, null, false);
-            processSimEvents(engine.drainEvents());
+            const drained = session.drainEvents?.() ?? [];
+            if (drained.length > 0) {
+              processSimEvents(drained);
+            }
           }
         } else if (placementMode === 'girder') {
-          const placed = engine.placeSteelBridge(hit.point, bridgeYaw, getCurrentBridgeShape());
+          const placed = session.placeSteelBridge(hit.point, bridgeYaw, getCurrentBridgeShape());
           if (placed) {
-            diorama.mesher.syncDirtyChunks(engine.grid);
+            diorama.mesher.syncDirtyChunks(session.view.grid);
             placementHoverHit = null;
             effects.setBridgePreview(false, [], false);
-            processSimEvents(engine.drainEvents());
+            const drained = session.drainEvents?.() ?? [];
+            if (drained.length > 0) {
+              processSimEvents(drained);
+            }
           }
         }
       }
@@ -2135,7 +2805,7 @@ function bootstrap(): void {
     'wheel',
     (e) => {
       const canZoomMatch =
-        appMode === 'match' && engine !== null && !paused && !endOverlay.isOpen();
+        appMode === 'match' && session !== null && !paused && !endOverlay.isOpen();
       const canZoomEditor = appMode === 'editor' && editorSession !== null;
       if (!canZoomMatch && !canZoomEditor) return;
       e.preventDefault();
@@ -2165,7 +2835,7 @@ function bootstrap(): void {
     // Never hijack or preventDefault keys while typing in <input>/<select>/<textarea>
     if (isEditableElementFocused(e.target)) {
       if (e.code === 'Escape' && !e.repeat) {
-        if (engine && endOverlay.isPauseOpen()) {
+        if (session && endOverlay.isPauseOpen()) {
           if (document.activeElement instanceof HTMLElement) {
             document.activeElement.blur();
           }
@@ -2312,7 +2982,8 @@ function bootstrap(): void {
       return;
     }
 
-    if (!engine) {
+    const view = session?.view ?? null;
+    if (!session || !view) {
       return;
     }
 
@@ -2324,17 +2995,17 @@ function bootstrap(): void {
     if (e.code === 'Escape' && !e.repeat) {
       if (matchHud.isArsenalDrawerOpen()) {
         matchHud.closeArsenalDrawer();
-      } else if (engine.isCharging) {
+      } else if (view.isCharging && isHumanControlling()) {
         cancelActiveCharge();
       } else if (endOverlay.isPauseOpen()) {
         resumeMatch();
-      } else if (!endOverlay.isOpen() && engine.phase !== 'MATCH_OVER') {
+      } else if (!endOverlay.isOpen() && view.phase !== 'MATCH_OVER') {
         openPauseMenu();
       }
       return;
     }
 
-    if (paused || endOverlay.isOpen() || engine.phase === 'MATCH_OVER') {
+    if (paused || endOverlay.isOpen() || view.phase === 'MATCH_OVER') {
       return;
     }
 
@@ -2350,7 +3021,7 @@ function bootstrap(): void {
 
     // Camera controls
     if (e.code === 'KeyC') {
-      if (isTabletopForcedWeapon(engine.selectedWeapon)) {
+      if (isTabletopForcedWeapon(view.selectedWeapon)) {
         hybridCamera.setMode('tabletop');
       } else {
         hybridCamera.toggleMode();
@@ -2358,7 +3029,7 @@ function bootstrap(): void {
       return;
     }
     if (e.code === 'KeyV') {
-      if (isTabletopForcedWeapon(engine.selectedWeapon)) {
+      if (isTabletopForcedWeapon(view.selectedWeapon)) {
         hybridCamera.setMode('tabletop');
       } else {
         hybridCamera.toggleFps();
@@ -2366,9 +3037,15 @@ function bootstrap(): void {
       return;
     }
     if (e.code === 'KeyH') {
-      const active = engine.getActiveUnit();
-      if (active) {
+      const active = view.getActiveUnit();
+      const viewerTeam = view.getViewerTeamIndex();
+      if (active && view.fog.isUnitVisibleToTeam(viewerTeam, active)) {
         hybridCamera.recenter(active.pos);
+      } else if (viewerTeam !== null) {
+        const ownUnit = view.units.find((u) => u.alive && u.teamIndex === viewerTeam);
+        if (ownUnit) {
+          hybridCamera.recenter(ownUnit.pos);
+        }
       }
       return;
     }
@@ -2383,13 +3060,13 @@ function bootstrap(): void {
       return;
     }
     if (e.code === 'KeyX' && isHumanActing()) {
-      if (engine.activeTool?.kind === 'jetpack') {
-        engine.detachJetpack();
+      if (view.activeTool?.kind === 'jetpack') {
+        session.detachJetpack();
         if (heldKeys.has('Space')) {
           spaceReleaseSuppressed = true;
         }
-      } else if (engine.activeTool?.kind === 'parachute') {
-        engine.detachParachute();
+      } else if (view.activeTool?.kind === 'parachute') {
+        session.detachParachute();
         if (heldKeys.has('Space')) {
           spaceReleaseSuppressed = true;
         }
@@ -2397,21 +3074,24 @@ function bootstrap(): void {
       return;
     }
     if (e.code === 'KeyQ') {
-      engine.cycleWeapon(-1);
-      applyPostWeaponSelect();
+      if (session.cycleWeapon(-1)) {
+        applyPostWeaponSelect();
+      }
       return;
     }
     if (e.code === 'KeyE') {
-      engine.cycleWeapon(1);
-      applyPostWeaponSelect();
+      if (session.cycleWeapon(1)) {
+        applyPostWeaponSelect();
+      }
       return;
     }
     if (e.code.startsWith('Digit')) {
       const num = Number(e.code.slice(5));
       if (num >= 1 && num <= QUICK_BAR_WEAPONS.length) {
         const weaponId = QUICK_BAR_WEAPONS[num - 1];
-        engine.selectWeapon(weaponId);
-        applyPostWeaponSelect();
+        if (session.selectWeapon(weaponId)) {
+          applyPostWeaponSelect(weaponId);
+        }
       }
       return;
     }
@@ -2419,7 +3099,7 @@ function bootstrap(): void {
       if (getPlacementMode() === 'girder') {
         bridgeShapeIdx = (bridgeShapeIdx + 1) % BRIDGE_SHAPE_ORDER.length;
       } else {
-        engine.cycleFuse();
+        session.cycleFuse();
       }
       return;
     }
@@ -2435,7 +3115,7 @@ function bootstrap(): void {
       }
     }
     if (e.code === 'Backspace') {
-      engine.skipTurn();
+      session.skipTurn();
       return;
     }
     if (e.code === 'KeyJ' && isHumanControlling() && !matchHud.isArsenalDrawerOpen()) {
@@ -2464,15 +3144,16 @@ function bootstrap(): void {
       commitActiveEditorStroke();
     }
     wSprintActive = false;
-    if (engine?.isCharging) {
-      engine.cancelCharge();
+    if (session?.view.isCharging && isHumanControlling()) {
+      session.cancelCharge();
     }
     resetInputState();
     sound.updateChargeHum(false, 0);
   });
 
-  // Build per-tick PlayerInput for a human-controlled turn
-  const buildHumanTickInput = (activeEngine: MatchEngine): PlayerInput => {
+  // Build PlayerInput for a locally human-controlled turn
+  const buildHumanInput = (activeSession: ActiveMatchSession, stepDt: number): PlayerInput => {
+    const view = activeSession.view;
     if (matchHud.isArsenalDrawerOpen()) {
       pendingJump = false;
       pendingAimDeltaYaw = 0;
@@ -2480,15 +3161,15 @@ function bootstrap(): void {
       return IDLE_INPUT;
     }
 
-    if (activeEngine.activeTool?.kind === 'critter_control') {
+    if (view.activeTool?.kind === 'critter_control') {
       const steerYawInput =
         (heldKeys.has('KeyA') || heldKeys.has('ArrowLeft') ? 1 : 0) -
         (heldKeys.has('KeyD') || heldKeys.has('ArrowRight') ? 1 : 0);
       const steerPitchInput =
         (heldKeys.has('KeyW') || heldKeys.has('ArrowUp') ? 1 : 0) -
         (heldKeys.has('KeyS') || heldKeys.has('ArrowDown') ? 1 : 0);
-      const aimDeltaYaw = steerYawInput * HUSSAR_YAW_RATE * FIXED_DT + pendingAimDeltaYaw;
-      const aimDeltaPitch = steerPitchInput * HUSSAR_PITCH_RATE * FIXED_DT + pendingAimDeltaPitch;
+      const aimDeltaYaw = steerYawInput * HUSSAR_YAW_RATE * stepDt + pendingAimDeltaYaw;
+      const aimDeltaPitch = steerPitchInput * HUSSAR_PITCH_RATE * stepDt + pendingAimDeltaPitch;
       pendingAimDeltaYaw = 0;
       pendingAimDeltaPitch = 0;
       pendingJump = false;
@@ -2496,7 +3177,7 @@ function bootstrap(): void {
       return { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw, aimDeltaPitch, fireHeld };
     }
 
-    const active = activeEngine.getActiveUnit();
+    const active = view.getActiveUnit();
     const refYaw =
       (hybridCamera.mode === 'behind' || hybridCamera.mode === 'fps') && active
         ? active.aimYaw
@@ -2519,29 +3200,46 @@ function bootstrap(): void {
     const keyYawDelta =
       ((heldKeys.has('ArrowLeft') ? 1 : 0) - (heldKeys.has('ArrowRight') ? 1 : 0)) *
       KEY_AIM_YAW_SPEED *
-      FIXED_DT;
+      stepDt;
     const keyPitchDelta =
       ((heldKeys.has('ArrowUp') ? 1 : 0) - (heldKeys.has('ArrowDown') ? 1 : 0)) *
       KEY_AIM_PITCH_SPEED *
-      FIXED_DT;
+      stepDt;
 
-    const aimDeltaYaw = keyYawDelta + pendingAimDeltaYaw;
-    const aimDeltaPitch = keyPitchDelta + pendingAimDeltaPitch;
+    let aimDeltaYaw = keyYawDelta + pendingAimDeltaYaw;
+    let aimDeltaPitch = keyPitchDelta + pendingAimDeltaPitch;
     pendingAimDeltaYaw = 0;
     pendingAimDeltaPitch = 0;
 
-    const jump =
-      pendingJump || (activeEngine.activeTool?.kind === 'jetpack' && heldKeys.has('KeyJ'));
+    if (
+      activeSession.mode === 'online' &&
+      view.isLocalPlayerControllingTurn() &&
+      view.activeTool?.kind !== 'smg' &&
+      view.activeTool?.kind !== 'drill'
+    ) {
+      if (aimDeltaYaw !== 0 || aimDeltaPitch !== 0) {
+        if (active && active.alive) {
+          activeSession.setLocalAim?.(
+            active.aimYaw + aimDeltaYaw,
+            active.aimPitch + aimDeltaPitch,
+          );
+        }
+      }
+      aimDeltaYaw = 0;
+      aimDeltaPitch = 0;
+    }
+
+    const jump = pendingJump || (view.activeTool?.kind === 'jetpack' && heldKeys.has('KeyJ'));
     pendingJump = false;
 
     const fireHeld =
       heldKeys.has('Space') &&
       !spaceReleaseSuppressed &&
-      activeEngine.phase === 'ACTING' &&
-      activeEngine.selectedWeapon !== 'airstrike' &&
-      activeEngine.selectedWeapon !== 'napalm_strike' &&
-      activeEngine.selectedWeapon !== 'teleport' &&
-      activeEngine.selectedWeapon !== 'girder';
+      view.phase === 'ACTING' &&
+      view.selectedWeapon !== 'airstrike' &&
+      view.selectedWeapon !== 'napalm_strike' &&
+      view.selectedWeapon !== 'teleport' &&
+      view.selectedWeapon !== 'girder';
 
     return {
       moveX,
@@ -2562,81 +3260,79 @@ function bootstrap(): void {
     const frameDt = Math.min(rawDt, MAX_FRAME_DT);
     elapsedTime += frameDt;
 
-    if (engine !== null) {
-      const simRunning = !paused && !endOverlay.isOpen() && engine.phase !== 'MATCH_OVER';
+    const activeSession = session;
+    const view = activeSession?.view ?? null;
 
-      if (simRunning) {
-        simAccumulator = Math.min(simAccumulator + frameDt, MAX_ACCUMULATOR);
+    if (activeSession !== null && view !== null) {
+      if (activeSession.mode === 'local') {
+        const simRunning = !paused && !endOverlay.isOpen() && view.phase !== 'MATCH_OVER';
 
-        while (simAccumulator >= FIXED_DT) {
-          simAccumulator -= FIXED_DT;
+        if (simRunning) {
+          simAccumulator = Math.min(simAccumulator + frameDt, MAX_ACCUMULATOR);
 
-          const activeTeam = engine.teams[engine.activeTeamIndex];
-          const isCpu = Boolean(activeTeam?.isCpu);
+          while (simAccumulator >= FIXED_DT) {
+            simAccumulator -= FIXED_DT;
 
-          if (isCpu && (engine.phase === 'ACTING' || engine.phase === 'RETREAT')) {
-            const cmd = cpuPlanner.tick(engine);
-            const nowThinking = cpuPlanner.isThinking();
-            if (nowThinking && !wasCpuThinking && engine.activeUnitId && activeTeam) {
-              const activeCpuUnit = engine.getActiveUnit();
-              const viewer = engine.getViewerTeamIndex();
-              if (activeCpuUnit && engine.fog.isUnitVisibleToTeam(viewer, activeCpuUnit)) {
-                speechBubbles.push(engine.activeUnitId, '...', activeTeam.color);
+            const controlling =
+              view.isLocalPlayerControllingTurn() &&
+              (view.phase === 'ACTING' || view.phase === 'RETREAT');
+            const humanInput = controlling ? buildHumanInput(activeSession, FIXED_DT) : null;
+            if (!controlling) {
+              pendingJump = false;
+              pendingAimDeltaYaw = 0;
+              pendingAimDeltaPitch = 0;
+            }
+
+            const events = activeSession.step(FIXED_DT, humanInput);
+
+            const nowThinking = activeSession.isCpuThinking?.() ?? false;
+            if (nowThinking && !wasCpuThinking && view.activeUnitId) {
+              const activeTeam = view.teams[view.activeTeamIndex];
+              const activeCpuUnit = view.getActiveUnit();
+              const viewer = view.getViewerTeamIndex();
+              if (
+                activeTeam &&
+                activeCpuUnit &&
+                view.fog.isUnitVisibleToTeam(viewer, activeCpuUnit)
+              ) {
+                speechBubbles.push(view.activeUnitId, '...', activeTeam.color);
               }
             }
             wasCpuThinking = nowThinking;
 
-            if (cmd.triggerSkip) {
-              engine.skipTurn();
-            } else if (cmd.triggerAirstrike) {
-              const fired =
-                cmd.triggerAirstrike.weaponId === 'napalm_strike'
-                  ? engine.fireNapalmStrike(
-                      cmd.triggerAirstrike.target,
-                      cmd.triggerAirstrike.sweepYaw,
-                    )
-                  : engine.fireAirstrike(
-                      cmd.triggerAirstrike.target,
-                      cmd.triggerAirstrike.sweepYaw,
-                    );
-              if (!fired) {
-                engine.step(IDLE_INPUT, FIXED_DT);
-              }
-            } else {
-              engine.step(cmd, FIXED_DT);
+            processSimEvents(events);
+
+            if (activeSession.view.phase === 'MATCH_OVER') {
+              break;
             }
-          } else if (!isCpu && (engine.phase === 'ACTING' || engine.phase === 'RETREAT')) {
-            wasCpuThinking = false;
-            const humanInput = buildHumanTickInput(engine);
-            engine.step(humanInput, FIXED_DT);
-          } else {
-            wasCpuThinking = false;
-            pendingJump = false;
-            pendingAimDeltaYaw = 0;
-            pendingAimDeltaPitch = 0;
-            engine.step(IDLE_INPUT, FIXED_DT);
-          }
-
-          processSimEvents(engine.drainEvents());
-
-          if (engine.phase === 'MATCH_OVER') {
-            break;
           }
         }
+      } else {
+        // Online mode: NEVER freeze interpolation or server event draining when Pause menu is open;
+        // only block local player gameplay inputs while paused or overlay is open.
+        const canControl = isHumanControlling();
+        const humanInput = canControl ? buildHumanInput(activeSession, frameDt) : null;
+        if (!canControl) {
+          pendingJump = false;
+          pendingAimDeltaYaw = 0;
+          pendingAimDeltaPitch = 0;
+        }
+        const events = activeSession.step(frameDt, humanInput);
+        processSimEvents(events);
       }
 
       // Incremental dirty chunk meshing after explosions
-      diorama.mesher.syncDirtyChunks(engine.grid);
+      diorama.mesher.syncDirtyChunks(view.grid);
 
       // Continuous charge hum audio
       const humActive =
-        !paused && !endOverlay.isOpen() && engine.phase === 'ACTING' && engine.isCharging;
-      sound.updateChargeHum(humActive, engine.chargeRatio);
+        !paused && !endOverlay.isOpen() && view.phase === 'ACTING' && view.isCharging;
+      sound.updateChargeHum(humActive, view.chargeRatio);
 
       // Water level, Fog of War GPU texture & hybrid camera update
-      diorama.setWaterLevel(engine.waterLevel);
-      const viewerTeam = engine.getViewerTeamIndex();
-      const fogGrid = viewerTeam !== null ? engine.fog.getGrid(viewerTeam) : null;
+      diorama.setWaterLevel(view.waterLevel);
+      const viewerTeam = view.getViewerTeamIndex();
+      const fogGrid = viewerTeam !== null ? view.fog.getGrid(viewerTeam) : null;
       if (viewerTeam !== lastViewerTeamIndex) {
         lastViewerTeamIndex = viewerTeam;
         diorama.fogTexture.setEnabled(viewerTeam !== null);
@@ -2648,25 +3344,25 @@ function bootstrap(): void {
 
       const { activeUnitOpacity, hideActiveIndicators, fpsActive } = hybridCamera.update(
         diorama.camera,
-        engine,
-        engine.grid,
+        view,
+        view.grid,
         frameDt,
       );
 
       // Strict Tabletop-only Roof-Cutaway (MUST be false in FPS, Behind-the-Ball, and Setup)
-      const active = engine.getActiveUnit();
+      const active = view.getActiveUnit();
       const cutawayAllowed =
         hybridCamera.mode === 'tabletop' &&
         !fpsActive &&
         active !== null &&
         active.alive &&
-        engine.fog.isUnitVisibleToTeam(viewerTeam, active) &&
-        hasRoofOverhead(engine.grid, active.pos);
+        view.fog.isUnitVisibleToTeam(viewerTeam, active) &&
+        hasRoofOverhead(view.grid, active.pos);
       diorama.fogTexture.setCutaway(cutawayAllowed, active?.pos);
 
       // Sync countryball meshes, nameplates, projectiles, mines, crates, aim arrow & VFX
       syncAllUnitVisuals(elapsedTime, activeUnitOpacity, hideActiveIndicators, viewerTeam);
-      effects.syncEntities(engine, elapsedTime, fpsActive, viewerTeam);
+      effects.syncEntities(view, elapsedTime, fpsActive, viewerTeam);
 
       // Unified placement previews (Airstrike / Homing Beacon / Teleport Beam)
       const placementMode = getPlacementMode();
@@ -2678,8 +3374,8 @@ function bootstrap(): void {
           placementHoverHit !== null,
           placementHoverHit?.point ?? null,
           airstrikeSweepYaw,
-          engine.grid,
-          engine.waterLevel,
+          view.grid,
+          view.waterLevel,
           placementMode === 'napalm_strike',
         );
       } else {
@@ -2687,8 +3383,8 @@ function bootstrap(): void {
           false,
           null,
           airstrikeSweepYaw,
-          engine.grid,
-          engine.waterLevel,
+          view.grid,
+          view.waterLevel,
           false,
         );
       }
@@ -2698,7 +3394,7 @@ function bootstrap(): void {
           ? raycastPlacementSurface(lastPointerClient.x, lastPointerClient.y, false)
           : null;
         if (placementHoverHit) {
-          const check = engine.validateTeleportTarget(
+          const check = view.validateTeleportTarget(
             placementHoverHit.point,
             placementHoverHit.normal,
             viewerTeam,
@@ -2727,11 +3423,11 @@ function bootstrap(): void {
             placementHoverHit.point,
             bridgeYaw,
             getCurrentBridgeShape(),
-            engine.grid,
-            engine.waterLevel,
-            engine.units,
-            engine.fog,
-            engine.getActiveUnit()?.teamIndex ?? null,
+            view.grid,
+            view.waterLevel,
+            view.units,
+            view.fog,
+            view.getActiveUnit()?.teamIndex ?? null,
           );
           effects.setBridgePreview(true, check.voxels, check.valid);
         } else {
@@ -2748,28 +3444,28 @@ function bootstrap(): void {
       let homingBeaconPos: Vec3 | null = null;
       if (
         isHumanActing() &&
-        engine.activeTool === null &&
-        (engine.selectedWeapon === 'homing' || engine.selectedWeapon === 'falcon') &&
-        engine.homingTarget
+        view.activeTool === null &&
+        (view.selectedWeapon === 'homing' || view.selectedWeapon === 'falcon') &&
+        view.homingTarget
       ) {
-        homingBeaconPos = engine.homingTarget;
-      } else if (engine.phase === 'RESOLVING') {
-        const homingProj = engine.projectiles.find((p) => p.homingTarget);
+        homingBeaconPos = view.homingTarget;
+      } else if (view.phase === 'RESOLVING') {
+        const homingProj = view.projectiles.find((p) => p.homingTarget);
         if (
           homingProj?.homingTarget &&
-          (viewerTeam === null || engine.fog.isPointVisible(viewerTeam, homingProj.homingTarget))
+          (viewerTeam === null || view.fog.isPointVisible(viewerTeam, homingProj.homingTarget))
         ) {
           homingBeaconPos = homingProj.homingTarget;
         }
         if (!homingBeaconPos) {
-          const falconCritter = engine.activeCritters.find(
+          const falconCritter = view.activeCritters.find(
             (c) => c.kind === 'falcon' && c.targetPos,
           );
           if (
             falconCritter?.targetPos &&
             (viewerTeam === null ||
               falconCritter.ownerTeamIndex === viewerTeam ||
-              engine.fog.isPointVisible(viewerTeam, falconCritter.targetPos))
+              view.fog.isPointVisible(viewerTeam, falconCritter.targetPos))
           ) {
             homingBeaconPos = falconCritter.targetPos;
           }
@@ -2777,11 +3473,12 @@ function bootstrap(): void {
       }
       effects.setHomingBeacon(homingBeaconPos !== null, homingBeaconPos);
 
-      effects.update(paused ? 0 : frameDt);
+      const freezeVisuals = paused && activeSession.mode === 'local';
+      effects.update(freezeVisuals ? 0 : frameDt);
 
       // Live FPS Sniper target distance raycast (up to 105 voxels)
       let fpsTargetDistance: number | null = null;
-      if (fpsActive && engine.selectedWeapon === 'sniper' && active && active.alive) {
+      if (fpsActive && view.selectedWeapon === 'sniper' && active && active.alive) {
         const eyeOrigin: Vec3 = {
           x: active.pos.x,
           y: active.pos.y + FPS_EYE_OFFSET_Y,
@@ -2793,9 +3490,9 @@ function bootstrap(): void {
           y: Math.sin(active.aimPitch),
           z: Math.cos(active.aimYaw) * cosPitch,
         };
-        const voxelHit = raycastVoxels(engine.grid, eyeOrigin, aimDir, SNIPER_RANGE_MAX_DIST);
-        const visibleUnits = engine.units.filter(
-          (u) => u.alive && engine!.fog.isUnitVisibleToTeam(viewerTeam, u),
+        const voxelHit = raycastVoxels(view.grid, eyeOrigin, aimDir, SNIPER_RANGE_MAX_DIST);
+        const visibleUnits = view.units.filter(
+          (u) => u.alive && view.fog.isUnitVisibleToTeam(viewerTeam, u),
         );
         const maxUnitDist = voxelHit.hit ? voxelHit.distance : SNIPER_RANGE_MAX_DIST;
         const unitHit = raycastUnits(visibleUnits, eyeOrigin, aimDir, maxUnitDist, active.id);
@@ -2808,30 +3505,34 @@ function bootstrap(): void {
 
       // HUD & screen-projected speech bubbles
       matchHud.update(
-        engine,
+        view,
         hybridCamera.mode,
         sound.isMuted(),
         fpsActive,
         fpsTargetDistance,
         getCurrentBridgeShape(),
+        getCurrentNetStatus(),
       );
       const viewW = diorama.canvas.clientWidth || window.innerWidth || 1;
       const viewH = diorama.canvas.clientHeight || window.innerHeight || 1;
-      const activeEngineRef = engine;
       speechBubbles.update(
-        paused ? 0 : frameDt,
-        activeEngineRef.units,
+        freezeVisuals ? 0 : frameDt,
+        view.units,
         diorama.camera,
         viewW,
         viewH,
-        (u) => activeEngineRef.fog.isUnitVisibleToTeam(viewerTeam, u),
+        (u) => view.fog.isUnitVisibleToTeam(viewerTeam, u),
       );
 
       // Match over modal trigger
-      if (engine.phase === 'MATCH_OVER' && !matchOverShown) {
+      if (view.phase === 'MATCH_OVER' && !matchOverShown) {
         matchOverShown = true;
         sound.updateChargeHum(false, 0);
-        endOverlay.showMatchOver(engine);
+        const isOnline = activeSession.mode === 'online';
+        endOverlay.showMatchOver(view, {
+          isOnline,
+          isHost: isOnline ? isLocalHost() : false,
+        });
       }
     } else if (appMode === 'editor' && editorSession !== null) {
       const pointerLocked = isEditorPointerLocked();

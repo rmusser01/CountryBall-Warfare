@@ -1,6 +1,12 @@
 import * as THREE from 'three';
-import type { MatchEngine } from '../sim/game/MatchEngine';
-import { GRID_X, GRID_Y, GRID_Z, type TurnPhase, type Vec3 } from '../sim/game/Types';
+import {
+  GRID_X,
+  GRID_Y,
+  GRID_Z,
+  type MatchView,
+  type TurnPhase,
+  type Vec3,
+} from '../sim/game/Types';
 import { raycastVoxels } from '../sim/physics/VoxelRaycast';
 import type { VoxelGrid } from '../sim/voxel/VoxelGrid';
 
@@ -420,7 +426,7 @@ export class HybridCamera {
 
   update(
     camera: THREE.PerspectiveCamera,
-    engine: MatchEngine | null,
+    engine: MatchView | null,
     grid: VoxelGrid,
     dt: number,
   ): CameraUpdateResult {
@@ -622,10 +628,9 @@ export class HybridCamera {
     this.wasHussarChase = false;
 
     const active = engine ? engine.getActiveUnit() : null;
-    const activeTeam = engine ? engine.teams[engine.activeTeamIndex] : null;
     const isHumanActingOrRetreat =
       engine !== null &&
-      !activeTeam?.isCpu &&
+      engine.isLocalPlayerControllingTurn() &&
       (engine.phase === 'ACTING' || engine.phase === 'RETREAT');
 
     // 3. First-Person Aim mode (only on human ACTING/RETREAT turns so camera never traps inside a CPU ball)
@@ -736,7 +741,7 @@ export class HybridCamera {
     }
   }
 
-  private resolveActionFocus(engine: MatchEngine, dt: number): Vec3 | null {
+  private resolveActionFocus(engine: MatchView, dt: number): Vec3 | null {
     const viewerTeam = engine.getViewerTeamIndex();
 
     // Priority 1: Visible active projectiles (friendly shots always visible via scout trail)

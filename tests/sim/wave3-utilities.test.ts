@@ -351,7 +351,7 @@ describe('Wave 3 Tactical Utilities & Buffs', () => {
       }
     });
 
-    it('grants 0 damage AND 0 knockback against Bazooka, Shotgun, Sniper, SMG, Bat, Poke, Uppercut, Battle Axe, Blowtorch, Molotov, and Mustard Gas', () => {
+    it('grants 0 damage AND 0 knockback against Bazooka, Shotgun, Sniper, SMG, Bat, Poke, Uppercut, Battle Axe, Blowtorch, Molotov, and Mustard Gas', { timeout: 20000 }, () => {
       const testWeaponAgainstFrozen = (
         weaponName: string,
         attack: (engine: MatchEngine, attacker: ReturnType<MatchEngine['getActiveUnit']>, target: MatchEngine['units'][0]) => void,

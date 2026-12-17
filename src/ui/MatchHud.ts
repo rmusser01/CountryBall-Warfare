@@ -1,7 +1,8 @@
+import { getMiniFlagDataUrl } from '../render/FlagCanvas';
 import type { CameraMode } from '../render/HybridCamera';
 import { BRIDGE_SHAPE_LABELS } from '../sim/game/BridgeBuilder';
 import type { MatchEngine } from '../sim/game/MatchEngine';
-import type { BridgeShape, WeaponId } from '../sim/game/Types';
+import { UNIT_START_HP, type BridgeShape, type WeaponId } from '../sim/game/Types';
 import { QUICK_BAR_WEAPONS, WEAPON_CATEGORIES, WEAPON_ORDER, WEAPONS } from '../sim/game/Weapons';
 
 export interface MatchHudCallbacks {
@@ -14,6 +15,67 @@ export interface MatchHudCallbacks {
   onDetachJetpack?: () => void;
   onDetachParachute?: () => void;
 }
+
+/** Emoji weapon icons: zero-asset stand-ins until bespoke icon art exists. */
+export const WEAPON_ICONS: Record<WeaponId, string> = {
+  bazooka: '🚀',
+  mortar: '🎇',
+  homing: '🎯',
+  falcon: '🦅',
+  airstrike: '✈️',
+  napalm_strike: '🔥',
+  grenade: '🍍',
+  cluster: '🍇',
+  banana: '🍌',
+  holy_grenade: '👼',
+  poland_rocket: '🪐',
+  molotov: '🍾',
+  mustard_gas: '🤢',
+  sticky_clay: '🍯',
+  ram: '🐏',
+  hussar: '🐎',
+  babushka: '👵',
+  bison: '🦬',
+  dynamite: '🧨',
+  mine: '⚠️',
+  shotgun: '🔫',
+  sniper: '🔭',
+  smg: '⚡',
+  bat: '🏏',
+  uppercut: '🥊',
+  poke: '👉',
+  battle_axe: '🪓',
+  blowtorch: '🔦',
+  drill: '🪛',
+  jetpack: '🎒',
+  teleport: '🌀',
+  girder: '🌉',
+  parachute: '🪂',
+  freeze: '🧊',
+  low_gravity: '🌙',
+  double_damage: '💪',
+  obelisk: '🗿',
+  earthquake: '🌋',
+  nuke: '☢️',
+  meteor_barrage: '☄️',
+  orbital_laser: '📡',
+  bomb_500kg: '💣',
+};
+
+const CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
+  ['WASD', 'Roll'],
+  ['J', 'Jump'],
+  ['Arrows', 'Aim'],
+  ['Space', 'Hold to fire'],
+  ['Tab', 'Arsenal'],
+  ['Q / E', 'Cycle weapon'],
+  ['F', 'Fuse / shape'],
+  ['X', 'Detach'],
+  ['V', 'FPS aim'],
+  ['C', 'Camera'],
+  ['H', 'Recenter'],
+  ['Esc', 'Menu'],
+];
 
 const QUICK_BAR_SET = new Set<WeaponId>(QUICK_BAR_WEAPONS);
 
@@ -41,6 +103,29 @@ function blurTarget(e: Event): void {
   }
 }
 
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className = '',
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function safeMiniFlagUrl(nationId: string): string {
+  try {
+    return getMiniFlagDataUrl(nationId);
+  } catch {
+    return '';
+  }
+}
+
+function formatAmmo(ammo: number): string {
+  return Number.isFinite(ammo) ? String(ammo) : '∞';
+}
+
 function formatWindDirection(windX: number, windZ: number, pct: number): string {
   if (pct <= 0) {
     return '· Calm';
@@ -59,7 +144,15 @@ interface WeaponSlotNodes {
 
 interface TeamSummaryNode {
   teamIndex: number;
+  row: HTMLDivElement;
+  fill: HTMLDivElement;
   hpSpan: HTMLSpanElement;
+}
+
+interface ActionButton {
+  btn: HTMLButtonElement;
+  icon: HTMLSpanElement;
+  label: HTMLSpanElement;
 }
 
 export class MatchHud {
@@ -67,25 +160,37 @@ export class MatchHud {
   private readonly callbacks: MatchHudCallbacks;
   private readonly root: HTMLDivElement;
 
-  // Top-left elements
+  // Turn banner (shown during TURN_INTRO)
+  private turnBannerEl!: HTMLDivElement;
+  private turnBannerFlag!: HTMLImageElement;
+  private turnBannerName!: HTMLDivElement;
+  private turnBannerSub!: HTMLDivElement;
+
+  // Top-left active unit card
+  private unitCardEl!: HTMLDivElement;
+  private unitFlagImg!: HTMLImageElement;
+  private unitFlagNationId = '';
   private unitNameSpan!: HTMLSpanElement;
+  private unitTeamSpan!: HTMLSpanElement;
   private unitHpSpan!: HTMLSpanElement;
+  private unitHpFillEl!: HTMLDivElement;
   private unitPoisonBadgeSpan!: HTMLSpanElement;
   private overchargeBadgeSpan!: HTMLSpanElement;
   private lowgBadgeSpan!: HTMLSpanElement;
   private iceBadgeSpan!: HTMLSpanElement;
   private chuteArmedBadgeSpan!: HTMLSpanElement;
-  private weaponLineEl!: HTMLDivElement;
-  private tipLineEl!: HTMLDivElement;
+
+  // Top-right wind + controls
   private windTextSpan!: HTMLSpanElement;
+  private windArrowEl!: HTMLDivElement;
   private windBarFillEl!: HTMLDivElement;
-  private teamSummaryEl!: HTMLDivElement;
   private controlsToggleBtn!: HTMLButtonElement;
   private controlsLegendEl!: HTMLDivElement;
-  private controlsExpanded = true;
+  private controlsExpanded = false;
 
   // Top-center elements
   private roundBadgeEl!: HTMLDivElement;
+  private clockEl!: HTMLDivElement;
   private timerEl!: HTMLDivElement;
   private sdBannerEl!: HTMLDivElement;
   private airstrikePromptEl!: HTMLDivElement;
@@ -98,234 +203,246 @@ export class MatchHud {
   private fpsRangeEl!: HTMLSpanElement;
   private fpsHintEl!: HTMLDivElement;
 
-  // Bottom-center elements
+  // Bottom-left team health bars
+  private teamSummaryEl!: HTMLDivElement;
+  private teamSummarySignature = '';
+  private teamSummaryNodes: TeamSummaryNode[] = [];
+  private teamBarScale = 1;
+
+  // Bottom-center weapon card, charge meter, hotbar & arsenal drawer
+  private weaponIconEl!: HTMLSpanElement;
+  private weaponLineEl!: HTMLDivElement;
+  private weaponNameSpan!: HTMLSpanElement;
+  private weaponAmmoSpan!: HTMLSpanElement;
+  private tipLineEl!: HTMLDivElement;
   private arsenalDrawerEl!: HTMLDivElement;
-  private arsenalToggleBtn!: HTMLButtonElement;
+  private arsenalDetailIcon!: HTMLSpanElement;
+  private arsenalDetailName!: HTMLSpanElement;
+  private arsenalDetailTip!: HTMLSpanElement;
+  private arsenalDetailId: WeaponId | null = null;
+  private hoveredWeapon: WeaponId | null = null;
   private arsenalOpen = false;
   private jetpackActiveNow = false;
   private parachuteActiveNow = false;
   private chargeWrapEl!: HTMLDivElement;
   private chargeFillEl!: HTMLDivElement;
+  private bottomCenterEl!: HTMLDivElement;
   private readonly weaponSlots = new Map<WeaponId, WeaponSlotNodes>();
   private readonly arsenalItems = new Map<WeaponId, WeaponSlotNodes>();
-  private camBtn!: HTMLButtonElement;
-  private fpsBtn!: HTMLButtonElement;
-  private skipBtn!: HTMLButtonElement;
-  private muteBtn!: HTMLButtonElement;
-  private pauseBtn!: HTMLButtonElement;
 
-  // Cached team summary structure to avoid DOM churn
-  private teamSummarySignature = '';
-  private teamSummaryNodes: TeamSummaryNode[] = [];
+  // Bottom-right action buttons
+  private arsenalToggle!: ActionButton;
+  private camAction!: ActionButton;
+  private fpsAction!: ActionButton;
+  private skipBtn!: HTMLButtonElement;
+  private muteAction!: ActionButton;
+  private pauseBtn!: HTMLButtonElement;
 
   constructor(parent: HTMLElement, callbacks: MatchHudCallbacks) {
     this.parent = parent;
     this.callbacks = callbacks;
 
-    this.root = document.createElement('div');
-    this.root.className = 'hud-layer';
+    this.root = el('div', 'hud-layer');
     this.root.style.display = 'none';
 
+    this.buildTurnBanner();
     this.buildTopLeft();
     this.buildTopCenter();
+    this.buildTopRight();
     this.buildFpsReticle();
+    this.buildBottomLeft();
     this.buildBottomCenter();
+    this.buildBottomRight();
 
     this.parent.appendChild(this.root);
   }
 
+  private buildTurnBanner(): void {
+    this.turnBannerEl = el('div', 'hud-turn-banner');
+    this.turnBannerEl.style.display = 'none';
+    this.turnBannerFlag = el('img', 'hud-turn-flag');
+    this.turnBannerFlag.alt = '';
+    const text = el('div', 'hud-turn-text');
+    this.turnBannerName = el('div', 'hud-turn-name hud-outline');
+    this.turnBannerSub = el('div', 'hud-turn-sub');
+    text.appendChild(this.turnBannerName);
+    text.appendChild(this.turnBannerSub);
+    this.turnBannerEl.appendChild(this.turnBannerFlag);
+    this.turnBannerEl.appendChild(text);
+    this.root.appendChild(this.turnBannerEl);
+  }
+
+  private makeBadge(className: string, text: string, title: string): HTMLSpanElement {
+    const badge = el('span', className, text);
+    badge.title = title;
+    badge.style.display = 'none';
+    return badge;
+  }
+
   private buildTopLeft(): void {
-    const topLeft = document.createElement('div');
-    topLeft.className = 'hud-top-left';
+    const topLeft = el('div', 'hud-top-left');
 
-    // Line 1: <TEAM> · <CountryName> [(CPU)]   HP <hp>
-    const lineUnit = document.createElement('div');
-    lineUnit.className = 'hud-line-unit hud-outline';
+    this.unitCardEl = el('div', 'hud-unit-card');
+    this.unitFlagImg = el('img', 'hud-unit-flag');
+    this.unitFlagImg.alt = '';
 
-    this.unitNameSpan = document.createElement('span');
-    this.unitHpSpan = document.createElement('span');
-    this.unitHpSpan.className = 'hud-unit-hp';
+    const info = el('div', 'hud-unit-info');
 
-    this.unitPoisonBadgeSpan = document.createElement('span');
-    this.unitPoisonBadgeSpan.className = 'hud-poison-badge';
-    this.unitPoisonBadgeSpan.textContent = '☠';
-    this.unitPoisonBadgeSpan.title = 'Poisoned (-5 HP/turn)';
-    this.unitPoisonBadgeSpan.style.display = 'none';
+    // Name row: <CountryName> <TeamTag> + status badges
+    const lineUnit = el('div', 'hud-line-unit');
+    this.unitNameSpan = el('span', 'hud-unit-name hud-outline');
+    this.unitTeamSpan = el('span', 'hud-unit-team');
 
-    this.overchargeBadgeSpan = document.createElement('span');
-    this.overchargeBadgeSpan.className = 'hud-buff-badge hud-buff-overcharge';
-    this.overchargeBadgeSpan.textContent = '2× DMG';
-    this.overchargeBadgeSpan.title = 'Overcharge (2× outgoing damage this turn)';
-    this.overchargeBadgeSpan.style.display = 'none';
-
-    this.lowgBadgeSpan = document.createElement('span');
-    this.lowgBadgeSpan.className = 'hud-buff-badge hud-buff-lowg';
-    this.lowgBadgeSpan.textContent = 'LOW-G';
-    this.lowgBadgeSpan.title = 'Lunar Boots (halved gravity this turn)';
-    this.lowgBadgeSpan.style.display = 'none';
-
-    this.iceBadgeSpan = document.createElement('span');
-    this.iceBadgeSpan.className = 'hud-buff-badge hud-buff-ice';
-    this.iceBadgeSpan.textContent = '❄ ICE';
-    this.iceBadgeSpan.title = 'Permafrost Shell (invulnerable until next turn)';
-    this.iceBadgeSpan.style.display = 'none';
-
-    this.chuteArmedBadgeSpan = document.createElement('span');
-    this.chuteArmedBadgeSpan.className = 'hud-buff-badge hud-buff-chute';
-    this.chuteArmedBadgeSpan.textContent = 'CHUTE ARMED';
-    this.chuteArmedBadgeSpan.title = 'Glide Chute armed (auto-deploys when falling)';
-    this.chuteArmedBadgeSpan.style.display = 'none';
+    this.unitPoisonBadgeSpan = this.makeBadge('hud-poison-badge', '☠', 'Poisoned (-5 HP/turn)');
+    this.overchargeBadgeSpan = this.makeBadge(
+      'hud-buff-badge hud-buff-overcharge',
+      '2× DMG',
+      'Overcharge (2× outgoing damage this turn)',
+    );
+    this.lowgBadgeSpan = this.makeBadge(
+      'hud-buff-badge hud-buff-lowg',
+      'LOW-G',
+      'Lunar Boots (halved gravity this turn)',
+    );
+    this.iceBadgeSpan = this.makeBadge(
+      'hud-buff-badge hud-buff-ice',
+      '❄ ICE',
+      'Permafrost Shell (invulnerable until next turn)',
+    );
+    this.chuteArmedBadgeSpan = this.makeBadge(
+      'hud-buff-badge hud-buff-chute',
+      'CHUTE ARMED',
+      'Glide Chute armed (auto-deploys when falling)',
+    );
 
     lineUnit.appendChild(this.unitNameSpan);
-    lineUnit.appendChild(this.unitHpSpan);
+    lineUnit.appendChild(this.unitTeamSpan);
     lineUnit.appendChild(this.unitPoisonBadgeSpan);
     lineUnit.appendChild(this.overchargeBadgeSpan);
     lineUnit.appendChild(this.lowgBadgeSpan);
     lineUnit.appendChild(this.iceBadgeSpan);
     lineUnit.appendChild(this.chuteArmedBadgeSpan);
 
-    // Line 2: > <WeaponName> [(fuse Ns)]   x<count>
-    this.weaponLineEl = document.createElement('div');
-    this.weaponLineEl.className = 'hud-line-weapon hud-outline';
+    // HP bar row
+    const hpRow = el('div', 'hud-hp-row');
+    const hpTrack = el('div', 'hud-hp-track');
+    this.unitHpFillEl = el('div', 'hud-hp-fill');
+    hpTrack.appendChild(this.unitHpFillEl);
+    this.unitHpSpan = el('span', 'hud-unit-hp');
+    hpRow.appendChild(hpTrack);
+    hpRow.appendChild(this.unitHpSpan);
 
-    // Line 3: Weapon 1-line tip
-    this.tipLineEl = document.createElement('div');
-    this.tipLineEl.className = 'hud-line-tip hud-outline';
-
-    // Line 4: Wind N% + compact visual wind bar
-    const windRow = document.createElement('div');
-    windRow.className = 'hud-wind-row hud-outline';
-
-    this.windTextSpan = document.createElement('span');
-
-    const windTrack = document.createElement('div');
-    windTrack.className = 'hud-wind-bar-track';
-    this.windBarFillEl = document.createElement('div');
-    this.windBarFillEl.className = 'hud-wind-bar-fill';
-    windTrack.appendChild(this.windBarFillEl);
-
-    windRow.appendChild(this.windTextSpan);
-    windRow.appendChild(windTrack);
-
-    // Line 5: Team total HP summary in team colors
-    this.teamSummaryEl = document.createElement('div');
-    this.teamSummaryEl.className = 'hud-team-summary hud-outline';
-
-    // Collapsible controls legend toggled via tiny [?] button
-    const controlsWrap = document.createElement('div');
-    controlsWrap.className = 'hud-controls-wrap';
-
-    this.controlsToggleBtn = document.createElement('button');
-    this.controlsToggleBtn.type = 'button';
-    this.controlsToggleBtn.className = 'hud-controls-toggle hud-interactive';
-    this.controlsToggleBtn.textContent = '[?]';
-    this.controlsToggleBtn.title = 'Toggle controls legend';
-    this.controlsToggleBtn.setAttribute('aria-label', 'Toggle controls legend');
-    this.controlsToggleBtn.addEventListener('click', (e) => {
-      blurTarget(e);
-      this.controlsExpanded = !this.controlsExpanded;
-      this.controlsLegendEl.style.display = this.controlsExpanded ? 'flex' : 'none';
-    });
-
-    this.controlsLegendEl = document.createElement('div');
-    this.controlsLegendEl.className = 'hud-controls-legend hud-outline';
-    const ctrlLine1 = document.createElement('div');
-    ctrlLine1.textContent = '[WASD] roll  [J] jump  [Arrows] aim  [Space] hold to fire';
-    const ctrlLine2 = document.createElement('div');
-    ctrlLine2.textContent =
-      '[Tab] arsenal  [Q/E] weapon  [F] fuse/shape  [X] detach  [V] FPS  [C] cam  [Esc] menu';
-    this.controlsLegendEl.appendChild(ctrlLine1);
-    this.controlsLegendEl.appendChild(ctrlLine2);
-
-    controlsWrap.appendChild(this.controlsToggleBtn);
-    controlsWrap.appendChild(this.controlsLegendEl);
-
-    topLeft.appendChild(lineUnit);
-    topLeft.appendChild(this.weaponLineEl);
-    topLeft.appendChild(this.tipLineEl);
-    topLeft.appendChild(windRow);
-    topLeft.appendChild(this.teamSummaryEl);
-    topLeft.appendChild(controlsWrap);
-
+    info.appendChild(lineUnit);
+    info.appendChild(hpRow);
+    this.unitCardEl.appendChild(this.unitFlagImg);
+    this.unitCardEl.appendChild(info);
+    topLeft.appendChild(this.unitCardEl);
     this.root.appendChild(topLeft);
   }
 
   private buildTopCenter(): void {
-    const topCenter = document.createElement('div');
-    topCenter.className = 'hud-top-center';
+    const topCenter = el('div', 'hud-top-center');
 
-    this.roundBadgeEl = document.createElement('div');
-    this.roundBadgeEl.className = 'hud-round-badge hud-outline';
-    this.roundBadgeEl.textContent = 'Round 1';
+    this.roundBadgeEl = el('div', 'hud-round-badge', 'Round 1');
+    this.clockEl = el('div', 'hud-clock');
+    this.timerEl = el('div', 'hud-timer hud-outline', '45s');
+    this.clockEl.appendChild(this.timerEl);
 
-    this.timerEl = document.createElement('div');
-    this.timerEl.className = 'hud-timer hud-outline';
-    this.timerEl.textContent = '45s';
-
-    this.sdBannerEl = document.createElement('div');
+    this.sdBannerEl = el('div');
     this.sdBannerEl.style.display = 'none';
 
-    this.airstrikePromptEl = document.createElement('div');
-    this.airstrikePromptEl.className = 'hud-airstrike-prompt hud-outline';
-    this.airstrikePromptEl.textContent = 'Click island to drop Airstrike · [R] rotate sweep';
+    this.airstrikePromptEl = el(
+      'div',
+      'hud-airstrike-prompt',
+      'Click island to drop Airstrike · [R] rotate sweep',
+    );
     this.airstrikePromptEl.style.display = 'none';
 
     topCenter.appendChild(this.roundBadgeEl);
-    topCenter.appendChild(this.timerEl);
+    topCenter.appendChild(this.clockEl);
     topCenter.appendChild(this.sdBannerEl);
     topCenter.appendChild(this.airstrikePromptEl);
-
     this.root.appendChild(topCenter);
   }
 
+  private buildTopRight(): void {
+    const topRight = el('div', 'hud-top-right');
+
+    // Wind: compass dial + strength readout
+    const wind = el('div', 'hud-wind');
+    const dial = el('div', 'hud-wind-dial');
+    this.windArrowEl = el('div', 'hud-wind-arrow', '➜');
+    dial.appendChild(this.windArrowEl);
+
+    const windInfo = el('div', 'hud-wind-info');
+    windInfo.appendChild(el('span', 'hud-wind-label', 'Wind'));
+    this.windTextSpan = el('span', 'hud-wind-text');
+    const windTrack = el('div', 'hud-wind-bar-track');
+    this.windBarFillEl = el('div', 'hud-wind-bar-fill');
+    windTrack.appendChild(this.windBarFillEl);
+    windInfo.appendChild(this.windTextSpan);
+    windInfo.appendChild(windTrack);
+
+    wind.appendChild(dial);
+    wind.appendChild(windInfo);
+
+    // Collapsible keycap controls legend (collapsed by default to keep the view clear)
+    const controlsWrap = el('div', 'hud-controls-wrap');
+    this.controlsToggleBtn = el('button', 'hud-controls-toggle hud-interactive', '⌨ Controls');
+    this.controlsToggleBtn.type = 'button';
+    this.controlsToggleBtn.title = 'Toggle controls legend';
+    this.controlsToggleBtn.setAttribute('aria-label', 'Toggle controls legend');
+    this.controlsToggleBtn.setAttribute('aria-expanded', 'false');
+    this.controlsToggleBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      this.controlsExpanded = !this.controlsExpanded;
+      this.controlsLegendEl.style.display = this.controlsExpanded ? 'grid' : 'none';
+      this.controlsToggleBtn.classList.toggle('active', this.controlsExpanded);
+      this.controlsToggleBtn.setAttribute('aria-expanded', String(this.controlsExpanded));
+    });
+
+    this.controlsLegendEl = el('div', 'hud-controls-legend');
+    this.controlsLegendEl.style.display = 'none';
+    for (const [key, action] of CONTROLS_LEGEND) {
+      this.controlsLegendEl.appendChild(el('kbd', 'kbd', key));
+      this.controlsLegendEl.appendChild(el('span', 'hud-controls-action', action));
+    }
+
+    controlsWrap.appendChild(this.controlsToggleBtn);
+    controlsWrap.appendChild(this.controlsLegendEl);
+
+    topRight.appendChild(this.buildSystemRow());
+    topRight.appendChild(wind);
+    topRight.appendChild(controlsWrap);
+    this.root.appendChild(topRight);
+  }
+
   private buildFpsReticle(): void {
-    this.fpsReticleEl = document.createElement('div');
-    this.fpsReticleEl.className = 'fps-reticle';
+    this.fpsReticleEl = el('div', 'fps-reticle');
     this.fpsReticleEl.style.display = 'none';
 
-    const ring = document.createElement('div');
-    ring.className = 'fps-reticle-ring';
-
-    this.fpsChargeArcEl = document.createElement('div');
-    this.fpsChargeArcEl.className = 'fps-reticle-charge';
-
-    const tickTop = document.createElement('div');
-    tickTop.className = 'fps-tick fps-tick-top';
-    const tickBottom = document.createElement('div');
-    tickBottom.className = 'fps-tick fps-tick-bottom';
-    const tickLeft = document.createElement('div');
-    tickLeft.className = 'fps-tick fps-tick-left';
-    const tickRight = document.createElement('div');
-    tickRight.className = 'fps-tick fps-tick-right';
-    const dot = document.createElement('div');
-    dot.className = 'fps-reticle-dot';
-
+    const ring = el('div', 'fps-reticle-ring');
+    this.fpsChargeArcEl = el('div', 'fps-reticle-charge');
     ring.appendChild(this.fpsChargeArcEl);
-    ring.appendChild(tickTop);
-    ring.appendChild(tickBottom);
-    ring.appendChild(tickLeft);
-    ring.appendChild(tickRight);
-    ring.appendChild(dot);
+    for (const side of ['top', 'bottom', 'left', 'right']) {
+      ring.appendChild(el('div', `fps-tick fps-tick-${side}`));
+    }
+    ring.appendChild(el('div', 'fps-reticle-dot'));
 
-    const telemetry = document.createElement('div');
-    telemetry.className = 'fps-telemetry hud-outline';
-    this.fpsPitchEl = document.createElement('span');
-    this.fpsPitchEl.className = 'fps-pitch-readout';
-    this.fpsPitchEl.textContent = '+0°';
-    this.fpsWindEl = document.createElement('span');
-    this.fpsWindEl.className = 'fps-wind-readout';
-    this.fpsWindEl.textContent = '0%';
-    this.fpsRangeEl = document.createElement('span');
-    this.fpsRangeEl.className = 'fps-range-readout';
+    const telemetry = el('div', 'fps-telemetry hud-outline');
+    this.fpsPitchEl = el('span', 'fps-pitch-readout', '+0°');
+    this.fpsWindEl = el('span', 'fps-wind-readout', '0%');
+    this.fpsRangeEl = el('span', 'fps-range-readout');
     this.fpsRangeEl.style.display = 'none';
     telemetry.appendChild(this.fpsPitchEl);
     telemetry.appendChild(this.fpsWindEl);
     telemetry.appendChild(this.fpsRangeEl);
 
-    this.fpsHintEl = document.createElement('div');
-    this.fpsHintEl.className = 'fps-hint hud-outline';
-    this.fpsHintEl.textContent =
-      'Drag or [Arrows] aim · [Wheel] zoom · [Space] hold to fire · [V] exit FPS';
+    this.fpsHintEl = el(
+      'div',
+      'fps-hint hud-outline',
+      'Drag or [Arrows] aim · [Wheel] zoom · [Space] hold to fire · [V] exit FPS',
+    );
 
     this.fpsReticleEl.appendChild(ring);
     this.fpsReticleEl.appendChild(telemetry);
@@ -333,70 +450,78 @@ export class MatchHud {
     this.root.appendChild(this.fpsReticleEl);
   }
 
-  private buildBottomCenter(): void {
-    const bottomCenter = document.createElement('div');
-    bottomCenter.className = 'hud-bottom-center';
+  private buildBottomLeft(): void {
+    const bottomLeft = el('div', 'hud-bottom-left');
+    this.teamSummaryEl = el('div', 'hud-team-summary');
+    bottomLeft.appendChild(this.teamSummaryEl);
+    this.root.appendChild(bottomLeft);
+  }
 
-    // Floating 4-category 36-weapon Arsenal Drawer (toggled via [Tab] or Arsenal button)
-    this.arsenalDrawerEl = document.createElement('div');
-    this.arsenalDrawerEl.className = 'arsenal-drawer hud-interactive';
+  private selectFromUi(weaponId: WeaponId): void {
+    if (weaponId === 'jetpack' && this.jetpackActiveNow) {
+      this.callbacks.onDetachJetpack?.();
+      return;
+    }
+    if (weaponId === 'parachute' && this.parachuteActiveNow) {
+      this.callbacks.onDetachParachute?.();
+      return;
+    }
+    this.callbacks.onSelectWeapon(weaponId);
+  }
+
+  private buildBottomCenter(): void {
+    const bottomCenter = el('div', 'hud-bottom-center');
+    this.bottomCenterEl = bottomCenter;
+
+    // Arsenal drawer: one row per category, icon tiles, hover detail strip
+    this.arsenalDrawerEl = el('div', 'arsenal-drawer hud-interactive');
     this.arsenalDrawerEl.style.display = 'none';
 
-    const drawerTitle = document.createElement('div');
-    drawerTitle.className = 'arsenal-drawer-header';
-    drawerTitle.textContent = `ARSENAL (${WEAPON_ORDER.length}) · Click weapon or press [Tab] / [Esc] to close`;
-    this.arsenalDrawerEl.appendChild(drawerTitle);
+    const drawerHead = el('div', 'arsenal-drawer-header');
+    drawerHead.appendChild(el('span', 'arsenal-drawer-title', `Arsenal · ${WEAPON_ORDER.length}`));
+    const closeHint = el('span', 'arsenal-drawer-hint');
+    closeHint.appendChild(el('kbd', 'kbd', 'Tab'));
+    closeHint.appendChild(el('span', '', ' or '));
+    closeHint.appendChild(el('kbd', 'kbd', 'Esc'));
+    closeHint.appendChild(el('span', '', ' to close'));
+    drawerHead.appendChild(closeHint);
+    this.arsenalDrawerEl.appendChild(drawerHead);
 
-    const drawerGrid = document.createElement('div');
-    drawerGrid.className = 'arsenal-grid';
-
+    const drawerGrid = el('div', 'arsenal-grid');
     for (const cat of WEAPON_CATEGORIES) {
-      const catEl = document.createElement('div');
-      catEl.className = 'arsenal-category';
-      catEl.style.borderTopColor = cat.accent;
+      const catEl = el('div', 'arsenal-category');
+      catEl.style.borderLeftColor = cat.accent;
 
-      const catHead = document.createElement('div');
-      catHead.className = 'arsenal-cat-head';
-      catHead.textContent = cat.label;
+      const catHead = el('div', 'arsenal-cat-head', cat.label);
       catHead.style.color = cat.accent;
       catEl.appendChild(catHead);
 
-      const listEl = document.createElement('div');
-      listEl.className = 'arsenal-cat-list';
-
+      const listEl = el('div', 'arsenal-cat-list');
       for (const weaponId of cat.weapons) {
         const def = WEAPONS[weaponId];
-        const itemBtn = document.createElement('button');
+        const itemBtn = el('button', 'arsenal-item');
         itemBtn.type = 'button';
-        itemBtn.className = 'arsenal-item';
         itemBtn.dataset.weaponId = weaponId;
         itemBtn.title = `${def.name} — ${def.tip}`;
 
-        const nameSpan = document.createElement('span');
-        nameSpan.className = 'aitem-name';
-        nameSpan.textContent = def.name;
-
-        const ammoSpan = document.createElement('span');
-        ammoSpan.className = 'aitem-ammo';
-        ammoSpan.textContent = Number.isFinite(def.initialAmmo) ? String(def.initialAmmo) : '∞';
-
-        itemBtn.appendChild(nameSpan);
+        const ammoSpan = el('span', 'aitem-ammo', formatAmmo(def.initialAmmo));
+        itemBtn.appendChild(el('span', 'aitem-icon', WEAPON_ICONS[weaponId]));
+        itemBtn.appendChild(el('span', 'aitem-name', def.name));
         itemBtn.appendChild(ammoSpan);
 
         itemBtn.addEventListener('click', (e) => {
           blurTarget(e);
-          if (weaponId === 'jetpack' && this.jetpackActiveNow) {
-            this.callbacks.onDetachJetpack?.();
-            this.closeArsenalDrawer();
-            return;
-          }
-          if (weaponId === 'parachute' && this.parachuteActiveNow) {
-            this.callbacks.onDetachParachute?.();
-            this.closeArsenalDrawer();
-            return;
-          }
-          this.callbacks.onSelectWeapon(weaponId);
+          this.selectFromUi(weaponId);
           this.closeArsenalDrawer();
+        });
+        const hover = (): void => {
+          this.hoveredWeapon = weaponId;
+          this.renderArsenalDetail(weaponId);
+        };
+        itemBtn.addEventListener('mouseenter', hover);
+        itemBtn.addEventListener('focus', hover);
+        itemBtn.addEventListener('mouseleave', () => {
+          this.hoveredWeapon = null;
         });
 
         this.arsenalItems.set(weaponId, { button: itemBtn, ammoSpan });
@@ -406,147 +531,152 @@ export class MatchHud {
       catEl.appendChild(listEl);
       drawerGrid.appendChild(catEl);
     }
-
     this.arsenalDrawerEl.appendChild(drawerGrid);
 
+    const detail = el('div', 'arsenal-detail');
+    this.arsenalDetailIcon = el('span', 'arsenal-detail-icon');
+    this.arsenalDetailName = el('span', 'arsenal-detail-name');
+    this.arsenalDetailTip = el('span', 'arsenal-detail-tip');
+    detail.appendChild(this.arsenalDetailIcon);
+    detail.appendChild(this.arsenalDetailName);
+    detail.appendChild(this.arsenalDetailTip);
+    this.arsenalDrawerEl.appendChild(detail);
+
     // Hold-to-charge power / Fuel / Dig Timer meter
-    this.chargeWrapEl = document.createElement('div');
-    this.chargeWrapEl.className = 'charge-bar-wrap hidden-meter';
-    this.chargeFillEl = document.createElement('div');
-    this.chargeFillEl.className = 'charge-bar-fill';
+    this.chargeWrapEl = el('div', 'charge-bar-wrap hidden-meter');
+    this.chargeFillEl = el('div', 'charge-bar-fill');
     this.chargeWrapEl.appendChild(this.chargeFillEl);
 
-    const bottomRow = document.createElement('div');
-    bottomRow.className = 'hud-bottom-row';
+    // Equipped weapon card: icon + name/ammo + one-line tip
+    const weaponCard = el('div', 'hud-weapon-card');
+    this.weaponIconEl = el('span', 'hud-weapon-icon');
+    const weaponText = el('div', 'hud-weapon-text');
+    this.weaponLineEl = el('div', 'hud-line-weapon');
+    this.weaponNameSpan = el('span', 'hud-weapon-name');
+    this.weaponAmmoSpan = el('span', 'hud-weapon-ammo');
+    this.weaponLineEl.appendChild(this.weaponNameSpan);
+    this.weaponLineEl.appendChild(this.weaponAmmoSpan);
+    this.tipLineEl = el('div', 'hud-line-tip');
+    weaponText.appendChild(this.weaponLineEl);
+    weaponText.appendChild(this.tipLineEl);
+    weaponCard.appendChild(this.weaponIconEl);
+    weaponCard.appendChild(weaponText);
 
-    // Compact 8-slot quick weapon hotbar (1-8)
-    const hotbar = document.createElement('div');
-    hotbar.className = 'weapon-hotbar hud-interactive';
-
+    // 8-slot quick weapon hotbar (1-8)
+    const hotbar = el('div', 'weapon-hotbar hud-interactive');
     QUICK_BAR_WEAPONS.forEach((weaponId, idx) => {
       const def = WEAPONS[weaponId];
-      const btn = document.createElement('button');
+      const btn = el('button', 'weapon-slot');
       btn.type = 'button';
-      btn.className = 'weapon-slot';
       btn.dataset.weaponId = weaponId;
       btn.title = `${idx + 1}. ${def.name} — ${def.tip}`;
 
-      const topRow = document.createElement('div');
-      topRow.className = 'wslot-top';
-
-      const keySpan = document.createElement('span');
-      keySpan.textContent = String(idx + 1);
-
-      const ammoSpan = document.createElement('span');
-      ammoSpan.textContent = Number.isFinite(def.initialAmmo) ? String(def.initialAmmo) : '∞';
-
-      topRow.appendChild(keySpan);
+      const topRow = el('div', 'wslot-top');
+      const ammoSpan = el('span', 'wslot-ammo', formatAmmo(def.initialAmmo));
+      topRow.appendChild(el('span', 'wslot-key', String(idx + 1)));
       topRow.appendChild(ammoSpan);
 
-      const nameSpan = document.createElement('div');
-      nameSpan.className = 'wslot-name';
-      nameSpan.textContent = def.shortName;
-
       btn.appendChild(topRow);
-      btn.appendChild(nameSpan);
+      btn.appendChild(el('div', 'wslot-icon', WEAPON_ICONS[weaponId]));
+      btn.appendChild(el('div', 'wslot-name', def.shortName));
 
       btn.addEventListener('click', (e) => {
         blurTarget(e);
-        if (weaponId === 'jetpack' && this.jetpackActiveNow) {
-          this.callbacks.onDetachJetpack?.();
-          return;
-        }
-        if (weaponId === 'parachute' && this.parachuteActiveNow) {
-          this.callbacks.onDetachParachute?.();
-          return;
-        }
-        this.callbacks.onSelectWeapon(weaponId);
+        this.selectFromUi(weaponId);
       });
 
       this.weaponSlots.set(weaponId, { button: btn, ammoSpan });
       hotbar.appendChild(btn);
     });
 
-    // Quick action buttons
-    const actions = document.createElement('div');
-    actions.className = 'hud-actions hud-interactive';
+    bottomCenter.appendChild(this.arsenalDrawerEl);
+    bottomCenter.appendChild(this.chargeWrapEl);
+    bottomCenter.appendChild(weaponCard);
+    bottomCenter.appendChild(hotbar);
+    this.root.appendChild(bottomCenter);
+  }
 
-    this.arsenalToggleBtn = document.createElement('button');
-    this.arsenalToggleBtn.type = 'button';
-    this.arsenalToggleBtn.className = 'btn hud-action-btn arsenal-toggle-btn';
-    this.arsenalToggleBtn.textContent = 'Arsenal [Tab]';
-    this.arsenalToggleBtn.title = `Open full ${WEAPON_ORDER.length}-weapon Arsenal drawer [Tab]`;
-    this.arsenalToggleBtn.addEventListener('click', (e) => {
+  private makeAction(
+    icon: string,
+    label: string,
+    key: string | null,
+    className: string,
+    onClick: () => void,
+  ): ActionButton {
+    const btn = el('button', `hud-action-btn ${className}`.trim());
+    btn.type = 'button';
+    const iconEl = el('span', 'hab-icon', icon);
+    btn.appendChild(iconEl);
+    const labelEl = el('span', 'hab-label', label);
+    btn.appendChild(labelEl);
+    if (key) btn.appendChild(el('kbd', 'kbd', key));
+    btn.addEventListener('click', (e) => {
       blurTarget(e);
-      this.toggleArsenalDrawer();
+      onClick();
     });
+    return { btn, icon: iconEl, label: labelEl };
+  }
 
-    this.camBtn = document.createElement('button');
-    this.camBtn.type = 'button';
-    this.camBtn.className = 'btn hud-action-btn';
-    this.camBtn.textContent = '[C] Cam: Tabletop';
-    this.camBtn.addEventListener('click', (e) => {
-      blurTarget(e);
-      this.callbacks.onToggleCamera();
-    });
+  private buildBottomRight(): void {
+    const actions = el('div', 'hud-bottom-right hud-actions hud-interactive');
 
-    this.fpsBtn = document.createElement('button');
-    this.fpsBtn.type = 'button';
-    this.fpsBtn.className = 'btn hud-action-btn';
-    this.fpsBtn.textContent = '[V] FPS Aim';
-    this.fpsBtn.addEventListener('click', (e) => {
-      blurTarget(e);
+    this.arsenalToggle = this.makeAction('🧰', 'Arsenal', 'Tab', 'arsenal-toggle-btn', () =>
+      this.toggleArsenalDrawer(),
+    );
+    this.arsenalToggle.btn.title = `Open full ${WEAPON_ORDER.length}-weapon Arsenal [Tab]`;
+
+    const skip = this.makeAction('⏭', 'Skip turn', null, 'hud-skip-btn', () =>
+      this.callbacks.onSkipTurn(),
+    );
+    this.skipBtn = skip.btn;
+    this.skipBtn.title = 'Skip turn [Backspace]';
+
+    actions.appendChild(this.arsenalToggle.btn);
+    actions.appendChild(this.skipBtn);
+    this.root.appendChild(actions);
+  }
+
+  /** Camera / FPS / audio / menu: system controls live top-right, away from the weapon hotbar. */
+  private buildSystemRow(): HTMLDivElement {
+    const row = el('div', 'hud-system-row hud-interactive');
+
+    this.camAction = this.makeAction('🎥', 'Tabletop', 'C', '', () =>
+      this.callbacks.onToggleCamera(),
+    );
+    this.camAction.btn.title = 'Cycle camera [C]';
+
+    this.fpsAction = this.makeAction('🎯', 'FPS Aim', 'V', '', () => {
       if (this.callbacks.onToggleFps) {
         this.callbacks.onToggleFps();
       } else {
         this.callbacks.onToggleCamera();
       }
     });
+    this.fpsAction.btn.title = 'First-person aim [V]';
 
-    this.skipBtn = document.createElement('button');
-    this.skipBtn.type = 'button';
-    this.skipBtn.className = 'btn hud-action-btn';
-    this.skipBtn.textContent = 'Skip';
-    this.skipBtn.addEventListener('click', (e) => {
-      blurTarget(e);
-      this.callbacks.onSkipTurn();
-    });
+    this.muteAction = this.makeAction('🔊', '', null, 'hud-icon-btn', () =>
+      this.callbacks.onToggleMute(),
+    );
+    this.muteAction.btn.title = 'Toggle Mute';
+    this.muteAction.btn.setAttribute('aria-label', 'Toggle Mute');
 
-    this.muteBtn = document.createElement('button');
-    this.muteBtn.type = 'button';
-    this.muteBtn.className = 'btn hud-action-btn';
-    this.muteBtn.textContent = '🔊';
-    this.muteBtn.title = 'Toggle Mute';
-    this.muteBtn.setAttribute('aria-label', 'Toggle Mute');
-    this.muteBtn.addEventListener('click', (e) => {
-      blurTarget(e);
-      this.callbacks.onToggleMute();
-    });
+    const pause = this.makeAction('☰', 'Menu', 'Esc', '', () => this.callbacks.onOpenPause());
+    this.pauseBtn = pause.btn;
 
-    this.pauseBtn = document.createElement('button');
-    this.pauseBtn.type = 'button';
-    this.pauseBtn.className = 'btn hud-action-btn';
-    this.pauseBtn.textContent = 'Menu [Esc]';
-    this.pauseBtn.addEventListener('click', (e) => {
-      blurTarget(e);
-      this.callbacks.onOpenPause();
-    });
+    row.appendChild(this.camAction.btn);
+    row.appendChild(this.fpsAction.btn);
+    row.appendChild(this.muteAction.btn);
+    row.appendChild(this.pauseBtn);
+    return row;
+  }
 
-    actions.appendChild(this.arsenalToggleBtn);
-    actions.appendChild(this.camBtn);
-    actions.appendChild(this.fpsBtn);
-    actions.appendChild(this.skipBtn);
-    actions.appendChild(this.muteBtn);
-    actions.appendChild(this.pauseBtn);
-
-    bottomRow.appendChild(hotbar);
-    bottomRow.appendChild(actions);
-
-    bottomCenter.appendChild(this.arsenalDrawerEl);
-    bottomCenter.appendChild(this.chargeWrapEl);
-    bottomCenter.appendChild(bottomRow);
-
-    this.root.appendChild(bottomCenter);
+  private renderArsenalDetail(weaponId: WeaponId): void {
+    if (this.arsenalDetailId === weaponId) return;
+    this.arsenalDetailId = weaponId;
+    const def = WEAPONS[weaponId];
+    this.arsenalDetailIcon.textContent = WEAPON_ICONS[weaponId];
+    this.arsenalDetailName.textContent = def.name;
+    this.arsenalDetailTip.textContent = def.tip;
   }
 
   private ensureTeamSummaryNodes(engine: MatchEngine): void {
@@ -559,29 +689,30 @@ export class MatchHud {
     this.teamSummaryNodes = [];
     this.teamSummaryEl.innerHTML = '';
 
-    engine.teams.forEach((team, idx) => {
-      if (idx > 0) {
-        const sep = document.createElement('span');
-        sep.className = 'hud-team-sep';
-        sep.textContent = '|';
-        this.teamSummaryEl.appendChild(sep);
-      }
+    // All bars share one scale (largest starting roster) so team sizes compare honestly.
+    const largestRoster = Math.max(
+      1,
+      ...engine.teams.map((t) => engine.units.filter((u) => u.teamIndex === t.index).length),
+    );
+    this.teamBarScale = largestRoster * UNIT_START_HP;
 
-      const item = document.createElement('span');
-      item.style.color = team.color;
+    for (const team of engine.teams) {
+      const row = el('div', 'hud-team-row');
+      const name = el('span', 'htr-name hud-outline', team.name);
+      name.style.borderLeftColor = team.color;
+      const track = el('div', 'htr-track');
+      const fill = el('div', 'htr-fill');
+      fill.style.backgroundColor = team.color;
+      track.appendChild(fill);
+      const hpSpan = el('span', 'htr-hp', '0');
 
-      const nameNode = document.createElement('span');
-      nameNode.textContent = `${team.name} `;
+      row.appendChild(name);
+      row.appendChild(track);
+      row.appendChild(hpSpan);
+      this.teamSummaryEl.appendChild(row);
 
-      const hpNode = document.createElement('span');
-      hpNode.textContent = '0';
-
-      item.appendChild(nameNode);
-      item.appendChild(hpNode);
-      this.teamSummaryEl.appendChild(item);
-
-      this.teamSummaryNodes.push({ teamIndex: team.index, hpSpan: hpNode });
-    });
+      this.teamSummaryNodes.push({ teamIndex: team.index, row, fill, hpSpan });
+    }
   }
 
   show(): void {
@@ -596,13 +727,16 @@ export class MatchHud {
   toggleArsenalDrawer(): boolean {
     this.arsenalOpen = !this.arsenalOpen;
     this.arsenalDrawerEl.style.display = this.arsenalOpen ? 'flex' : 'none';
+    this.bottomCenterEl.classList.toggle('arsenal-open', this.arsenalOpen);
     return this.arsenalOpen;
   }
 
   closeArsenalDrawer(): void {
     if (!this.arsenalOpen) return;
     this.arsenalOpen = false;
+    this.hoveredWeapon = null;
     this.arsenalDrawerEl.style.display = 'none';
+    this.bottomCenterEl.classList.remove('arsenal-open');
   }
 
   isArsenalDrawerOpen(): boolean {
@@ -625,18 +759,32 @@ export class MatchHud {
       viewerTeam !== null &&
       activeUnit !== null &&
       !engine.fog.isUnitVisibleToTeam(viewerTeam, activeUnit);
+    const teamColor = activeTeam ? activeTeam.color : '#ffffff';
 
-    // Top-left Line 1: <TEAM> · <CountryName> [(CPU)]   HP <hp>
-    const teamLabel = activeTeam ? activeTeam.name : 'Team';
+    // Active unit card: flag, name, team tag, HP bar, status badges
     const unitLabel = isActiveHiddenByFog ? 'Hidden' : activeUnit ? activeUnit.name : '—';
-    const cpuTag = isCpuTurn ? ' (CPU)' : '';
-    this.unitNameSpan.textContent = `${teamLabel} · ${unitLabel}${cpuTag}`;
-    this.unitNameSpan.style.color = activeTeam ? activeTeam.color : '#ffffff';
-    this.unitHpSpan.textContent = isActiveHiddenByFog
-      ? 'HP ???'
-      : activeUnit
-        ? `HP ${Math.max(0, Math.ceil(activeUnit.hp))}`
-        : '';
+    this.unitNameSpan.textContent = unitLabel;
+    this.unitTeamSpan.textContent = `${activeTeam ? activeTeam.name : 'Team'}${isCpuTurn ? ' · CPU' : ''}`;
+    this.unitTeamSpan.style.backgroundColor = teamColor;
+    this.unitCardEl.style.borderColor = teamColor;
+
+    const flagNation = !isActiveHiddenByFog && activeUnit ? activeUnit.nationId : '';
+    if (flagNation !== this.unitFlagNationId) {
+      this.unitFlagNationId = flagNation;
+      const url = flagNation ? safeMiniFlagUrl(flagNation) : '';
+      this.unitFlagImg.src = url;
+      this.unitFlagImg.style.visibility = url ? 'visible' : 'hidden';
+      this.turnBannerFlag.src = url;
+      this.turnBannerFlag.style.visibility = url ? 'visible' : 'hidden';
+    }
+
+    const hp = activeUnit ? Math.max(0, Math.ceil(activeUnit.hp)) : 0;
+    this.unitHpSpan.textContent = isActiveHiddenByFog ? '???' : activeUnit ? `${hp} HP` : '';
+    this.unitHpFillEl.style.width = isActiveHiddenByFog
+      ? '0%'
+      : `${Math.round(clamp(hp / UNIT_START_HP, 0, 1) * 100)}%`;
+    this.unitHpFillEl.classList.toggle('low', hp <= 35);
+
     const showPoisonBadge =
       !isActiveHiddenByFog && Boolean(activeUnit && activeUnit.alive && activeUnit.poisoned);
     this.unitPoisonBadgeSpan.style.display = showPoisonBadge ? 'inline-flex' : 'none';
@@ -653,44 +801,67 @@ export class MatchHud {
         ? 'inline-flex'
         : 'none';
 
-    // Top-left Line 2 & 3: Weapon details + tip
+    // Turn banner during the intro beat (CSS animates it in each time it appears)
+    if (engine.phase === 'TURN_INTRO' && activeTeam) {
+      this.turnBannerEl.style.display = 'flex';
+      this.turnBannerEl.style.borderColor = teamColor;
+      this.turnBannerName.textContent = isActiveHiddenByFog ? activeTeam.name : unitLabel;
+      this.turnBannerSub.textContent = isCpuTurn
+        ? `${activeTeam.name} · CPU turn`
+        : `${activeTeam.name} · Your turn!`;
+      this.turnBannerSub.style.backgroundColor = teamColor;
+    } else {
+      this.turnBannerEl.style.display = 'none';
+    }
+
+    // Equipped weapon card
     const weaponId = engine.selectedWeapon;
     const weaponDef = WEAPONS[weaponId];
     const ammo = activeTeam ? activeTeam.ammo[weaponId] : 0;
 
     let fuseText = '';
     if (weaponId === 'dynamite' || weaponId === 'holy_grenade') {
-      fuseText = ` (fuse ${weaponDef.defaultFuse}s)`;
+      fuseText = ` · fuse ${weaponDef.defaultFuse}s`;
     } else if (weaponDef.hasFuse) {
-      fuseText = ` (fuse ${engine.fuseSeconds}s)`;
+      fuseText = ` · fuse ${engine.fuseSeconds}s`;
     }
 
     const ammoText =
       weaponId === 'shotgun'
         ? `${engine.shotgunShotsLeft}/${weaponDef.shotsPerTurn} shots`
-        : `x${Number.isFinite(ammo) ? ammo : '∞'}`;
+        : `×${formatAmmo(ammo)}`;
 
-    this.weaponLineEl.textContent = isActiveHiddenByFog
-      ? '> ??? (Shrouded in Fog)'
-      : `> ${weaponDef.name}${fuseText}   ${ammoText}`;
+    this.weaponIconEl.textContent = isActiveHiddenByFog ? '❔' : WEAPON_ICONS[weaponId];
+    this.weaponNameSpan.textContent = isActiveHiddenByFog
+      ? '??? (Shrouded in Fog)'
+      : `${weaponDef.name}${fuseText}`;
+    this.weaponAmmoSpan.textContent = isActiveHiddenByFog ? '' : ammoText;
     this.tipLineEl.textContent = isActiveHiddenByFog
       ? 'Enemy movement hidden outside your allied vision.'
       : weaponDef.tip;
 
-    // Top-left Line 4: Wind
+    // Wind dial: arrow points the way the wind blows (+X = east/right, +Z = south/down)
     const windPct = Math.round(clamp((engine.wind.strength / MAX_WIND_STRENGTH) * 100, 0, 100));
     const windDir = formatWindDirection(engine.wind.x, engine.wind.z, windPct);
-    this.windTextSpan.textContent = `Wind ${windPct}% ${windDir}`;
+    this.windTextSpan.textContent = `${windPct}% ${windDir}`;
     this.windBarFillEl.style.width = `${windPct}%`;
+    const windDeg = Math.round((Math.atan2(engine.wind.z, engine.wind.x) * 180) / Math.PI);
+    this.windArrowEl.style.transform = `rotate(${windDeg}deg)`;
+    this.windArrowEl.style.opacity = windPct > 0 ? '1' : '0.2';
 
-    // Top-left Line 5: Team total HP summary
+    // Team health bars (bottom-left)
     this.ensureTeamSummaryNodes(engine);
     for (const node of this.teamSummaryNodes) {
-      node.hpSpan.textContent = String(Math.max(0, Math.ceil(engine.getTeamTotalHp(node.teamIndex))));
+      const teamHp = Math.max(0, Math.ceil(engine.getTeamTotalHp(node.teamIndex)));
+      node.hpSpan.textContent = String(teamHp);
+      node.fill.style.width = `${Math.round(clamp(teamHp / this.teamBarScale, 0, 1) * 100)}%`;
+      node.row.classList.toggle('active', node.teamIndex === engine.activeTeamIndex);
+      node.row.classList.toggle('eliminated', teamHp <= 0);
     }
 
-    // Top-center: Round, Timer / Phase status, Sudden Death, Airstrike prompt
+    // Top-center: Round, Timer / Phase status, Sudden Death, contextual prompt
     this.roundBadgeEl.textContent = `Round ${engine.roundNumber}`;
+    this.clockEl.style.borderColor = teamColor;
 
     this.timerEl.classList.remove('hud-timer-urgent', 'hud-timer-retreat', 'hud-timer-cpu');
     if (engine.phase === 'RETREAT') {
@@ -782,7 +953,7 @@ export class MatchHud {
       this.airstrikePromptEl.style.display = 'none';
     }
 
-    // Bottom-center: Charge power / Fuel / Dig Timer meter
+    // Charge power / Fuel / Dig Timer meter
     this.chargeFillEl.classList.remove('fuel-mode', 'dig-mode');
     if (activeTool?.kind === 'jetpack') {
       const fuelRatio = activeTool.maxFuel > 0 ? clamp(activeTool.fuel / activeTool.maxFuel, 0, 1) : 0;
@@ -812,8 +983,11 @@ export class MatchHud {
     ) {
       this.closeArsenalDrawer();
     }
+    if (this.arsenalOpen) {
+      this.renderArsenalDetail(this.hoveredWeapon ?? weaponId);
+    }
 
-    // Bottom-center: Weapon hotbar & Arsenal drawer states (mutated in-place, never recreated)
+    // Weapon hotbar & Arsenal drawer states (mutated in-place, never recreated)
     const shotgunLocked =
       engine.phase === 'ACTING' &&
       engine.selectedWeapon === 'shotgun' &&
@@ -848,7 +1022,7 @@ export class MatchHud {
         ((shotgunLocked && id !== 'shotgun') || switchBlockedByPhase || isFreeActionSpent) &&
         !isDetachSlot;
 
-      slot.ammoSpan.textContent = Number.isFinite(slotAmmo) ? String(slotAmmo) : '∞';
+      slot.ammoSpan.textContent = formatAmmo(slotAmmo);
       slot.button.classList.toggle('active', isActive || isDetachSlot);
       slot.button.classList.toggle('empty', isEmpty);
       slot.button.classList.toggle(
@@ -867,16 +1041,16 @@ export class MatchHud {
       if (item) syncSlotNode(id, item);
     }
 
-    // Highlight Arsenal toggle button with short-name badge when a non-quick-bar weapon is equipped
+    // Arsenal toggle carries the equipped weapon's short name when it isn't on the hotbar
     const equippedOutsideQuickBar = !QUICK_BAR_SET.has(weaponId);
     if (equippedOutsideQuickBar) {
-      this.arsenalToggleBtn.textContent = `Arsenal · ${weaponDef.shortName}`;
-      this.arsenalToggleBtn.classList.add('active');
+      this.arsenalToggle.label.textContent = `Arsenal · ${weaponDef.shortName}`;
+      this.arsenalToggle.btn.classList.add('active');
     } else {
-      this.arsenalToggleBtn.textContent = this.arsenalOpen ? 'Arsenal [Tab] ▾' : 'Arsenal [Tab]';
-      this.arsenalToggleBtn.classList.toggle('active', this.arsenalOpen);
+      this.arsenalToggle.label.textContent = 'Arsenal';
+      this.arsenalToggle.btn.classList.toggle('active', this.arsenalOpen);
     }
-    this.arsenalToggleBtn.disabled = isCpuTurn;
+    this.arsenalToggle.btn.disabled = isCpuTurn;
 
     // Center FPS Aim reticle overlay
     const showFpsReticle = fpsActive && !isCpuTurn && engine.phase === 'ACTING' && activeUnit !== null;
@@ -902,16 +1076,12 @@ export class MatchHud {
       }
     }
 
-    // Quick action buttons
-    this.camBtn.textContent =
-      camMode === 'fps'
-        ? '[C] Cam: FPS'
-        : camMode === 'behind'
-          ? '[C] Cam: Behind'
-          : '[C] Cam: Tabletop';
-    this.fpsBtn.classList.toggle('active', camMode === 'fps');
-    this.fpsBtn.textContent = camMode === 'fps' ? '[V] Exit FPS' : '[V] FPS Aim';
-    this.fpsBtn.disabled =
+    // Action buttons
+    this.camAction.label.textContent =
+      camMode === 'fps' ? 'FPS' : camMode === 'behind' ? 'Behind' : 'Tabletop';
+    this.fpsAction.btn.classList.toggle('active', camMode === 'fps');
+    this.fpsAction.label.textContent = camMode === 'fps' ? 'Exit FPS' : 'FPS Aim';
+    this.fpsAction.btn.disabled =
       isCpuTurn ||
       activeTool?.kind === 'critter_control' ||
       engine.selectedWeapon === 'airstrike' ||
@@ -920,8 +1090,8 @@ export class MatchHud {
       engine.selectedWeapon === 'girder';
     this.skipBtn.disabled =
       isCpuTurn || (engine.phase !== 'ACTING' && engine.phase !== 'TURN_INTRO');
-    this.muteBtn.textContent = muted ? '🔇' : '🔊';
-    this.muteBtn.title = muted ? 'Unmute Audio' : 'Mute Audio';
+    this.muteAction.icon.textContent = muted ? '🔇' : '🔊';
+    this.muteAction.btn.title = muted ? 'Unmute Audio' : 'Mute Audio';
   }
 
   dispose(): void {

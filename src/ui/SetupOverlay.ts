@@ -230,6 +230,8 @@ export class SetupOverlay {
   private teamListEl!: HTMLDivElement;
   private addTeamBtn!: HTMLButtonElement;
   private footerHintEl!: HTMLDivElement;
+  private menuEl!: HTMLDivElement;
+  private lobbyEl!: HTMLDivElement;
 
   constructor(parent: HTMLElement, callbacks: SetupOverlayCallbacks) {
     this.parent = parent;
@@ -245,70 +247,40 @@ export class SetupOverlay {
   }
 
   private buildDom(): void {
+    this.root.appendChild(this.buildMainMenu());
+
     const container = document.createElement('div');
     container.className = 'panel-card setup-container';
+    this.lobbyEl = container;
+    this.lobbyEl.style.display = 'none';
 
-    // Top Hero Header
+    // Lobby header: back to main menu + title
     const header = document.createElement('div');
     header.className = 'setup-header';
 
-    const titleWrap = document.createElement('div');
-    titleWrap.className = 'setup-title-wrap';
+    const backBtn = document.createElement('button');
+    backBtn.type = 'button';
+    backBtn.className = 'btn btn-sm setup-back-btn';
+    backBtn.textContent = '← Back';
+    backBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      this.showView('menu');
+    });
 
     const title = document.createElement('h1');
-    title.className = 'setup-title hud-outline';
-    title.textContent = 'COUNTRYBALL WARFARE 3D';
+    title.className = 'setup-lobby-title hud-outline';
+    title.textContent = 'Custom Match';
 
-    const subtitle = document.createElement('div');
-    subtitle.className = 'setup-subtitle';
-    subtitle.textContent = 'Destructible 3D voxel islands · Turn-based countryball artillery';
-
-    titleWrap.appendChild(title);
-    titleWrap.appendChild(subtitle);
-
-    const headerActions = document.createElement('div');
-    headerActions.className = 'setup-header-actions';
-
-    const editorBtn = document.createElement('button');
-    editorBtn.type = 'button';
-    editorBtn.className = 'btn setup-editor-btn';
-    editorBtn.textContent = '🛠 Level Editor';
-    editorBtn.title = 'Build and edit custom 3D voxel islands';
-    editorBtn.addEventListener('click', (e) => {
-      blurTarget(e);
-      this.clearSeedDebounce();
-      this.clearCustomMapNotice();
-      this.callbacks.onOpenEditor?.();
-    });
-
-    const quickPlayBtn = document.createElement('button');
-    quickPlayBtn.type = 'button';
-    quickPlayBtn.className = 'btn btn-primary setup-quickplay-btn';
-    quickPlayBtn.textContent = 'Quick Play (Human vs. CPU)';
-    quickPlayBtn.addEventListener('click', (e) => {
-      blurTarget(e);
-      this.clearSeedDebounce();
-      this.clearCustomMapNotice();
-      const base = this.getCurrentConfig();
-      this.callbacks.onStartMatch({
-        ...base,
-        teams: createQuickPlayTeams(),
-      });
-    });
-
-    headerActions.appendChild(editorBtn);
-    headerActions.appendChild(quickPlayBtn);
-
-    header.appendChild(titleWrap);
-    header.appendChild(headerActions);
+    header.appendChild(backBtn);
+    header.appendChild(title);
     container.appendChild(header);
 
-    // Main 2-column grid
+    // Main 2-column grid: teams first (the stars of the show), then map & rules
     const grid = document.createElement('div');
     grid.className = 'setup-grid';
 
-    grid.appendChild(this.buildMapRulesSection());
     grid.appendChild(this.buildTeamBuilderSection());
+    grid.appendChild(this.buildMapRulesSection());
 
     container.appendChild(grid);
 
@@ -322,8 +294,8 @@ export class SetupOverlay {
 
     const startBtn = document.createElement('button');
     startBtn.type = 'button';
-    startBtn.className = 'btn btn-primary setup-start-btn';
-    startBtn.textContent = 'Start Custom Match';
+    startBtn.className = 'btn btn-primary btn-lg setup-start-btn';
+    startBtn.textContent = 'Start Match';
     startBtn.addEventListener('click', (e) => {
       blurTarget(e);
       this.clearSeedDebounce();
@@ -338,6 +310,96 @@ export class SetupOverlay {
     this.root.appendChild(container);
   }
 
+  private buildMainMenu(): HTMLElement {
+    const menu = document.createElement('div');
+    menu.className = 'setup-menu';
+    this.menuEl = menu;
+
+    const logo = document.createElement('h1');
+    logo.className = 'setup-title';
+    const logoTop = document.createElement('span');
+    logoTop.className = 'setup-title-top hud-outline';
+    logoTop.textContent = 'Countryball';
+    const logoBottom = document.createElement('span');
+    logoBottom.className = 'setup-title-bottom hud-outline';
+    logoBottom.textContent = 'Warfare 3D';
+    logo.appendChild(logoTop);
+    logo.appendChild(logoBottom);
+
+    const subtitle = document.createElement('div');
+    subtitle.className = 'setup-subtitle';
+    subtitle.textContent = 'Destructible voxel islands · Turn-based countryball artillery';
+
+    const buttons = document.createElement('div');
+    buttons.className = 'setup-menu-buttons';
+
+    const menuButton = (className: string, label: string, sub: string): HTMLButtonElement => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `btn menu-btn ${className}`;
+      const labelEl = document.createElement('span');
+      labelEl.className = 'menu-btn-label';
+      labelEl.textContent = label;
+      const subEl = document.createElement('span');
+      subEl.className = 'menu-btn-sub';
+      subEl.textContent = sub;
+      btn.appendChild(labelEl);
+      btn.appendChild(subEl);
+      buttons.appendChild(btn);
+      return btn;
+    };
+
+    const quickPlayBtn = menuButton(
+      'btn-primary setup-quickplay-btn',
+      '▶ Quick Play',
+      'You vs CPU · Allies vs Axis, 4 on 4',
+    );
+    quickPlayBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      this.clearSeedDebounce();
+      this.clearCustomMapNotice();
+      const base = this.getCurrentConfig();
+      this.callbacks.onStartMatch({
+        ...base,
+        teams: createQuickPlayTeams(),
+      });
+    });
+
+    const customBtn = menuButton(
+      'setup-custom-btn',
+      '⚔ Custom Match',
+      'Pick teams, countryballs, island & rules',
+    );
+    customBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      this.showView('lobby');
+    });
+
+    const editorBtn = menuButton(
+      'setup-editor-btn',
+      '🛠 Level Editor',
+      'Sculpt and save your own voxel island',
+    );
+    editorBtn.title = 'Build and edit custom 3D voxel islands';
+    editorBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      this.clearSeedDebounce();
+      this.clearCustomMapNotice();
+      this.callbacks.onOpenEditor?.();
+    });
+
+    menu.appendChild(logo);
+    menu.appendChild(subtitle);
+    menu.appendChild(buttons);
+    return menu;
+  }
+
+  private showView(view: 'menu' | 'lobby'): void {
+    this.menuEl.style.display = view === 'menu' ? 'flex' : 'none';
+    this.lobbyEl.style.display = view === 'lobby' ? 'flex' : 'none';
+    this.root.classList.toggle('setup-overlay-lobby', view === 'lobby');
+  }
+
   private buildMapRulesSection(): HTMLElement {
     const section = document.createElement('section');
     section.className = 'setup-section';
@@ -346,7 +408,7 @@ export class SetupOverlay {
     head.className = 'setup-section-head';
     const heading = document.createElement('h2');
     heading.className = 'setup-section-title';
-    heading.textContent = 'Map & Rules';
+    heading.textContent = 'Island';
     head.appendChild(heading);
     section.appendChild(head);
 
@@ -548,6 +610,11 @@ export class SetupOverlay {
     section.appendChild(this.proceduralFieldsEl);
 
     // Turn Timer & Sudden Death Round
+    const rulesHeading = document.createElement('h3');
+    rulesHeading.className = 'setup-subsection-title';
+    rulesHeading.textContent = 'Rules';
+    section.appendChild(rulesHeading);
+
     const rulesRow = document.createElement('div');
     rulesRow.className = 'setup-rules-row';
 
@@ -613,13 +680,13 @@ export class SetupOverlay {
 
     this.oneHpCheckbox = document.createElement('input');
     this.oneHpCheckbox.type = 'checkbox';
+    this.oneHpCheckbox.className = 'toggle-switch';
     this.oneHpCheckbox.checked = this.suddenDeathOneHp;
     this.oneHpCheckbox.addEventListener('change', () => {
       this.suddenDeathOneHp = this.oneHpCheckbox.checked;
     });
 
-    const oneHpText = document.createElement('span');
-    oneHpText.textContent = '1 HP Sudden Death (drop all balls to 1 HP when water rises)';
+    const oneHpText = this.buildToggleText('1 HP Sudden Death', 'Every ball drops to 1 HP when the water rises');
 
     oneHpRow.appendChild(this.oneHpCheckbox);
     oneHpRow.appendChild(oneHpText);
@@ -631,14 +698,14 @@ export class SetupOverlay {
 
     this.fogCheckbox = document.createElement('input');
     this.fogCheckbox.type = 'checkbox';
+    this.fogCheckbox.className = 'toggle-switch';
     this.fogCheckbox.checked = this.fogOfWar;
     this.fogCheckbox.addEventListener('change', () => {
       this.fogOfWar = this.fogCheckbox.checked;
       this.syncMapAndRulesDom();
     });
 
-    const fogText = document.createElement('span');
-    fogText.textContent = 'Fog of War (shared allied vision + high-ground bonus)';
+    const fogText = this.buildToggleText('Fog of War', 'Shared allied vision · high ground sees farther');
 
     fogRow.appendChild(this.fogCheckbox);
     fogRow.appendChild(fogText);
@@ -672,6 +739,20 @@ export class SetupOverlay {
     section.appendChild(visionField);
 
     return section;
+  }
+
+  private buildToggleText(title: string, hint: string): HTMLSpanElement {
+    const wrap = document.createElement('span');
+    wrap.className = 'toggle-text';
+    const titleEl = document.createElement('span');
+    titleEl.className = 'toggle-title';
+    titleEl.textContent = title;
+    const hintEl = document.createElement('span');
+    hintEl.className = 'toggle-hint';
+    hintEl.textContent = hint;
+    wrap.appendChild(titleEl);
+    wrap.appendChild(hintEl);
+    return wrap;
   }
 
   private buildTeamBuilderSection(): HTMLElement {

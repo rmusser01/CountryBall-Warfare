@@ -670,7 +670,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     overlay.dispose();
   });
 
-  it('MatchHud renders 8 quick-bar slots, toggles 36-weapon Arsenal drawer, and displays FPS Sniper range', () => {
+  it('MatchHud renders 8 quick-bar slots, toggles the full-roster Arsenal drawer, and displays FPS Sniper range', () => {
     const root = new FakeElement('div');
     const onSelectWeapon = vi.fn();
     const onDetachJetpack = vi.fn();
@@ -692,7 +692,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     expect(hud.isArsenalDrawerOpen()).toBe(true);
 
     const drawerItems = findAll(root, (el) => el.className.includes('arsenal-item'));
-    expect(drawerItems).toHaveLength(36);
+    expect(drawerItems).toHaveLength(WEAPON_ORDER.length);
 
     const bananaBtn = drawerItems.find((el) => el.dataset.weaponId === 'banana')!;
     expect(bananaBtn.textContent).toContain('Potassium Cluster');
@@ -1389,13 +1389,19 @@ describe('SetupOverlay Custom Maps & EndOverlay Edit Map controls', () => {
     expect(restartCustomBtn).toBeDefined();
     expect(pauseEditBtn).toBeDefined();
 
+    // Match-ending pause actions arm on the first click and fire on the confirming second click
+    restartCustomBtn.click();
+    expect(onRestartSameSeed).not.toHaveBeenCalled();
+    expect(restartCustomBtn.classList.contains('confirming')).toBe(true);
     restartCustomBtn.click();
     expect(onRestartSameSeed).toHaveBeenCalledTimes(1);
-    expect(restartCustomBtn.blurCount).toBe(1);
+    expect(restartCustomBtn.blurCount).toBe(2);
+    expect(restartCustomBtn.textContent).toBe('Restart Custom Map');
 
     pauseEditBtn.click();
+    pauseEditBtn.click();
     expect(onEditMap).toHaveBeenCalledTimes(1);
-    expect(pauseEditBtn.blurCount).toBe(1);
+    expect(pauseEditBtn.blurCount).toBe(2);
 
     // Match Over on custom map
     const customEngine = new MatchEngine(

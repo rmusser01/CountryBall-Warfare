@@ -299,6 +299,11 @@ export interface PlayerInput {
   aimDeltaYaw: number;
   aimDeltaPitch: number;
   fireHeld: boolean;
+  /**
+   * Movement is relative to the unit's own aim (Behind/FPS cameras): move without
+   * auto-turning to face the movement direction, or strafing feeds back into a spin.
+   */
+  strafe?: boolean;
 }
 
 export interface UnitState {

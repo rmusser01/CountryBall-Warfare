@@ -233,6 +233,33 @@ describe('Protocol constants & helpers', () => {
   });
 });
 
+describe('parseClientMessage — strafe input flag', () => {
+  it('passes strafe through, defaults it to false, and rejects non-boolean values', () => {
+    const input = (extra: Record<string, unknown>) =>
+      parseClientMessage(
+        JSON.stringify({
+          type: 'input',
+          seq: 1,
+          moveX: 1,
+          moveZ: 0,
+          jumpPressed: false,
+          jumpHeld: false,
+          firePressed: false,
+          fireHeld: false,
+          aimMode: 'delta',
+          aimYaw: 0,
+          aimPitch: 0,
+          ...extra,
+        }),
+      );
+    const on = input({ strafe: true });
+    expect(on.ok && on.msg.type === 'input' && on.msg.strafe).toBe(true);
+    const off = input({});
+    expect(off.ok && off.msg.type === 'input' && off.msg.strafe).toBe(false);
+    expect(input({ strafe: 'yes' }).ok).toBe(false);
+  });
+});
+
 describe('parseClientMessage — Wave 3 actions', () => {
   it('accepts detach_parachute and well-formed place_bridge, rejects bad bridge shapes', () => {
     expect(parseClientMessage(JSON.stringify({ type: 'action', kind: 'detach_parachute' })).ok).toBe(
@@ -398,6 +425,7 @@ describe('parseClientMessage — valid messages', () => {
         aimMode: 'absolute',
         aimYaw: 1.25,
         aimPitch: 0.35,
+        strafe: false,
       },
     });
   });

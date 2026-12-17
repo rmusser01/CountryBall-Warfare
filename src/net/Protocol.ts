@@ -188,6 +188,8 @@ export interface ClientInputPayload {
   aimMode: 'absolute' | 'delta';
   aimYaw: number;
   aimPitch: number;
+  /** See `PlayerInput.strafe`: movement is aim-relative (Behind/FPS cameras). */
+  strafe?: boolean;
 }
 
 export type ClientActionPayload =
@@ -699,7 +701,8 @@ export function parseClientMessage(
         !isFiniteNumber(obj.aimYaw) ||
         Math.abs(obj.aimYaw) > 100 ||
         !isFiniteNumber(obj.aimPitch) ||
-        Math.abs(obj.aimPitch) > 100
+        Math.abs(obj.aimPitch) > 100 ||
+        (obj.strafe !== undefined && typeof obj.strafe !== 'boolean')
       ) {
         return { ok: false, error: 'Invalid input payload' };
       }
@@ -717,6 +720,7 @@ export function parseClientMessage(
           aimMode: obj.aimMode,
           aimYaw: obj.aimYaw,
           aimPitch: obj.aimPitch,
+          strafe: obj.strafe === true,
         },
       };
     }

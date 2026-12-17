@@ -1597,7 +1597,7 @@ export class MatchEngine implements MatchView {
     dt: number,
     allowMoveHeading: boolean,
   ): void {
-    if (allowMoveHeading && Math.hypot(input.moveX, input.moveZ) > 0.01) {
+    if (allowMoveHeading && !input.strafe && Math.hypot(input.moveX, input.moveZ) > 0.01) {
       const targetYaw = Math.atan2(input.moveX, input.moveZ);
       const blend = Math.min(1, 12 * dt);
       unit.yaw = wrapAngle(unit.yaw + wrapAngle(targetYaw - unit.yaw) * blend);

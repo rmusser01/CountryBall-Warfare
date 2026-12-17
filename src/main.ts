@@ -18,6 +18,7 @@ import { DioramaScene } from './render/DioramaScene';
 import { EditorRenderer } from './render/EditorRenderer';
 import { EffectsRenderer } from './render/EffectsRenderer';
 import { HybridCamera } from './render/HybridCamera';
+import { RenderInterpolator } from './render/RenderInterpolator';
 import { NameplateSprite } from './render/NameplateSprite';
 import { EditorSession } from './sim/editor/EditorSession';
 import type { EditorToolId } from './sim/editor/VoxelBrush';
@@ -316,6 +317,7 @@ function bootstrap(): void {
 
   // Fixed-timestep clock state
   let simAccumulator = 0;
+  const renderInterp = new RenderInterpolator();
   let elapsedTime = 0;
   let lastFrameMs = performance.now();
 
@@ -1517,6 +1519,7 @@ function bootstrap(): void {
     bridgeYaw = 0;
     bridgeShapeIdx = 0;
     simAccumulator = 0;
+    renderInterp.reset();
 
     diorama.fogTexture.setCutaway(false);
     matchHud.closeArsenalDrawer();
@@ -3178,10 +3181,9 @@ function bootstrap(): void {
     }
 
     const active = view.getActiveUnit();
-    const refYaw =
-      (hybridCamera.mode === 'behind' || hybridCamera.mode === 'fps') && active
-        ? active.aimYaw
-        : hybridCamera.getCameraYaw();
+    // Behind/FPS: movement is relative to the ball's aim, so it must strafe rather than turn
+    const aimRelative = (hybridCamera.mode === 'behind' || hybridCamera.mode === 'fps') && active;
+    const refYaw = aimRelative ? active.aimYaw : hybridCamera.getCameraYaw();
 
     const forwardInput = (heldKeys.has('KeyW') ? 1 : 0) - (heldKeys.has('KeyS') ? 1 : 0);
     const rightInput = (heldKeys.has('KeyD') ? 1 : 0) - (heldKeys.has('KeyA') ? 1 : 0);
@@ -3248,12 +3250,16 @@ function bootstrap(): void {
       aimDeltaYaw,
       aimDeltaPitch,
       fireHeld,
+      strafe: Boolean(aimRelative),
     };
   };
 
   // Fixed-timestep simulation + render loop
   const frame = (now: number): void => {
     requestAnimationFrame(frame);
+
+    // Never step or handle input on blended render state (normally already restored below)
+    renderInterp.restore();
 
     const rawDt = Math.max(0, (now - lastFrameMs) / 1000);
     lastFrameMs = now;
@@ -3283,6 +3289,7 @@ function bootstrap(): void {
               pendingAimDeltaPitch = 0;
             }
 
+            renderInterp.capture(view);
             const events = activeSession.step(FIXED_DT, humanInput);
 
             const nowThinking = activeSession.isCpuThinking?.() ?? false;
@@ -3307,6 +3314,8 @@ function bootstrap(): void {
             }
           }
         }
+        // Draw between the last two sim steps so motion and aim stay smooth at any frame rate
+        renderInterp.apply(view, simAccumulator / FIXED_DT);
       } else {
         // Online mode: NEVER freeze interpolation or server event draining when Pause menu is open;
         // only block local player gameplay inputs while paused or overlay is open.
@@ -3675,6 +3684,7 @@ function bootstrap(): void {
 
     diorama.update(elapsedTime, frameDt);
     diorama.render();
+    renderInterp.restore();
   };
 
   requestAnimationFrame(frame);

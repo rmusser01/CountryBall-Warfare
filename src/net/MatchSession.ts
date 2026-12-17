@@ -131,6 +131,7 @@ export class LocalMatchSession implements ActiveMatchSession {
                   aimDeltaYaw: 0,
                   aimDeltaPitch: 0,
                   fireHeld: humanInput.fireHeld,
+                  strafe: humanInput.strafe,
                 };
         firstHumanSubstep = false;
         this.engine.step(tickInput, FIXED_DT);
@@ -371,6 +372,7 @@ export class OnlineMatchSession implements ActiveMatchSession {
         aimMode,
         aimYaw,
         aimPitch,
+        strafe: Boolean(input.strafe),
       });
 
       this.pendingJumpPressed = false;

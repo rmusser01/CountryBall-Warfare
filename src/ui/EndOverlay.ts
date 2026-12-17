@@ -15,6 +15,9 @@ export interface EndOverlayCallbacks {
 
 type OverlayMode = 'closed' | 'pause' | 'match_over';
 
+/** How long a match-ending pause button stays armed waiting for its confirming second click. */
+const CONFIRM_WINDOW_MS = 2500;
+
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
@@ -32,6 +35,45 @@ function safeMiniFlagUrl(nationId: string): string {
   } catch {
     return '';
   }
+}
+
+function makeButton(label: string, className: string, onClick: () => void): HTMLButtonElement {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = className;
+  btn.textContent = label;
+  btn.addEventListener('click', (e) => {
+    blurTarget(e);
+    onClick();
+  });
+  return btn;
+}
+
+/** Abandoning a match mid-turn is a two-click action: first click arms, second confirms. */
+function makeConfirmButton(label: string, className: string, onConfirm: () => void): HTMLButtonElement {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = className;
+  btn.textContent = label;
+  let armedTimer: ReturnType<typeof setTimeout> | null = null;
+  const disarm = (): void => {
+    if (armedTimer !== null) clearTimeout(armedTimer);
+    armedTimer = null;
+    btn.textContent = label;
+    btn.classList.remove('confirming');
+  };
+  btn.addEventListener('click', (e) => {
+    blurTarget(e);
+    if (armedTimer !== null) {
+      disarm();
+      onConfirm();
+      return;
+    }
+    btn.textContent = `${label}? Click to confirm`;
+    btn.classList.add('confirming');
+    armedTimer = setTimeout(disarm, CONFIRM_WINDOW_MS);
+  });
+  return btn;
 }
 
 export class EndOverlay {
@@ -74,18 +116,11 @@ export class EndOverlay {
     const actions = document.createElement('div');
     actions.className = 'pause-actions';
 
-    // Resume
-    const resumeBtn = document.createElement('button');
-    resumeBtn.type = 'button';
-    resumeBtn.className = 'btn btn-primary';
-    resumeBtn.textContent = 'Resume';
-    resumeBtn.addEventListener('click', (e) => {
-      blurTarget(e);
-      this.callbacks.onResume();
-    });
-    actions.appendChild(resumeBtn);
+    actions.appendChild(
+      makeButton('Resume', 'btn btn-primary btn-lg', () => this.callbacks.onResume()),
+    );
 
-    // Master Volume Slider (0-100%)
+    // Audio: master volume slider (0-100%) + mute toggle
     const volRow = document.createElement('div');
     volRow.className = 'volume-row';
 
@@ -117,71 +152,50 @@ export class EndOverlay {
     volRow.appendChild(volPct);
     actions.appendChild(volRow);
 
-    // Mute / Unmute
-    const muteBtn = document.createElement('button');
-    muteBtn.type = 'button';
-    muteBtn.className = 'btn';
-    muteBtn.textContent = this.pausedMuted ? 'Unmute Audio 🔇' : 'Mute Audio 🔊';
-    muteBtn.addEventListener('click', (e) => {
-      blurTarget(e);
+    const muteLabel = (): string => (this.pausedMuted ? 'Unmute Audio 🔇' : 'Mute Audio 🔊');
+    const muteBtn = makeButton(muteLabel(), 'btn', () => {
       this.pausedMuted = !this.pausedMuted;
-      muteBtn.textContent = this.pausedMuted ? 'Unmute Audio 🔇' : 'Mute Audio 🔊';
+      muteBtn.textContent = muteLabel();
       this.callbacks.onMuteToggle();
     });
     actions.appendChild(muteBtn);
+
+    // Match-ending actions sit apart and need a confirming second click
+    const danger = document.createElement('div');
+    danger.className = 'pause-danger-group';
+
+    const dangerLabel = document.createElement('div');
+    dangerLabel.className = 'pause-group-label';
+    dangerLabel.textContent = 'Leave this match';
+    danger.appendChild(dangerLabel);
 
     if (isOnline) {
       const note = document.createElement('div');
       note.className = 'pause-online-note';
       note.textContent = 'Match continues live on server';
-      actions.appendChild(note);
+      danger.appendChild(note);
     } else {
-      // Restart Same Seed / Restart Custom Map
-      const restartBtn = document.createElement('button');
-      restartBtn.type = 'button';
-      restartBtn.className = 'btn';
-      restartBtn.textContent = isCustomMap ? 'Restart Custom Map' : 'Restart Same Seed';
-      restartBtn.addEventListener('click', (e) => {
-        blurTarget(e);
-        this.callbacks.onRestartSameSeed();
-      });
-      actions.appendChild(restartBtn);
-
+      danger.appendChild(
+        makeConfirmButton(isCustomMap ? 'Restart Custom Map' : 'Restart Same Seed', 'btn', () =>
+          this.callbacks.onRestartSameSeed(),
+        ),
+      );
       if (isCustomMap) {
-        // Edit Map
-        const editMapBtn = document.createElement('button');
-        editMapBtn.type = 'button';
-        editMapBtn.className = 'btn end-edit-map-btn';
-        editMapBtn.textContent = 'Edit Map';
-        editMapBtn.addEventListener('click', (e) => {
-          blurTarget(e);
-          this.callbacks.onEditMap?.();
-        });
-        actions.appendChild(editMapBtn);
+        danger.appendChild(
+          makeConfirmButton('Edit Map', 'btn end-edit-map-btn', () => this.callbacks.onEditMap?.()),
+        );
       } else {
-        // New Random Island
-        const newIslandBtn = document.createElement('button');
-        newIslandBtn.type = 'button';
-        newIslandBtn.className = 'btn';
-        newIslandBtn.textContent = 'New Random Island';
-        newIslandBtn.addEventListener('click', (e) => {
-          blurTarget(e);
-          this.callbacks.onNewIsland();
-        });
-        actions.appendChild(newIslandBtn);
+        danger.appendChild(
+          makeConfirmButton('New Random Island', 'btn', () => this.callbacks.onNewIsland()),
+        );
       }
     }
-
-    // Back to Setup / Leave Match
-    const setupBtn = document.createElement('button');
-    setupBtn.type = 'button';
-    setupBtn.className = 'btn';
-    setupBtn.textContent = isOnline ? 'Leave Match' : 'Back to Setup';
-    setupBtn.addEventListener('click', (e) => {
-      blurTarget(e);
-      this.callbacks.onBackToSetup();
-    });
-    actions.appendChild(setupBtn);
+    danger.appendChild(
+      makeConfirmButton(isOnline ? 'Leave Match' : 'Back to Setup', 'btn', () =>
+        this.callbacks.onBackToSetup(),
+      ),
+    );
+    actions.appendChild(danger);
 
     card.appendChild(actions);
     this.backdrop.appendChild(card);
@@ -205,21 +219,22 @@ export class EndOverlay {
         ? (engine.teams[engine.winnerTeamIndex] ?? null)
         : null;
 
-    // Victory / Draw Banner
+    // Victory / Draw ribbon in the winner's colour
     const banner = document.createElement('h2');
     banner.className = 'victory-banner hud-outline';
     if (winnerTeam) {
       banner.textContent = `🏆 ${winnerTeam.name} WINS!`;
-      banner.style.color = winnerTeam.color;
+      banner.style.backgroundColor = winnerTeam.color;
     } else {
       banner.textContent = 'DRAW — MUTUAL ANNIHILATION!';
-      banner.style.color = '#fbbf24';
+      banner.style.backgroundColor = '#f59e0b';
     }
     card.appendChild(banner);
 
-    // Comic victory quote
+    // Comic victory quote + winning roster
     const quote = document.createElement('p');
     quote.className = 'victory-quote';
+    card.appendChild(quote);
     if (winnerTeam) {
       const teamUnits = engine.units.filter((u) => u.teamIndex === winnerTeam.index);
       const spokesman = teamUnits.find((u) => u.alive) ?? teamUnits[0];
@@ -231,89 +246,107 @@ export class EndOverlay {
         quote.textContent = `"Clay secured!" — ${winnerTeam.name}`;
       }
 
-      // Winning team roster badges
       if (teamUnits.length > 0) {
         const flagsRow = document.createElement('div');
         flagsRow.className = 'victory-flags';
         for (const u of teamUnits) {
-          const pill = document.createElement('span');
-          pill.className = u.alive ? 'victory-flag-pill' : 'victory-flag-pill fallen';
+          const token = document.createElement('div');
+          token.className = u.alive ? 'victory-ball' : 'victory-ball fallen';
           const url = safeMiniFlagUrl(u.nationId);
           if (url) {
             const img = document.createElement('img');
-            img.className = 'roster-chip-flag';
+            img.className = 'victory-ball-flag';
             img.src = url;
             img.alt = u.name;
-            pill.appendChild(img);
+            token.appendChild(img);
           }
           const nameSpan = document.createElement('span');
-          nameSpan.textContent = u.alive ? `${u.name} (${Math.ceil(u.hp)} HP)` : u.name;
-          pill.appendChild(nameSpan);
-          flagsRow.appendChild(pill);
+          nameSpan.className = 'victory-ball-name';
+          nameSpan.textContent = u.name;
+          token.appendChild(nameSpan);
+          const hpSpan = document.createElement('span');
+          hpSpan.className = 'victory-ball-hp';
+          hpSpan.textContent = u.alive ? `${Math.ceil(u.hp)} HP` : 'KO';
+          token.appendChild(hpSpan);
+          flagsRow.appendChild(token);
         }
-        card.appendChild(quote);
         card.appendChild(flagsRow);
-      } else {
-        card.appendChild(quote);
       }
     } else {
       quote.textContent = '"Nobody can into clay today..."';
-      card.appendChild(quote);
     }
 
-    // Match Stats Table
-    const table = document.createElement('table');
-    table.className = 'stats-table';
-    const tbody = document.createElement('tbody');
+    // Damage dealt per team, as bars on a shared scale
+    const dmgSection = document.createElement('div');
+    dmgSection.className = 'stats-damage';
+    const dmgTitle = document.createElement('div');
+    dmgTitle.className = 'stats-section-title';
+    dmgTitle.textContent = 'Damage dealt';
+    dmgSection.appendChild(dmgTitle);
 
-    for (const team of engine.teams) {
-      const dmg = Math.round(engine.stats.totalDamageByTeam[team.index] ?? 0);
-      const tr = document.createElement('tr');
-      const th = document.createElement('th');
+    const damages = engine.teams.map((team) =>
+      Math.round(engine.stats.totalDamageByTeam[team.index] ?? 0),
+    );
+    const maxDmg = Math.max(1, ...damages);
+    engine.teams.forEach((team, i) => {
+      const row = document.createElement('div');
+      row.className = 'stats-damage-row';
 
-      const dot = document.createElement('span');
-      dot.className = 'stats-team-dot';
-      dot.style.backgroundColor = team.color;
-      th.appendChild(dot);
+      const name = document.createElement('span');
+      name.className = 'stats-damage-name';
+      name.textContent = team.name;
+      name.style.borderLeftColor = team.color;
 
-      const label = document.createElement('span');
-      label.textContent = `${team.name} Damage`;
-      th.appendChild(label);
+      const track = document.createElement('div');
+      track.className = 'stats-damage-track';
+      const fill = document.createElement('div');
+      fill.className = 'stats-damage-fill';
+      fill.style.backgroundColor = team.color;
+      fill.style.width = `${Math.round((damages[i] / maxDmg) * 100)}%`;
+      track.appendChild(fill);
 
-      const td = document.createElement('td');
-      td.textContent = `${dmg} dmg`;
+      const value = document.createElement('span');
+      value.className = 'stats-damage-value';
+      value.textContent = `${damages[i]} dmg`;
 
-      tr.appendChild(th);
-      tr.appendChild(td);
-      tbody.appendChild(tr);
-    }
+      row.appendChild(name);
+      row.appendChild(track);
+      row.appendChild(value);
+      dmgSection.appendChild(row);
+    });
+    card.appendChild(dmgSection);
 
+    // Highlight tiles
     const biggest = engine.stats.biggestSingleHit;
     const biggestText =
-      biggest.damage > 0
-        ? `${Math.round(biggest.damage)} dmg (${biggest.unitName})`
-        : '—';
+      biggest.damage > 0 ? `${Math.round(biggest.damage)} dmg (${biggest.unitName})` : '—';
 
-    const rows: ReadonlyArray<[string, string]> = [
-      ['Biggest Single Hit', biggestText],
-      ['Drownings', String(engine.stats.drownings)],
-      ['Shots Fired', String(engine.stats.shotsFired)],
-      ['Crates Collected', String(engine.stats.cratesCollected)],
+    const tiles: ReadonlyArray<[string, string, string]> = [
+      ['💥', biggestText, 'Biggest Single Hit'],
+      ['🌊', String(engine.stats.drownings), 'Drownings'],
+      ['🎯', String(engine.stats.shotsFired), 'Shots Fired'],
+      ['📦', String(engine.stats.cratesCollected), 'Crates Collected'],
     ];
-
-    for (const [label, value] of rows) {
-      const tr = document.createElement('tr');
-      const th = document.createElement('th');
-      th.textContent = label;
-      const td = document.createElement('td');
-      td.textContent = value;
-      tr.appendChild(th);
-      tr.appendChild(td);
-      tbody.appendChild(tr);
+    const tileGrid = document.createElement('div');
+    tileGrid.className = 'stats-tiles';
+    for (const [icon, value, label] of tiles) {
+      const tile = document.createElement('div');
+      tile.className = 'stats-tile';
+      const iconEl = document.createElement('span');
+      iconEl.className = 'stats-tile-icon';
+      iconEl.textContent = icon;
+      const valueEl = document.createElement('span');
+      valueEl.className = 'stats-tile-value';
+      valueEl.textContent = value;
+      const labelEl = document.createElement('span');
+      labelEl.className = 'stats-tile-label';
+      labelEl.textContent = label;
+      tile.appendChild(iconEl);
+      tile.appendChild(valueEl);
+      tile.appendChild(labelEl);
+      tileGrid.appendChild(tile);
     }
-
-    table.appendChild(tbody);
-    card.appendChild(table);
+    card.appendChild(tileGrid);
 
     // Footer buttons
     const isCustomMap = Boolean(engine.config.customMapId || engine.config.customMapName);
@@ -321,64 +354,40 @@ export class EndOverlay {
     endActions.className = 'end-actions';
 
     if (isOnline) {
-      const lobbyBtn = document.createElement('button');
-      lobbyBtn.type = 'button';
-      lobbyBtn.className = 'btn btn-primary';
-      lobbyBtn.textContent = isHost ? 'Return to Lobby' : 'Waiting for Host...';
+      const lobbyBtn = makeButton(
+        isHost ? 'Return to Lobby' : 'Waiting for Host...',
+        'btn btn-primary btn-lg',
+        () => {
+          if (isHost) {
+            this.callbacks.onReturnToLobby?.();
+          }
+        },
+      );
       lobbyBtn.disabled = !isHost;
-      lobbyBtn.addEventListener('click', (e) => {
-        blurTarget(e);
-        if (isHost) {
-          this.callbacks.onReturnToLobby?.();
-        }
-      });
       endActions.appendChild(lobbyBtn);
-
-      const leaveRoomBtn = document.createElement('button');
-      leaveRoomBtn.type = 'button';
-      leaveRoomBtn.className = 'btn';
-      leaveRoomBtn.textContent = 'Leave Room';
-      leaveRoomBtn.addEventListener('click', (e) => {
-        blurTarget(e);
-        this.callbacks.onBackToSetup();
-      });
-      endActions.appendChild(leaveRoomBtn);
+      endActions.appendChild(makeButton('Leave Room', 'btn', () => this.callbacks.onBackToSetup()));
     } else {
-      const rematchBtn = document.createElement('button');
-      rematchBtn.type = 'button';
-      rematchBtn.className = 'btn btn-primary';
-      rematchBtn.textContent = isCustomMap ? 'Rematch (Same Map)' : 'Rematch (New Island)';
-      rematchBtn.addEventListener('click', (e) => {
-        blurTarget(e);
-        if (isCustomMap) {
-          this.callbacks.onRestartSameSeed();
-        } else {
-          this.callbacks.onNewIsland();
-        }
-      });
-      endActions.appendChild(rematchBtn);
-
+      endActions.appendChild(
+        makeButton(
+          isCustomMap ? 'Rematch (Same Map)' : 'Rematch (New Island)',
+          'btn btn-primary btn-lg',
+          () => {
+            if (isCustomMap) {
+              this.callbacks.onRestartSameSeed();
+            } else {
+              this.callbacks.onNewIsland();
+            }
+          },
+        ),
+      );
       if (isCustomMap) {
-        const editMapBtn = document.createElement('button');
-        editMapBtn.type = 'button';
-        editMapBtn.className = 'btn end-edit-map-btn';
-        editMapBtn.textContent = 'Edit Map';
-        editMapBtn.addEventListener('click', (e) => {
-          blurTarget(e);
-          this.callbacks.onEditMap?.();
-        });
-        endActions.appendChild(editMapBtn);
+        endActions.appendChild(
+          makeButton('Edit Map', 'btn end-edit-map-btn', () => this.callbacks.onEditMap?.()),
+        );
       }
-
-      const setupBtn = document.createElement('button');
-      setupBtn.type = 'button';
-      setupBtn.className = 'btn';
-      setupBtn.textContent = 'Back to Setup';
-      setupBtn.addEventListener('click', (e) => {
-        blurTarget(e);
-        this.callbacks.onBackToSetup();
-      });
-      endActions.appendChild(setupBtn);
+      endActions.appendChild(
+        makeButton('Back to Setup', 'btn', () => this.callbacks.onBackToSetup()),
+      );
     }
 
     card.appendChild(endActions);

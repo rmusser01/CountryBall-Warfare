@@ -1,9 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import {
+  CRITTER_FOG_RADIUS,
   FOG_EXPLORED,
   FOG_UNEXPLORED,
   FOG_VISIBLE,
   FogOfWar,
+  HUSSAR_FLYING_FOG_RADIUS,
   IMPACT_REVEAL_DURATION,
 } from '../../src/sim/game/FogOfWar';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
@@ -13,6 +15,7 @@ import {
   INITIAL_WATER_LEVEL,
   UNIT_COLLISION_RADIUS,
   VoxelMaterial,
+  type CritterState,
   type MatchConfig,
   type ProjectileState,
   type UnitState,
@@ -28,6 +31,7 @@ function makeUnit(partial: Partial<UnitState> & { id: string; teamIndex: number 
     maxHp: 150,
     alive: true,
     poisoned: false,
+    frozen: false,
     pos,
     vel: { x: 0, y: 0, z: 0 },
     yaw: 0,
@@ -201,5 +205,74 @@ describe('FogOfWar simulation', () => {
       }
     }
     expect(firedScoutShot).toBe(true);
+  });
+
+  it('scouts Fog of War live around active critters (12v ground/falcon, 16v flying Winged Hussar)', () => {
+    expect(CRITTER_FOG_RADIUS).toBe(12);
+    expect(HUSSAR_FLYING_FOG_RADIUS).toBe(16);
+
+    const fog = new FogOfWar(2, true, 14);
+    const owner = makeUnit({ id: 'u0', teamIndex: 0, pos: { x: 16, y: 12, z: 16 } });
+
+    const groundRam: CritterState = {
+      id: 'c_ram',
+      kind: 'ram',
+      ownerId: 'u0',
+      ownerTeamIndex: 0,
+      pos: { x: 64, y: 12, z: 64 },
+      vel: { x: 9, y: 0, z: 0 },
+      yaw: 0,
+      pitch: 0,
+      age: 1,
+      fuse: 7,
+      grounded: true,
+      flying: false,
+      flightAge: 0,
+      hopCooldown: 0.2,
+      wallBounceCooldown: 0,
+      blastRadius: 6.5,
+      maxDamage: 75,
+      knockbackStrength: 34,
+    };
+
+    const flyingHussar: CritterState = {
+      id: 'c_hussar',
+      kind: 'hussar',
+      ownerId: 'u0',
+      ownerTeamIndex: 0,
+      pos: { x: 100, y: 26, z: 100 },
+      vel: { x: 0, y: 0, z: 18 },
+      yaw: 0,
+      pitch: 0,
+      age: 1,
+      fuse: 6,
+      grounded: false,
+      flying: true,
+      flightAge: 0.5,
+      hopCooldown: 0,
+      wallBounceCooldown: 0,
+      blastRadius: 7.0,
+      maxDamage: 80,
+      knockbackStrength: 36,
+    };
+
+    fog.update([owner], [], INITIAL_WATER_LEVEL, FIXED_DT, [groundRam, flyingHussar]);
+
+    // Ground Ram scouts 12v radius for Team 0 (not Team 1)
+    expect(fog.getCellState(0, 64 + 11, 64)).toBe(FOG_VISIBLE);
+    expect(fog.getCellState(0, 64 + 14, 64)).toBe(FOG_UNEXPLORED);
+    expect(fog.getCellState(1, 64, 64)).toBe(FOG_UNEXPLORED);
+
+    // Flying Winged Hussar scouts 16v radius for Team 0
+    expect(fog.getCellState(0, 100 + 15, 100)).toBe(FOG_VISIBLE);
+    expect(fog.getCellState(0, 100 + 18, 100)).toBe(FOG_UNEXPLORED);
+
+    // Grounded Hussar (wings folded) only scouts 12v
+    flyingHussar.flying = false;
+    fog.update([owner], [], INITIAL_WATER_LEVEL, FIXED_DT, [flyingHussar]);
+    expect(fog.getCellState(0, 100 + 11, 100)).toBe(FOG_VISIBLE);
+    expect(fog.getCellState(0, 100 + 15, 100)).toBe(FOG_EXPLORED);
+    // Ram spot transitioned to EXPLORED after removal
+    expect(fog.getCellState(0, 64, 64)).toBe(FOG_EXPLORED);
   });
 });

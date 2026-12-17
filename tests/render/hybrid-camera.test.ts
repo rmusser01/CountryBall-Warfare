@@ -405,6 +405,216 @@ describe('HybridCamera', () => {
     expect(fogCam.position.distanceTo(fogStartPos)).toBeLessThan(1.0);
   });
 
+  it('engages non-destructive Winged Hussar Chase Cam from FPS mode with raycastVoxels terrain pull-in', () => {
+    const grid = createFlatGrid(14);
+    const engine = new MatchEngine(createTestConfig(), grid);
+    engine.phase = 'ACTING';
+
+    const hussar = {
+      id: 'crit_hussar_1',
+      kind: 'hussar' as const,
+      ownerId: 't0_u0',
+      ownerTeamIndex: 0,
+      pos: { x: 64.5, y: 26, z: 64.5 },
+      vel: { x: 0, y: 0, z: 18 },
+      yaw: 0, // Flying +Z, so chase eye wants z = 64.5 - 9 = 55.5, y = 29.5
+      pitch: 0,
+      age: 1.0,
+      fuse: 8,
+      grounded: false,
+      flying: true,
+      flightAge: 0.5,
+      hopCooldown: 0,
+      wallBounceCooldown: 0,
+      blastRadius: 6,
+      maxDamage: 75,
+      knockbackStrength: 24,
+    };
+    (engine.activeCritters as unknown as Array<typeof hussar>).push(hussar);
+    engine.activeTool = {
+      kind: 'critter_control',
+      critterId: hussar.id,
+      critterKind: 'hussar',
+    };
+
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const hybrid = new HybridCamera();
+    hybrid.setMode('fps'); // Mode MUST NOT be mutated!
+
+    const res = hybrid.update(cam, engine, grid, 0.016);
+    expect(hybrid.mode).toBe('fps');
+    expect(res.fpsActive).toBe(false);
+    expect(res.activeUnitOpacity).toBe(1.0);
+    expect(res.hideActiveIndicators).toBe(false);
+    expect(cam.fov).toBeCloseTo(68, 1);
+    expect(cam.position.x).toBeCloseTo(64.5, 1);
+    expect(cam.position.y).toBeCloseTo(29.5, 1);
+    expect(cam.position.z).toBeCloseTo(55.5, 1);
+
+    // Place a solid stone cliff wall directly behind the flying Hussar at z = 60 (front face at z = 61)
+    for (let x = 60; x <= 68; x++) {
+      for (let y = 20; y <= 36; y++) {
+        grid.set(x, y, 60, VoxelMaterial.ROCK);
+      }
+    }
+
+    hybrid.update(cam, engine, grid, 0.016);
+    expect(hybrid.mode).toBe('fps');
+    // Camera must pull in front of the wall face (z = 61) with 0.6v padding -> z > 61.2
+    expect(cam.position.z).toBeGreaterThan(61.2);
+    expect(cam.position.z).toBeLessThan(64.5);
+
+    // Exiting critter control restores mode behavior & non-chase FOV
+    engine.activeTool = null;
+    (engine.activeCritters as unknown as Array<typeof hussar>).length = 0;
+    const afterRes = hybrid.update(cam, engine, grid, 0.016);
+    expect(hybrid.mode).toBe('fps');
+    expect(afterRes.fpsActive).toBe(true);
+    expect(cam.fov).toBeCloseTo(55, 1);
+  });
+
+  it('tracks ground controlled Ram without mutating mode and prioritizes critters during RESOLVING', () => {
+    const grid = createFlatGrid(14);
+    const engine = new MatchEngine(createTestConfig(), grid);
+    engine.phase = 'ACTING';
+    const active = engine.getActiveUnit()!;
+    active.pos = { x: 30, y: 16, z: 30 };
+
+    const ram = {
+      id: 'crit_ram_1',
+      kind: 'ram' as const,
+      ownerId: 't0_u0',
+      ownerTeamIndex: 0,
+      pos: { x: 92, y: 16, z: 88 },
+      vel: { x: 0, y: 0, z: 9 },
+      yaw: 0,
+      pitch: 0,
+      age: 0.6,
+      fuse: 7.4,
+      grounded: true,
+      flying: false,
+      flightAge: 0,
+      hopCooldown: 0.2,
+      wallBounceCooldown: 0,
+      blastRadius: 5,
+      maxDamage: 65,
+      knockbackStrength: 22,
+    };
+    const mutableCritters = engine.activeCritters as unknown as Array<typeof ram | Record<string, unknown>>;
+    mutableCritters.push(ram);
+    engine.activeTool = {
+      kind: 'critter_control',
+      critterId: ram.id,
+      critterKind: 'ram',
+    };
+
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const hybrid = new HybridCamera();
+    hybrid.setMode('behind');
+    hybrid.recenter({ x: 30, y: 15, z: 30 });
+    hybrid.update(cam, null, grid, 0.016);
+    const startPos = cam.position.clone();
+
+    for (let i = 0; i < 45; i++) {
+      const r = hybrid.update(cam, engine, grid, 1 / 60);
+      expect(r.fpsActive).toBe(false);
+      expect(r.hideActiveIndicators).toBe(false);
+    }
+    expect(hybrid.mode).toBe('behind');
+    expect(cam.fov).toBeCloseTo(44, 1);
+    expect(cam.position.distanceTo(startPos)).toBeGreaterThan(25);
+
+    // RESOLVING phase: active critter focus takes priority over hazard focus when no projectiles remain
+    engine.activeTool = null;
+    mutableCritters.length = 0;
+    engine.phase = 'RESOLVING';
+    engine.projectiles.length = 0;
+    mutableCritters.push({
+      id: 'crit_falcon_1',
+      kind: 'falcon',
+      ownerId: 't0_u0',
+      ownerTeamIndex: 0,
+      pos: { x: 96, y: 30, z: 94 },
+      vel: { x: 0, y: 0, z: 18 },
+      yaw: 0,
+      pitch: 0,
+      age: 1.0,
+      fuse: 9.0,
+      grounded: false,
+      flying: true,
+      flightAge: 1.0,
+      hopCooldown: 0,
+      wallBounceCooldown: 0,
+      blastRadius: 4.5,
+      maxDamage: 55,
+      knockbackStrength: 18,
+    });
+    (engine.fireEmbers as unknown as Array<Record<string, unknown>>).push({
+      id: 'ember_low_prio',
+      ownerTeamIndex: 0,
+      pos: { x: 30, y: 16, z: 30 },
+      vel: { x: 0, y: 0, z: 0 },
+      life: 2.5,
+      maxLife: 3.0,
+      grounded: true,
+      lastScorchedKey: null,
+      burnCooldowns: {},
+    });
+
+    const resCam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const resHybrid = new HybridCamera();
+    resHybrid.recenter({ x: 30, y: 16, z: 30 });
+    resHybrid.update(resCam, null, grid, 0.016);
+    const resStart = resCam.position.clone();
+
+    for (let i = 0; i < 60; i++) {
+      resHybrid.update(resCam, engine, grid, 1 / 60);
+    }
+    expect(resCam.position.distanceTo(resStart)).toBeGreaterThan(30);
+
+    // Fog of War during RESOLVING: hidden enemy critter does NOT pull the camera
+    const fogConfig = createTestConfig();
+    fogConfig.fogOfWar = true;
+    fogConfig.fogVisionRadius = 15;
+    fogConfig.teams[1].isCpu = true;
+    const fogEngine = new MatchEngine(fogConfig, grid);
+    fogEngine.units[0].pos = { x: 30, y: 16, z: 30 };
+    fogEngine.units[1].pos = { x: 96, y: 16, z: 96 };
+    fogEngine.fog.update(fogEngine.units, fogEngine.projectiles, fogEngine.waterLevel, 0);
+    fogEngine.phase = 'RESOLVING';
+    fogEngine.projectiles.length = 0;
+    (fogEngine.activeCritters as unknown as Array<Record<string, unknown>>).push({
+      id: 'crit_enemy_fog',
+      kind: 'bison',
+      ownerId: 't1_u0',
+      ownerTeamIndex: 1,
+      pos: { x: 96, y: 16, z: 96 },
+      vel: { x: 0, y: 0, z: 10 },
+      yaw: 0,
+      pitch: 0,
+      age: 0.5,
+      fuse: 5.5,
+      grounded: true,
+      flying: false,
+      flightAge: 0,
+      hopCooldown: 0.2,
+      wallBounceCooldown: 0,
+      blastRadius: 4.5,
+      maxDamage: 55,
+      knockbackStrength: 20,
+    });
+
+    const fogCam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const fogHybrid = new HybridCamera();
+    fogHybrid.recenter({ x: 30, y: 16, z: 30 });
+    fogHybrid.update(fogCam, fogEngine, grid, 0.016);
+    const fogStart = fogCam.position.clone();
+    for (let i = 0; i < 40; i++) {
+      fogHybrid.update(fogCam, fogEngine, grid, 1 / 60);
+    }
+    expect(fogCam.position.distanceTo(fogStart)).toBeLessThan(1.0);
+  });
+
   it('resetOrbit restores default tabletop framing after editor close zoom or fly mode', () => {
     const grid = createFlatGrid(14);
     const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
@@ -472,6 +682,7 @@ describe('HybridCamera', () => {
       crates: engine.crates,
       fireEmbers: engine.fireEmbers,
       gasClouds: engine.gasClouds,
+      activeCritters: engine.activeCritters,
       activeTeamIndex: engine.activeTeamIndex,
       activeUnitId: engine.activeUnitId,
       turnTimer: engine.turnTimer,
@@ -483,6 +694,13 @@ describe('HybridCamera', () => {
       shotgunShotsLeft: engine.shotgunShotsLeft,
       activeTool: engine.activeTool,
       jetpackUsedThisTurn: engine.jetpackUsedThisTurn,
+      bridgeUsedThisTurn: engine.bridgeUsedThisTurn,
+      parachuteUsedThisTurn: engine.parachuteUsedThisTurn,
+      parachuteArmed: engine.parachuteArmed,
+      lowGravityActive: engine.lowGravityActive,
+      lowGravityUsedThisTurn: engine.lowGravityUsedThisTurn,
+      damageMultiplier: engine.damageMultiplier,
+      doubleDamageUsedThisTurn: engine.doubleDamageUsedThisTurn,
       homingTarget: engine.homingTarget,
       winnerTeamIndex: engine.winnerTeamIndex,
       isDraw: engine.isDraw,
@@ -491,6 +709,8 @@ describe('HybridCamera', () => {
       getTeamTotalHp: (idx) => engine.getTeamTotalHp(idx),
       getViewerTeamIndex: () => 1,
       getHazardFocusPoint: () => engine.getHazardFocusPoint(),
+      getControlledCritter: () => engine.getControlledCritter(),
+      getCritterFocusPoint: () => engine.getCritterFocusPoint(),
       validateTeleportTarget: (hp, hn, vt) => engine.validateTeleportTarget(hp, hn, vt),
       getLocalTeamIndex: () => 1,
       isLocalPlayerControllingTurn: () => false,

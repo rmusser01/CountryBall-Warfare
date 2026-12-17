@@ -114,6 +114,7 @@ interface HumanInputState {
   pendingAimDeltaYaw: number;
   pendingAimDeltaPitch: number;
   hasPendingAbsoluteAim: boolean;
+  strafe: boolean;
 }
 
 export interface GameRoomOptions {
@@ -143,6 +144,7 @@ function createEmptyHumanInput(): HumanInputState {
     pendingAimDeltaYaw: 0,
     pendingAimDeltaPitch: 0,
     hasPendingAbsoluteAim: false,
+    strafe: false,
   };
 }
 
@@ -1116,6 +1118,7 @@ export class GameRoom {
     this.humanInput.moveZ = msg.moveZ;
     this.humanInput.jumpHeld = msg.jumpHeld;
     this.humanInput.fireHeld = msg.fireHeld;
+    this.humanInput.strafe = msg.strafe === true;
     if (msg.jumpPressed) {
       this.humanInput.latchedJumpPressed = true;
     }
@@ -1186,6 +1189,16 @@ export class GameRoom {
         break;
       case 'detach_jetpack':
         if (this.engine.detachJetpack()) {
+          this.forceImmediateBroadcast = true;
+        }
+        break;
+      case 'detach_parachute':
+        if (this.engine.detachParachute()) {
+          this.forceImmediateBroadcast = true;
+        }
+        break;
+      case 'place_bridge':
+        if (this.engine.placeSteelBridge(action.hitPoint, action.yaw, action.shape)) {
           this.forceImmediateBroadcast = true;
         }
         break;
@@ -1371,6 +1384,7 @@ export class GameRoom {
       aimDeltaYaw,
       aimDeltaPitch,
       fireHeld,
+      strafe: this.humanInput.strafe,
     };
   }
 

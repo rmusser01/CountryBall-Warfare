@@ -9,6 +9,7 @@ import type { MatchEngine } from '../sim/game/MatchEngine';
 import type {
   ActiveToolState,
   CrateState,
+  CritterState,
   FireEmberState,
   GasCloudState,
   MineState,
@@ -72,6 +73,15 @@ function cloneGasCloud(g: GasCloudState, stripUnitIds: boolean): GasCloudState {
     ...g,
     pos: cloneVec3(g.pos),
     affectedUnitIds: stripUnitIds ? [] : g.affectedUnitIds.slice(),
+  };
+}
+
+function cloneCritter(c: CritterState): CritterState {
+  return {
+    ...c,
+    pos: cloneVec3(c.pos),
+    vel: cloneVec3(c.vel),
+    ...(c.targetPos ? { targetPos: cloneVec3(c.targetPos) } : {}),
   };
 }
 
@@ -191,6 +201,12 @@ export function buildTeamSnapshot(
       (g) => engine.fog.isPointVisible(viewerTeamIndex, g.pos),
       (g) => cloneGasCloud(g, fogActive),
     ),
+    critters: filterEntities(
+      engine.activeCritters,
+      fogActive,
+      (c) => c.ownerTeamIndex === viewerTeamIndex || engine.fog.isPointVisible(viewerTeamIndex, c.pos),
+      cloneCritter,
+    ),
     activeTeamIndex: engine.activeTeamIndex,
     activeUnitId:
       fogActive &&
@@ -206,6 +222,14 @@ export function buildTeamSnapshot(
     shotgunShotsLeft: hideTurnSecrets ? 2 : engine.shotgunShotsLeft,
     activeTool: hideActiveTool ? null : cloneActiveTool(engine.activeTool, fogActive),
     jetpackUsedThisTurn: hideTurnSecrets ? false : engine.jetpackUsedThisTurn,
+    bridgeUsedThisTurn: hideTurnSecrets ? false : engine.bridgeUsedThisTurn,
+    parachuteUsedThisTurn: hideTurnSecrets ? false : engine.parachuteUsedThisTurn,
+    parachuteArmed: hideTurnSecrets ? false : engine.parachuteArmed,
+    lowGravityUsedThisTurn: hideTurnSecrets ? false : engine.lowGravityUsedThisTurn,
+    doubleDamageUsedThisTurn: hideTurnSecrets ? false : engine.doubleDamageUsedThisTurn,
+    // Buff auras render on the active unit, so they follow its visibility
+    lowGravityActive: hideActiveTool ? false : engine.lowGravityActive,
+    damageMultiplier: hideActiveTool ? 1 : engine.damageMultiplier,
     homingTarget: hideTurnSecrets || !engine.homingTarget ? null : cloneVec3(engine.homingTarget),
     winnerTeamIndex: engine.winnerTeamIndex,
     isDraw: engine.isDraw,
@@ -237,7 +261,13 @@ function isSimEventRevealed(
     case 'FIRE_SHATTER':
     case 'GAS_RELEASE':
     case 'STICKY_ATTACH':
+    case 'CRITTER_HOP':
+    case 'CRITTER_WING_DEPLOY':
+    case 'CRITTER_LAUNCH':
+    case 'BRIDGE_PLACED':
       return engine.fog.isPointVisible(viewerTeam, ev.pos);
+    case 'BUFF_ACTIVATED':
+      return ev.teamIndex === viewerTeam || engine.fog.isPointVisible(viewerTeam, ev.pos);
     case 'SHOTGUN_TRACE':
     case 'SNIPER_TRACE':
     case 'SMG_TRACE':
@@ -262,7 +292,9 @@ function isSimEventRevealed(
     case 'BAT_SWING':
       return engine.fog.isPointVisible(viewerTeam, ev.pos);
     case 'FIRE_TICK':
-    case 'POISON_TICK': {
+    case 'POISON_TICK':
+    case 'CHUTE_DEPLOYED':
+    case 'UNIT_THAWED': {
       const u = unitById.get(ev.unitId);
       if (u && u.teamIndex === viewerTeam) return true;
       return u

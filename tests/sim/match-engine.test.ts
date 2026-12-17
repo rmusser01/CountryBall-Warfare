@@ -869,4 +869,35 @@ describe('MatchEngine', () => {
     expect(bounceEvents).toBeGreaterThanOrEqual(1);
     expect(bounceEvents).toBeLessThanOrEqual(2);
   });
+
+  it('strafes sideways without turning when input.strafe is set, and still turns to face movement otherwise', () => {
+    const run = (strafe: boolean) => {
+      const engine = new MatchEngine(
+        makeConfig({ customSpawns: [{ id: 's0', x: 60, y: 17, z: 60, teamIndex: 0 }, { id: 's1', x: 100, y: 17, z: 100, teamIndex: 1 }] }),
+        makeFlatIslandGrid(),
+      );
+      for (let i = 0; i < 300 && engine.phase !== 'ACTING'; i++) engine.step(IDLE_INPUT, FIXED_DT);
+      const unit = engine.getActiveUnit()!;
+      const startYaw = unit.aimYaw;
+      const startPos = { ...unit.pos };
+      for (let t = 0; t < 30; t++) {
+        // Behind/FPS cameras define "right" relative to the unit's current aim, every tick
+        const moveX = -Math.cos(unit.aimYaw);
+        const moveZ = Math.sin(unit.aimYaw);
+        engine.step({ ...IDLE_INPUT, moveX, moveZ, strafe }, FIXED_DT);
+      }
+      return {
+        yawChange: Math.abs(unit.aimYaw - startYaw),
+        travelled: Math.hypot(unit.pos.x - startPos.x, unit.pos.z - startPos.z),
+      };
+    };
+
+    const strafing = run(true);
+    expect(strafing.yawChange).toBeLessThan(1e-6);
+    expect(strafing.travelled).toBeGreaterThan(2);
+
+    // Without the flag (tabletop) the unit keeps auto-facing its movement direction
+    const facing = run(false);
+    expect(facing.yawChange).toBeGreaterThan(0.5);
+  });
 });

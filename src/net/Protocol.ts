@@ -2,8 +2,10 @@ import { ROSTER } from '../sim/game/Roster';
 import type {
   ActiveToolState,
   BiomeId,
+  BridgeShape,
   CpuDifficulty,
   CrateState,
+  CritterState,
   FireEmberState,
   GasCloudState,
   IslandPreset,
@@ -133,6 +135,7 @@ export interface FilteredMatchSnapshot {
   crates: CrateState[];
   fireEmbers: FireEmberState[];
   gasClouds: GasCloudState[];
+  critters: CritterState[];
   activeTeamIndex: number;
   activeUnitId: string | null;
   turnTimer: number;
@@ -144,6 +147,13 @@ export interface FilteredMatchSnapshot {
   shotgunShotsLeft: number;
   activeTool: ActiveToolState | null;
   jetpackUsedThisTurn: boolean;
+  bridgeUsedThisTurn: boolean;
+  parachuteUsedThisTurn: boolean;
+  parachuteArmed: boolean;
+  lowGravityActive: boolean;
+  lowGravityUsedThisTurn: boolean;
+  damageMultiplier: number;
+  doubleDamageUsedThisTurn: boolean;
   homingTarget: Vec3 | null;
   winnerTeamIndex: number | null;
   isDraw: boolean;
@@ -178,6 +188,8 @@ export interface ClientInputPayload {
   aimMode: 'absolute' | 'delta';
   aimYaw: number;
   aimPitch: number;
+  /** See `PlayerInput.strafe`: movement is aim-relative (Behind/FPS cameras). */
+  strafe?: boolean;
 }
 
 export type ClientActionPayload =
@@ -189,6 +201,8 @@ export type ClientActionPayload =
   | { kind: 'set_homing_target'; target: Vec3 }
   | { kind: 'clear_homing_target' }
   | { kind: 'detach_jetpack' }
+  | { kind: 'detach_parachute' }
+  | { kind: 'place_bridge'; hitPoint: Vec3; yaw: number; shape: BridgeShape }
   | { kind: 'execute_teleport'; hitPoint: Vec3; hitNormal: Vec3 }
   | { kind: 'fire_airstrike'; target: Vec3; sweepYaw: number }
   | { kind: 'fire_napalm_strike'; target: Vec3; sweepYaw: number };
@@ -285,7 +299,22 @@ const VALID_SIM_EVENT_TYPES = new Set<string>([
   'FIRE_TICK',
   'POISON_TICK',
   'STICKY_ATTACH',
+  'CRITTER_HOP',
+  'CRITTER_WING_DEPLOY',
+  'CRITTER_LAUNCH',
+  'BRIDGE_PLACED',
+  'CHUTE_DEPLOYED',
+  'BUFF_ACTIVATED',
+  'UNIT_THAWED',
+  'DISASTER_WARNING',
+  'OBELISK_SLAM',
+  'EARTHQUAKE_TICK',
+  'NUKE_DETONATED',
+  'LASER_TICK',
+  'BOMB_EMBEDDED',
 ]);
+const VALID_CRITTER_KINDS = new Set<string>(['ram', 'hussar', 'babushka', 'bison', 'falcon']);
+const VALID_BRIDGE_SHAPES = new Set<string>(['flat', 'ramp', 'wall']);
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -489,6 +518,27 @@ function parseClientAction(
       return { ok: true, action: { kind: 'clear_homing_target' } };
     case 'detach_jetpack':
       return { ok: true, action: { kind: 'detach_jetpack' } };
+    case 'detach_parachute':
+      return { ok: true, action: { kind: 'detach_parachute' } };
+    case 'place_bridge':
+      if (
+        !isVec3(obj.hitPoint) ||
+        !isFiniteNumber(obj.yaw) ||
+        Math.abs(obj.yaw) > 100 ||
+        typeof obj.shape !== 'string' ||
+        !VALID_BRIDGE_SHAPES.has(obj.shape)
+      ) {
+        return { ok: false, error: 'Invalid bridge placement' };
+      }
+      return {
+        ok: true,
+        action: {
+          kind: 'place_bridge',
+          hitPoint: obj.hitPoint,
+          yaw: obj.yaw,
+          shape: obj.shape as BridgeShape,
+        },
+      };
     case 'execute_teleport':
       if (!isVec3(obj.hitPoint) || !isVec3(obj.hitNormal)) {
         return { ok: false, error: 'Invalid teleport coordinates' };
@@ -651,7 +701,8 @@ export function parseClientMessage(
         !isFiniteNumber(obj.aimYaw) ||
         Math.abs(obj.aimYaw) > 100 ||
         !isFiniteNumber(obj.aimPitch) ||
-        Math.abs(obj.aimPitch) > 100
+        Math.abs(obj.aimPitch) > 100 ||
+        (obj.strafe !== undefined && typeof obj.strafe !== 'boolean')
       ) {
         return { ok: false, error: 'Invalid input payload' };
       }
@@ -669,6 +720,7 @@ export function parseClientMessage(
           aimMode: obj.aimMode,
           aimYaw: obj.aimYaw,
           aimPitch: obj.aimPitch,
+          strafe: obj.strafe === true,
         },
       };
     }
@@ -870,6 +922,7 @@ function validateUnitState(raw: unknown): raw is UnitState {
     isFiniteNumber(raw.maxHp) &&
     typeof raw.alive === 'boolean' &&
     typeof raw.poisoned === 'boolean' &&
+    typeof raw.frozen === 'boolean' &&
     isVec3(raw.pos) &&
     isVec3(raw.vel) &&
     isFiniteNumber(raw.yaw) &&
@@ -969,6 +1022,43 @@ function validateGasCloudState(raw: unknown): raw is GasCloudState {
   );
 }
 
+function validateCritterState(raw: unknown): raw is CritterState {
+  if (
+    !isRecord(raw) ||
+    typeof raw.id !== 'string' ||
+    typeof raw.kind !== 'string' ||
+    !VALID_CRITTER_KINDS.has(raw.kind) ||
+    typeof raw.ownerId !== 'string' ||
+    !isIntInRange(raw.ownerTeamIndex, 0, 3) ||
+    !isVec3(raw.pos) ||
+    !isVec3(raw.vel) ||
+    !isFiniteNumber(raw.yaw) ||
+    !isFiniteNumber(raw.pitch) ||
+    !isFiniteNumber(raw.age) ||
+    !isFiniteNumber(raw.fuse) ||
+    typeof raw.grounded !== 'boolean' ||
+    typeof raw.flying !== 'boolean' ||
+    !isFiniteNumber(raw.flightAge) ||
+    !isFiniteNumber(raw.hopCooldown) ||
+    !isFiniteNumber(raw.wallBounceCooldown) ||
+    !isFiniteNumber(raw.blastRadius) ||
+    !isFiniteNumber(raw.maxDamage) ||
+    !isFiniteNumber(raw.knockbackStrength)
+  ) {
+    return false;
+  }
+  if (raw.targetPos !== undefined && !isVec3(raw.targetPos)) return false;
+  if (
+    raw.falconPhase !== undefined &&
+    raw.falconPhase !== 'climb' &&
+    raw.falconPhase !== 'cruise' &&
+    raw.falconPhase !== 'dive'
+  ) {
+    return false;
+  }
+  return true;
+}
+
 function validateActiveToolState(raw: unknown): raw is ActiveToolState {
   if (!isRecord(raw) || typeof raw.kind !== 'string') return false;
   switch (raw.kind) {
@@ -997,6 +1087,13 @@ function validateActiveToolState(raw: unknown): raw is ActiveToolState {
         isFiniteNumber(raw.shotCooldown) &&
         isFiniteNumber(raw.shotsFired)
       );
+    case 'critter_control':
+      return (
+        typeof raw.critterId === 'string' &&
+        (raw.critterKind === 'ram' || raw.critterKind === 'hussar')
+      );
+    case 'parachute':
+      return true;
     default:
       return false;
   }
@@ -1023,6 +1120,7 @@ function validateSnapshot(raw: unknown): raw is FilteredMatchSnapshot {
     !Array.isArray(raw.crates) ||
     !Array.isArray(raw.fireEmbers) ||
     !Array.isArray(raw.gasClouds) ||
+    !Array.isArray(raw.critters) ||
     !isIntInRange(raw.activeTeamIndex, 0, 3) ||
     (raw.activeUnitId !== null && typeof raw.activeUnitId !== 'string') ||
     !isFiniteNumber(raw.turnTimer) ||
@@ -1034,6 +1132,13 @@ function validateSnapshot(raw: unknown): raw is FilteredMatchSnapshot {
     !isFiniteNumber(raw.shotgunShotsLeft) ||
     (raw.activeTool !== null && !validateActiveToolState(raw.activeTool)) ||
     typeof raw.jetpackUsedThisTurn !== 'boolean' ||
+    typeof raw.bridgeUsedThisTurn !== 'boolean' ||
+    typeof raw.parachuteUsedThisTurn !== 'boolean' ||
+    typeof raw.parachuteArmed !== 'boolean' ||
+    typeof raw.lowGravityActive !== 'boolean' ||
+    typeof raw.lowGravityUsedThisTurn !== 'boolean' ||
+    !isFiniteInRange(raw.damageMultiplier, 1, 4) ||
+    typeof raw.doubleDamageUsedThisTurn !== 'boolean' ||
     (raw.homingTarget !== null && !isVec3(raw.homingTarget)) ||
     (raw.winnerTeamIndex !== null && !isIntInRange(raw.winnerTeamIndex, 0, 3)) ||
     typeof raw.isDraw !== 'boolean'
@@ -1065,7 +1170,8 @@ function validateSnapshot(raw: unknown): raw is FilteredMatchSnapshot {
     !raw.mines.every(validateMineState) ||
     !raw.crates.every(validateCrateState) ||
     !raw.fireEmbers.every(validateFireEmberState) ||
-    !raw.gasClouds.every(validateGasCloudState)
+    !raw.gasClouds.every(validateGasCloudState) ||
+    !raw.critters.every(validateCritterState)
   ) {
     return false;
   }

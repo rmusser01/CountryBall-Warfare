@@ -8,6 +8,7 @@ import {
   UNIT_COLLISION_RADIUS,
   type ActiveToolState,
   type CrateState,
+  type CritterState,
   type FireEmberState,
   type GasCloudState,
   type MatchConfig,
@@ -115,6 +116,15 @@ function cloneGasCloud(g: GasCloudState): GasCloudState {
   };
 }
 
+function cloneCritter(c: CritterState): CritterState {
+  return {
+    ...c,
+    pos: cloneVec3(c.pos),
+    vel: cloneVec3(c.vel),
+    ...(c.targetPos ? { targetPos: cloneVec3(c.targetPos) } : {}),
+  };
+}
+
 function cloneActiveTool(tool: ActiveToolState | null): ActiveToolState | null {
   if (!tool) return null;
   if (tool.kind === 'blowtorch') {
@@ -212,6 +222,7 @@ export class RemoteMatchView implements MatchView {
   crates: CrateState[] = [];
   fireEmbers: FireEmberState[] = [];
   gasClouds: GasCloudState[] = [];
+  activeCritters: CritterState[] = [];
 
   activeTeamIndex = 0;
   activeUnitId: string | null = null;
@@ -224,6 +235,13 @@ export class RemoteMatchView implements MatchView {
   shotgunShotsLeft: number = WEAPONS.shotgun.shotsPerTurn;
   activeTool: ActiveToolState | null = null;
   jetpackUsedThisTurn = false;
+  bridgeUsedThisTurn = false;
+  parachuteUsedThisTurn = false;
+  parachuteArmed = false;
+  lowGravityActive = false;
+  lowGravityUsedThisTurn = false;
+  damageMultiplier = 1;
+  doubleDamageUsedThisTurn = false;
   homingTarget: Vec3 | null = null;
   winnerTeamIndex: number | null = null;
   isDraw = false;
@@ -246,6 +264,7 @@ export class RemoteMatchView implements MatchView {
   private crateTracks = new Map<string, InterpTrack>();
   private fireEmberTracks = new Map<string, InterpTrack>();
   private gasCloudTracks = new Map<string, InterpTrack>();
+  private critterTracks = new Map<string, InterpTrack>();
   private localAimOverride: LocalAimOverride | null = null;
 
   constructor(init?: Extract<ServerMessage, { type: 'match_init' }>) {
@@ -355,6 +374,7 @@ export class RemoteMatchView implements MatchView {
     applyInterpolatedPositions(this.crates, this.crateTracks, alpha);
     applyInterpolatedPositions(this.fireEmbers, this.fireEmberTracks, alpha);
     applyInterpolatedPositions(this.gasClouds, this.gasCloudTracks, alpha);
+    applyInterpolatedPositions(this.activeCritters, this.critterTracks, alpha);
   }
 
   /**
@@ -365,7 +385,13 @@ export class RemoteMatchView implements MatchView {
     if (!Number.isFinite(yaw) || !Number.isFinite(pitch)) return;
     if (!this.isLocalPlayerControllingTurn()) return;
     if (this.phase !== 'ACTING' && this.phase !== 'RETREAT') return;
-    if (this.activeTool?.kind === 'smg' || this.activeTool?.kind === 'drill') return;
+    if (
+      this.activeTool?.kind === 'smg' ||
+      this.activeTool?.kind === 'drill' ||
+      this.activeTool?.kind === 'critter_control'
+    ) {
+      return;
+    }
 
     const active = this.getActiveUnit();
     if (!active || !active.alive) return;
@@ -472,6 +498,21 @@ export class RemoteMatchView implements MatchView {
     return { valid: true, landingPos };
   }
 
+  getControlledCritter(): CritterState | null {
+    const tool = this.activeTool;
+    if (tool?.kind !== 'critter_control') return null;
+    return this.activeCritters.find((c) => c.id === tool.critterId) ?? null;
+  }
+
+  /** Mirrors `MatchEngine.getCritterFocusPoint` over the fog-filtered critters. */
+  getCritterFocusPoint(): Vec3 | null {
+    const target =
+      this.getControlledCritter() ??
+      this.activeCritters.find((c) => c.kind === 'ram' || c.kind === 'hussar') ??
+      this.activeCritters[0];
+    return target ? cloneVec3(target.pos) : null;
+  }
+
   getLocalTeamIndex(): number | null {
     return this.localTeamIndex;
   }
@@ -487,6 +528,7 @@ export class RemoteMatchView implements MatchView {
     const prevCratePos = interpolate ? snapshotPositions(this.crates) : null;
     const prevEmberPos = interpolate ? snapshotPositions(this.fireEmbers) : null;
     const prevGasPos = interpolate ? snapshotPositions(this.gasClouds) : null;
+    const prevCritterPos = interpolate ? snapshotPositions(this.activeCritters) : null;
 
     this.phase = snapshot.phase;
     this.roundNumber = snapshot.roundNumber;
@@ -520,6 +562,7 @@ export class RemoteMatchView implements MatchView {
     this.crates = snapshot.crates.map(cloneCrate);
     this.fireEmbers = snapshot.fireEmbers.map(cloneFireEmber);
     this.gasClouds = snapshot.gasClouds.map(cloneGasCloud);
+    this.activeCritters = snapshot.critters.map(cloneCritter);
 
     this.activeTeamIndex = snapshot.activeTeamIndex;
     this.activeUnitId = snapshot.activeUnitId;
@@ -532,6 +575,13 @@ export class RemoteMatchView implements MatchView {
     this.shotgunShotsLeft = snapshot.shotgunShotsLeft;
     this.activeTool = cloneActiveTool(snapshot.activeTool);
     this.jetpackUsedThisTurn = snapshot.jetpackUsedThisTurn;
+    this.bridgeUsedThisTurn = snapshot.bridgeUsedThisTurn;
+    this.parachuteUsedThisTurn = snapshot.parachuteUsedThisTurn;
+    this.parachuteArmed = snapshot.parachuteArmed;
+    this.lowGravityActive = snapshot.lowGravityActive;
+    this.lowGravityUsedThisTurn = snapshot.lowGravityUsedThisTurn;
+    this.damageMultiplier = snapshot.damageMultiplier;
+    this.doubleDamageUsedThisTurn = snapshot.doubleDamageUsedThisTurn;
     this.homingTarget = snapshot.homingTarget ? cloneVec3(snapshot.homingTarget) : null;
     this.winnerTeamIndex = snapshot.winnerTeamIndex;
     this.isDraw = snapshot.isDraw;
@@ -550,6 +600,7 @@ export class RemoteMatchView implements MatchView {
       (this.phase === 'ACTING' || this.phase === 'RETREAT') &&
       this.activeTool?.kind !== 'smg' &&
       this.activeTool?.kind !== 'drill' &&
+      this.activeTool?.kind !== 'critter_control' &&
       this.localAimOverride.turnCount === this.turnCount &&
       this.localAimOverride.unitId === this.activeUnitId;
 
@@ -577,5 +628,6 @@ export class RemoteMatchView implements MatchView {
     this.crateTracks = buildTracksAndInitializePos(this.crates, prevCratePos);
     this.fireEmberTracks = buildTracksAndInitializePos(this.fireEmbers, prevEmberPos);
     this.gasCloudTracks = buildTracksAndInitializePos(this.gasClouds, prevGasPos);
+    this.critterTracks = buildTracksAndInitializePos(this.activeCritters, prevCritterPos);
   }
 }

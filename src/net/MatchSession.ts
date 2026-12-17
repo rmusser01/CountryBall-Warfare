@@ -2,6 +2,7 @@ import { CpuPlanner } from '../sim/ai/CpuPlanner';
 import { MatchEngine } from '../sim/game/MatchEngine';
 import {
   FIXED_DT,
+  type BridgeShape,
   type MatchView,
   type PlayerInput,
   type SimEvent,
@@ -47,6 +48,8 @@ export interface ActiveMatchSession {
   setHomingTarget(target: Vec3): void;
   clearHomingTarget(): void;
   detachJetpack(): boolean;
+  detachParachute(): boolean;
+  placeSteelBridge(hitPoint: Vec3, yaw: number, shape: BridgeShape): boolean;
   executeTeleport(hitPoint: Vec3, hitNormal: Vec3): boolean;
   fireAirstrike(target: Vec3, sweepYaw: number): boolean;
   fireNapalmStrike(target: Vec3, sweepYaw: number): boolean;
@@ -128,6 +131,7 @@ export class LocalMatchSession implements ActiveMatchSession {
                   aimDeltaYaw: 0,
                   aimDeltaPitch: 0,
                   fireHeld: humanInput.fireHeld,
+                  strafe: humanInput.strafe,
                 };
         firstHumanSubstep = false;
         this.engine.step(tickInput, FIXED_DT);
@@ -181,6 +185,14 @@ export class LocalMatchSession implements ActiveMatchSession {
 
   detachJetpack(): boolean {
     return this.engine.detachJetpack();
+  }
+
+  detachParachute(): boolean {
+    return this.engine.detachParachute();
+  }
+
+  placeSteelBridge(hitPoint: Vec3, yaw: number, shape: BridgeShape): boolean {
+    return this.engine.placeSteelBridge(hitPoint, yaw, shape);
   }
 
   executeTeleport(hitPoint: Vec3, hitNormal: Vec3): boolean {
@@ -258,7 +270,10 @@ export class OnlineMatchSession implements ActiveMatchSession {
     }
 
     const input = humanInput ?? IDLE_INPUT;
-    const isSmgBurst = this.remoteView.activeTool?.kind === 'smg';
+    // SMG bursts and live critter steering send raw aim deltas (the unit's own aim is locked)
+    const isSmgBurst =
+      this.remoteView.activeTool?.kind === 'smg' ||
+      this.remoteView.activeTool?.kind === 'critter_control';
     const isDrill = this.remoteView.activeTool?.kind === 'drill';
 
     if (isSmgBurst) {
@@ -357,6 +372,7 @@ export class OnlineMatchSession implements ActiveMatchSession {
         aimMode,
         aimYaw,
         aimPitch,
+        strafe: Boolean(input.strafe),
       });
 
       this.pendingJumpPressed = false;
@@ -454,6 +470,35 @@ export class OnlineMatchSession implements ActiveMatchSession {
     return true;
   }
 
+  detachParachute(): boolean {
+    if (!this.remoteView.isLocalPlayerControllingTurn()) return false;
+    if (this.remoteView.phase !== 'ACTING' || this.remoteView.activeTool?.kind !== 'parachute') {
+      return false;
+    }
+    this.client.send({ type: 'action', kind: 'detach_parachute' });
+    return true;
+  }
+
+  placeSteelBridge(hitPoint: Vec3, yaw: number, shape: BridgeShape): boolean {
+    if (!this.remoteView.isLocalPlayerControllingTurn()) return false;
+    if (
+      this.remoteView.phase !== 'ACTING' ||
+      this.remoteView.selectedWeapon !== 'girder' ||
+      this.remoteView.bridgeUsedThisTurn ||
+      this.remoteView.activeTool !== null
+    ) {
+      return false;
+    }
+    this.client.send({
+      type: 'action',
+      kind: 'place_bridge',
+      hitPoint: { x: hitPoint.x, y: hitPoint.y, z: hitPoint.z },
+      yaw,
+      shape,
+    });
+    return true;
+  }
+
   executeTeleport(hitPoint: Vec3, hitNormal: Vec3): boolean {
     if (!this.remoteView.isLocalPlayerControllingTurn()) return false;
     if (
@@ -523,7 +568,8 @@ export class OnlineMatchSession implements ActiveMatchSession {
       this.remoteView.isLocalPlayerControllingTurn() &&
       (this.remoteView.phase === 'ACTING' || this.remoteView.phase === 'RETREAT') &&
       this.remoteView.activeTool?.kind !== 'smg' &&
-      this.remoteView.activeTool?.kind !== 'drill'
+      this.remoteView.activeTool?.kind !== 'drill' &&
+      this.remoteView.activeTool?.kind !== 'critter_control'
     ) {
       this.aimDirty = true;
     }

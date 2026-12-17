@@ -134,7 +134,7 @@ export class HazardSystem {
     onPoisonTick: (unit: UnitState, damage: number) => void,
   ): void {
     for (const unit of units) {
-      if (!unit.alive || !unit.poisoned) continue;
+      if (!unit.alive || unit.frozen || !unit.poisoned) continue;
       const dmg = Math.min(POISON_TICK_DAMAGE, Math.max(0, unit.hp - 1));
       if (dmg > 0) {
         unit.hp -= dmg;
@@ -309,7 +309,7 @@ export class HazardSystem {
 
       // Burn nearby alive units (cooldown enforced per unit across all active embers)
       for (const unit of units) {
-        if (!unit.alive) continue;
+        if (!unit.alive || unit.frozen) continue;
         if ((this.unitBurnCooldowns.get(unit.id) ?? 0) > 0) continue;
 
         const dx = unit.pos.x - ember.pos.x;
@@ -385,7 +385,7 @@ export class HazardSystem {
       cloud.pos.z += wind.z * GAS_WIND_DRIFT_FACTOR * dt;
 
       for (const unit of units) {
-        if (!unit.alive) continue;
+        if (!unit.alive || unit.frozen) continue;
         const dist = Math.hypot(
           unit.pos.x - cloud.pos.x,
           unit.pos.y - cloud.pos.y,

@@ -1,6 +1,7 @@
 import {
   GRID_X,
   GRID_Z,
+  type CritterState,
   type ProjectileState,
   type TeamState,
   type TurnPhase,
@@ -16,6 +17,8 @@ export type FogCellState = typeof FOG_UNEXPLORED | typeof FOG_EXPLORED | typeof 
 
 export const DEFAULT_FOG_VISION_RADIUS = 30;
 export const PROJECTILE_REVEAL_RADIUS = 12;
+export const CRITTER_FOG_RADIUS = 12;
+export const HUSSAR_FLYING_FOG_RADIUS = 16;
 export const IMPACT_REVEAL_DURATION = 3.5;
 const ELEVATION_BONUS_BASE_OFFSET = 6;
 const ELEVATION_BONUS_PER_VOXEL = 0.45;
@@ -131,6 +134,7 @@ export class FogOfWar {
     projectiles: readonly ProjectileState[],
     waterLevel: number,
     dt: number,
+    critters: readonly CritterState[] = [],
   ): void {
     if (!this.enabled) return;
 
@@ -180,6 +184,17 @@ export class FogOfWar {
       const teamIdx = ownerTeamById.get(proj.ownerId);
       if (teamIdx === undefined || teamIdx < 0 || teamIdx >= this.teamCount) continue;
       this.stampCircle(this.grids[teamIdx], proj.pos.x, proj.pos.z, PROJECTILE_REVEAL_RADIUS);
+    }
+
+    // 4b. Stamp live scout circles around active friendly critters
+    for (const critter of critters) {
+      const teamIdx = critter.ownerTeamIndex;
+      if (teamIdx < 0 || teamIdx >= this.teamCount) continue;
+      const radius =
+        critter.kind === 'hussar' && critter.flying
+          ? HUSSAR_FLYING_FOG_RADIUS
+          : CRITTER_FOG_RADIUS;
+      this.stampCircle(this.grids[teamIdx], critter.pos.x, critter.pos.z, radius);
     }
 
     // 5. Stamp active temporary impact reveals

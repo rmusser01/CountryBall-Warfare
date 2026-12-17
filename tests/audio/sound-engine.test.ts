@@ -393,4 +393,86 @@ describe('SoundEngine', () => {
 
     sound.dispose();
   });
+
+  it('synthesizes CRITTER_HOP, CRITTER_WING_DEPLOY, and all 5 CRITTER_LAUNCH kinds cleanly', () => {
+    const { MockAudioContext, state } = createMockAudioContextClass();
+    (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
+
+    const sound = new SoundEngine();
+    sound.unlock();
+
+    const critterEvents: SimEvent[] = [
+      { type: 'CRITTER_HOP', kind: 'ram', pos: { x: 40, y: 16, z: 40 } },
+      { type: 'CRITTER_HOP', kind: 'hussar', pos: { x: 41, y: 16, z: 40 } },
+      { type: 'CRITTER_HOP', kind: 'bison', pos: { x: 42, y: 16, z: 40 } },
+      { type: 'CRITTER_WING_DEPLOY', critterId: 'c_h1', pos: { x: 43, y: 18, z: 40 } },
+      { type: 'CRITTER_LAUNCH', kind: 'ram', pos: { x: 44, y: 16, z: 40 } },
+      { type: 'CRITTER_LAUNCH', kind: 'hussar', pos: { x: 45, y: 16, z: 40 } },
+      { type: 'CRITTER_LAUNCH', kind: 'babushka', pos: { x: 46, y: 16, z: 40 } },
+      { type: 'CRITTER_LAUNCH', kind: 'bison', pos: { x: 47, y: 16, z: 40 } },
+      { type: 'CRITTER_LAUNCH', kind: 'falcon', pos: { x: 48, y: 16, z: 40 } },
+    ];
+
+    for (const ev of critterEvents) {
+      const before = state.oscillators.length + state.bufferSources.length;
+      expect(() => sound.handleEvents([ev])).not.toThrow();
+      const after = state.oscillators.length + state.bufferSources.length;
+      expect(after).toBeGreaterThan(before);
+    }
+
+    // Muted safely no-ops
+    sound.setMuted(true);
+    const mutedBefore = state.oscillators.length + state.bufferSources.length;
+    expect(() => sound.handleEvents(critterEvents)).not.toThrow();
+    expect(state.oscillators.length + state.bufferSources.length).toBe(mutedBefore);
+
+    sound.dispose();
+
+    // Unavailable AudioContext safely no-ops
+    delete (globalThis as Record<string, unknown>).AudioContext;
+    const headlessSound = new SoundEngine();
+    expect(() => headlessSound.handleEvents(critterEvents)).not.toThrow();
+    headlessSound.dispose();
+  });
+
+  it('synthesizes BRIDGE_PLACED, CHUTE_DEPLOYED, BUFF_ACTIVATED (3 kinds), and UNIT_THAWED cleanly', () => {
+    const { MockAudioContext, state } = createMockAudioContextClass();
+    (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
+
+    const sound = new SoundEngine();
+    sound.unlock();
+
+    const wave3Events: SimEvent[] = [
+      { type: 'BRIDGE_PLACED', pos: { x: 50, y: 15, z: 50 }, yaw: 0, shape: 'flat', voxelCount: 24 },
+      { type: 'CHUTE_DEPLOYED', unitId: 'u1', pos: { x: 52, y: 22, z: 50 } },
+      { type: 'BUFF_ACTIVATED', kind: 'freeze', unitId: 'u1', teamIndex: 0, pos: { x: 54, y: 16, z: 50 } },
+      { type: 'BUFF_ACTIVATED', kind: 'low_gravity', unitId: 'u1', teamIndex: 0, pos: { x: 56, y: 16, z: 50 } },
+      { type: 'BUFF_ACTIVATED', kind: 'double_damage', unitId: 'u1', teamIndex: 0, pos: { x: 58, y: 16, z: 50 } },
+      { type: 'UNIT_THAWED', unitId: 'u1', pos: { x: 60, y: 16, z: 50 } },
+    ];
+
+    for (const ev of wave3Events) {
+      const before = state.oscillators.length + state.bufferSources.length;
+      expect(() => sound.handleEvents([ev])).not.toThrow();
+      const after = state.oscillators.length + state.bufferSources.length;
+      expect(after).toBeGreaterThan(before);
+    }
+
+    // Muted safely no-ops
+    sound.setMuted(true);
+    const mutedBefore = state.oscillators.length + state.bufferSources.length;
+    expect(() => sound.handleEvents(wave3Events)).not.toThrow();
+    expect(state.oscillators.length + state.bufferSources.length).toBe(mutedBefore);
+
+    sound.dispose();
+
+    // Disposed engine safely no-ops
+    expect(() => sound.handleEvents(wave3Events)).not.toThrow();
+
+    // Unavailable AudioContext safely no-ops
+    delete (globalThis as Record<string, unknown>).AudioContext;
+    const headlessSound = new SoundEngine();
+    expect(() => headlessSound.handleEvents(wave3Events)).not.toThrow();
+    headlessSound.dispose();
+  });
 });

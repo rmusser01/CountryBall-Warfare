@@ -26,6 +26,7 @@ function makeUnit(overrides: Partial<UnitState> = {}): UnitState {
     maxHp: 150,
     alive: true,
     poisoned: false,
+    frozen: false,
     pos: { x: 40, y: 18, z: 40 },
     vel: { x: 0, y: 0, z: 0 },
     yaw: 0,
@@ -79,6 +80,7 @@ function makeSnapshot(overrides: Partial<FilteredMatchSnapshot> = {}): FilteredM
     crates: [],
     fireEmbers: [],
     gasClouds: [],
+    critters: [],
     activeTeamIndex: 0,
     activeUnitId: 'u1',
     turnTimer: 42.5,
@@ -90,6 +92,13 @@ function makeSnapshot(overrides: Partial<FilteredMatchSnapshot> = {}): FilteredM
     shotgunShotsLeft: 2,
     activeTool: null,
     jetpackUsedThisTurn: false,
+    bridgeUsedThisTurn: false,
+    parachuteUsedThisTurn: false,
+    parachuteArmed: false,
+    lowGravityActive: false,
+    lowGravityUsedThisTurn: false,
+    damageMultiplier: 1,
+    doubleDamageUsedThisTurn: false,
     homingTarget: null,
     winnerTeamIndex: null,
     isDraw: false,
@@ -221,6 +230,54 @@ describe('Protocol constants & helpers', () => {
     expect(isValidRoomCode('ABC23')).toBe(false);
     expect(isValidRoomCode('ABC2345')).toBe(false);
     expect(isValidRoomCode(null)).toBe(false);
+  });
+});
+
+describe('parseClientMessage — strafe input flag', () => {
+  it('passes strafe through, defaults it to false, and rejects non-boolean values', () => {
+    const input = (extra: Record<string, unknown>) =>
+      parseClientMessage(
+        JSON.stringify({
+          type: 'input',
+          seq: 1,
+          moveX: 1,
+          moveZ: 0,
+          jumpPressed: false,
+          jumpHeld: false,
+          firePressed: false,
+          fireHeld: false,
+          aimMode: 'delta',
+          aimYaw: 0,
+          aimPitch: 0,
+          ...extra,
+        }),
+      );
+    const on = input({ strafe: true });
+    expect(on.ok && on.msg.type === 'input' && on.msg.strafe).toBe(true);
+    const off = input({});
+    expect(off.ok && off.msg.type === 'input' && off.msg.strafe).toBe(false);
+    expect(input({ strafe: 'yes' }).ok).toBe(false);
+  });
+});
+
+describe('parseClientMessage — Wave 3 actions', () => {
+  it('accepts detach_parachute and well-formed place_bridge, rejects bad bridge shapes', () => {
+    expect(parseClientMessage(JSON.stringify({ type: 'action', kind: 'detach_parachute' })).ok).toBe(
+      true,
+    );
+    const bridge = (shape: unknown) =>
+      parseClientMessage(
+        JSON.stringify({
+          type: 'action',
+          kind: 'place_bridge',
+          hitPoint: { x: 40, y: 17, z: 40 },
+          yaw: 0.5,
+          shape,
+        }),
+      );
+    expect(bridge('ramp').ok).toBe(true);
+    expect(bridge('tower').ok).toBe(false);
+    expect(bridge(undefined).ok).toBe(false);
   });
 });
 
@@ -368,6 +425,7 @@ describe('parseClientMessage — valid messages', () => {
         aimMode: 'absolute',
         aimYaw: 1.25,
         aimPitch: 0.35,
+        strafe: false,
       },
     });
   });

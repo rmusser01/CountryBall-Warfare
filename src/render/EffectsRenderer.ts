@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import {
   INITIAL_WATER_LEVEL,
   type CrateState,
+
+  type CritterKind,
+  type CritterState,
   type MatchView,
   type MineState,
   type ProjectileState,
@@ -91,6 +94,7 @@ export class EffectsRenderer {
   private readonly mineGroup: THREE.Group;
   private readonly crateGroup: THREE.Group;
   private readonly hazardGroup: THREE.Group;
+  private readonly critterGroup: THREE.Group;
   private readonly aimGroup: THREE.Group;
   private readonly aimArrowGroup: THREE.Group;
   private readonly aimDotsGroup: THREE.Group;
@@ -114,6 +118,7 @@ export class EffectsRenderer {
   private readonly projectileVisuals = new Map<string, ProjectileVisual>();
   private readonly mineVisuals = new Map<string, MineVisual>();
   private readonly crateVisuals = new Map<string, CrateVisual>();
+  private readonly critterMeshes = new Map<string, THREE.Group>();
   private readonly emberPool: EmberPoolEntry[] = [];
   private readonly gasCloudPool: GasCloudPoolEntry[] = [];
   private readonly transientEffects: TransientEffect[] = [];
@@ -217,6 +222,48 @@ export class EffectsRenderer {
   private readonly matRubbleBrown: THREE.MeshStandardMaterial;
   private readonly matDroplet: THREE.MeshBasicMaterial;
 
+  // Critter shared geometries & materials
+  private readonly critterWoolGeo: THREE.SphereGeometry;
+  private readonly critterHeadGeo: THREE.SphereGeometry;
+  private readonly critterHornGeo: THREE.TorusGeometry;
+  private readonly critterLegGeo: THREE.CylinderGeometry;
+  private readonly critterWingBladeGeo: THREE.BoxGeometry;
+  private readonly critterFeatherGeo: THREE.BoxGeometry;
+  private readonly critterCapeGeo: THREE.BoxGeometry;
+  private readonly critterKerchiefGeo: THREE.ConeGeometry;
+  private readonly critterCaneGeo: THREE.CylinderGeometry;
+  private readonly critterEyeGeo: THREE.SphereGeometry;
+  private readonly critterBeakGeo: THREE.ConeGeometry;
+  private readonly critterRibbonGeo: THREE.BoxGeometry;
+
+  private readonly matWoolWhite: THREE.MeshStandardMaterial;
+  private readonly matCritterCharcoal: THREE.MeshStandardMaterial;
+  private readonly matCritterGold: THREE.MeshStandardMaterial;
+  private readonly matHussarCrimson: THREE.MeshStandardMaterial;
+  private readonly matHussarFeather: THREE.MeshStandardMaterial;
+  private readonly matBabushkaShawl: THREE.MeshStandardMaterial;
+  private readonly matBabushkaFloral: THREE.MeshStandardMaterial;
+  private readonly matBabushkaFace: THREE.MeshStandardMaterial;
+  private readonly matBisonBrown: THREE.MeshStandardMaterial;
+  private readonly matBisonMane: THREE.MeshStandardMaterial;
+  private readonly matBisonHorn: THREE.MeshStandardMaterial;
+  private readonly matFalconGold: THREE.MeshStandardMaterial;
+  private readonly matFalconWing: THREE.MeshStandardMaterial;
+  private readonly matCritterWhite: THREE.MeshBasicMaterial;
+  private readonly matCritterBlack: THREE.MeshBasicMaterial;
+
+  // Wave 3: Steel Bridge ghost preview & Glide Chute canopy
+  private readonly bridgePreviewGroup: THREE.Group;
+  private readonly bridgePreviewPool: THREE.Mesh[] = [];
+  private readonly matBridgeValid: THREE.MeshBasicMaterial;
+  private readonly matBridgeInvalid: THREE.MeshBasicMaterial;
+  private readonly parachuteGroup: THREE.Group;
+  private readonly glideCanopyGeo: THREE.SphereGeometry;
+  private readonly glideBandGeo: THREE.TorusGeometry;
+  private readonly glideLineGeo: THREE.CylinderGeometry;
+  private readonly matGlideCanopy: THREE.MeshStandardMaterial;
+  private readonly matGlideBand: THREE.MeshStandardMaterial;
+
   private readonly tmpDir = new THREE.Vector3();
   private readonly tmpQuat = new THREE.Quaternion();
   private disposed = false;
@@ -233,6 +280,8 @@ export class EffectsRenderer {
     this.crateGroup.name = 'crates';
     this.hazardGroup = new THREE.Group();
     this.hazardGroup.name = 'hazards';
+    this.critterGroup = new THREE.Group();
+    this.critterGroup.name = 'critters';
     this.vfxGroup = new THREE.Group();
     this.vfxGroup.name = 'transient-vfx';
 
@@ -241,6 +290,7 @@ export class EffectsRenderer {
       this.mineGroup,
       this.crateGroup,
       this.hazardGroup,
+      this.critterGroup,
       this.vfxGroup,
     );
 
@@ -257,6 +307,67 @@ export class EffectsRenderer {
       new THREE.MeshStandardMaterial({ color: '#5c4738', roughness: 0.9, metalness: 0.04 }),
     );
     this.matDroplet = this.track(new THREE.MeshBasicMaterial({ color: '#a8f0ff' }));
+
+    // Critter shared geometries & materials (disposed cleanly in dispose())
+    this.critterWoolGeo = this.track(new THREE.SphereGeometry(0.42, 10, 8));
+    this.critterHeadGeo = this.track(new THREE.SphereGeometry(0.32, 10, 8));
+    this.critterHornGeo = this.track(new THREE.TorusGeometry(0.18, 0.055, 6, 12, Math.PI * 1.15));
+    this.critterLegGeo = this.track(new THREE.CylinderGeometry(0.08, 0.07, 0.48, 7));
+    this.critterWingBladeGeo = this.track(new THREE.BoxGeometry(0.95, 0.06, 0.42));
+    this.critterFeatherGeo = this.track(new THREE.BoxGeometry(0.45, 0.045, 0.14));
+    this.critterCapeGeo = this.track(new THREE.BoxGeometry(0.74, 0.08, 0.78));
+    this.critterKerchiefGeo = this.track(new THREE.ConeGeometry(0.46, 0.65, 10));
+    this.critterCaneGeo = this.track(new THREE.CylinderGeometry(0.04, 0.035, 0.82, 6));
+    this.critterEyeGeo = this.track(new THREE.SphereGeometry(0.065, 6, 6));
+    this.critterBeakGeo = this.track(new THREE.ConeGeometry(0.13, 0.36, 7));
+    this.critterRibbonGeo = this.track(new THREE.BoxGeometry(0.12, 0.04, 0.72));
+
+    this.matWoolWhite = this.track(
+      new THREE.MeshStandardMaterial({ color: '#f4f4f0', roughness: 0.88 }),
+    );
+    this.matCritterCharcoal = this.track(
+      new THREE.MeshStandardMaterial({ color: '#24262b', roughness: 0.65 }),
+    );
+    this.matCritterGold = this.track(
+      new THREE.MeshStandardMaterial({ color: '#f5b800', roughness: 0.3, metalness: 0.55 }),
+    );
+    this.matHussarCrimson = this.track(
+      new THREE.MeshStandardMaterial({ color: '#c1121f', roughness: 0.48 }),
+    );
+    this.matHussarFeather = this.track(
+      new THREE.MeshStandardMaterial({
+        color: '#fffdf7',
+        roughness: 0.5,
+        emissive: '#3a2e08',
+        emissiveIntensity: 0.18,
+      }),
+    );
+    this.matBabushkaShawl = this.track(
+      new THREE.MeshStandardMaterial({ color: '#d62828', roughness: 0.7 }),
+    );
+    this.matBabushkaFloral = this.track(
+      new THREE.MeshStandardMaterial({ color: '#ffb703', roughness: 0.6 }),
+    );
+    this.matBabushkaFace = this.track(
+      new THREE.MeshStandardMaterial({ color: '#f6d5b8', roughness: 0.7 }),
+    );
+    this.matBisonBrown = this.track(
+      new THREE.MeshStandardMaterial({ color: '#4a2e1d', roughness: 0.9 }),
+    );
+    this.matBisonMane = this.track(
+      new THREE.MeshStandardMaterial({ color: '#2b180e', roughness: 0.92 }),
+    );
+    this.matBisonHorn = this.track(
+      new THREE.MeshStandardMaterial({ color: '#e6dec8', roughness: 0.55 }),
+    );
+    this.matFalconGold = this.track(
+      new THREE.MeshStandardMaterial({ color: '#b57b2a', roughness: 0.48 }),
+    );
+    this.matFalconWing = this.track(
+      new THREE.MeshStandardMaterial({ color: '#7a4b16', roughness: 0.52 }),
+    );
+    this.matCritterWhite = this.track(new THREE.MeshBasicMaterial({ color: '#ffffff' }));
+    this.matCritterBlack = this.track(new THREE.MeshBasicMaterial({ color: '#111111' }));
 
     // Projectile geometries & materials
     this.bazBodyGeo = this.track(new THREE.CylinderGeometry(0.18, 0.2, 0.95, 10));
@@ -652,6 +763,77 @@ export class EffectsRenderer {
 
     this.teleportPreviewGroup.add(tpRing, this.teleportBeam);
     this.group.add(this.teleportPreviewGroup);
+
+    // Wave 3: Steel Bridge voxel-accurate ghost preview (80 pooled cubes, zero per-frame allocations)
+    this.bridgePreviewGroup = new THREE.Group();
+    this.bridgePreviewGroup.name = 'bridge-preview';
+    this.bridgePreviewGroup.visible = false;
+    this.matBridgeValid = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#22c55e',
+        transparent: true,
+        opacity: 0.38,
+        depthWrite: false,
+      }),
+    );
+    this.matBridgeInvalid = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#ef4444',
+        transparent: true,
+        opacity: 0.38,
+        depthWrite: false,
+      }),
+    );
+    for (let i = 0; i < 80; i++) {
+      const cube = new THREE.Mesh(this.unitBoxGeo, this.matBridgeValid);
+      cube.scale.setScalar(1.02);
+      cube.visible = false;
+      this.bridgePreviewPool.push(cube);
+      this.bridgePreviewGroup.add(cube);
+    }
+    this.group.add(this.bridgePreviewGroup);
+
+    // Wave 3: Glide Chute striped canopy + 4 suspension lines
+    this.parachuteGroup = new THREE.Group();
+    this.parachuteGroup.name = 'glide-chute-canopy';
+    this.parachuteGroup.visible = false;
+    this.glideCanopyGeo = this.track(
+      new THREE.SphereGeometry(1.75, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
+    );
+    this.glideBandGeo = this.track(new THREE.TorusGeometry(1.72, 0.08, 6, 20));
+    this.glideBandGeo.rotateX(Math.PI * 0.5);
+    this.glideLineGeo = this.track(new THREE.CylinderGeometry(0.025, 0.025, 2.25, 6));
+    this.matGlideCanopy = this.track(
+      new THREE.MeshStandardMaterial({
+        color: '#f8fafc',
+        roughness: 0.65,
+        side: THREE.DoubleSide,
+      }),
+    );
+    this.matGlideBand = this.track(
+      new THREE.MeshStandardMaterial({
+        color: '#ef4444',
+        roughness: 0.55,
+      }),
+    );
+    const glideDome = new THREE.Mesh(this.glideCanopyGeo, this.matGlideCanopy);
+    const glideBand = new THREE.Mesh(this.glideBandGeo, this.matGlideBand);
+    glideBand.position.y = 0.05;
+    this.parachuteGroup.add(glideDome, glideBand);
+    const glideCorners: Array<[number, number]> = [
+      [0.82, 0.82],
+      [-0.82, 0.82],
+      [0.82, -0.82],
+      [-0.82, -0.82],
+    ];
+    for (const [cx, cz] of glideCorners) {
+      const line = new THREE.Mesh(this.glideLineGeo, this.matChuteString);
+      line.position.set(cx * 0.65, -1.05, cz * 0.65);
+      line.rotation.z = -cx * 0.34;
+      line.rotation.x = cz * 0.34;
+      this.parachuteGroup.add(line);
+    }
+    this.group.add(this.parachuteGroup);
   }
 
   private track<T extends { dispose(): void }>(resource: T): T {
@@ -670,7 +852,29 @@ export class EffectsRenderer {
     this.syncMines(engine, time, viewerTeamIndex);
     this.syncCrates(engine, time, viewerTeamIndex);
     this.syncHazards(engine, time, viewerTeamIndex);
+    this.syncCritters(engine, time, viewerTeamIndex);
+    this.syncParachute(engine, time, fpsActive, viewerTeamIndex);
     this.syncAimIndicator(engine, time, fpsActive, viewerTeamIndex);
+  }
+
+  private syncParachute(
+    engine: MatchView,
+    time: number,
+    hideActiveAim: boolean,
+    viewerTeamIndex: number | null,
+  ): void {
+    const active = engine.getActiveUnit();
+    const show =
+      engine.activeTool?.kind === 'parachute' &&
+      active !== null &&
+      active.alive &&
+      !hideActiveAim &&
+      (viewerTeamIndex === null || engine.fog.isUnitVisibleToTeam(viewerTeamIndex, active));
+    this.parachuteGroup.visible = show;
+    if (!show || !active) return;
+
+    this.parachuteGroup.position.set(active.pos.x, active.pos.y + 2.3, active.pos.z);
+    this.parachuteGroup.rotation.z = Math.sin(time * 3.5) * 0.08;
   }
 
   private syncHazards(
@@ -1220,6 +1424,361 @@ export class EffectsRenderer {
     }
   }
 
+  private syncCritters(
+    engine: MatchView,
+    time: number,
+    viewerTeamIndex: number | null,
+  ): void {
+    const critters = engine.activeCritters;
+    const activeIds = new Set<string>();
+
+    for (const critter of critters) {
+      activeIds.add(critter.id);
+      let mesh = this.critterMeshes.get(critter.id);
+
+      if (!mesh || mesh.userData.kind !== critter.kind) {
+        if (mesh) {
+          this.critterGroup.remove(mesh);
+        }
+        mesh = this.createCritterMesh(critter.kind);
+        mesh.name = `critter-${critter.id}`;
+        mesh.userData.kind = critter.kind;
+        this.critterMeshes.set(critter.id, mesh);
+        this.critterGroup.add(mesh);
+      }
+
+      const visible =
+        viewerTeamIndex === null ||
+        critter.ownerTeamIndex === viewerTeamIndex ||
+        engine.fog.isPointVisible(viewerTeamIndex, critter.pos);
+      mesh.visible = visible;
+      if (!visible) continue;
+
+      mesh.position.set(critter.pos.x, critter.pos.y, critter.pos.z);
+      mesh.rotation.order = 'YXZ';
+      mesh.rotation.y = critter.yaw;
+
+      const isFlyingCritter =
+        (critter.kind === 'hussar' && critter.flying) || critter.kind === 'falcon';
+      if (isFlyingCritter) {
+        mesh.rotation.x = -critter.pitch;
+        mesh.rotation.z = 0;
+      } else if (critter.kind === 'babushka') {
+        mesh.rotation.x = 0;
+        mesh.rotation.z = Math.sin(time * 10) * 0.14;
+      } else {
+        mesh.rotation.x = 0;
+        mesh.rotation.z = 0;
+      }
+
+      this.animateCritterMesh(mesh, critter, time);
+    }
+
+    for (const [id, mesh] of this.critterMeshes) {
+      if (!activeIds.has(id)) {
+        this.critterGroup.remove(mesh);
+        this.critterMeshes.delete(id);
+      }
+    }
+  }
+
+  private animateCritterMesh(mesh: THREE.Group, critter: CritterState, time: number): void {
+    if (critter.kind === 'hussar') {
+      const wingLeft = mesh.getObjectByName('wing-left');
+      const wingRight = mesh.getObjectByName('wing-right');
+      if (wingLeft && wingRight) {
+        if (critter.flying) {
+          const flap = Math.sin(time * 22) * 0.52;
+          wingLeft.rotation.set(0, 0, 0.18 + flap);
+          wingRight.rotation.set(0, 0, -0.18 - flap);
+        } else {
+          // Folded neatly along the back while trotting on land
+          wingLeft.rotation.set(0.25, -1.05, 0.95);
+          wingRight.rotation.set(0.25, 1.05, -0.95);
+        }
+      }
+    } else if (critter.kind === 'falcon') {
+      const wingLeft = mesh.getObjectByName('wing-left');
+      const wingRight = mesh.getObjectByName('wing-right');
+      if (wingLeft && wingRight) {
+        const flap = Math.sin(time * 18) * 0.5;
+        wingLeft.rotation.set(0, -0.18, flap);
+        wingRight.rotation.set(0, 0.18, -flap);
+      }
+    } else if (critter.kind === 'babushka') {
+      const cane = mesh.getObjectByName('babushka-cane');
+      if (cane) {
+        cane.rotation.x = Math.sin(time * 10) * 0.35;
+      }
+    } else if (critter.kind === 'bison') {
+      const gallop = Math.sin(time * 16) * 0.45;
+      const legFl = mesh.getObjectByName('leg-fl');
+      const legFr = mesh.getObjectByName('leg-fr');
+      const legBl = mesh.getObjectByName('leg-bl');
+      const legBr = mesh.getObjectByName('leg-br');
+      if (legFl) legFl.rotation.x = gallop;
+      if (legFr) legFr.rotation.x = gallop * 0.85;
+      if (legBl) legBl.rotation.x = -gallop;
+      if (legBr) legBr.rotation.x = -gallop * 0.85;
+    }
+  }
+
+  private createCritterMesh(kind: CritterKind): THREE.Group {
+    const group = new THREE.Group();
+
+    switch (kind) {
+      case 'ram':
+      case 'hussar': {
+        // Fluffy white clustered wool body
+        const woolClusters: Array<[number, number, number, number]> = [
+          [0, 0.08, 0, 1.05],
+          [0.24, 0.12, 0.18, 0.78],
+          [-0.24, 0.12, 0.18, 0.78],
+          [0.22, 0.1, -0.24, 0.82],
+          [-0.22, 0.1, -0.24, 0.82],
+          [0, 0.32, -0.05, 0.74],
+        ];
+        for (const [wx, wy, wz, s] of woolClusters) {
+          const puff = new THREE.Mesh(this.critterWoolGeo, this.matWoolWhite);
+          puff.position.set(wx, wy, wz);
+          puff.scale.setScalar(s);
+          group.add(puff);
+        }
+
+        // Dark charcoal head facing +Z
+        const head = new THREE.Mesh(this.critterHeadGeo, this.matCritterCharcoal);
+        head.position.set(0, 0.18, 0.56);
+        head.scale.set(0.95, 0.9, 1.15);
+        group.add(head);
+
+        // Eyes
+        for (const side of [-1, 1]) {
+          const eyeWhite = new THREE.Mesh(this.critterEyeGeo, this.matCritterWhite);
+          eyeWhite.position.set(side * 0.14, 0.25, 0.82);
+          const pupil = new THREE.Mesh(this.critterEyeGeo, this.matCritterBlack);
+          pupil.scale.setScalar(0.55);
+          pupil.position.set(side * 0.14, 0.25, 0.87);
+          group.add(eyeWhite, pupil);
+
+          // Curved gold horns
+          const horn = new THREE.Mesh(this.critterHornGeo, this.matCritterGold);
+          horn.position.set(side * 0.28, 0.32, 0.5);
+          horn.rotation.set(0.3, side * 0.7, side * 0.4);
+          group.add(horn);
+        }
+
+        // 4 short dark legs
+        const legCoords: Array<[number, number]> = [
+          [0.24, 0.28],
+          [-0.24, 0.28],
+          [0.24, -0.28],
+          [-0.24, -0.28],
+        ];
+        for (const [lx, lz] of legCoords) {
+          const leg = new THREE.Mesh(this.critterLegGeo, this.matCritterCharcoal);
+          leg.position.set(lx, -0.42, lz);
+          group.add(leg);
+        }
+
+        if (kind === 'hussar') {
+          // Crimson Polish Hussar cape draped over the back
+          const cape = new THREE.Mesh(this.critterCapeGeo, this.matHussarCrimson);
+          cape.position.set(0, 0.44, -0.18);
+          cape.rotation.x = 0.22;
+          group.add(cape);
+
+          // Twin articulated feathered wings ('wing-left', 'wing-right')
+          const wingDefs: Array<{ name: 'wing-left' | 'wing-right'; sign: number }> = [
+            { name: 'wing-left', sign: 1 },
+            { name: 'wing-right', sign: -1 },
+          ];
+          for (const { name, sign } of wingDefs) {
+            const wing = new THREE.Group();
+            wing.name = name;
+            wing.position.set(sign * 0.34, 0.38, -0.1);
+
+            // Gold structural wing spar
+            const spar = new THREE.Mesh(this.critterWingBladeGeo, this.matCritterGold);
+            spar.position.set(sign * 0.45, 0.04, 0);
+            spar.scale.set(0.95, 0.85, 0.36);
+            wing.add(spar);
+
+            // Layered white-and-gold feathers
+            for (let f = 0; f < 4; f++) {
+              const feather = new THREE.Mesh(
+                this.critterFeatherGeo,
+                f % 2 === 0 ? this.matHussarFeather : this.matCritterGold,
+              );
+              feather.position.set(sign * (0.34 + f * 0.22), 0.02 - f * 0.015, -0.12 - f * 0.06);
+              feather.scale.set(1.15 - f * 0.1, 1, 1.2);
+              feather.rotation.y = sign * (-0.12 * f);
+              wing.add(feather);
+            }
+
+            // Default folded posture on the back until flying === true
+            wing.rotation.set(0.25, -sign * 1.05, sign * 0.95);
+            group.add(wing);
+          }
+        }
+        break;
+      }
+
+      case 'babushka': {
+        // Cozy round shawl-draped lower skirt/body
+        const skirt = new THREE.Mesh(this.critterKerchiefGeo, this.matBabushkaShawl);
+        skirt.position.set(0, -0.22, 0);
+        skirt.scale.set(1.25, 1.35, 1.25);
+        group.add(skirt);
+
+        // Floral golden apron band across front
+        const apron = new THREE.Mesh(this.critterWoolGeo, this.matBabushkaFloral);
+        apron.position.set(0, -0.18, 0.22);
+        apron.scale.set(0.75, 0.85, 0.65);
+        group.add(apron);
+
+        // Cozy crimson headscarf hood + warm face in front
+        const hood = new THREE.Mesh(this.critterWoolGeo, this.matBabushkaShawl);
+        hood.position.set(0, 0.34, -0.02);
+        hood.scale.set(0.98, 0.96, 0.96);
+        group.add(hood);
+
+        const face = new THREE.Mesh(this.critterHeadGeo, this.matBabushkaFace);
+        face.position.set(0, 0.32, 0.22);
+        face.scale.set(0.82, 0.82, 0.72);
+        group.add(face);
+
+        // Glasses / eye dots
+        for (const side of [-1, 1]) {
+          const rim = new THREE.Mesh(this.critterEyeGeo, this.matCritterGold);
+          rim.scale.set(1.3, 1.3, 0.4);
+          rim.position.set(side * 0.1, 0.36, 0.44);
+          const dot = new THREE.Mesh(this.critterEyeGeo, this.matCritterBlack);
+          dot.scale.setScalar(0.55);
+          dot.position.set(side * 0.1, 0.36, 0.47);
+          group.add(rim, dot);
+        }
+
+        // Tiny wooden walking cane that tilts side-to-side as she shuffles
+        const cane = new THREE.Group();
+        cane.name = 'babushka-cane';
+        cane.position.set(-0.48, -0.05, 0.26);
+        const shaft = new THREE.Mesh(this.critterCaneGeo, this.matWoodDark);
+        shaft.position.y = -0.3;
+        const handle = new THREE.Mesh(this.critterHornGeo, this.matWood);
+        handle.scale.setScalar(0.45);
+        handle.position.set(0, 0.12, 0.04);
+        cane.add(shaft, handle);
+        group.add(cane);
+        break;
+      }
+
+      case 'bison': {
+        // Bulky dark-brown shaggy body & shoulder hump
+        const hindquarters = new THREE.Mesh(this.critterWoolGeo, this.matBisonBrown);
+        hindquarters.position.set(0, 0.06, -0.25);
+        hindquarters.scale.set(1.15, 1.05, 1.25);
+        group.add(hindquarters);
+
+        const hump = new THREE.Mesh(this.critterWoolGeo, this.matBisonMane);
+        hump.position.set(0, 0.24, 0.22);
+        hump.scale.set(1.32, 1.3, 1.22);
+        group.add(hump);
+
+        // Larger shaggy head facing +Z
+        const head = new THREE.Mesh(this.critterHeadGeo, this.matBisonMane);
+        head.position.set(0, 0.12, 0.7);
+        head.scale.set(1.18, 1.15, 1.12);
+        group.add(head);
+
+        // Pale curved horns & eyes
+        for (const side of [-1, 1]) {
+          const horn = new THREE.Mesh(this.critterHornGeo, this.matBisonHorn);
+          horn.position.set(side * 0.34, 0.3, 0.72);
+          horn.scale.setScalar(1.25);
+          horn.rotation.set(-0.35, side * 0.55, side * 0.25);
+          group.add(horn);
+
+          const eye = new THREE.Mesh(this.critterEyeGeo, this.matCritterWhite);
+          eye.position.set(side * 0.18, 0.16, 0.98);
+          group.add(eye);
+        }
+
+        // 4 sturdy galloping legs
+        const bisonLegs: Array<{ name: string; x: number; z: number }> = [
+          { name: 'leg-fl', x: 0.3, z: 0.38 },
+          { name: 'leg-fr', x: -0.3, z: 0.38 },
+          { name: 'leg-bl', x: 0.28, z: -0.38 },
+          { name: 'leg-br', x: -0.28, z: -0.38 },
+        ];
+        for (const { name, x, z } of bisonLegs) {
+          const leg = new THREE.Mesh(this.critterLegGeo, this.matBisonMane);
+          leg.name = name;
+          leg.scale.set(1.35, 1.1, 1.35);
+          leg.position.set(x, -0.44, z);
+          group.add(leg);
+        }
+        break;
+      }
+
+      case 'falcon': {
+        // Sleek golden-brown aerodynamic body elongated along +Z
+        const body = new THREE.Mesh(this.critterWoolGeo, this.matFalconGold);
+        body.scale.set(0.76, 0.64, 1.55);
+        group.add(body);
+
+        const head = new THREE.Mesh(this.critterHeadGeo, this.matFalconGold);
+        head.position.set(0, 0.14, 0.56);
+        head.scale.set(0.8, 0.76, 0.9);
+        group.add(head);
+
+        // Pointed golden beak along +Z
+        const beak = new THREE.Mesh(this.critterBeakGeo, this.matCritterGold);
+        beak.rotation.x = Math.PI / 2;
+        beak.position.set(0, 0.1, 0.9);
+        group.add(beak);
+
+        for (const side of [-1, 1]) {
+          const eye = new THREE.Mesh(this.critterEyeGeo, this.matCritterBlack);
+          eye.position.set(side * 0.15, 0.2, 0.7);
+          group.add(eye);
+        }
+
+        // Red messenger ribbon trailing behind (-Z)
+        const ribbon = new THREE.Mesh(this.critterRibbonGeo, this.matHussarCrimson);
+        ribbon.position.set(0, -0.05, -0.78);
+        ribbon.rotation.x = -0.14;
+        group.add(ribbon);
+
+        // Twin swept wings ('wing-left', 'wing-right')
+        const falconWings: Array<{ name: 'wing-left' | 'wing-right'; sign: number }> = [
+          { name: 'wing-left', sign: 1 },
+          { name: 'wing-right', sign: -1 },
+        ];
+        for (const { name, sign } of falconWings) {
+          const wing = new THREE.Group();
+          wing.name = name;
+          wing.position.set(sign * 0.28, 0.08, 0.08);
+
+          const inner = new THREE.Mesh(this.critterWingBladeGeo, this.matFalconWing);
+          inner.position.set(sign * 0.45, 0, -0.06);
+          inner.rotation.y = sign * -0.18;
+          wing.add(inner);
+
+          const tip = new THREE.Mesh(this.critterFeatherGeo, this.matFalconGold);
+          tip.position.set(sign * 0.96, 0, -0.22);
+          tip.scale.set(1.2, 1, 1.3);
+          tip.rotation.y = sign * -0.32;
+          wing.add(tip);
+
+          group.add(wing);
+        }
+        break;
+      }
+    }
+
+    return group;
+  }
+
   private buildCrateVisual(crate: CrateState): CrateVisual {
     const group = new THREE.Group();
     group.name = `crate-${crate.id}`;
@@ -1476,6 +2035,30 @@ export class EffectsRenderer {
     this.teleportBeamMat.color.setHex(colorHex);
   }
 
+  /** Shows or hides the voxel-accurate Steel Bridge ghost preview (green when valid, red when invalid). */
+  setBridgePreview(visible: boolean, voxels: readonly Vec3[], valid: boolean): void {
+    if (this.disposed) return;
+    if (!visible || voxels.length === 0) {
+      this.bridgePreviewGroup.visible = false;
+      return;
+    }
+
+    this.bridgePreviewGroup.visible = true;
+    const mat = valid ? this.matBridgeValid : this.matBridgeInvalid;
+    const count = Math.min(voxels.length, this.bridgePreviewPool.length);
+    for (let i = 0; i < this.bridgePreviewPool.length; i++) {
+      const cube = this.bridgePreviewPool[i];
+      if (i < count) {
+        const v = voxels[i];
+        cube.visible = true;
+        cube.material = mat;
+        cube.position.set(v.x + 0.5, v.y + 0.5, v.z + 0.5);
+      } else {
+        cube.visible = false;
+      }
+    }
+  }
+
   handleEvents(events: readonly SimEvent[]): void {
     if (this.disposed) return;
 
@@ -1552,6 +2135,27 @@ export class EffectsRenderer {
           break;
         case 'STICKY_ATTACH':
           this.spawnStickyAttachVfx(event.pos);
+          break;
+        case 'CRITTER_HOP':
+          this.spawnCritterHopVfx(event.pos);
+          break;
+        case 'CRITTER_WING_DEPLOY':
+          this.spawnCritterWingDeployVfx(event.pos);
+          break;
+        case 'CRITTER_LAUNCH':
+          this.spawnCritterLaunchVfx(event.pos, event.kind);
+          break;
+        case 'BRIDGE_PLACED':
+          this.spawnBridgePlacedVfx(event.pos);
+          break;
+        case 'CHUTE_DEPLOYED':
+          this.spawnChuteDeployedVfx(event.pos);
+          break;
+        case 'BUFF_ACTIVATED':
+          this.spawnBuffActivatedVfx(event.kind, event.pos);
+          break;
+        case 'UNIT_THAWED':
+          this.spawnUnitThawedVfx(event.pos);
           break;
         default:
           break;
@@ -2535,6 +3139,317 @@ export class EffectsRenderer {
     });
   }
 
+  private spawnCritterHopVfx(pos: Vec3): void {
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: '#e5e0d5',
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(this.shockwaveRingGeo, ringMat);
+    ring.name = 'critter-hop-ring';
+    ring.position.set(pos.x, pos.y - 0.55, pos.z);
+    ring.rotation.x = -Math.PI / 2;
+    ring.scale.setScalar(0.35);
+
+    this.addTransient({
+      object: ring,
+      age: 0,
+      lifetime: 0.28,
+      step: (_dt, p) => {
+        ring.scale.setScalar(0.35 + p * 1.15);
+        ringMat.opacity = Math.max(0, 0.72 * (1 - p));
+      },
+      disposeResources: () => ringMat.dispose(),
+    });
+  }
+
+  private spawnCritterWingDeployVfx(pos: Vec3): void {
+    // Glowing gold wing-deploy ring
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: '#ffd166',
+      transparent: true,
+      opacity: 0.95,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(this.shockwaveRingGeo, ringMat);
+    ring.name = 'hussar-wing-ring';
+    ring.position.set(pos.x, pos.y + 0.1, pos.z);
+    ring.rotation.x = -Math.PI / 2;
+    ring.scale.setScalar(0.5);
+
+    this.addTransient({
+      object: ring,
+      age: 0,
+      lifetime: 0.48,
+      step: (_dt, p) => {
+        ring.scale.setScalar(0.5 + p * 3.8);
+        ringMat.opacity = Math.max(0, 0.95 * (1 - p));
+      },
+      disposeResources: () => ringMat.dispose(),
+    });
+
+    // Dramatic burst of white-and-gold feather particles
+    const featherCount = 14;
+    for (let i = 0; i < featherCount; i++) {
+      const angle = (i / featherCount) * Math.PI * 2 + Math.random() * 0.35;
+      const isGold = i % 3 === 0;
+      const featherMat = new THREE.MeshBasicMaterial({
+        color: isGold ? '#ffd166' : '#ffffff',
+        transparent: true,
+        opacity: 0.96,
+      });
+      const feather = new THREE.Mesh(this.critterFeatherGeo, featherMat);
+      feather.name = 'hussar-feather';
+      feather.position.set(pos.x, pos.y + 0.3, pos.z);
+      feather.scale.setScalar(0.75 + Math.random() * 0.45);
+
+      const speed = 3.2 + Math.random() * 4.2;
+      const vx = Math.cos(angle) * speed;
+      let vy = 3.5 + Math.random() * 4.5;
+      const vz = Math.sin(angle) * speed;
+      const spinX = (Math.random() - 0.5) * 10;
+      const spinY = (Math.random() - 0.5) * 12;
+      const spinZ = (Math.random() - 0.5) * 10;
+      const life = 0.72 + Math.random() * 0.32;
+
+      this.addTransient({
+        object: feather,
+        age: 0,
+        lifetime: life,
+        step: (dt, p) => {
+          vy -= GRAVITY * 0.22 * dt;
+          const drag = Math.max(0.25, 1 - p * 0.7);
+          feather.position.x += vx * drag * dt;
+          feather.position.y += vy * dt;
+          feather.position.z += vz * drag * dt;
+          feather.rotation.x += spinX * dt;
+          feather.rotation.y += spinY * dt;
+          feather.rotation.z += spinZ * dt;
+          featherMat.opacity = Math.max(0, 0.96 * (1 - p * p));
+        },
+        disposeResources: () => featherMat.dispose(),
+      });
+    }
+  }
+
+  private spawnCritterLaunchVfx(pos: Vec3, kind: CritterKind): void {
+    const color =
+      kind === 'hussar'
+        ? '#ffd166'
+        : kind === 'falcon'
+          ? '#f59e0b'
+          : kind === 'bison'
+            ? '#a68a64'
+            : '#f8fafc';
+    const puffMat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.82,
+      depthWrite: false,
+    });
+    const puff = new THREE.Mesh(this.unitSphereGeo, puffMat);
+    puff.name = 'critter-launch-puff';
+    puff.position.set(pos.x, pos.y, pos.z);
+    puff.scale.setScalar(0.45);
+
+    this.addTransient({
+      object: puff,
+      age: 0,
+      lifetime: 0.3,
+      step: (dt, p) => {
+        puff.position.y += 1.4 * dt;
+        puff.scale.setScalar(0.45 + p * 1.35);
+        puffMat.opacity = Math.max(0, 0.82 * (1 - p));
+      },
+      disposeResources: () => puffMat.dispose(),
+    });
+  }
+
+  private spawnBridgePlacedVfx(pos: Vec3): void {
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: '#94a3b8',
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(this.shockwaveRingGeo, ringMat);
+    ring.name = 'bridge-placed-ring';
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(pos.x, pos.y + 0.25, pos.z);
+    ring.scale.setScalar(0.8);
+    this.addTransient({
+      object: ring,
+      age: 0,
+      lifetime: 0.42,
+      step: (_dt, p) => {
+        ring.scale.setScalar(0.8 + p * 4.2);
+        ringMat.opacity = Math.max(0, 0.85 * (1 - p));
+      },
+      disposeResources: () => ringMat.dispose(),
+    });
+
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2;
+      const dustMat = new THREE.MeshBasicMaterial({
+        color: '#cbd5e1',
+        transparent: true,
+        opacity: 0.75,
+        depthWrite: false,
+      });
+      const dust = new THREE.Mesh(this.unitBoxGeo, dustMat);
+      dust.name = 'bridge-placed-dust';
+      dust.position.set(pos.x + Math.cos(ang) * 0.9, pos.y + 0.4, pos.z + Math.sin(ang) * 0.9);
+      dust.scale.setScalar(0.32);
+      const vx = Math.cos(ang) * 3.8;
+      const vz = Math.sin(ang) * 3.8;
+      this.addTransient({
+        object: dust,
+        age: 0,
+        lifetime: 0.45,
+        step: (dt, p) => {
+          dust.position.x += vx * dt;
+          dust.position.y += (2.4 - p * 3.6) * dt;
+          dust.position.z += vz * dt;
+          dust.scale.setScalar(0.32 * (1 - p * 0.6));
+          dustMat.opacity = Math.max(0, 0.75 * (1 - p));
+        },
+        disposeResources: () => dustMat.dispose(),
+      });
+    }
+  }
+
+  private spawnChuteDeployedVfx(pos: Vec3): void {
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: '#ffffff',
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(this.shockwaveRingGeo, ringMat);
+    ring.name = 'chute-deployed-ring';
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(pos.x, pos.y + 1.8, pos.z);
+    ring.scale.setScalar(0.5);
+    this.addTransient({
+      object: ring,
+      age: 0,
+      lifetime: 0.36,
+      step: (dt, p) => {
+        ring.position.y += 1.2 * dt;
+        ring.scale.setScalar(0.5 + p * 2.4);
+        ringMat.opacity = Math.max(0, 0.88 * (1 - p));
+      },
+      disposeResources: () => ringMat.dispose(),
+    });
+  }
+
+  private spawnBuffActivatedVfx(
+    kind: 'freeze' | 'low_gravity' | 'double_damage',
+    pos: Vec3,
+  ): void {
+    const color =
+      kind === 'freeze' ? '#a5f3fc' : kind === 'low_gravity' ? '#38bdf8' : '#facc15';
+    const name =
+      kind === 'freeze'
+        ? 'buff-freeze-ring'
+        : kind === 'low_gravity'
+          ? 'buff-lowg-ring'
+          : 'buff-overcharge-ring';
+
+    const ringMat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(this.shockwaveRingGeo, ringMat);
+    ring.name = name;
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(pos.x, pos.y + 0.15, pos.z);
+    ring.scale.setScalar(0.6);
+    this.addTransient({
+      object: ring,
+      age: 0,
+      lifetime: 0.52,
+      step: (dt, p) => {
+        if (kind === 'low_gravity') {
+          ring.position.y += 3.2 * dt;
+        }
+        ring.scale.setScalar(0.6 + p * 3.4);
+        ringMat.opacity = Math.max(0, 0.9 * (1 - p));
+      },
+      disposeResources: () => ringMat.dispose(),
+    });
+
+    if (kind === 'double_damage') {
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2;
+        const sparkMat = new THREE.MeshBasicMaterial({
+          color: '#fde047',
+          transparent: true,
+          opacity: 0.92,
+          depthWrite: false,
+        });
+        const spark = new THREE.Mesh(this.sparkGeo, sparkMat);
+        spark.name = 'buff-overcharge-spark';
+        spark.position.set(pos.x + Math.cos(ang) * 0.7, pos.y + 0.4, pos.z + Math.sin(ang) * 0.7);
+        const vx = Math.cos(ang) * 3.2;
+        const vz = Math.sin(ang) * 3.2;
+        this.addTransient({
+          object: spark,
+          age: 0,
+          lifetime: 0.48,
+          step: (dt, p) => {
+            spark.position.x += vx * dt;
+            spark.position.y += 3.8 * dt;
+            spark.position.z += vz * dt;
+            spark.scale.setScalar(1.1 - p * 0.7);
+            sparkMat.opacity = Math.max(0, 0.92 * (1 - p));
+          },
+          disposeResources: () => sparkMat.dispose(),
+        });
+      }
+    }
+  }
+
+  private spawnUnitThawedVfx(pos: Vec3): void {
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2;
+      const shardMat = new THREE.MeshBasicMaterial({
+        color: '#bae6fd',
+        transparent: true,
+        opacity: 0.88,
+        depthWrite: false,
+      });
+      const shard = new THREE.Mesh(this.unitBoxGeo, shardMat);
+      shard.name = 'unit-thawed-shard';
+      shard.position.set(pos.x + Math.cos(ang) * 0.6, pos.y + 0.4, pos.z + Math.sin(ang) * 0.6);
+      shard.scale.set(0.24, 0.36, 0.24);
+      const vx = Math.cos(ang) * 4.2;
+      const vz = Math.sin(ang) * 4.2;
+      this.addTransient({
+        object: shard,
+        age: 0,
+        lifetime: 0.45,
+        step: (dt, p) => {
+          shard.position.x += vx * dt;
+          shard.position.y += (3.0 - p * 6.5) * dt;
+          shard.position.z += vz * dt;
+          shard.rotation.x += 5.5 * dt;
+          shard.rotation.z += 4.0 * dt;
+          shardMat.opacity = Math.max(0, 0.88 * (1 - p));
+        },
+        disposeResources: () => shardMat.dispose(),
+      });
+    }
+  }
+
   update(dt: number): void {
     if (this.disposed || dt <= 0) return;
     this.elapsedTime += dt;
@@ -2578,6 +3493,11 @@ export class EffectsRenderer {
     }
     this.crateVisuals.clear();
 
+    for (const mesh of this.critterMeshes.values()) {
+      this.critterGroup.remove(mesh);
+    }
+    this.critterMeshes.clear();
+
     for (const fx of this.transientEffects) {
       this.removeTransient(fx);
     }
@@ -2594,6 +3514,8 @@ export class EffectsRenderer {
     this.airstrikePreviewGroup.visible = false;
     this.homingBeaconGroup.visible = false;
     this.teleportPreviewGroup.visible = false;
+    this.bridgePreviewGroup.visible = false;
+    this.parachuteGroup.visible = false;
   }
 
   dispose(): void {

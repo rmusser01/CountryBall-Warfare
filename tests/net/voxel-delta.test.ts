@@ -81,6 +81,7 @@ function makeUnit(partial: Partial<UnitState> & { id: string; teamIndex: number 
     maxHp: 150,
     alive: true,
     poisoned: false,
+    frozen: false,
     pos,
     vel: { x: 0, y: 0, z: 0 },
     yaw: 0,
@@ -144,7 +145,9 @@ describe('VoxelGrid delta tracking', () => {
 
     clientGrid.applyVoxelDeltas(deltas);
 
-    expect(clientGrid.rawData()).toEqual(serverGrid.rawData());
+    // First differing voxel index (-1 = identical); toEqual on 1M voxels takes ~6s
+    const serverData = serverGrid.rawData();
+    expect(clientGrid.rawData().findIndex((v, i) => v !== serverData[i])).toBe(-1);
     expect(clientGrid.get(34, 22, 30)).toBe(VoxelMaterial.AIR);
     expect(clientGrid.get(26, 22, 30)).toBe(VoxelMaterial.AIR);
     expect(clientGrid.get(26, 23, 30)).toBe(VoxelMaterial.AIR);

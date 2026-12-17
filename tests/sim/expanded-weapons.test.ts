@@ -317,12 +317,13 @@ describe('Expanded Offensive Arsenal', () => {
     expect(blastX).toBeGreaterThan(75);
   });
 
-  it('Crate weapon pool draws from the expanded 20-weapon limited arsenal', () => {
+  it('Crate weapon pool draws from the expanded 30-weapon limited arsenal', () => {
     const seen = new Set<WeaponId>();
     const expectedNewPool = new Set<WeaponId>([
       'cluster',
       'mortar',
       'homing',
+      'falcon',
       'airstrike',
       'napalm_strike',
       'sniper',
@@ -334,13 +335,23 @@ describe('Expanded Offensive Arsenal', () => {
       'molotov',
       'mustard_gas',
       'sticky_clay',
+      'ram',
+      'hussar',
+      'babushka',
+      'bison',
       'dynamite',
       'mine',
       'blowtorch',
       'drill',
       'jetpack',
       'teleport',
+      'girder',
+      'parachute',
+      'freeze',
+      'low_gravity',
+      'double_damage',
     ]);
+    expect(expectedNewPool.size).toBe(30);
 
     const smallGrid = new VoxelGrid(64, 32, 64);
     for (let z = 8; z < 56; z++) {
@@ -352,7 +363,7 @@ describe('Expanded Offensive Arsenal', () => {
       }
     }
 
-    for (let s = 0; s < 40; s++) {
+    for (let s = 0; s < 65; s++) {
       const engine = new MatchEngine(
         makeConfig({
           seed: `crate-pool-${s}`,
@@ -361,22 +372,25 @@ describe('Expanded Offensive Arsenal', () => {
         }),
         smallGrid,
       );
-      for (let i = 0; i < 120 && engine.phase !== 'ACTING'; i++) {
-        engine.step(IDLE, FIXED_DT);
-      }
       engine.skipTurn();
-      for (let t = 0; t < 240; t++) {
+      for (let t = 0; t < 180; t++) {
         engine.step(IDLE, FIXED_DT);
-        for (const c of engine.crates) {
-          if (c.kind === 'weapon' && c.weaponId) {
-            seen.add(c.weaponId);
+        if (engine.crates.length > 0) {
+          for (const c of engine.crates) {
+            if (c.kind === 'weapon' && c.weaponId) {
+              seen.add(c.weaponId);
+            }
           }
+          break;
         }
-        if (engine.phase === 'ACTING') break;
       }
     }
 
     expect(seen.size).toBeGreaterThan(4);
+    const wave2Critters: WeaponId[] = ['ram', 'hussar', 'babushka', 'bison', 'falcon'];
+    expect(wave2Critters.some((w) => seen.has(w))).toBe(true);
+    const wave3Utilities: WeaponId[] = ['girder', 'parachute', 'freeze', 'low_gravity', 'double_damage'];
+    expect(wave3Utilities.some((w) => seen.has(w))).toBe(true);
     for (const w of seen) {
       expect(expectedNewPool.has(w)).toBe(true);
     }

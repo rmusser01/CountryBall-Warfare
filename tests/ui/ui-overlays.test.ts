@@ -480,6 +480,7 @@ describe('UI Overlays (Task 10)', () => {
         maxHp: 150,
         alive: true,
         poisoned: false,
+        frozen: false,
         pos: { x, y, z },
         vel: { x: 0, y: 0, z: 0 },
         yaw: 0,
@@ -669,7 +670,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     overlay.dispose();
   });
 
-  it('MatchHud renders 8 quick-bar slots, toggles 26-weapon Arsenal drawer, and displays FPS Sniper range', () => {
+  it('MatchHud renders 8 quick-bar slots, toggles the full-roster Arsenal drawer, and displays FPS Sniper range', () => {
     const root = new FakeElement('div');
     const onSelectWeapon = vi.fn();
     const onDetachJetpack = vi.fn();
@@ -691,7 +692,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     expect(hud.isArsenalDrawerOpen()).toBe(true);
 
     const drawerItems = findAll(root, (el) => el.className.includes('arsenal-item'));
-    expect(drawerItems).toHaveLength(26);
+    expect(drawerItems).toHaveLength(WEAPON_ORDER.length);
 
     const bananaBtn = drawerItems.find((el) => el.dataset.weaponId === 'banana')!;
     expect(bananaBtn.textContent).toContain('Potassium Cluster');
@@ -710,6 +711,30 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
       'battle_axe',
     ] as const) {
       expect(drawerItems.some((el) => el.dataset.weaponId === wave1Id)).toBe(true);
+    }
+
+    for (const [wave2Id, wave2Name] of [
+      ['ram', 'Woolly Ram'],
+      ['hussar', 'Winged Hussar'],
+      ['babushka', 'Babushka Walker'],
+      ['bison', 'Bison Stampede'],
+      ['falcon', 'Carrier Falcon'],
+    ] as const) {
+      const btn = drawerItems.find((el) => el.dataset.weaponId === wave2Id);
+      expect(btn).toBeDefined();
+      expect(btn!.textContent).toContain(wave2Name);
+    }
+
+    for (const [wave3Id, wave3Name] of [
+      ['girder', 'Steel Bridge'],
+      ['parachute', 'Glide Chute'],
+      ['freeze', 'Permafrost Shell'],
+      ['low_gravity', 'Lunar Boots'],
+      ['double_damage', 'Overcharge'],
+    ] as const) {
+      const btn = drawerItems.find((el) => el.dataset.weaponId === wave3Id);
+      expect(btn).toBeDefined();
+      expect(btn!.textContent).toContain(wave3Name);
     }
 
     holyBtn.click();
@@ -847,6 +872,357 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     activeUnit.alive = false;
     hud.update(engine, 'tabletop', false, false, null);
     expect(badge.style.display).toBe('none');
+
+    hud.dispose();
+  });
+
+  it('MatchHud displays Carrier Falcon placement prompt and live Ram / Winged Hussar critter control banners', () => {
+    const root = new FakeElement('div');
+    const hud = new MatchHud(root as unknown as HTMLElement, {
+      onSelectWeapon: vi.fn(),
+      onToggleCamera: vi.fn(),
+      onToggleFps: vi.fn(),
+      onSkipTurn: vi.fn(),
+      onOpenPause: vi.fn(),
+      onToggleMute: vi.fn(),
+    });
+
+    const makeActingEngine = (seed: string): MatchEngine => {
+      const engine = new MatchEngine({
+        seed,
+        preset: 'archipelago',
+        biome: 'temperate',
+        turnSeconds: 45,
+        suddenDeathRound: 0,
+        suddenDeathOneHp: false,
+        crateIntervalTurns: 0,
+        teams: [
+          { name: 'Red', color: TEAM_COLORS[0], isCpu: false, cpuDifficulty: 'normal', nations: ['poland'] },
+          { name: 'Blue', color: TEAM_COLORS[1], isCpu: true, cpuDifficulty: 'normal', nations: ['germany'] },
+        ],
+      });
+      for (let i = 0; i < 120 && engine.phase !== 'ACTING'; i++) {
+        engine.step(
+          { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false },
+          1 / 60,
+        );
+      }
+      return engine;
+    };
+
+    const promptEl = findAll(root, (el) => el.className.includes('hud-airstrike-prompt'))[0];
+    const fpsBtn = findAll(root, (el) => el.tagName === 'BUTTON' && el.textContent.includes('FPS'))[0];
+
+    // 1. Carrier Falcon placement prompt (unlocked -> locked)
+    const falconEngine = makeActingEngine('hud-falcon');
+    falconEngine.selectWeapon('falcon');
+    hud.update(falconEngine, 'tabletop', false, false, null);
+    expect(promptEl.style.display).toBe('block');
+    expect(promptEl.textContent).toBe(
+      'CARRIER FALCON · Left-click target to lock (unlocked) · [F] launch',
+    );
+    expect(fpsBtn.disabled).toBe(false);
+
+    expect(falconEngine.setHomingTarget({ x: 32, y: 14, z: 32 })).toBe(true);
+    hud.update(falconEngine, 'tabletop', false, false, null);
+    expect(promptEl.style.display).toBe('block');
+    expect(promptEl.textContent).toBe('CARRIER FALCON · Target locked · Press [F] to launch');
+
+    // 2. Woolly Ram live critter control banner
+    const ramEngine = makeActingEngine('hud-ram');
+    ramEngine.selectWeapon('ram');
+    ramEngine.step(
+      { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: true },
+      1 / 60,
+    );
+    expect(ramEngine.activeTool?.kind).toBe('critter_control');
+    expect(ramEngine.getControlledCritter()?.kind).toBe('ram');
+    hud.update(ramEngine, 'tabletop', false, false, null);
+    expect(promptEl.style.display).toBe('block');
+    expect(promptEl.textContent).toBe('WOOLLY RAM · [F] Detonate');
+    expect(fpsBtn.disabled).toBe(true);
+
+    // 3. Winged Hussar ground -> flying live critter control banners
+    const hussarEngine = makeActingEngine('hud-hussar');
+    hussarEngine.selectWeapon('hussar');
+    hussarEngine.step(
+      { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: true },
+      1 / 60,
+    );
+    expect(hussarEngine.activeTool?.kind).toBe('critter_control');
+    expect(hussarEngine.getControlledCritter()?.kind).toBe('hussar');
+    expect(hussarEngine.getControlledCritter()?.flying).toBe(false);
+    hud.update(hussarEngine, 'tabletop', false, false, null);
+    expect(promptEl.style.display).toBe('block');
+    expect(promptEl.textContent).toBe('WINGED HUSSAR · [F] Unfold Wings');
+    expect(fpsBtn.disabled).toBe(true);
+
+    // Advance past CRITTER_ACTION_GRACE with Space released, then press Space to unfold wings
+    for (let i = 0; i < 18; i++) {
+      hussarEngine.step(
+        { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false },
+        1 / 60,
+      );
+    }
+    hussarEngine.step(
+      { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: true },
+      1 / 60,
+    );
+    expect(hussarEngine.getControlledCritter()?.flying).toBe(true);
+    hud.update(hussarEngine, 'tabletop', false, false, null);
+    expect(promptEl.style.display).toBe('block');
+    expect(promptEl.textContent).toBe('WINGED HUSSAR · [WASD/Arrows] Steer · [F] Detonate');
+    expect(fpsBtn.disabled).toBe(true);
+
+    hud.dispose();
+  });
+
+  it('MatchHud renders Wave 3 buff badges (2× DMG, LOW-G, ❄ ICE, CHUTE ARMED) and hides them when inactive or fog-hidden', () => {
+    const root = new FakeElement('div');
+    const hud = new MatchHud(root as unknown as HTMLElement, {
+      onSelectWeapon: vi.fn(),
+      onToggleCamera: vi.fn(),
+      onToggleFps: vi.fn(),
+      onSkipTurn: vi.fn(),
+      onOpenPause: vi.fn(),
+      onToggleMute: vi.fn(),
+    });
+
+    const engine = new MatchEngine({
+      seed: 'hud-wave3-buffs',
+      preset: 'archipelago',
+      biome: 'temperate',
+      turnSeconds: 45,
+      suddenDeathRound: 0,
+      suddenDeathOneHp: false,
+      crateIntervalTurns: 0,
+      fogOfWar: true,
+      teams: [
+        { name: 'Red', color: TEAM_COLORS[0], isCpu: false, cpuDifficulty: 'normal', nations: ['poland'] },
+        { name: 'Blue', color: TEAM_COLORS[1], isCpu: true, cpuDifficulty: 'normal', nations: ['germany'] },
+      ],
+    });
+    for (let i = 0; i < 120 && engine.phase !== 'ACTING'; i++) {
+      engine.step(
+        { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false },
+        1 / 60,
+      );
+    }
+
+    const activeUnit = engine.getActiveUnit()!;
+    expect(activeUnit).toBeDefined();
+
+    hud.update(engine, 'tabletop', false, false, null);
+
+    const lineUnit = findAll(root, (el) => el.classList.contains('hud-line-unit'))[0];
+    expect(lineUnit).toBeDefined();
+
+    const overchargeBadge = lineUnit.find((el) => el.classList.contains('hud-buff-overcharge'))!;
+    const lowgBadge = lineUnit.find((el) => el.classList.contains('hud-buff-lowg'))!;
+    const iceBadge = lineUnit.find((el) => el.classList.contains('hud-buff-ice'))!;
+    const chuteBadge = lineUnit.find((el) => el.classList.contains('hud-buff-chute'))!;
+
+    expect(overchargeBadge).toBeDefined();
+    expect(overchargeBadge.tagName).toBe('SPAN');
+    expect(overchargeBadge.textContent).toBe('2× DMG');
+    expect(overchargeBadge.style.display).toBe('none');
+
+    expect(lowgBadge).toBeDefined();
+    expect(lowgBadge.tagName).toBe('SPAN');
+    expect(lowgBadge.textContent).toBe('LOW-G');
+    expect(lowgBadge.style.display).toBe('none');
+
+    expect(iceBadge).toBeDefined();
+    expect(iceBadge.tagName).toBe('SPAN');
+    expect(iceBadge.textContent).toBe('❄ ICE');
+    expect(iceBadge.style.display).toBe('none');
+
+    expect(chuteBadge).toBeDefined();
+    expect(chuteBadge.tagName).toBe('SPAN');
+    expect(chuteBadge.textContent).toBe('CHUTE ARMED');
+    expect(chuteBadge.style.display).toBe('none');
+
+    // Activate all 4 buffs while visible
+    engine.damageMultiplier = 2;
+    engine.lowGravityActive = true;
+    activeUnit.frozen = true;
+    engine.parachuteArmed = true;
+    engine.activeTool = null;
+    hud.update(engine, 'tabletop', false, false, null);
+
+    expect(overchargeBadge.style.display).not.toBe('none');
+    expect(lowgBadge.style.display).not.toBe('none');
+    expect(iceBadge.style.display).not.toBe('none');
+    expect(chuteBadge.style.display).not.toBe('none');
+
+    // Chute Armed hides once actively gliding
+    engine.activeTool = { kind: 'parachute' };
+    hud.update(engine, 'tabletop', false, false, null);
+    expect(chuteBadge.style.display).toBe('none');
+    engine.activeTool = null;
+
+    // Ice badge hides when unit is dead
+    activeUnit.alive = false;
+    hud.update(engine, 'tabletop', false, false, null);
+    expect(iceBadge.style.display).toBe('none');
+    activeUnit.alive = true;
+
+    // All buff badges hide when active unit is shrouded by Fog of War
+    const fogSpy = vi.spyOn(engine.fog, 'isUnitVisibleToTeam').mockReturnValue(false);
+    hud.update(engine, 'tabletop', false, false, null);
+    expect(overchargeBadge.style.display).toBe('none');
+    expect(lowgBadge.style.display).toBe('none');
+    expect(iceBadge.style.display).toBe('none');
+    expect(chuteBadge.style.display).toBe('none');
+    fogSpy.mockRestore();
+
+    hud.dispose();
+  });
+
+  it('MatchHud locks spent Wave 3 free-action utilities and supports parachute detach callback', () => {
+    const root = new FakeElement('div');
+    const onSelectWeapon = vi.fn();
+    const onDetachParachute = vi.fn();
+    const hud = new MatchHud(root as unknown as HTMLElement, {
+      onSelectWeapon,
+      onToggleCamera: vi.fn(),
+      onToggleFps: vi.fn(),
+      onSkipTurn: vi.fn(),
+      onOpenPause: vi.fn(),
+      onToggleMute: vi.fn(),
+      onDetachParachute,
+    });
+
+    const engine = new MatchEngine({
+      seed: 'hud-wave3-lockouts',
+      preset: 'archipelago',
+      biome: 'temperate',
+      turnSeconds: 45,
+      suddenDeathRound: 0,
+      suddenDeathOneHp: false,
+      crateIntervalTurns: 0,
+      teams: [
+        { name: 'Red', color: TEAM_COLORS[0], isCpu: false, cpuDifficulty: 'normal', nations: ['poland'] },
+        { name: 'Blue', color: TEAM_COLORS[1], isCpu: true, cpuDifficulty: 'normal', nations: ['germany'] },
+      ],
+    });
+    for (let i = 0; i < 120 && engine.phase !== 'ACTING'; i++) {
+      engine.step(
+        { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false },
+        1 / 60,
+      );
+    }
+
+    const drawerItems = findAll(root, (el) => el.className.includes('arsenal-item'));
+    const girderBtn = drawerItems.find((el) => el.dataset.weaponId === 'girder')!;
+    const parachuteBtn = drawerItems.find((el) => el.dataset.weaponId === 'parachute')!;
+    const lowgBtn = drawerItems.find((el) => el.dataset.weaponId === 'low_gravity')!;
+    const doubleDmgBtn = drawerItems.find((el) => el.dataset.weaponId === 'double_damage')!;
+
+    // Initially enabled
+    engine.selectedWeapon = 'bazooka';
+    hud.update(engine, 'tabletop', false, false, null);
+    expect(girderBtn.disabled).toBe(false);
+    expect(parachuteBtn.disabled).toBe(false);
+    expect(lowgBtn.disabled).toBe(false);
+    expect(doubleDmgBtn.disabled).toBe(false);
+
+    // Mark all 4 free actions as spent this turn -> all 4 disable & lock
+    engine.bridgeUsedThisTurn = true;
+    engine.parachuteUsedThisTurn = true;
+    engine.lowGravityUsedThisTurn = true;
+    engine.doubleDamageUsedThisTurn = true;
+    hud.update(engine, 'tabletop', false, false, null);
+
+    expect(girderBtn.disabled).toBe(true);
+    expect(girderBtn.classList.contains('locked')).toBe(true);
+    expect(parachuteBtn.disabled).toBe(true);
+    expect(parachuteBtn.classList.contains('locked')).toBe(true);
+    expect(lowgBtn.disabled).toBe(true);
+    expect(lowgBtn.classList.contains('locked')).toBe(true);
+    expect(doubleDmgBtn.disabled).toBe(true);
+    expect(doubleDmgBtn.classList.contains('locked')).toBe(true);
+
+    // While actively gliding, parachute drawer button stays enabled and clicking it triggers onDetachParachute
+    engine.activeTool = { kind: 'parachute' };
+    hud.update(engine, 'tabletop', false, false, null);
+    expect(parachuteBtn.disabled).toBe(false);
+    expect(parachuteBtn.classList.contains('active')).toBe(true);
+    parachuteBtn.click();
+    expect(onDetachParachute).toHaveBeenCalledTimes(1);
+    expect(onSelectWeapon).not.toHaveBeenCalled();
+
+    hud.dispose();
+  });
+
+  it('MatchHud renders Steel Bridge shape banners, disables FPS Aim for girder, and renders Glide Chute banners', () => {
+    const root = new FakeElement('div');
+    const hud = new MatchHud(root as unknown as HTMLElement, {
+      onSelectWeapon: vi.fn(),
+      onToggleCamera: vi.fn(),
+      onToggleFps: vi.fn(),
+      onSkipTurn: vi.fn(),
+      onOpenPause: vi.fn(),
+      onToggleMute: vi.fn(),
+    });
+
+    const engine = new MatchEngine({
+      seed: 'hud-wave3-banners',
+      preset: 'archipelago',
+      biome: 'temperate',
+      turnSeconds: 45,
+      suddenDeathRound: 0,
+      suddenDeathOneHp: false,
+      crateIntervalTurns: 0,
+      teams: [
+        { name: 'Red', color: TEAM_COLORS[0], isCpu: false, cpuDifficulty: 'normal', nations: ['poland'] },
+        { name: 'Blue', color: TEAM_COLORS[1], isCpu: true, cpuDifficulty: 'normal', nations: ['germany'] },
+      ],
+    });
+    for (let i = 0; i < 120 && engine.phase !== 'ACTING'; i++) {
+      engine.step(
+        { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false },
+        1 / 60,
+      );
+    }
+
+    const promptEl = findAll(root, (el) => el.className.includes('hud-airstrike-prompt'))[0];
+    const fpsBtn = findAll(root, (el) => el.tagName === 'BUTTON' && el.textContent.includes('FPS'))[0];
+
+    // Steel Bridge: default ('flat'), 'ramp', 'wall' + disables FPS Aim
+    engine.selectWeapon('girder');
+    hud.update(engine, 'tabletop', false, false, null);
+    expect(promptEl.style.display).toBe('block');
+    expect(promptEl.textContent).toBe(
+      'STEEL BRIDGE · Click to place · [R] rotate · [G] shape (Flat Bridge)',
+    );
+    expect(fpsBtn.disabled).toBe(true);
+
+    hud.update(engine, 'tabletop', false, false, null, 'ramp');
+    expect(promptEl.textContent).toBe(
+      'STEEL BRIDGE · Click to place · [R] rotate · [G] shape (30° Ramp)',
+    );
+    expect(fpsBtn.disabled).toBe(true);
+
+    hud.update(engine, 'tabletop', false, false, null, 'wall');
+    expect(promptEl.textContent).toBe(
+      'STEEL BRIDGE · Click to place · [R] rotate · [G] shape (Blast Wall)',
+    );
+    expect(fpsBtn.disabled).toBe(true);
+
+    // Glide Chute armed banner
+    engine.selectWeapon('parachute');
+    engine.parachuteArmed = true;
+    hud.update(engine, 'tabletop', false, false, null);
+    expect(promptEl.style.display).toBe('block');
+    expect(promptEl.textContent).toBe('GLIDE CHUTE ARMED · Step/jump off a ledge to glide!');
+    expect(fpsBtn.disabled).toBe(false);
+
+    // Glide Chute active banner
+    engine.activeTool = { kind: 'parachute' };
+    hud.update(engine, 'tabletop', false, false, null);
+    expect(promptEl.style.display).toBe('block');
+    expect(promptEl.textContent).toBe('GLIDE CHUTE · [WASD] steer · [X] detach');
 
     hud.dispose();
   });
@@ -1013,13 +1389,19 @@ describe('SetupOverlay Custom Maps & EndOverlay Edit Map controls', () => {
     expect(restartCustomBtn).toBeDefined();
     expect(pauseEditBtn).toBeDefined();
 
+    // Match-ending pause actions arm on the first click and fire on the confirming second click
+    restartCustomBtn.click();
+    expect(onRestartSameSeed).not.toHaveBeenCalled();
+    expect(restartCustomBtn.classList.contains('confirming')).toBe(true);
     restartCustomBtn.click();
     expect(onRestartSameSeed).toHaveBeenCalledTimes(1);
-    expect(restartCustomBtn.blurCount).toBe(1);
+    expect(restartCustomBtn.blurCount).toBe(2);
+    expect(restartCustomBtn.textContent).toBe('Restart Custom Map');
 
     pauseEditBtn.click();
+    pauseEditBtn.click();
     expect(onEditMap).toHaveBeenCalledTimes(1);
-    expect(pauseEditBtn.blurCount).toBe(1);
+    expect(pauseEditBtn.blurCount).toBe(2);
 
     // Match Over on custom map
     const customEngine = new MatchEngine(
@@ -1170,6 +1552,30 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
       get jetpackUsedThisTurn() {
         return engine.jetpackUsedThisTurn;
       },
+      get activeCritters() {
+        return engine.activeCritters;
+      },
+      get bridgeUsedThisTurn() {
+        return engine.bridgeUsedThisTurn;
+      },
+      get parachuteUsedThisTurn() {
+        return engine.parachuteUsedThisTurn;
+      },
+      get parachuteArmed() {
+        return engine.parachuteArmed;
+      },
+      get lowGravityActive() {
+        return engine.lowGravityActive;
+      },
+      get lowGravityUsedThisTurn() {
+        return engine.lowGravityUsedThisTurn;
+      },
+      get damageMultiplier() {
+        return engine.damageMultiplier;
+      },
+      get doubleDamageUsedThisTurn() {
+        return engine.doubleDamageUsedThisTurn;
+      },
       get homingTarget() {
         return engine.homingTarget;
       },
@@ -1193,6 +1599,12 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
       },
       getHazardFocusPoint() {
         return engine.getHazardFocusPoint();
+      },
+      getControlledCritter() {
+        return engine.getControlledCritter();
+      },
+      getCritterFocusPoint() {
+        return engine.getCritterFocusPoint();
       },
       validateTeleportTarget(hitPoint, hitNormal, viewerTeam) {
         return engine.validateTeleportTarget(hitPoint, hitNormal, viewerTeam);
@@ -1265,7 +1677,7 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
       redactActiveUnit: false,
     });
 
-    hud.update(visibleRemoteView, 'tabletop', false, true, null, {
+    hud.update(visibleRemoteView, 'tabletop', false, true, null, 'flat', {
       roomCode: 'K7M4QX',
       pingMs: 24,
       bannerText: 'Axis disconnected — 45s to reconnect',
@@ -1278,11 +1690,12 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
     expect(timerEl.textContent).toBe("Axis's Turn · 29s");
 
     const unitLine = root.find((el) => el.classList.contains('hud-line-unit'))!;
-    expect(unitLine.textContent).toContain(`Axis · ${axisUnit.name}`);
-    expect(unitLine.textContent).not.toContain('(CPU)');
+    expect(unitLine.textContent).toContain(axisUnit.name);
+    expect(unitLine.textContent).toContain('Axis');
+    expect(unitLine.textContent).not.toContain('CPU');
 
     const weaponLine = root.find((el) => el.classList.contains('hud-line-weapon'))!;
-    expect(weaponLine.textContent).toBe('> Opponent Turn');
+    expect(weaponLine.textContent).toBe('Opponent Turn');
     const tipLine = root.find((el) => el.classList.contains('hud-line-tip'))!;
     expect(tipLine.textContent).toBe('Waiting for Axis...');
 
@@ -1291,7 +1704,7 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
     expect(weaponButtons.every((b) => b.disabled)).toBe(true);
     const arsenalToggle = root.find((el) => el.classList.contains('arsenal-toggle-btn'))!;
     expect(arsenalToggle.disabled).toBe(true);
-    const skipBtn = root.find((el) => el.tagName === 'BUTTON' && el.textContent === 'Skip')!;
+    const skipBtn = root.find((el) => el.classList.contains('hud-skip-btn'))!;
     expect(skipBtn.disabled).toBe(true);
     const fpsBtn = root.find((el) => el.tagName === 'BUTTON' && el.textContent.includes('FPS'))!;
     expect(fpsBtn.disabled).toBe(true);
@@ -1302,7 +1715,7 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
     }
     engine.teams[0].ammo.bazooka = Infinity;
     engine.teams[0].ammo.grenade = 4;
-    hud.update(visibleRemoteView, 'tabletop', false, true, null, {
+    hud.update(visibleRemoteView, 'tabletop', false, true, null, 'flat', {
       roomCode: 'K7M4QX',
       pingMs: 24,
       bannerText: 'Axis disconnected — 45s to reconnect',
@@ -1342,11 +1755,13 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
       localControls: false,
       redactActiveUnit: true,
     });
-    hud.update(shroudedView, 'tabletop', false, false, null, null);
+    hud.update(shroudedView, 'tabletop', false, false, null, 'flat', null);
 
-    expect(unitLine.textContent).toContain('Axis · Hidden');
-    expect(unitLine.textContent).toContain('HP ???');
-    expect(weaponLine.textContent).toBe('> ??? (Shrouded in Fog)');
+    expect(unitLine.textContent).toContain('Hidden');
+    expect(unitLine.textContent).toContain('Axis');
+    const hpSpan = root.find((el) => el.classList.contains('hud-unit-hp'))!;
+    expect(hpSpan.textContent).toBe('???');
+    expect(weaponLine.textContent).toBe('??? (Shrouded in Fog)');
     expect(netPill.style.display).toBe('none');
     expect(netBanner.style.display).toBe('none');
 
@@ -1380,9 +1795,13 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
       (el) => el.tagName === 'BUTTON' && el.textContent === 'Leave Match',
     )!;
     expect(leaveMatchBtn).toBeDefined();
+    // Leaving a live match is a two-click confirm, like the other match-ending actions
+    leaveMatchBtn.click();
+    expect(onBackToSetup).not.toHaveBeenCalled();
+    expect(leaveMatchBtn.classList.contains('confirming')).toBe(true);
     leaveMatchBtn.click();
     expect(onBackToSetup).toHaveBeenCalledTimes(1);
-    expect(leaveMatchBtn.blurCount).toBe(1);
+    expect(leaveMatchBtn.blurCount).toBe(2);
 
     // Online Match Over (Host)
     const engine = new MatchEngine(makeTestConfig());

@@ -120,12 +120,15 @@ export interface NationDef {
   quips: Record<QuipCategory, readonly string[]>;
 }
 
-export type WeaponCategory = 'artillery' | 'explosives' | 'precision' | 'utility';
+export type WeaponCategory = 'artillery' | 'explosives' | 'precision' | 'utility' | 'super';
+export type SuperWeaponMode = 'off' | 'crates' | 'sandbox';
+export type BridgeShape = 'flat' | 'ramp' | 'wall';
 
 export type WeaponId =
   | 'bazooka'
   | 'mortar'
   | 'homing'
+  | 'falcon'
   | 'airstrike'
   | 'napalm_strike'
   | 'grenade'
@@ -136,6 +139,10 @@ export type WeaponId =
   | 'molotov'
   | 'mustard_gas'
   | 'sticky_clay'
+  | 'ram'
+  | 'hussar'
+  | 'babushka'
+  | 'bison'
   | 'dynamite'
   | 'mine'
   | 'shotgun'
@@ -148,7 +155,76 @@ export type WeaponId =
   | 'blowtorch'
   | 'drill'
   | 'jetpack'
-  | 'teleport';
+  | 'teleport'
+  | 'girder'
+  | 'parachute'
+  | 'freeze'
+  | 'low_gravity'
+  | 'double_damage'
+  | 'obelisk'
+  | 'earthquake'
+  | 'nuke'
+  | 'meteor_barrage'
+  | 'orbital_laser'
+  | 'bomb_500kg';
+
+export type DisasterKind = 'obelisk' | 'earthquake' | 'meteor_barrage' | 'orbital_laser' | 'bomb_500kg';
+
+export interface DisasterState {
+  id: string;
+  kind: DisasterKind;
+  ownerId: string;
+  ownerTeamIndex: number;
+  phase: 'lock' | 'beam' | 'beacon' | 'falling' | 'embedded' | 'quake' | 'barrage' | 'done';
+  /** Seconds remaining in the current phase. */
+  timer: number;
+  age: number;
+  /** Placement target (or island center for instant kinds). Laser: `y` becomes the beam top on beam start. */
+  target: Vec3;
+  /** Current falling object / beam head position (meteor barrage: island center focus point). */
+  pos: Vec3;
+  /** Falling velocity (meteor barrage: unit horizontal back-offset direction of the fixed azimuth). */
+  vel: Vec3;
+  /** Obelisk slams remaining. */
+  slamsLeft: number;
+  /** Earthquake jolt / laser carve / meteor launch interval countdown. */
+  tickTimer: number;
+  /** Meteor barrage launches remaining. */
+  meteorsLeft: number;
+  /** Meteor barrage dry-land targets, launched in order. */
+  meteorTargets: Vec3[];
+  /** Per-unit remaining post-multiplier damage cap (lazily `cap × damageMultiplier`). */
+  remainingCap: Record<string, number>;
+  /** Laser per-unit burn cooldowns (seconds). */
+  burnCooldowns: Record<string, number>;
+  /** Laser descent floor `max(1, floor(waterLevel) - 1)`. */
+  carveFloorY: number;
+}
+
+export type CritterKind = 'ram' | 'hussar' | 'babushka' | 'bison' | 'falcon';
+
+export interface CritterState {
+  id: string;
+  kind: CritterKind;
+  ownerId: string;
+  ownerTeamIndex: number;
+  pos: Vec3;
+  vel: Vec3;
+  yaw: number;
+  pitch: number;
+  age: number;
+  fuse: number;
+  grounded: boolean;
+  flying: boolean;
+  flightAge: number;
+  hopCooldown: number;
+  wallBounceCooldown: number;
+  blastRadius: number;
+  maxDamage: number;
+  knockbackStrength: number;
+  targetPos?: Vec3;
+  falconPhase?: 'climb' | 'cruise' | 'dive';
+}
 
 export interface WeaponDef {
   id: WeaponId;
@@ -197,7 +273,13 @@ export type ActiveToolState =
       shotsRemaining: number;
       shotCooldown: number;
       shotsFired: number;
-    };
+    }
+  | {
+      kind: 'critter_control';
+      critterId: string;
+      critterKind: 'ram' | 'hussar';
+    }
+  | { kind: 'parachute' };
 
 export type TurnPhase =
   | 'CRATE_DROP'
@@ -217,6 +299,11 @@ export interface PlayerInput {
   aimDeltaYaw: number;
   aimDeltaPitch: number;
   fireHeld: boolean;
+  /**
+   * Movement is relative to the unit's own aim (Behind/FPS cameras): move without
+   * auto-turning to face the movement direction, or strafing feeds back into a spin.
+   */
+  strafe?: boolean;
 }
 
 export interface UnitState {
@@ -228,6 +315,7 @@ export interface UnitState {
   maxHp: number;
   alive: boolean;
   poisoned: boolean;
+  frozen: boolean;
   pos: Vec3;
   vel: Vec3;
   yaw: number;
@@ -275,6 +363,7 @@ export interface ProjectileState {
   isNapalmCanister?: boolean;
   isMustardGas?: boolean;
   isStickyClay?: boolean;
+  isMeteor?: boolean;
 }
 
 export interface FireEmberState {
@@ -362,6 +451,7 @@ export interface MatchConfig {
   crateIntervalTurns: number;
   fogOfWar?: boolean;
   fogVisionRadius?: number;
+  superWeapons?: SuperWeaponMode;
   teams: TeamConfig[];
 }
 
@@ -400,7 +490,20 @@ export type SimEvent =
   | { type: 'GAS_RELEASE'; pos: Vec3; radius: number }
   | { type: 'FIRE_TICK'; unitId: string; pos: Vec3; amount: number }
   | { type: 'POISON_TICK'; unitId: string; pos: Vec3; amount: number }
-  | { type: 'STICKY_ATTACH'; pos: Vec3 };
+  | { type: 'STICKY_ATTACH'; pos: Vec3 }
+  | { type: 'CRITTER_HOP'; kind: CritterKind; pos: Vec3 }
+  | { type: 'CRITTER_WING_DEPLOY'; critterId: string; pos: Vec3 }
+  | { type: 'CRITTER_LAUNCH'; kind: CritterKind; pos: Vec3 }
+  | { type: 'BRIDGE_PLACED'; pos: Vec3; yaw: number; shape: BridgeShape; voxelCount: number }
+  | { type: 'CHUTE_DEPLOYED'; unitId: string; pos: Vec3 }
+  | { type: 'BUFF_ACTIVATED'; kind: 'freeze' | 'low_gravity' | 'double_damage'; unitId: string; teamIndex: number; pos: Vec3 }
+  | { type: 'UNIT_THAWED'; unitId: string; pos: Vec3 }
+  | { type: 'DISASTER_WARNING'; kind: DisasterKind; pos: Vec3; ownerTeamIndex: number }
+  | { type: 'OBELISK_SLAM'; pos: Vec3 }
+  | { type: 'EARTHQUAKE_TICK'; intensity: number }
+  | { type: 'NUKE_DETONATED'; waterLevel: number; teamIndex: number }
+  | { type: 'LASER_TICK'; pos: Vec3; topY: number }
+  | { type: 'BOMB_EMBEDDED'; pos: Vec3 };
 
 /**
  * Read-only view of match state consumed by rendering, camera, and HUD layers
@@ -428,6 +531,7 @@ export interface MatchView {
   readonly crates: readonly CrateState[];
   readonly fireEmbers: readonly FireEmberState[];
   readonly gasClouds: readonly GasCloudState[];
+  readonly activeCritters: readonly CritterState[];
   readonly activeTeamIndex: number;
   readonly activeUnitId: string | null;
   readonly turnTimer: number;
@@ -439,6 +543,13 @@ export interface MatchView {
   readonly shotgunShotsLeft: number;
   readonly activeTool: ActiveToolState | null;
   readonly jetpackUsedThisTurn: boolean;
+  readonly bridgeUsedThisTurn: boolean;
+  readonly parachuteUsedThisTurn: boolean;
+  readonly parachuteArmed: boolean;
+  readonly lowGravityActive: boolean;
+  readonly lowGravityUsedThisTurn: boolean;
+  readonly damageMultiplier: number;
+  readonly doubleDamageUsedThisTurn: boolean;
   readonly homingTarget: Vec3 | null;
   readonly winnerTeamIndex: number | null;
   readonly isDraw: boolean;
@@ -447,6 +558,8 @@ export interface MatchView {
   getTeamTotalHp(teamIndex: number): number;
   getViewerTeamIndex(): number | null;
   getHazardFocusPoint(): Vec3 | null;
+  getControlledCritter(): CritterState | null;
+  getCritterFocusPoint(): Vec3 | null;
   validateTeleportTarget(
     hitPoint: Vec3,
     hitNormal: Vec3,

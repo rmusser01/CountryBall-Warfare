@@ -44,6 +44,12 @@ const FPS_DEFAULT_FOV = 55;
 const FPS_MIN_FOV = 28;
 const FPS_MAX_FOV = 65;
 const FPS_EYE_OFFSET_Y = 0.35;
+const HUSSAR_CHASE_FOV = 68;
+const HUSSAR_CHASE_BACK_DIST = 9.0;
+const HUSSAR_CHASE_UP_OFFSET = 3.5;
+const HUSSAR_CHASE_LOOK_AHEAD = 10.0;
+const HUSSAR_CHASE_OCCLUSION_PADDING = 0.6;
+const HUSSAR_CHASE_WATER_CLEARANCE = 1.5;
 const EDITOR_FLY_FOV = 68;
 const EDITOR_FLY_LOOK_SENS = 0.0024;
 const EDITOR_FLY_PITCH_LIMIT = (88 * Math.PI) / 180;
@@ -99,6 +105,8 @@ export class HybridCamera {
 
   private behindDist = BEHIND_ARM_DIST;
   private wasBehindMode = false;
+  private wasHussarChase = false;
+  private chaseEyePos: Vec3 = { x: 0, y: 0, z: 0 };
 
   private lastActionFocus: Vec3 | null = null;
   private hadActionObject = false;
@@ -437,6 +445,7 @@ export class HybridCamera {
     // 1. Setup Preview turntable mode
     if (this.setupPreview) {
       this.wasBehindMode = false;
+      this.wasHussarChase = false;
       this.applyCameraFov(camera, DEFAULT_FOV);
       this.setupYaw = wrapAngle(this.setupYaw + safeDt * SETUP_ORBIT_SPEED);
       const centerX = this.boardSizeX * 0.5;
@@ -456,6 +465,7 @@ export class HybridCamera {
     // 1b. Editor Minecraft Creative Free-Fly camera mode
     if (this.editorFlyActive && engine === null) {
       this.wasBehindMode = false;
+      this.wasHussarChase = false;
       this.applyCameraFov(camera, EDITOR_FLY_FOV);
       const cosP = Math.cos(this.flyPitch);
       const lookX = this.flyPos.x + Math.sin(this.flyYaw) * cosP * 24;
@@ -496,6 +506,7 @@ export class HybridCamera {
 
     if (isActionPhase && engine) {
       this.wasBehindMode = false;
+      this.wasHussarChase = false;
       this.applyCameraFov(camera, DEFAULT_FOV);
       const focus = this.resolveActionFocus(engine, safeDt);
       if (focus) {
@@ -513,6 +524,108 @@ export class HybridCamera {
     // Clear action tracking once outside action phases
     this.hadActionObject = false;
     this.explosionHoldTimer = Math.max(0, this.explosionHoldTimer - safeDt);
+
+    const viewerTeam = engine ? engine.getViewerTeamIndex() : null;
+    const controlled = engine ? engine.getControlledCritter() : null;
+    const canSeeControlled =
+      engine !== null &&
+      controlled !== null &&
+      (viewerTeam === null ||
+        controlled.ownerTeamIndex === viewerTeam ||
+        engine.fog.isPointVisible(viewerTeam, controlled.pos));
+
+    // 2b. Controlled Critter Camera (Winged Hussar Chase Cam / Ground Critter Track)
+    // Runs BEFORE fps/behind/tabletop and NEVER mutates this.mode.
+    if (engine && controlled && canSeeControlled) {
+      this.wasBehindMode = false;
+
+      if (
+        controlled.kind === 'hussar' &&
+        controlled.flying &&
+        (viewerTeam === null || controlled.ownerTeamIndex === viewerTeam)
+      ) {
+        const cosP = Math.cos(controlled.pitch);
+        const fwd: Vec3 = {
+          x: Math.sin(controlled.yaw) * cosP,
+          y: Math.sin(controlled.pitch),
+          z: Math.cos(controlled.yaw) * cosP,
+        };
+        const desiredEye: Vec3 = {
+          x: controlled.pos.x - fwd.x * HUSSAR_CHASE_BACK_DIST,
+          y: Math.max(
+            engine.waterLevel + HUSSAR_CHASE_WATER_CLEARANCE,
+            controlled.pos.y - fwd.y * HUSSAR_CHASE_BACK_DIST + HUSSAR_CHASE_UP_OFFSET,
+          ),
+          z: controlled.pos.z - fwd.z * HUSSAR_CHASE_BACK_DIST,
+        };
+
+        let targetEye = desiredEye;
+        let occluded = false;
+        const dx = desiredEye.x - controlled.pos.x;
+        const dy = desiredEye.y - controlled.pos.y;
+        const dz = desiredEye.z - controlled.pos.z;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist > 1e-4) {
+          const rayDir: Vec3 = { x: dx / dist, y: dy / dist, z: dz / dist };
+          const hit = raycastVoxels(grid, controlled.pos, rayDir, dist);
+          if (hit.hit) {
+            occluded = true;
+            const safeDist = Math.max(
+              0.4,
+              Math.min(dist, hit.distance - HUSSAR_CHASE_OCCLUSION_PADDING),
+            );
+            targetEye = {
+              x: controlled.pos.x + rayDir.x * safeDist,
+              y: controlled.pos.y + rayDir.y * safeDist,
+              z: controlled.pos.z + rayDir.z * safeDist,
+            };
+          }
+        }
+
+        if (!this.wasHussarChase || occluded) {
+          this.chaseEyePos = { x: targetEye.x, y: targetEye.y, z: targetEye.z };
+        } else {
+          const blend = 1 - Math.exp(-9.0 * safeDt);
+          this.chaseEyePos.x += (targetEye.x - this.chaseEyePos.x) * blend;
+          this.chaseEyePos.y += (targetEye.y - this.chaseEyePos.y) * blend;
+          this.chaseEyePos.z += (targetEye.z - this.chaseEyePos.z) * blend;
+        }
+        this.wasHussarChase = true;
+
+        this.applyCameraFov(camera, HUSSAR_CHASE_FOV);
+        camera.position.set(
+          this.chaseEyePos.x + shakeOffsetX,
+          this.chaseEyePos.y + shakeOffsetY,
+          this.chaseEyePos.z + shakeOffsetZ,
+        );
+        camera.lookAt(
+          controlled.pos.x + fwd.x * HUSSAR_CHASE_LOOK_AHEAD + shakeOffsetX * 0.25,
+          controlled.pos.y + fwd.y * HUSSAR_CHASE_LOOK_AHEAD + shakeOffsetY * 0.25,
+          controlled.pos.z + fwd.z * HUSSAR_CHASE_LOOK_AHEAD + shakeOffsetZ * 0.25,
+        );
+        this.updateCameraForwardYaw(camera);
+
+        this.target.x = clamp(controlled.pos.x, 0, this.boardSizeX);
+        this.target.y = clamp(controlled.pos.y, 2, Math.max(8, this.boardSizeY - 8));
+        this.target.z = clamp(controlled.pos.z, 0, this.boardSizeZ);
+
+        return { activeUnitOpacity: 1.0, hideActiveIndicators: false, fpsActive: false };
+      }
+
+      // Ground controlled critter (Woolly Ram, ground Hussar, or fog-visible enemy critter)
+      this.wasHussarChase = false;
+      this.applyCameraFov(camera, DEFAULT_FOV);
+      const blend = 1 - Math.exp(-8.0 * safeDt);
+      const maxY = Math.max(8, this.boardSizeY - 8);
+      this.target.x += (clamp(controlled.pos.x, 0, this.boardSizeX) - this.target.x) * blend;
+      this.target.y += (clamp(controlled.pos.y, 2, maxY) - this.target.y) * blend;
+      this.target.z += (clamp(controlled.pos.z, 0, this.boardSizeZ) - this.target.z) * blend;
+
+      this.applyOrbitTransform(camera, grid, shakeOffsetX, shakeOffsetY, shakeOffsetZ);
+      return { activeUnitOpacity: 1.0, hideActiveIndicators: false, fpsActive: false };
+    }
+
+    this.wasHussarChase = false;
 
     const active = engine ? engine.getActiveUnit() : null;
     const isHumanActingOrRetreat =
@@ -604,7 +717,6 @@ export class HybridCamera {
     this.wasBehindMode = false;
 
     // 5. Tabletop Orbit mode (default, and fallback during CPU turns / TURN_INTRO when FPS is selected)
-    const viewerTeam = engine ? engine.getViewerTeamIndex() : null;
     const activeVisibleToViewer =
       engine !== null &&
       active !== null &&
@@ -680,8 +792,22 @@ export class HybridCamera {
       return focus;
     }
 
-    // Priority 3b: During RESOLVING with no projectiles left, track active visible hazard centroid
+    // Priority 3b: During RESOLVING with no projectiles left, track active visible critter or hazard centroid
     if (engine.phase === 'RESOLVING' && engine.projectiles.length === 0) {
+      const critterFocus = engine.getCritterFocusPoint();
+      if (
+        critterFocus &&
+        (viewerTeam === null ||
+          engine.activeCritters.some((c) => c.ownerTeamIndex === viewerTeam) ||
+          engine.fog.isPointVisible(viewerTeam, critterFocus))
+      ) {
+        const focus: Vec3 = { x: critterFocus.x, y: critterFocus.y, z: critterFocus.z };
+        this.lastActionFocus = focus;
+        this.hadActionObject = true;
+        this.explosionHoldTimer = 0;
+        return focus;
+      }
+
       const hazardFocus = engine.getHazardFocusPoint();
       if (
         hazardFocus &&

@@ -774,6 +774,328 @@ describe('EffectsRenderer', () => {
     expect(() => fx.dispose()).not.toThrow();
   });
 
+
+  it('syncs all 5 critter kinds in critterGroup, animates flying hussar wings, and respects fog of war', () => {
+    const grid = createFlatGrid(14);
+    const config = createTestConfig();
+    config.fogOfWar = true;
+    config.fogVisionRadius = 18;
+    const engine = new MatchEngine(config, grid);
+    const fx = new EffectsRenderer();
+
+    // Team 0 unit at (40, 16, 40), Team 1 unit at (96, 16, 96)
+    engine.units[0].pos = { x: 40, y: 16, z: 40 };
+    engine.units[1].pos = { x: 96, y: 16, z: 96 };
+    engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
+
+    const makeCritter = (
+      id: string,
+      kind: 'ram' | 'hussar' | 'babushka' | 'bison' | 'falcon',
+      ownerTeamIndex: number,
+      pos: Vec3,
+      overrides: Partial<{ yaw: number; pitch: number; flying: boolean; flightAge: number }> = {},
+    ) => ({
+      id,
+      kind,
+      ownerId: ownerTeamIndex === 0 ? 't0_u0' : 't1_u0',
+      ownerTeamIndex,
+      pos,
+      vel: { x: 0, y: 0, z: 0 },
+      yaw: overrides.yaw ?? 0,
+      pitch: overrides.pitch ?? 0,
+      age: 0.5,
+      fuse: 6,
+      grounded: !(overrides.flying ?? false),
+      flying: overrides.flying ?? false,
+      flightAge: overrides.flightAge ?? 0,
+      hopCooldown: 0.2,
+      wallBounceCooldown: 0,
+      blastRadius: 4.5,
+      maxDamage: 55,
+      knockbackStrength: 20,
+    });
+
+    const mutableCritters = engine.activeCritters as unknown as Array<ReturnType<typeof makeCritter>>;
+    const hussar = makeCritter('c_hussar', 'hussar', 0, { x: 42, y: 18, z: 40 }, { flying: false, yaw: 0.5 });
+    mutableCritters.push(
+      makeCritter('c_ram', 'ram', 0, { x: 41, y: 16, z: 40 }),
+      hussar,
+      makeCritter('c_babushka', 'babushka', 0, { x: 43, y: 16, z: 40 }),
+      makeCritter('c_bison', 'bison', 0, { x: 96, y: 16, z: 96 }), // Friendly far away -> always visible to Team 0
+      makeCritter('c_falcon_enemy', 'falcon', 1, { x: 96, y: 24, z: 96 }, { flying: true, pitch: 0.2 }), // Enemy in fog -> hidden from Team 0
+    );
+
+    fx.syncEntities(engine, 0.15, false, 0);
+
+    const critterGroup = fx.group.getObjectByName('critters') as THREE.Group;
+    expect(critterGroup).toBeDefined();
+    expect(critterGroup.children.length).toBe(5);
+
+    const ramMesh = critterGroup.getObjectByName('critter-c_ram') as THREE.Group;
+    const hussarMesh = critterGroup.getObjectByName('critter-c_hussar') as THREE.Group;
+    const babushkaMesh = critterGroup.getObjectByName('critter-c_babushka') as THREE.Group;
+    const bisonMesh = critterGroup.getObjectByName('critter-c_bison') as THREE.Group;
+    const enemyFalconMesh = critterGroup.getObjectByName('critter-c_falcon_enemy') as THREE.Group;
+
+    expect(ramMesh).toBeDefined();
+    expect(hussarMesh).toBeDefined();
+    expect(babushkaMesh).toBeDefined();
+    expect(bisonMesh).toBeDefined();
+    expect(enemyFalconMesh).toBeDefined();
+
+    // Fog gating: friendly bison far away is visible; enemy falcon in fog is hidden
+    expect(bisonMesh.visible).toBe(true);
+    expect(enemyFalconMesh.visible).toBe(false);
+
+    // Babushka playful waddle roll at t = 0.15 (sin(1.5) != 0)
+    expect(Math.abs(babushkaMesh.rotation.z)).toBeGreaterThan(0.05);
+
+    // ViewerTeam = null shows all critters including enemy falcon
+    fx.syncEntities(engine, 0.15, false, null);
+    expect(enemyFalconMesh.visible).toBe(true);
+
+    // Flying hussar wing spread + dynamic flapping animation & pitch tilt
+    const wingLeft = hussarMesh.getObjectByName('wing-left')!;
+    const wingRight = hussarMesh.getObjectByName('wing-right')!;
+    expect(wingLeft).toBeDefined();
+    expect(wingRight).toBeDefined();
+    const foldedRotY = wingLeft.rotation.y;
+
+    hussar.flying = true;
+    hussar.pitch = 0.35;
+    fx.syncEntities(engine, 1.0, false, 0);
+    expect(hussarMesh.rotation.x).toBeCloseTo(-0.35, 3);
+    expect(wingLeft.rotation.y).not.toBeCloseTo(foldedRotY, 2);
+    const flapAtT1 = wingLeft.rotation.z;
+
+    fx.syncEntities(engine, 1.07, false, 0);
+    const flapAtT2 = wingLeft.rotation.z;
+    expect(Math.abs(flapAtT2 - flapAtT1)).toBeGreaterThan(0.15);
+
+    // Removing critters from engine removes their meshes without disposing shared assets
+    mutableCritters.length = 0;
+    fx.syncEntities(engine, 1.2, false, 0);
+    expect(critterGroup.children.length).toBe(0);
+
+    // Re-adding after removal still works cleanly (proves shared geometries/materials were not prematurely disposed)
+    mutableCritters.push(makeCritter('c_ram_2', 'ram', 0, { x: 41, y: 16, z: 40 }));
+    fx.syncEntities(engine, 1.3, false, 0);
+    expect(critterGroup.children.length).toBe(1);
+
+    fx.clear();
+    expect(critterGroup.children.length).toBe(0);
+    expect(() => fx.dispose()).not.toThrow();
+    expect(() => fx.dispose()).not.toThrow();
+  });
+
+  it('spawns and cleans up transient VFX for CRITTER_HOP, CRITTER_WING_DEPLOY feather burst, and CRITTER_LAUNCH', () => {
+    const fx = new EffectsRenderer();
+    const vfxGroup = fx.group.getObjectByName('transient-vfx') as THREE.Group;
+
+    fx.handleEvents([
+      { type: 'CRITTER_HOP', kind: 'ram', pos: { x: 50, y: 16, z: 50 } },
+      { type: 'CRITTER_WING_DEPLOY', critterId: 'c_h1', pos: { x: 54, y: 18, z: 52 } },
+      { type: 'CRITTER_LAUNCH', kind: 'falcon', pos: { x: 58, y: 17, z: 54 } },
+    ]);
+
+    expect(vfxGroup.getObjectByName('critter-hop-ring')).toBeDefined();
+    expect(vfxGroup.getObjectByName('hussar-wing-ring')).toBeDefined();
+    expect(vfxGroup.children.filter((c) => c.name === 'hussar-feather').length).toBeGreaterThanOrEqual(8);
+    expect(vfxGroup.getObjectByName('critter-launch-puff')).toBeDefined();
+
+    for (let i = 0; i < 40; i++) {
+      fx.update(0.05);
+    }
+    expect(vfxGroup.children.length).toBe(0);
+
+    expect(() => fx.dispose()).not.toThrow();
+  });
+
+  it('renders voxel-accurate Steel Bridge ghost preview with valid/invalid material swap and zero allocations', () => {
+    const fx = new EffectsRenderer();
+    const preview = fx.group.getObjectByName('bridge-preview') as THREE.Group;
+    expect(preview).toBeDefined();
+    expect(preview.visible).toBe(false);
+    expect(preview.children.length).toBe(80);
+
+    const sampleVoxels: Vec3[] = [
+      { x: 60, y: 15, z: 64 },
+      { x: 61, y: 15, z: 64 },
+      { x: 62, y: 15, z: 64 },
+      { x: 63, y: 15, z: 64 },
+      { x: 64, y: 15, z: 64 },
+    ];
+
+    // Valid placement -> green #22c55e, opacity 0.38, positioned at v + 0.5
+    fx.setBridgePreview(true, sampleVoxels, true);
+    expect(preview.visible).toBe(true);
+    const visibleValid = preview.children.filter((c) => c.visible) as THREE.Mesh[];
+    expect(visibleValid.length).toBe(5);
+    expect(visibleValid[0].position.x).toBeCloseTo(60.5, 4);
+    expect(visibleValid[0].position.y).toBeCloseTo(15.5, 4);
+    expect(visibleValid[0].position.z).toBeCloseTo(64.5, 4);
+    expect(visibleValid[0].scale.x).toBeCloseTo(1.02, 4);
+    const validMat = visibleValid[0].material as THREE.MeshBasicMaterial;
+    expect(validMat.color.getHexString()).toBe('22c55e');
+    expect(validMat.opacity).toBeCloseTo(0.38, 3);
+    expect(validMat.depthWrite).toBe(false);
+
+    // Invalid placement -> red #ef4444, opacity 0.38
+    fx.setBridgePreview(true, sampleVoxels, false);
+    expect(preview.visible).toBe(true);
+    const invalidMat = visibleValid[0].material as THREE.MeshBasicMaterial;
+    expect(invalidMat).not.toBe(validMat);
+    expect(invalidMat.color.getHexString()).toBe('ef4444');
+    expect(invalidMat.opacity).toBeCloseTo(0.38, 3);
+    expect(invalidMat.depthWrite).toBe(false);
+
+    // Exceeding pool cap of 80 clamps cleanly without allocating new meshes
+    const hugeVoxels: Vec3[] = Array.from({ length: 100 }, (_, i) => ({ x: i, y: 15, z: 64 }));
+    fx.setBridgePreview(true, hugeVoxels, true);
+    expect(preview.children.length).toBe(80);
+    expect(preview.children.filter((c) => c.visible).length).toBe(80);
+
+    // Empty voxels or visible=false hides preview
+    fx.setBridgePreview(true, [], true);
+    expect(preview.visible).toBe(false);
+
+    fx.setBridgePreview(true, sampleVoxels, true);
+    expect(preview.visible).toBe(true);
+    fx.setBridgePreview(false, sampleVoxels, true);
+    expect(preview.visible).toBe(false);
+
+    // clear() hides preview
+    fx.setBridgePreview(true, sampleVoxels, true);
+    fx.clear();
+    expect(preview.visible).toBe(false);
+
+    const validDisposeSpy = vi.spyOn(validMat, 'dispose');
+    const invalidDisposeSpy = vi.spyOn(invalidMat, 'dispose');
+    expect(() => fx.dispose()).not.toThrow();
+    expect(() => fx.dispose()).not.toThrow();
+    expect(validDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(invalidDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows Glide Chute canopy when activeTool is parachute and respects hideActiveAim and Fog of War', () => {
+    const grid = createFlatGrid(14);
+    const config = createTestConfig();
+    config.fogOfWar = true;
+    config.fogVisionRadius = 18;
+    const engine = new MatchEngine(config, grid);
+    const fx = new EffectsRenderer();
+
+    const canopy = fx.group.getObjectByName('glide-chute-canopy') as THREE.Group;
+    expect(canopy).toBeDefined();
+    expect(canopy.visible).toBe(false);
+
+    // Position Team 0 active unit at (40, 22, 40) and Team 1 unit far away in fog at (96, 16, 96)
+    const active = engine.getActiveUnit()!;
+    active.pos = { x: 40, y: 22, z: 40 };
+    engine.units[1].pos = { x: 96, y: 16, z: 96 };
+    engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
+
+    // Without activeTool parachute -> hidden
+    engine.activeTool = null;
+    fx.syncEntities(engine, 0.5, false, null);
+    expect(canopy.visible).toBe(false);
+
+    // With activeTool parachute -> visible above active unit with gentle sway
+    engine.activeTool = { kind: 'parachute' };
+    fx.syncEntities(engine, 0.4, false, null);
+    expect(canopy.visible).toBe(true);
+    expect(canopy.position.x).toBeCloseTo(40, 4);
+    expect(canopy.position.y).toBeCloseTo(24.3, 4);
+    expect(canopy.position.z).toBeCloseTo(40, 4);
+    expect(canopy.rotation.z).toBeCloseTo(Math.sin(0.4 * 3.5) * 0.08, 4);
+
+    // FPS self-view (hideActiveAim = true) -> hidden!
+    fx.syncEntities(engine, 0.5, true, null);
+    expect(canopy.visible).toBe(false);
+
+    // Fog of War: hidden from Team 1 (out of vision), visible to Team 0 (own unit)
+    fx.syncEntities(engine, 0.6, false, 1);
+    expect(canopy.visible).toBe(false);
+    fx.syncEntities(engine, 0.6, false, 0);
+    expect(canopy.visible).toBe(true);
+
+    // Dead active unit -> hidden
+    active.alive = false;
+    fx.syncEntities(engine, 0.7, false, null);
+    expect(canopy.visible).toBe(false);
+
+    // clear() hides canopy
+    active.alive = true;
+    fx.syncEntities(engine, 0.8, false, null);
+    expect(canopy.visible).toBe(true);
+    fx.clear();
+    expect(canopy.visible).toBe(false);
+
+    // Every unique geometry & material on the canopy is disposed exactly once
+    const uniqueDisposables = new Set<{ dispose(): void }>();
+    for (const child of canopy.children) {
+      if (child instanceof THREE.Mesh) {
+        uniqueDisposables.add(child.geometry);
+        if (child.material instanceof THREE.Material) {
+          uniqueDisposables.add(child.material);
+        }
+      }
+    }
+    expect(uniqueDisposables.size).toBeGreaterThanOrEqual(5);
+    const disposeSpies = Array.from(uniqueDisposables).map((res) => vi.spyOn(res, 'dispose'));
+
+    expect(() => fx.dispose()).not.toThrow();
+    expect(() => fx.dispose()).not.toThrow();
+    for (const spy of disposeSpies) {
+      expect(spy).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('spawns and cleans up transient VFX for BRIDGE_PLACED, CHUTE_DEPLOYED, BUFF_ACTIVATED (3 kinds), and UNIT_THAWED', () => {
+    const fx = new EffectsRenderer();
+    const vfxGroup = fx.group.getObjectByName('transient-vfx') as THREE.Group;
+
+    fx.handleEvents([
+      { type: 'BRIDGE_PLACED', pos: { x: 50, y: 15, z: 50 }, yaw: 0, shape: 'flat', voxelCount: 24 },
+      { type: 'CHUTE_DEPLOYED', unitId: 'u1', pos: { x: 52, y: 20, z: 50 } },
+      { type: 'BUFF_ACTIVATED', kind: 'freeze', unitId: 'u1', teamIndex: 0, pos: { x: 54, y: 16, z: 50 } },
+      { type: 'BUFF_ACTIVATED', kind: 'low_gravity', unitId: 'u1', teamIndex: 0, pos: { x: 56, y: 16, z: 50 } },
+      { type: 'BUFF_ACTIVATED', kind: 'double_damage', unitId: 'u1', teamIndex: 0, pos: { x: 58, y: 16, z: 50 } },
+      { type: 'UNIT_THAWED', unitId: 'u1', pos: { x: 60, y: 16, z: 50 } },
+    ]);
+
+    expect(vfxGroup.getObjectByName('bridge-placed-ring')).toBeDefined();
+    expect(vfxGroup.getObjectByName('bridge-placed-dust')).toBeDefined();
+    const chuteRing = vfxGroup.getObjectByName('chute-deployed-ring') as THREE.Mesh;
+    expect(chuteRing).toBeDefined();
+    expect(chuteRing.position.y).toBeCloseTo(21.8, 3);
+    expect(vfxGroup.getObjectByName('buff-freeze-ring')).toBeDefined();
+    expect(vfxGroup.getObjectByName('buff-lowg-ring')).toBeDefined();
+    expect(vfxGroup.getObjectByName('buff-overcharge-ring')).toBeDefined();
+    expect(vfxGroup.getObjectByName('buff-overcharge-spark')).toBeDefined();
+    expect(vfxGroup.getObjectByName('unit-thawed-shard')).toBeDefined();
+
+    // Spy on transient material disposal
+    const matSpies: ReturnType<typeof vi.spyOn>[] = [];
+    for (const child of vfxGroup.children) {
+      if (child instanceof THREE.Mesh && child.material instanceof THREE.Material) {
+        matSpies.push(vi.spyOn(child.material, 'dispose'));
+      }
+    }
+    expect(matSpies.length).toBeGreaterThanOrEqual(8);
+
+    // Advance until all transient VFX expire
+    for (let i = 0; i < 40; i++) {
+      fx.update(0.05);
+    }
+    expect(vfxGroup.children.length).toBe(0);
+    for (const spy of matSpies) {
+      expect(spy).toHaveBeenCalledTimes(1);
+    }
+
+    expect(() => fx.dispose()).not.toThrow();
+  });
+
   it('hides 3D aim arrow and trajectory dots on remote human turns when isLocalPlayerControllingTurn() is false', () => {
     const grid = createFlatGrid(14);
     const engine = new MatchEngine(createTestConfig(), grid);
@@ -798,6 +1120,7 @@ describe('EffectsRenderer', () => {
       crates: engine.crates,
       fireEmbers: engine.fireEmbers,
       gasClouds: engine.gasClouds,
+      activeCritters: engine.activeCritters,
       activeTeamIndex: engine.activeTeamIndex,
       activeUnitId: engine.activeUnitId,
       turnTimer: engine.turnTimer,
@@ -809,6 +1132,13 @@ describe('EffectsRenderer', () => {
       shotgunShotsLeft: engine.shotgunShotsLeft,
       activeTool: engine.activeTool,
       jetpackUsedThisTurn: engine.jetpackUsedThisTurn,
+      bridgeUsedThisTurn: engine.bridgeUsedThisTurn,
+      parachuteUsedThisTurn: engine.parachuteUsedThisTurn,
+      parachuteArmed: engine.parachuteArmed,
+      lowGravityActive: engine.lowGravityActive,
+      lowGravityUsedThisTurn: engine.lowGravityUsedThisTurn,
+      damageMultiplier: engine.damageMultiplier,
+      doubleDamageUsedThisTurn: engine.doubleDamageUsedThisTurn,
       homingTarget: engine.homingTarget,
       winnerTeamIndex: engine.winnerTeamIndex,
       isDraw: engine.isDraw,
@@ -817,6 +1147,8 @@ describe('EffectsRenderer', () => {
       getTeamTotalHp: (idx) => engine.getTeamTotalHp(idx),
       getViewerTeamIndex: () => null,
       getHazardFocusPoint: () => engine.getHazardFocusPoint(),
+      getControlledCritter: () => engine.getControlledCritter(),
+      getCritterFocusPoint: () => engine.getCritterFocusPoint(),
       validateTeleportTarget: (hp, hn, vt) => engine.validateTeleportTarget(hp, hn, vt),
       getLocalTeamIndex: () => 1,
       isLocalPlayerControllingTurn: () => false,

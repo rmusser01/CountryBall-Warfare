@@ -129,6 +129,7 @@ function makeUnitState(nationId: string, overrides: Partial<UnitState> = {}): Un
     maxHp: 100,
     alive: true,
     poisoned: false,
+    frozen: false,
     pos: { x: 40, y: 20, z: 40 },
     vel: { x: 0, y: 0, z: 0 },
     yaw: 0.6,
@@ -455,6 +456,105 @@ describe('CountryballMesh', () => {
 
     expect(() => mesh.dispose()).not.toThrow();
     expect(() => mesh.dispose()).not.toThrow();
+  });
+
+  it('displays ice-shell when frozen and overcharge-aura / lowg-aura via activeBuffs, respects FPS hiding, and disposes cleanly', () => {
+    const mesh = new CountryballMesh('poland', '#e63946');
+    const iceShell = mesh.root.getObjectByName('ice-shell') as THREE.Group;
+    const overchargeAura = mesh.root.getObjectByName('overcharge-aura') as THREE.Mesh;
+    const lowgAura = mesh.root.getObjectByName('lowg-aura') as THREE.Mesh;
+
+    expect(iceShell).toBeDefined();
+    expect(overchargeAura).toBeDefined();
+    expect(lowgAura).toBeDefined();
+
+    expect(iceShell.visible).toBe(false);
+    expect(overchargeAura.visible).toBe(false);
+    expect(lowgAura.visible).toBe(false);
+
+    // Verify ice-shell translucent cyan standard material + edges outline
+    const iceCubeMesh = iceShell.children.find((c) => c instanceof THREE.Mesh) as THREE.Mesh;
+    const iceEdges = iceShell.children.find((c) => c instanceof THREE.LineSegments) as THREE.LineSegments;
+    expect(iceCubeMesh).toBeDefined();
+    expect(iceEdges).toBeDefined();
+    const iceMat = iceCubeMesh.material as THREE.MeshStandardMaterial;
+    expect(iceMat.color.getHexString()).toBe('a5f3fc');
+    expect(iceMat.transparent).toBe(true);
+    expect(iceMat.opacity).toBeCloseTo(0.42, 3);
+    expect(iceMat.roughness).toBeCloseTo(0.15, 3);
+    expect(iceMat.depthWrite).toBe(false);
+
+    const overchargeMat = overchargeAura.material as THREE.MeshBasicMaterial;
+    expect(overchargeMat.color.getHexString()).toBe('facc15');
+    expect(overchargeMat.opacity).toBeCloseTo(0.85, 3);
+
+    const lowgMat = lowgAura.material as THREE.MeshBasicMaterial;
+    expect(lowgMat.color.getHexString()).toBe('38bdf8');
+    expect(lowgMat.opacity).toBeCloseTo(0.8, 3);
+
+    // Frozen unit (even when inactive) shows ice-shell
+    const frozenUnit = makeUnitState('poland', { frozen: true, alive: true });
+    mesh.sync(frozenUnit, false, 1.0, 1.0, false);
+    expect(iceShell.visible).toBe(true);
+    expect(overchargeAura.visible).toBe(false);
+    expect(lowgAura.visible).toBe(false);
+
+    // hideActiveIndicator = true hides ice-shell
+    mesh.sync(frozenUnit, true, 1.2, 1.0, true);
+    expect(iceShell.visible).toBe(false);
+
+    // fullyHiddenForFps (opacity <= 0.01) hides ice-shell
+    mesh.sync(frozenUnit, true, 1.3, 0.0, false);
+    expect(iceShell.visible).toBe(false);
+
+    // Unfrozen unit hides ice-shell
+    const normalUnit = makeUnitState('poland', { frozen: false, alive: true });
+    mesh.sync(normalUnit, true, 1.5, 1.0, false);
+    expect(iceShell.visible).toBe(false);
+
+    // Active unit with overcharge & lowGravity buffs shows both auras and animates them
+    mesh.sync(normalUnit, true, 0.4, 1.0, false, { overcharge: true, lowGravity: true });
+    expect(overchargeAura.visible).toBe(true);
+    expect(lowgAura.visible).toBe(true);
+    expect(lowgAura.position.y).toBeCloseTo(-0.95 + Math.sin(0.4 * 4.2) * 0.12, 2);
+
+    // Inactive unit does NOT show active-unit buffs
+    mesh.sync(normalUnit, false, 0.6, 1.0, false, { overcharge: true, lowGravity: true });
+    expect(overchargeAura.visible).toBe(false);
+    expect(lowgAura.visible).toBe(false);
+
+    // FPS hiding hides both buff auras
+    mesh.sync(normalUnit, true, 0.8, 1.0, true, { overcharge: true, lowGravity: true });
+    expect(overchargeAura.visible).toBe(false);
+    expect(lowgAura.visible).toBe(false);
+
+    mesh.sync(normalUnit, true, 0.9, 0.0, false, { overcharge: true, lowGravity: true });
+    expect(overchargeAura.visible).toBe(false);
+    expect(lowgAura.visible).toBe(false);
+
+    // Dead unit hides all 3 indicators
+    mesh.sync({ ...frozenUnit, alive: false }, true, 1.0, 1.0, false, { overcharge: true, lowGravity: true });
+    expect(iceShell.visible).toBe(false);
+    expect(overchargeAura.visible).toBe(false);
+    expect(lowgAura.visible).toBe(false);
+
+    // Spy on geometry & material disposal of all 3 new visuals
+    const spies = [
+      vi.spyOn(iceCubeMesh.geometry, 'dispose'),
+      vi.spyOn(iceMat, 'dispose'),
+      vi.spyOn(iceEdges.geometry, 'dispose'),
+      vi.spyOn(iceEdges.material as THREE.Material, 'dispose'),
+      vi.spyOn(overchargeAura.geometry, 'dispose'),
+      vi.spyOn(overchargeMat, 'dispose'),
+      vi.spyOn(lowgAura.geometry, 'dispose'),
+      vi.spyOn(lowgMat, 'dispose'),
+    ];
+
+    expect(() => mesh.dispose()).not.toThrow();
+    expect(() => mesh.dispose()).not.toThrow();
+    for (const spy of spies) {
+      expect(spy).toHaveBeenCalledTimes(1);
+    }
   });
 });
 

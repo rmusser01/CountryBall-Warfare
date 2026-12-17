@@ -517,6 +517,72 @@ describe('FogFilter', () => {
     expect(filterTeamEvents(engine, revealedBatch, 0)).toEqual(revealedBatch);
   });
 
+  it('ships Wave 2-3 state: own and visible critters only, buff flags redacted on hidden enemy turns', () => {
+    const engine = makeFogEngine(true);
+    const team0Unit = engine.units.find((u) => u.teamIndex === 0)!;
+    const team1Unit = engine.units.find((u) => u.teamIndex === 1)!;
+    engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
+
+    const critter = (id: string, ownerTeamIndex: number, pos: { x: number; y: number; z: number }) => ({
+      id,
+      kind: 'ram' as const,
+      ownerId: ownerTeamIndex === 0 ? team0Unit.id : team1Unit.id,
+      ownerTeamIndex,
+      pos,
+      vel: { x: 0, y: 0, z: 0 },
+      yaw: 0,
+      pitch: 0,
+      age: 0.5,
+      fuse: 6,
+      grounded: true,
+      flying: false,
+      flightAge: 0,
+      hopCooldown: 0.2,
+      wallBounceCooldown: 0,
+      blastRadius: 4.5,
+      maxDamage: 55,
+      knockbackStrength: 20,
+    });
+    (engine.activeCritters as unknown as ReturnType<typeof critter>[]).push(
+      critter('c_own_far', 0, { x: 102, y: 17, z: 100 }), // own, deep in fog: always shipped
+      critter('c_enemy_near', 1, { x: 27, y: 17, z: 25 }), // enemy, visible: shipped
+      critter('c_enemy_hidden', 1, { x: 100, y: 17, z: 102 }), // enemy, hidden: dropped
+    );
+
+    // Hidden enemy turn with active buffs
+    engine.phase = 'ACTING';
+    engine.activeTeamIndex = 1;
+    engine.activeUnitId = team1Unit.id;
+    engine.damageMultiplier = 2;
+    engine.lowGravityActive = true;
+    engine.bridgeUsedThisTurn = true;
+
+    const snap = buildTeamSnapshot(engine, 0);
+    expect(snap.critters.map((c) => c.id).sort()).toEqual(['c_enemy_near', 'c_own_far']);
+    expect(snap.damageMultiplier).toBe(1);
+    expect(snap.lowGravityActive).toBe(false);
+    expect(snap.bridgeUsedThisTurn).toBe(false);
+
+    // The owning team sees its own buffs
+    const ownSnap = buildTeamSnapshot(engine, 1);
+    expect(ownSnap.damageMultiplier).toBe(2);
+    expect(ownSnap.lowGravityActive).toBe(true);
+    expect(ownSnap.bridgeUsedThisTurn).toBe(true);
+
+    // Both snapshots, plus the new event types, pass wire validation
+    for (const snapshot of [snap, ownSnap]) {
+      const parsed = parseServerMessage(
+        JSON.stringify({
+          type: 'match_tick',
+          tick: 1,
+          snapshot,
+          events: [{ type: 'CRITTER_HOP', kind: 'ram', pos: { x: 27, y: 17, z: 25 } }],
+        }),
+      );
+      expect(parsed.ok).toBe(true);
+    }
+  });
+
   it('disables Fog redaction completely when phase === MATCH_OVER or fog is disabled', () => {
     const engine = makeFogEngine(true);
     const team1Unit = engine.units.find((u) => u.teamIndex === 1)!;

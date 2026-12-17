@@ -398,6 +398,8 @@ export class MatchEngine {
         blastRadius: METEOR_BLAST_RADIUS,
         maxDamage: METEOR_DAMAGE,
         knockbackStrength: METEOR_KNOCKBACK,
+        // DisasterSystem aims meteors in a straight line; gravity would make them land short.
+        gravityScale: 0,
         isMeteor: true,
       });
     },
@@ -1242,10 +1244,13 @@ export class MatchEngine {
     return true;
   }
 
-  /** Raise the ocean (clamped to 60% of the grid height), drowning units and sinking mines/crates below it. */
-  raiseWaterLevel(delta: number): void {
-    const cap = this.grid.sizeY * MAX_WATER_LEVEL_RATIO;
-    this.waterLevel = Math.max(this.waterLevel, Math.min(this.waterLevel + delta, cap));
+  /**
+   * Raise the ocean, drowning units and sinking mines/crates below it. When `cap` is given the level is
+   * clamped to it (never lowered); sudden death rises uncapped so long matches still end.
+   */
+  raiseWaterLevel(delta: number, cap?: number): void {
+    const raised = this.waterLevel + delta;
+    this.waterLevel = cap === undefined ? raised : Math.max(this.waterLevel, Math.min(raised, cap));
 
     // Simultaneous drowning check across all alive units
     for (const unit of this.units) {
@@ -1948,7 +1953,7 @@ export class MatchEngine {
       const radiation = Math.min(NUKE_RADIATION_DAMAGE, Math.max(0, unit.hp - 1));
       this.applyDirectDamage(unit, radiation, active.teamIndex, 'poison');
     }
-    this.raiseWaterLevel(NUKE_WATER_RISE);
+    this.raiseWaterLevel(NUKE_WATER_RISE, this.grid.sizeY * MAX_WATER_LEVEL_RATIO);
 
     this.stats.shotsFired++;
     this.events.push({
@@ -3430,12 +3435,13 @@ export class MatchEngine {
       }
     }
 
-    this.raiseWaterLevel(SUDDEN_DEATH_WATER_STEP);
+    // Announce first (with the resulting level) so SUDDEN_DEATH precedes this step's drowning events.
     this.events.push({
       type: 'SUDDEN_DEATH',
-      waterLevel: this.waterLevel,
+      waterLevel: this.waterLevel + SUDDEN_DEATH_WATER_STEP,
       firstTrigger,
     });
+    this.raiseWaterLevel(SUDDEN_DEATH_WATER_STEP);
   }
 
   private spawnParachuteCrate(): boolean {

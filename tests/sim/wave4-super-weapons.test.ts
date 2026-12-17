@@ -298,7 +298,7 @@ describe('Wave 4 super weapons — fireSuperStrike', () => {
         e.type === 'UNIT_DAMAGED' && e.source === 'obelisk' && e.unitId === enemy.id,
     );
     const total = obeliskHits.reduce((sum, e) => sum + e.damage, 0);
-    expect(total).toBeGreaterThan(0);
+    expect(total).toBeGreaterThan(95);
     expect(total).toBeLessThanOrEqual(95 * 2);
     expect(events.some((e) => e.type === 'OBELISK_SLAM')).toBe(true);
     expect(events.some((e) => e.type === 'UNIT_DAMAGED' && e.damage === 0)).toBe(false);
@@ -368,6 +368,9 @@ describe('Wave 4 super weapons — instant [Space] supers', () => {
 
     let sawMeteor = false;
     let blastWithEmbers = false;
+    const targets = engine.activeDisasters[0].meteorTargets.map((t) => ({ ...t }));
+    expect(targets.length).toBe(10);
+    let firstBlast: Vec3 | null = null;
     for (let i = 0; i < 900 && !blastWithEmbers; i++) {
       const tickEvents = stepTicks(engine, 1);
       const meteors = engine.projectiles.filter((p) => p.isMeteor);
@@ -375,12 +378,20 @@ describe('Wave 4 super weapons — instant [Space] supers', () => {
         sawMeteor = true;
         expect(meteors.every((m) => m.weaponId === 'meteor_barrage')).toBe(true);
       }
-      if (tickEvents.some((e) => e.type === 'EXPLOSION' && e.radius === 4.5)) {
+      const blast = tickEvents.find((e) => e.type === 'EXPLOSION' && e.radius === 4.5);
+      if (blast && blast.type === 'EXPLOSION') {
+        firstBlast ??= { ...blast.pos };
         blastWithEmbers = engine.fireEmbers.length > 0;
       }
     }
     expect(sawMeteor).toBe(true);
     expect(blastWithEmbers).toBe(true);
+    // Meteors fly straight (no gravity) and land on one of the chosen dry-land targets.
+    expect(firstBlast).not.toBeNull();
+    const nearest = Math.min(
+      ...targets.map((t) => Math.hypot(t.x - firstBlast!.x, t.z - firstBlast!.z)),
+    );
+    expect(nearest).toBeLessThanOrEqual(1.5);
   });
 
   it('Fallout Surge poisons non-frozen enemies, floors at 1 HP, raises the water 3.5 and drowns anyone below', () => {
@@ -437,25 +448,48 @@ describe('Wave 4 super weapons — instant [Space] supers', () => {
     expect(engine.phase).toBe('RESOLVING');
   });
 
-  it('raiseWaterLevel clamps at 60% of the grid height', () => {
-    const { engine } = setupArena();
-    engine.raiseWaterLevel(1000);
-    expect(engine.waterLevel).toBeCloseTo(engine.grid.sizeY * 0.6, 6);
+  it('Fallout Surge clamps the water rise at 60% of the grid height; raiseWaterLevel is uncapped without a cap', () => {
+    const { engine, active, enemy } = setupArena();
+    const cap = engine.grid.sizeY * 0.6;
+    engine.waterLevel = cap - 1;
+    // Keep both units above the raised line so nobody drowns before the trigger.
+    active.pos = { ...active.pos, y: cap + 3 };
+    enemy.pos = { ...enemy.pos, y: cap + 3 };
+    engine.selectWeapon('nuke');
+    stepTicks(engine, 1, FIRE);
+    expect(engine.waterLevel).toBeCloseTo(cap, 6);
+
+    engine.raiseWaterLevel(10, cap);
+    expect(engine.waterLevel).toBeCloseTo(cap, 6);
+    engine.raiseWaterLevel(5);
+    expect(engine.waterLevel).toBeCloseTo(cap + 5, 6);
   });
 
-  it('sudden death still raises the water by 2.5 through raiseWaterLevel', () => {
-    const { engine } = setupArena();
+  it('sudden death still raises the water by 2.5 (uncapped) and announces before drownings', () => {
+    const { engine, enemy } = setupArena();
     const before = engine.waterLevel;
     internals(engine).applySuddenDeathStep();
     expect(engine.waterLevel).toBeCloseTo(before + 2.5, 6);
     const ev = engine.drainEvents().find((e) => e.type === 'SUDDEN_DEATH');
     expect(ev).toEqual({ type: 'SUDDEN_DEATH', waterLevel: engine.waterLevel, firstTrigger: true });
+
+    // Above the Fallout Surge cap, sudden death keeps rising.
+    const cap = engine.grid.sizeY * 0.6;
+    engine.waterLevel = cap;
+    enemy.pos = { ...enemy.pos, y: cap + 1 };
+    internals(engine).applySuddenDeathStep();
+    expect(engine.waterLevel).toBeCloseTo(cap + 2.5, 6);
+    const events = engine.drainEvents();
+    const sdIdx = events.findIndex((e) => e.type === 'SUDDEN_DEATH');
+    const drownIdx = events.findIndex((e) => e.type === 'UNIT_DROWNED' && e.unitId === enemy.id);
+    expect(events[sdIdx]).toMatchObject({ waterLevel: cap + 2.5, firstTrigger: false });
+    expect(drownIdx).toBeGreaterThan(sdIdx);
   });
 });
 
 describe('Wave 4 super weapons — panic eyes', () => {
-  it('units near an embedded 500KG bomb panic', () => {
-    const { engine, enemy } = setupArena();
+  it('units near an embedded 500KG bomb panic; units well beyond 14v do not', () => {
+    const { engine, enemy, active } = setupArena();
     place(enemy, 74.5, 64.5);
     engine.selectWeapon('bomb_500kg');
     expect(engine.fireSuperStrike({ x: 64.5, y: 17, z: 64.5 })).toBe(true);
@@ -466,5 +500,8 @@ describe('Wave 4 super weapons — panic eyes', () => {
     expect(embedded).toBe(true);
     expect(engine.activeDisasters[0].phase).toBe('embedded');
     expect(enemy.eyeState).toBe('panic');
+    // Active unit stands 34v away from the bomb.
+    expect(Math.hypot(active.pos.x - 64.5, active.pos.z - 64.5)).toBeGreaterThan(20);
+    expect(active.eyeState).not.toBe('panic');
   });
 });

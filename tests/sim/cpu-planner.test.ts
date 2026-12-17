@@ -9,6 +9,7 @@ import {
   type MatchConfig,
   type PlayerInput,
   type SimEvent,
+  type WeaponId,
 } from '../../src/sim/game/Types';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 
@@ -87,6 +88,11 @@ function advanceToActing(engine: MatchEngine, maxSeconds = 5): void {
 function applyCpuCommand(engine: MatchEngine, cmd: CpuCommand): SimEvent[] {
   if (cmd.triggerSkip) {
     engine.skipTurn();
+    return engine.drainEvents();
+  }
+  if (cmd.triggerSuperStrike) {
+    engine.selectWeapon(cmd.triggerSuperStrike.weaponId);
+    engine.fireSuperStrike(cmd.triggerSuperStrike.target);
     return engine.drainEvents();
   }
   if (cmd.triggerAirstrike) {
@@ -1860,5 +1866,199 @@ describe('CpuPlanner Wave 3 tactical utilities & buffs (Overcharge, Lunar Boots,
     expect(sawLowGravActive).toBe(true);
     expect(firedLoftedShotSameTurn).toBe(true);
     expect(enemies[0].hp).toBeLessThan(100);
+  });
+});
+
+describe('CpuPlanner Wave 4 super weapons (placement safety, Fallout Surge, Tremor, Meteors, throttle)', () => {
+  const UNIT_Y = 17 + UNIT_COLLISION_RADIUS;
+
+  function makeSuperScenario(
+    seed: string,
+    ammo: Partial<Record<WeaponId, number>>,
+    grid: VoxelGrid = makeFlatIslandGrid(16),
+    roundNumber = 1,
+  ) {
+    const engine = new MatchEngine(makeCpuConfig('hard', { seed, fogOfWar: false }), grid);
+    advanceToActing(engine);
+    engine.roundNumber = roundNumber;
+    const active = engine.getActiveUnit()!;
+    const ally = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex)!;
+    const enemies = engine.units.filter((u) => u.alive && u.teamIndex !== active.teamIndex);
+
+    active.pos = { x: 30.5, y: UNIT_Y, z: 64.5 };
+    ally.pos = { x: 22.5, y: UNIT_Y, z: 24.5 };
+    enemies[0].pos = { x: 62.5, y: UNIT_Y, z: 64.5 };
+    enemies[1].pos = { x: 66.5, y: UNIT_Y, z: 64.5 };
+    for (const u of [active, ally, ...enemies]) {
+      u.grounded = true;
+      u.frozen = false;
+      u.vel = { x: 0, y: 0, z: 0 };
+    }
+    engine.wind = { x: 0, z: 0, strength: 0, angle: 0 };
+
+    const team = engine.teams[active.teamIndex];
+    for (const key of Object.keys(team.ammo) as WeaponId[]) {
+      team.ammo[key] = 0;
+    }
+    Object.assign(team.ammo, ammo);
+    return { engine, active, ally, enemies, team };
+  }
+
+  interface TurnResult {
+    fired: WeaponId[];
+    superStrikes: NonNullable<CpuCommand['triggerSuperStrike']>[];
+    strikeAccepted: boolean[];
+    skipped: boolean;
+  }
+
+  function runCpuTurn(engine: MatchEngine, planner: CpuPlanner, maxTicks = 240): TurnResult {
+    const result: TurnResult = { fired: [], superStrikes: [], strikeAccepted: [], skipped: false };
+    planner.resetForTurn(engine);
+    for (let i = 0; i < maxTicks && engine.phase === 'ACTING'; i++) {
+      const cmd = planner.tick(engine);
+      let events: SimEvent[];
+      if (cmd.triggerSuperStrike) {
+        result.superStrikes.push(cmd.triggerSuperStrike);
+        engine.selectWeapon(cmd.triggerSuperStrike.weaponId);
+        result.strikeAccepted.push(engine.fireSuperStrike(cmd.triggerSuperStrike.target));
+        events = engine.drainEvents();
+      } else {
+        if (cmd.triggerSkip) result.skipped = true;
+        events = applyCpuCommand(engine, cmd);
+      }
+      for (const ev of events) {
+        if (ev.type === 'WEAPON_FIRED') result.fired.push(ev.weaponId);
+      }
+      if (result.fired.length > 0 || result.skipped) break;
+    }
+    return result;
+  }
+
+  it('calls in a 500KG Bomb on a distant visible enemy cluster and the strike is accepted', () => {
+    const { engine, enemies, team } = makeSuperScenario('cpu-wave4-500kg-cluster', { bomb_500kg: 1 });
+    const planner = new CpuPlanner();
+    const res = runCpuTurn(engine, planner);
+
+    expect(res.superStrikes.length).toBe(1);
+    const strike = res.superStrikes[0];
+    expect(strike.weaponId).toBe('bomb_500kg');
+    for (const enemy of enemies) {
+      expect(Math.hypot(strike.target.x - enemy.pos.x, strike.target.z - enemy.pos.z)).toBeLessThan(14.3);
+    }
+    expect(res.strikeAccepted).toEqual([true]);
+    expect(res.fired).toContain('bomb_500kg');
+    expect(team.ammo.bomb_500kg).toBe(0);
+  });
+
+  it('never fires the 500KG Bomb within 18v of itself or within 14.3v of an ally', () => {
+    // A: only visible enemy is 15v away from the active unit
+    const a = makeSuperScenario('cpu-wave4-500kg-self', { bomb_500kg: 1, bazooka: Infinity });
+    a.enemies[0].pos = { x: 45.5, y: UNIT_Y, z: 64.5 };
+    a.enemies[1].alive = false;
+    a.enemies[1].hp = 0;
+    const resA = runCpuTurn(a.engine, new CpuPlanner());
+    expect(resA.superStrikes.some((s) => s.weaponId === 'bomb_500kg')).toBe(false);
+    expect(resA.fired).not.toContain('bomb_500kg');
+    expect(a.team.ammo.bomb_500kg).toBe(1);
+
+    // B: enemy is far away, but an ally stands 12v from it
+    const b = makeSuperScenario('cpu-wave4-500kg-ally', { bomb_500kg: 1, bazooka: Infinity });
+    b.ally.pos = { x: 62.5, y: UNIT_Y, z: 76.5 };
+    b.enemies[1].alive = false;
+    b.enemies[1].hp = 0;
+    const resB = runCpuTurn(b.engine, new CpuPlanner());
+    expect(resB.superStrikes.some((s) => s.weaponId === 'bomb_500kg')).toBe(false);
+    expect(resB.fired).not.toContain('bomb_500kg');
+    expect(b.team.ammo.bomb_500kg).toBe(1);
+  });
+
+  it('refuses Fallout Surge when an ally stands near the waterline and uses it when all allies are high', () => {
+    // A: ally on a low shelf at ~waterLevel + 4.5
+    const grid = makeFlatIslandGrid(16);
+    const shelfTop = 9; // INITIAL_WATER_LEVEL (6) + 3
+    for (let z = 88; z <= 102; z++) {
+      for (let x = 88; x <= 102; x++) {
+        for (let y = shelfTop + 1; y <= 16; y++) grid.set(x, y, z, VoxelMaterial.AIR);
+      }
+    }
+    const a = makeSuperScenario('cpu-wave4-nuke-low', { nuke: 1, bazooka: Infinity }, grid);
+    a.ally.pos = { x: 95.5, y: shelfTop + 1 + UNIT_COLLISION_RADIUS, z: 95.5 };
+    expect(a.ally.pos.y).toBeLessThan(a.engine.waterLevel + 3.5 + 5);
+    const waterBefore = a.engine.waterLevel;
+    const resA = runCpuTurn(a.engine, new CpuPlanner());
+    expect(resA.fired).not.toContain('nuke');
+    expect(a.team.ammo.nuke).toBe(1);
+    expect(a.engine.waterLevel).toBe(waterBefore);
+
+    // B: all allies high, 2 visible enemies
+    const b = makeSuperScenario('cpu-wave4-nuke-high', { nuke: 1 });
+    const waterBeforeB = b.engine.waterLevel;
+    const resB = runCpuTurn(b.engine, new CpuPlanner());
+    expect(resB.fired).toContain('nuke');
+    expect(b.team.ammo.nuke).toBe(0);
+    expect(b.engine.waterLevel).toBeCloseTo(waterBeforeB + 3.5, 5);
+  });
+
+  it('uses Tectonic Tremor only when enemies stand closer to edges than allies', () => {
+    // A: enemies perched at the island's east edge, allies in the middle -> tremor
+    const a = makeSuperScenario('cpu-wave4-quake-yes', { earthquake: 1 });
+    a.active.pos = { x: 50.5, y: UNIT_Y, z: 64.5 };
+    a.ally.pos = { x: 50.5, y: UNIT_Y, z: 50.5 };
+    a.enemies[0].pos = { x: 114.5, y: UNIT_Y, z: 60.5 };
+    a.enemies[1].pos = { x: 114.5, y: UNIT_Y, z: 70.5 };
+    const resA = runCpuTurn(a.engine, new CpuPlanner());
+    expect(resA.fired).toContain('earthquake');
+
+    // B: allies at the edge, enemies in the middle -> no tremor
+    const b = makeSuperScenario('cpu-wave4-quake-no', { earthquake: 1 });
+    b.active.pos = { x: 114.5, y: UNIT_Y, z: 60.5 };
+    b.ally.pos = { x: 114.5, y: UNIT_Y, z: 70.5 };
+    b.enemies[0].pos = { x: 60.5, y: UNIT_Y, z: 60.5 };
+    b.enemies[1].pos = { x: 60.5, y: UNIT_Y, z: 70.5 };
+    const resB = runCpuTurn(b.engine, new CpuPlanner());
+    expect(resB.fired).not.toContain('earthquake');
+    expect(b.team.ammo.earthquake).toBe(1);
+  });
+
+  it('uses Meteor Barrage against 2+ enemies when not outnumbering them', () => {
+    const { engine, team } = makeSuperScenario('cpu-wave4-meteor', { meteor_barrage: 1 });
+    const res = runCpuTurn(engine, new CpuPlanner());
+    expect(res.fired).toContain('meteor_barrage');
+    expect(team.ammo.meteor_barrage).toBe(0);
+  });
+
+  it('throttles supers to one every 2 rounds per CPU team', () => {
+    const planner = new CpuPlanner();
+
+    const r1 = makeSuperScenario('cpu-wave4-throttle', { bomb_500kg: 1 }, makeFlatIslandGrid(16), 1);
+    const res1 = runCpuTurn(r1.engine, planner);
+    expect(res1.fired).toContain('bomb_500kg');
+
+    // Same round and next round: no super even with fresh ammo
+    for (const round of [1, 2]) {
+      const r = makeSuperScenario('cpu-wave4-throttle', { bomb_500kg: 1, meteor_barrage: 1 }, makeFlatIslandGrid(16), round);
+      const res = runCpuTurn(r.engine, planner);
+      expect(res.superStrikes.length).toBe(0);
+      expect(res.fired).not.toContain('bomb_500kg');
+      expect(res.fired).not.toContain('meteor_barrage');
+      expect(r.team.ammo.bomb_500kg).toBe(1);
+    }
+
+    // Two rounds later: allowed again
+    const r3 = makeSuperScenario('cpu-wave4-throttle', { bomb_500kg: 1 }, makeFlatIslandGrid(16), 3);
+    const res3 = runCpuTurn(r3.engine, planner);
+    expect(res3.fired).toContain('bomb_500kg');
+  });
+
+  it('never picks a super weapon with default (zero) super ammo', () => {
+    const { engine, team } = makeSuperScenario('cpu-wave4-default', {});
+    const defaults = new MatchEngine(makeCpuConfig('normal'), makeFlatIslandGrid(16)).teams[0].ammo;
+    Object.assign(team.ammo, defaults);
+    for (const id of ['obelisk', 'earthquake', 'nuke', 'meteor_barrage', 'orbital_laser', 'bomb_500kg'] as const) {
+      expect(team.ammo[id]).toBe(0);
+    }
+    const res = runCpuTurn(engine, new CpuPlanner());
+    expect(res.superStrikes.length).toBe(0);
+    expect(res.fired.some((w) => ['obelisk', 'earthquake', 'nuke', 'meteor_barrage', 'orbital_laser', 'bomb_500kg'].includes(w))).toBe(false);
   });
 });

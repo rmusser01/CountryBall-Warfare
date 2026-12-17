@@ -20,11 +20,18 @@ import { distanceToUnitCapsule, raycastUnits, raycastVoxels } from '../physics/V
 import { createRng } from '../voxel/Prng';
 import { hasRoofOverhead } from '../voxel/VoxelGrid';
 
+type SuperStrikeWeaponId = 'obelisk' | 'orbital_laser' | 'bomb_500kg';
+
 export interface CpuCommand extends PlayerInput {
   triggerAirstrike?: {
     target: Vec3;
     sweepYaw: number;
     weaponId?: 'airstrike' | 'napalm_strike';
+  };
+  /** Tabletop super strike: dispatch via `engine.selectWeapon(weaponId)` + `engine.fireSuperStrike(target)`. */
+  triggerSuperStrike?: {
+    target: Vec3;
+    weaponId: SuperStrikeWeaponId;
   };
   triggerSkip?: boolean;
 }
@@ -41,6 +48,7 @@ interface Candidate {
   airstrikeTarget?: Vec3;
   airstrikeSweepYaw?: number;
   homingTarget?: Vec3;
+  superTarget?: Vec3;
   preScored?: number;
 }
 
@@ -54,6 +62,7 @@ interface ChosenPlan {
   airstrikeTarget?: Vec3;
   airstrikeSweepYaw?: number;
   homingTarget?: Vec3;
+  superTarget?: Vec3;
   skip: boolean;
 }
 
@@ -167,6 +176,83 @@ const LOW_GRAVITY_SCORE = 84;
 const DEFENSIVE_FREEZE_HP_MAX = 45;
 const DEFENSIVE_FREEZE_MIN_OFFENSIVE_SCORE = 55;
 const DEFENSIVE_FREEZE_SCORE = 54;
+
+// Wave 4 super weapons
+const SUPER_THROTTLE_ROUNDS = 2;
+const SUPER_MIN_EXPECTED_DAMAGE = 60;
+const SUPER_MIN_TARGETS_HIT = 2;
+const SUPER_EXTRA_ENEMY_BONUS = 4;
+const SUPER_EXTRA_ENEMY_BONUS_CAP = 12;
+const NUKE_WATER_RISE = 3.5;
+const NUKE_ALLY_SAFE_MARGIN = 5;
+const NUKE_ENEMY_DROWN_MARGIN = 1;
+const NUKE_RADIATION_DAMAGE = 5;
+const DROWN_EXPECTED_DAMAGE = 100;
+const FALLOUT_SURGE_SCORE = 88;
+const TREMOR_SCORE = 70;
+const TREMOR_EDGE_MAX_DIST = 12;
+const TREMOR_EDGE_DROP = 4;
+const TREMOR_EDGE_ADVANTAGE = 3;
+const METEOR_BARRAGE_SCORE = 72;
+const LASER_DAMAGE_MARGIN = 1.5;
+
+const SUPER_WEAPON_IDS: readonly WeaponId[] = [
+  'obelisk',
+  'earthquake',
+  'nuke',
+  'meteor_barrage',
+  'orbital_laser',
+  'bomb_500kg',
+];
+
+interface PlacementSuperSpec {
+  id: SuperStrikeWeaponId;
+  damageRadius: number;
+  /** Laser burns a vertical column: measure horizontally. Others are spherical blasts. */
+  horizontal: boolean;
+  selfMinDist: number;
+  baseScore: number;
+  expectedDamage: (dist: number, damageRadius: number) => number;
+}
+
+const PLACEMENT_SUPERS: readonly PlacementSuperSpec[] = [
+  {
+    id: 'obelisk',
+    damageRadius: getExplosionDamageRadius(WEAPONS.obelisk.blastRadius),
+    horizontal: false,
+    selfMinDist: 10,
+    baseScore: 85,
+    expectedDamage: () => 75,
+  },
+  {
+    id: 'orbital_laser',
+    damageRadius: WEAPONS.orbital_laser.blastRadius + LASER_DAMAGE_MARGIN,
+    horizontal: true,
+    selfMinDist: 10,
+    baseScore: 82,
+    expectedDamage: () => 60,
+  },
+  {
+    id: 'bomb_500kg',
+    damageRadius: getExplosionDamageRadius(WEAPONS.bomb_500kg.blastRadius),
+    horizontal: false,
+    selfMinDist: 18,
+    baseScore: 92,
+    expectedDamage: (dist, r) => 100 * (1 - DAMAGE_FALLOFF_FACTOR * Math.min(1, dist / r)),
+  },
+];
+
+function isSuperWeapon(weaponId: WeaponId): boolean {
+  return SUPER_WEAPON_IDS.includes(weaponId);
+}
+
+function isPlacementSuper(weaponId: WeaponId): weaponId is SuperStrikeWeaponId {
+  return weaponId === 'obelisk' || weaponId === 'orbital_laser' || weaponId === 'bomb_500kg';
+}
+
+function horizontalDistance(a: Vec3, b: Vec3): number {
+  return Math.hypot(a.x - b.x, a.z - b.z);
+}
 
 const OFFENSIVE_WEAPON_IDS: readonly WeaponId[] = [
   'bazooka',
@@ -474,6 +560,24 @@ function scoreExplosionImpact(
   };
 }
 
+/**
+ * Horizontal distance from a unit to the nearest ledge (surface ≥ 4v below its feet) or water,
+ * sampled in 8 directions at 1v steps up to 12v. Returns 12 when no edge is found.
+ */
+function getEdgeProximity(engine: MatchEngine, pos: Vec3): number {
+  const feetY = getUnitFloorY(engine, pos);
+  for (let step = 1; step <= TREMOR_EDGE_MAX_DIST; step++) {
+    for (let i = 0; i < 8; i++) {
+      const angle = (i * Math.PI) / 4;
+      const surfY = engine.grid.getSurfaceY(pos.x + Math.cos(angle) * step, pos.z + Math.sin(angle) * step);
+      if (surfY < 0 || surfY <= engine.waterLevel || feetY - surfY >= TREMOR_EDGE_DROP) {
+        return step;
+      }
+    }
+  }
+  return TREMOR_EDGE_MAX_DIST;
+}
+
 function pickNearestFuses(estFlight: number, count: number): number[] {
   const sorted = [...SAMPLE_FUSES].sort(
     (a, b) => Math.abs(a - estFlight) - Math.abs(b - estFlight),
@@ -723,6 +827,8 @@ export class CpuPlanner {
   private shotgunSecondShotPrepared = false;
   private lastCritterFireHeld = false;
   private rng: () => number = createRng('cpu-default');
+  /** Round in which each CPU team last fired a super weapon (persists across turns). */
+  private readonly lastSuperRoundByTeam = new Map<number, number>();
 
   isThinking(): boolean {
     return this.stage === 'THINKING';
@@ -956,6 +1062,143 @@ export class CpuPlanner {
     return active.hp <= DEFENSIVE_FREEZE_HP_MAX || aliveEnemies > aliveAllies;
   }
 
+  /**
+   * Wave 4 super weapon candidates (pre-scored). Strictly ammo-gated, throttled to one super per
+   * team every 2 rounds, scored only against unfrozen enemies visible to the CPU team.
+   */
+  private buildSuperCandidates(engine: MatchEngine, active: UnitState): Candidate[] {
+    const team = engine.teams[active.teamIndex];
+    if (!team || !SUPER_WEAPON_IDS.some((id) => team.ammo[id] > 0)) return [];
+    const lastRound = this.lastSuperRoundByTeam.get(active.teamIndex);
+    if (lastRound !== undefined && engine.roundNumber - lastRound < SUPER_THROTTLE_ROUNDS) return [];
+
+    const enemies = engine.units.filter(
+      (u) =>
+        u.alive &&
+        !u.frozen &&
+        u.teamIndex !== active.teamIndex &&
+        (!engine.fog.enabled || engine.fog.isUnitVisibleToTeam(active.teamIndex, u)),
+    );
+    if (enemies.length === 0) return [];
+    const allies = engine.units.filter((u) => u.alive && u.teamIndex === active.teamIndex);
+
+    const candidates: Candidate[] = [];
+    const makeCandidate = (weaponId: WeaponId, preScored: number, superTarget?: Vec3): Candidate => ({
+      weaponId,
+      targetUnitId: enemies[0].id,
+      aimYaw: active.aimYaw,
+      aimPitch: active.aimPitch,
+      power: 0,
+      fuseSeconds: 0,
+      superTarget,
+      preScored,
+    });
+
+    // Placement supers: Obelisk, Orbital Laser, 500KG Bomb
+    for (const spec of PLACEMENT_SUPERS) {
+      if (team.ammo[spec.id] <= 0) continue;
+      const best = this.findBestPlacementTarget(active, spec, enemies, allies);
+      if (best) candidates.push(makeCandidate(spec.id, best.score, best.target));
+    }
+
+    // Fallout Surge: every ally safely above the new waterline
+    if (team.ammo.nuke > 0) {
+      const surgeLine = engine.waterLevel + NUKE_WATER_RISE;
+      const alliesSafe = allies.every((u) => u.pos.y >= surgeLine + NUKE_ALLY_SAFE_MARGIN);
+      let drowned = 0;
+      let expected = 0;
+      for (const e of enemies) {
+        if (e.pos.y < surgeLine + NUKE_ENEMY_DROWN_MARGIN) {
+          drowned++;
+          expected += DROWN_EXPECTED_DAMAGE;
+        } else {
+          expected += Math.min(NUKE_RADIATION_DAMAGE, Math.max(0, e.hp - 1));
+        }
+      }
+      if (
+        alliesSafe &&
+        (enemies.length >= 2 || drowned > 0) &&
+        this.passesSuperValueGate(expected, enemies.length)
+      ) {
+        candidates.push(makeCandidate('nuke', FALLOUT_SURGE_SCORE));
+      }
+    }
+
+    // Tectonic Tremor: enemies stand much closer to ledges / water than allies
+    if (team.ammo.earthquake > 0 && this.passesSuperValueGate(0, enemies.length)) {
+      const unfrozenAllies = allies.filter((u) => !u.frozen);
+      const mean = (units: UnitState[]): number =>
+        units.length === 0
+          ? TREMOR_EDGE_MAX_DIST
+          : units.reduce((sum, u) => sum + getEdgeProximity(engine, u.pos), 0) / units.length;
+      if (mean(enemies) <= mean(unfrozenAllies) - TREMOR_EDGE_ADVANTAGE) {
+        candidates.push(makeCandidate('earthquake', TREMOR_SCORE));
+      }
+    }
+
+    // Meteor Barrage: island-wide, only when not outnumbering the enemy
+    if (team.ammo.meteor_barrage > 0 && enemies.length >= 2 && allies.length <= enemies.length) {
+      candidates.push(makeCandidate('meteor_barrage', METEOR_BARRAGE_SCORE));
+    }
+
+    return candidates;
+  }
+
+  private passesSuperValueGate(expectedDamage: number, targetsHit: number): boolean {
+    return expectedDamage >= SUPER_MIN_EXPECTED_DAMAGE || targetsHit >= SUPER_MIN_TARGETS_HIT;
+  }
+
+  /** Best safe target (a visible enemy, or the centroid of an enemy cluster) for a placement super. */
+  private findBestPlacementTarget(
+    active: UnitState,
+    spec: PlacementSuperSpec,
+    enemies: UnitState[],
+    allies: UnitState[],
+  ): { target: Vec3; score: number } | null {
+    const distTo = (target: Vec3, unit: UnitState): number =>
+      spec.horizontal ? horizontalDistance(target, unit.pos) : distanceToUnitCapsule(target, unit);
+
+    const targets: Vec3[] = [];
+    for (const enemy of enemies) {
+      targets.push({ ...enemy.pos });
+      const cluster = enemies.filter((e) => distTo(enemy.pos, e) <= spec.damageRadius);
+      if (cluster.length >= 2) {
+        const n = cluster.length;
+        targets.push({
+          x: cluster.reduce((s, e) => s + e.pos.x, 0) / n,
+          y: cluster.reduce((s, e) => s + e.pos.y, 0) / n,
+          z: cluster.reduce((s, e) => s + e.pos.z, 0) / n,
+        });
+      }
+    }
+
+    let best: { target: Vec3; score: number; expected: number } | null = null;
+    for (const target of targets) {
+      const selfDist = spec.horizontal
+        ? horizontalDistance(active.pos, target)
+        : distance3(active.pos, target);
+      if (selfDist < spec.selfMinDist) continue;
+      if (allies.some((ally) => distTo(target, ally) <= spec.damageRadius)) continue;
+
+      let hits = 0;
+      let expected = 0;
+      for (const enemy of enemies) {
+        const d = distTo(target, enemy);
+        if (d > spec.damageRadius) continue;
+        hits++;
+        expected += spec.expectedDamage(Math.max(0, d), spec.damageRadius);
+      }
+      if (hits === 0 || !this.passesSuperValueGate(expected, hits)) continue;
+
+      const score =
+        spec.baseScore + Math.min(SUPER_EXTRA_ENEMY_BONUS_CAP, SUPER_EXTRA_ENEMY_BONUS * (hits - 1));
+      if (!best || score > best.score || (score === best.score && expected > best.expected)) {
+        best = { target, score, expected };
+      }
+    }
+    return best ? { target: best.target, score: best.score } : null;
+  }
+
   private scoreEnemies(engine: MatchEngine, active: UnitState): ScoredEnemy[] {
     const scored: ScoredEnemy[] = [];
 
@@ -1079,6 +1322,8 @@ export class CpuPlanner {
           preScored: DEFENSIVE_FREEZE_SCORE,
         });
       }
+
+      tactical.push(...this.buildSuperCandidates(engine, active));
     }
 
     for (let ti = 0; ti < targets.length; ti++) {
@@ -2697,8 +2942,18 @@ export class CpuPlanner {
       airstrikeTarget,
       airstrikeSweepYaw: selected.airstrikeSweepYaw,
       homingTarget: selected.homingTarget ? { ...selected.homingTarget } : undefined,
+      superTarget: selected.superTarget ? { ...selected.superTarget } : undefined,
       skip: false,
     };
+
+    // Super weapons fire straight away: no aim rotation, and no crate detour that could invalidate
+    // the self/ally safety checks made from the current position.
+    if (isSuperWeapon(this.chosenPlan.weaponId)) {
+      this.stage = 'FIRING';
+      this.firePulseSent = false;
+      this.chargeReleased = false;
+      return;
+    }
 
     // Check if an uncollected crate is within 7 voxels along a safe path
     const canMoveForCrate =
@@ -3116,6 +3371,17 @@ export class CpuPlanner {
       };
     }
 
+    if (isPlacementSuper(weaponId) && this.chosenPlan.superTarget) {
+      if (engine.selectedWeapon !== weaponId) {
+        engine.selectWeapon(weaponId);
+      }
+      this.lastSuperRoundByTeam.set(active.teamIndex, engine.roundNumber);
+      return {
+        ...makeIdleCommand(),
+        triggerSuperStrike: { target: { ...this.chosenPlan.superTarget }, weaponId },
+      };
+    }
+
     if (engine.selectedWeapon !== weaponId) {
       engine.selectWeapon(weaponId);
     }
@@ -3137,9 +3403,12 @@ export class CpuPlanner {
       return { ...makeIdleCommand(), fireHeld: true };
     }
 
-    // Instant / pulse weapons: shotgun, dynamite, mine, bat
+    // Instant / pulse weapons: shotgun, dynamite, mine, bat, instant supers
     if (!this.firePulseSent) {
       this.firePulseSent = true;
+      if (isSuperWeapon(weaponId)) {
+        this.lastSuperRoundByTeam.set(active.teamIndex, engine.roundNumber);
+      }
       return { ...makeIdleCommand(), fireHeld: true };
     }
 

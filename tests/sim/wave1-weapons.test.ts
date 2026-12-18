@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GAS_CLOUD_RADIUS } from '../../src/sim/game/HazardSystem';
+import { GAS_CLOUD_RADIUS, type HazardSystem } from '../../src/sim/game/HazardSystem';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
   FIXED_DT,
@@ -394,7 +394,7 @@ describe('Wave 1 Arsenal MatchEngine Simulation', () => {
       let sawActiveEmbersHoldResolving = false;
       let sawFocusPoint = false;
 
-      for (let i = 0; i < 420 && engine.phase === 'RESOLVING'; i++) {
+      for (let i = 0; i < 600 && engine.phase === 'RESOLVING'; i++) {
         engine.step(IDLE, FIXED_DT);
         events.push(...engine.drainEvents());
         if (engine.projectiles.length === 0 && engine.fireEmbers.length > 0) {
@@ -541,7 +541,9 @@ describe('Wave 1 Arsenal MatchEngine Simulation', () => {
         events.push(...engine.drainEvents());
         if (engine.gasClouds.length > 0) {
           sawGasCloud = true;
-          expect(engine.getHazardFocusPoint()).not.toBeNull();
+          if (engine.gasClouds.some((c) => c.life > 0)) {
+            expect(engine.getHazardFocusPoint()).not.toBeNull();
+          }
         }
       }
 
@@ -558,6 +560,7 @@ describe('Wave 1 Arsenal MatchEngine Simulation', () => {
       // Enemy poisoned: took initial -5 from gas cloud AND -5 at TURN_END = 90 HP
       expect(enemy.poisoned).toBe(true);
       expect(enemy.hp).toBe(90);
+      expect(engine.stats.totalDamageByTeam[active.teamIndex]).toBe(5);
       expect(events.some((e) => e.type === 'POISON_TICK' && e.unitId === enemy.id)).toBe(true);
       expect(
         events.some(
@@ -610,9 +613,13 @@ describe('Wave 1 Arsenal MatchEngine Simulation', () => {
       engine.step(IDLE, FIXED_DT);
       expect(enemy.poisoned).toBe(false);
       expect(enemy.hp).toBe(26);
+      // The same cloud never re-poisons
+      engine.step(IDLE, FIXED_DT);
+      expect(enemy.poisoned).toBe(false);
 
-      // Next TURN_END must NOT tick poison damage
+      // Next TURN_END must NOT tick poison damage (move out of the cloud: poison-only check)
       const hpAfterCure = enemy.hp;
+      enemy.pos = { ...enemy.pos, x: enemy.pos.x + 20 };
       engine.skipTurn();
       expect(enemy.hp).toBe(hpAfterCure);
     });
@@ -797,6 +804,74 @@ describe('Wave 1 Arsenal MatchEngine Simulation', () => {
       expect(engine.fireEmbers).toHaveLength(0);
       expect(engine.gasClouds).toHaveLength(0);
       expect(engine.phase).toBe('TURN_END');
+    });
+
+    it('keeps a settled gas cloud through the timeout', () => {
+      const { engine } = setupArena();
+      const active = engine.getActiveUnit()!;
+      active.aimYaw = Math.PI / 2;
+      active.aimPitch = 0.2;
+
+      engine.selectWeapon('molotov');
+      stepFor(engine, 15, { ...IDLE, fireHeld: true });
+      engine.step(IDLE, FIXED_DT);
+      for (let i = 0; i < 120 && engine.fireEmbers.length === 0; i++) {
+        engine.step(IDLE, FIXED_DT);
+      }
+      for (const e of engine.fireEmbers) {
+        (e as { life: number }).life = 99;
+      }
+      (engine as unknown as { hazards: HazardSystem }).hazards.gasClouds.push({
+        id: 'gas_keep',
+        ownerTeamIndex: 1,
+        pos: { x: 100, y: 20, z: 100 },
+        radius: GAS_CLOUD_RADIUS,
+        life: 0,
+        maxLife: 3.2,
+        affectedUnitIds: [],
+        turnEndsLeft: 3,
+      });
+      for (let i = 0; i < 1000 && engine.phase === 'RESOLVING'; i++) {
+        engine.step(IDLE, FIXED_DT);
+      }
+      expect(engine.fireEmbers).toHaveLength(0);
+      expect(engine.gasClouds.some((c) => c.id === 'gas_keep')).toBe(true);
+    });
+  });
+
+  describe('Gas cloud lingering', () => {
+    it('a settled gas cloud never stalls the resolve phase', () => {
+      const { engine } = setupArena();
+      const active = engine.getActiveUnit()!;
+      const enemy = engine.units.find((u) => u.id !== active.id)!;
+      enemy.pos = { x: 52.5, y: active.pos.y, z: 64.5 };
+      active.aimYaw = Math.PI / 2;
+      active.aimPitch = 0.25;
+      engine.selectWeapon('mustard_gas');
+      engine.fuseSeconds = 1;
+      stepFor(engine, 12, { ...IDLE, fireHeld: true });
+      engine.step(IDLE, FIXED_DT);
+
+      for (let i = 0; i < 400 && engine.gasClouds.length === 0; i++) {
+        engine.step(IDLE, FIXED_DT);
+      }
+      expect(engine.gasClouds).toHaveLength(1);
+      for (let i = 0; i < Math.round(6 / FIXED_DT) && engine.phase === 'RESOLVING'; i++) {
+        engine.step(IDLE, FIXED_DT);
+      }
+      expect(engine.phase).not.toBe('RESOLVING');
+      expect(engine.gasClouds).toHaveLength(1);
+    });
+
+    it('walking into a cloud on your own turn poisons without ending the turn', () => {
+      const { engine } = setupArena();
+      const active = engine.getActiveUnit()!;
+      const hp = active.hp;
+      (engine as unknown as { hazards: HazardSystem }).hazards.spawnGasCloud(active.pos, 1);
+      engine.step(IDLE, FIXED_DT);
+      expect(active.poisoned).toBe(true);
+      expect(active.hp).toBe(hp);
+      expect(engine.phase).toBe('ACTING');
     });
   });
 });

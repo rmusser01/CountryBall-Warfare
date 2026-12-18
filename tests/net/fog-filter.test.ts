@@ -319,6 +319,7 @@ describe('FogFilter', () => {
         life: 4,
         maxLife: 8,
         affectedUnitIds: [],
+        turnEndsLeft: 4,
       },
       {
         id: 'g_hidden',
@@ -328,6 +329,7 @@ describe('FogFilter', () => {
         life: 4,
         maxLife: 8,
         affectedUnitIds: [],
+        turnEndsLeft: 4,
       },
     );
 
@@ -368,6 +370,7 @@ describe('FogFilter', () => {
       life: 4,
       maxLife: 8,
       affectedUnitIds: [team1Unit.id, team0Unit.id],
+      turnEndsLeft: 4,
     });
 
     engine.phase = 'ACTING';

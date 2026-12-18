@@ -352,6 +352,7 @@ describe('RemoteMatchView', () => {
       life: 3.0,
       maxLife: 3.2,
       affectedUnitIds: [],
+      turnEndsLeft: 4,
     };
 
     const view = new RemoteMatchView();

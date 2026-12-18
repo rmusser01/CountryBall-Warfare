@@ -1298,13 +1298,20 @@ function bootstrap(): void {
     }
   };
 
+  // Ghosts spawned under the sea would never visibly clear it
+  const surfacePos = (pos: { x: number; y: number; z: number }, waterLevel: number) => ({
+    x: pos.x,
+    y: Math.max(pos.y, waterLevel),
+    z: pos.z,
+  });
+
   const updateDeathsAndGraves = (view: MatchView, dt: number): void => {
     for (const [unitId, anim] of deathAnims) {
       anim.t += dt;
       if (anim.poofed || anim.t < DEATH_EYES_SECONDS) continue;
       anim.poofed = true;
       if (anim.drowned) {
-        effects.spawnGhostVfx(anim.pos);
+        effects.spawnGhostVfx(surfacePos(anim.pos, view.waterLevel));
         continue;
       }
       const unit = view.units.find((u) => u.id === unitId);
@@ -1313,7 +1320,7 @@ function bootstrap(): void {
       effects.spawnDeathPoofVfx(anim.pos, palette.length > 0 ? palette : [teamColor, '#ffffff']);
       sound.playDeathPoof();
       if (!graveField.add(unitId, anim.pos, view.grid, view.waterLevel, true)) {
-        effects.spawnGhostVfx(anim.pos);
+        effects.spawnGhostVfx(surfacePos(anim.pos, view.waterLevel));
       }
     }
 

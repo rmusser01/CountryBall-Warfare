@@ -30,7 +30,7 @@ export interface StorageLike {
   removeItem(key: string): void;
 }
 
-function resolveDefaultStorage(): StorageLike | null {
+export function resolveDefaultStorage(): StorageLike | null {
   try {
     const storage = (globalThis as { localStorage?: StorageLike }).localStorage;
     return storage ?? null;

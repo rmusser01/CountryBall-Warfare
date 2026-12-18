@@ -489,7 +489,26 @@ describe('RemoteMatchView', () => {
     );
 
     expect(view.getTeamTotalHp(0)).toBe(100);
-    expect(view.getTeamTotalHp(1)).toBe(100);
+    // Enemy total is hidden by fog: unknown reads as 0.
+    expect(view.getTeamTotalHp(1)).toBe(0);
+  });
+
+  it('treats null team totals as unknown', () => {
+    const grid = makeFlatGrid();
+    const view = new RemoteMatchView();
+    view.applyMatchInit(makeRleMatchInit(grid, makeSnapshot(), { snapshotTick: 10 }));
+    const base = makeSnapshot();
+    view.applyTick({
+      type: 'match_tick',
+      tick: 11,
+      snapshot: {
+        ...base,
+        teams: [base.teams[0], { ...base.teams[1], totalHp: null, nextUnitCursor: null }],
+      },
+      events: [],
+    });
+    expect(view.getTeamTotalHp(1)).toBe(0);
+    expect(view.teams[1].nextUnitCursor).toBe(-1);
   });
 
   it('enforces getLocalTeamIndex, isLocalPlayerControllingTurn, and getViewerTeamIndex (including null on MATCH_OVER)', () => {

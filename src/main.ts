@@ -17,6 +17,8 @@ import { CountryballMesh } from './render/CountryballMesh';
 import { DioramaScene } from './render/DioramaScene';
 import { EditorRenderer } from './render/EditorRenderer';
 import { EffectsRenderer } from './render/EffectsRenderer';
+import { getFlagPalette } from './render/FlagCanvas';
+import { DEATH_EYES_SECONDS, GraveField } from './render/GraveField';
 import { HybridCamera } from './render/HybridCamera';
 import { RenderInterpolator } from './render/RenderInterpolator';
 import { NameplateSprite } from './render/NameplateSprite';
@@ -33,6 +35,7 @@ import {
   type CustomSpawnPin,
   type MapSizeId,
   type MatchConfig,
+  type MatchView,
   type PlayerInput,
   type SimEvent,
   type Vec3,
@@ -43,6 +46,7 @@ import { raycastUnits, raycastVoxels } from './sim/physics/VoxelRaycast';
 import { generateIsland } from './sim/voxel/IslandGenerator';
 import { hasRoofOverhead, VoxelGrid } from './sim/voxel/VoxelGrid';
 import { CustomMapStore, generateMapId, slugifyMapName } from './storage/CustomMapStore';
+import { EditorDraftStore, UNSAVED_DRAFT_ID } from './storage/EditorDraftStore';
 import { EditorOverlay } from './ui/EditorOverlay';
 import { EndOverlay } from './ui/EndOverlay';
 import { LobbyOverlay } from './ui/LobbyOverlay';
@@ -218,6 +222,8 @@ function bootstrap(): void {
   const diorama = new DioramaScene(appRoot);
   const effects = new EffectsRenderer();
   diorama.scene.add(effects.group);
+  const graveField = new GraveField();
+  diorama.scene.add(graveField.root);
 
   const editorRenderer = new EditorRenderer();
   diorama.scene.add(editorRenderer.group);
@@ -230,6 +236,7 @@ function bootstrap(): void {
   const sound = new SoundEngine();
   const speechBubbles = new SpeechBubbles(appRoot);
   const customMapStore = new CustomMapStore();
+  const draftStore = new EditorDraftStore();
 
   // Mode & world/editor/match state
   let appMode: AppMode = 'setup';
@@ -283,6 +290,8 @@ function bootstrap(): void {
   let silentAutoRejoinInFlight = false;
 
   const unitVisuals = new Map<string, UnitVisual>();
+  // Deaths handled this match (render-only): X eyes -> poof + grave drop -> thud + ghost
+  const deathAnims = new Map<string, { t: number; drowned: boolean; poofed: boolean; pos: Vec3 }>();
 
   // Input controller state
   const heldKeys = new Set<string>();
@@ -409,11 +418,18 @@ function bootstrap(): void {
     const roomCode = networkClient.getRoomCode() ?? '------';
     const connState = networkClient.getConnectionState();
     const isReconnecting = connState === 'reconnecting';
+    const teamControllers: (string | null)[] = [];
+    for (const player of networkClient.getRoomState()?.players ?? []) {
+      if (player.connected && player.teamIndex !== null) {
+        teamControllers[player.teamIndex] = player.name;
+      }
+    }
     return {
       roomCode,
       pingMs: networkClient.getPingMs(),
       bannerText: isReconnecting ? 'Connection lost — reconnecting...' : netBannerText,
       bannerWarn: isReconnecting ? true : netBannerWarn,
+      teamControllers,
     };
   };
 
@@ -455,6 +471,9 @@ function bootstrap(): void {
       visual.nameplate.dispose();
     }
     unitVisuals.clear();
+    // Always called next to effects.clear(): graves and death timelines are per match
+    graveField.clear();
+    deathAnims.clear();
   };
 
   const ensureBoardSize = (mapSize?: MapSizeId, baseWaterLevel?: number) => {
@@ -644,6 +663,16 @@ function bootstrap(): void {
         unitVisuals.set(unit.id, visual);
       }
 
+      const dying = deathAnims.get(unit.id);
+      if (!unit.alive && dying && !dying.drowned && dying.t < DEATH_EYES_SECONDS) {
+        visual.mesh.sync({ ...unit, alive: true, eyeState: 'dead' }, false, time, 1, true, {
+          overcharge: false,
+          lowGravity: false,
+        });
+        visual.nameplate.sprite.visible = false;
+        continue;
+      }
+
       const visibleByFog = view.fog.isUnitVisibleToTeam(viewerTeam, unit);
       if (!unit.alive || !visibleByFog) {
         visual.mesh.root.visible = false;
@@ -665,7 +694,7 @@ function bootstrap(): void {
       const showNameplate = !(isActive && hideActiveIndicators);
       visual.nameplate.sprite.visible = showNameplate;
       if (showNameplate) {
-        visual.nameplate.update(unit.hp, isActive);
+        visual.nameplate.update(unit.hp, isActive, time);
         visual.nameplate.sprite.position.set(
           unit.pos.x,
           unit.pos.y + unit.capsuleHeight - UNIT_COLLISION_RADIUS + 1.15,
@@ -1055,8 +1084,8 @@ function bootstrap(): void {
     }
   };
 
-  const saveEditorMap = (): void => {
-    if (!editorSession) return;
+  const saveEditorMap = (): boolean => {
+    if (!editorSession) return false;
     editorSession.commitStroke();
     if (!editorSession.mapId) {
       editorSession.mapId = generateMapId();
@@ -1067,12 +1096,62 @@ function bootstrap(): void {
     const saved = customMapStore.saveMap(mapData);
     if (saved.ok) {
       editorSession.dirty = false;
+      draftStore.clear();
       refreshSetupCustomMaps(selectedSetupCustomMapId);
       editorOverlay.showToast('Saved!');
-    } else {
-      editorOverlay.showToast(saved.error, true);
+      return true;
     }
+    editorOverlay.showToast(saved.error, true);
+    return false;
   };
+
+  /** Autosave unsaved editor work to the draft slot (no-op when clean). */
+  const saveEditorDraft = (): void => {
+    if (!editorSession?.dirty) return;
+    editorSession.commitStroke();
+    draftStore.save(editorSession.toCustomMapData(editorSession.mapId ?? UNSAVED_DRAFT_ID));
+  };
+
+  // Save / Discard / Cancel when the editor has unsaved edits, then run proceed
+  const confirmLeaveEditor = (proceed: () => void): void => {
+    if (!editorSession?.dirty) {
+      proceed();
+      return;
+    }
+    editorOverlay.askChoice(
+      'You have unsaved changes.',
+      [
+        { id: 'save', label: 'Save', primary: true },
+        { id: 'discard', label: 'Discard' },
+        { id: 'cancel', label: 'Cancel' },
+      ],
+      (id) => {
+        if (id === 'save') {
+          if (saveEditorMap()) proceed();
+        } else if (id === 'discard') {
+          draftStore.clear();
+          if (editorSession) editorSession.dirty = false;
+          proceed();
+        }
+      },
+    );
+  };
+
+  /** Every discard of the live editor session goes through here so dirty work survives as a draft. */
+  const dropEditorSession = (): void => {
+    saveEditorDraft();
+    editorSession = null;
+  };
+
+  window.addEventListener('beforeunload', (e) => {
+    if (!editorSession?.dirty) return;
+    saveEditorDraft();
+    e.preventDefault();
+    e.returnValue = '';
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') saveEditorDraft();
+  });
 
   const applyPostWeaponSelect = (weaponId?: WeaponId): void => {
     const view = session?.view ?? null;
@@ -1194,6 +1273,19 @@ function bootstrap(): void {
           hybridCamera.focusExplosion(ev.pos);
           const shake = clamp(ev.radius * 0.16, 0.38, 1.25);
           hybridCamera.addShake(shake);
+          graveField.knock(ev.pos, ev.radius);
+          break;
+        }
+        case 'UNIT_DAMAGED':
+        case 'UNIT_DROWNED': {
+          if ((ev.type === 'UNIT_DROWNED' || ev.killed) && !deathAnims.has(ev.unitId)) {
+            deathAnims.set(ev.unitId, {
+              t: 0,
+              drowned: ev.type === 'UNIT_DROWNED',
+              poofed: false,
+              pos: { ...ev.pos },
+            });
+          }
           break;
         }
         case 'SPEECH': {
@@ -1203,6 +1295,54 @@ function bootstrap(): void {
         default:
           break;
       }
+    }
+  };
+
+  // Ghosts spawned under the sea would never visibly clear it
+  const surfacePos = (pos: { x: number; y: number; z: number }, waterLevel: number) => ({
+    x: pos.x,
+    y: Math.max(pos.y, waterLevel),
+    z: pos.z,
+  });
+
+  const updateDeathsAndGraves = (view: MatchView, dt: number): void => {
+    for (const [unitId, anim] of deathAnims) {
+      anim.t += dt;
+      if (anim.poofed || anim.t < DEATH_EYES_SECONDS) continue;
+      anim.poofed = true;
+      if (anim.drowned) {
+        effects.spawnGhostVfx(surfacePos(anim.pos, view.waterLevel));
+        continue;
+      }
+      const unit = view.units.find((u) => u.id === unitId);
+      const palette = unit ? getFlagPalette(unit.nationId) : [];
+      const teamColor = (unit && view.teams[unit.teamIndex]?.color) || '#ffffff';
+      effects.spawnDeathPoofVfx(anim.pos, palette.length > 0 ? palette : [teamColor, '#ffffff']);
+      sound.playDeathPoof();
+      if (!graveField.add(unitId, anim.pos, view.grid, view.waterLevel, true)) {
+        effects.spawnGhostVfx(surfacePos(anim.pos, view.waterLevel));
+      }
+    }
+
+    // Deaths the viewer never saw (e.g. in fog) get a quiet grave once their spot is visible
+    const viewer = view.getViewerTeamIndex();
+    for (const unit of view.units) {
+      if (
+        !unit.alive &&
+        !deathAnims.has(unit.id) &&
+        !graveField.has(unit.id) &&
+        (viewer === null || view.fog.isPointVisible(viewer, unit.pos))
+      ) {
+        graveField.add(unit.id, unit.pos, view.grid, view.waterLevel, false);
+        // Handled once, so a grave knocked away and sunk does not pop back at the death spot
+        deathAnims.set(unit.id, { t: DEATH_EYES_SECONDS, drowned: false, poofed: true, pos: { ...unit.pos } });
+      }
+    }
+
+    for (const { pos } of graveField.update(dt, view.grid, view.waterLevel).landed) {
+      effects.spawnGhostVfx(pos);
+      sound.playGraveThud();
+      hybridCamera.addShake(0.15);
     }
   };
 
@@ -1378,6 +1518,33 @@ function bootstrap(): void {
     fromCustomMapId?: string | null,
     initialToast?: { msg: string; isError?: boolean },
   ): void => {
+    const reusesLive =
+      editorSession !== null &&
+      (fromCustomMapId === undefined ||
+        (typeof fromCustomMapId === 'string' && editorSession.mapId === fromCustomMapId));
+    const draft = reusesLive ? null : draftStore.load();
+    if (draft) {
+      editorOverlay.askChoice(
+        `Resume your unsaved map \u201C${draft.map.name}\u201D?`,
+        [
+          { id: 'resume', label: 'Resume', primary: true },
+          { id: 'discard', label: 'Discard' },
+        ],
+        (id) => {
+          if (id === 'resume') {
+            const resumed = EditorSession.fromCustomMap(draft.map, draft.grid);
+            if (draft.map.id === UNSAVED_DRAFT_ID) resumed.mapId = null;
+            resumed.dirty = true;
+            editorSession = resumed;
+            enterEditorMode();
+          } else {
+            draftStore.clear();
+            enterEditorMode(fromCustomMapId, initialToast);
+          }
+        },
+      );
+      return;
+    }
     cancelSilentAutoRejoin();
     sound.updateChargeHum(false, 0);
     disposeUnitVisuals();
@@ -1523,6 +1690,7 @@ function bootstrap(): void {
 
     diorama.fogTexture.setCutaway(false);
     matchHud.closeArsenalDrawer();
+    matchHud.resetForNewMatch();
 
     // Drain initial turn-start event cleanly
     const initialEvents = activeSession.drainEvents?.() ?? [];
@@ -1675,7 +1843,7 @@ function bootstrap(): void {
   const startNewRandomIsland = (): void => {
     if (!lastMatchConfig) return;
     clearCustomMapMatchTemplate();
-    editorSession = null;
+    dropEditorSession();
     const nextConfig = cloneMatchConfig(lastMatchConfig);
     delete nextConfig.customMapId;
     delete nextConfig.customMapName;
@@ -1701,7 +1869,7 @@ function bootstrap(): void {
     clearMatchSession();
     clearNetBanner();
     lobbyRoomActive = false;
-    editorSession = null;
+    dropEditorSession();
     paused = false;
     matchOverShown = false;
     wasCpuThinking = false;
@@ -1909,7 +2077,7 @@ function bootstrap(): void {
       }
 
       clearCustomMapMatchTemplate();
-      editorSession = null;
+      dropEditorSession();
       startMatch(config);
     },
     onOpenEditor: () => {
@@ -1958,7 +2126,7 @@ function bootstrap(): void {
     onDeleteCustomMap: (mapId) => {
       customMapStore.deleteMap(mapId);
       if (editorSession && editorSession.mapId === mapId) {
-        editorSession = null;
+        dropEditorSession();
       }
       if (selectedSetupCustomMapId === mapId) {
         selectedSetupCustomMapId = null;
@@ -2235,22 +2403,25 @@ function bootstrap(): void {
         editorOverlay.showToast(imported.error, true);
         return;
       }
-      editorSession = EditorSession.fromCustomMap(imported.map, imported.grid);
-      editorSession.radius = editorCreativeFly ? creativeRadius : orbitRadius;
-      refreshSetupCustomMaps(selectedSetupCustomMapId);
-      const preset = ensureBoardSize(editorSession.mapSize, editorSession.waterLevel);
-      diorama.mesher.setBiome(editorSession.biome);
-      editorSession.grid.markAllDirty();
-      diorama.mesher.syncDirtyChunks(editorSession.grid);
-      diorama.setWaterLevel(editorSession.waterLevel, true);
-      recenterEditorCamera({
-        x: preset.sizeX * 0.5,
-        y: Math.max(10, editorSession.waterLevel + 4),
-        z: preset.sizeZ * 0.5,
+      // Importing replaces the session: never silently discard unsaved edits
+      confirmLeaveEditor(() => {
+        editorSession = EditorSession.fromCustomMap(imported.map, imported.grid);
+        editorSession.radius = editorCreativeFly ? creativeRadius : orbitRadius;
+        refreshSetupCustomMaps(selectedSetupCustomMapId);
+        const preset = ensureBoardSize(editorSession.mapSize, editorSession.waterLevel);
+        diorama.mesher.setBiome(editorSession.biome);
+        editorSession.grid.markAllDirty();
+        diorama.mesher.syncDirtyChunks(editorSession.grid);
+        diorama.setWaterLevel(editorSession.waterLevel, true);
+        recenterEditorCamera({
+          x: preset.sizeX * 0.5,
+          y: Math.max(10, editorSession.waterLevel + 4),
+          z: preset.sizeZ * 0.5,
+        });
+        editorHoverHit = null;
+        editorFlattenY = null;
+        editorOverlay.showToast(`Imported "${imported.map.name}"!`);
       });
-      editorHoverHit = null;
-      editorFlattenY = null;
-      editorOverlay.showToast(`Imported "${imported.map.name}"!`);
     },
     onPlayMap: () => {
       if (!editorSession) return;
@@ -2279,7 +2450,7 @@ function bootstrap(): void {
       };
       startMatch(matchConfig, editorSession.grid.clone());
     },
-    onBackToSetup: () => returnToSetup(),
+    onBackToSetup: () => confirmLeaveEditor(returnToSetup),
   });
 
   const matchHud = new MatchHud(appRoot, {
@@ -3484,6 +3655,7 @@ function bootstrap(): void {
 
       const freezeVisuals = paused && activeSession.mode === 'local';
       effects.update(freezeVisuals ? 0 : frameDt);
+      updateDeathsAndGraves(view, freezeVisuals ? 0 : frameDt);
 
       // Live FPS Sniper target distance raycast (up to 105 voxels)
       let fpsTargetDistance: number | null = null;

@@ -11,7 +11,7 @@ import { CritterSystem, type CritterStepCallbacks } from './CritterSystem';
 import { DisasterSystem, type DisasterCallbacks } from './DisasterSystem';
 import { DEFAULT_FOG_VISION_RADIUS, FogOfWar } from './FogOfWar';
 import { GAS_CLOUD_RADIUS, HazardSystem } from './HazardSystem';
-import { getNationDef, pickQuip } from './Roster';
+import { ballNames, getNationDef, pickQuip } from './Roster';
 import {
   AIM_PITCH_MAX,
   AIM_PITCH_MIN,
@@ -21,6 +21,7 @@ import {
   UNIT_COLLISION_RADIUS,
   UNIT_MAX_HP,
   UNIT_START_HP,
+  DEATH_ANIM_SECONDS,
   VoxelMaterial,
   type ActiveToolState,
   type BridgeShape,
@@ -304,6 +305,7 @@ export class MatchEngine implements MatchView {
   turnTimer: number;
   retreatTimer = 0;
   phaseTimer = TURN_INTRO_DURATION;
+  private deathHoldTimer = 0;
   chargeRatio = 0;
   isCharging = false;
   shotgunShotsLeft: number = WEAPONS.shotgun.shotsPerTurn;
@@ -605,6 +607,7 @@ export class MatchEngine implements MatchView {
 
     const centerX = this.grid.sizeX * 0.5;
     const centerZ = this.grid.sizeZ * 0.5;
+    const namesByTeam = this.config.teams.map((team) => ballNames(team.nations));
 
     for (let i = 0; i < totalUnits; i++) {
       const entry = interleavedSlots[i];
@@ -621,7 +624,7 @@ export class MatchEngine implements MatchView {
         id: `t${entry.teamIndex}_u${entry.slot}`,
         teamIndex: entry.teamIndex,
         nationId: nation.id,
-        name: nation.name,
+        name: namesByTeam[entry.teamIndex][entry.slot],
         hp: UNIT_START_HP,
         maxHp: UNIT_MAX_HP,
         alive: true,
@@ -753,7 +756,8 @@ export class MatchEngine implements MatchView {
 
   private enterTurnEnd(): void {
     this.phase = 'TURN_END';
-    this.phaseTimer = TURN_END_DURATION;
+    // Fog on: fixed length every turn so timing never reveals a hidden death.
+    this.phaseTimer = this.config.fogOfWar ? DEATH_ANIM_SECONDS : TURN_END_DURATION;
     this.isCharging = false;
     this.chargeRatio = 0;
     this.activeTool = null;
@@ -1380,6 +1384,7 @@ export class MatchEngine implements MatchView {
     if (this.phase === 'MATCH_OVER' || dt <= 0) {
       return;
     }
+    this.deathHoldTimer = Math.max(0, this.deathHoldTimer - dt);
 
     if (!input.fireHeld) {
       this.chargeSuppressed = false;
@@ -3398,7 +3403,7 @@ export class MatchEngine implements MatchView {
     this.stepMines(dt, false);
     this.stepCrates(dt);
 
-    if (this.phaseTimer > 0) return;
+    if (this.phaseTimer > 0 || (!this.config.fogOfWar && this.deathHoldTimer > 0)) return;
 
     if (this.checkMatchOver()) return;
 
@@ -3570,6 +3575,7 @@ export class MatchEngine implements MatchView {
 
       if (res.fallDamage > 0) {
         const killed = !unit.alive;
+        if (killed) this.deathHoldTimer = DEATH_ANIM_SECONDS;
         unit.hurtTimer = 1.0;
         unit.eyeState = killed ? 'dead' : 'hurt';
         if (res.fallDamage > this.stats.biggestSingleHit.damage) {
@@ -3601,6 +3607,7 @@ export class MatchEngine implements MatchView {
     unit.grounded = false;
     unit.vel = { x: 0, y: 0, z: 0 };
     unit.eyeState = 'dead';
+    this.deathHoldTimer = DEATH_ANIM_SECONDS;
     this.stats.drownings++;
 
     this.events.push({
@@ -4303,6 +4310,7 @@ export class MatchEngine implements MatchView {
   ): void {
     unit.hurtTimer = 1.0;
     unit.eyeState = killed ? 'dead' : 'hurt';
+    if (killed) this.deathHoldTimer = DEATH_ANIM_SECONDS;
 
     if (
       attackerTeamIndex !== null &&

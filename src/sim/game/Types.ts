@@ -9,6 +9,8 @@ export const CHUNK_SIZE = 16;
 export const INITIAL_WATER_LEVEL = 6.0;
 export const UNIT_COLLISION_RADIUS = 1.2;
 export const UNIT_START_HP = 100;
+/** Turn end waits this long for the death animation; fixed under fog so timing never leaks hidden deaths. */
+export const DEATH_ANIM_SECONDS = 2.0;
 export const UNIT_MAX_HP = 150;
 export const AIM_PITCH_MIN = -Math.PI / 4;
 export const AIM_PITCH_MAX = (85 * Math.PI) / 180;

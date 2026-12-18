@@ -21,6 +21,7 @@ import {
   UNIT_COLLISION_RADIUS,
   UNIT_MAX_HP,
   UNIT_START_HP,
+  DEATH_ANIM_SECONDS,
   VoxelMaterial,
   type ActiveToolState,
   type BridgeShape,
@@ -304,6 +305,7 @@ export class MatchEngine implements MatchView {
   turnTimer: number;
   retreatTimer = 0;
   phaseTimer = TURN_INTRO_DURATION;
+  private deathHoldTimer = 0;
   chargeRatio = 0;
   isCharging = false;
   shotgunShotsLeft: number = WEAPONS.shotgun.shotsPerTurn;
@@ -753,7 +755,8 @@ export class MatchEngine implements MatchView {
 
   private enterTurnEnd(): void {
     this.phase = 'TURN_END';
-    this.phaseTimer = TURN_END_DURATION;
+    // Fog on: fixed length every turn so timing never reveals a hidden death.
+    this.phaseTimer = this.config.fogOfWar ? DEATH_ANIM_SECONDS : TURN_END_DURATION;
     this.isCharging = false;
     this.chargeRatio = 0;
     this.activeTool = null;
@@ -1380,6 +1383,7 @@ export class MatchEngine implements MatchView {
     if (this.phase === 'MATCH_OVER' || dt <= 0) {
       return;
     }
+    this.deathHoldTimer = Math.max(0, this.deathHoldTimer - dt);
 
     if (!input.fireHeld) {
       this.chargeSuppressed = false;
@@ -3398,7 +3402,7 @@ export class MatchEngine implements MatchView {
     this.stepMines(dt, false);
     this.stepCrates(dt);
 
-    if (this.phaseTimer > 0) return;
+    if (this.phaseTimer > 0 || (!this.config.fogOfWar && this.deathHoldTimer > 0)) return;
 
     if (this.checkMatchOver()) return;
 
@@ -3601,6 +3605,7 @@ export class MatchEngine implements MatchView {
     unit.grounded = false;
     unit.vel = { x: 0, y: 0, z: 0 };
     unit.eyeState = 'dead';
+    this.deathHoldTimer = DEATH_ANIM_SECONDS;
     this.stats.drownings++;
 
     this.events.push({
@@ -4290,6 +4295,7 @@ export class MatchEngine implements MatchView {
     const killed = unit.hp === 0;
     if (killed) {
       unit.alive = false;
+      this.deathHoldTimer = DEATH_ANIM_SECONDS;
     }
     this.recordDamageOutcome(unit, scaledDamage, killed, attackerTeamIndex, source);
   }

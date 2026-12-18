@@ -181,6 +181,17 @@ describe('team panel model', () => {
     expect(rows.map((r) => r.expanded)).toEqual([false, true, true, false]);
   });
 
+  it('never marks a hidden active enemy ball as active', () => {
+    const engine = makeEngine({ fogOfWar: true });
+    engine.teams[1].isCpu = true;
+    engine.phase = 'ACTING';
+    engine.activeTeamIndex = 1;
+    engine.activeUnitId = 't1_u0'; // far outside team 0's vision
+    refreshFog(engine);
+    const rows = buildTeamPanelModel(engine, new Map(), [], new Map());
+    expect(rows[1].balls.some((b) => b.isActive)).toBe(false);
+  });
+
   it('labels CPU teams and connected players', () => {
     const engine = makeEngine({ fogOfWar: false });
     engine.teams[1].isCpu = true;

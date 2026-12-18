@@ -409,11 +409,18 @@ function bootstrap(): void {
     const roomCode = networkClient.getRoomCode() ?? '------';
     const connState = networkClient.getConnectionState();
     const isReconnecting = connState === 'reconnecting';
+    const teamControllers: (string | null)[] = [];
+    for (const player of networkClient.getRoomState()?.players ?? []) {
+      if (player.connected && player.teamIndex !== null) {
+        teamControllers[player.teamIndex] = player.name;
+      }
+    }
     return {
       roomCode,
       pingMs: networkClient.getPingMs(),
       bannerText: isReconnecting ? 'Connection lost — reconnecting...' : netBannerText,
       bannerWarn: isReconnecting ? true : netBannerWarn,
+      teamControllers,
     };
   };
 
@@ -1523,6 +1530,7 @@ function bootstrap(): void {
 
     diorama.fogTexture.setCutaway(false);
     matchHud.closeArsenalDrawer();
+    matchHud.resetForNewMatch();
 
     // Drain initial turn-start event cleanly
     const initialEvents = activeSession.drainEvents?.() ?? [];

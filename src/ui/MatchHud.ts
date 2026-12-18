@@ -3,12 +3,15 @@ import type { CameraMode } from '../render/HybridCamera';
 import { BRIDGE_SHAPE_LABELS } from '../sim/game/BridgeBuilder';
 import { UNIT_START_HP, type BridgeShape, type MatchView, type WeaponId } from '../sim/game/Types';
 import { QUICK_BAR_WEAPONS, WEAPON_CATEGORIES, WEAPON_ORDER, WEAPONS } from '../sim/game/Weapons';
+import { TeamPanel } from './TeamPanel';
 
 export interface MatchHudNetStatus {
   roomCode: string;
   pingMs: number | null;
   bannerText?: string | null;
   bannerWarn?: boolean;
+  /** Per team index: the connected player's name (online only). */
+  teamControllers?: readonly (string | null)[];
 }
 
 export interface MatchHudCallbacks {
@@ -148,13 +151,6 @@ interface WeaponSlotNodes {
   ammoSpan: HTMLSpanElement;
 }
 
-interface TeamSummaryNode {
-  teamIndex: number;
-  row: HTMLDivElement;
-  fill: HTMLDivElement;
-  hpSpan: HTMLSpanElement;
-}
-
 interface ActionButton {
   btn: HTMLButtonElement;
   icon: HTMLSpanElement;
@@ -209,11 +205,8 @@ export class MatchHud {
   private fpsRangeEl!: HTMLSpanElement;
   private fpsHintEl!: HTMLDivElement;
 
-  // Bottom-left team health bars
-  private teamSummaryEl!: HTMLDivElement;
-  private teamSummarySignature = '';
-  private teamSummaryNodes: TeamSummaryNode[] = [];
-  private teamBarScale = 1;
+  // Bottom-left team roster panel
+  private readonly teamPanel = new TeamPanel();
 
   // Bottom-center weapon card, charge meter, hotbar & arsenal drawer
   private weaponIconEl!: HTMLSpanElement;
@@ -469,8 +462,7 @@ export class MatchHud {
 
   private buildBottomLeft(): void {
     const bottomLeft = el('div', 'hud-bottom-left');
-    this.teamSummaryEl = el('div', 'hud-team-summary');
-    bottomLeft.appendChild(this.teamSummaryEl);
+    bottomLeft.appendChild(this.teamPanel.root);
     this.root.appendChild(bottomLeft);
   }
 
@@ -696,40 +688,9 @@ export class MatchHud {
     this.arsenalDetailTip.textContent = def.tip;
   }
 
-  private ensureTeamSummaryNodes(engine: MatchView): void {
-    const signature = engine.teams.map((t) => `${t.index}:${t.name}:${t.color}`).join('|');
-    if (signature === this.teamSummarySignature) {
-      return;
-    }
-
-    this.teamSummarySignature = signature;
-    this.teamSummaryNodes = [];
-    this.teamSummaryEl.innerHTML = '';
-
-    // All bars share one scale (largest starting roster) so team sizes compare honestly.
-    const largestRoster = Math.max(
-      1,
-      ...engine.teams.map((t) => engine.units.filter((u) => u.teamIndex === t.index).length),
-    );
-    this.teamBarScale = largestRoster * UNIT_START_HP;
-
-    for (const team of engine.teams) {
-      const row = el('div', 'hud-team-row');
-      const name = el('span', 'htr-name hud-outline', team.name);
-      name.style.borderLeftColor = team.color;
-      const track = el('div', 'htr-track');
-      const fill = el('div', 'htr-fill');
-      fill.style.backgroundColor = team.color;
-      track.appendChild(fill);
-      const hpSpan = el('span', 'htr-hp', '0');
-
-      row.appendChild(name);
-      row.appendChild(track);
-      row.appendChild(hpSpan);
-      this.teamSummaryEl.appendChild(row);
-
-      this.teamSummaryNodes.push({ teamIndex: team.index, row, fill, hpSpan });
-    }
+  /** Forget per-match HUD memory (last-seen enemy HP, expanded teams). */
+  resetForNewMatch(): void {
+    this.teamPanel.reset();
   }
 
   show(): void {
@@ -897,15 +858,8 @@ export class MatchHud {
     this.windArrowEl.style.transform = `rotate(${windDeg}deg)`;
     this.windArrowEl.style.opacity = windPct > 0 ? '1' : '0.2';
 
-    // Team health bars (bottom-left)
-    this.ensureTeamSummaryNodes(engine);
-    for (const node of this.teamSummaryNodes) {
-      const teamHp = Math.max(0, Math.ceil(engine.getTeamTotalHp(node.teamIndex)));
-      node.hpSpan.textContent = String(teamHp);
-      node.fill.style.width = `${Math.round(clamp(teamHp / this.teamBarScale, 0, 1) * 100)}%`;
-      node.row.classList.toggle('active', node.teamIndex === engine.activeTeamIndex);
-      node.row.classList.toggle('eliminated', teamHp <= 0);
-    }
+    // Team roster (bottom-left)
+    this.teamPanel.update(engine, netStatus?.teamControllers ?? []);
 
     // Top-center: Round, Timer / Phase status, Sudden Death, contextual prompt
     this.roundBadgeEl.textContent = `Round ${engine.roundNumber}`;
@@ -1164,6 +1118,6 @@ export class MatchHud {
     }
     this.weaponSlots.clear();
     this.arsenalItems.clear();
-    this.teamSummaryNodes = [];
+    this.teamPanel.dispose();
   }
 }

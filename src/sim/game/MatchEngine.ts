@@ -11,7 +11,7 @@ import { CritterSystem, type CritterStepCallbacks } from './CritterSystem';
 import { DisasterSystem, type DisasterCallbacks } from './DisasterSystem';
 import { DEFAULT_FOG_VISION_RADIUS, FogOfWar } from './FogOfWar';
 import { GAS_CLOUD_RADIUS, HazardSystem } from './HazardSystem';
-import { getNationDef, pickQuip } from './Roster';
+import { ballNames, getNationDef, pickQuip } from './Roster';
 import {
   AIM_PITCH_MAX,
   AIM_PITCH_MIN,
@@ -607,6 +607,7 @@ export class MatchEngine implements MatchView {
 
     const centerX = this.grid.sizeX * 0.5;
     const centerZ = this.grid.sizeZ * 0.5;
+    const namesByTeam = this.config.teams.map((team) => ballNames(team.nations));
 
     for (let i = 0; i < totalUnits; i++) {
       const entry = interleavedSlots[i];
@@ -623,7 +624,7 @@ export class MatchEngine implements MatchView {
         id: `t${entry.teamIndex}_u${entry.slot}`,
         teamIndex: entry.teamIndex,
         nationId: nation.id,
-        name: nation.name,
+        name: namesByTeam[entry.teamIndex][entry.slot],
         hp: UNIT_START_HP,
         maxHp: UNIT_MAX_HP,
         alive: true,

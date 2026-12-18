@@ -938,6 +938,57 @@ describe('death animation hold', () => {
     expect(elapsed).toBeLessThan(DEATH_ANIM_SECONDS);
   });
 
+  function rocketKill(fogOfWar: boolean) {
+    const engine = new MatchEngine(makeConfig({ fogOfWar }), makeFlatIslandGrid(16));
+    stepUntil(engine, () => engine.phase === 'ACTING', 3);
+    const active = engine.getActiveUnit()!;
+    const enemy = engine.units.find((u) => u.teamIndex !== active.teamIndex)!;
+    active.pos = { x: 40, y: 17 + UNIT_COLLISION_RADIUS, z: 40 };
+    enemy.pos = { x: 60, y: 17 + UNIT_COLLISION_RADIUS, z: 60 };
+    enemy.hp = 5;
+    engine.projectiles.push({
+      id: 'test_rocket',
+      weaponId: 'bazooka',
+      ownerId: active.id,
+      pos: { x: 60, y: 18, z: 60 },
+      vel: { x: 0, y: -20, z: 0 },
+      fuse: 0.05,
+      age: 0.5,
+      bounces: false,
+      windFactor: 0,
+      blastRadius: 4.5,
+      maxDamage: 45,
+      knockbackStrength: 24,
+    });
+    engine.phase = 'RESOLVING';
+    return { engine, enemy };
+  }
+
+  it('fog off: an explosion kill holds the next turn for DEATH_ANIM_SECONDS', () => {
+    const { engine, enemy } = rocketKill(false);
+    let sinceKill = -1;
+    for (let i = 0; i < 20 / FIXED_DT && engine.phase !== 'TURN_INTRO'; i++) {
+      engine.step(IDLE_INPUT, FIXED_DT);
+      if (sinceKill < 0 && !enemy.alive) sinceKill = 0;
+      if (sinceKill >= 0) sinceKill += FIXED_DT;
+    }
+    expect(enemy.alive).toBe(false);
+    expect(engine.phase).toBe('TURN_INTRO');
+    expect(sinceKill).toBeGreaterThanOrEqual(DEATH_ANIM_SECONDS - FIXED_DT);
+  });
+
+  it('fog on: a kill does not change turn-end length', () => {
+    const { engine, enemy } = rocketKill(true);
+    stepUntil(engine, () => engine.phase === 'TURN_END', 20);
+    expect(enemy.alive).toBe(false);
+    let elapsed = 0;
+    while (engine.phase === 'TURN_END') {
+      engine.step(IDLE_INPUT, FIXED_DT);
+      elapsed += FIXED_DT;
+    }
+    expect(elapsed).toBeCloseTo(DEATH_ANIM_SECONDS, 1);
+  });
+
   it('fog on: turn end is always DEATH_ANIM_SECONDS, death or not', () => {
     const engine = new MatchEngine(makeConfig({ fogOfWar: true }), makeFlatIslandGrid(16));
     stepUntil(engine, () => engine.phase === 'ACTING', 3);

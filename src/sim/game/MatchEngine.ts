@@ -3575,6 +3575,7 @@ export class MatchEngine implements MatchView {
 
       if (res.fallDamage > 0) {
         const killed = !unit.alive;
+        if (killed) this.deathHoldTimer = DEATH_ANIM_SECONDS;
         unit.hurtTimer = 1.0;
         unit.eyeState = killed ? 'dead' : 'hurt';
         if (res.fallDamage > this.stats.biggestSingleHit.damage) {
@@ -4296,7 +4297,6 @@ export class MatchEngine implements MatchView {
     const killed = unit.hp === 0;
     if (killed) {
       unit.alive = false;
-      this.deathHoldTimer = DEATH_ANIM_SECONDS;
     }
     this.recordDamageOutcome(unit, scaledDamage, killed, attackerTeamIndex, source);
   }
@@ -4310,6 +4310,7 @@ export class MatchEngine implements MatchView {
   ): void {
     unit.hurtTimer = 1.0;
     unit.eyeState = killed ? 'dead' : 'hurt';
+    if (killed) this.deathHoldTimer = DEATH_ANIM_SECONDS;
 
     if (
       attackerTeamIndex !== null &&

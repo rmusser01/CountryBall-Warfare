@@ -4,6 +4,7 @@ import { ROSTER } from '../../src/sim/game/Roster';
 import { EyeState, UNIT_COLLISION_RADIUS, UnitState } from '../../src/sim/game/Types';
 import {
   getBoxFlagMaterials,
+  getFlagPalette,
   getFlatFlagTexture,
   getMiniFlagDataUrl,
   getSphereFlagTexture,
@@ -169,6 +170,19 @@ afterAll(() => {
 });
 
 describe('FlagCanvas', () => {
+  it('getFlagPalette returns [] without getImageData, else distinct colors most frequent first', () => {
+    expect(getFlagPalette('poland')).toEqual([]);
+
+    const canvas = getFlatFlagTexture('poland').image as HTMLCanvasElement;
+    const ctx = canvas.getContext('2d') as unknown as Record<string, unknown>;
+    ctx.getImageData = (_x: number, y: number) => ({
+      data: y < canvas.height / 2 ? [255, 255, 255, 255] : [220, 20, 60, 255],
+    });
+    expect(getFlagPalette('poland')).toEqual(['#dc143c', '#ffffff']);
+    expect(getFlagPalette('poland', 1)).toEqual(['#dc143c']);
+    delete ctx.getImageData;
+  });
+
   it('globally caches sphere, box, flat, and mini flags for all 16 nations with SRGBColorSpace', () => {
     expect(ROSTER).toHaveLength(16);
 

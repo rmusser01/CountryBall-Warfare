@@ -899,6 +899,34 @@ export function getFlatFlagTexture(nationId: string): THREE.CanvasTexture {
   return tex;
 }
 
+/**
+ * Up to `max` distinct `#rrggbb` colors sampled on a 4×3 grid of the flat flag, most frequent first.
+ * Returns [] when canvas pixels are unavailable (no 2D context / getImageData).
+ */
+export function getFlagPalette(nationId: string, max = 3): string[] {
+  const canvas = getFlatFlagTexture(nationId).image as HTMLCanvasElement;
+  const ctx = canvas.getContext?.('2d');
+  if (!ctx || typeof ctx.getImageData !== 'function') return [];
+
+  const counts = new Map<string, number>();
+  for (let j = 0; j < 3; j++) {
+    for (let i = 0; i < 4; i++) {
+      const [r, g, b] = ctx.getImageData(
+        Math.floor(((i + 0.5) / 4) * canvas.width),
+        Math.floor(((j + 0.5) / 3) * canvas.height),
+        1,
+        1,
+      ).data;
+      const hex = `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`;
+      counts.set(hex, (counts.get(hex) ?? 0) + 1);
+    }
+  }
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, max)
+    .map(([hex]) => hex);
+}
+
 function makeSolidFaceTexture(color: string, key: string): THREE.CanvasTexture {
   const { canvas, ctx } = createCanvas(64, 64);
   const rng = createRng(`solid:${key}`);

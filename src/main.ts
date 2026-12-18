@@ -46,6 +46,7 @@ import { raycastUnits, raycastVoxels } from './sim/physics/VoxelRaycast';
 import { generateIsland } from './sim/voxel/IslandGenerator';
 import { hasRoofOverhead, VoxelGrid } from './sim/voxel/VoxelGrid';
 import { CustomMapStore, generateMapId, slugifyMapName } from './storage/CustomMapStore';
+import { EditorDraftStore, UNSAVED_DRAFT_ID } from './storage/EditorDraftStore';
 import { EditorOverlay } from './ui/EditorOverlay';
 import { EndOverlay } from './ui/EndOverlay';
 import { LobbyOverlay } from './ui/LobbyOverlay';
@@ -235,6 +236,7 @@ function bootstrap(): void {
   const sound = new SoundEngine();
   const speechBubbles = new SpeechBubbles(appRoot);
   const customMapStore = new CustomMapStore();
+  const draftStore = new EditorDraftStore();
 
   // Mode & world/editor/match state
   let appMode: AppMode = 'setup';
@@ -1082,8 +1084,8 @@ function bootstrap(): void {
     }
   };
 
-  const saveEditorMap = (): void => {
-    if (!editorSession) return;
+  const saveEditorMap = (): boolean => {
+    if (!editorSession) return false;
     editorSession.commitStroke();
     if (!editorSession.mapId) {
       editorSession.mapId = generateMapId();
@@ -1094,12 +1096,37 @@ function bootstrap(): void {
     const saved = customMapStore.saveMap(mapData);
     if (saved.ok) {
       editorSession.dirty = false;
+      draftStore.clear();
       refreshSetupCustomMaps(selectedSetupCustomMapId);
       editorOverlay.showToast('Saved!');
-    } else {
-      editorOverlay.showToast(saved.error, true);
+      return true;
     }
+    editorOverlay.showToast(saved.error, true);
+    return false;
   };
+
+  /** Autosave unsaved editor work to the draft slot (no-op when clean). */
+  const saveEditorDraft = (): void => {
+    if (!editorSession?.dirty) return;
+    editorSession.commitStroke();
+    draftStore.save(editorSession.toCustomMapData(editorSession.mapId ?? UNSAVED_DRAFT_ID));
+  };
+
+  /** Every discard of the live editor session goes through here so dirty work survives as a draft. */
+  const dropEditorSession = (): void => {
+    saveEditorDraft();
+    editorSession = null;
+  };
+
+  window.addEventListener('beforeunload', (e) => {
+    if (!editorSession?.dirty) return;
+    saveEditorDraft();
+    e.preventDefault();
+    e.returnValue = '';
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') saveEditorDraft();
+  });
 
   const applyPostWeaponSelect = (weaponId?: WeaponId): void => {
     const view = session?.view ?? null;
@@ -1459,6 +1486,33 @@ function bootstrap(): void {
     fromCustomMapId?: string | null,
     initialToast?: { msg: string; isError?: boolean },
   ): void => {
+    const reusesLive =
+      editorSession !== null &&
+      (fromCustomMapId === undefined ||
+        (typeof fromCustomMapId === 'string' && editorSession.mapId === fromCustomMapId));
+    const draft = reusesLive ? null : draftStore.load();
+    if (draft) {
+      editorOverlay.askChoice(
+        `Resume your unsaved map \u201C${draft.map.name}\u201D?`,
+        [
+          { id: 'resume', label: 'Resume', primary: true },
+          { id: 'discard', label: 'Discard' },
+        ],
+        (id) => {
+          if (id === 'resume') {
+            const resumed = EditorSession.fromCustomMap(draft.map, draft.grid);
+            if (draft.map.id === UNSAVED_DRAFT_ID) resumed.mapId = null;
+            resumed.dirty = true;
+            editorSession = resumed;
+            enterEditorMode();
+          } else {
+            draftStore.clear();
+            enterEditorMode(fromCustomMapId, initialToast);
+          }
+        },
+      );
+      return;
+    }
     cancelSilentAutoRejoin();
     sound.updateChargeHum(false, 0);
     disposeUnitVisuals();
@@ -1757,7 +1811,7 @@ function bootstrap(): void {
   const startNewRandomIsland = (): void => {
     if (!lastMatchConfig) return;
     clearCustomMapMatchTemplate();
-    editorSession = null;
+    dropEditorSession();
     const nextConfig = cloneMatchConfig(lastMatchConfig);
     delete nextConfig.customMapId;
     delete nextConfig.customMapName;
@@ -1783,7 +1837,7 @@ function bootstrap(): void {
     clearMatchSession();
     clearNetBanner();
     lobbyRoomActive = false;
-    editorSession = null;
+    dropEditorSession();
     paused = false;
     matchOverShown = false;
     wasCpuThinking = false;
@@ -1991,7 +2045,7 @@ function bootstrap(): void {
       }
 
       clearCustomMapMatchTemplate();
-      editorSession = null;
+      dropEditorSession();
       startMatch(config);
     },
     onOpenEditor: () => {
@@ -2040,7 +2094,7 @@ function bootstrap(): void {
     onDeleteCustomMap: (mapId) => {
       customMapStore.deleteMap(mapId);
       if (editorSession && editorSession.mapId === mapId) {
-        editorSession = null;
+        dropEditorSession();
       }
       if (selectedSetupCustomMapId === mapId) {
         selectedSetupCustomMapId = null;
@@ -2361,7 +2415,29 @@ function bootstrap(): void {
       };
       startMatch(matchConfig, editorSession.grid.clone());
     },
-    onBackToSetup: () => returnToSetup(),
+    onBackToSetup: () => {
+      if (!editorSession?.dirty) {
+        returnToSetup();
+        return;
+      }
+      editorOverlay.askChoice(
+        'You have unsaved changes.',
+        [
+          { id: 'save', label: 'Save', primary: true },
+          { id: 'discard', label: 'Discard' },
+          { id: 'cancel', label: 'Cancel' },
+        ],
+        (id) => {
+          if (id === 'save') {
+            if (saveEditorMap()) returnToSetup();
+          } else if (id === 'discard') {
+            draftStore.clear();
+            if (editorSession) editorSession.dirty = false;
+            returnToSetup();
+          }
+        },
+      );
+    },
   });
 
   const matchHud = new MatchHud(appRoot, {

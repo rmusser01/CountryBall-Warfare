@@ -1151,6 +1151,37 @@ export class EditorOverlay {
     }, TOAST_DURATION_MS);
   }
 
+  /** In-page modal with one button per choice; removes itself, then reports the choice. */
+  askChoice(
+    message: string,
+    choices: readonly { id: string; label: string; primary?: boolean }[],
+    onChoice: (id: string) => void,
+  ): void {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'overlay-backdrop';
+    const card = document.createElement('div');
+    card.className = 'panel-card modal-card';
+    const text = document.createElement('p');
+    text.textContent = message;
+    card.appendChild(text);
+    const actions = document.createElement('div');
+    actions.className = 'pause-actions';
+    for (const c of choices) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = c.primary ? 'btn btn-primary btn-lg' : 'btn btn-lg';
+      btn.textContent = c.label;
+      btn.addEventListener('click', () => {
+        if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
+        onChoice(c.id);
+      });
+      actions.appendChild(btn);
+    }
+    card.appendChild(actions);
+    backdrop.appendChild(card);
+    this.parent.appendChild(backdrop);
+  }
+
   private clearToastTimer(): void {
     if (this.toastTimer !== null) {
       clearTimeout(this.toastTimer);

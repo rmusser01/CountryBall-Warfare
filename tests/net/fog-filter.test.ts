@@ -112,12 +112,12 @@ describe('FogFilter', () => {
     expect(snap.shotgunShotsLeft).toBe(2);
     expect(snap.activeTool).toBeNull();
 
-    // Own ammo preserved; opponent ammo redacted to {}; totalHp accurate
+    // Own ammo preserved; opponent ammo redacted to {}; enemy totalHp hidden
     expect(snap.teams[0].ammo.bazooka).toBe(Infinity);
     expect(snap.teams[0].ammo.grenade).toBeGreaterThan(0);
     expect(snap.teams[1].ammo).toEqual({});
     expect(snap.teams[0].totalHp).toBe(engine.getTeamTotalHp(0));
-    expect(snap.teams[1].totalHp).toBe(engine.getTeamTotalHp(1));
+    expect(snap.teams[1].totalHp).toBeNull();
 
     // Snapshot validates cleanly through Protocol.parseServerMessage
     const wire = JSON.stringify({
@@ -667,5 +667,34 @@ describe('FogFilter', () => {
     const invalidCells = new Uint8Array(expectedLen).fill(3);
     const invalidB64 = encodeBase64(encodeVoxelsRle(invalidCells));
     expect(decodeFogGridRle(invalidB64, expectedLen)).toBeNull();
+  });
+});
+
+describe('team snapshot fog hiding', () => {
+  it('hides enemy totalHp and nextUnitCursor under fog but keeps the viewer team', () => {
+    const engine = makeFogEngine(true);
+    engine.phase = 'ACTING';
+    engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
+    const snap = buildTeamSnapshot(engine, 0);
+    expect(snap.teams[0].totalHp).toBe(engine.getTeamTotalHp(0));
+    expect(snap.teams[0].nextUnitCursor).toBe(engine.teams[0].nextUnitCursor);
+    expect(snap.teams[1].totalHp).toBeNull();
+    expect(snap.teams[1].nextUnitCursor).toBeNull();
+    expect(parseServerMessage(JSON.stringify({ type: 'match_tick', tick: 1, snapshot: snap, events: [] })).ok).toBe(true);
+  });
+
+  it('sends every team total when fog is off or the match is over', () => {
+    const off = makeFogEngine(false);
+    expect(buildTeamSnapshot(off, 0).teams[1].totalHp).toBe(off.getTeamTotalHp(1));
+    const over = makeFogEngine(true);
+    over.phase = 'MATCH_OVER';
+    expect(buildTeamSnapshot(over, 0).teams[1].nextUnitCursor).toBe(over.teams[1].nextUnitCursor);
+  });
+
+  it('rejects a non-number, non-null team totalHp', () => {
+    const engine = makeFogEngine(false);
+    const snap = buildTeamSnapshot(engine, 0) as unknown as { teams: { totalHp: unknown }[] };
+    snap.teams[1].totalHp = 'lots';
+    expect(parseServerMessage(JSON.stringify({ type: 'match_tick', tick: 1, snapshot: snap, events: [] })).ok).toBe(false);
   });
 });

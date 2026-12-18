@@ -117,8 +117,10 @@ export interface TeamSnapshot {
   isCpu: boolean;
   cpuDifficulty: CpuDifficulty;
   ammo: Partial<Record<WeaponId, number>>;
-  nextUnitCursor: number;
-  totalHp: number;
+  /** null = hidden by fog (enemy team). */
+  nextUnitCursor: number | null;
+  /** null = hidden by fog (enemy team). */
+  totalHp: number | null;
 }
 
 export interface FilteredMatchSnapshot {
@@ -1154,8 +1156,8 @@ function validateSnapshot(raw: unknown): raw is FilteredMatchSnapshot {
       typeof team.color !== 'string' ||
       typeof team.isCpu !== 'boolean' ||
       !isCpuDifficulty(team.cpuDifficulty) ||
-      !isFiniteNumber(team.nextUnitCursor) ||
-      !isFiniteNumber(team.totalHp)
+      (team.nextUnitCursor !== null && !isFiniteNumber(team.nextUnitCursor)) ||
+      (team.totalHp !== null && !isFiniteNumber(team.totalHp))
     ) {
       return false;
     }

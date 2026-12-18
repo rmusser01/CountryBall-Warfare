@@ -425,6 +425,7 @@ export interface TeamState {
   isCpu: boolean;
   cpuDifficulty: CpuDifficulty;
   ammo: Record<WeaponId, number>;
+  /** -1 on a fogged client means unknown (enemy team); the sim never produces -1. */
   nextUnitCursor: number;
 }
 

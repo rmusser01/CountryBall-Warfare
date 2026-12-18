@@ -2096,7 +2096,7 @@ export class EffectsRenderer {
           this.spawnBatSwingVfx(event.pos, event.dir);
           break;
         case 'UNIT_DAMAGED':
-          this.spawnDamagePopupVfx(event.pos, event.damage);
+          this.spawnDamagePopupVfx(event.pos, event.damage, event.source);
           break;
         case 'HOLY_CHOIR':
           this.spawnHolyChoirVfx(event.pos);
@@ -2452,7 +2452,7 @@ export class EffectsRenderer {
     });
   }
 
-  private spawnDamagePopupVfx(pos: Vec3, damage: number): void {
+  private spawnDamagePopupVfx(pos: Vec3, damage: number, source: string): void {
     const amount = Math.max(1, Math.round(damage));
     if (typeof document === 'undefined') return;
 
@@ -2471,7 +2471,7 @@ export class EffectsRenderer {
     ctx.strokeStyle = '#141414';
     const label = `-${amount}`;
     ctx.strokeText(label, 64, 34);
-    ctx.fillStyle = '#ff3b30';
+    ctx.fillStyle = source === 'poison' ? '#3ddc84' : '#ff3b30';
     ctx.fillText(label, 64, 34);
 
     const texture = new THREE.CanvasTexture(canvas);

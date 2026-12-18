@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { UNIT_START_HP } from '../sim/game/Types';
 
 const PLATE_WIDTH = 256;
 const PLATE_HEIGHT = 96;
@@ -27,6 +28,38 @@ function drawRoundedRectPath(
   ctx.closePath();
 }
 
+export interface HealthBarLayout {
+  scale: number;
+  fill: number;
+  ghost: number;
+  ticks: number[];
+  critical: boolean;
+}
+
+const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
+
+/** Pure bar geometry (fractions of bar width); no DOM/three usage. */
+export function healthBarLayout(hp: number, ghostHp: number): HealthBarLayout {
+  const scale = Math.max(UNIT_START_HP, hp, ghostHp);
+  const ticks: number[] = [];
+  for (let v = 10; v < scale; v += 10) ticks.push(v / scale);
+  return {
+    scale,
+    fill: clamp01(hp / scale),
+    ghost: clamp01(Math.max(hp, ghostHp) / scale),
+    ticks,
+    critical: hp > 0 && hp < 25,
+  };
+}
+
+const FLASH_S = 0.15;
+const HOLD_S = 1.0;
+const SHRINK_S = 0.3;
+const BAR_X = 10;
+const BAR_W = 170;
+const BAR_Y = 52;
+const BAR_H = 24;
+
 /**
  * Billboarded 256×96 canvas sprite displaying a countryball's crisp outlined name,
  * HP readout, and team-color pill. Re-bakes (and strictly disposes the previous
@@ -42,6 +75,9 @@ export class NameplateSprite {
 
   private lastHp: number;
   private lastActive: boolean;
+  private ghostStart = 0;
+  private dropAt = -Infinity;
+  private animating = false;
   private disposed = false;
 
   constructor(name: string, hp: number, teamColor: string) {
@@ -50,7 +86,7 @@ export class NameplateSprite {
     this.lastHp = Math.round(hp);
     this.lastActive = false;
 
-    this.texture = this.bakeTexture(this.lastHp, this.lastActive);
+    this.texture = this.bakeTexture(this.lastHp, this.lastHp, false, this.lastActive);
     this.material = new THREE.SpriteMaterial({
       map: this.texture,
       transparent: true,
@@ -62,7 +98,12 @@ export class NameplateSprite {
     this.sprite.scale.set(SPRITE_WORLD_WIDTH, SPRITE_WORLD_HEIGHT, 1);
   }
 
-  private bakeTexture(roundedHp: number, isActive: boolean): THREE.CanvasTexture {
+  private bakeTexture(
+    roundedHp: number,
+    ghostHp: number,
+    flash: boolean,
+    isActive: boolean,
+  ): THREE.CanvasTexture {
     const canvas = document.createElement('canvas');
     canvas.width = PLATE_WIDTH;
     canvas.height = PLATE_HEIGHT;
@@ -87,40 +128,39 @@ export class NameplateSprite {
     ctx.fillStyle = isActive ? '#fff4b8' : '#ffffff';
     ctx.fillText(displayName, PLATE_WIDTH * 0.5, 26);
 
-    // Team-color HP pill along bottom half
-    const pillW = isActive ? 140 : 126;
-    const pillH = 38;
-    const pillX = (PLATE_WIDTH - pillW) * 0.5;
-    const pillY = 49;
-
-    // Active highlight halo
+    // Ticked health bar with white flash / yellow ghost for the lost chunk
+    const L = healthBarLayout(roundedHp, ghostHp);
     if (isActive) {
-      drawRoundedRectPath(ctx, pillX - 4, pillY - 4, pillW + 8, pillH + 8, 22);
+      drawRoundedRectPath(ctx, BAR_X - 4, BAR_Y - 4, BAR_W + 8, BAR_H + 8, 12);
       ctx.fillStyle = '#ffd166';
       ctx.fill();
     }
-
-    // Pill fill & thick ink border
-    drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, 19);
-    ctx.fillStyle = this.teamColor;
+    drawRoundedRectPath(ctx, BAR_X, BAR_Y, BAR_W, BAR_H, 8);
+    ctx.fillStyle = '#2a2a2a';
     ctx.fill();
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = flash ? '#ffffff' : '#ffd166';
+    ctx.fillRect(BAR_X, BAR_Y, BAR_W * L.ghost, BAR_H);
+    ctx.fillStyle = L.critical ? '#ff2d2d' : this.teamColor;
+    ctx.fillRect(BAR_X, BAR_Y, BAR_W * L.fill, BAR_H);
+    ctx.fillStyle = 'rgba(20, 20, 20, 0.6)';
+    for (const t of L.ticks) ctx.fillRect(BAR_X + BAR_W * t - 1, BAR_Y, 2, BAR_H);
+    ctx.restore();
+    drawRoundedRectPath(ctx, BAR_X, BAR_Y, BAR_W, BAR_H, 8);
     ctx.lineWidth = 4;
     ctx.strokeStyle = '#141414';
     ctx.stroke();
 
-    // Subtle top sheen inside pill
-    drawRoundedRectPath(ctx, pillX + 6, pillY + 4, pillW - 12, 10, 5);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
-    ctx.fill();
-
-    // Outlined HP number
-    const hpLabel = `${Math.max(0, roundedHp)} HP`;
-    ctx.font = '900 22px "Trebuchet MS", "Arial Black", system-ui, sans-serif';
+    // Outlined HP number right of the bar
+    const hpLabel = `${Math.max(0, roundedHp)}`;
+    ctx.font = '900 26px "Trebuchet MS", "Arial Black", system-ui, sans-serif';
+    ctx.textAlign = 'left';
     ctx.lineWidth = 5;
     ctx.strokeStyle = '#141414';
-    ctx.strokeText(hpLabel, PLATE_WIDTH * 0.5, pillY + pillH * 0.5 + 1);
+    ctx.strokeText(hpLabel, BAR_X + BAR_W + 10, BAR_Y + BAR_H * 0.5 + 1);
     ctx.fillStyle = '#ffffff';
-    ctx.fillText(hpLabel, PLATE_WIDTH * 0.5, pillY + pillH * 0.5 + 1);
+    ctx.fillText(hpLabel, BAR_X + BAR_W + 10, BAR_Y + BAR_H * 0.5 + 1);
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -131,22 +171,35 @@ export class NameplateSprite {
   }
 
   /**
-   * Re-bake the nameplate canvas texture ONLY when Math.round(hp) or isActive changes,
-   * disposing the replaced CanvasTexture immediately to prevent GPU leaks.
+   * Re-bake on HP/active change, and every frame only while the flash/ghost
+   * animation runs. Disposes the replaced CanvasTexture immediately.
    */
-  update(hp: number, isActive: boolean): void {
+  update(hp: number, isActive: boolean, now: number): void {
     if (this.disposed) return;
 
     const roundedHp = Math.round(hp);
-    if (roundedHp === this.lastHp && isActive === this.lastActive) {
-      return;
+    const changed = roundedHp !== this.lastHp || isActive !== this.lastActive;
+    if (roundedHp < this.lastHp) {
+      // keep the highest ghost if a previous drop is still animating
+      this.ghostStart = this.animating ? Math.max(this.ghostStart, this.lastHp) : this.lastHp;
+      this.dropAt = now;
     }
-
     this.lastHp = roundedHp;
     this.lastActive = isActive;
 
+    const age = now - this.dropAt;
+    const animNow = this.ghostStart > roundedHp && age < FLASH_S + HOLD_S + SHRINK_S;
+    if (!changed && !animNow && !this.animating) return;
+    this.animating = animNow;
+
+    let ghostHp = roundedHp;
+    if (animNow) {
+      const shrink = clamp01((age - FLASH_S - HOLD_S) / SHRINK_S);
+      ghostHp = roundedHp + (this.ghostStart - roundedHp) * (1 - shrink);
+    }
+
     const previousTexture = this.texture;
-    const nextTexture = this.bakeTexture(roundedHp, isActive);
+    const nextTexture = this.bakeTexture(roundedHp, ghostHp, animNow && age < FLASH_S, isActive);
     this.texture = nextTexture;
     this.material.map = nextTexture;
     this.material.needsUpdate = true;

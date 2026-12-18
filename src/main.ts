@@ -1112,6 +1112,31 @@ function bootstrap(): void {
     draftStore.save(editorSession.toCustomMapData(editorSession.mapId ?? UNSAVED_DRAFT_ID));
   };
 
+  // Save / Discard / Cancel when the editor has unsaved edits, then run proceed
+  const confirmLeaveEditor = (proceed: () => void): void => {
+    if (!editorSession?.dirty) {
+      proceed();
+      return;
+    }
+    editorOverlay.askChoice(
+      'You have unsaved changes.',
+      [
+        { id: 'save', label: 'Save', primary: true },
+        { id: 'discard', label: 'Discard' },
+        { id: 'cancel', label: 'Cancel' },
+      ],
+      (id) => {
+        if (id === 'save') {
+          if (saveEditorMap()) proceed();
+        } else if (id === 'discard') {
+          draftStore.clear();
+          if (editorSession) editorSession.dirty = false;
+          proceed();
+        }
+      },
+    );
+  };
+
   /** Every discard of the live editor session goes through here so dirty work survives as a draft. */
   const dropEditorSession = (): void => {
     saveEditorDraft();
@@ -2371,22 +2396,25 @@ function bootstrap(): void {
         editorOverlay.showToast(imported.error, true);
         return;
       }
-      editorSession = EditorSession.fromCustomMap(imported.map, imported.grid);
-      editorSession.radius = editorCreativeFly ? creativeRadius : orbitRadius;
-      refreshSetupCustomMaps(selectedSetupCustomMapId);
-      const preset = ensureBoardSize(editorSession.mapSize, editorSession.waterLevel);
-      diorama.mesher.setBiome(editorSession.biome);
-      editorSession.grid.markAllDirty();
-      diorama.mesher.syncDirtyChunks(editorSession.grid);
-      diorama.setWaterLevel(editorSession.waterLevel, true);
-      recenterEditorCamera({
-        x: preset.sizeX * 0.5,
-        y: Math.max(10, editorSession.waterLevel + 4),
-        z: preset.sizeZ * 0.5,
+      // Importing replaces the session: never silently discard unsaved edits
+      confirmLeaveEditor(() => {
+        editorSession = EditorSession.fromCustomMap(imported.map, imported.grid);
+        editorSession.radius = editorCreativeFly ? creativeRadius : orbitRadius;
+        refreshSetupCustomMaps(selectedSetupCustomMapId);
+        const preset = ensureBoardSize(editorSession.mapSize, editorSession.waterLevel);
+        diorama.mesher.setBiome(editorSession.biome);
+        editorSession.grid.markAllDirty();
+        diorama.mesher.syncDirtyChunks(editorSession.grid);
+        diorama.setWaterLevel(editorSession.waterLevel, true);
+        recenterEditorCamera({
+          x: preset.sizeX * 0.5,
+          y: Math.max(10, editorSession.waterLevel + 4),
+          z: preset.sizeZ * 0.5,
+        });
+        editorHoverHit = null;
+        editorFlattenY = null;
+        editorOverlay.showToast(`Imported "${imported.map.name}"!`);
       });
-      editorHoverHit = null;
-      editorFlattenY = null;
-      editorOverlay.showToast(`Imported "${imported.map.name}"!`);
     },
     onPlayMap: () => {
       if (!editorSession) return;
@@ -2415,29 +2443,7 @@ function bootstrap(): void {
       };
       startMatch(matchConfig, editorSession.grid.clone());
     },
-    onBackToSetup: () => {
-      if (!editorSession?.dirty) {
-        returnToSetup();
-        return;
-      }
-      editorOverlay.askChoice(
-        'You have unsaved changes.',
-        [
-          { id: 'save', label: 'Save', primary: true },
-          { id: 'discard', label: 'Discard' },
-          { id: 'cancel', label: 'Cancel' },
-        ],
-        (id) => {
-          if (id === 'save') {
-            if (saveEditorMap()) returnToSetup();
-          } else if (id === 'discard') {
-            draftStore.clear();
-            if (editorSession) editorSession.dirty = false;
-            returnToSetup();
-          }
-        },
-      );
-    },
+    onBackToSetup: () => confirmLeaveEditor(returnToSetup),
   });
 
   const matchHud = new MatchHud(appRoot, {

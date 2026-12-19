@@ -1,6 +1,6 @@
 # Particle fire & gas — design
 
-Status: approved by the owner on 2026-12-19, revised the same day after a pre-build review.
+Status: approved by the owner on 2026-12-19, revised the same day after two pre-build reviews.
 Branch `feat/particle-fx`, built on the trial branch `spike/particle-fire` (commit ca581d5)
 and stacked on PR #5 (`feat/fire-gas`).
 
@@ -22,27 +22,27 @@ about 1.23 blocks. The ground that burns you looks safe.
 ## How far fire reaches
 
 Damage is checked from the ember to the ball's **centre**: 3D distance ≤
-`FIRE_EMBER_BURN_RADIUS` (1.65). Both heights are measured above the top of the block they
-stand on:
-- An ember rests 0.1 above it.
-- A ball's centre rests `UNIT_COLLISION_RADIUS` (1.2) above it.
+`FIRE_EMBER_BURN_RADIUS` (1.65). An ember rests 0.1 above the block top it lies on.
 
-So a ball standing on block-top height `sy` is burned when
-`hypot(dx, dz, sy + 1.2 - ember.y) ≤ 1.65`. That gives these sideways reaches:
+Where a ball's centre rests decides everything. The sim (`resolveLandingY` in
+`PhysicsStepper.ts`) rests a ball on the highest block it overlaps within
+`UNIT_COLLISION_RADIUS` (1.2) sideways, at `blockTop + sqrt(1.44 − h²)`. Here `h` is the
+sideways distance to that block. On flat ground that is 1.2 above the top, but near a step or
+ledge the ball perches on the edge. So:
 
-| Ball stands on | Sideways reach |
-|---|---|
-| The ember's own level | ≈ 1.23 |
-| One block lower | ≈ 1.65 |
-| Two blocks lower | ≈ 1.38 |
-| A step up, or three or more blocks lower | 0 |
+- on flat ground fire reaches about 1.23 sideways;
+- next to a step up, balls perch on the step and only about 1 square block burns;
+- an ember that slid against a wall burns almost nothing (about 0.05 square blocks);
+- known limit: a ball perched more than 3 blocks above the ground beneath it (the side of a
+  tall pillar, a bridge edge) can be burned with no flame drawn below it.
 
-This "standing ball" test is what decides where flames are drawn.
+A ball drowns when its centre is below the water, so a ball standing on shallow underwater
+ground can still burn.
 
 ## Goals
 
 - Every burning ember fills its burn area with flames that sit on the blocks. The burn area is
-  the ground where a standing ball would be burned, per the table above. Overlapping areas merge
+  the ground where a ball resting there would be burned (see above). Overlapping areas merge
   into one sheet. A visible gap is truly safe.
 - Smoke rises from the whole burning area.
 - Napalm canister shatter is a particle burst (flash, burning droplets with trails, sparks, smoke).
@@ -53,7 +53,8 @@ This "standing ball" test is what decides where flames are drawn.
 ## Non-goals
 
 - The poison super (Wave 4) is not wired into the game; it gets no particles now.
-- No change to sim, damage, durations or the network protocol. This is render-only.
+- No change to sim behaviour, damage, durations or the network protocol. Render-only, apart from
+  exporting one existing sim constant.
 - No GPU-simulated particles and no particle library.
 
 ## Anti-goals
@@ -87,29 +88,42 @@ This "standing ball" test is what decides where flames are drawn.
   Keep the gas shell mesh (it marks the boundary) and the gas release ring.
 - **Burn spots.**
   1. Pick a random point within 1.65 sideways of the ember.
-  2. Look down that block column from the ember's own block-top level to 2 blocks below it, and
-     take the first solid block with air above it. Never look upward: a step up is never burned,
-     and a cave roof is never chosen.
-  3. Keep the spot only if a ball standing there would be burned (the standing-ball test above)
-     and the ground is above the water level.
+  2. Find the ground there by looking down that block column, from the ember's own block-top
+     level to 2 blocks below it. Never look upward, so a cave roof is never chosen. No ground
+     found: no flame.
+  3. Work out where a ball standing there would rest, with the sim's rule above, checking
+     blocks from one level above the ember down to 3 below.
+  4. Keep the spot only if that ball would be burned and would not be drowned.
+  5. Draw the flame on the ground, or on the water surface if the ground is under water
+     (burning oil on water).
+  6. A table-driven test compares this against real simulated ball drops, so the drawing
+     cannot drift from the physics.
 - **Burn-out.** Embers hurt at full strength until they vanish, so their last second is still
   a full flame carpet; the flames just shrink as life runs out. There is no separate
   sparse "smolder" look.
-- **Falling embers.** An ember in the air (`grounded` false) is drawn as a compact fireball at
-  its position, with no ground snapping.
-- **Gas haze.** Puffs spawn at random points inside 0.8 × the cloud ellipsoid (radius × 0.8
-  sideways, × 0.72 × 0.8 vertically). Points inside solid blocks are skipped, and puffs drift
-  slowly. That keeps the haze, sprite edges included, inside the shell and out of the ground.
-  Their alpha is scaled by `gasCloudOpacityScale(turnEndsLeft)`. The shell stays exactly on the
-  damage ellipsoid.
+- **Core flame.** Every ember, grounded or falling, always shows a small flame at its own
+  position. Otherwise an ember against a wall (which burns almost nothing) or in the air would
+  look extinguished. This is the one place a flame is drawn where a ball cannot stand.
+- **Gas haze.**
+  - Spawning: puffs spawn at random points inside the cloud ellipsoid shrunk by 1.5 units, a
+    sprite's radius plus drift. That keeps the haze, sprite edges included, inside the shell.
+    Points inside solid blocks or under water are skipped.
+  - Movement: puffs have no buoyancy. While the cloud is still drifting with the wind, puffs
+    move with it, so they don't trail behind. This is the one sim file touched: the existing
+    `GAS_WIND_DRIFT_FACTOR` is exported, nothing else changes.
+  - Look: alpha is scaled by `gasCloudOpacityScale(turnEndsLeft)`. The shell stays exactly on
+    the damage ellipsoid.
 - **Fog.**
   - Particles are emitted only for embers and clouds the viewer can currently see. Particles
     already emitted finish their short life (under about 3 s) after a hazard goes out of sight.
     That only shows what the same viewer just saw, so it is accepted.
-  - When the viewing team changes (shared-screen hot-seat), all particles are cleared at once.
-- **Near-camera safety.** The sprite shader caps a sprite's on-screen size and fades sprites
-  out within about 2 units of the camera. This covers the first-person view (camera 0.35 above
-  the ball's centre), whether inside a gas cloud or next to fire.
+  - When the viewing team changes (shared-screen hot-seat), all particles are cleared at once,
+    alpha included so no 1-pixel dots remain. The visible clouds' haze is then pre-filled at
+    once instead of rebuilding over 2 s, so it doesn't blink every turn.
+- **Near-camera safety.** The sprite shader caps a sprite's on-screen size at 15% of the
+  screen height and fades sprites out within about 2 units of the camera. This covers the
+  first-person view (camera 0.35 above the ball's centre), whether inside a gas cloud or next
+  to fire. One density constant scales every emission rate, as a knob for slow machines.
 - **Draw order.** The water draws at `renderOrder` 2 and writes no depth, so the particles draw
   after it: gas 3, smoke 4, fire 5.
 - **Hard caps.**
@@ -136,4 +150,5 @@ This "standing ball" test is what decides where flames are drawn.
 - A full Napalm Strike plus two gas clouds on the slowest LAN machine. The headless check
   uses a software renderer, so it cannot judge frame rate.
 - First-person view (V) standing inside a gas cloud and next to burning ground.
+- If the slow machine struggles, the density constant is the knob to turn down.
 - Whether the flame carpet now reads as "this whole area burns".

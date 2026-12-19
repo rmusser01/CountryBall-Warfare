@@ -19,6 +19,7 @@ export const FIRE_EMBER_BURN_DAMAGE = 4;
 export const FIRE_EMBER_BURN_COOLDOWN = 0.35;
 export const FIRE_EMBER_SLIDE_KNOCKBACK = 6.5;
 export const GAS_CLOUD_RADIUS = 5.5;
+/** Drift/settle window after release, not the cloud's lifespan (that is GAS_CLOUD_TURN_ENDS). */
 export const GAS_CLOUD_LIFETIME = 3.2;
 export const POISON_TICK_DAMAGE = 5;
 /** A cloud hurts balls inside it at this many turn ends (the throw turn's end counts). */
@@ -57,17 +58,25 @@ export function hazardFocusPoint(
   embers: readonly { pos: Vec3 }[],
   clouds: readonly { pos: Vec3; life: number }[],
 ): Vec3 | null {
-  const pts = [...embers.map((e) => e.pos), ...clouds.filter((c) => c.life > 0).map((c) => c.pos)];
-  if (pts.length === 0) return null;
   let sx = 0;
   let sy = 0;
   let sz = 0;
-  for (const p of pts) {
-    sx += p.x;
-    sy += p.y;
-    sz += p.z;
+  let n = 0;
+  for (const e of embers) {
+    sx += e.pos.x;
+    sy += e.pos.y;
+    sz += e.pos.z;
+    n++;
   }
-  return { x: sx / pts.length, y: sy / pts.length, z: sz / pts.length };
+  for (const c of clouds) {
+    if (c.life <= 0) continue;
+    sx += c.pos.x;
+    sy += c.pos.y;
+    sz += c.pos.z;
+    n++;
+  }
+  if (n === 0) return null;
+  return { x: sx / n, y: sy / n, z: sz / n };
 }
 
 export interface HazardStepCallbacks {

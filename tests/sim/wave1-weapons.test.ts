@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GAS_CLOUD_RADIUS, type HazardSystem } from '../../src/sim/game/HazardSystem';
+import { GAS_CLOUD_RADIUS, isInsideGasCloud, type HazardSystem } from '../../src/sim/game/HazardSystem';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
   FIXED_DT,
@@ -557,7 +557,7 @@ describe('Wave 1 Arsenal MatchEngine Simulation', () => {
       expect(events.some((e) => e.type === 'EXPLOSION')).toBe(false);
       expect(grid.isSolid(Math.floor(enemy.pos.x), 16, Math.floor(enemy.pos.z))).toBe(true);
 
-      // Enemy poisoned: took initial -5 from gas cloud AND -5 at TURN_END = 90 HP
+      // Enemy poisoned: both 5s (cloud + poison) land at TURN_END = 90 HP
       expect(enemy.poisoned).toBe(true);
       expect(enemy.hp).toBe(90);
       expect(engine.stats.totalDamageByTeam[active.teamIndex]).toBe(5);
@@ -616,6 +616,18 @@ describe('Wave 1 Arsenal MatchEngine Simulation', () => {
       // The same cloud never re-poisons
       engine.step(IDLE, FIXED_DT);
       expect(enemy.poisoned).toBe(false);
+
+      // Cured but still inside a cloud with turns left: the cloud itself still hurts (-5), poison does not return
+      const insideCloud = engine.gasClouds.find((c) => c.turnEndsLeft > 0);
+      expect(insideCloud).toBeDefined();
+      expect(isInsideGasCloud(insideCloud!, enemy.pos)).toBe(true);
+      const hpInside = enemy.hp;
+      engine.skipTurn();
+      expect(enemy.hp).toBe(hpInside - 5);
+      expect(enemy.poisoned).toBe(false);
+      for (let i = 0; i < 300 && engine.phase !== 'ACTING'; i++) {
+        engine.step(IDLE, FIXED_DT);
+      }
 
       // Next TURN_END must NOT tick poison damage (move out of the cloud: poison-only check)
       const hpAfterCure = enemy.hp;

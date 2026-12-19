@@ -3317,29 +3317,6 @@ export class MatchEngine implements MatchView {
       },
       onGasPoison: (unit, amount, _cloudPos, ownerTeamIndex) => {
         if (!unit.alive || unit.frozen) return;
-        if (amount > 0) {
-          unit.hp = Math.max(1, unit.hp - amount);
-          unit.hurtTimer = 0.6;
-          unit.eyeState = 'hurt';
-          if (
-            ownerTeamIndex >= 0 &&
-            ownerTeamIndex < this.stats.totalDamageByTeam.length &&
-            ownerTeamIndex !== unit.teamIndex
-          ) {
-            this.stats.totalDamageByTeam[ownerTeamIndex] += amount;
-          }
-          if (amount > this.stats.biggestSingleHit.damage) {
-            this.stats.biggestSingleHit = { unitName: unit.name, damage: amount };
-          }
-          this.events.push({
-            type: 'UNIT_DAMAGED',
-            unitId: unit.id,
-            pos: { ...unit.pos },
-            damage: amount,
-            killed: false,
-            source: 'poison',
-          });
-        }
         this.events.push({
           type: 'POISON_TICK',
           unitId: unit.id,

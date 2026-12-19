@@ -366,7 +366,7 @@ describe('HazardSystem', () => {
     expect(hs.hasActiveHazards()).toBe(false);
   });
 
-  it('applies gas cloud poison only once per unit per cloud, drifts with wind, and floors initial poison damage at 1 HP', () => {
+  it('applies gas cloud poison only once per unit per cloud, drifts with wind, and never damages on entry', () => {
     const hs = new HazardSystem();
     const { callbacks, onGasPoison } = makeCallbacks();
 

@@ -1907,6 +1907,39 @@ button.tp-head {
   z-index: 15;
 }
 
+.radar-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 15;
+}
+
+.radar-arrow {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.radar-glyph {
+  font-size: 28px;
+  line-height: 1;
+  color: #4ade80;
+  -webkit-text-stroke: 1.5px #111827;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.radar-distance {
+  margin-top: 2px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: rgba(17, 24, 39, 0.8);
+  color: #4ade80;
+  font-size: 12px;
+  font-weight: 700;
+}
+
 .speech-bubble {
   position: absolute;
   transform: translate(-50%, -100%);
@@ -3248,4 +3281,8 @@ button.tp-head {
   background: rgba(21, 128, 61, 0.86);
   border-color: #86efac;
   color: #ffffff;
+}
+
+.arsenal-item[hidden] {
+  display: none;
 }

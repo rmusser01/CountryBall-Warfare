@@ -594,14 +594,24 @@ describe('EffectsRenderer', () => {
     ) as THREE.Group;
     expect(cloud).toBeDefined();
     expect(cloud.scale.y / cloud.scale.x).toBeCloseTo(GAS_CLOUD_VERTICAL_SCALE, 3);
+    // World-space shell edge is exactly the damage ellipsoid, whatever the pulse is
+    expect(cloud.scale.x).not.toBeCloseTo(5.5, 2);
+    const shellMesh = cloud.children.find((c) => c.name === 'gas-cloud-shell') as THREE.Mesh;
+    expect(cloud.scale.x * shellMesh.scale.x).toBeCloseTo(5.5, 3);
+    expect(cloud.scale.y * shellMesh.scale.y).toBeCloseTo(5.5 * GAS_CLOUD_VERTICAL_SCALE, 3);
+    expect(cloud.scale.z * shellMesh.scale.z).toBeCloseTo(5.5, 3);
+    // Visible from inside the cloud
+    expect((shellMesh.material as THREE.Material).side).toBe(THREE.BackSide);
     const inner = (cloud.children[0] as THREE.Mesh).material as THREE.MeshBasicMaterial;
     expect(inner.opacity).toBeCloseTo(0.36 * 0.6);
     const shells = cloud.children.filter((c) => c.name === 'gas-cloud-shell');
     expect(shells.length).toBe(1);
     expect(shells[0].position.length()).toBe(0);
-    expect(shells[0].scale.x).toBe(1);
-    expect(shells[0].scale.y).toBe(1);
-    expect(shells[0].scale.z).toBe(1);
+    // no lobe pokes outside the damage ellipsoid
+    for (const c of cloud.children) {
+      if (c.name === 'gas-cloud-shell') continue;
+      expect(c.position.length() + c.scale.x).toBeLessThanOrEqual(1.0001);
+    }
   });
 
   it('each gas cloud shell fades with its own turns left', () => {
@@ -910,6 +920,23 @@ describe('EffectsRenderer', () => {
     expect(ember.visible).toBe(true);
     expect(ember.children.filter((c) => c.name === 'fire-flame-layer').length).toBe(3);
     expect(ember.children.filter((c) => c.name === 'fire-ground-glow').length).toBe(1);
+    fx.dispose();
+  });
+
+  it('the ground glow is only shown under grounded embers', () => {
+    const engine = new MatchEngine(createTestConfig(), createFlatGrid(14));
+    const fx = new EffectsRenderer();
+    pushEmber(engine, 'e0', { x: 40, y: 20, z: 40 });
+    pushEmber(engine, 'e1', { x: 44, y: 15.1, z: 40 });
+    (engine.fireEmbers[0] as { grounded: boolean }).grounded = false;
+    fx.syncEntities(engine, 1, false, null);
+    const hazards = fx.group.getObjectByName('hazards') as THREE.Group;
+    const glowOf = (n: string) =>
+      (hazards.getObjectByName(n) as THREE.Group).children.find(
+        (c) => c.name === 'fire-ground-glow',
+      )!;
+    expect(glowOf('fire-ember-0').visible).toBe(false);
+    expect(glowOf('fire-ember-1').visible).toBe(true);
     fx.dispose();
   });
 

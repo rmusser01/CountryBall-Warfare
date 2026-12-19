@@ -119,6 +119,7 @@ interface GasCloudPoolEntry {
   outerMat: THREE.MeshBasicMaterial;
   innerMat: THREE.MeshBasicMaterial;
   shellMat: THREE.MeshBasicMaterial;
+  shell: THREE.Mesh;
 }
 
 interface MineVisual {
@@ -636,6 +637,8 @@ export class EffectsRenderer {
           transparent: true,
           opacity: 0.12,
           depthWrite: false,
+          // BackSide: still veils the view from inside the cloud, outlines it from outside
+          side: THREE.BackSide,
         }),
       );
       const cloudGroup = new THREE.Group();
@@ -644,7 +647,8 @@ export class EffectsRenderer {
       for (let j = 0; j < cloudLobeOffsets.length; j++) {
         const [ox, oy, oz, r] = cloudLobeOffsets[j];
         const lobe = new THREE.Mesh(this.unitSphereGeo, j === 0 ? innerMat : outerMat);
-        lobe.position.set(ox, oy, oz);
+        // 0.85: keeps every lobe (offset + radius) inside the unit damage ellipsoid
+        lobe.position.set(ox * 0.85, oy * 0.85, oz * 0.85);
         lobe.scale.setScalar(r);
         cloudGroup.add(lobe);
       }
@@ -652,7 +656,7 @@ export class EffectsRenderer {
       const shell = new THREE.Mesh(this.unitSphereGeo, shellMat);
       shell.name = 'gas-cloud-shell';
       cloudGroup.add(shell);
-      this.gasCloudPool.push({ group: cloudGroup, outerMat, innerMat, shellMat });
+      this.gasCloudPool.push({ group: cloudGroup, outerMat, innerMat, shellMat, shell });
       this.hazardGroup.add(cloudGroup);
     }
 
@@ -1022,6 +1026,7 @@ export class EffectsRenderer {
       }
       entry.glow.material = look.smoldering ? this.matEmberSmolder : this.matEmberGlow;
       entry.glow.scale.setScalar(1.1 * look.glowOpacity);
+      entry.glow.visible = ember.grounded;
 
       if (
         this.fireAmbientLive < MAX_FIRE_SMOKE_PUFFS &&
@@ -1057,6 +1062,8 @@ export class EffectsRenderer {
       const scaleXZ = cloud.radius * pulse;
       entry.group.scale.set(scaleXZ, scaleXZ * GAS_CLOUD_VERTICAL_SCALE, scaleXZ);
       entry.group.rotation.y = time * 0.35 + phase * 6.28;
+      // cancel the pulse so the drawn edge is exactly the damage ellipsoid
+      entry.shell.scale.setScalar(1 / pulse);
 
       const fade = gasCloudOpacityScale(cloud.turnEndsLeft);
       entry.outerMat.opacity = 0.26 * fade;

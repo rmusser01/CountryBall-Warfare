@@ -80,8 +80,8 @@ describe('burn spots', () => {
       { name: 'step up', g: wallTerrain(), ex: 40.5, h: 15 },
       { name: 'wall', g: wallTerrain(), ex: 40.02, h: 15 },
       { name: 'stairs', g: heights((x) => 15 - Math.max(0, x - 40)), ex: 40.5, h: 15 },
-      { name: 'pillar 1', g: heights((x, z) => (x === 40 && z === 40 ? 16 : 15)), ex: 40.5, h: 15 },
-      { name: 'pillar 2', g: heights((x, z) => (x === 40 && z === 40 ? 16 : 14)), ex: 40.5, h: 14 },
+      { name: 'pillar 1', g: heights((x, z) => (x === 40 && z === 40 ? 16 : 15)), ex: 40.5, h: 16 },
+      { name: 'pillar 2', g: heights((x, z) => (x === 40 && z === 40 ? 16 : 14)), ex: 40.5, h: 16 },
       { name: 'cave roof', g: flat(), ex: 40.5, h: 15 },
     ];
     solidAt(cases[8].g, 19, 37, 44);

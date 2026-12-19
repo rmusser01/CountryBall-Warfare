@@ -1923,20 +1923,27 @@ button.tp-head {
 }
 
 .radar-glyph {
-  font-size: 28px;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: rgba(17, 24, 39, 0.88);
+  border: 2px solid #4ade80;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  font-size: 20px;
   line-height: 1;
   color: #4ade80;
-  -webkit-text-stroke: 1.5px #111827;
-  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
 }
 
 .radar-distance {
-  margin-top: 2px;
-  padding: 1px 6px;
+  margin-top: 3px;
+  padding: 1px 7px;
   border-radius: 8px;
-  background: rgba(17, 24, 39, 0.8);
+  border: 1px solid #4ade80;
+  background: rgba(17, 24, 39, 0.88);
   color: #4ade80;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
 }
 

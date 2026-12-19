@@ -10,6 +10,7 @@ import { encodeBase64, encodeVoxelsRle } from '../../src/sim/editor/CustomMapFor
 import { FOG_EXPLORED, FOG_UNEXPLORED, FOG_VISIBLE, FogOfWar } from '../../src/sim/game/FogOfWar';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
+  FIXED_DT,
   VoxelMaterial,
   type FireEmberState,
   type GasCloudState,
@@ -714,4 +715,24 @@ describe('team snapshot fog hiding', () => {
     expect(filterTeamEvents(engine, events, 1)).toEqual(events);
   });
 
+});
+
+describe('radar scan snapshot', () => {
+  const idle = { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false };
+  it('is sent to the active team only', () => {
+    const engine = makeFogEngine(true);
+    for (let i = 0; i < 300 && engine.phase !== 'ACTING'; i++) engine.step(idle, FIXED_DT);
+    expect(engine.phase).toBe('ACTING');
+    engine.selectWeapon('radar');
+    engine.step({ ...idle, fireHeld: true }, FIXED_DT);
+    const active = engine.activeTeamIndex;
+    const other = 1 - active;
+    expect(buildTeamSnapshot(engine, active).radarScan!.pings.length).toBeGreaterThanOrEqual(1);
+    const hiddenSnap = buildTeamSnapshot(engine, other);
+    expect(hiddenSnap.radarScan).toBeNull();
+    const json = JSON.stringify(hiddenSnap);
+    expect(json).not.toContain('"bearing"');
+    expect(json).not.toContain('"pings"');
+    expect(buildTeamSnapshot(engine, -1).radarScan).toBeNull();
+  });
 });

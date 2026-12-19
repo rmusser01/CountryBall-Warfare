@@ -408,6 +408,7 @@ export class OnlineMatchSession implements ActiveMatchSession {
     ) {
       return false;
     }
+    if (weapon === 'radar' && this.remoteView.radarScan !== null) return false;
     const localIdx = this.remoteView.getLocalTeamIndex();
     const localTeam =
       localIdx !== null

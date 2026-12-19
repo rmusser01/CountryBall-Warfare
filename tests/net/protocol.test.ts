@@ -100,6 +100,7 @@ function makeSnapshot(overrides: Partial<FilteredMatchSnapshot> = {}): FilteredM
     damageMultiplier: 1,
     doubleDamageUsedThisTurn: false,
     homingTarget: null,
+    radarScan: null,
     winnerTeamIndex: null,
     isDraw: false,
     stats: {
@@ -848,4 +849,34 @@ describe('parseServerMessage', () => {
     expect(parse({ ...cloud, turnEndsLeft: 9 })).toBe(false);
   });
 
+});
+
+describe('snapshot radarScan validation', () => {
+  const ok = (radarScan: unknown) =>
+    parseServerMessage(
+      JSON.stringify({
+        type: 'match_tick',
+        tick: 10,
+        snapshot: makeSnapshot({ radarScan: radarScan as never }),
+        events: [],
+      }),
+    ).ok;
+  const origin = { x: 1, y: 2, z: 3 };
+  it('accepts null and a valid scan', () => {
+    expect(ok(null)).toBe(true);
+    expect(ok({ origin, pings: [{ bearing: 0.1, distance: 30 }] })).toBe(true);
+  });
+  it('rejects malformed scans', () => {
+    expect(ok('x')).toBe(false);
+    expect(ok({ origin, pings: 'x' })).toBe(false);
+    expect(ok({ origin, pings: Array.from({ length: 65 }, () => ({ bearing: 0, distance: 10 })) })).toBe(false);
+    expect(ok({ origin, pings: [{ bearing: null, distance: 10 }] })).toBe(false); // NaN serializes as null
+    expect(ok({ origin, pings: [{ bearing: 0, distance: -1 }] })).toBe(false);
+    expect(ok({ origin: { x: 1 }, pings: [] })).toBe(false);
+  });
+  it('rejects a missing radarScan', () => {
+    const snap = makeSnapshot() as unknown as Record<string, unknown>;
+    delete snap.radarScan;
+    expect(parseServerMessage(JSON.stringify({ type: 'match_tick', tick: 10, snapshot: snap, events: [] })).ok).toBe(false);
+  });
 });

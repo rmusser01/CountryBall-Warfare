@@ -570,6 +570,9 @@ export class RemoteMatchView implements MatchView {
     this.damageMultiplier = snapshot.damageMultiplier;
     this.doubleDamageUsedThisTurn = snapshot.doubleDamageUsedThisTurn;
     this.homingTarget = snapshot.homingTarget ? cloneVec3(snapshot.homingTarget) : null;
+    this.radarScan = snapshot.radarScan
+      ? { origin: cloneVec3(snapshot.radarScan.origin), pings: snapshot.radarScan.pings.map((p) => ({ ...p })) }
+      : null;
     this.winnerTeamIndex = snapshot.winnerTeamIndex;
     this.isDraw = snapshot.isDraw;
     this.stats = {

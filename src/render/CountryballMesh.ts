@@ -260,7 +260,7 @@ export function createSmoothOutlineMesh(
 }
 
 /**
- * Renders one of the 16 canon `/r/polandball` characters with procedural MS-Paint flag textures,
+ * Renders one of the canon `/r/polandball` characters with procedural MS-Paint flag textures,
  * beveled smooth-normal ink outlines, expressive white-only eyes, signature accessories,
  * squash-and-stretch wobble locomotion, team ground ring, and floating active diamond indicator.
  */
@@ -1142,6 +1142,217 @@ export class CountryballMesh {
           group.add(horn);
         }
 
+        this.bodyGroup.add(group);
+        break;
+      }
+
+      case 'montera': {
+        // Spain: matador hat, flattened black crown with a round lobe on each side + gold trim
+        const group = new THREE.Group();
+        group.name = 'acc-montera';
+        group.position.set(0, 2.28, -0.02);
+        const blackMat = toon(0x1a1a1a);
+        const goldMat = toon(0xd4a017);
+        const crown = new THREE.SphereGeometry(0.7, 18, 12);
+        crown.scale(1.1, 0.45, 0.85);
+        addPart(group, crown, blackMat, [0, 0.05, 0]);
+        for (const side of [-1, 1]) {
+          addPart(group, new THREE.SphereGeometry(0.3, 12, 10), blackMat, [side * 0.78, 0.08, 0]);
+          addPart(group, new THREE.SphereGeometry(0.07, 8, 6), goldMat, [side * 0.78, 0.08, 0.28]);
+        }
+        const trim = addPart(group, new THREE.TorusGeometry(0.7, 0.045, 8, 24), goldMat, [0, -0.12, 0], [Math.PI * 0.5, 0, 0]);
+        trim.scale.set(1.1, 0.85, 1);
+        this.bodyGroup.add(group);
+        break;
+      }
+
+      case 'sombrero': {
+        // Mexico: wide straw brim + cone crown + red/green band, tilted back so the brim clears the eyes
+        const group = new THREE.Group();
+        group.name = 'acc-sombrero';
+        group.position.set(0, 2.2, -0.05);
+        group.rotation.set(-0.15, 0, 0);
+        const strawMat = toon(0xe2b84a);
+        addPart(group, new THREE.CylinderGeometry(1.5, 1.5, 0.05, 28), strawMat, [0, 0, 0]);
+        addPart(group, new THREE.ConeGeometry(0.5, 0.7, 20), strawMat, [0, 0.38, 0]);
+        addPart(group, new THREE.CylinderGeometry(0.52, 0.56, 0.1, 20), toon(0xce1126), [0, 0.1, 0]);
+        addPart(group, new THREE.CylinderGeometry(0.5, 0.52, 0.06, 20), toon(0x006847), [0, 0.18, 0]);
+        this.bodyGroup.add(group);
+        break;
+      }
+
+      case 'tulip_clogs': {
+        // Netherlands: red tulip side-mounted like the plunger + a pair of wooden clogs under the ball
+        const group = new THREE.Group();
+        group.name = 'acc-tulip_clogs';
+        const tulip = new THREE.Group();
+        tulip.position.set(1.1, 1.5, -0.35);
+        tulip.rotation.set(-0.25, 0.2, -0.58);
+        const stemMat = toon(0x3a7d22);
+        const petalMat = toon(0xe0245e);
+        addPart(tulip, new THREE.CylinderGeometry(0.04, 0.04, 1.1, 8), stemMat, [0, 0, 0]);
+        const leaf = new THREE.SphereGeometry(0.14, 8, 6);
+        leaf.scale(0.5, 2.2, 0.2);
+        addPart(tulip, leaf, stemMat, [0.12, -0.2, 0], [0, 0, -0.5]);
+        for (let i = 0; i < 4; i++) {
+          const a = (i * Math.PI) / 2;
+          const petal = new THREE.SphereGeometry(0.17, 10, 8);
+          petal.scale(0.7, 1.3, 0.55);
+          addPart(tulip, petal, petalMat, [Math.sin(a) * 0.1, 0.66, Math.cos(a) * 0.1], [Math.cos(a) * 0.25, 0, -Math.sin(a) * 0.25]);
+        }
+        group.add(tulip);
+        const clogMat = toon(0xf2c14e);
+        for (const side of [-1, 1]) {
+          const clog = new THREE.SphereGeometry(0.2, 12, 8);
+          clog.scale(0.9, 0.6, 1.8);
+          addPart(group, clog, clogMat, [side * 0.45, 0.1, 0.15]);
+        }
+        this.bodyGroup.add(group);
+        break;
+      }
+
+      case 'army_knife': {
+        // Switzerland: red handle with white cross + open steel blade, side-mounted like the plunger
+        const group = new THREE.Group();
+        group.name = 'acc-army_knife';
+        group.position.set(1.15, 1.45, -0.35);
+        group.rotation.set(-0.25, 0.2, -0.58);
+        addPart(group, new THREE.BoxGeometry(0.34, 1.2, 0.2), toon(0xda291c), [0, 0, 0]);
+        const crossMat = toon(0xffffff);
+        addPart(group, new THREE.BoxGeometry(0.2, 0.05, 0.02), crossMat, [0, 0.35, 0.11], [0, 0, 0], false);
+        addPart(group, new THREE.BoxGeometry(0.05, 0.2, 0.02), crossMat, [0, 0.35, 0.11], [0, 0, 0], false);
+        const blade = new THREE.Group();
+        blade.position.set(0, 0.6, 0);
+        blade.rotation.set(0, 0, -0.9);
+        addPart(blade, new THREE.BoxGeometry(0.2, 0.85, 0.04), toon(0xc9ced6), [0, 0.42, 0]);
+        group.add(blade);
+        this.bodyGroup.add(group);
+        break;
+      }
+
+      case 'laurel': {
+        // Greece: ring of green leaves around the top of the head, tied with gold at the back
+        const group = new THREE.Group();
+        group.name = 'acc-laurel';
+        const leafMat = toon(0x6b8e23);
+        const radius = 1.04;
+        const y = 1.95;
+        const count = 15;
+        for (let i = 0; i < count; i++) {
+          const a = -2.6 + (i * 5.2) / (count - 1); // leaves span the front and sides, gap at the back (a = ±π)
+          const leaf = new THREE.SphereGeometry(0.12, 8, 6);
+          leaf.scale(0.9, 0.5, 2.4);
+          addPart(group, leaf, leafMat, [Math.sin(a) * radius, y + (i % 2) * 0.06, Math.cos(a) * radius], [0, a + Math.PI * 0.5 + (i % 2 ? 0.3 : -0.3), 0]);
+        }
+        const goldMat = toon(0xd4a017);
+        addPart(group, new THREE.SphereGeometry(0.1, 8, 6), goldMat, [0, y, -radius]);
+        addPart(group, new THREE.BoxGeometry(0.1, 0.4, 0.03), goldMat, [-0.08, y - 0.22, -radius - 0.02], [0, 0, 0.2]);
+        addPart(group, new THREE.BoxGeometry(0.1, 0.4, 0.03), goldMat, [0.08, y - 0.22, -radius - 0.02], [0, 0, -0.2]);
+        this.bodyGroup.add(group);
+        break;
+      }
+
+      case 'fez': {
+        // Turkey: red truncated cone with a black tassel cord draped over one side
+        const group = new THREE.Group();
+        group.name = 'acc-fez';
+        const redMat = toon(0xc8102e);
+        const blackMat = toon(0x111111);
+        addPart(group, new THREE.CylinderGeometry(0.42, 0.5, 0.7, 20), redMat, [0, 2.55, 0]);
+        addPart(group, new THREE.SphereGeometry(0.06, 8, 6), blackMat, [0, 2.92, 0]);
+        // cord runs over the top edge and down the +x side onto the head
+        addPart(group, new THREE.CylinderGeometry(0.02, 0.02, 0.6, 6), blackMat, [0.7, 2.2, 0.1], [0, 0, 1.04]);
+        addPart(group, new THREE.CylinderGeometry(0.05, 0.08, 0.28, 8), blackMat, [1.02, 1.95, 0.1], [0, 0, 0.5]);
+        this.bodyGroup.add(group);
+        break;
+      }
+
+      case 'nemes': {
+        // Egypt: striped headcloth over the top and back, cheek lappets, gold uraeus on the brow
+        const group = new THREE.Group();
+        group.name = 'acc-nemes';
+        const goldMat = toon(0xe8b923);
+        const blueMat = toon(0x1d3f9a);
+        const R = 1.3;
+        const capEnd = Math.PI * 0.36; // top cap (all round) ends above the eyes
+        const backEnd = Math.PI * 0.55; // back half-shell hangs lower
+        const bands = 8;
+        for (let i = 0; i < bands; i++) {
+          const mat = i % 2 === 0 ? goldMat : blueMat;
+          const t0 = (i * backEnd) / bands;
+          const t1 = ((i + 1) * backEnd) / bands;
+          const full = t1 <= capEnd;
+          const geom = new THREE.SphereGeometry(R, 24, 3, full ? 0 : Math.PI, full ? Math.PI * 2 : Math.PI, t0, t1 - t0);
+          addPart(group, geom, mat, [0, 1.2, -0.05]);
+        }
+        for (const side of [-1, 1]) {
+          addPart(group, new THREE.BoxGeometry(0.12, 0.9, 0.4), goldMat, [side * 1.3, 1.35, 0.3]);
+          for (const sy of [0.95, 1.35, 1.75]) {
+            addPart(group, new THREE.BoxGeometry(0.14, 0.1, 0.42), blueMat, [side * 1.3, sy, 0.3], [0, 0, 0], false);
+          }
+        }
+        addPart(group, new THREE.SphereGeometry(0.1, 8, 6), goldMat, [0, 1.9, 1.08]);
+        addPart(group, new THREE.ConeGeometry(0.06, 0.2, 8), goldMat, [0, 2.02, 1.08]);
+        this.bodyGroup.add(group);
+        break;
+      }
+
+      case 'cricket_bat': {
+        // India: willow blade, round handle and blue grip, side-mounted like the plunger
+        const group = new THREE.Group();
+        group.name = 'acc-cricket_bat';
+        group.position.set(1.1, 1.4, -0.35);
+        group.rotation.set(-0.25, 0.2, -0.58);
+        const willowMat = toon(0xe8c88a);
+        addPart(group, new THREE.BoxGeometry(0.36, 0.95, 0.08), willowMat, [0, -0.1, 0]);
+        addPart(group, new THREE.BoxGeometry(0.06, 0.8, 0.04), willowMat, [0, -0.05, 0.06], [0, 0, 0], false);
+        addPart(group, new THREE.CylinderGeometry(0.05, 0.05, 0.55, 10), willowMat, [0, 0.64, 0]);
+        addPart(group, new THREE.CylinderGeometry(0.07, 0.07, 0.32, 10), toon(0x1e3a8a), [0, 0.8, 0]);
+        this.bodyGroup.add(group);
+        break;
+      }
+
+      case 'cork_hat': {
+        // Australia: outback hat with corks dangling on strings around the front and sides of the brim
+        const group = new THREE.Group();
+        group.name = 'acc-cork_hat';
+        group.position.set(0, 2.2, -0.05);
+        const hatMat = toon(0x8b5a2b);
+        const corkMat = toon(0xc8a26a);
+        const stringMat = toon(0x3b2a1a);
+        const brimR = 1.3;
+        addPart(group, new THREE.CylinderGeometry(brimR, brimR, 0.06, 28), hatMat, [0, 0, 0]);
+        addPart(group, new THREE.CylinderGeometry(0.58, 0.65, 0.5, 20), hatMat, [0, 0.28, 0]);
+        for (let i = 0; i < 5; i++) {
+          const a = (-80 + i * 40) * (Math.PI / 180);
+          const px = Math.sin(a) * brimR;
+          const pz = Math.cos(a) * brimR;
+          addPart(group, new THREE.CylinderGeometry(0.01, 0.01, 0.32, 4), stringMat, [px, -0.19, pz], [0, 0, 0], false);
+          addPart(group, new THREE.CylinderGeometry(0.07, 0.07, 0.17, 8), corkMat, [px, -0.43, pz]);
+        }
+        this.bodyGroup.add(group);
+        break;
+      }
+
+      case 'headset': {
+        // South Korea: gaming headset, band over the top, RGB-ringed cups and a mic boom curving to the mouth
+        const group = new THREE.Group();
+        group.name = 'acc-headset';
+        const darkMat = toon(0x222222);
+        const rgbMat = basic(0x22d3ee);
+        addPart(group, new THREE.TorusGeometry(1.33, 0.07, 8, 28, Math.PI), darkMat, [0, 1.3, 0]);
+        for (const side of [-1, 1]) {
+          addPart(group, new THREE.CylinderGeometry(0.35, 0.35, 0.22, 16), darkMat, [side * 1.33, 1.3, 0], [0, 0, Math.PI * 0.5]);
+          addPart(group, new THREE.TorusGeometry(0.26, 0.04, 6, 20), rgbMat, [side * 1.46, 1.3, 0], [0, Math.PI * 0.5, 0], false);
+        }
+        const boom = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(-1.4, 1.1, 0.2),
+          new THREE.Vector3(-1.3, 0.9, 0.75),
+          new THREE.Vector3(-0.95, 0.85, 1.2),
+          new THREE.Vector3(-0.6, 0.85, 1.38),
+        ]);
+        addPart(group, new THREE.TubeGeometry(boom, 16, 0.035, 6), darkMat, [0, 0, 0], [0, 0, 0], false);
+        addPart(group, new THREE.SphereGeometry(0.08, 8, 6), darkMat, [-0.6, 0.85, 1.38]);
         this.bodyGroup.add(group);
         break;
       }

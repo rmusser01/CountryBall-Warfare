@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import * as THREE from 'three';
-import { ROSTER } from '../../src/sim/game/Roster';
+import { ROSTER, getNationDef } from '../../src/sim/game/Roster';
 import { EyeState, UNIT_COLLISION_RADIUS, UnitState } from '../../src/sim/game/Types';
 import {
   getBoxFlagMaterials,
@@ -382,7 +382,48 @@ describe('Smooth-normal beveled outlines', () => {
   });
 });
 
+const NEW_IDS = ['spain', 'mexico', 'netherlands', 'switzerland', 'greece', 'turkey', 'egypt', 'india', 'australia', 'south_korea'];
+
 describe('CountryballMesh', () => {
+  it('builds a named prop for each new nation, and the prop fades with the ball', () => {
+    for (const id of NEW_IDS) {
+      const nation = getNationDef(id);
+      const mesh = new CountryballMesh(id, '#e63946');
+      const prop = mesh.root.getObjectByName(`acc-${nation.accessory}`);
+      expect(prop, id).toBeDefined();
+      const mats: THREE.Material[] = [];
+      prop!.traverse((o) => { if ((o as THREE.Mesh).isMesh) mats.push((o as THREE.Mesh).material as THREE.Material); });
+      expect(mats.length, id).toBeGreaterThan(0);
+      mesh.sync(makeUnitState(id), false, 0, 0.35);
+      for (const m of mats) expect(m.opacity, id).toBeLessThanOrEqual(0.36);
+      mesh.dispose();
+    }
+  });
+
+  it('new props stay below the top hat and never block the eyes', () => {
+    const uk = new CountryballMesh('uk', '#e63946');
+    uk.root.updateMatrixWorld(true);
+    const hatTop = new THREE.Box3().setFromObject(uk.root.getObjectByName('acc-tophat')!).max.y;
+    uk.dispose();
+    const ray = new THREE.Raycaster();
+    const dirs = [new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0.57, 0.82)]; // front, 35° above
+    for (const id of NEW_IDS) {
+      const mesh = new CountryballMesh(id, '#e63946');
+      mesh.root.updateMatrixWorld(true);
+      const prop = mesh.root.getObjectByName(`acc-${getNationDef(id).accessory}`)!;
+      expect(new THREE.Box3().setFromObject(prop).max.y, id).toBeLessThanOrEqual(hatTop + 0.05);
+      for (const x of [-0.36, 0.36]) {
+        const eye = prop.parent!.localToWorld(new THREE.Vector3(x, 1.35, 1.18));
+        for (const dir of dirs) {
+          ray.set(eye.clone().addScaledVector(dir, 10), dir.clone().negate());
+          const blocking = ray.intersectObject(prop, true).filter((h) => h.distance < 10 - 0.23);
+          expect(blocking, `${id} eye ${x} from ${dir.y > 0 ? 'above' : 'front'}`).toHaveLength(0);
+        }
+      }
+      mesh.dispose();
+    }
+  });
+
   it('constructs all 26 nations, syncs all EyeStates/opacity/alive, and preserves shared flag textures on dispose', () => {
     const toonGrad = getToonGradientMap();
     const gradDisposeSpy = vi.spyOn(toonGrad, 'dispose');

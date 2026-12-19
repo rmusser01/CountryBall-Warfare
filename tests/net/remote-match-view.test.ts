@@ -352,6 +352,7 @@ describe('RemoteMatchView', () => {
       life: 3.0,
       maxLife: 3.2,
       affectedUnitIds: [],
+      turnEndsLeft: 4,
     };
 
     const view = new RemoteMatchView();
@@ -1469,4 +1470,45 @@ describe('LocalMatchSession', () => {
 
     session.dispose();
   });
+
+  it('hazard focus ignores settled gas clouds', () => {
+    const settled: GasCloudState = {
+      id: 'g1',
+      ownerTeamIndex: 0,
+      pos: { x: 25, y: 14, z: 25 },
+      radius: 5.5,
+      life: 0,
+      maxLife: 3.2,
+      affectedUnitIds: [],
+      turnEndsLeft: 2,
+    };
+    const view = new RemoteMatchView();
+    view.applyMatchInit(
+      makeRleMatchInit(makeFlatGrid(), makeSnapshot({ gasClouds: [settled] }), { snapshotTick: 10 }),
+    );
+    expect(view.getHazardFocusPoint()).toBeNull();
+    view.applyTick({
+      type: 'match_tick',
+      tick: 11,
+      snapshot: makeSnapshot({
+        gasClouds: [settled],
+        fireEmbers: [
+          {
+            id: 'e1',
+            ownerTeamIndex: 0,
+            pos: { x: 17, y: 14, z: 20 },
+            vel: { x: 0, y: 0, z: 0 },
+            life: 2,
+            maxLife: 3,
+            grounded: true,
+            lastScorchedKey: null,
+            burnCooldowns: {},
+          },
+        ],
+      }),
+      events: [],
+    });
+    expect(view.getHazardFocusPoint()!.x).toBe(17);
+  });
+
 });

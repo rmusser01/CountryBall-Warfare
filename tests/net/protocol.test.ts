@@ -821,4 +821,31 @@ describe('parseServerMessage', () => {
       ).ok,
     ).toBe(false);
   });
+
+  it('accepts a gas cloud with turnEndsLeft and rejects one without', () => {
+    const cloud = {
+      id: 'g1',
+      ownerTeamIndex: 0,
+      pos: { x: 25, y: 14, z: 25 },
+      radius: 5.5,
+      life: 3,
+      maxLife: 3.2,
+      affectedUnitIds: [] as string[],
+      turnEndsLeft: 3,
+    };
+    const parse = (c: object) =>
+      parseServerMessage(
+        JSON.stringify({
+          type: 'match_tick',
+          tick: 1,
+          snapshot: makeSnapshot({ gasClouds: [c as never] }),
+          events: [],
+        }),
+      ).ok;
+    expect(parse(cloud)).toBe(true);
+    const { turnEndsLeft: _omit, ...missing } = cloud;
+    expect(parse(missing)).toBe(false);
+    expect(parse({ ...cloud, turnEndsLeft: 9 })).toBe(false);
+  });
+
 });

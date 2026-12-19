@@ -429,7 +429,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     maxSpeed: 36,
     shotsPerTurn: 1,
     retreatSeconds: 0,
-    tip: 'Bouncing gas canister ([G] 1–5s fuse). Poisons foes for -5 HP each turn.',
+    tip: 'Bouncing gas canister ([G] 1–5s fuse). Cloud lingers 3 turns: poisons anyone who enters, -5 HP to anyone inside at each turn end.',
   },
   sticky_clay: {
     id: 'sticky_clay',

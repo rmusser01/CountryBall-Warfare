@@ -815,7 +815,8 @@ describe('Authoritative Multiplayer Server Integration', () => {
     const { mapJson, grid: originalGrid } = buildTwoIslandCustomMap({ bridge: true });
     p1.send({ type: 'set_custom_map', mapJson });
     await p2.waitForNext((m) => m.type === 'room_state' && m.customMapSummary !== null);
-    p1.send({ type: 'update_room_config', turnSeconds: 45 });
+    // Pinned seed: a random one can end the match on P1's opening shot, so team 1's turn never comes
+    p1.send({ type: 'update_room_config', turnSeconds: 45, seed: 'a66e8ce1' });
     p1.send({ type: 'update_team_roster', nations: ['poland'] });
     p2.send({ type: 'update_team_roster', nations: ['usa'] });
     p2.send({ type: 'set_ready', ready: true });

@@ -9,11 +9,14 @@ import {
   FIRE_EMBER_BURN_COOLDOWN,
   FIRE_EMBER_BURN_DAMAGE,
   FIRE_EMBER_SLIDE_KNOCKBACK,
+  FIRE_EMBER_LIFETIME,
   GAS_CLOUD_LIFETIME,
   GAS_CLOUD_RADIUS,
+  GAS_CLOUD_TURN_DAMAGE,
+  GAS_CLOUD_VERTICAL_SCALE,
+  isInsideGasCloud,
   HazardSystem,
   MAX_ACTIVE_FIRE_EMBERS,
-  POISON_TICK_DAMAGE,
   type HazardStepCallbacks,
 } from '../../src/sim/game/HazardSystem';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
@@ -207,8 +210,8 @@ describe('HazardSystem', () => {
     }
     expect(charredCount).toBeGreaterThan(0);
 
-    // Step another 3 seconds — all embers should expire
-    for (let i = 0; i < 180; i++) {
+    // Step the rest of 6.5 s total — all embers should expire
+    for (let i = 0; i < Math.round(6.5 / FIXED_DT) - 90; i++) {
       hs.step(FIXED_DT, grid, [], [], 2, { x: 8, z: 0 }, callbacks);
     }
     expect(hs.fireEmbers).toHaveLength(0);
@@ -363,8 +366,7 @@ describe('HazardSystem', () => {
     expect(hs.hasActiveHazards()).toBe(false);
   });
 
-  it('applies gas cloud poison only once per unit per cloud, drifts with wind, and floors initial poison damage at 1 HP', () => {
-    const grid = new VoxelGrid();
+  it('applies gas cloud poison only once per unit per cloud, drifts with wind, and never damages on entry', () => {
     const hs = new HazardSystem();
     const { callbacks, onGasPoison } = makeCallbacks();
 
@@ -379,7 +381,7 @@ describe('HazardSystem', () => {
     expect(hs.gasClouds[0].life).toBe(GAS_CLOUD_LIFETIME);
 
     const startX = hs.gasClouds[0].pos.x;
-    hs.step(FIXED_DT, grid, [healthy, lowHp, oneHp, farUnit], [], 6, { x: 10, z: 0 }, callbacks);
+    hs.stepGasClouds(FIXED_DT, [healthy, lowHp, oneHp, farUnit], { x: 10, z: 0 }, callbacks);
 
     // Drifts gently with wind
     expect(hs.gasClouds[0].pos.x).toBeGreaterThan(startX);
@@ -388,14 +390,15 @@ describe('HazardSystem', () => {
     expect(lowHp.poisoned).toBe(true);
     expect(oneHp.poisoned).toBe(true);
     expect(farUnit.poisoned).toBe(false);
+    expect([healthy.hp, lowHp.hp, oneHp.hp]).toEqual([50, 3, 1]);
 
     expect(onGasPoison).toHaveBeenCalledTimes(3);
-    expect(onGasPoison).toHaveBeenCalledWith(healthy, POISON_TICK_DAMAGE, expect.any(Object), 1);
-    expect(onGasPoison).toHaveBeenCalledWith(lowHp, 2, expect.any(Object), 1);
+    expect(onGasPoison).toHaveBeenCalledWith(healthy, 0, expect.any(Object), 1);
+    expect(onGasPoison).toHaveBeenCalledWith(lowHp, 0, expect.any(Object), 1);
     expect(onGasPoison).toHaveBeenCalledWith(oneHp, 0, expect.any(Object), 1);
 
     // Stepping again does NOT re-apply poison from the same cloud
-    hs.step(FIXED_DT, grid, [healthy, lowHp, oneHp, farUnit], [], 6, { x: 10, z: 0 }, callbacks);
+    hs.stepGasClouds(FIXED_DT, [healthy, lowHp, oneHp, farUnit], { x: 10, z: 0 }, callbacks);
     expect(onGasPoison).toHaveBeenCalledTimes(3);
   });
 
@@ -426,7 +429,130 @@ describe('HazardSystem', () => {
     expect(dead.hp).toBe(0);
 
     expect(onTick).toHaveBeenCalledTimes(2);
-    expect(onTick).toHaveBeenCalledWith(normal, 5);
-    expect(onTick).toHaveBeenCalledWith(nearFloor, 3);
+    expect(onTick).toHaveBeenCalledWith(normal, 5, null);
+    expect(onTick).toHaveBeenCalledWith(nearFloor, 3, null);
+  });
+
+  it('fire embers burn about 6 s', () => {
+    expect(FIRE_EMBER_LIFETIME).toBe(6);
+    const grid = new VoxelGrid();
+    fillFlatSurface(grid, 10, 80, 10, 80, 9, VoxelMaterial.GRASS);
+    const hs = new HazardSystem();
+    const { callbacks } = makeCallbacks();
+    hs.spawnFireBurst({ x: 40.5, y: 12.0, z: 40.5 }, 4, 0, createRng('six-sec'));
+    const wind = { x: 0, z: 0 };
+    for (let i = 0; i < Math.round(5.6 / FIXED_DT); i++) hs.step(FIXED_DT, grid, [], [], 2, wind, callbacks);
+    expect(hs.fireEmbers).toHaveLength(4);
+    for (let i = 0; i < Math.round(6.4 / FIXED_DT) - Math.round(5.6 / FIXED_DT); i++) {
+      hs.step(FIXED_DT, grid, [], [], 2, wind, callbacks);
+    }
+    expect(hs.fireEmbers).toHaveLength(0);
+  });
+
+  describe('turn-end gas', () => {
+    const at = { x: 40, y: 11, z: 40 };
+
+    it('a gas cloud lasts exactly 4 turn ends and hurts balls inside at each', () => {
+      const hs = new HazardSystem();
+      hs.spawnGasCloud(at, 1);
+      const inside = makeUnit({ id: 'in', hp: 100, pos: at });
+      const outside = makeUnit({ id: 'out', hp: 100, pos: { x: 80, y: 11, z: 80 } });
+      const onTick = vi.fn();
+      const expectedHp = [95, 90, 85, 80];
+      const turnEndsLeft = [3, 2, 1, 0];
+      for (let i = 0; i < 4; i++) {
+        hs.applyTurnEndPoisonTicks([inside, outside], onTick);
+        expect(inside.hp).toBe(expectedHp[i]);
+        expect(hs.gasClouds[0]?.turnEndsLeft ?? 0).toBe(turnEndsLeft[i]);
+        expect(hs.gasClouds).toHaveLength(i < 3 ? 1 : 0);
+      }
+      hs.applyTurnEndPoisonTicks([inside, outside], onTick);
+      expect(inside.hp).toBe(80);
+      expect(outside.hp).toBe(100);
+      expect(onTick).toHaveBeenCalledTimes(4);
+      expect(onTick).toHaveBeenCalledWith(inside, GAS_CLOUD_TURN_DAMAGE, { ownerTeamIndex: 1, damage: 5 });
+    });
+
+    it('a poisoned ball inside a cloud gets one combined tick, floored at 1 HP', () => {
+      const hs = new HazardSystem();
+      hs.spawnGasCloud(at, 1);
+      const a = makeUnit({ id: 'a', hp: 100, poisoned: true, pos: at });
+      const onTick = vi.fn();
+      hs.applyTurnEndPoisonTicks([a], onTick);
+      expect(onTick).toHaveBeenCalledTimes(1);
+      expect(onTick).toHaveBeenCalledWith(a, 10, { ownerTeamIndex: 1, damage: 5 });
+
+      const b = makeUnit({ id: 'b', hp: 4, poisoned: true, pos: at });
+      const onTick2 = vi.fn();
+      hs.applyTurnEndPoisonTicks([b], onTick2);
+      expect(onTick2).toHaveBeenCalledTimes(1);
+      expect(onTick2).toHaveBeenCalledWith(b, 3, { ownerTeamIndex: 1, damage: 3 });
+      expect(b.hp).toBe(1);
+
+      const c = makeUnit({ id: 'c', hp: 1, poisoned: true, pos: at });
+      const onTick3 = vi.fn();
+      hs.applyTurnEndPoisonTicks([c], onTick3);
+      expect(onTick3).not.toHaveBeenCalled();
+    });
+
+    it('overlapping clouds do not stack', () => {
+      const hs = new HazardSystem();
+      hs.spawnGasCloud(at, 1);
+      hs.spawnGasCloud(at, 0);
+      const u = makeUnit({ hp: 100, pos: at });
+      const onTick = vi.fn();
+      hs.applyTurnEndPoisonTicks([u], onTick);
+      expect(u.hp).toBe(95);
+      expect(onTick).toHaveBeenCalledWith(u, 5, { ownerTeamIndex: 1, damage: 5 });
+    });
+
+    it('a frozen ball inside a cloud takes no turn-end damage', () => {
+      const hs = new HazardSystem();
+      hs.spawnGasCloud(at, 1);
+      const u = makeUnit({ hp: 100, frozen: true, pos: at });
+      hs.applyTurnEndPoisonTicks([u], vi.fn());
+      expect(u.hp).toBe(100);
+    });
+
+    it('isInsideGasCloud matches the drawn ellipsoid', () => {
+      const r = GAS_CLOUD_RADIUS;
+      const cloud = { pos: { x: 0, y: 0, z: 0 }, radius: r };
+      const yEdge = GAS_CLOUD_VERTICAL_SCALE * r;
+      expect(isInsideGasCloud(cloud, { x: 0, y: yEdge - 0.1, z: 0 })).toBe(true);
+      expect(isInsideGasCloud(cloud, { x: 0, y: yEdge + 0.1, z: 0 })).toBe(false);
+      expect(isInsideGasCloud(cloud, { x: r - 0.1, y: 0, z: 0 })).toBe(true);
+      expect(isInsideGasCloud(cloud, { x: r + 0.1, y: 0, z: 0 })).toBe(false);
+    });
+  });
+
+  it('a cloud drifts only while settling and then stays, without counting as active', () => {
+    const hs = new HazardSystem();
+    const { callbacks } = makeCallbacks();
+    const wind = { x: 10, z: 0 };
+    hs.spawnGasCloud({ x: 40, y: 11, z: 40 }, 1);
+    const x0 = hs.gasClouds[0].pos.x;
+    hs.stepGasClouds(FIXED_DT, [], wind, callbacks);
+    expect(hs.gasClouds[0].pos.x).toBeGreaterThan(x0);
+    for (let i = 0; i < Math.round(4 / FIXED_DT); i++) hs.stepGasClouds(FIXED_DT, [], wind, callbacks);
+    expect(hs.gasClouds).toHaveLength(1);
+    const xSettled = hs.gasClouds[0].pos.x;
+    for (let i = 0; i < 60; i++) hs.stepGasClouds(FIXED_DT, [], wind, callbacks);
+    expect(hs.gasClouds[0].pos.x).toBe(xSettled);
+    expect(hs.hasActiveHazards()).toBe(false);
+    expect(hs.getFocusCentroid()).toBeNull();
+  });
+
+  it('settleForTimeout puts fire out but keeps clouds', () => {
+    const hs = new HazardSystem();
+    hs.spawnFireBurst({ x: 40, y: 12, z: 40 }, 4, 0, createRng('settle'));
+    hs.spawnGasCloud({ x: 40, y: 11, z: 40 }, 1);
+    const firstId = hs.gasClouds[0].id;
+    hs.settleForTimeout();
+    expect(hs.fireEmbers).toHaveLength(0);
+    expect(hs.gasClouds).toHaveLength(1);
+    expect(hs.gasClouds[0].life).toBe(0);
+    expect(hs.gasClouds[0].turnEndsLeft).toBe(4);
+    hs.spawnGasCloud({ x: 50, y: 11, z: 50 }, 1);
+    expect(hs.gasClouds[1].id).not.toBe(firstId);
   });
 });

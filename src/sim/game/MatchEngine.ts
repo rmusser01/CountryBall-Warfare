@@ -10,7 +10,7 @@ import { stampBridgeVoxels, validateBridgePlacement } from './BridgeBuilder';
 import { CritterSystem, type CritterStepCallbacks } from './CritterSystem';
 import { DisasterSystem, type DisasterCallbacks } from './DisasterSystem';
 import { DEFAULT_FOG_VISION_RADIUS, FogOfWar } from './FogOfWar';
-import { GAS_CLOUD_RADIUS, HazardSystem } from './HazardSystem';
+import { GAS_CLOUD_RADIUS, HazardSystem, type HazardStepCallbacks } from './HazardSystem';
 import { ballNames, getNationDef, pickQuip } from './Roster';
 import {
   AIM_PITCH_MAX,
@@ -766,7 +766,11 @@ export class MatchEngine implements MatchView {
     this.damageMultiplier = 1;
     this.parachuteArmed = false;
 
-    this.hazards.applyTurnEndPoisonTicks(this.units, (unit, damage) => {
+    this.hazards.applyTurnEndPoisonTicks(this.units, (unit, damage, cloudCredit) => {
+      const owner = cloudCredit?.ownerTeamIndex ?? -1;
+      if (cloudCredit && owner >= 0 && owner < this.stats.totalDamageByTeam.length && owner !== unit.teamIndex) {
+        this.stats.totalDamageByTeam[owner] += cloudCredit.damage;
+      }
       unit.eyeState = 'hurt';
       this.events.push({
         type: 'UNIT_DAMAGED',
@@ -1410,6 +1414,8 @@ export class MatchEngine implements MatchView {
         this.stepTurnEnd(dt);
         break;
     }
+
+    this.hazards.stepGasClouds(dt, this.units, this.wind, this.hazardCallbacks());
 
     this.updateUnitEyes(dt);
     this.fog.update(this.units, this.projectiles, this.waterLevel, dt, this.critters.critters);
@@ -3288,8 +3294,12 @@ export class MatchEngine implements MatchView {
   }
 
   private stepHazards(dt: number): void {
-    if (!this.hazards.hasActiveHazards()) return;
-    this.hazards.step(dt, this.grid, this.units, this.mines, this.waterLevel, this.wind, {
+    if (this.hazards.fireEmbers.length === 0) return;
+    this.hazards.step(dt, this.grid, this.units, this.mines, this.waterLevel, this.wind, this.hazardCallbacks());
+  }
+
+  private hazardCallbacks(): HazardStepCallbacks {
+    return {
       onFireDamage: (unit, amount, _emberPos, ownerTeamIndex) => {
         if (!unit.alive || unit.frozen) return;
         this.applyDirectDamage(
@@ -3305,31 +3315,8 @@ export class MatchEngine implements MatchView {
           amount: Math.round(amount * this.damageMultiplier),
         });
       },
-      onGasPoison: (unit, amount, _cloudPos, ownerTeamIndex) => {
+      onGasPoison: (unit, amount) => {
         if (!unit.alive || unit.frozen) return;
-        if (amount > 0) {
-          unit.hp = Math.max(1, unit.hp - amount);
-          unit.hurtTimer = 0.6;
-          unit.eyeState = 'hurt';
-          if (
-            ownerTeamIndex >= 0 &&
-            ownerTeamIndex < this.stats.totalDamageByTeam.length &&
-            ownerTeamIndex !== unit.teamIndex
-          ) {
-            this.stats.totalDamageByTeam[ownerTeamIndex] += amount;
-          }
-          if (amount > this.stats.biggestSingleHit.damage) {
-            this.stats.biggestSingleHit = { unitName: unit.name, damage: amount };
-          }
-          this.events.push({
-            type: 'UNIT_DAMAGED',
-            unitId: unit.id,
-            pos: { ...unit.pos },
-            damage: amount,
-            killed: false,
-            source: 'poison',
-          });
-        }
         this.events.push({
           type: 'POISON_TICK',
           unitId: unit.id,
@@ -3346,7 +3333,7 @@ export class MatchEngine implements MatchView {
           pos: { ...mine.pos },
         });
       },
-    });
+    };
   }
 
   private forceSettleResolving(): void {
@@ -3354,7 +3341,7 @@ export class MatchEngine implements MatchView {
     this.projectiles.length = 0;
     this.disasters.clear();
     this.critters.clear();
-    this.hazards.clear();
+    this.hazards.settleForTimeout();
     for (let i = this.mines.length - 1; i >= 0; i--) {
       if (this.mines[i].triggered) {
         this.mines.splice(i, 1);

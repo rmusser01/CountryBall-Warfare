@@ -23,6 +23,7 @@ import {
   type Vec3,
   type WeaponId,
 } from '../sim/game/Types';
+import { hazardFocusPoint } from '../sim/game/HazardSystem';
 import { WEAPON_ORDER, WEAPONS } from '../sim/game/Weapons';
 import { generateIsland } from '../sim/voxel/IslandGenerator';
 import { VoxelGrid } from '../sim/voxel/VoxelGrid';
@@ -443,23 +444,7 @@ export class RemoteMatchView implements MatchView {
   }
 
   getHazardFocusPoint(): Vec3 | null {
-    const total = this.fireEmbers.length + this.gasClouds.length;
-    if (total === 0) return null;
-
-    let sx = 0;
-    let sy = 0;
-    let sz = 0;
-    for (const ember of this.fireEmbers) {
-      sx += ember.pos.x;
-      sy += ember.pos.y;
-      sz += ember.pos.z;
-    }
-    for (const cloud of this.gasClouds) {
-      sx += cloud.pos.x;
-      sy += cloud.pos.y;
-      sz += cloud.pos.z;
-    }
-    return { x: sx / total, y: sy / total, z: sz / total };
+    return hazardFocusPoint(this.fireEmbers, this.gasClouds);
   }
 
   validateTeleportTarget(

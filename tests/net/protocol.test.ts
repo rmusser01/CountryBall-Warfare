@@ -508,6 +508,7 @@ describe('parseClientMessage — rejections', () => {
         JSON.stringify({ type: 'update_team_roster', nations: ['atlantis'] }),
       ).ok,
     ).toBe(false);
+    expect(parseClientMessage(JSON.stringify({ type: 'update_team_roster', nations: ['south_korea', 'australia'] })).ok).toBe(true);
     expect(
       parseClientMessage(JSON.stringify({ type: 'update_team_roster', nations: [] })).ok,
     ).toBe(false);

@@ -183,8 +183,8 @@ describe('FlagCanvas', () => {
     delete ctx.getImageData;
   });
 
-  it('globally caches sphere, box, flat, and mini flags for all 16 nations with SRGBColorSpace', () => {
-    expect(ROSTER).toHaveLength(16);
+  it('globally caches sphere, box, flat, and mini flags for all 26 nations with SRGBColorSpace', () => {
+    expect(ROSTER).toHaveLength(26);
 
     for (const nation of ROSTER) {
       const tex1 = getSphereFlagTexture(nation.id);
@@ -215,6 +215,53 @@ describe('FlagCanvas', () => {
     expect(nepalFlat1.colorSpace).toBe(THREE.SRGBColorSpace);
 
     expect(() => getSphereFlagTexture('atlantis')).toThrow();
+  });
+
+  const fills = (canvas: unknown) =>
+    new Set((canvas as MockCanvasElement).ops.filter((o) => o.op === 'fill' || o.op === 'fillRect').map((o) => o.fillStyle));
+
+  it('every nation draws a real flag in every mode (two or more colours, never the grey fallback)', () => {
+    for (const nation of ROSTER) {
+      for (const tex of [getSphereFlagTexture(nation.id), getFlatFlagTexture(nation.id)]) {
+        const used = fills(tex.image);
+        expect(used.size, nation.id).toBeGreaterThanOrEqual(2);
+        expect(used.has('#dddddd'), nation.id).toBe(false);
+      }
+    }
+  });
+
+  it('mexico mini flag draws an emblem colour Italy does not use', () => {
+    getMiniFlagDataUrl('mexico'); // mini canvases are cached and not kept on a texture: find it among createdCanvases
+    const mini = createdCanvases.find((c) => c.width === 64 && c.height === 42 && fills(c).has('#006847'));
+    expect(mini).toBeDefined();
+    expect(fills(mini).has('#8c5a2b')).toBe(true); // eagle brown; Italy's flag never uses it
+  });
+
+  // x-extent of every path (and fillRect) painted in `color`, by fill or stroke
+  const emblemXs = (canvas: unknown, color: string): number[] => {
+    const xs: number[] = [];
+    let path: number[] = [];
+    for (const o of (canvas as MockCanvasElement).ops) {
+      const a = o.args as number[];
+      if (o.op === 'beginPath') path = [];
+      else if (o.op === 'moveTo' || o.op === 'lineTo') path.push(a[0]);
+      else if (o.op === 'arc') path.push(a[0] - a[2], a[0] + a[2]);
+      else if ((o.op === 'fill' || o.op === 'stroke') && o.fillStyle === color) xs.push(...path);
+      else if (o.op === 'fillRect' && o.fillStyle === color) xs.push(a[0], a[0] + a[2]);
+    }
+    return xs;
+  };
+
+  it('sphere-mode emblems are centred on the front half', () => {
+    const cases: [string, string][] = [
+      ['switzerland', '#ffffff'], ['turkey', '#ffffff'], ['india', '#000080'], ['south_korea', '#cd2e3a'], ['mexico', '#8c5a2b'],
+    ];
+    for (const [id, color] of cases) {
+      const xs = emblemXs(getSphereFlagTexture(id).image, color);
+      expect(xs.length, id).toBeGreaterThan(0);
+      expect(Math.min(...xs), id).toBeGreaterThanOrEqual(0.25 * 512);
+      expect(Math.max(...xs), id).toBeLessThanOrEqual(0.75 * 512);
+    }
   });
 
   it('draws Poland strictly upside-down canon (red #dc143c on top half, white #f8f8f8 bottom)', () => {
@@ -336,7 +383,7 @@ describe('Smooth-normal beveled outlines', () => {
 });
 
 describe('CountryballMesh', () => {
-  it('constructs all 16 canon nations, syncs all EyeStates/opacity/alive, and preserves shared flag textures on dispose', () => {
+  it('constructs all 26 nations, syncs all EyeStates/opacity/alive, and preserves shared flag textures on dispose', () => {
     const toonGrad = getToonGradientMap();
     const gradDisposeSpy = vi.spyOn(toonGrad, 'dispose');
 

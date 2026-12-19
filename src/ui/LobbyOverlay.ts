@@ -1518,7 +1518,7 @@ export class LobbyOverlay {
 
       card.appendChild(rosterRow);
 
-      // Expandable 16-nation picker grid (own slot only)
+      // Expandable nation picker grid (own slot only)
       if (isOwnSlot && this.openPickerTeamIndex === slot.teamIndex) {
         const pickerGrid = document.createElement('div');
         pickerGrid.className = 'nation-picker-grid';

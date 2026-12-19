@@ -11,10 +11,29 @@ import {
 } from '../../src/sim/game/Weapons';
 
 describe('Roster & Weapons definitions', () => {
-  it('defines exactly 16 canon nations including 4 non-spherical shapes', () => {
-    expect(ROSTER).toHaveLength(16);
+  it('defines exactly 26 nations including 4 non-spherical shapes', () => {
+    expect(ROSTER).toHaveLength(26);
     const nonSpheres = ROSTER.filter((n) => n.shape !== 'sphere').map((n) => n.id).sort();
     expect(nonSpheres).toEqual(['israel', 'kazakhstan', 'nepal', 'reichtangle']);
+  });
+
+  const NEW_IDS = ['spain', 'mexico', 'netherlands', 'switzerland', 'greece', 'turkey', 'egypt', 'india', 'australia', 'south_korea'];
+
+  it('appends the ten new spherical nations, each with its own prop and full quips', () => {
+    expect(ROSTER.slice(16).map((n) => n.id)).toEqual(NEW_IDS);
+    expect(new Set(ROSTER.map((n) => n.id)).size).toBe(ROSTER.length);
+    expect(new Set(ROSTER.slice(16).map((n) => n.accessory)).size).toBe(10);
+    for (const id of NEW_IDS) {
+      const n = getNationDef(id);
+      expect(n.shape).toBe('sphere');
+      expect(n.accessory).not.toBe('none');
+      for (const cat of ['fire', 'hurt', 'drown', 'victory', 'crate'] as const) {
+        expect(n.quips[cat]).toHaveLength(2);
+        expect(n.quips[cat].every((q) => q.length > 0)).toBe(true);
+      }
+    }
+    expect(getNationDef('australia').upsideDown).toBe(true);
+    expect(getNationDef('south_korea').name).toBe('South Korea');
   });
 
   it('enforces Poland upside-down flag rule and valid hitbox proportions', () => {

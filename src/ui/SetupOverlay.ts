@@ -1165,7 +1165,7 @@ export class SetupOverlay {
 
       card.appendChild(rosterRow);
 
-      // Expandable 16-nation picker grid
+      // Expandable nation picker grid
       if (isPickerOpen) {
         const pickerGrid = document.createElement('div');
         pickerGrid.className = 'nation-picker-grid';

@@ -339,7 +339,7 @@ describe('UI Overlays (Task 10)', () => {
       expect(setup.getCurrentConfig().teams).toHaveLength(4);
       expect(addTeamBtn.disabled).toBe(true);
 
-      // Verify shape badges exist in expanded 16-nation picker
+      // Verify shape badges exist in expanded nation picker
       const badges = parent
         .findAll((el) => el.classList.contains('nation-shape-badge'))
         .map((el) => el.textContent);

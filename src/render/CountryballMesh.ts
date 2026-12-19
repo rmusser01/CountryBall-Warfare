@@ -1260,7 +1260,7 @@ export class CountryballMesh {
         const blackMat = toon(0x111111);
         addPart(group, new THREE.CylinderGeometry(0.42, 0.5, 0.7, 20), redMat, [0, 2.55, 0]);
         addPart(group, new THREE.SphereGeometry(0.06, 8, 6), blackMat, [0, 2.92, 0]);
-        // cord runs over the top edge and down the +x side onto the head
+        // tassel cord hangs from the +x side of the fez down onto the head
         addPart(group, new THREE.CylinderGeometry(0.02, 0.02, 0.6, 6), blackMat, [0.7, 2.2, 0.1], [0, 0, 1.04]);
         addPart(group, new THREE.CylinderGeometry(0.05, 0.08, 0.28, 8), blackMat, [1.02, 1.95, 0.1], [0, 0, 0.5]);
         this.bodyGroup.add(group);

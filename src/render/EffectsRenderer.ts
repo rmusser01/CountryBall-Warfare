@@ -12,6 +12,7 @@ import {
   type Vec3,
 } from '../sim/game/Types';
 import { WEAPONS } from '../sim/game/Weapons';
+import { GAS_CLOUD_TURN_ENDS, GAS_CLOUD_VERTICAL_SCALE } from '../sim/game/HazardSystem';
 import { GRAVITY } from '../sim/physics/PhysicsStepper';
 import { raycastVoxels } from '../sim/physics/VoxelRaycast';
 import type { VoxelGrid } from '../sim/voxel/VoxelGrid';
@@ -47,10 +48,25 @@ interface EmberPoolEntry {
   mat: THREE.MeshBasicMaterial;
 }
 
+/** Opacity multiplier for a gas cloud: 1 at full turns left, thinning 0.2 per turn end down to 0.4. */
+export function gasCloudOpacityScale(turnEndsLeft: number): number {
+  if (!Number.isFinite(turnEndsLeft)) return 1;
+  const t = Math.max(1, Math.min(GAS_CLOUD_TURN_ENDS, turnEndsLeft));
+  return 1 - (GAS_CLOUD_TURN_ENDS - t) * 0.2;
+}
+
+/** Small stable string hash in [0, 1) so a cloud's pulse/rotation phase survives pool reshuffles. */
+function hash01(id: string): number {
+  let h = 0;
+  for (let k = 0; k < id.length; k++) h = (h * 31 + id.charCodeAt(k)) >>> 0;
+  return (h % 1000) / 1000;
+}
+
 interface GasCloudPoolEntry {
   group: THREE.Group;
   outerMat: THREE.MeshBasicMaterial;
   innerMat: THREE.MeshBasicMaterial;
+  shellMat: THREE.MeshBasicMaterial;
 }
 
 interface MineVisual {
@@ -519,6 +535,14 @@ export class EffectsRenderer {
       [0.18, 0.22, -0.44, 0.55],
       [-0.28, 0.06, -0.36, 0.52],
     ];
+    const gasShellMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#84cc16',
+        transparent: true,
+        opacity: 0.12,
+        depthWrite: false,
+      }),
+    );
     for (let i = 0; i < MAX_POOLED_GAS_CLOUDS; i++) {
       const outerMat = this.track(
         new THREE.MeshBasicMaterial({
@@ -546,7 +570,11 @@ export class EffectsRenderer {
         lobe.scale.setScalar(r);
         cloudGroup.add(lobe);
       }
-      this.gasCloudPool.push({ group: cloudGroup, outerMat, innerMat });
+      // Unit shell = exactly the damage ellipsoid once the group scale is applied
+      const shell = new THREE.Mesh(this.unitSphereGeo, gasShellMat);
+      shell.name = 'gas-cloud-shell';
+      cloudGroup.add(shell);
+      this.gasCloudPool.push({ group: cloudGroup, outerMat, innerMat, shellMat: gasShellMat });
       this.hazardGroup.add(cloudGroup);
     }
 
@@ -922,16 +950,16 @@ export class EffectsRenderer {
       if (!visible) continue;
 
       entry.group.position.set(cloud.pos.x, cloud.pos.y, cloud.pos.z);
-      const lifeFrac =
-        cloud.maxLife > 0 ? Math.max(0, Math.min(1, cloud.life / cloud.maxLife)) : 0;
-      const pulse = 0.94 + Math.sin(time * 3.2 + i * 1.7) * 0.06;
+      const phase = hash01(cloud.id);
+      const pulse = 0.94 + Math.sin(time * 3.2 + phase * 6.28) * 0.06;
       const scaleXZ = cloud.radius * pulse;
-      entry.group.scale.set(scaleXZ, scaleXZ * 0.72, scaleXZ);
-      entry.group.rotation.y = time * 0.35 + i * 1.1;
+      entry.group.scale.set(scaleXZ, scaleXZ * GAS_CLOUD_VERTICAL_SCALE, scaleXZ);
+      entry.group.rotation.y = time * 0.35 + phase * 6.28;
 
-      const fade = lifeFrac < 0.35 ? lifeFrac / 0.35 : 1;
+      const fade = gasCloudOpacityScale(cloud.turnEndsLeft);
       entry.outerMat.opacity = 0.26 * fade;
       entry.innerMat.opacity = 0.36 * fade;
+      entry.shellMat.opacity = 0.12 * fade;
     }
   }
 

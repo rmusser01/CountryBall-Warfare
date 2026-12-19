@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import * as THREE from 'three';
-import { EffectsRenderer } from '../../src/render/EffectsRenderer';
+import { EffectsRenderer, gasCloudOpacityScale } from '../../src/render/EffectsRenderer';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
   GRID_X,
@@ -11,6 +11,7 @@ import {
   type SimEvent,
   type Vec3,
 } from '../../src/sim/game/Types';
+import { GAS_CLOUD_VERTICAL_SCALE } from '../../src/sim/game/HazardSystem';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 
 function createMockCanvas() {
@@ -557,6 +558,46 @@ describe('EffectsRenderer', () => {
     fx.dispose();
   });
 
+  it('gas cloud opacity steps down with turns left', () => {
+    expect(gasCloudOpacityScale(4)).toBeCloseTo(1);
+    expect(gasCloudOpacityScale(3)).toBeCloseTo(0.8);
+    expect(gasCloudOpacityScale(2)).toBeCloseTo(0.6);
+    expect(gasCloudOpacityScale(1)).toBeCloseTo(0.4);
+    expect(gasCloudOpacityScale(9)).toBeCloseTo(1);
+    expect(gasCloudOpacityScale(0)).toBeCloseTo(0.4);
+    expect(gasCloudOpacityScale(NaN)).toBe(1);
+  });
+
+  it('a settled gas cloud stays visible and is drawn as the damage ellipsoid', () => {
+    const engine = new MatchEngine(createTestConfig(), createFlatGrid(14));
+    const fx = new EffectsRenderer();
+    (engine.gasClouds as unknown as object[]).push({
+      id: 'g_settled',
+      ownerTeamIndex: 0,
+      pos: { x: 40, y: 16, z: 40 },
+      radius: 5.5,
+      life: 0,
+      maxLife: 3.2,
+      affectedUnitIds: [],
+      turnEndsLeft: 2,
+    });
+    fx.syncEntities(engine, 1, false, null);
+    const hazards = fx.group.getObjectByName('hazards') as THREE.Group;
+    const cloud = hazards.children.find(
+      (c) => c.name.startsWith('gas-cloud-') && c.visible,
+    ) as THREE.Group;
+    expect(cloud).toBeDefined();
+    expect(cloud.scale.y / cloud.scale.x).toBeCloseTo(GAS_CLOUD_VERTICAL_SCALE, 3);
+    const inner = (cloud.children[0] as THREE.Mesh).material as THREE.MeshBasicMaterial;
+    expect(inner.opacity).toBeCloseTo(0.36 * 0.6);
+    const shells = cloud.children.filter((c) => c.name === 'gas-cloud-shell');
+    expect(shells.length).toBe(1);
+    expect(shells[0].position.length()).toBe(0);
+    expect(shells[0].scale.x).toBe(1);
+    expect(shells[0].scale.y).toBe(1);
+    expect(shells[0].scale.z).toBe(1);
+  });
+
   it('syncs Wave 1 projectiles, pooled fire embers & gas clouds with fog gating and zero PointLights', () => {
     const grid = createFlatGrid(14);
     const config = createTestConfig();
@@ -676,6 +717,7 @@ describe('EffectsRenderer', () => {
       life: number;
       maxLife: number;
       affectedUnitIds: string[];
+      turnEndsLeft: number;
     }>;
     mutableGas.push(
       {
@@ -686,6 +728,7 @@ describe('EffectsRenderer', () => {
         life: 2.8,
         maxLife: 3.2,
         affectedUnitIds: [],
+        turnEndsLeft: 4,
       },
       {
         id: 'g_fog',
@@ -695,6 +738,7 @@ describe('EffectsRenderer', () => {
         life: 2.8,
         maxLife: 3.2,
         affectedUnitIds: [],
+        turnEndsLeft: 4,
       },
     );
 

@@ -598,6 +598,32 @@ describe('EffectsRenderer', () => {
     expect(shells[0].scale.z).toBe(1);
   });
 
+  it('each gas cloud shell fades with its own turns left', () => {
+    const engine = new MatchEngine(createTestConfig(), createFlatGrid(14));
+    const fx = new EffectsRenderer();
+    const mk = (id: string, x: number, turnEndsLeft: number) => ({
+      id,
+      ownerTeamIndex: 0,
+      pos: { x, y: 16, z: 40 },
+      radius: 5.5,
+      life: 0,
+      maxLife: 3.2,
+      affectedUnitIds: [],
+      turnEndsLeft,
+    });
+    (engine.gasClouds as unknown as object[]).push(mk('ga', 40, 4), mk('gb', 60, 1));
+    fx.syncEntities(engine, 1, false, null);
+    const hazards = fx.group.getObjectByName('hazards') as THREE.Group;
+    const op = (name: string) =>
+      (
+        (hazards.getObjectByName(name) as THREE.Group).children.find(
+          (c) => c.name === 'gas-cloud-shell',
+        ) as THREE.Mesh
+      ).material as THREE.MeshBasicMaterial;
+    expect(op('gas-cloud-0').opacity).toBeCloseTo(0.12);
+    expect(op('gas-cloud-1').opacity).toBeCloseTo(0.12 * 0.4);
+  });
+
   it('syncs Wave 1 projectiles, pooled fire embers & gas clouds with fog gating and zero PointLights', () => {
     const grid = createFlatGrid(14);
     const config = createTestConfig();

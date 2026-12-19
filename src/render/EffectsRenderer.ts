@@ -535,14 +535,6 @@ export class EffectsRenderer {
       [0.18, 0.22, -0.44, 0.55],
       [-0.28, 0.06, -0.36, 0.52],
     ];
-    const gasShellMat = this.track(
-      new THREE.MeshBasicMaterial({
-        color: '#84cc16',
-        transparent: true,
-        opacity: 0.12,
-        depthWrite: false,
-      }),
-    );
     for (let i = 0; i < MAX_POOLED_GAS_CLOUDS; i++) {
       const outerMat = this.track(
         new THREE.MeshBasicMaterial({
@@ -560,6 +552,14 @@ export class EffectsRenderer {
           depthWrite: false,
         }),
       );
+      const shellMat = this.track(
+        new THREE.MeshBasicMaterial({
+          color: '#84cc16',
+          transparent: true,
+          opacity: 0.12,
+          depthWrite: false,
+        }),
+      );
       const cloudGroup = new THREE.Group();
       cloudGroup.name = `gas-cloud-${i}`;
       cloudGroup.visible = false;
@@ -571,10 +571,10 @@ export class EffectsRenderer {
         cloudGroup.add(lobe);
       }
       // Unit shell = exactly the damage ellipsoid once the group scale is applied
-      const shell = new THREE.Mesh(this.unitSphereGeo, gasShellMat);
+      const shell = new THREE.Mesh(this.unitSphereGeo, shellMat);
       shell.name = 'gas-cloud-shell';
       cloudGroup.add(shell);
-      this.gasCloudPool.push({ group: cloudGroup, outerMat, innerMat, shellMat: gasShellMat });
+      this.gasCloudPool.push({ group: cloudGroup, outerMat, innerMat, shellMat });
       this.hazardGroup.add(cloudGroup);
     }
 

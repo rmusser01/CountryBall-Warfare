@@ -16,12 +16,13 @@
 - Australia is "upside down like Poland": `upsideDown: true`, and its flag is drawn rotated 180°. Poland's rule is the same: the flag art is upside down, the ball and its prop are not.
 - All ten are `shape: 'sphere'`, `capsuleRadius: 1.2`, `capsuleHeight: 2.4`. Append them after `reichtangle` in this order. Ids and names are as listed in Task 1.
 - Every new three.js geometry and material goes through `buildAccessory`'s existing `addPart`, `toon(...)`, `basic(...)` and `trackMaterial` helpers, so it fades with the ball and is disposed with it. The flags reuse the cached textures and need no new caching.
+- No part of a prop rises above the UK top hat (≈ y 3.14 in the ball's body space). The name tag and health bar sit just above it, at ≈ y 3.55.
 - Quips are verbatim from Task 1, two per category, `'fire' | 'hurt' | 'drown' | 'victory' | 'crate'`. They are good-natured, about food, sport, landmarks and language, with nothing about war, religion or politics.
 - Commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Every test runs inside vitest's 5 s default. Never push, and never use port 8787.
 
 ## Review Focus
 
-1. **A prop hides the face.** Eyes sit at (±0.36, 1.35, 1.18), radius 0.23, on a 1.2-radius body centred at y = 1.2. Props that could cover them: the headset mic, the nemes lappets, the sombrero brim from the Tabletop camera above, the montera. Pinned by the Task 3 gallery capture (front and three-quarter views).
+1. **A prop hides the face.** Eyes sit at (±0.36, 1.35, 1.18), radius 0.23, on a 1.2-radius body centred at y = 1.2. Props that could cover them: the headset mic, the nemes lappets, the sombrero brim from the Tabletop camera above, the montera. Pinned by the Task 2 test `new props stay below the top hat and never block the eyes`, which casts rays at each eye from the front and from 35° above, and by the Task 3 gallery.
 2. **Mexico vs Italy at badge size.** Both are green-white-red vertical tricolours, so Mexico's emblem must show in `'mini'` mode. Pinned by the Task 1 test `mexico mini flag draws an emblem colour Italy does not use` and by the gallery.
 3. **Emblems on the back of the sphere.** In `'sphere'` mode the front is x ≈ w/2, and x = 0/w is the back seam. A canton or emblem drawn at flat-mode coordinates lands out of sight. Cases at risk: Greece's canton, Turkey's crescent, Australia's canton and stars after the 180° turn, Korea's taegeuk, India's chakra, Switzerland's cross. Pinned by the Task 1 test `sphere-mode emblems are centred on the front half` and by the gallery.
 4. **Props that don't fade.** A material created with `new THREE.Mesh*Material` directly, outside `toon`/`basic`/`trackMaterial`, stays opaque on a dead or crater-faded ball and leaks on dispose. Pinned by the Task 2 test `new props fade with the ball`.
@@ -35,15 +36,16 @@
 - Modify: `src/sim/game/Types.ts` (`AccessoryId` union, ~line 99)
 - Modify: `src/sim/game/Roster.ts` (append 10 entries after `reichtangle`)
 - Modify: `src/render/FlagCanvas.ts` (10 `case`s in `drawFlagArt`, plus helpers; update the "16 flags" doc comment)
+- Modify (comments only): `src/ui/SetupOverlay.ts:1168` and `src/ui/LobbyOverlay.ts:1521`, from "16-nation picker" to "nation picker"
 - Test: `tests/sim/roster-weapons.test.ts`, `tests/render/countryball-render.test.ts`, `tests/net/protocol.test.ts`
 
 **Interfaces:**
 - Produces: `AccessoryId` gains `'montera' | 'sombrero' | 'tulip_clogs' | 'army_knife' | 'laurel' | 'fez' | 'nemes' | 'cricket_bat' | 'cork_hat' | 'headset'`. Task 2 builds one prop per value.
-- Produces (FlagCanvas, module-private): `drawStar(ctx, cx, cy, outerR, innerR, points, color, rng, jitter): void`, built on `drawWobblyPolygon` (first point straight up). `drawUnionJackFlat(ctx, x, y, w, h, rng, jitter): void` is extracted from the UK case's `else` branch, and UK's flat/mini drawing then calls it. UK output must not change.
+- Produces (FlagCanvas, module-private): `drawStar(ctx, cx, cy, outerR, innerR, points, color, rng, jitter): void`, built on `drawWobblyPolygon` (first point straight up). `drawUnionJackFlat(ctx, x, y, w, h, rng, jitter): void` is extracted from the UK case's `else` branch, and UK's flat/mini drawing then calls it. UK output must not change. Its diagonal stripes run edge to edge, so the helper clips to its own rectangle (`save`, rectangle path, `clip`, draw, `restore`). Without the clip, Australia's canton bleeds across the blue field.
 
 | id | name | accessory | quips (fire / hurt / drown / victory / crate) |
 |---|---|---|---|
-| `spain` | Spain | `montera` | 'olé!', 'siesta is over!' / '¡ay, mi paella!', '¡qué dolor!' / 'armada sinking!', 'glub... olé?' / '¡olé olé olé!', 'tiki-taka victory!' / 'paella delivery!', '¡gracias!' |
+| `spain` | Spain | `montera` | 'olé!', '¡La Tomatina!' / '¡ay, mi paella!', '¡qué dolor!' / 'paella overboard!', 'glub... olé?' / '¡olé olé olé!', 'tiki-taka victory!' / 'paella delivery!', '¡gracias!' |
 | `mexico` | Mexico | `sombrero` | '¡ándale!', 'extra spicy delivery!' / '¡ay ay ay!', 'my taco!' / 'too much salsa!', 'glub... ¡ay!' / '¡viva México!', 'fiesta time!' / 'piñata!', 'tacos for everyone!' |
 | `netherlands` | Netherlands | `tulip_clogs` | 'tulip launcher!', 'going Dutch on you!' / 'my clogs!', 'au, mijn kaas!' / 'below sea level anyway!', 'build a dam!' / 'lekker!', 'orange wins!' / 'stroopwafels!', 'cheese wheel!' |
 | `switzerland` | Switzerland | `army_knife` | 'precision-engineered!', 'perfectly on time!' / 'that was not neutral!', 'my watch!' / 'landlocked, help!', 'chocolate is melting!' / 'neutral... and winning!', 'right on schedule!' / 'chocolate!', 'secret vault crate!' |
@@ -145,6 +147,8 @@ it('sphere-mode emblems are centred on the front half', () => {
 });
 ```
 
+The test file's mock 2D context records only `clearRect, fillRect, beginPath, closePath, moveTo, lineTo, quadraticCurveTo, bezierCurveTo, arc, fill, stroke, clip, save, restore, translate, rotate, fillText, strokeText`. If the flags call anything else (`rect` for the canton clip, `ellipse` for ovals), add it to the mock as a recorded op, and count `ellipse` in `emblemXs` the same way as `arc` (x ± rx). Draw ovals with `ellipse`, not `scale`: coordinates under `scale` are recorded unscaled and would fool `emblemXs`.
+
 Australia is left out of this test on purpose. Its 180° turn is a canvas transform, so recorded coordinates are pre-rotation. The Task 3 gallery checks it instead.
 
 In `tests/net/protocol.test.ts`, next to the `'atlantis'` rejection:
@@ -196,10 +200,10 @@ Body: radius 1.2 centred at y = 1.2, so the top of the head is ≈ y 2.35 and th
 | `army_knife` | A red handle box with a white cross on it and an open steel blade, side-mounted like the plunger | handle `0xda291c`, cross `0xffffff`, blade `0xc9ced6` |
 | `laurel` | A ring of small green leaf ellipsoids around the top of the head, y ≈ 1.95, radius ≈ 0.95, tied at the back | leaves `0x6b8e23`, tie `0xd4a017` |
 | `fez` | A red truncated cone (bottom radius ≈ 0.5, top ≈ 0.42, height ≈ 0.7) on top, plus a black tassel cord hanging over one side | fez `0xc8102e`, tassel `0x111111` |
-| `nemes` | A striped headcloth over the top and back of the head (a half shell), with two flat lappets hanging behind the cheeks at x ±1.05, z ≤ 0.6 so they stay behind the eyes, and a small gold uraeus bump at the front above the eyes (y ≥ 1.75) | gold `0xe8b923`, blue `0x1d3f9a` stripes |
+| `nemes` | A striped headcloth over the top and back of the head (a half shell), with two flat lappets hanging beside the cheeks at x ±1.3 (the body surface is at ≈ ±1.25 there), z ≤ 0.6 so they stay behind the eyes, and a small gold uraeus bump at the front above the eyes (y ≥ 1.75) | gold `0xe8b923`, blue `0x1d3f9a` stripes |
 | `cricket_bat` | A flat willow blade box with a round handle and a grip, side-mounted like the plunger | blade `0xe8c88a`, grip `0x1e3a8a` |
 | `cork_hat` | An outback hat with a brown brim and crown, and 5 corks hanging on strings around the front and sides of the brim. Corks in front of the face must hang above y 1.65 | hat `0x8b5a2b`, cork `0xc8a26a`, string `0x3b2a1a` |
-| `headset` | A headband arc over the top (a partial torus), ear cups at x ±1.22, y ≈ 1.3, and a mic boom from the left cup curving forward to the side of the mouth, with its tip at x ≤ -0.55 and y ≤ 1.0 so it misses the eyes. Add an RGB accent ring on each cup | band and cups `0x222222`, accent `0x22d3ee` (`basic`) |
+| `headset` | A headband arc over the top (a partial torus), ear cups at x ±1.3 (just outside the body), y ≈ 1.3, and a mic boom from the left cup curving forward to the side of the mouth, with its tip at x ≤ -0.55 and y ≤ 1.0 so it misses the eyes. Add an RGB accent ring on each cup | band and cups `0x222222`, accent `0x22d3ee` (`basic`) |
 
 - [ ] **Step 1: Write the failing test**
 
@@ -222,12 +226,38 @@ it('builds a named prop for each new nation, and the prop fades with the ball', 
 });
 ```
 
-Import `getNationDef` from Roster if it isn't already imported.
+```ts
+it('new props stay below the top hat and never block the eyes', () => {
+  const uk = new CountryballMesh('uk', '#e63946');
+  uk.root.updateMatrixWorld(true);
+  const hatTop = new THREE.Box3().setFromObject(uk.root.getObjectByName('acc-tophat')!).max.y;
+  uk.dispose();
+  const ray = new THREE.Raycaster();
+  const dirs = [new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0.57, 0.82)]; // front, 35° above
+  for (const id of NEW_IDS) {
+    const mesh = new CountryballMesh(id, '#e63946');
+    mesh.root.updateMatrixWorld(true);
+    const prop = mesh.root.getObjectByName(`acc-${getNationDef(id).accessory}`)!;
+    expect(new THREE.Box3().setFromObject(prop).max.y, id).toBeLessThanOrEqual(hatTop + 0.05);
+    for (const x of [-0.36, 0.36]) {
+      const eye = prop.parent!.localToWorld(new THREE.Vector3(x, 1.35, 1.18));
+      for (const dir of dirs) {
+        ray.set(eye.clone().addScaledVector(dir, 10), dir.clone().negate());
+        const blocking = ray.intersectObject(prop, true).filter((h) => h.distance < 10 - 0.23);
+        expect(blocking, `${id} eye ${x} from ${dir.y > 0 ? 'above' : 'front'}`).toHaveLength(0);
+      }
+    }
+    mesh.dispose();
+  }
+});
+```
+
+Hoist the ten ids into a file-level `const NEW_IDS` that both tests use. Import `getNationDef` from Roster if it isn't already imported.
 
 - [ ] **Step 2: Run the test and verify it fails**
 
 Run: `npx vitest run tests/render/countryball-render.test.ts -t "named prop"`
-Expected: FAIL on `acc-montera` being undefined.
+Expected: FAIL on `acc-montera` being undefined. Then run `-t "top hat"`, which also fails, because there is no prop yet.
 
 - [ ] **Step 3: Add the 10 `case`s to `buildAccessory` from the table**
 
@@ -249,7 +279,7 @@ git commit -m "feat(render): props for the ten new countries"
 
 No product code. The controller runs this with headless Playwright against `npx vite --port 8791` in the worktree.
 
-- [ ] **Step 1: Ball gallery.** Open `http://127.0.0.1:8791/`. In `page.evaluate`, dynamically `import('/src/render/CountryballMesh.ts')` and three.js, then render each of the 10 new balls in a row on a new 2000×460 canvas: front view, then a three-quarter view from above (the Tabletop angle). Screenshot both. Check that:
+- [ ] **Step 1: Ball gallery.** Open `http://127.0.0.1:8791/`. In `page.evaluate`, dynamically `import('/src/render/CountryballMesh.ts')`. Then import three.js from the exact URL Vite rewrote in that module's served source: fetch it and match `/node_modules/.vite/deps/three.js?v=…`. Both sides then share one three.js instance; a second copy breaks rendering. Then then render each of the 10 new balls in a row on a new 2000×460 canvas: front view, then a three-quarter view from above (the Tabletop angle). Screenshot both. Check that:
   - every prop is recognisable and none covers the eyes (Review Focus 1);
   - Mexico shows its emblem (2);
   - every emblem and canton faces front, including Australia's after the 180° turn (3).

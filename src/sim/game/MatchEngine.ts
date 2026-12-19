@@ -3315,7 +3315,7 @@ export class MatchEngine implements MatchView {
           amount: Math.round(amount * this.damageMultiplier),
         });
       },
-      onGasPoison: (unit, amount, _cloudPos, ownerTeamIndex) => {
+      onGasPoison: (unit, amount) => {
         if (!unit.alive || unit.frozen) return;
         this.events.push({
           type: 'POISON_TICK',

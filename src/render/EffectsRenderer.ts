@@ -17,6 +17,7 @@ import { GRAVITY } from '../sim/physics/PhysicsStepper';
 import { raycastVoxels } from '../sim/physics/VoxelRaycast';
 import type { VoxelGrid } from '../sim/voxel/VoxelGrid';
 import { GHOST_SECONDS } from './GraveField';
+import { FireParticles, PARTICLE_FIRE } from './FireParticles';
 
 const AIRSTRIKE_BOMB_COUNT = 5;
 const AIRSTRIKE_SPACING = 3.8;
@@ -187,6 +188,7 @@ export class EffectsRenderer {
   // Ambient fire smoke/sparks: dt from the last update() (0 when paused or just cleared),
   // the pool index spawning starts from (rotates each sync), and live puffs + sparks.
   private fireSpawnDt = 0;
+  private readonly fireParticles = new FireParticles();
   private fireSpawnStart = 0;
   private fireAmbientLive = 0;
   private readonly emberLookScratch: EmberLook = { flameScale: 0, glowOpacity: 0, smoldering: true };
@@ -595,6 +597,7 @@ export class EffectsRenderer {
       const layers = layerMats.map((mat) => {
         const layer = new THREE.Mesh(flameGeo, mat);
         layer.name = 'fire-flame-layer';
+        layer.visible = !PARTICLE_FIRE;
         group.add(layer);
         return layer;
       });
@@ -605,6 +608,7 @@ export class EffectsRenderer {
       this.emberPool.push({ group, layers, glow });
       this.hazardGroup.add(group);
     }
+    this.group.add(this.fireParticles.group);
 
     // Pooled toxic mustard gas cloud puff groups (shared unitSphereGeo + translucent green mats)
     const cloudLobeOffsets: Array<[number, number, number, number]> = [
@@ -1026,7 +1030,11 @@ export class EffectsRenderer {
       }
       entry.glow.material = look.smoldering ? this.matEmberSmolder : this.matEmberGlow;
       entry.glow.scale.setScalar(1.1 * look.glowOpacity);
-      entry.glow.visible = ember.grounded;
+      entry.glow.visible = ember.grounded && !PARTICLE_FIRE;
+      if (PARTICLE_FIRE) {
+        this.fireParticles.emitEmber(ember.pos, look.flameScale, look.smoldering, dt);
+        continue;
+      }
 
       if (
         this.fireAmbientLive < MAX_FIRE_SMOKE_PUFFS &&
@@ -2262,7 +2270,8 @@ export class EffectsRenderer {
           this.spawnMeleeStrikeVfx(event.kind, event.pos, event.dir);
           break;
         case 'FIRE_SHATTER':
-          this.spawnFireShatterVfx(event.pos, event.count);
+          if (PARTICLE_FIRE) this.fireParticles.burst(event.pos, event.count);
+          else this.spawnFireShatterVfx(event.pos, event.count);
           break;
         case 'GAS_RELEASE':
           this.spawnGasReleaseVfx(event.pos, event.radius);
@@ -3824,6 +3833,7 @@ export class EffectsRenderer {
     this.fireSpawnDt = dt > 0 ? Math.min(0.1, dt) : 0;
     if (this.disposed || dt <= 0) return;
     this.elapsedTime += dt;
+    this.fireParticles.update(dt);
 
     if (this.homingBeaconGroup.visible) {
       const pulse = 1.0 + Math.sin(this.elapsedTime * 6.5) * 0.14;
@@ -3879,6 +3889,7 @@ export class EffectsRenderer {
     }
     this.fireSpawnDt = 0;
     this.fireSpawnStart = 0;
+    this.fireParticles.clear();
     for (const entry of this.gasCloudPool) {
       entry.group.visible = false;
     }
@@ -3900,5 +3911,6 @@ export class EffectsRenderer {
       resource.dispose();
     }
     this.sharedDisposables.length = 0;
+    this.fireParticles.dispose();
   }
 }

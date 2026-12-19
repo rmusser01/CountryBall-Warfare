@@ -1203,9 +1203,9 @@ export class CountryballMesh {
         group.add(tulip);
         const clogMat = toon(0xf2c14e);
         for (const side of [-1, 1]) {
-          const clog = new THREE.SphereGeometry(0.2, 12, 8);
+          const clog = new THREE.SphereGeometry(0.26, 12, 8);
           clog.scale(0.9, 0.6, 1.8);
-          addPart(group, clog, clogMat, [side * 0.45, 0.1, 0.15]);
+          addPart(group, clog, clogMat, [side * 0.5, 0.12, 0.6]);
         }
         this.bodyGroup.add(group);
         break;
@@ -1215,8 +1215,8 @@ export class CountryballMesh {
         // Switzerland: red handle with white cross + open steel blade, side-mounted like the plunger
         const group = new THREE.Group();
         group.name = 'acc-army_knife';
-        group.position.set(1.15, 1.45, -0.35);
-        group.rotation.set(-0.25, 0.2, -0.58);
+        group.position.set(1.42, 1.3, 0.1);
+        group.rotation.set(-0.1, 0.35, -0.35);
         addPart(group, new THREE.BoxGeometry(0.34, 1.2, 0.2), toon(0xda291c), [0, 0, 0]);
         const crossMat = toon(0xffffff);
         addPart(group, new THREE.BoxGeometry(0.2, 0.05, 0.02), crossMat, [0, 0.35, 0.11], [0, 0, 0], false);
@@ -1224,7 +1224,7 @@ export class CountryballMesh {
         const blade = new THREE.Group();
         blade.position.set(0, 0.6, 0);
         blade.rotation.set(0, 0, -0.9);
-        addPart(blade, new THREE.BoxGeometry(0.2, 0.85, 0.04), toon(0xc9ced6), [0, 0.42, 0]);
+        addPart(blade, new THREE.BoxGeometry(0.24, 0.95, 0.05), toon(0x9aa3ae), [0, 0.47, 0]);
         group.add(blade);
         this.bodyGroup.add(group);
         break;
@@ -1301,13 +1301,13 @@ export class CountryballMesh {
         // India: willow blade, round handle and blue grip, side-mounted like the plunger
         const group = new THREE.Group();
         group.name = 'acc-cricket_bat';
-        group.position.set(1.1, 1.4, -0.35);
-        group.rotation.set(-0.25, 0.2, -0.58);
+        group.position.set(1.42, 1.25, 0.1);
+        group.rotation.set(-0.1, 0.35, -0.35);
         const willowMat = toon(0xe8c88a);
-        addPart(group, new THREE.BoxGeometry(0.36, 0.95, 0.08), willowMat, [0, -0.1, 0]);
-        addPart(group, new THREE.BoxGeometry(0.06, 0.8, 0.04), willowMat, [0, -0.05, 0.06], [0, 0, 0], false);
-        addPart(group, new THREE.CylinderGeometry(0.05, 0.05, 0.55, 10), willowMat, [0, 0.64, 0]);
-        addPart(group, new THREE.CylinderGeometry(0.07, 0.07, 0.32, 10), toon(0x1e3a8a), [0, 0.8, 0]);
+        addPart(group, new THREE.BoxGeometry(0.42, 1.2, 0.1), willowMat, [0, -0.2, 0]);
+        addPart(group, new THREE.BoxGeometry(0.07, 1.0, 0.04), toon(0xc9a86a), [0, -0.15, 0.07], [0, 0, 0], false);
+        addPart(group, new THREE.CylinderGeometry(0.055, 0.055, 0.55, 10), willowMat, [0, 0.67, 0]);
+        addPart(group, new THREE.CylinderGeometry(0.075, 0.075, 0.34, 10), toon(0x1e3a8a), [0, 0.82, 0]);
         this.bodyGroup.add(group);
         break;
       }

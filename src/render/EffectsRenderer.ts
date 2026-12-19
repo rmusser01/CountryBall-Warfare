@@ -17,7 +17,7 @@ import { GRAVITY } from '../sim/physics/PhysicsStepper';
 import { raycastVoxels } from '../sim/physics/VoxelRaycast';
 import type { VoxelGrid } from '../sim/voxel/VoxelGrid';
 import { GHOST_SECONDS } from './GraveField';
-import { HazardParticles, PARTICLE_FIRE } from './HazardParticles';
+import { HazardParticles } from './HazardParticles';
 
 const AIRSTRIKE_BOMB_COUNT = 5;
 const AIRSTRIKE_SPACING = 3.8;
@@ -28,23 +28,7 @@ const AIM_PREVIEW_DURATION = 0.7;
 const MAX_RUBBLE_PER_BLAST = 18;
 const MAX_TRANSIENT_EFFECTS = 220;
 const SPLASH_DROPLET_COUNT = 10;
-const MAX_POOLED_EMBERS = 36;
 const MAX_POOLED_GAS_CLOUDS = 12;
-/** Last second of an ember's life: flames shrink away, dim red glow, smoke only. */
-export const FIRE_SMOLDER_SECONDS = 1.0;
-/** Live cap on ambient fire transients (smoke puffs + sparks) across all embers. */
-export const MAX_FIRE_SMOKE_PUFFS = 24;
-const FIRE_SMOKE_PER_SECOND = 3;
-const FIRE_SPARKS_PER_SECOND = 0.8;
-// [width, height] of the core / body / tip flame layers; tallest × max flicker stays ~1.2 voxels
-const FLAME_LAYERS: ReadonlyArray<readonly [number, number]> = [
-  [0.5, 0.55],
-  [0.85, 0.85],
-  [0.6, 1.08],
-];
-const SHATTER_ORANGE = new THREE.Color('#ff9f1c');
-const SHATTER_SMOKE_GREY = new THREE.Color('#3f3f46');
-
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
 const DOWN_AXIS = new THREE.Vector3(0, -1, 0);
 
@@ -58,49 +42,6 @@ interface ProjectileVisual {
   led?: THREE.Mesh;
 }
 
-interface EmberPoolEntry {
-  group: THREE.Group;
-  layers: THREE.Mesh[];
-  glow: THREE.Mesh;
-}
-
-export interface EmberLook {
-  flameScale: number;
-  glowOpacity: number;
-  smoldering: boolean;
-}
-
-/**
- * How a ground fire looks at `life` seconds left: full flicker while burning, then in the last
- * FIRE_SMOLDER_SECONDS the flames shrink to nothing over a dim glow. `glowOpacity` is the glow's
- * strength (applied as disc scale, since ember materials are shared). Pass `out` to avoid allocating.
- */
-export function emberLook(
-  life: number,
-  time: number,
-  index: number,
-  out: EmberLook = { flameScale: 0, glowOpacity: 0, smoldering: true },
-): EmberLook {
-  if (!(life > 0)) {
-    out.flameScale = 0;
-    out.glowOpacity = 0;
-    out.smoldering = true;
-    return out;
-  }
-  const flicker = Math.sin(time * 11 + index * 1.7);
-  if (life < FIRE_SMOLDER_SECONDS) {
-    const frac = life / FIRE_SMOLDER_SECONDS;
-    out.flameScale = 0.3 * frac * (0.9 + 0.1 * flicker);
-    out.glowOpacity = 0.3 + 0.5 * frac;
-    out.smoldering = true;
-    return out;
-  }
-  out.flameScale = 0.9 + 0.1 * flicker;
-  out.glowOpacity = 0.85 + 0.15 * Math.sin(time * 6 + index * 1.3);
-  out.smoldering = false;
-  return out;
-}
-
 /** Opacity multiplier for a gas cloud: 1 at full turns left, thinning 0.2 per turn end down to 0.4. */
 export function gasCloudOpacityScale(turnEndsLeft: number): number {
   if (!Number.isFinite(turnEndsLeft)) return 1;
@@ -108,17 +49,8 @@ export function gasCloudOpacityScale(turnEndsLeft: number): number {
   return 1 - (GAS_CLOUD_TURN_ENDS - t) * 0.2;
 }
 
-/** Small stable string hash in [0, 1) so a cloud's pulse/rotation phase survives pool reshuffles. */
-function hash01(id: string): number {
-  let h = 0;
-  for (let k = 0; k < id.length; k++) h = (h * 31 + id.charCodeAt(k)) >>> 0;
-  return (h % 1000) / 1000;
-}
-
 interface GasCloudPoolEntry {
   group: THREE.Group;
-  outerMat: THREE.MeshBasicMaterial;
-  innerMat: THREE.MeshBasicMaterial;
   shellMat: THREE.MeshBasicMaterial;
   shell: THREE.Mesh;
 }
@@ -185,21 +117,16 @@ export class EffectsRenderer {
   private readonly teleportBeam: THREE.Mesh;
   private readonly vfxGroup: THREE.Group;
   private elapsedTime = 0;
-  // Ambient fire smoke/sparks: dt from the last update() (0 when paused or just cleared),
-  // the pool index spawning starts from (rotates each sync), and live puffs + sparks.
+  // dt from the last update() (0 when paused or just cleared); hazard particles emit on it.
   private fireSpawnDt = 0;
-  private readonly fireParticles = new HazardParticles();
-  private fireSpawnStart = 0;
-  private fireAmbientLive = 0;
-  private readonly emberLookScratch: EmberLook = { flameScale: 0, glowOpacity: 0, smoldering: true };
-  private readonly matEmberGlow: THREE.MeshBasicMaterial;
-  private readonly matEmberSmolder: THREE.MeshBasicMaterial;
+  readonly particles = new HazardParticles();
+  // undefined until the first sync, so that sync counts as a viewer change
+  private lastViewer: number | null | undefined = undefined;
 
   private readonly projectileVisuals = new Map<string, ProjectileVisual>();
   private readonly mineVisuals = new Map<string, MineVisual>();
   private readonly crateVisuals = new Map<string, CrateVisual>();
   private readonly critterMeshes = new Map<string, THREE.Group>();
-  private readonly emberPool: EmberPoolEntry[] = [];
   private readonly gasCloudPool: GasCloudPoolEntry[] = [];
   private readonly transientEffects: TransientEffect[] = [];
 
@@ -572,69 +499,10 @@ export class EffectsRenderer {
     this.matStickyLedHot = this.track(new THREE.MeshBasicMaterial({ color: '#ff2a55' }));
     this.matStickyLedDim = this.track(new THREE.MeshBasicMaterial({ color: '#6b1020' }));
 
-    // Pooled fire embers (capped at 36, ZERO PointLights): 3 additive flame cones + a ground glow,
-    // all on shared geometry/materials, flickered and faded by scale only
-    const flameGeo = this.track(new THREE.ConeGeometry(0.5, 1, 8).translate(0, 0.5, 0));
-    const glowGeo = this.track(new THREE.CircleGeometry(1, 18).rotateX(-Math.PI / 2));
-    const additive = (color: string, opacity: number) =>
-      this.track(
-        new THREE.MeshBasicMaterial({
-          color,
-          transparent: true,
-          opacity,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-        }),
-      );
-    const layerMats = [additive('#fff3b0', 0.9), additive('#ff9f1c', 0.75), additive('#e63946', 0.6)];
-    this.matEmberGlow = additive('#ff6b00', 0.55);
-    this.matEmberSmolder = additive('#7f1d1d', 0.6);
-    for (let i = 0; i < MAX_POOLED_EMBERS; i++) {
-      const group = new THREE.Group();
-      group.name = `fire-ember-${i}`;
-      group.visible = false;
-      group.rotation.y = i * 1.3;
-      const layers = layerMats.map((mat) => {
-        const layer = new THREE.Mesh(flameGeo, mat);
-        layer.name = 'fire-flame-layer';
-        layer.visible = !PARTICLE_FIRE;
-        group.add(layer);
-        return layer;
-      });
-      const glow = new THREE.Mesh(glowGeo, this.matEmberGlow);
-      glow.name = 'fire-ground-glow';
-      glow.position.y = -0.06;
-      group.add(glow);
-      this.emberPool.push({ group, layers, glow });
-      this.hazardGroup.add(group);
-    }
-    this.group.add(this.fireParticles.group);
+    this.group.add(this.particles.group);
 
     // Pooled toxic mustard gas cloud puff groups (shared unitSphereGeo + translucent green mats)
-    const cloudLobeOffsets: Array<[number, number, number, number]> = [
-      [0, 0.18, 0, 0.72],
-      [0.44, 0.08, 0.24, 0.56],
-      [-0.42, 0.12, 0.26, 0.54],
-      [0.18, 0.22, -0.44, 0.55],
-      [-0.28, 0.06, -0.36, 0.52],
-    ];
     for (let i = 0; i < MAX_POOLED_GAS_CLOUDS; i++) {
-      const outerMat = this.track(
-        new THREE.MeshBasicMaterial({
-          color: '#84cc16',
-          transparent: true,
-          opacity: 0.26,
-          depthWrite: false,
-        }),
-      );
-      const innerMat = this.track(
-        new THREE.MeshBasicMaterial({
-          color: '#a3e635',
-          transparent: true,
-          opacity: 0.36,
-          depthWrite: false,
-        }),
-      );
       const shellMat = this.track(
         new THREE.MeshBasicMaterial({
           color: '#84cc16',
@@ -648,19 +516,11 @@ export class EffectsRenderer {
       const cloudGroup = new THREE.Group();
       cloudGroup.name = `gas-cloud-${i}`;
       cloudGroup.visible = false;
-      for (let j = 0; j < cloudLobeOffsets.length; j++) {
-        const [ox, oy, oz, r] = cloudLobeOffsets[j];
-        const lobe = new THREE.Mesh(this.unitSphereGeo, j === 0 ? innerMat : outerMat);
-        // 0.85: keeps every lobe (offset + radius) inside the unit damage ellipsoid
-        lobe.position.set(ox * 0.85, oy * 0.85, oz * 0.85);
-        lobe.scale.setScalar(r);
-        cloudGroup.add(lobe);
-      }
       // Unit shell = exactly the damage ellipsoid once the group scale is applied
       const shell = new THREE.Mesh(this.unitSphereGeo, shellMat);
       shell.name = 'gas-cloud-shell';
       cloudGroup.add(shell);
-      this.gasCloudPool.push({ group: cloudGroup, outerMat, innerMat, shellMat, shell });
+      this.gasCloudPool.push({ group: cloudGroup, shellMat, shell });
       this.hazardGroup.add(cloudGroup);
     }
 
@@ -968,7 +828,7 @@ export class EffectsRenderer {
     this.syncProjectiles(engine, time, viewerTeamIndex);
     this.syncMines(engine, time, viewerTeamIndex);
     this.syncCrates(engine, time, viewerTeamIndex);
-    this.syncHazards(engine, time, viewerTeamIndex);
+    this.syncHazards(engine, viewerTeamIndex);
     this.syncCritters(engine, time, viewerTeamIndex);
     this.syncParachute(engine, time, fpsActive, viewerTeamIndex);
     this.syncAimIndicator(engine, time, fpsActive, viewerTeamIndex);
@@ -996,59 +856,17 @@ export class EffectsRenderer {
 
   private syncHazards(
     engine: MatchView,
-    time: number,
     viewerTeamIndex: number | null,
   ): void {
-    const embers = engine.fireEmbers;
-    const poolSize = this.emberPool.length;
-    // Rotate the spawn start so the smoke cap doesn't always favour low-index embers
-    const spawnStart = this.fireSpawnStart;
-    this.fireSpawnStart = (spawnStart + 1) % poolSize;
+    const viewerChanged = viewerTeamIndex !== this.lastViewer;
+    if (viewerChanged) {
+      this.particles.clear();
+      this.lastViewer = viewerTeamIndex;
+    }
     const dt = this.fireSpawnDt;
-    const look = this.emberLookScratch;
-    for (let k = 0; k < poolSize; k++) {
-      const i = (spawnStart + k) % poolSize;
-      const entry = this.emberPool[i];
-      if (i >= embers.length) {
-        entry.group.visible = false;
-        continue;
-      }
-      const ember = embers[i];
-      const visible =
-        viewerTeamIndex === null || engine.fog.isPointVisible(viewerTeamIndex, ember.pos);
-      entry.group.visible = visible;
-      if (!visible) continue;
-
-      entry.group.position.set(ember.pos.x, ember.pos.y, ember.pos.z);
-      emberLook(ember.life, time, i, look);
-      const flame = look.flameScale;
-      for (let l = 0; l < entry.layers.length; l++) {
-        const w = FLAME_LAYERS[l][0] * flame;
-        const h = FLAME_LAYERS[l][1] * flame;
-        const lick = Math.sin(time * (13 + l * 4) + i * 2.3 + l * 1.9);
-        entry.layers[l].scale.set(w * (1 - 0.06 * lick), h * (1 + 0.1 * lick), w);
-      }
-      entry.glow.material = look.smoldering ? this.matEmberSmolder : this.matEmberGlow;
-      entry.glow.scale.setScalar(1.1 * look.glowOpacity);
-      entry.glow.visible = ember.grounded && !PARTICLE_FIRE;
-      if (PARTICLE_FIRE) {
-        this.fireParticles.emitEmber(ember, engine.grid, engine.waterLevel, dt);
-        continue;
-      }
-
-      if (
-        this.fireAmbientLive < MAX_FIRE_SMOKE_PUFFS &&
-        Math.random() < FIRE_SMOKE_PER_SECOND * dt
-      ) {
-        this.spawnFireSmokePuff(ember.pos, look.smoldering);
-      }
-      if (
-        !look.smoldering &&
-        this.fireAmbientLive < MAX_FIRE_SMOKE_PUFFS &&
-        Math.random() < FIRE_SPARKS_PER_SECOND * dt
-      ) {
-        this.spawnFireSpark(ember.pos);
-      }
+    for (const ember of engine.fireEmbers) {
+      if (viewerTeamIndex !== null && !engine.fog.isPointVisible(viewerTeamIndex, ember.pos)) continue;
+      this.particles.emitEmber(ember, engine.grid, engine.waterLevel, dt);
     }
 
     const clouds = engine.gasClouds;
@@ -1065,18 +883,20 @@ export class EffectsRenderer {
       if (!visible) continue;
 
       entry.group.position.set(cloud.pos.x, cloud.pos.y, cloud.pos.z);
-      const phase = hash01(cloud.id);
-      const pulse = 0.94 + Math.sin(time * 3.2 + phase * 6.28) * 0.06;
-      const scaleXZ = cloud.radius * pulse;
-      entry.group.scale.set(scaleXZ, scaleXZ * GAS_CLOUD_VERTICAL_SCALE, scaleXZ);
-      entry.group.rotation.y = time * 0.35 + phase * 6.28;
-      // cancel the pulse so the drawn edge is exactly the damage ellipsoid
-      entry.shell.scale.setScalar(1 / pulse);
+      const r = cloud.radius;
+      entry.group.scale.set(r, r * GAS_CLOUD_VERTICAL_SCALE, r);
 
       const fade = gasCloudOpacityScale(cloud.turnEndsLeft);
-      entry.outerMat.opacity = 0.26 * fade;
-      entry.innerMat.opacity = 0.36 * fade;
       entry.shellMat.opacity = 0.12 * fade;
+      this.particles.emitGasCloud(
+        cloud,
+        fade,
+        engine.wind,
+        engine.grid,
+        engine.waterLevel,
+        dt,
+        viewerChanged && dt > 0, // a pause emits nothing, prewarm included
+      );
     }
   }
 
@@ -2270,11 +2090,11 @@ export class EffectsRenderer {
           this.spawnMeleeStrikeVfx(event.kind, event.pos, event.dir);
           break;
         case 'FIRE_SHATTER':
-          if (PARTICLE_FIRE) this.fireParticles.burst(event.pos, event.count);
-          else this.spawnFireShatterVfx(event.pos, event.count);
+          this.particles.burst(event.pos, event.count);
           break;
         case 'GAS_RELEASE':
           this.spawnGasReleaseVfx(event.pos, event.radius);
+          this.particles.gasBurst(event.pos, event.radius);
           break;
         case 'FIRE_TICK':
           this.spawnFireTickVfx(event.pos);
@@ -3222,191 +3042,6 @@ export class EffectsRenderer {
     });
   }
 
-  private spawnFireShatterVfx(pos: Vec3, count: number): void {
-    // Fireball: swells from 0.6 to ~3 and darkens from orange into smoke
-    const flashMat = new THREE.MeshBasicMaterial({
-      color: SHATTER_ORANGE,
-      transparent: true,
-      opacity: 0.92,
-      depthWrite: false,
-    });
-    const flash = new THREE.Mesh(this.unitSphereGeo, flashMat);
-    flash.name = 'fire-shatter-flash';
-    flash.position.set(pos.x, pos.y + 0.4, pos.z);
-    flash.scale.setScalar(0.6);
-    this.addTransient({
-      object: flash,
-      age: 0,
-      lifetime: 0.6,
-      step: (dt, p) => {
-        flash.scale.setScalar(0.6 + 2.4 * (1 - (1 - p) * (1 - p)));
-        flash.position.y += dt * 1.5;
-        flashMat.color.lerpColors(SHATTER_ORANGE, SHATTER_SMOKE_GREY, p);
-        flashMat.opacity = Math.max(0, 0.92 * (1 - p * p));
-      },
-      disposeResources: () => flashMat.dispose(),
-    });
-
-    // Burning droplets in gravity arcs, stretched along their velocity as a short trail
-    const dropletCount = Math.max(10, Math.min(16, Math.round(count)));
-    for (let i = 0; i < dropletCount; i++) {
-      const angle = (i / dropletCount) * Math.PI * 2 + Math.random() * 0.5;
-      const dropMat = new THREE.MeshBasicMaterial({
-        color: i % 3 === 0 ? '#fff3b0' : '#ffb703',
-        transparent: true,
-        opacity: 0.95,
-        depthWrite: false,
-      });
-      const drop = new THREE.Mesh(this.unitSphereGeo, dropMat);
-      drop.name = 'fire-shatter-droplet';
-      drop.position.set(pos.x, pos.y + 0.4, pos.z);
-      const speed = 4 + Math.random() * 5;
-      const vx = Math.cos(angle) * speed;
-      let vy = 5 + Math.random() * 5;
-      const vz = Math.sin(angle) * speed;
-      const step = (dt: number, p: number) => {
-        vy -= GRAVITY * 0.8 * dt;
-        drop.position.x += vx * dt;
-        drop.position.y += vy * dt;
-        drop.position.z += vz * dt;
-        drop.lookAt(drop.position.x + vx, drop.position.y + vy, drop.position.z + vz);
-        const width = 0.16 * (1 - p * 0.5);
-        drop.scale.set(width, width, width + Math.hypot(vx, vy, vz) * 0.035);
-        dropMat.opacity = Math.max(0, 0.95 * (1 - p * p * p));
-      };
-      step(0, 0); // first frame already oriented and sized
-      this.addTransient({
-        object: drop,
-        age: 0,
-        lifetime: 0.7,
-        step,
-        disposeResources: () => dropMat.dispose(),
-      });
-    }
-
-    // Smoke plume: 3 puffs (not more: a Napalm Strike shatters 5 canisters on one tick)
-    for (let i = 0; i < 3; i++) {
-      const smokeMat = new THREE.MeshBasicMaterial({
-        color: '#52525b',
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-      });
-      const smoke = new THREE.Mesh(this.unitSphereGeo, smokeMat);
-      smoke.name = 'fire-shatter-smoke';
-      smoke.position.set(
-        pos.x + (Math.random() - 0.5) * 1.2,
-        pos.y + 0.8 + i * 0.4,
-        pos.z + (Math.random() - 0.5) * 1.2,
-      );
-      smoke.scale.setScalar(0.8);
-      const rise = 1.6 + Math.random() * 0.8;
-      this.addTransient({
-        object: smoke,
-        age: 0,
-        lifetime: 1.4 + i * 0.15,
-        step: (dt, p) => {
-          smoke.position.y += rise * dt;
-          smoke.scale.setScalar(0.8 + p * 1.6);
-          // Fade in under the fireball, then thin out
-          smokeMat.opacity = 0.5 * Math.min(1, p * 4) * (1 - p);
-        },
-        disposeResources: () => smokeMat.dispose(),
-      });
-    }
-
-    // Ground shock ring
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: '#ff7b00',
-      transparent: true,
-      opacity: 0.9,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const ring = new THREE.Mesh(this.shockwaveRingGeo, ringMat);
-    ring.name = 'fire-shatter-ring';
-    ring.position.set(pos.x, pos.y + 0.15, pos.z);
-    ring.rotation.x = -Math.PI / 2;
-    ring.scale.setScalar(0.6);
-    this.addTransient({
-      object: ring,
-      age: 0,
-      lifetime: 0.4,
-      step: (_dt, p) => {
-        ring.scale.setScalar(0.6 + p * 3.6);
-        ringMat.opacity = Math.max(0, 0.9 * (1 - p));
-      },
-      disposeResources: () => ringMat.dispose(),
-    });
-  }
-
-  /** Ambient smoke rising off a visible ember; counted against MAX_FIRE_SMOKE_PUFFS. */
-  private spawnFireSmokePuff(pos: Vec3, smoldering: boolean): void {
-    const puffMat = new THREE.MeshBasicMaterial({
-      color: smoldering ? '#3f3f46' : '#52525b',
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-    });
-    const puff = new THREE.Mesh(this.unitSphereGeo, puffMat);
-    puff.name = 'fire-smoke-puff';
-    puff.position.set(
-      pos.x + (Math.random() - 0.5) * 0.4,
-      pos.y + (smoldering ? 0.2 : 0.9),
-      pos.z + (Math.random() - 0.5) * 0.4,
-    );
-    puff.scale.setScalar(0.22);
-    const driftX = (Math.random() - 0.5) * 0.3;
-    const driftZ = (Math.random() - 0.5) * 0.3;
-    this.fireAmbientLive++;
-    this.addTransient({
-      object: puff,
-      age: 0,
-      lifetime: 1.2,
-      step: (dt, p) => {
-        puff.position.x += driftX * dt;
-        puff.position.y += 1.6 * dt;
-        puff.position.z += driftZ * dt;
-        puff.scale.setScalar(0.22 + p * 0.6);
-        puffMat.opacity = 0.42 * Math.min(1, p * 5) * (1 - p);
-      },
-      disposeResources: () => {
-        puffMat.dispose();
-        this.fireAmbientLive--;
-      },
-    });
-  }
-
-  /** A spark popping up out of a burning ember; shares the ambient fire cap with smoke. */
-  private spawnFireSpark(pos: Vec3): void {
-    const sparkMat = new THREE.MeshBasicMaterial({ color: '#ffe066', transparent: true, opacity: 1 });
-    const spark = new THREE.Mesh(this.sparkGeo, sparkMat);
-    spark.name = 'fire-spark';
-    spark.position.set(pos.x, pos.y + 0.5, pos.z);
-    spark.scale.setScalar(0.6);
-    const vx = (Math.random() - 0.5) * 1.6;
-    let vy = 3 + Math.random() * 2;
-    const vz = (Math.random() - 0.5) * 1.6;
-    this.fireAmbientLive++;
-    this.addTransient({
-      object: spark,
-      age: 0,
-      lifetime: 0.5,
-      step: (dt, p) => {
-        vy -= GRAVITY * 0.3 * dt;
-        spark.position.x += vx * dt;
-        spark.position.y += vy * dt;
-        spark.position.z += vz * dt;
-        spark.scale.setScalar(0.6 * (1 - p));
-        sparkMat.opacity = 1 - p;
-      },
-      disposeResources: () => {
-        sparkMat.dispose();
-        this.fireAmbientLive--;
-      },
-    });
-  }
-
   private spawnGasReleaseVfx(pos: Vec3, radius: number): void {
     const targetScale = Math.max(1.5, radius);
     const ringMat = new THREE.MeshBasicMaterial({
@@ -3829,11 +3464,11 @@ export class EffectsRenderer {
   }
 
   update(dt: number): void {
-    // Fire smoke spawns on this dt (clamped), so a pause (dt 0) spawns nothing
+    // Hazard particles emit on this dt (clamped), so a pause (dt 0) emits nothing
     this.fireSpawnDt = dt > 0 ? Math.min(0.1, dt) : 0;
     if (this.disposed || dt <= 0) return;
     this.elapsedTime += dt;
-    this.fireParticles.update(dt);
+    this.particles.update(dt);
 
     if (this.homingBeaconGroup.visible) {
       const pulse = 1.0 + Math.sin(this.elapsedTime * 6.5) * 0.14;
@@ -3884,12 +3519,8 @@ export class EffectsRenderer {
     }
     this.transientEffects.length = 0;
 
-    for (const entry of this.emberPool) {
-      entry.group.visible = false;
-    }
     this.fireSpawnDt = 0;
-    this.fireSpawnStart = 0;
-    this.fireParticles.clear();
+    this.particles.clear();
     for (const entry of this.gasCloudPool) {
       entry.group.visible = false;
     }
@@ -3911,6 +3542,6 @@ export class EffectsRenderer {
       resource.dispose();
     }
     this.sharedDisposables.length = 0;
-    this.fireParticles.dispose();
+    this.particles.dispose();
   }
 }

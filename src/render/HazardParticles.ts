@@ -9,7 +9,7 @@ import {
 import type { VoxelGrid } from '../sim/voxel/VoxelGrid';
 
 // CPU-simulated THREE.Points for fire (a carpet over the whole burn area) and gas (a haze that fills
-// the cloud volume). PARTICLE_FIRE is still the trial toggle; Task 2 removes it with the mesh fire.
+// the cloud volume).
 
 export const FIRE_POOL_SIZE = 4096;
 export const SMOKE_POOL_SIZE = 768;
@@ -18,10 +18,6 @@ export const GAS_POOL_SIZE = 2048;
 export const GAS_HAZE_INSET = 1.5;
 /** Multiplies every per-second particle rate; one-shot bursts are not scaled. */
 export const PARTICLE_DENSITY = 1;
-
-/** True when the page URL has ?particles: fire renders through FireParticles instead of meshes. */
-export const PARTICLE_FIRE =
-  typeof location !== 'undefined' && new URLSearchParams(location.search).has('particles');
 
 const VERT = /* glsl */ `
 attribute float size;

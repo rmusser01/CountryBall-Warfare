@@ -282,7 +282,12 @@ const OFFENSIVE_WEAPON_IDS: readonly WeaponId[] = [
 ];
 
 function isSelfCastUtilityWeapon(weaponId: WeaponId): boolean {
-  return weaponId === 'double_damage' || weaponId === 'low_gravity' || weaponId === 'freeze';
+  return (
+    weaponId === 'double_damage' ||
+    weaponId === 'low_gravity' ||
+    weaponId === 'freeze' ||
+    weaponId === 'radar'
+  );
 }
 
 function hasUsableOffensiveWeapon(ammo: Record<WeaponId, number>): boolean {
@@ -935,6 +940,26 @@ export class CpuPlanner {
       const anyEnemyAlive = engine.units.some(
         (u) => u.alive && !u.frozen && u.teamIndex !== active.teamIndex,
       );
+      if (
+        engine.fog.enabled &&
+        anyEnemyAlive &&
+        engine.teams[active.teamIndex].ammo.radar > 0 &&
+        engine.radarScan === null
+      ) {
+        this.candidateQueue = [
+          {
+            weaponId: 'radar',
+            targetUnitId: '',
+            aimYaw: active.aimYaw,
+            aimPitch: active.aimPitch,
+            power: 0,
+            fuseSeconds: 0,
+            preScored: DEFENSIVE_FREEZE_SCORE,
+          },
+        ];
+        this.stage = 'THINKING';
+        return;
+      }
       if (engine.fog.enabled && anyEnemyAlive) {
         const scoutPlan = this.buildFogScoutPlan(engine, active);
         if (scoutPlan) {
@@ -1020,7 +1045,8 @@ export class CpuPlanner {
     if (
       this.chosenPlan &&
       ((this.chosenPlan.weaponId === 'double_damage' && engine.doubleDamageUsedThisTurn) ||
-        (this.chosenPlan.weaponId === 'low_gravity' && engine.lowGravityUsedThisTurn))
+        (this.chosenPlan.weaponId === 'low_gravity' && engine.lowGravityUsedThisTurn) ||
+        (this.chosenPlan.weaponId === 'radar' && engine.radarScan !== null))
     ) {
       this.chosenPlan = null;
       this.firePulseSent = false;
@@ -3063,10 +3089,23 @@ export class CpuPlanner {
     const team = engine.teams[active.teamIndex];
     if (!team || team.ammo.bazooka <= 0) return null;
 
-    // 1. Prefer remembered last-known enemy positions if any were spotted earlier
-    const remembered = engine.fog.getLastKnownEnemyPositions(active.teamIndex, engine.units);
+    // 1. Prefer the nearest radar ping (approximate point, clamped inside the grid)
     let scoutTarget: Vec3 | null = null;
-    if (remembered.length > 0) {
+    const scan = engine.radarScan;
+    if (scan && scan.pings.length > 0) {
+      let bestPing = Infinity;
+      for (const ping of scan.pings) {
+        if (ping.distance >= bestPing) continue;
+        bestPing = ping.distance;
+        const x = clamp(scan.origin.x + Math.cos(ping.bearing) * ping.distance, 1, engine.grid.sizeX - 2);
+        const z = clamp(scan.origin.z + Math.sin(ping.bearing) * ping.distance, 1, engine.grid.sizeZ - 2);
+        scoutTarget = { x, y: engine.grid.getSurfaceY(x, z) + 1.5, z };
+      }
+    }
+
+    // 2. Otherwise prefer remembered last-known enemy positions if any were spotted earlier
+    const remembered = engine.fog.getLastKnownEnemyPositions(active.teamIndex, engine.units);
+    if (!scoutTarget && remembered.length > 0) {
       let bestDist = Infinity;
       for (const mem of remembered) {
         const d = distance3(active.pos, mem.pos);
@@ -3077,7 +3116,7 @@ export class CpuPlanner {
       }
     }
 
-    // 2. Otherwise probe the best unexplored dry landmass cell in mid/long range
+    // 3. Otherwise probe the best unexplored dry landmass cell in mid/long range
     if (!scoutTarget) {
       let bestScore = -Infinity;
       for (let z = 12; z < engine.grid.sizeZ - 12; z += 8) {

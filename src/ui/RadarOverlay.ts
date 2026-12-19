@@ -6,9 +6,11 @@ const proj = new THREE.Vector3();
 
 /** The scan is shown only to the viewer whose team is the active (scanning) team. */
 export function visibleRadarScan(
-  view: Pick<MatchView, 'radarScan' | 'activeTeamIndex'>,
+  view: Pick<MatchView, 'radarScan' | 'activeTeamIndex' | 'teams'>,
   viewerTeam: number | null,
 ): RadarScan | null {
+  // A CPU's scan must never show on a shared hot-seat screen (the viewer index follows the active team).
+  if (view.teams[view.activeTeamIndex]?.isCpu) return null;
   return viewerTeam !== null && view.activeTeamIndex === viewerTeam ? view.radarScan : null;
 }
 
@@ -41,6 +43,46 @@ export function edgeArrow(
   };
 }
 
+/**
+ * Pushes edge anchors apart along the margin-inset rectangle perimeter so badges never overlap.
+ * Perimeter coordinate runs clockwise from the top-left corner. Results are in input order.
+ */
+export function spreadAlongEdge(
+  anchors: { x: number; y: number }[],
+  width: number,
+  height: number,
+  margin: number,
+  gap = 64,
+): { x: number; y: number }[] {
+  const w = width - 2 * margin;
+  const h = height - 2 * margin;
+  const total = 2 * (w + h);
+  const toS = (p: { x: number; y: number }): number => {
+    const dTop = Math.abs(p.y - margin);
+    const dRight = Math.abs(p.x - (width - margin));
+    const dBottom = Math.abs(p.y - (height - margin));
+    const dLeft = Math.abs(p.x - margin);
+    const m = Math.min(dTop, dRight, dBottom, dLeft);
+    if (m === dTop) return p.x - margin;
+    if (m === dRight) return w + (p.y - margin);
+    if (m === dBottom) return w + h + (width - margin - p.x);
+    return 2 * w + h + (height - margin - p.y);
+  };
+  const fromS = (s0: number): { x: number; y: number } => {
+    const s = ((s0 % total) + total) % total;
+    if (s <= w) return { x: margin + s, y: margin };
+    if (s <= w + h) return { x: width - margin, y: margin + (s - w) };
+    if (s <= 2 * w + h) return { x: width - margin - (s - w - h), y: height - margin };
+    return { x: margin, y: height - margin - (s - 2 * w - h) };
+  };
+  const order = anchors.map((a, i) => ({ i, s: toS(a) })).sort((a, b) => a.s - b.s);
+  // ponytail: wrap-around only collides at ~70 crowded arrows; a ring relaxation would fix it if ever needed.
+  for (let k = 1; k < order.length; k++) order[k].s = Math.max(order[k].s, order[k - 1].s + gap);
+  const out: { x: number; y: number }[] = new Array(anchors.length);
+  for (const o of order) out[o.i] = fromS(o.s);
+  return out;
+}
+
 interface ArrowNodes {
   root: HTMLDivElement;
   glyph: HTMLDivElement;
@@ -61,6 +103,16 @@ export class RadarOverlay {
   update(scan: RadarScan | null, camera: THREE.Camera, width: number, height: number): void {
     const pings = scan ? scan.pings : [];
     while (this.arrows.length < pings.length) this.arrows.push(this.makeArrow());
+    const edges: ReturnType<typeof edgeArrow>[] = [];
+    if (scan) {
+      for (const p of pings) {
+        this.target.x = scan.origin.x + Math.cos(p.bearing) * p.distance;
+        this.target.y = scan.origin.y;
+        this.target.z = scan.origin.z + Math.sin(p.bearing) * p.distance;
+        edges.push(edgeArrow(this.target, camera, width, height, EDGE_MARGIN_PX));
+      }
+    }
+    const spread = spreadAlongEdge(edges, width, height, EDGE_MARGIN_PX);
     for (let i = 0; i < this.arrows.length; i++) {
       const a = this.arrows[i];
       if (!scan || i >= pings.length) {
@@ -68,13 +120,10 @@ export class RadarOverlay {
         continue;
       }
       const p = pings[i];
-      this.target.x = scan.origin.x + Math.cos(p.bearing) * p.distance;
-      this.target.y = scan.origin.y;
-      this.target.z = scan.origin.z + Math.sin(p.bearing) * p.distance;
-      const e = edgeArrow(this.target, camera, width, height, EDGE_MARGIN_PX);
+      const e = edges[i];
       a.root.style.display = '';
-      a.root.style.left = `${e.x}px`;
-      a.root.style.top = `${e.y}px`;
+      a.root.style.left = `${spread[i].x}px`;
+      a.root.style.top = `${spread[i].y}px`;
       a.glyph.style.transform = `rotate(${e.angleDeg}deg)`;
       const text = `~${p.distance}m`;
       if (a.label.textContent !== text) a.label.textContent = text;

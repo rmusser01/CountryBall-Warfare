@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { edgeArrow, visibleRadarScan } from '../../src/ui/RadarOverlay';
+import { edgeArrow, spreadAlongEdge, visibleRadarScan } from '../../src/ui/RadarOverlay';
 
 const W = 1600;
 const H = 1000;
@@ -47,9 +47,35 @@ describe('edgeArrow', () => {
 
 describe('visibleRadarScan', () => {
   const scan = { origin: { x: 0, y: 0, z: 0 }, pings: [] };
+  const teams = [{ isCpu: false }, { isCpu: false }, { isCpu: true }] as never;
   it('shows only to the active team viewer', () => {
-    expect(visibleRadarScan({ radarScan: scan, activeTeamIndex: 0 }, 0)).toBe(scan);
-    expect(visibleRadarScan({ radarScan: scan, activeTeamIndex: 1 }, 0)).toBeNull();
-    expect(visibleRadarScan({ radarScan: scan, activeTeamIndex: 0 }, null)).toBeNull();
+    expect(visibleRadarScan({ radarScan: scan, activeTeamIndex: 0, teams }, 0)).toBe(scan);
+    expect(visibleRadarScan({ radarScan: scan, activeTeamIndex: 1, teams }, 0)).toBeNull();
+    expect(visibleRadarScan({ radarScan: scan, activeTeamIndex: 0, teams }, null)).toBeNull();
+  });
+  it('hides a CPU team scan even when the viewer index matches the active team', () => {
+    expect(visibleRadarScan({ radarScan: scan, activeTeamIndex: 2, teams }, 2)).toBeNull();
+  });
+});
+
+describe('spreadAlongEdge', () => {
+  const inside = (p: { x: number; y: number }) => {
+    expect(p.x).toBeGreaterThanOrEqual(M - 1e-6);
+    expect(p.x).toBeLessThanOrEqual(W - M + 1e-6);
+    expect(p.y).toBeGreaterThanOrEqual(M - 1e-6);
+    expect(p.y).toBeLessThanOrEqual(H - M + 1e-6);
+  };
+  it('pushes crowded anchors on the left edge at least 64 px apart', () => {
+    const out = spreadAlongEdge([{ x: M, y: 500 }, { x: M, y: 510 }], W, H, M);
+    expect(Math.abs(out[0].y - out[1].y)).toBeGreaterThanOrEqual(64 - 1e-6);
+    out.forEach(inside);
+  });
+  it('leaves well-separated anchors unchanged, in input order', () => {
+    const a = [{ x: W - M, y: 300 }, { x: M, y: 700 }];
+    const out = spreadAlongEdge(a, W, H, M);
+    expect(out[0].x).toBeCloseTo(a[0].x);
+    expect(out[0].y).toBeCloseTo(a[0].y);
+    expect(out[1].x).toBeCloseTo(a[1].x);
+    expect(out[1].y).toBeCloseTo(a[1].y);
   });
 });

@@ -892,19 +892,27 @@ describe('CpuPlanner radar', () => {
     const startKey = engine.turnCount;
     let scanSeen = false;
     let radarSelected = false;
+    let secondShotYaw: number | null = null;
+    const shots0 = engine.stats.shotsFired;
     for (let i = 0; i < 400 && engine.turnCount === startKey; i++) {
+      const before = engine.stats.shotsFired;
+      const unit = engine.getActiveUnit();
       applyCpuCommand(engine, planner.tick(engine));
+      if (before - shots0 === 1 && engine.stats.shotsFired - shots0 === 2 && unit) secondShotYaw = unit.aimYaw;
       if (engine.radarScan) scanSeen = true;
       if (engine.selectedWeapon === 'radar') radarSelected = true;
     }
-    return { scanSeen, radarSelected };
+    return { scanSeen, radarSelected, secondShotYaw };
   }
 
   it('scans once with radar when no enemy is visible, then still fires a scout bazooka', () => {
     const { engine, team } = setup(true, 2);
     const shots = engine.stats.shotsFired;
-    const { scanSeen } = play(engine);
+    const { scanSeen, secondShotYaw } = play(engine);
     expect(scanSeen).toBe(true);
+    // Enemies sit due +x of the shooter; engine yaw maps to (sin yaw, cos yaw) in (x, z), so ~PI/2.
+    expect(secondShotYaw).not.toBeNull();
+    expect(Math.abs(secondShotYaw! - Math.PI / 2)).toBeLessThan(Math.PI / 6);
     expect(team.ammo.radar).toBe(1);
     expect(engine.stats.shotsFired - shots).toBe(2);
   });

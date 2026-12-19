@@ -3513,7 +3513,7 @@ export class MatchEngine implements MatchView {
       weaponId =
         superMode !== 'off' && this.rng() < SUPER_WEAPON_CRATE_CHANCE
           ? SUPER_WEAPONS[Math.floor(this.rng() * SUPER_WEAPONS.length)]
-                    : pool[Math.floor(this.rng() * pool.length)];
+          : pool[Math.floor(this.rng() * pool.length)];
     }
 
     this.crates.push({

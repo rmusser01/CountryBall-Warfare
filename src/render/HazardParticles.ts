@@ -1,8 +1,23 @@
 import * as THREE from 'three';
-import type { Vec3 } from '../sim/game/Types';
+import { UNIT_COLLISION_RADIUS } from '../sim/game/Types';
+import type { FireEmberState, GasCloudState, Vec3 } from '../sim/game/Types';
+import {
+  FIRE_EMBER_BURN_RADIUS,
+  GAS_CLOUD_VERTICAL_SCALE,
+  GAS_WIND_DRIFT_FACTOR,
+} from '../sim/game/HazardSystem';
+import type { VoxelGrid } from '../sim/voxel/VoxelGrid';
 
-// ponytail: throwaway spike. CPU-simulated THREE.Points fire, toggled with ?particles so it can be
-// compared in play against the pooled-mesh fire. No tests; keep or drop after the owner plays it.
+// CPU-simulated THREE.Points for fire (a carpet over the whole burn area) and gas (a haze that fills
+// the cloud volume). PARTICLE_FIRE is still the trial toggle; Task 2 removes it with the mesh fire.
+
+export const FIRE_POOL_SIZE = 4096;
+export const SMOKE_POOL_SIZE = 768;
+export const GAS_POOL_SIZE = 2048;
+/** How far inside a gas cloud's edge the haze centres stay, so soft sprites do not spill past it. */
+export const GAS_HAZE_INSET = 1.5;
+/** Multiplies every per-second particle rate; one-shot bursts are not scaled. */
+export const PARTICLE_DENSITY = 1;
 
 /** True when the page URL has ?particles: fire renders through FireParticles instead of meshes. */
 export const PARTICLE_FIRE =
@@ -16,7 +31,8 @@ varying vec4 vColor;
 void main() {
   vColor = rgba;
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  gl_PointSize = size * uHalfHeight * projectionMatrix[1][1] / -mv.z;
+  vColor.a *= smoothstep(0.6, 2.0, -mv.z);
+  gl_PointSize = min(size * uHalfHeight * projectionMatrix[1][1] / -mv.z, uHalfHeight * 0.3);
   gl_Position = projectionMatrix * mv;
 }`;
 
@@ -32,11 +48,11 @@ void main() {
 
 const enum Kind {
   Flame,
-  Ember,
   Spark,
   Droplet,
   Flash,
   Smoke,
+  Gas,
 }
 
 const G = 9.8;
@@ -45,10 +61,11 @@ const lin = (hex: string) => new THREE.Color(hex); // ColorManagement converts t
 
 // Flame colour ramp: yellow -> orange -> red -> soot, in linear space (normal blending, so saturated)
 const FLAME_STOPS = [lin('#ffe45c'), lin('#ff9a1f'), lin('#f0401a'), lin('#5c120b')];
-const SMOLDER = lin('#a3220f');
 const SPARK = lin('#ffe58a');
 const SMOKE_LIGHT = lin('#6b6b73');
 const SMOKE_DARK = lin('#2e2e33');
+const GAS_NEAR = lin('#a3e635');
+const GAS_FAR = lin('#65a30d');
 
 /** One THREE.Points with a fixed ring buffer; the oldest particle is overwritten when full. */
 class ParticlePool {
@@ -62,9 +79,14 @@ class ParticlePool {
   private readonly age: Float32Array;
   private readonly life: Float32Array;
   private readonly scale: Float32Array;
+  private readonly fade: Float32Array;
   private readonly kind: Uint8Array;
   private next = 0;
   private live = 0;
+  get liveCount(): number {
+    return this.live;
+  }
+
   /** Called with a droplet's position each frame it flies, to leave a burning trail. */
   trail: ((x: number, y: number, z: number) => void) | null = null;
 
@@ -80,6 +102,7 @@ class ParticlePool {
     this.age = new Float32Array(cap);
     this.life = new Float32Array(cap);
     this.scale = new Float32Array(cap);
+    this.fade = new Float32Array(cap);
     this.kind = new Uint8Array(cap);
     const dyn = (arr: Float32Array, n: number) =>
       new THREE.BufferAttribute(arr, n).setUsage(THREE.DynamicDrawUsage);
@@ -113,6 +136,8 @@ class ParticlePool {
     vz: number,
     life: number,
     scale: number,
+    fade = 1,
+    age = 0,
   ): void {
     const i = this.next;
     this.next = (i + 1) % this.cap;
@@ -124,9 +149,10 @@ class ParticlePool {
     this.vel[i * 3] = vx;
     this.vel[i * 3 + 1] = vy;
     this.vel[i * 3 + 2] = vz;
-    this.age[i] = 0;
+    this.age[i] = age;
     this.life[i] = life;
     this.scale[i] = scale;
+    this.fade[i] = fade;
   }
 
   update(dt: number): void {
@@ -147,7 +173,7 @@ class ParticlePool {
       let vx = this.vel[p];
       let vy = this.vel[p + 1];
       let vz = this.vel[p + 2];
-      if (k === Kind.Flame || k === Kind.Ember) {
+      if (k === Kind.Flame) {
         vy += 2.4 * dt; // buoyant
         const drag = 1 - 2.5 * dt;
         vx *= drag;
@@ -156,9 +182,14 @@ class ParticlePool {
         vy -= G * 0.45 * dt;
       } else if (k === Kind.Droplet) {
         vy -= G * 0.8 * dt;
-        if (this.trail && Math.random() < 0.55) {
+        if (this.trail && Math.random() < 30 * dt) {
           this.trail(this.pos[p], this.pos[p + 1], this.pos[p + 2]);
         }
+      } else if (k === Kind.Gas) {
+        const drag = 1 - 0.3 * dt;
+        vx *= drag;
+        vy *= drag;
+        vz *= drag;
       } else if (k === Kind.Flash) {
         const drag = 1 - 5 * dt;
         vx *= drag;
@@ -209,12 +240,12 @@ class ParticlePool {
         a = 0.95 * Math.min(1, t * 10) * (1 - t * t);
         size = s * (1 - 0.65 * t);
       }
-    } else if (k === Kind.Ember) {
-      this.rgba[c] = SMOLDER.r;
-      this.rgba[c + 1] = SMOLDER.g;
-      this.rgba[c + 2] = SMOLDER.b;
-      a = 0.6 * Math.min(1, t * 6) * (1 - t);
-      size = s * (1 - 0.4 * t);
+    } else if (k === Kind.Gas) {
+      this.rgba[c] = GAS_NEAR.r + (GAS_FAR.r - GAS_NEAR.r) * t;
+      this.rgba[c + 1] = GAS_NEAR.g + (GAS_FAR.g - GAS_NEAR.g) * t;
+      this.rgba[c + 2] = GAS_NEAR.b + (GAS_FAR.b - GAS_NEAR.b) * t;
+      a = 0.22 * Math.min(1, 4 * t) * (1 - t);
+      size = s;
     } else if (k === Kind.Spark) {
       this.rgba[c] = SPARK.r;
       this.rgba[c + 1] = SPARK.g;
@@ -228,7 +259,7 @@ class ParticlePool {
       a = 0.5 * Math.min(1, t * 4) * (1 - t);
       size = s * (0.5 + 1.5 * t);
     }
-    this.rgba[c + 3] = a;
+    this.rgba[c + 3] = a * this.fade[i];
     this.size[i] = size;
   }
 
@@ -236,8 +267,10 @@ class ParticlePool {
     this.life.fill(0);
     this.age.fill(0);
     this.size.fill(0);
+    this.rgba.fill(0);
     this.live = 0;
     this.geo.attributes.size.needsUpdate = true;
+    this.geo.attributes.rgba.needsUpdate = true;
   }
 
   dispose(): void {
@@ -246,35 +279,116 @@ class ParticlePool {
   }
 }
 
-/** Particle fire: rising flame licks, sparks and smoke per ember, and a splash burst on shatter. */
-export class FireParticles {
+const TAU = Math.PI * 2;
+const scratch: Vec3 = { x: 0, y: 0, z: 0 };
+
+/**
+ * Where a ball dropped at (x, z) comes to rest (centre y), mirroring the sim's resting rule: every
+ * column whose footprint is within the ball radius holds it up at y + 1 + sqrt(R^2 - h^2).
+ * Returns -Infinity when no column has a solid block in [topBlockY - 3, topBlockY].
+ */
+export function ballRestY(grid: VoxelGrid, x: number, z: number, topBlockY: number): number {
+  const r = UNIT_COLLISION_RADIUS;
+  let best = -Infinity;
+  for (let ix = Math.floor(x - r); ix <= Math.floor(x + r); ix++) {
+    for (let iz = Math.floor(z - r); iz <= Math.floor(z + r); iz++) {
+      const hx = x - Math.min(ix + 1, Math.max(ix, x));
+      const hz = z - Math.min(iz + 1, Math.max(iz, z));
+      const h2 = hx * hx + hz * hz;
+      if (h2 >= r * r) continue;
+      for (let y = topBlockY; y >= topBlockY - 3; y--) {
+        if (grid.isSolid(ix, y, iz)) {
+          best = Math.max(best, y + 1 + Math.sqrt(r * r - h2));
+          break;
+        }
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * Picks a point in an ember's burn disc and reports whether a ball dropped there would burn
+ * (rests within the burn radius and above water). `out` gets the ground (or water surface) point.
+ */
+export function sampleBurnSpot(
+  grid: VoxelGrid,
+  center: Vec3,
+  waterLevel: number,
+  u1: number,
+  u2: number,
+  out: Vec3,
+): boolean {
+  const r = FIRE_EMBER_BURN_RADIUS * Math.sqrt(u1);
+  const th = TAU * u2;
+  const x = center.x + r * Math.cos(th);
+  const z = center.z + r * Math.sin(th);
+  const fy = Math.floor(center.y);
+  let sy = NaN;
+  for (let y = fy - 1; y >= fy - 3; y--) {
+    if (grid.isSolid(x, y, z) && !grid.isSolid(x, y + 1, z)) {
+      sy = y + 1;
+      break;
+    }
+  }
+  if (Number.isNaN(sy)) return false;
+  const restY = ballRestY(grid, x, z, fy);
+  if (!(restY > waterLevel)) return false;
+  if (Math.hypot(x - center.x, z - center.z, restY - center.y) > FIRE_EMBER_BURN_RADIUS) return false;
+  out.x = x;
+  out.y = Math.max(sy, waterLevel);
+  out.z = z;
+  return true;
+}
+
+/** A point uniform inside the cloud's inset ellipsoid; direction from (u1, u2), distance cbrt(u3). */
+export function sampleGasPoint(
+  cloud: Pick<GasCloudState, 'pos' | 'radius'>,
+  u1: number,
+  u2: number,
+  u3: number,
+  out: Vec3,
+): void {
+  const rh = Math.max(0.5, cloud.radius - GAS_HAZE_INSET);
+  const rv = Math.max(0.5, cloud.radius * GAS_CLOUD_VERTICAL_SCALE - GAS_HAZE_INSET);
+  const dy = 1 - 2 * u1;
+  const ring = Math.sqrt(1 - dy * dy);
+  const a = TAU * u2;
+  const d = Math.cbrt(u3);
+  out.x = cloud.pos.x + ring * Math.cos(a) * rh * d;
+  out.y = cloud.pos.y + dy * rv * d;
+  out.z = cloud.pos.z + ring * Math.sin(a) * rh * d;
+}
+
+/** Particle fire and gas: flame carpets over burn areas, droplet bursts, and haze that fills gas clouds. */
+export class HazardParticles {
   readonly group = new THREE.Group();
-  private readonly fire = new ParticlePool(4096, THREE.NormalBlending, 'fire-particles');
-  private readonly smoke = new ParticlePool(768, THREE.NormalBlending, 'fire-smoke-particles');
+  private readonly fire = new ParticlePool(FIRE_POOL_SIZE, THREE.NormalBlending, 'fire-particles');
+  private readonly smoke = new ParticlePool(SMOKE_POOL_SIZE, THREE.NormalBlending, 'fire-smoke-particles');
+  private readonly gas = new ParticlePool(GAS_POOL_SIZE, THREE.NormalBlending, 'gas-particles');
 
   constructor() {
-    this.group.name = 'particle-fire';
-    // smoke first so fire draws over it
-    this.smoke.points.renderOrder = 1;
-    this.fire.points.renderOrder = 2;
-    this.group.add(this.smoke.points, this.fire.points);
+    this.group.name = 'hazard-particles';
+    // gas behind smoke behind fire
+    this.gas.points.renderOrder = 3;
+    this.smoke.points.renderOrder = 4;
+    this.fire.points.renderOrder = 5;
+    this.group.add(this.gas.points, this.smoke.points, this.fire.points);
     this.fire.trail = (x, y, z) =>
       this.fire.spawn(Kind.Flame, x, y, z, rand(-0.2, 0.2), rand(0, 0.4), rand(-0.2, 0.2), rand(0.25, 0.4), rand(0.5, 0.8));
   }
 
   /** Emit this frame's particles for one visible ember. */
-  emitEmber(pos: Vec3, flameScale: number, smoldering: boolean, dt: number): void {
-    const n = (rate: number) => Math.floor(rate * dt + Math.random());
-    if (smoldering) {
-      for (let i = n(10); i > 0; i--) {
-        this.fire.spawn(Kind.Ember, pos.x + rand(-0.3, 0.3), pos.y + 0.05, pos.z + rand(-0.3, 0.3), 0, rand(0.3, 0.6), 0, rand(0.5, 0.8), rand(0.5, 0.8));
-      }
-      for (let i = n(3); i > 0; i--) this.puff(pos, 0.3);
-      return;
-    }
-    const s = Math.max(0.3, flameScale);
-    for (let i = n(55); i > 0; i--) {
-      const ang = Math.random() * Math.PI * 2;
+  emitEmber(
+    ember: Pick<FireEmberState, 'pos' | 'grounded' | 'life'>,
+    grid: VoxelGrid,
+    waterLevel: number,
+    dt: number,
+  ): void {
+    const pos = ember.pos;
+    const burnOut = Math.min(1, ember.life);
+    for (let i = rate(40, dt); i > 0; i--) {
+      const ang = Math.random() * TAU;
       const r = Math.sqrt(Math.random()) * 0.38;
       this.fire.spawn(
         Kind.Flame,
@@ -285,13 +399,74 @@ export class FireParticles {
         rand(0.9, 1.7),
         -Math.sin(ang) * r * 0.8,
         rand(0.45, 0.75),
-        s * rand(0.9, 1.35),
+        rand(0.9, 1.35) * burnOut,
       );
     }
-    for (let i = n(4); i > 0; i--) {
+    if (!ember.grounded) return;
+    for (let i = rate(90, dt); i > 0; i--) {
+      if (!sampleBurnSpot(grid, pos, waterLevel, Math.random(), Math.random(), scratch)) continue;
+      this.fire.spawn(
+        Kind.Flame,
+        scratch.x,
+        scratch.y + rand(0, 0.15),
+        scratch.z,
+        rand(-0.15, 0.15),
+        rand(0.9, 1.7),
+        rand(-0.15, 0.15),
+        rand(0.45, 0.75),
+        rand(0.7, 1.1) * burnOut,
+      );
+    }
+    for (let i = rate(6, dt); i > 0; i--) {
+      if (!sampleBurnSpot(grid, pos, waterLevel, Math.random(), Math.random(), scratch)) continue;
+      this.puff(scratch.x, scratch.y + 0.8, scratch.z);
+    }
+    for (let i = rate(4, dt); i > 0; i--) {
       this.fire.spawn(Kind.Spark, pos.x, pos.y + 0.4, pos.z, rand(-1, 1), rand(2.5, 4.5), rand(-1, 1), rand(0.5, 0.9), rand(0.18, 0.26));
     }
-    for (let i = n(4); i > 0; i--) this.puff(pos, 1.0);
+  }
+
+  /** Emit this frame's haze for a gas cloud. `prewarm` fills the volume at once (cloud just seen). */
+  emitGasCloud(
+    cloud: Pick<GasCloudState, 'pos' | 'radius' | 'life'>,
+    fade: number,
+    wind: { x: number; z: number },
+    grid: VoxelGrid,
+    waterLevel: number,
+    dt: number,
+    prewarm = false,
+  ): void {
+    const n = prewarm ? Math.round(40 * 2.4 * PARTICLE_DENSITY) : rate(40, dt);
+    const drift = cloud.life > 0 ? GAS_WIND_DRIFT_FACTOR : 0;
+    for (let i = 0; i < n; i++) {
+      sampleGasPoint(cloud, Math.random(), Math.random(), Math.random(), scratch);
+      if (scratch.y < waterLevel || grid.isSolid(scratch.x, scratch.y, scratch.z)) continue;
+      const life = rand(2, 2.8);
+      this.gas.spawn(
+        Kind.Gas,
+        scratch.x,
+        scratch.y,
+        scratch.z,
+        rand(-0.12, 0.12) + wind.x * drift,
+        rand(-0.12, 0.12),
+        rand(-0.12, 0.12) + wind.z * drift,
+        life,
+        rand(1.4, 2.2),
+        fade,
+        prewarm ? Math.random() * life : 0,
+      );
+    }
+  }
+
+  /** Gas canister burst: puffs flung out to the haze edge. */
+  gasBurst(pos: Vec3, radius: number): void {
+    const reach = Math.max(0.5, radius - GAS_HAZE_INSET);
+    for (let i = 0; i < 48; i++) {
+      const [dx, dy, dz] = randomDir();
+      const life = rand(1.2, 1.8);
+      const sp = reach / (life * 0.85); // drag eats about 15% of the travel
+      this.gas.spawn(Kind.Gas, pos.x, pos.y, pos.z, dx * sp, dy * sp * GAS_CLOUD_VERTICAL_SCALE, dz * sp, life, rand(1.4, 2.2));
+    }
   }
 
   /** Napalm canister shatter: hot flash, a fountain of burning droplets with trails, sparks, smoke. */
@@ -304,7 +479,7 @@ export class FireParticles {
     }
     const drops = Math.max(36, Math.min(64, Math.round(count * 4)));
     for (let i = 0; i < drops; i++) {
-      const ang = (i / drops) * Math.PI * 2 + Math.random() * 0.4;
+      const ang = (i / drops) * TAU + Math.random() * 0.4;
       const sp = rand(3, 9);
       this.fire.spawn(Kind.Droplet, pos.x, y, pos.z, Math.cos(ang) * sp, rand(4, 10), Math.sin(ang) * sp, rand(0.6, 0.95), rand(0.45, 0.65));
     }
@@ -318,12 +493,12 @@ export class FireParticles {
     }
   }
 
-  private puff(pos: Vec3, height: number): void {
+  private puff(x: number, y: number, z: number): void {
     this.smoke.spawn(
       Kind.Smoke,
-      pos.x + rand(-0.25, 0.25),
-      pos.y + height,
-      pos.z + rand(-0.25, 0.25),
+      x + rand(-0.25, 0.25),
+      y,
+      z + rand(-0.25, 0.25),
       rand(-0.15, 0.15),
       rand(0.9, 1.4),
       rand(-0.15, 0.15),
@@ -335,22 +510,34 @@ export class FireParticles {
   update(dt: number): void {
     this.fire.update(dt);
     this.smoke.update(dt);
+    this.gas.update(dt);
+  }
+
+  liveCounts(): { fire: number; smoke: number; gas: number } {
+    return { fire: this.fire.liveCount, smoke: this.smoke.liveCount, gas: this.gas.liveCount };
   }
 
   clear(): void {
     this.fire.clear();
     this.smoke.clear();
+    this.gas.clear();
   }
 
   dispose(): void {
     this.fire.dispose();
     this.smoke.dispose();
+    this.gas.dispose();
   }
+}
+
+/** Whole particles to spawn this frame for a per-second rate (density-scaled, fractional part random). */
+function rate(perSecond: number, dt: number): number {
+  return Math.floor(perSecond * PARTICLE_DENSITY * dt + Math.random());
 }
 
 function randomDir(): [number, number, number] {
   const z = rand(-1, 1);
-  const a = Math.random() * Math.PI * 2;
+  const a = Math.random() * TAU;
   const r = Math.sqrt(1 - z * z);
   return [r * Math.cos(a), z, r * Math.sin(a)];
 }

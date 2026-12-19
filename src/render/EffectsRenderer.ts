@@ -17,7 +17,7 @@ import { GRAVITY } from '../sim/physics/PhysicsStepper';
 import { raycastVoxels } from '../sim/physics/VoxelRaycast';
 import type { VoxelGrid } from '../sim/voxel/VoxelGrid';
 import { GHOST_SECONDS } from './GraveField';
-import { FireParticles, PARTICLE_FIRE } from './FireParticles';
+import { HazardParticles, PARTICLE_FIRE } from './HazardParticles';
 
 const AIRSTRIKE_BOMB_COUNT = 5;
 const AIRSTRIKE_SPACING = 3.8;
@@ -188,7 +188,7 @@ export class EffectsRenderer {
   // Ambient fire smoke/sparks: dt from the last update() (0 when paused or just cleared),
   // the pool index spawning starts from (rotates each sync), and live puffs + sparks.
   private fireSpawnDt = 0;
-  private readonly fireParticles = new FireParticles();
+  private readonly fireParticles = new HazardParticles();
   private fireSpawnStart = 0;
   private fireAmbientLive = 0;
   private readonly emberLookScratch: EmberLook = { flameScale: 0, glowOpacity: 0, smoldering: true };
@@ -1032,7 +1032,7 @@ export class EffectsRenderer {
       entry.glow.scale.setScalar(1.1 * look.glowOpacity);
       entry.glow.visible = ember.grounded && !PARTICLE_FIRE;
       if (PARTICLE_FIRE) {
-        this.fireParticles.emitEmber(ember.pos, look.flameScale, look.smoldering, dt);
+        this.fireParticles.emitEmber(ember, engine.grid, engine.waterLevel, dt);
         continue;
       }
 

@@ -1670,7 +1670,7 @@ export class SoundEngine {
     }
   }
 
-  private playBuffActivated(kind: 'freeze' | 'low_gravity' | 'double_damage'): void {
+  private playBuffActivated(kind: 'freeze' | 'low_gravity' | 'double_damage' | 'radar'): void {
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
     const pitch = this.jitterPitch();
@@ -1723,6 +1723,26 @@ export class SoundEngine {
       shimmerGain.connect(this.masterGain);
       shimmer.start(now);
       shimmer.stop(now + 0.42);
+      return;
+    }
+
+    if (kind === 'radar') {
+      // Sonar ping: two decaying sine blips
+      [0, 0.16].forEach((dt) => {
+        if (!this.ctx || !this.masterGain) return;
+        const t0 = now + dt;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(1400 * pitch, t0);
+        gain.gain.setValueAtTime(0.001, t0);
+        gain.gain.linearRampToValueAtTime(0.18, t0 + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.2);
+        osc.connect(gain);
+        gain.connect(this.masterGain);
+        osc.start(t0);
+        osc.stop(t0 + 0.22);
+      });
       return;
     }
 

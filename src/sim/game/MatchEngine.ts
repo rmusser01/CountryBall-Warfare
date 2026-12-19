@@ -11,6 +11,7 @@ import { CritterSystem, type CritterStepCallbacks } from './CritterSystem';
 import { DisasterSystem, type DisasterCallbacks } from './DisasterSystem';
 import { DEFAULT_FOG_VISION_RADIUS, FogOfWar } from './FogOfWar';
 import { GAS_CLOUD_RADIUS, HazardSystem, type HazardStepCallbacks } from './HazardSystem';
+import { scanRadar } from './Radar';
 import { ballNames, getNationDef, pickQuip } from './Roster';
 import {
   AIM_PITCH_MAX,
@@ -38,6 +39,7 @@ import {
   type MineState,
   type PlayerInput,
   type ProjectileState,
+  type RadarScan,
   type QuipCategory,
   type SimEvent,
   type TeamState,
@@ -163,7 +165,7 @@ const METEOR_DAMAGE = 45;
 const METEOR_KNOCKBACK = 24;
 const METEOR_EMBER_COUNT = 2;
 
-const CRATE_WEAPON_POOL: readonly WeaponId[] = [
+export const CRATE_WEAPON_POOL: readonly WeaponId[] = [
   'cluster',
   'mortar',
   'homing',
@@ -194,7 +196,11 @@ const CRATE_WEAPON_POOL: readonly WeaponId[] = [
   'freeze',
   'low_gravity',
   'double_damage',
+  'radar',
 ];
+
+/** Fog-off matches never roll radar, so existing seeds draw identical crates. */
+export const CRATE_WEAPON_POOL_NO_FOG: readonly WeaponId[] = CRATE_WEAPON_POOL.filter((w) => w !== 'radar');
 
 interface PendingExplosion {
   pos: Vec3;
@@ -318,6 +324,7 @@ export class MatchEngine implements MatchView {
   lowGravityUsedThisTurn = false;
   damageMultiplier = 1;
   doubleDamageUsedThisTurn = false;
+  radarScan: RadarScan | null = null;
   homingTarget: Vec3 | null = null;
   suddenDeathActive = false;
   winnerTeamIndex: number | null = null;
@@ -454,6 +461,10 @@ export class MatchEngine implements MatchView {
       ammo: createInitialTeamAmmo(this.config.superWeapons ?? 'crates'),
       nextUnitCursor: 0,
     }));
+
+    if (!config.fogOfWar) {
+      for (const t of this.teams) t.ammo.radar = 0;
+    }
 
     this.stats = {
       totalDamageByTeam: this.teams.map(() => 0),
@@ -765,6 +776,7 @@ export class MatchEngine implements MatchView {
     this.lowGravityActive = false;
     this.damageMultiplier = 1;
     this.parachuteArmed = false;
+    this.radarScan = null;
 
     this.hazards.applyTurnEndPoisonTicks(this.units, (unit, damage, cloudCredit) => {
       const owner = cloudCredit?.ownerTeamIndex ?? -1;
@@ -819,6 +831,7 @@ export class MatchEngine implements MatchView {
     if (weapon === 'parachute' && this.parachuteUsedThisTurn) return true;
     if (weapon === 'low_gravity' && this.lowGravityUsedThisTurn) return true;
     if (weapon === 'double_damage' && this.doubleDamageUsedThisTurn) return true;
+    if (weapon === 'radar' && this.radarScan !== null) return true;
     return false;
   }
 
@@ -1830,6 +1843,29 @@ export class MatchEngine implements MatchView {
         this.events.push({
           type: 'BUFF_ACTIVATED',
           kind: 'double_damage',
+          unitId: active.id,
+          teamIndex: this.activeTeamIndex,
+          pos: { ...active.pos },
+        });
+        this.chargeSuppressed = true;
+        this.selectPostFreeActionWeapon(team);
+        break;
+      case 'radar':
+        if (this.radarScan) break;
+        if (Number.isFinite(team.ammo.radar)) {
+          team.ammo.radar--;
+        }
+        this.radarScan = scanRadar(active.pos, active.teamIndex, this.units, this.fog, this.rng);
+        this.stats.shotsFired++;
+        this.events.push({
+          type: 'WEAPON_FIRED',
+          unitId: active.id,
+          weaponId: 'radar',
+          pos: { ...active.pos },
+        });
+        this.events.push({
+          type: 'BUFF_ACTIVATED',
+          kind: 'radar',
           unitId: active.id,
           teamIndex: this.activeTeamIndex,
           pos: { ...active.pos },
@@ -3473,10 +3509,11 @@ export class MatchEngine implements MatchView {
     let weaponId: WeaponId | undefined;
     if (!isHealth) {
       const superMode = this.config.superWeapons ?? 'crates';
+      const pool = this.config.fogOfWar ? CRATE_WEAPON_POOL : CRATE_WEAPON_POOL_NO_FOG;
       weaponId =
         superMode !== 'off' && this.rng() < SUPER_WEAPON_CRATE_CHANCE
           ? SUPER_WEAPONS[Math.floor(this.rng() * SUPER_WEAPONS.length)]
-          : CRATE_WEAPON_POOL[Math.floor(this.rng() * CRATE_WEAPON_POOL.length)];
+                    : pool[Math.floor(this.rng() * pool.length)];
     }
 
     this.crates.push({

@@ -1573,6 +1573,9 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
       get damageMultiplier() {
         return engine.damageMultiplier;
       },
+      get radarScan() {
+        return engine.radarScan;
+      },
       get doubleDamageUsedThisTurn() {
         return engine.doubleDamageUsedThisTurn;
       },

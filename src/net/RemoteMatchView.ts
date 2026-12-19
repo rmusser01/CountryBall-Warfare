@@ -16,6 +16,7 @@ import {
   type MatchView,
   type MineState,
   type ProjectileState,
+  type RadarScan,
   type SimEvent,
   type TeamState,
   type TurnPhase,
@@ -243,6 +244,7 @@ export class RemoteMatchView implements MatchView {
   lowGravityUsedThisTurn = false;
   damageMultiplier = 1;
   doubleDamageUsedThisTurn = false;
+  radarScan: RadarScan | null = null;
   homingTarget: Vec3 | null = null;
   winnerTeamIndex: number | null = null;
   isDraw = false;

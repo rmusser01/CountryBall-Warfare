@@ -3362,17 +3362,25 @@ export class EffectsRenderer {
   }
 
   private spawnBuffActivatedVfx(
-    kind: 'freeze' | 'low_gravity' | 'double_damage',
+    kind: 'freeze' | 'low_gravity' | 'double_damage' | 'radar',
     pos: Vec3,
   ): void {
     const color =
-      kind === 'freeze' ? '#a5f3fc' : kind === 'low_gravity' ? '#38bdf8' : '#facc15';
+      kind === 'freeze'
+        ? '#a5f3fc'
+        : kind === 'low_gravity'
+          ? '#38bdf8'
+          : kind === 'radar'
+            ? '#4ade80'
+            : '#facc15';
     const name =
       kind === 'freeze'
         ? 'buff-freeze-ring'
         : kind === 'low_gravity'
           ? 'buff-lowg-ring'
-          : 'buff-overcharge-ring';
+          : kind === 'radar'
+            ? 'buff-radar-ring'
+            : 'buff-overcharge-ring';
 
     const ringMat = new THREE.MeshBasicMaterial({
       color,

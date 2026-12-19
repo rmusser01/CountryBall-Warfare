@@ -163,6 +163,7 @@ export type WeaponId =
   | 'freeze'
   | 'low_gravity'
   | 'double_damage'
+  | 'radar'
   | 'obelisk'
   | 'earthquake'
   | 'nuke'
@@ -306,6 +307,17 @@ export interface PlayerInput {
    * auto-turning to face the movement direction, or strafing feeds back into a spin.
    */
   strafe?: boolean;
+}
+
+/** Vague hint of a hidden enemy: bearing (radians, atan2(dz, dx), jittered) and rounded distance. */
+export interface RadarPing {
+  bearing: number;
+  distance: number;
+}
+
+export interface RadarScan {
+  origin: Vec3;
+  pings: RadarPing[];
 }
 
 export interface UnitState {
@@ -501,7 +513,7 @@ export type SimEvent =
   | { type: 'CRITTER_LAUNCH'; kind: CritterKind; pos: Vec3 }
   | { type: 'BRIDGE_PLACED'; pos: Vec3; yaw: number; shape: BridgeShape; voxelCount: number }
   | { type: 'CHUTE_DEPLOYED'; unitId: string; pos: Vec3 }
-  | { type: 'BUFF_ACTIVATED'; kind: 'freeze' | 'low_gravity' | 'double_damage'; unitId: string; teamIndex: number; pos: Vec3 }
+  | { type: 'BUFF_ACTIVATED'; kind: 'freeze' | 'low_gravity' | 'double_damage' | 'radar'; unitId: string; teamIndex: number; pos: Vec3 }
   | { type: 'UNIT_THAWED'; unitId: string; pos: Vec3 }
   | { type: 'DISASTER_WARNING'; kind: DisasterKind; pos: Vec3; ownerTeamIndex: number }
   | { type: 'OBELISK_SLAM'; pos: Vec3 }
@@ -555,6 +567,7 @@ export interface MatchView {
   readonly lowGravityUsedThisTurn: boolean;
   readonly damageMultiplier: number;
   readonly doubleDamageUsedThisTurn: boolean;
+  readonly radarScan: RadarScan | null;
   readonly homingTarget: Vec3 | null;
   readonly winnerTeamIndex: number | null;
   readonly isDraw: boolean;

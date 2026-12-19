@@ -63,6 +63,7 @@ export const WEAPON_ICONS: Record<WeaponId, string> = {
   freeze: '🧊',
   low_gravity: '🌙',
   double_damage: '💪',
+  radar: '🧭',
   obelisk: '🗿',
   earthquake: '🌋',
   nuke: '☢️',

@@ -18,6 +18,8 @@ export const GAS_POOL_SIZE = 2048;
 export const GAS_HAZE_INSET = 1.5;
 /** Multiplies every per-second particle rate; one-shot bursts are not scaled. */
 export const PARTICLE_DENSITY = 1;
+/** Gas haze puffs per second per cloud (prewarm spawns 2.4 s worth). */
+export const GAS_RATE = 110;
 
 const VERT = /* glsl */ `
 attribute float size;
@@ -240,7 +242,7 @@ class ParticlePool {
       this.rgba[c] = GAS_NEAR.r + (GAS_FAR.r - GAS_NEAR.r) * t;
       this.rgba[c + 1] = GAS_NEAR.g + (GAS_FAR.g - GAS_NEAR.g) * t;
       this.rgba[c + 2] = GAS_NEAR.b + (GAS_FAR.b - GAS_NEAR.b) * t;
-      a = 0.22 * Math.min(1, 4 * t) * (1 - t);
+      a = 0.32 * Math.min(1, 4 * t) * (1 - t);
       size = s;
     } else if (k === Kind.Spark) {
       this.rgba[c] = SPARK.r;
@@ -399,7 +401,7 @@ export class HazardParticles {
       );
     }
     if (!ember.grounded) return;
-    for (let i = rate(90, dt); i > 0; i--) {
+    for (let i = rate(130, dt); i > 0; i--) {
       if (!sampleBurnSpot(grid, pos, waterLevel, Math.random(), Math.random(), scratch)) continue;
       this.fire.spawn(
         Kind.Flame,
@@ -410,7 +412,7 @@ export class HazardParticles {
         rand(0.9, 1.7),
         rand(-0.15, 0.15),
         rand(0.45, 0.75),
-        rand(0.7, 1.1) * burnOut,
+        rand(0.85, 1.3) * burnOut,
       );
     }
     for (let i = rate(6, dt); i > 0; i--) {
@@ -432,7 +434,7 @@ export class HazardParticles {
     dt: number,
     prewarm = false,
   ): void {
-    const n = prewarm ? Math.round(40 * 2.4 * PARTICLE_DENSITY) : rate(40, dt);
+    const n = prewarm ? Math.round(GAS_RATE * 2.4 * PARTICLE_DENSITY) : rate(GAS_RATE, dt);
     const drift = cloud.life > 0 ? GAS_WIND_DRIFT_FACTOR : 0;
     for (let i = 0; i < n; i++) {
       sampleGasPoint(cloud, Math.random(), Math.random(), Math.random(), scratch);
@@ -447,7 +449,7 @@ export class HazardParticles {
         rand(-0.12, 0.12),
         rand(-0.12, 0.12) + wind.z * drift,
         life,
-        rand(1.4, 2.2),
+        rand(2.2, 3.2),
         fade,
         prewarm ? Math.random() * life : 0,
       );

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import {
   FIRE_POOL_SIZE,
+  GAS_RATE,
   HazardParticles,
   sampleBurnSpot,
   sampleGasPoint,
@@ -193,7 +194,7 @@ describe('gas', () => {
     const h = new HazardParticles();
     const cloud = { pos: { x: 40, y: 15, z: 40 }, radius: 5.5, life: 0 };
     h.emitGasCloud(cloud, 1, { x: 0, z: 0 }, new VoxelGrid(), 0, 0, true);
-    const full = Math.round(40 * 2.4);
+    const full = Math.round(GAS_RATE * 2.4);
     expect(h.liveCounts().gas).toBe(full);
     h.update(1.5);
     expect(h.liveCounts().gas).toBeGreaterThan(0);

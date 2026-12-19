@@ -936,6 +936,10 @@ describe('EffectsRenderer', () => {
     expect(counts.smoke).toBeGreaterThan(0);
     expect(counts.gas).toBeGreaterThan(0);
 
+    // Hot-seat handover to the all-seeing viewer prewarms the gas at once, before any update.
+    live.fx.syncEntities(live.engine, live.time, false, null);
+    expect(live.fx.particles.liveCounts().gas).toBeGreaterThan(100); // ~264 spawned, minus the part inside solid ground
+
     live.fx.syncEntities(live.engine, live.time, false, 1);
     expect(live.fx.particles.liveCounts()).toEqual({ fire: 0, smoke: 0, gas: 0 });
     live.fx.dispose();

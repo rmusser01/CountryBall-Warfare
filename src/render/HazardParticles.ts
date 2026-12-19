@@ -90,7 +90,6 @@ class ParticlePool {
 
   constructor(
     private readonly cap: number,
-    blending: THREE.Blending,
     name: string,
   ) {
     this.pos = new Float32Array(cap * 3);
@@ -113,7 +112,7 @@ class ParticlePool {
       uniforms: { uHalfHeight: { value: 400 } },
       transparent: true,
       depthWrite: false,
-      blending,
+      blending: THREE.NormalBlending,
     });
     this.points = new THREE.Points(this.geo, this.mat);
     this.points.name = name;
@@ -180,7 +179,7 @@ class ParticlePool {
         vy -= G * 0.45 * dt;
       } else if (k === Kind.Droplet) {
         vy -= G * 0.8 * dt;
-        if (this.trail && Math.random() < 30 * dt) {
+        if (this.trail && Math.random() < 30 * PARTICLE_DENSITY * dt) {
           this.trail(this.pos[p], this.pos[p + 1], this.pos[p + 2]);
         }
       } else if (k === Kind.Gas) {
@@ -361,9 +360,9 @@ export function sampleGasPoint(
 /** Particle fire and gas: flame carpets over burn areas, droplet bursts, and haze that fills gas clouds. */
 export class HazardParticles {
   readonly group = new THREE.Group();
-  private readonly fire = new ParticlePool(FIRE_POOL_SIZE, THREE.NormalBlending, 'fire-particles');
-  private readonly smoke = new ParticlePool(SMOKE_POOL_SIZE, THREE.NormalBlending, 'fire-smoke-particles');
-  private readonly gas = new ParticlePool(GAS_POOL_SIZE, THREE.NormalBlending, 'gas-particles');
+  private readonly fire = new ParticlePool(FIRE_POOL_SIZE, 'fire-particles');
+  private readonly smoke = new ParticlePool(SMOKE_POOL_SIZE, 'fire-smoke-particles');
+  private readonly gas = new ParticlePool(GAS_POOL_SIZE, 'gas-particles');
 
   constructor() {
     this.group.name = 'hazard-particles';
@@ -446,7 +445,7 @@ export class HazardParticles {
         scratch.y,
         scratch.z,
         rand(-0.12, 0.12) + wind.x * drift,
-        rand(-0.12, 0.12),
+        rand(-0.04, 0.12),
         rand(-0.12, 0.12) + wind.z * drift,
         life,
         rand(2.2, 3.2),

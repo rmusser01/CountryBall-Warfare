@@ -107,7 +107,17 @@ export type AccessoryId =
   | 'headband'
   | 'chefhat'
   | 'coonskin'
-  | 'viking';
+  | 'viking'
+  | 'montera'
+  | 'sombrero'
+  | 'tulip_clogs'
+  | 'army_knife'
+  | 'laurel'
+  | 'fez'
+  | 'nemes'
+  | 'cricket_bat'
+  | 'cork_hat'
+  | 'headset';
 
 export type QuipCategory = 'fire' | 'hurt' | 'drown' | 'victory' | 'crate';
 

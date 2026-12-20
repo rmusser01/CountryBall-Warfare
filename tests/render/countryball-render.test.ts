@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import * as THREE from 'three';
-import { ROSTER } from '../../src/sim/game/Roster';
+import { ROSTER, getNationDef } from '../../src/sim/game/Roster';
 import { EyeState, UNIT_COLLISION_RADIUS, UnitState } from '../../src/sim/game/Types';
 import {
   getBoxFlagMaterials,
@@ -183,8 +183,8 @@ describe('FlagCanvas', () => {
     delete ctx.getImageData;
   });
 
-  it('globally caches sphere, box, flat, and mini flags for all 16 nations with SRGBColorSpace', () => {
-    expect(ROSTER).toHaveLength(16);
+  it('globally caches sphere, box, flat, and mini flags for all 26 nations with SRGBColorSpace', () => {
+    expect(ROSTER).toHaveLength(26);
 
     for (const nation of ROSTER) {
       const tex1 = getSphereFlagTexture(nation.id);
@@ -215,6 +215,53 @@ describe('FlagCanvas', () => {
     expect(nepalFlat1.colorSpace).toBe(THREE.SRGBColorSpace);
 
     expect(() => getSphereFlagTexture('atlantis')).toThrow();
+  });
+
+  const fills = (canvas: unknown) =>
+    new Set((canvas as MockCanvasElement).ops.filter((o) => o.op === 'fill' || o.op === 'fillRect').map((o) => o.fillStyle));
+
+  it('every nation draws a real flag in every mode (two or more colours, never the grey fallback)', () => {
+    for (const nation of ROSTER) {
+      for (const tex of [getSphereFlagTexture(nation.id), getFlatFlagTexture(nation.id)]) {
+        const used = fills(tex.image);
+        expect(used.size, nation.id).toBeGreaterThanOrEqual(2);
+        expect(used.has('#dddddd'), nation.id).toBe(false);
+      }
+    }
+  });
+
+  it('mexico mini flag draws an emblem colour Italy does not use', () => {
+    getMiniFlagDataUrl('mexico'); // mini canvases are cached and not kept on a texture: find it among createdCanvases
+    const mini = createdCanvases.find((c) => c.width === 64 && c.height === 42 && fills(c).has('#006847'));
+    expect(mini).toBeDefined();
+    expect(fills(mini).has('#8c5a2b')).toBe(true); // eagle brown; Italy's flag never uses it
+  });
+
+  // x-extent of every path (and fillRect) painted in `color`, by fill or stroke
+  const emblemXs = (canvas: unknown, color: string): number[] => {
+    const xs: number[] = [];
+    let path: number[] = [];
+    for (const o of (canvas as MockCanvasElement).ops) {
+      const a = o.args as number[];
+      if (o.op === 'beginPath') path = [];
+      else if (o.op === 'moveTo' || o.op === 'lineTo') path.push(a[0]);
+      else if (o.op === 'arc') path.push(a[0] - a[2], a[0] + a[2]);
+      else if ((o.op === 'fill' || o.op === 'stroke') && o.fillStyle === color) xs.push(...path);
+      else if (o.op === 'fillRect' && o.fillStyle === color) xs.push(a[0], a[0] + a[2]);
+    }
+    return xs;
+  };
+
+  it('sphere-mode emblems are centred on the front half', () => {
+    const cases: [string, string][] = [
+      ['switzerland', '#ffffff'], ['turkey', '#ffffff'], ['india', '#000080'], ['south_korea', '#cd2e3a'], ['mexico', '#8c5a2b'],
+    ];
+    for (const [id, color] of cases) {
+      const xs = emblemXs(getSphereFlagTexture(id).image, color);
+      expect(xs.length, id).toBeGreaterThan(0);
+      expect(Math.min(...xs), id).toBeGreaterThanOrEqual(0.25 * 512);
+      expect(Math.max(...xs), id).toBeLessThanOrEqual(0.75 * 512);
+    }
   });
 
   it('draws Poland strictly upside-down canon (red #dc143c on top half, white #f8f8f8 bottom)', () => {
@@ -335,8 +382,49 @@ describe('Smooth-normal beveled outlines', () => {
   });
 });
 
+const NEW_IDS = ['spain', 'mexico', 'netherlands', 'switzerland', 'greece', 'turkey', 'egypt', 'india', 'australia', 'south_korea'];
+
 describe('CountryballMesh', () => {
-  it('constructs all 16 canon nations, syncs all EyeStates/opacity/alive, and preserves shared flag textures on dispose', () => {
+  it('builds a named prop for each new nation, and the prop fades with the ball', () => {
+    for (const id of NEW_IDS) {
+      const nation = getNationDef(id);
+      const mesh = new CountryballMesh(id, '#e63946');
+      const prop = mesh.root.getObjectByName(`acc-${nation.accessory}`);
+      expect(prop, id).toBeDefined();
+      const mats: THREE.Material[] = [];
+      prop!.traverse((o) => { if ((o as THREE.Mesh).isMesh) mats.push((o as THREE.Mesh).material as THREE.Material); });
+      expect(mats.length, id).toBeGreaterThan(0);
+      mesh.sync(makeUnitState(id), false, 0, 0.35);
+      for (const m of mats) expect(m.opacity, id).toBeLessThanOrEqual(0.36);
+      mesh.dispose();
+    }
+  });
+
+  it('new props stay below the top hat and never block the eyes', () => {
+    const uk = new CountryballMesh('uk', '#e63946');
+    uk.root.updateMatrixWorld(true);
+    const hatTop = new THREE.Box3().setFromObject(uk.root.getObjectByName('acc-tophat')!).max.y;
+    uk.dispose();
+    const ray = new THREE.Raycaster();
+    const dirs = [new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0.57, 0.82)]; // front, 35° above
+    for (const id of NEW_IDS) {
+      const mesh = new CountryballMesh(id, '#e63946');
+      mesh.root.updateMatrixWorld(true);
+      const prop = mesh.root.getObjectByName(`acc-${getNationDef(id).accessory}`)!;
+      expect(new THREE.Box3().setFromObject(prop).max.y, id).toBeLessThanOrEqual(hatTop + 0.05);
+      for (const x of [-0.36, 0.36]) {
+        const eye = prop.parent!.localToWorld(new THREE.Vector3(x, 1.35, 1.18));
+        for (const dir of dirs) {
+          ray.set(eye.clone().addScaledVector(dir, 10), dir.clone().negate());
+          const blocking = ray.intersectObject(prop, true).filter((h) => h.distance < 10 - 0.23);
+          expect(blocking, `${id} eye ${x} from ${dir.y > 0 ? 'above' : 'front'}`).toHaveLength(0);
+        }
+      }
+      mesh.dispose();
+    }
+  });
+
+  it('constructs all 26 nations, syncs all EyeStates/opacity/alive, and preserves shared flag textures on dispose', () => {
     const toonGrad = getToonGradientMap();
     const gradDisposeSpy = vi.spyOn(toonGrad, 'dispose');
 

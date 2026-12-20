@@ -517,7 +517,7 @@ describe('LobbyOverlay', () => {
     ownNameInput.dispatch('change');
     expect(cbs.onUpdateTeamRoster).toHaveBeenCalledWith('Axis Elite', ['germany', 'russia']);
 
-    // Expand 16-nation picker on own slot and add a nation
+    // Expand nation picker on own slot and add a nation
     const rosterToggleBtn = parent.find((el) => el.classList.contains('roster-add-toggle'))!;
     rosterToggleBtn.click();
     const polandPick = parent.find((el) => el.dataset.nationId === 'poland')!;

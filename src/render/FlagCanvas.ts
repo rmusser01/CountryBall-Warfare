@@ -473,6 +473,144 @@ function drawKazakhOrnament(
 }
 
 /**
+ * Draw a wobbly n-pointed star centred at (cx, cy); the first point is straight up.
+ */
+function drawStar(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  outerR: number,
+  innerR: number,
+  points: number,
+  color: string,
+  rng: () => number,
+  jitter = 0.6,
+): void {
+  const pts: [number, number][] = [];
+  for (let i = 0; i < points * 2; i++) {
+    const a = -Math.PI / 2 + (i * Math.PI) / points;
+    const r = i % 2 === 0 ? outerR : innerR;
+    pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+  }
+  drawWobblyPolygon(ctx, pts, color, rng, jitter);
+}
+
+/** Wobbly filled oval (polygon, so recorded coordinates stay in canvas space). */
+function drawWobblyOval(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  color: string,
+  rng: () => number,
+  jitter = 0.8,
+): void {
+  const pts: [number, number][] = [];
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    pts.push([cx + Math.cos(a) * rx, cy + Math.sin(a) * ry]);
+  }
+  drawWobblyPolygon(ctx, pts, color, rng, jitter);
+}
+
+/** Filled wobbly half disc (a = start angle, covers 180 degrees). */
+function drawWobblyHalfDisc(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number,
+  a: number,
+  color: string,
+  rng: () => number,
+  jitter: number,
+): void {
+  const pts: [number, number][] = [];
+  for (let i = 0; i <= 12; i++) {
+    const t = a + (i / 12) * Math.PI;
+    pts.push([cx + Math.cos(t) * r, cy + Math.sin(t) * r]);
+  }
+  drawWobblyPolygon(ctx, pts, color, rng, jitter);
+}
+
+/**
+ * Stylised eagle of total height H centred at (cx, cy): an oval (Mexico) or shield (Egypt) body plus two wing triangles.
+ */
+function drawEagle(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  H: number,
+  color: string,
+  body: 'oval' | 'shield',
+  rng: () => number,
+  jitter: number,
+): void {
+  for (const s of [-1, 1]) {
+    drawWobblyPolygon(
+      ctx,
+      [
+        [cx + s * 0.15 * H, cy - 0.2 * H],
+        [cx + s * 0.5 * H, cy - 0.45 * H],
+        [cx + s * 0.22 * H, cy + 0.15 * H],
+      ],
+      color,
+      rng,
+      jitter,
+    );
+  }
+  if (body === 'oval') {
+    drawWobblyOval(ctx, cx, cy + 0.05 * H, 0.2 * H, 0.32 * H, color, rng, jitter);
+  } else {
+    drawWobblyPolygon(
+      ctx,
+      [
+        [cx - 0.2 * H, cy - 0.25 * H],
+        [cx + 0.2 * H, cy - 0.25 * H],
+        [cx + 0.2 * H, cy + 0.1 * H],
+        [cx, cy + 0.45 * H],
+        [cx - 0.2 * H, cy + 0.1 * H],
+      ],
+      color,
+      rng,
+      jitter,
+    );
+  }
+  drawWobblyCircle(ctx, cx, cy - 0.33 * H, 0.1 * H, color, rng, jitter * 0.5);
+}
+
+/**
+ * Flat Union Jack filling the rectangle (x, y, w, h), clipped to it (the diagonals run edge to edge).
+ */
+function drawUnionJackFlat(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  rng: () => number,
+  jitter: number,
+): void {
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x + w, y);
+  ctx.lineTo(x + w, y + h);
+  ctx.lineTo(x, y + h);
+  ctx.closePath();
+  ctx.clip();
+  drawWobblyStripe(ctx, x, y, x + w, y + h, h * 0.19, '#ffffff', rng, jitter);
+  drawWobblyStripe(ctx, x + w, y, x, y + h, h * 0.19, '#ffffff', rng, jitter);
+  drawWobblyStripe(ctx, x, y, x + w, y + h, h * 0.08, '#c8102e', rng, jitter * 0.7);
+  drawWobblyStripe(ctx, x + w, y, x, y + h, h * 0.08, '#c8102e', rng, jitter * 0.7);
+  drawWobblyRect(ctx, x, y + h * 0.35, w, h * 0.3, '#ffffff', rng, jitter);
+  drawWobblyRect(ctx, x + w * 0.39, y, w * 0.22, h, '#ffffff', rng, jitter);
+  drawWobblyRect(ctx, x, y + h * 0.41, w, h * 0.18, '#c8102e', rng, jitter * 0.7);
+  drawWobblyRect(ctx, x + w * 0.43, y, w * 0.14, h, '#c8102e', rng, jitter * 0.7);
+  ctx.restore();
+}
+
+/**
  * Seamless 3D sphere vertical tricolor helper:
  * Front face is centered at x = W * 0.5 (covering [W*0.25 .. W*0.75]),
  * so leftColor occupies left side, centerColor occupies front & back centers, rightColor occupies right side.
@@ -503,7 +641,7 @@ function drawSphereVerticalTricolor(
 }
 
 /**
- * Draw any of the 16 flags in either equirectangular sphere mode (front center at x = w/2)
+ * Draw any nation's flag in either equirectangular sphere mode (front center at x = w/2)
  * or standard flat rectangular aspect mode (mini badges / box front faces).
  */
 function drawFlagArt(
@@ -595,14 +733,7 @@ function drawFlagArt(
         drawWobblyRect(ctx, 0, 0, w * 0.032, h, '#c8102e', rng, jitter * 0.8);
         drawWobblyRect(ctx, w - w * 0.032, 0, w * 0.032, h, '#c8102e', rng, jitter * 0.8);
       } else {
-        drawWobblyStripe(ctx, 0, 0, w, h, h * 0.19, '#ffffff', rng, jitter);
-        drawWobblyStripe(ctx, w, 0, 0, h, h * 0.19, '#ffffff', rng, jitter);
-        drawWobblyStripe(ctx, 0, 0, w, h, h * 0.08, '#c8102e', rng, jitter * 0.7);
-        drawWobblyStripe(ctx, w, 0, 0, h, h * 0.08, '#c8102e', rng, jitter * 0.7);
-        drawWobblyRect(ctx, 0, h * 0.35, w, h * 0.3, '#ffffff', rng, jitter);
-        drawWobblyRect(ctx, w * 0.39, 0, w * 0.22, h, '#ffffff', rng, jitter);
-        drawWobblyRect(ctx, 0, h * 0.41, w, h * 0.18, '#c8102e', rng, jitter * 0.7);
-        drawWobblyRect(ctx, w * 0.43, 0, w * 0.14, h, '#c8102e', rng, jitter * 0.7);
+        drawUnionJackFlat(ctx, 0, 0, w, h, rng, jitter);
       }
       break;
     }
@@ -852,6 +983,195 @@ function drawFlagArt(
       ctx.fillRect(0, 0, w, h);
       drawWobblyRect(ctx, -2, -2, w + 4, h / 3 + 2, '#141414', rng, jitter);
       drawWobblyRect(ctx, -2, (h * 2) / 3, w + 4, h / 3 + 3, '#cc0000', rng, jitter);
+      break;
+    }
+
+    case 'spain': {
+      ctx.fillStyle = '#c60b1e';
+      ctx.fillRect(0, 0, w, h);
+      drawWobblyRect(ctx, -2, h * 0.25, w + 4, h * 0.5, '#ffc400', rng, jitter);
+      break;
+    }
+
+    case 'mexico': {
+      if (mode === 'sphere') {
+        drawSphereVerticalTricolor(ctx, w, h, '#006847', '#f8f8f8', '#ce1126', rng, jitter);
+      } else {
+        ctx.fillStyle = '#f8f8f8';
+        ctx.fillRect(0, 0, w, h);
+        drawWobblyRect(ctx, 0, 0, w / 3, h, '#006847', rng, jitter);
+        drawWobblyRect(ctx, (w * 2) / 3, 0, w / 3 + 1, h, '#ce1126', rng, jitter);
+      }
+      const H = h * (mode === 'sphere' ? 0.24 : 0.3);
+      const cx = w * 0.5;
+      const cy = h * 0.5;
+      ctx.strokeStyle = '#3a7d22';
+      ctx.lineWidth = Math.max(1, H * 0.1);
+      ctx.beginPath();
+      ctx.arc(cx, cy + 0.05 * H, 0.5 * H, 0.1 * Math.PI, 0.9 * Math.PI);
+      ctx.stroke();
+      drawEagle(ctx, cx, cy, H, '#8c5a2b', 'oval', rng, jitter * 0.5);
+      break;
+    }
+
+    case 'netherlands': {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      drawWobblyRect(ctx, -2, -2, w + 4, h / 3 + 2, '#ae1c28', rng, jitter);
+      drawWobblyRect(ctx, -2, (h * 2) / 3, w + 4, h / 3 + 3, '#21468b', rng, jitter);
+      break;
+    }
+
+    case 'switzerland': {
+      ctx.fillStyle = '#da291c';
+      ctx.fillRect(0, 0, w, h);
+      const arm = h * 0.6;
+      const thick = h * 0.19;
+      drawWobblyRect(ctx, w * 0.5 - arm / 2, h * 0.5 - thick / 2, arm, thick, '#ffffff', rng, jitter * 0.6);
+      drawWobblyRect(ctx, w * 0.5 - thick / 2, h * 0.5 - arm / 2, thick, arm, '#ffffff', rng, jitter * 0.6);
+      break;
+    }
+
+    case 'greece': {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      const sh = h / 9;
+      for (let i = 0; i < 9; i += 2) {
+        drawWobblyRect(ctx, -2, i * sh, w + 4, sh + 0.5, '#0d5eaf', rng, jitter * 0.7);
+      }
+      const cantonX = mode === 'sphere' ? w * 0.31 : 0;
+      const cantonY = mode === 'sphere' ? h * 0.21 : 0;
+      const cantonW = mode === 'sphere' ? w * 0.195 : sh * 5;
+      const cantonH = mode === 'sphere' ? h * 0.32 : sh * 5;
+      drawWobblyRect(ctx, cantonX, cantonY, cantonW, cantonH, '#0d5eaf', rng, jitter * 0.8);
+      const bar = Math.min(cantonW, cantonH) * 0.2;
+      drawWobblyRect(ctx, cantonX, cantonY + cantonH / 2 - bar / 2, cantonW, bar, '#ffffff', rng, jitter * 0.5);
+      drawWobblyRect(ctx, cantonX + cantonW / 2 - bar / 2, cantonY, bar, cantonH, '#ffffff', rng, jitter * 0.5);
+      break;
+    }
+
+    case 'turkey': {
+      ctx.fillStyle = '#e30a17';
+      ctx.fillRect(0, 0, w, h);
+      const r = h * 0.25;
+      const cx = w * (mode === 'sphere' ? 0.48 : 0.4);
+      const cy = h * 0.5;
+      drawWobblyCircle(ctx, cx, cy, r, '#ffffff', rng, jitter * 0.7);
+      drawWobblyCircle(ctx, cx + r * 0.25, cy, r * 0.8, '#e30a17', rng, jitter * 0.7);
+      drawStar(ctx, cx + r * 0.95, cy, r * 0.36, r * 0.14, 5, '#ffffff', rng, jitter * 0.4);
+      break;
+    }
+
+    case 'egypt': {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      drawWobblyRect(ctx, -2, -2, w + 4, h / 3 + 2, '#ce1126', rng, jitter);
+      drawWobblyRect(ctx, -2, (h * 2) / 3, w + 4, h / 3 + 3, '#000000', rng, jitter);
+      drawEagle(ctx, w * 0.5, h * 0.5, h * 0.28, '#c09300', 'shield', rng, jitter * 0.5);
+      break;
+    }
+
+    case 'india': {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      drawWobblyRect(ctx, -2, -2, w + 4, h / 3 + 2, '#ff9933', rng, jitter);
+      drawWobblyRect(ctx, -2, (h * 2) / 3, w + 4, h / 3 + 3, '#138808', rng, jitter);
+      const cx = w * 0.5;
+      const cy = h * 0.5;
+      const r = h * 0.13;
+      ctx.strokeStyle = '#000080';
+      ctx.lineWidth = Math.max(1, h * 0.02);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+      const spokes = mode === 'mini' ? 12 : 24;
+      for (let i = 0; i < spokes; i++) {
+        const a = (i / spokes) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+        ctx.stroke();
+      }
+      drawWobblyCircle(ctx, cx, cy, r * 0.2, '#000080', rng, jitter * 0.3);
+      break;
+    }
+
+    case 'australia': {
+      // Drawn upright, then the whole picture is turned 180 degrees (ball and prop are not rotated)
+      ctx.save();
+      ctx.translate(w, h);
+      ctx.rotate(Math.PI);
+      ctx.fillStyle = '#012169';
+      ctx.fillRect(0, 0, w, h);
+
+      const cantonX = mode === 'sphere' ? w * 0.31 : 0;
+      const cantonY = mode === 'sphere' ? h * 0.21 : 0;
+      const cantonW = mode === 'sphere' ? w * 0.195 : w * 0.5;
+      const cantonH = mode === 'sphere' ? h * 0.32 : h * 0.5;
+      drawUnionJackFlat(ctx, cantonX, cantonY, cantonW, cantonH, rng, jitter * 0.8);
+
+      // Commonwealth star under the canton
+      drawStar(ctx, cantonX + cantonW / 2, h * 0.76, h * 0.11, h * 0.045, 7, '#ffffff', rng, jitter * 0.4);
+
+      // Southern Cross on the right half
+      const crossX = w * (mode === 'sphere' ? 0.62 : 0.75);
+      const crossY = h * 0.5;
+      const big = h * 0.075;
+      const crux: readonly (readonly [number, number])[] = [
+        [0, -0.3],
+        [0, 0.3],
+        [-0.17, -0.02],
+        [0.17, -0.1],
+      ];
+      for (const [dx, dy] of crux) {
+        drawStar(ctx, crossX + dx * h, crossY + dy * h, big, big * 0.4, 7, '#ffffff', rng, jitter * 0.3);
+      }
+      drawStar(ctx, crossX + 0.1 * h, crossY + 0.08 * h, big * 0.5, big * 0.2, 5, '#ffffff', rng, jitter * 0.2);
+      ctx.restore();
+      break;
+    }
+
+    case 'south_korea': {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      const cx = w * 0.5;
+      const cy = h * 0.5;
+      const R = h * 0.2;
+      const j = jitter * 0.5;
+      drawWobblyHalfDisc(ctx, cx, cy, R, Math.PI, '#cd2e3a', rng, j);
+      drawWobblyHalfDisc(ctx, cx, cy, R, 0, '#0047a0', rng, j);
+      drawWobblyCircle(ctx, cx - R / 2, cy, R / 2, '#cd2e3a', rng, j);
+      drawWobblyCircle(ctx, cx + R / 2, cy, R / 2, '#0047a0', rng, j);
+
+      // Trigrams: [split?] per bar, outer bar first
+      const trigrams: readonly (readonly [number, number, readonly boolean[]])[] = [
+        [-1, -1, [false, false, false]], // top-left ☰
+        [1, -1, [true, false, true]], // top-right ☵
+        [-1, 1, [false, true, false]], // bottom-left ☲
+        [1, 1, [true, true, true]], // bottom-right ☷
+      ];
+      const len = h * 0.17;
+      const thick = Math.max(1.2, h * 0.035);
+      const gap = thick * 0.7;
+      const gapLen = len * 0.2;
+      for (const [sx, sy, split] of trigrams) {
+        const ux = -sx * 0.38;
+        const uy = -sy * 0.26;
+        ctx.save();
+        ctx.translate(cx + sx * 0.38 * h, cy + sy * 0.26 * h);
+        ctx.rotate(Math.atan2(-ux, uy));
+        for (let b = 0; b < 3; b++) {
+          const by = (b - 1) * (thick + gap) - thick / 2;
+          if (split[b] && mode !== 'mini') {
+            const half = (len - gapLen) / 2;
+            drawWobblyRect(ctx, -len / 2, by, half, thick, '#000000', rng, j * 0.5);
+            drawWobblyRect(ctx, gapLen / 2, by, half, thick, '#000000', rng, j * 0.5);
+          } else {
+            drawWobblyRect(ctx, -len / 2, by, len, thick, '#000000', rng, j * 0.5);
+          }
+        }
+        ctx.restore();
+      }
       break;
     }
 

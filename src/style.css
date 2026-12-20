@@ -1410,7 +1410,7 @@ button.tp-head {
 }
 
 .tp-bname {
-  width: 72px;
+  width: 80px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

@@ -1144,7 +1144,8 @@ function bootstrap(): void {
       // Edits made while the save was in flight stay unsaved.
       if (session.editCount === editsAtStart) {
         session.dirty = false;
-        draftStore.clear();
+        // The draft slot is shared: only clear it if this session is still the live one.
+        if (editorSession === session) draftStore.clear();
       }
       if (appMode === 'setup') refreshSetupCustomMaps(selectedSetupCustomMapId);
       editorOverlay.showToast('Saved!');
@@ -2183,16 +2184,24 @@ function bootstrap(): void {
       enterEditorMode(mapId);
     },
     onDeleteCustomMap: async (mapId) => {
+      const sessionAtStart = editorSession;
       const deleted = await mapLibrary.deleteMap(mapId);
       if (!deleted.ok) {
         setupOverlay.showCustomMapNotice(deleted.error, true);
         return;
       }
-      if (editorSession && editorSession.mapId === mapId) {
+      if (
+        appMode !== 'editor' &&
+        editorSession !== null &&
+        editorSession === sessionAtStart &&
+        editorSession.mapId === mapId
+      ) {
         dropEditorSession();
       }
-      if (selectedSetupCustomMapId === mapId) {
-        selectedSetupCustomMapId = null;
+      const wasSelected = selectedSetupCustomMapId === mapId;
+      if (wasSelected) selectedSetupCustomMapId = null;
+      if (appMode !== 'setup') return;
+      if (wasSelected) {
         clearCustomMapMatchTemplate();
         refreshSetupCustomMaps(null);
         buildPreviewIsland(setupOverlay.getPreviewParams());
@@ -2206,8 +2215,10 @@ function bootstrap(): void {
         setupOverlay.showCustomMapNotice(imported.error, true);
         return;
       }
-      refreshSetupCustomMaps(imported.meta.id);
-      loadSetupCustomMapPreview(imported.meta.id);
+      if (appMode === 'setup') {
+        refreshSetupCustomMaps(imported.meta.id);
+        loadSetupCustomMapPreview(imported.meta.id);
+      }
       setupOverlay.showCustomMapNotice(`Imported "${imported.meta.name}"!`);
     },
   });
@@ -2278,6 +2289,7 @@ function bootstrap(): void {
       const maps = mapLibrary.listMaps();
       setupOverlay.setCustomMaps(maps, selectedSetupCustomMapId);
       lobbyOverlay.setCustomMaps(maps);
+      if (appMode !== 'lobby' || !networkClient.isConnected()) return;
       const loaded = mapLibrary.loadMap(imported.meta.id);
       if (loaded.ok) {
         lobbyCustomMapPreviewId = loaded.map.id;

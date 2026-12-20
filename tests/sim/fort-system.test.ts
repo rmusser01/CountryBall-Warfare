@@ -342,7 +342,6 @@ describe('FortSystem Build/Upgrade/Repair rules, caps, anti-farming, and cooldow
 
     // Upgrade to Lv.2 -> +2 sniper, +1 homing, +1 falcon, HP scaled cleanly
     forts.resetTurnAction();
-    wt1.building!;
     // Damage Lv.1 watchtower by 30 HP first (120 -> 90)
     forts.onVoxelDamage(wt1.building!.pos, 30, 'shotgun', grid);
     const upg = forts.upgradeBuilding(wt1.building!.id, 0, grid, [], INITIAL_WATER_LEVEL, ammo0, false);
@@ -517,6 +516,67 @@ describe('FortSystem safe placement, crater destruction, and friendly lift-up', 
     const cratered = forts.buildOnSlot('t0_s2', 'depot', 0, grid, [], INITIAL_WATER_LEVEL, rng, ammo0, 'crates', true);
     expect(cratered.ok).toBe(false);
     expect(forts.getSnapshot().slots.find((s) => s.id === 't0_s2')!.destroyed).toBe(true);
+  });
+
+  it('uses oriented corridor clearance for diagonal Fort Bridges so off-axis AABB corner units are neither blocked nor lifted', () => {
+    const grid = makeFlatGrid(128, 64, 128, 14);
+    const diagSlots: FortSlotDef[] = [
+      { id: 't0_keep', x: 14, y: 15, z: 14, ownerTeamIndex: 0, isKeep: true, neighbors: ['t0_bh'] },
+      {
+        id: 't0_bh',
+        x: 24,
+        y: 15,
+        z: 24,
+        ownerTeamIndex: 0,
+        isKeep: false,
+        neighbors: ['t0_keep', 'neutral_diag'],
+        bridgeTargetSlotId: 'neutral_diag',
+      },
+      { id: 'neutral_diag', x: 48, y: 15, z: 48, ownerTeamIndex: null, isKeep: false, neighbors: ['t0_bh'] },
+    ];
+    const forts = new FortSystem(diagSlots, 2);
+    forts.initializeKeeps(grid, INITIAL_WATER_LEVEL);
+    const rng = createRng('diag-bridge-clearance');
+    const ammo0 = createFortsTeamAmmo('crates');
+
+    // Units in the off-axis corners of the diagonal's axis-aligned AABB [22..48] x [22..48]:
+    const offAxisEnemy = makeUnit({ id: 'e_corner', teamIndex: 1, pos: { x: 44.5, y: 15 + UNIT_COLLISION_RADIUS, z: 26.5 } });
+    const offAxisAlly = makeUnit({ id: 'f_corner', teamIndex: 0, pos: { x: 26.5, y: 15 + UNIT_COLLISION_RADIUS, z: 44.5 } });
+
+    // On-corridor enemy at midpoint (34.5, 34.5) MUST still block the bridge
+    const onCorridorEnemy = makeUnit({ id: 'e_mid', teamIndex: 1, pos: { x: 34.5, y: 15 + UNIT_COLLISION_RADIUS, z: 34.5 } });
+    const blockedMid = forts.buildOnSlot(
+      't0_bh',
+      'bridge',
+      0,
+      grid,
+      [offAxisEnemy, offAxisAlly, onCorridorEnemy],
+      INITIAL_WATER_LEVEL,
+      rng,
+      ammo0,
+      'crates',
+      true,
+    );
+    expect(blockedMid.ok).toBe(false);
+    expect(blockedMid.reason).toBe('enemy_blocking');
+
+    // With only off-axis corner units + an on-corridor ally: build succeeds, off-axis ally stays untouched, on-corridor ally lifts!
+    const onCorridorAlly = makeUnit({ id: 'f_mid', teamIndex: 0, pos: { x: 34.5, y: 15 + UNIT_COLLISION_RADIUS, z: 34.5 } });
+    const built = forts.buildOnSlot(
+      't0_bh',
+      'bridge',
+      0,
+      grid,
+      [offAxisEnemy, offAxisAlly, onCorridorAlly],
+      INITIAL_WATER_LEVEL,
+      rng,
+      ammo0,
+      'crates',
+      true,
+    );
+    expect(built.ok).toBe(true);
+    expect(offAxisAlly.pos.y).toBe(15 + UNIT_COLLISION_RADIUS); // NOT teleported/lifted!
+    expect(onCorridorAlly.pos.y).toBeGreaterThanOrEqual(built.building!.bounds.maxY + 1 + UNIT_COLLISION_RADIUS);
   });
 });
 
@@ -825,6 +885,15 @@ describe('FortSystem Depot resupply, Sudden Death degradation, and Wonder victor
         expect(lv2Pool.has(wid)).toBe(true);
       }
     }
+
+    // Build a second depot on t0_s3, then collapse t0_s1 so t0_s3 becomes isolated -> NO resupply and 0 ammo granted!
+    const isolatedDepot = forts.buildOnSlot('t0_s3', 'depot', 0, grid, [], INITIAL_WATER_LEVEL, rng, ammo0, 'crates', true).building!;
+    forts.onVoxelDamage(depot.pos, 400, 'dynamite', grid);
+    expect(forts.getSnapshot().buildings.find((b) => b.id === isolatedDepot.id)!.isolated).toBe(true);
+    const ammoBeforeIso = { ...ammo0 };
+    const isoTurn = forts.onTurnStart(0, rng, ammo0);
+    expect(isoTurn.events.filter((e) => e.type === 'FORT_DEPOT_RESUPPLY')).toHaveLength(0);
+    expect(ammo0).toEqual(ammoBeforeIso);
   });
 
   it('ticks connected Wonder 3 -> 2 -> 1 -> 0 to win, pauses when isolated, and runs Sudden Death -15% before Wonder tick so a collapsing Wonder never wins', () => {
@@ -914,50 +983,87 @@ describe('FortSystem Depot resupply, Sudden Death degradation, and Wonder victor
     forts.buildOnSlot('t0_s3', 'wonder', 0, grid, [], INITIAL_WATER_LEVEL, rng, ammo0, 'off', true);
     expect(SUPER_WEAPONS.reduce((s, id) => s + ammo0[id], 0)).toBe(0);
 
-    // Strip > 75% of watchtower voxels (including foundation/shaft/deck) while keeping HP full
+    // 1. Structure collapse (< 25% structure while HP > 0 and foundationRatio >= 0.35 intact!)
+    // Watchtower Lv.1 has 50 foundation voxels (dy = 0..1) and 153 total structure voxels.
+    // Carve everything above foundation (dy >= 2) plus 10 foundation voxels -> 40/50 foundation (0.80 >= 0.35)
+    // and 40/153 structure (0.261 >= 0.25) -> still standing!
     const wt = forts.view.buildings.find((b) => b.kind === 'watchtower')!;
-    for (let y = wt.bounds.minY; y <= wt.bounds.maxY; y++) {
+    for (let y = wt.bounds.minY + 2; y <= wt.bounds.maxY; y++) {
       for (let z = wt.bounds.minZ; z <= wt.bounds.maxZ; z++) {
         for (let x = wt.bounds.minX; x <= wt.bounds.maxX; x++) {
-          if (y === wt.bounds.minY && x === wt.bounds.minX && z === wt.bounds.minZ) continue;
           grid.set(x, y, z, VoxelMaterial.AIR);
         }
       }
     }
+    // Carve 10 foundation voxels from dy = 1 (z = minZ and minZ + 1, 5 voxels each)
+    for (let dz = 0; dz < 2; dz++) {
+      for (let x = wt.bounds.minX; x <= wt.bounds.maxX; x++) {
+        grid.set(x, wt.bounds.minY + 1, wt.bounds.minZ + dz, VoxelMaterial.AIR);
+      }
+    }
+    const stillStanding = forts.reconcileTerrain(grid);
+    expect(stillStanding.collapses).toHaveLength(0);
+    const wtMid = forts.getBuilding(wt.id)!;
+    expect(wtMid.alive).toBe(true);
+    expect(wtMid.foundationRatio).toBeCloseTo(40 / 50, 5);
+    expect(wtMid.structureRatio).toBeGreaterThanOrEqual(FORT_BUILDING_STRUCTURE_COLLAPSE);
+
+    // Carve 5 more foundation voxels -> 35/50 foundation (0.70 >= 0.35!) and 35/153 structure (0.2288 < 0.25) -> collapses strictly via structureRatio!
+    for (let x = wt.bounds.minX; x <= wt.bounds.maxX; x++) {
+      grid.set(x, wt.bounds.minY + 1, wt.bounds.minZ + 2, VoxelMaterial.AIR);
+    }
     const structCollapse = forts.reconcileTerrain(grid);
     expect(structCollapse.collapses.some((c) => c.buildingId === wt.id)).toBe(true);
 
-    // 2. Bounded collapse queue caps single reconcile pass cleanly at 16
-    const bigGrid = makeFlatGrid(128, 48, 128, 14);
-    const manySlots: FortSlotDef[] = [
-      { id: 't0_keep', x: 16, y: 15, z: 16, ownerTeamIndex: 0, isKeep: true, neighbors: [] },
-    ];
-    for (let i = 0; i < 18; i++) {
-      const id = `s_${i}`;
-      manySlots[0].neighbors.push(id);
-      manySlots.push({
-        id,
-        x: 10 + (i % 6) * 18,
+    // 2. Bounded collapse queue caps a single reconcile pass at EXACTLY 16, with remaining 2 on next pass (18 total = 3 teams x (1 Keep + 5 depots))
+    const bigGrid = makeFlatGrid(192, 48, 192, 14);
+    const multiTeamSlots: FortSlotDef[] = [];
+    for (let t = 0; t < 3; t++) {
+      const baseZ = 20 + t * 56;
+      const keepId = `t${t}_keep`;
+      const keepNeighbors: string[] = [];
+      for (let i = 0; i < 5; i++) {
+        const sid = `t${t}_s${i}`;
+        keepNeighbors.push(sid);
+        multiTeamSlots.push({
+          id: sid,
+          x: 20 + i * 24,
+          y: 15,
+          z: baseZ + 22,
+          ownerTeamIndex: t,
+          isKeep: false,
+          neighbors: [keepId],
+        });
+      }
+      multiTeamSlots.push({
+        id: keepId,
+        x: 68,
         y: 15,
-        z: 36 + Math.floor(i / 6) * 18,
-        ownerTeamIndex: 0,
-        isKeep: false,
-        neighbors: ['t0_keep'],
+        z: baseZ,
+        ownerTeamIndex: t,
+        isKeep: true,
+        neighbors: keepNeighbors,
       });
     }
-    const manyForts = new FortSystem(manySlots, 1);
+    const manyForts = new FortSystem(multiTeamSlots, 3);
     manyForts.initializeKeeps(bigGrid, INITIAL_WATER_LEVEL);
-    const ammoMany = createFortsTeamAmmo('crates');
-    // Build 5 normal buildings (max cap) + verify 0 re-entrancy when collapsing all + keep simultaneously
-    for (let i = 0; i < 5; i++) {
-      manyForts.resetTurnAction();
-      expect(
-        manyForts.buildOnSlot(`s_${i}`, 'depot', 0, bigGrid, [], INITIAL_WATER_LEVEL, rng, ammoMany, 'crates', true).ok,
-      ).toBe(true);
+    for (let t = 0; t < 3; t++) {
+      const teamAmmo = createFortsTeamAmmo('crates');
+      for (let i = 0; i < 5; i++) {
+        manyForts.resetTurnAction();
+        expect(
+          manyForts.buildOnSlot(`t${t}_s${i}`, 'depot', t, bigGrid, [], INITIAL_WATER_LEVEL, rng, teamAmmo, 'crates', true).ok,
+        ).toBe(true);
+      }
     }
-    const massiveRes = manyForts.onExplosion({ x: 50, y: 15, z: 50 }, 100, 1000, 'bomb_500kg', bigGrid);
-    expect(massiveRes.collapses.length).toBe(6); // 5 depots + 1 keep
-    expect(massiveRes.collapses.length).toBeLessThanOrEqual(16);
+    // 18 alive structures total (3 Keeps + 15 Depots) -> blast kills all 18 HP
+    const pass1 = manyForts.onExplosion({ x: 90, y: 15, z: 90 }, 200, 1000, 'bomb_500kg', bigGrid);
+    expect(pass1.collapses).toHaveLength(16);
+    // Follow-up reconcileTerrain processes the remaining 2 structures with zero double-collapses
+    const pass2 = manyForts.reconcileTerrain(bigGrid);
+    expect(pass2.collapses).toHaveLength(2);
+    const allCollapsedIds = new Set([...pass1.collapses, ...pass2.collapses].map((c) => c.buildingId));
+    expect(allCollapsedIds.size).toBe(18);
     expect(manyForts.reconcileTerrain(bigGrid).collapses).toHaveLength(0);
 
     // 3. Lv.2 Turret range (42v vs 32v) + friendly-building FF guard + isolated turret/depot pause

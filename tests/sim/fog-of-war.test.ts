@@ -315,5 +315,25 @@ describe('FogOfWar simulation', () => {
     for (const t of [0, 1, 2]) {
       expect(fog.getCellState(t, 64, 95)).toBe(FOG_EXPLORED);
     }
+
+    // Projectile with explicit ownerTeamIndex: 1 and unmatched ownerId: '' scouts for Team 1 only
+    const turretShell: ProjectileState = {
+      id: 'turret_shell_1',
+      weaponId: 'mortar',
+      ownerId: '',
+      ownerTeamIndex: 1,
+      isTurretShell: true,
+      pos: { x: 42, y: 20, z: 82 },
+      vel: { x: -10, y: 0, z: 0 },
+      fuse: 5,
+      age: 0.2,
+      bounces: false,
+      windFactor: 0,
+      blastRadius: 2.6,
+      maxDamage: 20,
+    };
+    fog.update([u0, u1, u2], [turretShell], INITIAL_WATER_LEVEL, FIXED_DT, [], []);
+    expect(fog.getCellState(1, 42, 82)).toBe(FOG_VISIBLE);
+    expect(fog.getCellState(0, 42, 82)).toBe(FOG_UNEXPLORED);
   });
 });

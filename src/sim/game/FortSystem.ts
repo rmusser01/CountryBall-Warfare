@@ -175,6 +175,24 @@ interface PendingOverwatch {
   knockback: number;
 }
 
+interface BridgeCorridor {
+  originX: number;
+  originZ: number;
+  dirX: number;
+  dirZ: number;
+  spanDist: number;
+}
+
+interface ProspectiveClearanceVolume {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  baseY: number;
+  topVoxelY: number;
+  bridgeCorridor?: BridgeCorridor;
+}
+
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
@@ -903,7 +921,7 @@ export class FortSystem {
         const b = rec.state;
         if (!b.alive) continue;
         const dist = distancePointToBounds(center, b.bounds);
-        if (dist > effectiveRadius) continue;
+        if (dist >= effectiveRadius) continue;
 
         const falloff = 1 - dist / effectiveRadius;
         const damage = Math.max(1, Math.round(maxDamage * falloff * siegeMult));
@@ -1391,7 +1409,7 @@ export class FortSystem {
     kind: FortBuildingKind,
     level: 1 | 2,
     bridgeTargetSlot: FortSlotState | null,
-  ): { minX: number; maxX: number; minZ: number; maxZ: number; baseY: number; topVoxelY: number } {
+  ): ProspectiveClearanceVolume {
     const cx = Math.floor(slot.x);
     const baseY = Math.floor(slot.y);
     const cz = Math.floor(slot.z);
@@ -1420,6 +1438,13 @@ export class FortSystem {
         maxZ: Math.max(cz, endZ) + 3,
         baseY: Math.min(baseY, ty),
         topVoxelY,
+        bridgeCorridor: {
+          originX: cx + 0.5,
+          originZ: cz + 0.5,
+          dirX,
+          dirZ,
+          spanDist,
+        },
       };
     }
 
@@ -1441,7 +1466,7 @@ export class FortSystem {
     grid: VoxelGrid,
     units: readonly UnitState[],
     teamIndex: number,
-    box: { minX: number; maxX: number; minZ: number; maxZ: number; baseY: number; topVoxelY: number },
+    box: ProspectiveClearanceVolume,
     exemptFriendlyInterior: FortBounds | null,
   ): { ok: boolean; reason?: string; friendlyToLift: UnitState[] } {
     const friendlyToLift: UnitState[] = [];
@@ -1450,16 +1475,29 @@ export class FortSystem {
     for (const unit of units) {
       if (!unit.alive) continue;
 
-      // Strict lower bound `baseY - 1`: units safely tunneling beneath the pad are never touched
-      const intersects =
-        unit.pos.x >= box.minX - 0.5 &&
-        unit.pos.x <= box.maxX + 0.5 &&
-        unit.pos.z >= box.minZ - 0.5 &&
-        unit.pos.z <= box.maxZ + 0.5 &&
-        unit.pos.y >= box.baseY - 1 &&
-        unit.pos.y <= box.topVoxelY + 1.5;
+      // Strict lower bound `baseY - 1`: units safely tunneling beneath the pad are never touched;
+      // upper bound `topVoxelY + 2.2` catches units perched directly on the top voxel surface.
+      if (unit.pos.y < box.baseY - 1 || unit.pos.y > box.topVoxelY + 2.2) {
+        continue;
+      }
 
-      if (!intersects) continue;
+      let intersectsXZ: boolean;
+      if (box.bridgeCorridor) {
+        const c = box.bridgeCorridor;
+        const relX = unit.pos.x - c.originX;
+        const relZ = unit.pos.z - c.originZ;
+        const proj = relX * c.dirX + relZ * c.dirZ;
+        const perp = Math.abs(-relX * c.dirZ + relZ * c.dirX);
+        intersectsXZ = proj >= -2.5 && proj <= c.spanDist + 2.5 && perp <= 3.0;
+      } else {
+        intersectsXZ =
+          unit.pos.x >= box.minX - 0.5 &&
+          unit.pos.x <= box.maxX + 0.5 &&
+          unit.pos.z >= box.minZ - 0.5 &&
+          unit.pos.z <= box.maxZ + 0.5;
+      }
+
+      if (!intersectsXZ) continue;
 
       if (unit.teamIndex !== teamIndex) {
         return { ok: false, reason: 'enemy_blocking', friendlyToLift: [] };
@@ -1478,13 +1516,14 @@ export class FortSystem {
         continue;
       }
 
-      // Verify solid-free headroom above the prospective roof before mutating grid
+      // Verify solid-free headroom across roofSurfaceY .. roofSurfaceY + 2 before mutating grid
       const ux = Math.floor(unit.pos.x);
       const uz = Math.floor(unit.pos.z);
       if (
-        roofSurfaceY + 1 >= grid.sizeY ||
+        roofSurfaceY + 2 >= grid.sizeY ||
         grid.isSolid(ux, roofSurfaceY, uz) ||
-        grid.isSolid(ux, roofSurfaceY + 1, uz)
+        grid.isSolid(ux, roofSurfaceY + 1, uz) ||
+        grid.isSolid(ux, roofSurfaceY + 2, uz)
       ) {
         return { ok: false, reason: 'headroom_blocked', friendlyToLift: [] };
       }
@@ -1565,7 +1604,10 @@ export class FortSystem {
       candidates.push({ rec, muzzle, dist });
     }
 
-    candidates.sort((a, b) => a.dist - b.dist || a.rec.state.id.localeCompare(b.rec.state.id));
+    candidates.sort((a, b) => {
+      if (a.dist !== b.dist) return a.dist - b.dist;
+      return a.rec.state.id < b.rec.state.id ? -1 : a.rec.state.id > b.rec.state.id ? 1 : 0;
+    });
 
     for (const { rec, muzzle, dist } of candidates) {
       const b = rec.state;
@@ -1614,7 +1656,7 @@ export class FortSystem {
         z: dz / flightTime,
       };
 
-      if (!this.isBallisticArcClear(grid, muzzle, vel, flightTime)) {
+      if (!this.isBallisticArcClear(grid, muzzle, vel, flightTime, dist)) {
         continue;
       }
 
@@ -1635,15 +1677,16 @@ export class FortSystem {
 
   /**
    * Verifies via piecewise `raycastVoxels` segments along the parabolic trajectory from `muzzle`
-   * to just shy of impact (`0.94 * flightTime`) that no solid terrain blocks the turret shell.
+   * stopping ~1.2v shy of impact so no solid terrain blocks the turret shell.
    */
   private isBallisticArcClear(
     grid: VoxelGrid,
     origin: Vec3,
     vel: Vec3,
     flightTime: number,
+    dist: number,
   ): boolean {
-    const endT = flightTime * 0.94;
+    const endT = flightTime * Math.max(0.5, 1 - 1.2 / Math.max(dist, 1.5));
     let prev: Vec3 = { ...origin };
 
     for (let i = 1; i <= TURRET_ARC_SAMPLES; i++) {

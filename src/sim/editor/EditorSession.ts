@@ -225,8 +225,46 @@ export class EditorSession {
     }
   }
 
+  private strokeStartGrid: VoxelGrid | null = null;
+
+  /** Grid as it was at `beginStroke` during an open stroke; otherwise the live grid. */
+  get aimGrid(): VoxelGrid {
+    return this.strokeActive && this.strokeStartGrid ? this.strokeStartGrid : this.grid;
+  }
+
+  /** Where a dab lands for a raycast hit (Add/Carve offsets, Raise on the column top). */
+  brushCenter(point: Vec3, normal: Vec3): Vec3 {
+    const r = this.radius;
+    if (this.tool === 'add') {
+      return {
+        x: point.x + normal.x * 0.45 * r,
+        y: point.y + normal.y * 0.45 * r,
+        z: point.z + normal.z * 0.45 * r,
+      };
+    }
+    if (this.tool === 'carve') {
+      return {
+        x: point.x - normal.x * 0.35 * r,
+        y: point.y - normal.y * 0.35 * r,
+        z: point.z - normal.z * 0.35 * r,
+      };
+    }
+    if (this.tool === 'raise') {
+      return { x: point.x, y: this.grid.getSurfaceY(point.x, point.z) + 1, z: point.z };
+    }
+    return point;
+  }
+
   /** Starts a new brush stroke delta accumulator, optionally locking a `flatten` target Y. */
   beginStroke(flattenY?: number): void {
+    // ponytail: one reused copy per session (≤5.2 MB on Large)
+    const g = this.grid;
+    const s0 = this.strokeStartGrid;
+    if (s0 && s0.sizeX === g.sizeX && s0.sizeY === g.sizeY && s0.sizeZ === g.sizeZ) {
+      s0.rawData().set(g.rawData());
+    } else {
+      this.strokeStartGrid = g.clone();
+    }
     this.strokeActive = true;
     this.strokeDeltas.clear();
     this.lastDabCenter = null;
@@ -320,7 +358,10 @@ export class EditorSession {
     }
   }
 
-  private isEditableVoxelCoord(gx: number, gy: number, gz: number): boolean {
+  isEditableVoxelCoord(x: number, y: number, z: number): boolean {
+    const gx = Math.floor(x);
+    const gy = Math.floor(y);
+    const gz = Math.floor(z);
     return (
       gx >= 1 &&
       gx <= this.grid.sizeX - 2 &&

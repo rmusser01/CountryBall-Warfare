@@ -868,6 +868,11 @@ function bootstrap(): void {
     };
   };
 
+  const editableOrNull = (hit: PlacementRayHit): PlacementRayHit | null => {
+    const v = hit.voxel ?? hit.point;
+    return editorSession!.isEditableVoxelCoord(v.x, v.y, v.z) ? hit : null;
+  };
+
   const raycastEditorFromNdc = (
     ndcX: number,
     ndcY: number,
@@ -894,7 +899,7 @@ function bootstrap(): void {
       return intersectHorizontalPlane(origin, dir, editorFlattenY, editorSession.grid, true, maxDist);
     }
 
-    const voxelHit = raycastVoxels(editorSession.grid, origin, dir, maxDist);
+    const voxelHit = raycastVoxels(editorSession.aimGrid, origin, dir, maxDist);
 
     // Blank Ocean / submerged seabed fallback: project onto y = Math.floor(waterLevel)
     if (allowSeaFallback && (!voxelHit.hit || voxelHit.point.y < editorSession.waterLevel)) {
@@ -907,12 +912,12 @@ function bootstrap(): void {
         maxDist,
       );
       if (seaHit) {
-        return seaHit;
+        return editableOrNull(seaHit);
       }
     }
 
     return voxelHit.hit
-      ? { point: voxelHit.point, normal: voxelHit.normal, voxel: voxelHit.voxel }
+      ? editableOrNull({ point: voxelHit.point, normal: voxelHit.normal, voxel: voxelHit.voxel })
       : null;
   };
 
@@ -983,26 +988,6 @@ function bootstrap(): void {
     return { x: tmpCameraDir.x, y: tmpCameraDir.y, z: tmpCameraDir.z };
   };
 
-  const computeEditorBrushCenter = (session: EditorSession, hit: PlacementRayHit): Vec3 => {
-    if (session.tool === 'add') {
-      const offset = session.radius * 0.45;
-      return {
-        x: hit.point.x + hit.normal.x * offset,
-        y: hit.point.y + hit.normal.y * offset,
-        z: hit.point.z + hit.normal.z * offset,
-      };
-    }
-    if (session.tool === 'carve') {
-      const offset = session.radius * 0.35;
-      return {
-        x: hit.point.x - hit.normal.x * offset,
-        y: hit.point.y - hit.normal.y * offset,
-        z: hit.point.z - hit.normal.z * offset,
-      };
-    }
-    return hit.point;
-  };
-
   const computeEditorTunnelDir = (session: EditorSession, hitNormal: Vec3): Vec3 => {
     const camDir = getEditorCameraDir();
     if (session.tunnelMode === 'level') {
@@ -1045,7 +1030,7 @@ function bootstrap(): void {
       }
       return;
     }
-    const center = computeEditorBrushCenter(session, hit);
+    const center = session.brushCenter(hit.point, hit.normal);
     const camDir = getEditorCameraDir();
     session.applyDab(center, hit.normal, camDir, isInitialClick);
   };
@@ -3968,7 +3953,7 @@ function bootstrap(): void {
         );
       } else {
         const brushPos = editorHoverHit
-          ? computeEditorBrushCenter(editorSession, editorHoverHit)
+          ? editorSession.brushCenter(editorHoverHit.point, editorHoverHit.normal)
           : null;
         const tunnelDir =
           editorSession.tool === 'tunnel' && editorHoverHit

@@ -1,0 +1,160 @@
+import { describe, expect, it } from 'vitest';
+import WebSocket from 'ws';
+import { GameRoom } from '../../server/GameRoom';
+import type { ServerMessage } from '../../src/net/Protocol';
+import type { CustomCountry } from '../../src/sim/game/Types';
+
+class FakeServerSocket {
+  readyState: number = WebSocket.OPEN;
+  sent: ServerMessage[] = [];
+  send(raw: string): void {
+    this.sent.push(JSON.parse(raw) as ServerMessage);
+  }
+  close(): void {
+    this.readyState = WebSocket.CLOSED;
+  }
+  asWs(): WebSocket {
+    return this as unknown as WebSocket;
+  }
+}
+
+const FLAG = `${'a'.repeat(64)}.png`;
+const country = (name: string): CustomCountry => ({ name, accessory: 'none', flag: FLAG, quips: {} });
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+function setup(second: 'cpu' | 'human' = 'cpu', slots = 2) {
+  const known: Record<string, CustomCountry> = { ok: country('Okland'), b: country('Bland') };
+  const room = new GameRoom({
+    roomCode: 'CTY23C',
+    loadLibraryCountry: async (id) => known[id] ?? null,
+    loadLibraryTeam: async () => ({
+      name: 'Saved',
+      nations: ['uk', 'c_ok'],
+      ballNames: ['', ''],
+      graveStyle: 'headstone',
+      victorySound: 'fanfare',
+      loserSound: 'trombone',
+      media: { flag: FLAG },
+      customNations: { c_ok: known.ok },
+    }),
+  });
+  const ws = new FakeServerSocket();
+  const id = room.addHostPlayer(ws.asWs(), 'Host');
+  room.handleMessage(id, {
+    type: 'update_room_config',
+    teamSlots: [{ kind: 'human' }, { kind: second }, ...Array(slots - 2).fill({ kind: 'cpu' })],
+  });
+  const state = () =>
+    ws.sent.filter((m): m is Extract<ServerMessage, { type: 'room_state' }> => m.type === 'room_state').pop()!;
+  const lastError = () =>
+    ws.sent.filter((m): m is Extract<ServerMessage, { type: 'error' }> => m.type === 'error').pop();
+  return { room, ws, id, state, lastError };
+}
+
+describe('GameRoom custom countries', () => {
+  it('add_library_country appends the nation and stores the definition', async () => {
+    const { room, id, state } = setup();
+    room.handleMessage(id, { type: 'add_library_country', countryId: 'ok' });
+    await flush();
+    const slot = state().teamSlots[0];
+    expect(slot.nations.at(-1)).toBe('c_ok');
+    expect(slot.customNations.c_ok.name).toBe('Okland');
+    room.close();
+  });
+
+  it('answers COUNTRY_NOT_FOUND and TEAM_FULL', async () => {
+    const { room, id, state, lastError } = setup();
+    room.handleMessage(id, { type: 'add_library_country', countryId: 'nope' });
+    await flush();
+    expect(lastError()?.code).toBe('COUNTRY_NOT_FOUND');
+    for (let i = 0; i < 8; i++) room.handleMessage(id, { type: 'add_library_country', countryId: 'ok' });
+    await flush();
+    const n = state().teamSlots[0].nations.length;
+    room.handleMessage(id, { type: 'add_library_country', countryId: 'b' });
+    await flush();
+    expect(lastError()?.code).toBe('TEAM_FULL');
+    expect(state().teamSlots[0].nations).toHaveLength(n);
+    room.close();
+  });
+
+  it('lands nowhere if the player switched slots during the load', async () => {
+    const { room, id, state } = setup('human');
+    room.handleMessage(id, { type: 'add_library_country', countryId: 'ok' });
+    room.handleMessage(id, { type: 'select_team', teamIndex: 1 });
+    await flush();
+    for (const s of state().teamSlots) {
+      expect(s.nations).not.toContain('c_ok');
+      expect(s.customNations).toEqual({});
+    }
+    room.close();
+  });
+
+  it('update_team_roster cannot add a custom id, but can reorder and remove (pruning)', async () => {
+    const { room, id, state, lastError } = setup();
+    room.handleMessage(id, { type: 'add_library_country', countryId: 'ok' });
+    await flush();
+    const before = state().teamSlots[0].nations;
+    room.handleMessage(id, { type: 'update_team_roster', nations: [...before, 'c_new'] });
+    expect(lastError()?.code).toBe('CUSTOM_NATION_NOT_ALLOWED');
+    expect(state().teamSlots[0].nations).toEqual(before);
+    // A rejected patch must not touch anything, media included (rejection does not broadcast, so force one).
+    room.handleMessage(id, { type: 'load_library_team', teamId: 't' });
+    await flush();
+    const loaded = state().teamSlots[0].nations;
+    room.handleMessage(id, { type: 'update_team_roster', media: {}, nations: [...loaded, 'c_new'] });
+    room.handleMessage(id, { type: 'update_team_roster', name: 'Probe' });
+    expect(state().teamSlots[0]).toMatchObject({ media: { flag: FLAG }, nations: loaded });
+    room.handleMessage(id, { type: 'add_library_country', countryId: 'b' });
+    await flush();
+    room.handleMessage(id, { type: 'update_team_roster', nations: [...before].reverse() });
+    expect(state().teamSlots[0].customNations.c_ok).toBeDefined();
+    room.handleMessage(id, { type: 'update_team_roster', nations: ['uk'] });
+    expect(state().teamSlots[0].customNations).toEqual({});
+    room.close();
+  });
+
+  it('load_library_team copies embedded definitions', async () => {
+    const { room, id, state } = setup();
+    room.handleMessage(id, { type: 'load_library_team', teamId: 't' });
+    await flush();
+    expect(state().teamSlots[0].customNations.c_ok.name).toBe('Okland');
+    room.close();
+  });
+
+  it('resets on leaving the slot, and on kind change; falls back to defaults', async () => {
+    const { room, id, state } = setup('human');
+    room.handleMessage(id, { type: 'load_library_team', teamId: 't' });
+    await flush();
+    room.handleMessage(id, { type: 'select_team', teamIndex: 1 });
+    expect(state().teamSlots[0].nations).toEqual(['uk']);
+    expect(state().teamSlots[0].customNations).toEqual({});
+
+    room.handleMessage(id, { type: 'update_team_roster', nations: ['uk'] });
+    room.handleMessage(id, { type: 'add_library_country', countryId: 'ok' });
+    await flush();
+    room.handleMessage(id, { type: 'update_team_roster', nations: ['c_ok'] });
+    room.handleMessage(id, { type: 'select_team', teamIndex: 0 });
+    const s1 = state().teamSlots[1];
+    expect(s1.customNations).toEqual({});
+    expect(s1.nations.length).toBeGreaterThan(0);
+    expect(s1.nations.some((n) => n.startsWith('c_'))).toBe(false);
+    room.close();
+  });
+
+  it('match config carries exactly the used custom nations', async () => {
+    const { room, ws, id } = setup('human');
+    room.handleMessage(id, { type: 'add_library_country', countryId: 'ok' });
+    await flush();
+    const ws2 = new FakeServerSocket();
+    const j = room.joinPlayer(ws2.asWs(), 'Two');
+    if (!j.ok) throw new Error('join failed');
+    room.handleMessage(j.playerId, { type: 'select_team', teamIndex: 1 });
+    room.handleMessage(j.playerId, { type: 'add_library_country', countryId: 'b' });
+    await flush();
+    room.handleMessage(j.playerId, { type: 'set_ready', ready: true });
+    room.handleMessage(id, { type: 'start_match' });
+    const init = ws.sent.find((m): m is Extract<ServerMessage, { type: 'match_init' }> => m.type === 'match_init')!;
+    expect(Object.keys(init.config.customNations ?? {}).sort()).toEqual(['c_b', 'c_ok']);
+    room.close();
+  });
+});

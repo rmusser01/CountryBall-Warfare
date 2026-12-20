@@ -9,6 +9,7 @@ import {
 } from '../src/net/Protocol';
 import { GameRoom } from './GameRoom';
 import type { SavedTeam } from '../src/net/TeamLibraryFormat';
+import type { CustomCountry } from '../src/sim/game/Types';
 
 const DEFAULT_MAX_ROOMS = 32;
 const DEFAULT_GRACE_MS = 60_000;
@@ -28,6 +29,7 @@ export interface RoomManagerOptions {
   idleLobbyMs?: number;
   finishedRoomMs?: number;
   loadLibraryTeam?: (id: string) => Promise<SavedTeam | null>;
+  loadLibraryCountry?: (id: string) => Promise<CustomCountry | null>;
 }
 
 interface SocketSession {
@@ -82,6 +84,7 @@ export class RoomManager {
   private readonly idleLobbyMs: number;
   private readonly finishedRoomMs: number;
   private readonly loadLibraryTeam?: (id: string) => Promise<SavedTeam | null>;
+  private readonly loadLibraryCountry?: (id: string) => Promise<CustomCountry | null>;
 
   private readonly rooms = new Map<string, GameRoom>();
   private readonly sessions = new Map<WebSocket, SocketSession>();
@@ -95,6 +98,7 @@ export class RoomManager {
     this.idleLobbyMs = options.idleLobbyMs ?? DEFAULT_IDLE_LOBBY_MS;
     this.finishedRoomMs = options.finishedRoomMs ?? DEFAULT_FINISHED_ROOM_MS;
     this.loadLibraryTeam = options.loadLibraryTeam;
+    this.loadLibraryCountry = options.loadLibraryCountry;
 
     this.heartbeatInterval = setInterval(() => {
       this.runHeartbeat();
@@ -299,6 +303,7 @@ export class RoomManager {
       idleLobbyMs: this.idleLobbyMs,
       finishedRoomMs: this.finishedRoomMs,
       loadLibraryTeam: this.loadLibraryTeam,
+      loadLibraryCountry: this.loadLibraryCountry,
       onClose: (code) => {
         this.rooms.delete(code);
       },

@@ -31,6 +31,20 @@ describe('TeamLibraryFormat', () => {
     expect(m.ok && m.team.media).toEqual({ loser: `${H}.wav` });
   });
 
+  it('parseSavedTeam handles custom nations', () => {
+    const def = { name: 'Free', accessory: 'fez', quips: {} };
+    const r = parseSavedTeam({
+      ...base,
+      nations: ['c_ok', 'poland'],
+      customNations: { c_ok: def, c_unused: def },
+    });
+    expect(r.ok && r.team.customNations).toEqual({ c_ok: def });
+    expect(parseSavedTeam({ ...base, nations: ['c_missing'], customNations: { c_ok: def } }).ok).toBe(false);
+    expect(parseSavedTeam({ ...base, customNations: { c_ok: def } })).toEqual(parseSavedTeam(base));
+    const plain = parseSavedTeam(base);
+    expect(plain.ok && plain.team.customNations).toBeUndefined();
+  });
+
   it('cleanMedia checks type per field', () => {
     expect(cleanMedia({ flag: `${H}.png`, grave: `${H}.wav`, victory: `${H}.wav` })).toEqual({
       flag: `${H}.png`,

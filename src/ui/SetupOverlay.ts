@@ -1,5 +1,5 @@
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
-import { ballNames, getNationDef, MAX_BALL_NAME_LEN, ROSTER } from '../sim/game/Roster';
+import { ballNames, customNationId, getNationDef, MAX_BALL_NAME_LEN, registerCustomNations, ROSTER } from '../sim/game/Roster';
 import { capTeamRoster, teamSizeCap } from '../sim/game/TeamRules';
 import { CROWDED_SMALL_MAP_BALLS, GRAVE_LABELS, LOSER_LABELS, VICTORY_LABELS } from './teamIdentityLabels';
 import {
@@ -9,6 +9,7 @@ import {
   TEAM_COLORS,
   VICTORY_SOUNDS,
   type BiomeId,
+  type CustomCountry,
   type CpuDifficulty,
   type IslandPreset,
   type LoserSoundId,
@@ -22,6 +23,9 @@ import {
 import type { CustomMapMeta } from '../storage/CustomMapStore';
 import type { LibraryItem } from '../net/LibraryApi';
 import { assetUrl, type SavedTeam } from '../net/TeamLibraryFormat';
+import type { CountryEntry } from '../storage/CountryLibrary';
+import type { CountryPreview } from '../render/CountryPreview';
+import { buildCountryEditor } from './CountryEditor';
 import { buildTeamLibraryMenu } from './TeamLibraryMenu';
 import { buildTeamMediaControls, type TeamMediaDeps } from './TeamMediaControls';
 
@@ -54,6 +58,14 @@ export interface SetupOverlayCallbacks {
     remove(id: string): Promise<{ ok: true } | { ok: false; error: string }>;
   };
   media?: Omit<TeamMediaDeps, 'onChange' | 'jobs'>;
+  /** Makes the editor's 3D preview; null when WebGL is unavailable. */
+  createCountryPreview?: () => CountryPreview | null;
+  countryLibrary?: {
+    online(): boolean;
+    list(): CountryEntry[];
+    save(c: CustomCountry): Promise<{ ok: true; id: string } | { ok: false; error: string }>;
+    remove(id: string): Promise<{ ok: boolean }>;
+  };
 }
 
 function cleanBallNames(t: TeamConfig): string[] {
@@ -259,6 +271,8 @@ export class SetupOverlay {
   private selectedCustomMapId: string | null = null;
   private openPickerTeamIndex: number | null = null;
   private readonly openNamesTeams = new Set<TeamConfig>();
+  /** The one open country editor; its element keeps the fields (and an in-flight upload) across re-renders. */
+  private countryEditor: { team: TeamConfig; el: HTMLElement } | null = null;
   private readonly mediaJobs = new WeakMap<TeamConfig, { busy: boolean; msg: string }>();
   private readonly openLibraryMenus = new Set<TeamConfig>();
   private readonly libraryIds = new WeakMap<TeamConfig, string>();
@@ -943,12 +957,15 @@ export class SetupOverlay {
   private removeTeam(index: number): void {
     if (this.teams.length <= MIN_TEAMS) return;
     this.openNamesTeams.delete(this.teams[index]);
+    const moveEditor = this.countryEditor?.team === this.teams[index];
+    if (moveEditor) this.countryEditor!.team = this.teams[index === 0 ? 1 : 0];
     this.teams.splice(index, 1);
     if (this.openPickerTeamIndex === index) {
       this.openPickerTeamIndex = null;
     } else if (this.openPickerTeamIndex !== null && this.openPickerTeamIndex > index) {
       this.openPickerTeamIndex--;
     }
+    if (moveEditor) this.openPickerTeamIndex = 0; // the editor lives in team 0's open picker
     this.renderTeams();
   }
 
@@ -1401,12 +1418,114 @@ export class SetupOverlay {
           pickerGrid.appendChild(pickBtn);
         }
 
+        this.appendCustomCountryTiles(pickerGrid, team, isFull, cap);
         card.appendChild(pickerGrid);
+        if (this.countryEditor?.team === team) card.appendChild(this.countryEditor.el);
       }
 
       this.teamListEl.appendChild(card);
     });
     this.updateCrowding();
+  }
+
+  private appendCustomCountryTiles(grid: HTMLElement, team: TeamConfig, isFull: boolean, cap: number): void {
+    const lib = this.callbacks.countryLibrary;
+    if (!lib) return;
+    const add = (nationId: string): void => {
+      if (team.nations.length >= cap) return;
+      team.nations.push(nationId);
+      if (team.ballNames) team.ballNames.push('');
+    };
+    for (const entry of lib.list()) {
+      const { name, flag } = entry.country;
+      const wrap = document.createElement('div');
+      wrap.className = 'nation-pick-custom';
+      const pick = document.createElement('button');
+      pick.type = 'button';
+      pick.className = 'nation-pick-btn nation-pick-btn-custom';
+      pick.disabled = isFull;
+      pick.dataset.nationId = entry.nationId;
+      pick.title = isFull ? `Team full (${cap} max with ${this.teams.length} teams)` : `Add ${name} to ${team.name}`;
+      if (flag) {
+        const img = document.createElement('img');
+        img.className = 'nation-pick-flag';
+        img.src = assetUrl(flag);
+        img.alt = '';
+        pick.appendChild(img);
+      }
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'nation-pick-name';
+      nameSpan.textContent = `★ ${name}`;
+      pick.appendChild(nameSpan);
+      pick.addEventListener('click', (e) => {
+        blurTarget(e);
+        add(entry.nationId);
+        this.renderTeams();
+      });
+      wrap.appendChild(pick);
+
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'nation-pick-del';
+      del.textContent = '×';
+      del.setAttribute('aria-label', `Delete country ${name}`);
+      let armTimer: ReturnType<typeof setTimeout> | null = null;
+      del.addEventListener('click', (e) => {
+        blurTarget(e);
+        if (armTimer === null) {
+          del.textContent = 'Delete?';
+          del.setAttribute('aria-label', `Confirm delete country ${name}`);
+          armTimer = setTimeout(() => {
+            armTimer = null;
+            del.textContent = '×';
+            del.setAttribute('aria-label', `Delete country ${name}`);
+          }, 3000);
+          return;
+        }
+        clearTimeout(armTimer);
+        void lib.remove(entry.id).then(() => this.renderTeams());
+      });
+      wrap.appendChild(del);
+      grid.appendChild(wrap);
+    }
+
+    const online = lib.online() && !!this.callbacks.media;
+    const fresh = document.createElement('button');
+    fresh.type = 'button';
+    fresh.className = 'nation-pick-btn nation-pick-new';
+    fresh.textContent = '＋ New country';
+    fresh.disabled = !online;
+    fresh.title = online ? 'Make your own country' : "Needs the game server's library";
+    fresh.addEventListener('click', (e) => {
+      blurTarget(e);
+      if (this.countryEditor) this.countryEditor.team = team; // one editor: move it, keeping its fields
+      else {
+        const ed: { team: TeamConfig; el: HTMLElement } = {
+          team,
+          el: buildCountryEditor({
+            uploadPicture: this.callbacks.media!.uploadPicture,
+            createPreview: this.callbacks.createCountryPreview,
+            save: (c) => lib.save(c),
+            onDone: (savedId) => {
+              if (this.countryEditor !== ed) return;
+              this.countryEditor = null;
+              if (savedId) {
+                const t = ed.team;
+                const room = teamSizeCap(this.teams.length) - t.nations.length;
+                if (room > 0) {
+                  t.nations.push(customNationId(savedId));
+                  if (t.ballNames) t.ballNames.push('');
+                }
+              }
+              this.renderTeams();
+            },
+          }),
+        };
+        this.countryEditor = ed;
+      }
+      this.renderTeams();
+    });
+    grid.appendChild(fresh);
   }
 
   private buildIdentityRow(team: TeamConfig): HTMLDivElement {
@@ -1556,6 +1675,7 @@ export class SetupOverlay {
             const d = lib.list().find((i) => i.id === id)?.data;
             if (!d) return;
             team.name = d.name;
+            registerCustomNations(d.customNations ?? {});
             team.nations = [...d.nations];
             team.ballNames = [...d.ballNames];
             team.graveStyle = d.graveStyle;

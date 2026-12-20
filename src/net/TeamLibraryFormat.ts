@@ -1,22 +1,24 @@
 /** Shared (server + client) saved-team format and media ids. Pure: no DOM types. */
-import { MAX_BALL_NAME_LEN, ROSTER } from '../sim/game/Roster';
+import { CUSTOM_NATION_RE, MAX_BALL_NAME_LEN, ROSTER } from '../sim/game/Roster';
 import { MAX_BALLS_PER_TEAM } from '../sim/game/TeamRules';
 import {
   GRAVE_STYLES,
   LOSER_SOUNDS,
   VICTORY_SOUNDS,
+  type CustomCountry,
   type GraveStyle,
   type LoserSoundId,
   type TeamMedia,
   type VictorySoundId,
 } from '../sim/game/Types';
+import { cleanCustomNations } from './CountryLibraryFormat';
 import { LIBRARY_API_BASE } from './LibraryApi';
 // Cyclic with Protocol (which uses cleanMedia); both only call each other at runtime, never at load.
 import { MAX_TEAM_NAME_LEN, sanitizeDisplayName } from './Protocol';
 
 export const ASSET_ID_RE = /^[0-9a-f]{64}\.(png|wav)$/;
 export const MAX_ASSET_BYTES = 320 * 1024;
-export const MAX_TEAM_BODY_BYTES = 16 * 1024;
+export const MAX_TEAM_BODY_BYTES = 48 * 1024;
 
 export function assetUrl(id: string): string {
   return `${LIBRARY_API_BASE}/assets/${id}`;
@@ -30,6 +32,8 @@ export interface SavedTeam {
   victorySound: VictorySoundId;
   loserSound: LoserSoundId;
   media: TeamMedia;
+  /** Definitions for the custom nations in `nations`; absent for built-in-only teams. */
+  customNations?: Record<string, CustomCountry>;
 }
 
 const MEDIA_EXT: Record<keyof TeamMedia, string> = {
@@ -63,9 +67,13 @@ export function parseSavedTeam(
     !Array.isArray(nations) ||
     nations.length < 1 ||
     nations.length > MAX_BALLS_PER_TEAM ||
-    !nations.every((n) => typeof n === 'string' && NATION_IDS.has(n))
+    !nations.every((n) => typeof n === 'string' && (NATION_IDS.has(n) || CUSTOM_NATION_RE.test(n)))
   ) {
     return { ok: false, error: 'Invalid nations list' };
+  }
+  const customNations = cleanCustomNations(o.customNations, nations as string[]);
+  if (!(nations as string[]).every((n) => NATION_IDS.has(n) || n in customNations)) {
+    return { ok: false, error: 'Missing custom country definition' };
   }
   const names = Array.isArray(o.ballNames) ? o.ballNames : [];
   if (!names.every((n) => typeof n === 'string')) return { ok: false, error: 'Invalid ball names' };
@@ -84,6 +92,7 @@ export function parseSavedTeam(
       victorySound: o.victorySound as VictorySoundId,
       loserSound: o.loserSound as LoserSoundId,
       media: cleanMedia(o.media),
+      ...(Object.keys(customNations).length > 0 ? { customNations } : {}),
     },
   };
 }

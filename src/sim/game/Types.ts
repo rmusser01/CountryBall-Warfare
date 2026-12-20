@@ -191,6 +191,14 @@ export type AccessoryId =
 
 export type QuipCategory = 'fire' | 'hurt' | 'drown' | 'victory' | 'crate';
 
+/** A player-made country: always a sphere, 1.2 / 2.4 capsule. Blank quip categories use generic lines. */
+export interface CustomCountry {
+  name: string;
+  flag?: string;
+  accessory: AccessoryId;
+  quips: Partial<Record<QuipCategory, string[]>>;
+}
+
 export interface NationDef {
   id: string;
   name: string;
@@ -564,6 +572,7 @@ export interface MatchConfig {
   fogOfWar?: boolean;
   fogVisionRadius?: number;
   superWeapons?: SuperWeaponMode;
+  customNations?: Record<string, CustomCountry>;
   teams: TeamConfig[];
 }
 

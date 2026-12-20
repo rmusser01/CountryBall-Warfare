@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EditorSession } from '../../src/sim/editor/EditorSession';
 import { VoxelMaterial } from '../../src/sim/game/Types';
+import { editorControlsHint } from '../../src/ui/editorKeys';
 import { EditorOverlay, type EditorOverlayCallbacks } from '../../src/ui/EditorOverlay';
 
 // Minimal FakeElement harness matching tests/ui/ui-overlays.test.ts
@@ -81,6 +82,7 @@ function makeCallbacks(overrides: Partial<EditorOverlayCallbacks> = {}): EditorO
     onWaterPreview: vi.fn(),
     onWaterCommit: vi.fn(),
     onApplyTemplate: vi.fn(),
+    onRoll: vi.fn(),
     onRemoveSpawn: vi.fn(),
     onUndo: vi.fn(),
     onRedo: vi.fn(),
@@ -323,7 +325,34 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     hotbarSlots[4].click(); // SNOW
     expect(onSelectMaterial).toHaveBeenCalledWith(VoxelMaterial.SNOW);
     expect(hotbarSlots[4].blurCount).toBeGreaterThan(0);
+    for (const slot of hotbarSlots) {
+      expect(slot.children.some((c) => c.className === 'editor-hotbar-key')).toBe(false);
+    }
+    expect(hotbarSlots[0].title).toBe('Grass (Q / E)');
 
+    const hintEl = findAll(root, (e) => e.className === 'editor-controls-hint')[0];
+    expect(hintEl.textContent).toBe(editorControlsHint(true));
+    expect(hintEl.title).toBe(editorControlsHint(true));
+    overlay.sync(session, false, null, false);
+    expect(hintEl.textContent).toBe(editorControlsHint(false));
+    expect(hintEl.title).toBe(editorControlsHint(false));
+
+    overlay.dispose();
+  });
+
+  it('shows the out-of-reach hint only when locked in fly and out of reach', () => {
+    const root = new FakeEl('DIV');
+    const overlay = new EditorOverlay(root as unknown as HTMLElement, makeCallbacks());
+    const session = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
+    overlay.show();
+    const hint = () => findAll(root, (e) => e.className.includes('editor-reach-hint'))[0];
+    overlay.sync(session, false, null, true, true, false, true);
+    expect(hint().style.display).toBe('block');
+    expect(hint().textContent).toBe('Out of reach — fly closer');
+    overlay.sync(session, false, null, true, true, false, false);
+    expect(hint().style.display).toBe('none');
+    overlay.sync(session, false, null, true, false, false, true);
+    expect(hint().style.display).toBe('none');
     overlay.dispose();
   });
 
@@ -346,53 +375,88 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     for (const l of ['Save', 'Discard', 'Cancel']) expect(labels()).not.toContain(l);
   });
 
-  it('embeds compact MapSelectorControl with Generate Terrain button and preserves Flat Island & Blank Ocean templates', () => {
-    const root = new FakeEl('DIV');
-    const onGenerateTerrain = vi.fn();
-    const onApplyTemplate = vi.fn();
-    const overlay = new EditorOverlay(
-      root as unknown as HTMLElement,
-      makeCallbacks({ onGenerateTerrain, onApplyTemplate }),
-    );
-    overlay.show();
+  describe('Generate panel', () => {
+    const build = () => {
+      const root = new FakeEl('DIV');
+      const cbs = makeCallbacks();
+      const overlay = new EditorOverlay(root as unknown as HTMLElement, cbs);
+      overlay.show();
+      const roll = () => findAll(root, (e) => e.tagName === 'BUTTON' && e.className.includes('editor-roll-btn'))[0];
+      const surprise = () => findAll(root, (e) => e.dataset.editorShape === 'surprise')[0];
+      return { root, cbs, overlay, roll, surprise };
+    };
 
-    // Compact mode: no Match Team Countries checkbox; Flat & Ocean quick templates remain
-    expect(findAll(root, (e) => e.dataset.mapAction === 'team-countries')).toHaveLength(0);
-    const flatBtn = findAll(root, (e) => e.dataset.editorTemplate === 'flat')[0];
-    const oceanBtn = findAll(root, (e) => e.dataset.editorTemplate === 'ocean')[0];
-    expect(flatBtn).toBeDefined();
-    expect(oceanBtn).toBeDefined();
-    flatBtn.click();
-    expect(onApplyTemplate).toHaveBeenCalledWith('flat');
-
-    // Select a procedural landform & click Generate Terrain
-    const canyonBtn = findAll(root, (e) => e.dataset.preset === 'canyon_mesa')[0];
-    canyonBtn.click();
-    const generateBtn = findAll(root, (e) => e.dataset.editorGenerate === 'true')[0];
-    expect(generateBtn).toBeDefined();
-    generateBtn.click();
-    expect(generateBtn.blurCount).toBe(1);
-    expect(onGenerateTerrain).toHaveBeenLastCalledWith({ preset: 'canyon_mesa' });
-
-    // Switch to Single Country, open compact tray, pick Japan, and click Generate Terrain
-    findAll(root, (e) => e.dataset.mapMode === 'single')[0].click();
-    findAll(root, (e) => e.dataset.mapAction === 'toggle-country-tray')[0].click();
-    findAll(root, (e) => e.dataset.countryId === 'japan')[0].click();
-    generateBtn.click();
-    expect(onGenerateTerrain).toHaveBeenLastCalledWith({
-      preset: 'country',
-      countryMap: { layout: 'single', countries: ['japan'] },
+    it('embeds compact MapSelectorControl alongside size, biome, Roll, and Surprise', () => {
+      const { root, roll, surprise, overlay } = build();
+      const sec = findAll(root, (e) => e.className.includes('editor-generate-section'))[0];
+      expect(findAll(sec, (e) => e.dataset.editorMapSize !== undefined)).toHaveLength(3);
+      expect(findAll(sec, (e) => e.dataset.editorBiome !== undefined)).toHaveLength(4);
+      expect(findAll(sec, (e) => e.dataset.mapAction === 'team-countries')).toHaveLength(0);
+      expect(roll().textContent).toBe('🎲 Roll');
+      expect(surprise().textContent).toBe('✨ Surprise');
+      overlay.dispose();
     });
 
-    // Switch to Country Mix Joined and click Generate Terrain
-    findAll(root, (e) => e.dataset.mapMode === 'mix')[0].click();
-    findAll(root, (e) => e.dataset.countryLayout === 'joined')[0].click();
-    generateBtn.click();
-    expect(onGenerateTerrain).toHaveBeenLastCalledWith({
-      preset: 'country',
-      countryMap: { layout: 'joined', countries: ['poland', 'germany'] },
+    it('rolls picked organic landform, Single Country, and Country Mix Joined and blurs', () => {
+      const { root, cbs, roll, overlay } = build();
+
+      // Procedural landform
+      findAll(root, (e) => e.dataset.preset === 'canyon_mesa')[0].click();
+      roll().click();
+      expect(roll().blurCount).toBe(1);
+      expect(cbs.onRoll).toHaveBeenLastCalledWith('canyon_mesa', undefined);
+
+      // Single Country
+      findAll(root, (e) => e.dataset.mapMode === 'single')[0].click();
+      findAll(root, (e) => e.dataset.mapAction === 'toggle-country-tray')[0].click();
+      findAll(root, (e) => e.dataset.countryId === 'japan')[0].click();
+      roll().click();
+      expect(cbs.onRoll).toHaveBeenLastCalledWith('country', {
+        layout: 'single',
+        countries: ['japan'],
+      });
+
+      // Country Mix Joined
+      findAll(root, (e) => e.dataset.mapMode === 'mix')[0].click();
+      findAll(root, (e) => e.dataset.countryLayout === 'joined')[0].click();
+      roll().click();
+      expect(cbs.onRoll).toHaveBeenLastCalledWith('country', {
+        layout: 'joined',
+        countries: ['poland', 'germany'],
+      });
+
+      overlay.dispose();
     });
 
-    overlay.dispose();
+    it('Surprise picks a random organic landform or country per click', () => {
+      const { cbs, surprise, overlay } = build();
+      const spy = vi.spyOn(Math, 'random');
+      // Procedural branch (r < 0.5, index 0 -> shattered_archipelago)
+      spy.mockReturnValueOnce(0.1).mockReturnValueOnce(0);
+      surprise().click();
+      expect(cbs.onRoll).toHaveBeenLastCalledWith('shattered_archipelago');
+      // Country branch (r >= 0.5, index 0 -> poland)
+      spy.mockReturnValueOnce(0.8).mockReturnValueOnce(0);
+      surprise().click();
+      expect(cbs.onRoll).toHaveBeenLastCalledWith('country', {
+        layout: 'single',
+        countries: ['poland'],
+      });
+      spy.mockRestore();
+      overlay.dispose();
+    });
+
+    it('drops the Procedural starter and renames the section Start Over', () => {
+      const { root, cbs, overlay } = build();
+      expect(findAll(root, (e) => e.dataset.editorTemplate === 'procedural')).toHaveLength(0);
+      const flatBtn = findAll(root, (e) => e.dataset.editorTemplate === 'flat')[0];
+      const oceanBtn = findAll(root, (e) => e.dataset.editorTemplate === 'ocean')[0];
+      expect(flatBtn).toBeDefined();
+      expect(oceanBtn).toBeDefined();
+      expect(root.textContent).toContain('Start Over');
+      flatBtn.click();
+      expect(cbs.onApplyTemplate).toHaveBeenCalledWith('flat');
+      overlay.dispose();
+    });
   });
 });

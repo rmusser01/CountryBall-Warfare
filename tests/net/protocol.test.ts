@@ -155,6 +155,7 @@ function makeRoomStatePayload(overrides: Partial<RoomStatePayload> = {}): RoomSt
         victorySound: 'fanfare',
         loserSound: 'trombone',
         media: {},
+        customNations: {},
         playerId: 'p1',
       },
       {
@@ -169,6 +170,7 @@ function makeRoomStatePayload(overrides: Partial<RoomStatePayload> = {}): RoomSt
         victorySound: 'cheer',
         loserSound: 'boo',
         media: {},
+        customNations: {},
         playerId: null,
       },
     ],
@@ -624,6 +626,42 @@ describe('parseClientMessage — rejections', () => {
     expect(p('team_1')).toBe(true);
     expect(p('../x')).toBe(false);
     expect(p('')).toBe(false);
+  });
+
+  it('custom nations in client and server messages', () => {
+    const roster = (nations: string[]) => parseClientMessage(JSON.stringify({ type: 'update_team_roster', nations })).ok;
+    expect(roster(['c_abc', 'poland'])).toBe(true);
+    expect(roster(['atlantis'])).toBe(false);
+    expect(roster(['c_'])).toBe(false);
+    const add = (countryId: string) => parseClientMessage(JSON.stringify({ type: 'add_library_country', countryId })).ok;
+    expect(add('country_1')).toBe(true);
+    expect(add('../x')).toBe(false);
+
+    const payload = makeRoomStatePayload();
+    delete (payload.teamSlots[0] as unknown as Record<string, unknown>).customNations;
+    const rs = parseServerMessage(JSON.stringify({ type: 'room_state', ...payload }));
+    expect(rs.ok && rs.msg.type === 'room_state' && rs.msg.teamSlots[0].customNations).toEqual({});
+
+    const def = { name: 'Free', accessory: 'fez', quips: {} };
+    const config = makeMatchConfig();
+    config.teams[0] = { ...config.teams[0], nations: ['c_ok'] };
+    (config as unknown as Record<string, unknown>).customNations = { c_ok: def, c_gone: def, bad: def, c_x: 5 };
+    const init = (cfg: object) =>
+      parseServerMessage(
+        JSON.stringify({
+          type: 'match_init',
+          snapshotTick: 0,
+          localTeamIndex: 0,
+          config: cfg,
+          terrain: { kind: 'procedural', seed: 's', preset: 'shattered_archipelago', biome: 'temperate', mapSize: 'small', waterLevel: 6 },
+          snapshot: makeSnapshot(),
+          fogRle: null,
+        }),
+      );
+    const res = init(config);
+    expect(res.ok && res.msg.type === 'match_init' && res.msg.config.customNations).toEqual({ c_ok: def });
+    const none = init(makeMatchConfig());
+    expect(none.ok && none.msg.type === 'match_init' && none.msg.config.customNations).toEqual({});
   });
 
   it('update_team_roster cleans media and refuses a non-object', () => {

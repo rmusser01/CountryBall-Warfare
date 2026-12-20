@@ -157,6 +157,9 @@ function computeNextSpawnSeq(spawns: readonly CustomSpawnPin[]): number {
   return maxId + 1;
 }
 
+/** Seconds between Raise steps while the button is held. */
+export const RAISE_STEP_SECONDS = 0.125;
+
 /**
  * Pure-TypeScript authoring session coordinating voxel sculpting brushes, drag spacing,
  * sparse/RLE undo-redo history, starter templates, center-copy resizing, and Spawn Pin rules.
@@ -235,12 +238,67 @@ export class EditorSession {
     }
   }
 
+  private strokeStartGrid: VoxelGrid | null = null;
+  private raiseClock = 0;
+
+  /** Grid as it was at `beginStroke` during an open stroke; otherwise the live grid. */
+  get aimGrid(): VoxelGrid {
+    return this.strokeActive && this.strokeStartGrid ? this.strokeStartGrid : this.grid;
+  }
+
+  /** Where a dab lands for a raycast hit (Add/Carve offsets, Raise on the column top). */
+  brushCenter(point: Vec3, normal: Vec3): Vec3 {
+    const r = this.radius;
+    if (this.tool === 'add') {
+      return {
+        x: point.x + normal.x * 0.45 * r,
+        y: point.y + normal.y * 0.45 * r,
+        z: point.z + normal.z * 0.45 * r,
+      };
+    }
+    if (this.tool === 'carve') {
+      return {
+        x: point.x - normal.x * 0.35 * r,
+        y: point.y - normal.y * 0.35 * r,
+        z: point.z - normal.z * 0.35 * r,
+      };
+    }
+    if (this.tool === 'raise') {
+      return { x: point.x, y: this.grid.getSurfaceY(point.x, point.z) + 1, z: point.z };
+    }
+    return point;
+  }
+
   /** Starts a new brush stroke delta accumulator, optionally locking a `flatten` target Y. */
   beginStroke(flattenY?: number): void {
+    // ponytail: one reused copy per session (≤5.2 MB on Large)
+    const g = this.grid;
+    const s0 = this.strokeStartGrid;
+    if (s0 && s0.sizeX === g.sizeX && s0.sizeY === g.sizeY && s0.sizeZ === g.sizeZ) {
+      s0.rawData().set(g.rawData());
+    } else {
+      this.strokeStartGrid = g.clone();
+    }
     this.strokeActive = true;
     this.strokeDeltas.clear();
     this.lastDabCenter = null;
     this.strokeFlattenY = flattenY;
+    this.raiseClock = 0;
+  }
+
+  /**
+   * Held Raise: one dab per `RAISE_STEP_SECONDS` of (clamped) elapsed time, so the rate is
+   * frame-rate independent. Returns 0 unless a Raise stroke is open.
+   */
+  holdRaise(dt: number, center: Vec3, normal: Vec3, cameraDir: Vec3): number {
+    if (!this.strokeActive || this.tool !== 'raise') return 0;
+    this.raiseClock += Math.min(dt, 0.25);
+    let changed = 0;
+    while (this.raiseClock >= RAISE_STEP_SECONDS) {
+      this.raiseClock -= RAISE_STEP_SECONDS;
+      changed += this.applyDab(center, normal, cameraDir, false);
+    }
+    return changed;
   }
 
   /**
@@ -330,7 +388,10 @@ export class EditorSession {
     }
   }
 
-  private isEditableVoxelCoord(gx: number, gy: number, gz: number): boolean {
+  isEditableVoxelCoord(x: number, y: number, z: number): boolean {
+    const gx = Math.floor(x);
+    const gy = Math.floor(y);
+    const gz = Math.floor(z);
     return (
       gx >= 1 &&
       gx <= this.grid.sizeX - 2 &&
@@ -807,13 +868,15 @@ export class EditorSession {
    * Non-destructively resizes the grid to `nextSize` via center-copy of voxels
    * (restricting copied terrain strictly to the target editable interior so shrinking
    * never produces uncarvable edge or ceiling walls), translates Spawn Pins by the
-   * center offset (dropping any out-of-bounds pins), and resets `EditorHistory`.
+   * center offset (dropping any out-of-bounds pins), and pushes one undoable snapshot step.
    */
   resizeMapSize(nextSize: MapSizeId): boolean {
     if (nextSize === this.mapSize) {
       return false;
     }
 
+    this.commitStroke();
+    const before = EditorHistory.captureSnapshot(this);
     const oldGrid = this.grid;
     const nextPreset = getMapSizePreset(nextSize);
     const newGrid = new VoxelGrid(nextPreset.sizeX, nextPreset.sizeY, nextPreset.sizeZ);
@@ -874,11 +937,7 @@ export class EditorSession {
     this.grid = newGrid;
     this.mapSize = nextSize;
     this.spawns = translatedSpawns;
-    this.history.clear();
-    this.strokeActive = false;
-    this.strokeDeltas.clear();
-    this.lastDabCenter = null;
-    this.strokeFlattenY = undefined;
+    this.history.pushSnapshot(before, EditorHistory.captureSnapshot(this));
     this.dirty = true;
     return true;
   }

@@ -144,15 +144,15 @@ export class GraveField {
     });
   }
 
-  private flagMat(nationId: string, map: THREE.Texture): THREE.MeshToonMaterial {
-    let m = this.flagMats.get(nationId);
+  private flagMat(map: THREE.Texture): THREE.MeshToonMaterial {
+    let m = this.flagMats.get(map.uuid);
     if (!m) {
       m = new THREE.MeshToonMaterial({
         map,
         side: THREE.DoubleSide,
         gradientMap: getToonGradientMap(),
       });
-      this.flagMats.set(nationId, m);
+      this.flagMats.set(map.uuid, m);
     }
     return m;
   }
@@ -183,7 +183,7 @@ export class GraveField {
           ? this.pictureMat(look.flagUrl)
           : (() => {
               const tex = this.flagTexture(look.nationId);
-              return tex && this.flagMat(look.nationId, tex);
+              return tex && this.flagMat(tex);
             })();
         if (!cloth) break;
         part(

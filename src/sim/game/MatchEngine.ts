@@ -13,7 +13,7 @@ import { DisasterSystem, type DisasterCallbacks } from './DisasterSystem';
 import { DEFAULT_FOG_VISION_RADIUS, FogOfWar } from './FogOfWar';
 import { GAS_CLOUD_RADIUS, HazardSystem, type HazardStepCallbacks } from './HazardSystem';
 import { scanRadar } from './Radar';
-import { ballNames, getNationDef, pickQuip } from './Roster';
+import { ballNames, pickQuip, resolveNation } from './Roster';
 import {
   AIM_PITCH_MAX,
   AIM_PITCH_MIN,
@@ -689,11 +689,11 @@ export class MatchEngine implements MatchView {
 
     const centerX = this.grid.sizeX * 0.5;
     const centerZ = this.grid.sizeZ * 0.5;
-    const namesByTeam = this.config.teams.map((team) => ballNames(team.nations, team.ballNames));
+    const namesByTeam = this.config.teams.map((team) => ballNames(team.nations, team.ballNames, this.config.customNations ?? {}));
 
     for (let i = 0; i < totalUnits; i++) {
       const entry = interleavedSlots[i];
-      const nation = getNationDef(entry.nationId);
+      const nation = resolveNation(entry.nationId, this.config.customNations ?? {});
       const sp = assignedPoints[i] ?? this.fallbackSpawnPoint(i);
       const pos: Vec3 = {
         x: sp.x,
@@ -4442,7 +4442,7 @@ export class MatchEngine implements MatchView {
 
   private emitQuip(unit: UnitState, category: QuipCategory): void {
     const team = this.teams[unit.teamIndex];
-    const text = pickQuip(unit.nationId, category, this.rng);
+    const text = pickQuip(unit.nationId, category, this.rng, this.config.customNations ?? {});
     this.events.push({
       type: 'SPEECH',
       unitId: unit.id,

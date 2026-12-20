@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { EditorSession } from '../../src/sim/editor/EditorSession';
-import { MAX_CUSTOM_SPAWNS, parseCustomMapJson } from '../../src/sim/editor/CustomMapFormat';
+import { MAX_CBMAP_BYTES, MAX_CUSTOM_SPAWNS, parseCustomMapJson } from '../../src/sim/editor/CustomMapFormat';
 import { VoxelMaterial } from '../../src/sim/game/Types';
 import { generateIsland } from '../../src/sim/voxel/IslandGenerator';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
@@ -243,11 +243,56 @@ describe('EditorSession brushes, undo/redo, templates & spawn pins', () => {
     expect(session.grid.getSurfaceY(96, 96)).toBe(topY);
     expect(session.spawns[0].x).toBe(96.5);
     expect(session.spawns[0].z).toBe(96.5);
-    expect(session.history.canUndo).toBe(false);
+    expect(session.history.canUndo).toBe(true);
 
     // Building dry terrain near Medium border triggers wouldCropSolidTerrain('small')
     session.grid.set(10, 12, 10, VoxelMaterial.ROCK);
     expect(session.wouldCropSolidTerrain('small')).toBe(true);
+  });
+
+  it('resize is one undo step and undo/redo swap the grid size back', () => {
+    const session = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
+    const topY = session.grid.getSurfaceY(40, 40);
+    session.tool = 'paint';
+    session.material = VoxelMaterial.SNOW;
+    session.beginStroke();
+    session.applyDab({ x: 40.5, y: topY + 0.5, z: 40.5 }, { x: 0, y: 1, z: 0 }, { x: 0, y: -0.5, z: 1 }, true);
+    session.commitStroke();
+    expect(session.grid.get(40, topY, 40)).toBe(VoxelMaterial.SNOW);
+    const cy = session.grid.getSurfaceY(64, 64);
+    session.placeOrToggleSpawn({ x: 64.5, y: cy + 1, z: 64.5 }, { x: 0, y: 1, z: 0 });
+    session.resizeMapSize('medium');
+
+    const u1 = session.undo();
+    expect(u1.sizeChanged).toBe(true);
+    expect(session.grid.sizeX).toBe(128);
+    expect(session.mapSize).toBe('small');
+    expect(session.spawns[0].x).toBe(64.5);
+    expect(session.grid.getSurfaceY(64, 64)).toBe(cy);
+    session.undo();
+    session.undo();
+    expect(session.grid.get(40, topY, 40)).toBe(VoxelMaterial.GRASS);
+    session.redo();
+    session.redo();
+    const r = session.redo();
+    expect(r.sizeChanged).toBe(true);
+    expect(session.grid.sizeX).toBe(192);
+    expect(session.spawns[0].x).toBe(96.5);
+    expect(session.grid.get(72, topY, 72)).toBe(VoxelMaterial.SNOW);
+  });
+
+  it('resize during an open stroke commits it first', () => {
+    const session = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
+    const y = session.grid.getSurfaceY(64, 64);
+    session.tool = 'add';
+    session.beginStroke();
+    session.applyDab({ x: 64.5, y: y + 1, z: 64.5 }, { x: 0, y: 1, z: 0 }, { x: 0, y: -0.5, z: 1 }, true);
+    session.resizeMapSize('medium');
+    expect(session.history.undoCount).toBe(2);
+    session.undo();
+    session.undo();
+    expect(session.grid.sizeX).toBe(128);
+    expect(session.grid.getSurfaceY(64, 64)).toBe(y);
   });
 
   it('enforces spawn pin toggle (<1.8v), minimum spacing (<2.5v), max cap (20), top-face & headroom rules, and real-time submerged validation', () => {
@@ -595,5 +640,23 @@ describe('EditorSession brushes, undo/redo, templates & spawn pins', () => {
       }
     }
     expect(diff).toBe(-1);
+  });
+
+  it.each([
+    'shattered_archipelago',
+    'fjord_strait',
+    'alpine_ridge',
+    'canyon_mesa',
+    'peninsula_bay',
+    'country',
+  ] as const)('a rolled Large %s island stays under the map size cap', (preset) => {
+    const s = new EditorSession({
+      mapSize: 'large',
+      starter: 'procedural',
+      preset,
+      ...(preset === 'country' ? { countryMap: { layout: 'single', countries: ['italy'] } } : {}),
+      seed: 'cap-' + preset,
+    });
+    expect(JSON.stringify(s.toCustomMapData('cap')).length).toBeLessThan(MAX_CBMAP_BYTES);
   });
 });

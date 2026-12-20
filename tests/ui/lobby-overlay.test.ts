@@ -748,6 +748,38 @@ describe('LobbyOverlay', () => {
       expect(after.value).toBe('Annx');
     });
 
+    it('own echo keeps the name being typed in the next box', () => {
+      const r = room([slot(0, { ballNames: ['', '', ''] }), slot(1)]);
+      const { parent, cbs, lobby } = setup(r);
+      parent.find((el) => el.classList.contains('roster-names-toggle'))!.click();
+      const box1 = byAria(parent, 'Name for ball 1');
+      box1.value = 'A';
+      box1.dispatch('input');
+      box1.dispatch('change');
+      const box2 = byAria(parent, 'Name for ball 2');
+      box2.value = 'Bo';
+      box2.dispatch('input');
+      lobby.syncRoomState(room([slot(0, { ballNames: ['A', '', ''] }), slot(1)]), 'p1');
+      const after = byAria(parent, 'Name for ball 2');
+      expect(after.value).toBe('Bo');
+      after.dispatch('change');
+      expect(cbs.onUpdateTeamRoster).toHaveBeenLastCalledWith(
+        expect.objectContaining({ ballNames: ['A', 'Bo', ''] }),
+      );
+    });
+
+    it('unsent drafts are dropped when the match starts', () => {
+      const r = room([slot(0), slot(1)]);
+      const { parent, lobby } = setup(r);
+      parent.find((el) => el.classList.contains('roster-names-toggle'))!.click();
+      const box = byAria(parent, 'Name for ball 2');
+      box.value = 'Zed';
+      box.dispatch('input');
+      lobby.syncRoomState({ ...r, status: 'PLAYING' }, 'p1');
+      lobby.syncRoomState({ ...r, status: 'LOBBY' }, 'p1');
+      expect(byAria(parent, 'Name for ball 2').value).toBe('');
+    });
+
     it('another player slot shows resolved names and a read-only identity line', () => {
       const { parent } = setup(
         room([slot(0), slot(1, { graveStyle: 'obelisk', victorySound: 'airhorn', loserSound: 'boo' }), slot(2)]),

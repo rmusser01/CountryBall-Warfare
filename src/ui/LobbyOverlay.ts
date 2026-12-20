@@ -365,13 +365,23 @@ export class LobbyOverlay {
       }
     }
 
-    for (const key of [...this.ballNameDrafts.keys()]) {
-      const t = Number(key.split(':')[0]);
+    if (room.status !== 'LOBBY') {
+      // Unsent drafts would otherwise reappear as if saved after the match.
+      this.teamNameDraft = null;
+      this.ballNameDrafts.clear();
+    }
+
+    for (const [key, draft] of [...this.ballNameDrafts]) {
+      const [t, j] = key.split(':').map(Number);
       const slot = room.teamSlots[t];
       const was = prevRoom?.teamSlots[t];
-      const rosterOf = (x: RoomTeamSlotState | undefined): string =>
-        x ? JSON.stringify([x.nations, x.ballNames]) : '';
-      if (!slot || slot.playerId !== localPlayerId || rosterOf(slot) !== rosterOf(was)) {
+      if (
+        !slot ||
+        slot.playerId !== localPlayerId ||
+        JSON.stringify(slot.nations) !== JSON.stringify(was?.nations) ||
+        // Keep in step with buildPatch's normalisation: drop once the server has caught up.
+        (slot.ballNames[j] ?? '') === draft.trim().slice(0, MAX_BALL_NAME_LEN).trim()
+      ) {
         this.ballNameDrafts.delete(key);
       }
     }
@@ -451,7 +461,7 @@ export class LobbyOverlay {
       if (el) {
         try {
           el.focus();
-          if (focused.start !== null && focused.end !== null) el.setSelectionRange(focused.start, focused.end);
+          if (el.tagName === 'INPUT' && focused.start !== null && focused.end !== null) el.setSelectionRange(focused.start, focused.end);
         } catch {
           // non-text input or detached: focus is best effort
         }
@@ -1768,6 +1778,7 @@ export class LobbyOverlay {
       text.textContent = label;
       const select = document.createElement('select');
       select.className = 'setup-select';
+      select.dataset.focusKey = `${key}-${slot.teamIndex}`;
       select.setAttribute('aria-label', `${aria} for ${slot.name}`);
       for (const id of ids) {
         const opt = document.createElement('option');

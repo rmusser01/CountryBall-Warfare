@@ -3857,7 +3857,9 @@ function bootstrap(): void {
           }
         }
 
-        hybridCamera.followGround(editorSession.grid, editorSession.waterLevel, frameDt);
+        if (!editorSculpting) {
+          hybridCamera.followGround(editorSession.grid, editorSession.waterLevel, frameDt);
+        }
         diorama.mesher.syncDirtyChunks(editorSession.grid);
         hybridCamera.update(diorama.camera, null, editorSession.grid, frameDt);
 

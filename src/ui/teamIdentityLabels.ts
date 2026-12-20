@@ -20,3 +20,6 @@ export const LOSER_LABELS: Record<LoserSoundId, string> = {
   boo: 'Crowd boo',
   raspberry: 'Raspberry',
 };
+
+/** Above this many balls on a Small map the setup screen and lobby show a crowding warning. */
+export const CROWDED_SMALL_MAP_BALLS = 16;

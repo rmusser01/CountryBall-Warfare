@@ -2310,8 +2310,13 @@ function bootstrap(): void {
     onSelectTeam: (teamIndex) => {
       networkClient.send({ type: 'select_team', teamIndex });
     },
-    onUpdateTeamRoster: (name, nations) => {
-      networkClient.send({ type: 'update_team_roster', name, nations });
+    onUpdateTeamRoster: (patch) => {
+      networkClient.send({ type: 'update_team_roster', ...patch });
+    },
+    onPreviewTeamSound: (kind, id) => {
+      sound.unlock();
+      if (kind === 'victory') sound.playVictorySound(id as VictorySoundId);
+      else sound.playLoserSound(id as LoserSoundId);
     },
     onSetReady: (ready) => {
       sound.unlock();

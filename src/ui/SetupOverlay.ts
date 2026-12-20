@@ -1,7 +1,7 @@
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
 import { ballNames, getNationDef, MAX_BALL_NAME_LEN, ROSTER } from '../sim/game/Roster';
 import { capTeamRoster, teamSizeCap } from '../sim/game/TeamRules';
-import { GRAVE_LABELS, LOSER_LABELS, VICTORY_LABELS } from './teamIdentityLabels';
+import { CROWDED_SMALL_MAP_BALLS, GRAVE_LABELS, LOSER_LABELS, VICTORY_LABELS } from './teamIdentityLabels';
 import {
   GRAVE_STYLES,
   LOSER_SOUNDS,
@@ -45,7 +45,6 @@ const CUSTOM_MAP_NOTICE_MS = 4000;
 const MIN_TEAMS = 2;
 const MAX_TEAMS = 4;
 const MIN_BALLS_PER_TEAM = 1;
-const CROWDED_SMALL_MAP_BALLS = 16;
 const DEFAULT_CRATE_INTERVAL_TURNS = 2;
 
 const PRESETS: ReadonlyArray<{ id: IslandPreset; label: string }> = [

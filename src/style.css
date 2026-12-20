@@ -3354,3 +3354,9 @@ button.tp-head {
   font-size: 0.8rem;
   padding-top: 4px;
 }
+
+.lobby-team-identity {
+  font-size: 0.78rem;
+  opacity: 0.8;
+  padding-top: 4px;
+}

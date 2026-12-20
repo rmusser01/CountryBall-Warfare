@@ -520,6 +520,16 @@ export class HybridCamera {
         this.target.z += (clamp(focus.z, 0, this.boardSizeZ) - this.target.z) * blend;
       }
 
+      // Pulled-back island overview while Meteor Barrage is active (§5.7)
+      if (engine.activeDisasters.some((d) => d.phase !== 'done' && d.kind === 'meteor_barrage')) {
+        const desiredDist = Math.min(
+          this.maxDistance,
+          Math.max(this.distance, this.setupDistance * 0.95),
+        );
+        const distBlend = 1 - Math.exp(-3.5 * safeDt);
+        this.distance += (desiredDist - this.distance) * distBlend;
+      }
+
       this.applyOrbitTransform(camera, grid, shakeOffsetX, shakeOffsetY, shakeOffsetZ);
       return { activeUnitOpacity: 1.0, hideActiveIndicators: false, fpsActive: false };
     }
@@ -760,8 +770,9 @@ export class HybridCamera {
   private resolveActionFocus(engine: MatchView, dt: number): Vec3 | null {
     const viewerTeam = engine.getViewerTeamIndex();
 
-    // Priority 1: Visible active projectiles (friendly shots always visible via scout trail)
+    // Priority 1: Visible active non-meteor projectiles (friendly shots always visible via scout trail)
     const visibleProjs = engine.projectiles.filter((p) => {
+      if (p.isMeteor) return false;
       if (viewerTeam === null) return true;
       const owner = engine.units.find((u) => u.id === p.ownerId);
       if (owner && owner.teamIndex === viewerTeam) return true;
@@ -782,6 +793,27 @@ export class HybridCamera {
       this.hadActionObject = true;
       this.explosionHoldTimer = 0;
       return centroid;
+    }
+
+    // Priority 1b: Active super-weapon disasters (Fog-gated; meteor_barrage focuses island center)
+    const disasterFocus = engine.getDisasterFocusPoint();
+    if (disasterFocus) {
+      const disasterVisible =
+        viewerTeam === null ||
+        engine.activeDisasters.some(
+          (d) =>
+            d.phase !== 'done' &&
+            d.kind !== 'earthquake' &&
+            (d.ownerTeamIndex === viewerTeam || d.kind === 'meteor_barrage'),
+        ) ||
+        engine.fog.isPointVisible(viewerTeam, disasterFocus);
+      if (disasterVisible) {
+        const focus: Vec3 = { x: disasterFocus.x, y: disasterFocus.y, z: disasterFocus.z };
+        this.lastActionFocus = focus;
+        this.hadActionObject = true;
+        this.explosionHoldTimer = 0;
+        return focus;
+      }
     }
 
     // Priority 2: Visible falling parachuting crate

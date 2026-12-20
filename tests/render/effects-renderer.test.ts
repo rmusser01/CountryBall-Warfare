@@ -6,6 +6,7 @@ import {
   GRID_X,
   GRID_Z,
   VoxelMaterial,
+  type DisasterState,
   type MatchConfig,
   type MatchView,
   type SimEvent,
@@ -1291,6 +1292,7 @@ describe('EffectsRenderer', () => {
       fireEmbers: engine.fireEmbers,
       gasClouds: engine.gasClouds,
       activeCritters: engine.activeCritters,
+      activeDisasters: engine.activeDisasters,
       activeTeamIndex: engine.activeTeamIndex,
       activeUnitId: engine.activeUnitId,
       turnTimer: engine.turnTimer,
@@ -1320,6 +1322,7 @@ describe('EffectsRenderer', () => {
       getHazardFocusPoint: () => engine.getHazardFocusPoint(),
       getControlledCritter: () => engine.getControlledCritter(),
       getCritterFocusPoint: () => engine.getCritterFocusPoint(),
+      getDisasterFocusPoint: () => engine.getDisasterFocusPoint(),
       validateTeleportTarget: (hp, hn, vt) => engine.validateTeleportTarget(hp, hn, vt),
       getLocalTeamIndex: () => 1,
       isLocalPlayerControllingTurn: () => false,
@@ -1330,5 +1333,230 @@ describe('EffectsRenderer', () => {
     expect(aimGroup.visible).toBe(false);
 
     fx.dispose();
+  });
+
+  it('renders setSuperStrikePreview with distinct gold/cyan/red rings, radii, and surface snapping', () => {
+    const grid = createFlatGrid(14);
+    const fx = new EffectsRenderer();
+
+    fx.setSuperStrikePreview(true, 'obelisk', { x: 64, y: 15, z: 64 }, grid);
+    const preview = fx.group.getObjectByName('super-strike-preview') as THREE.Group;
+    expect(preview).toBeDefined();
+    expect(preview.visible).toBe(true);
+    expect(preview.position.x).toBeCloseTo(64, 2);
+    expect(preview.position.y).toBeCloseTo(15.18, 2);
+    expect(preview.position.z).toBeCloseTo(64, 2);
+
+    const outerRing = preview.getObjectByName('super-preview-outer-ring') as THREE.Mesh;
+    const innerRing = preview.getObjectByName('super-preview-inner-ring') as THREE.Mesh;
+    const beam = preview.getObjectByName('super-preview-beam') as THREE.Mesh;
+    expect(outerRing.scale.x).toBeCloseTo(8.85, 2);
+    expect(innerRing.visible).toBe(true);
+    expect(innerRing.scale.x).toBeCloseTo(6.0, 2);
+    expect((outerRing.material as THREE.MeshBasicMaterial).color.getHexString()).toBe('facc15');
+    expect(beam.visible).toBe(false);
+
+    // Orbital laser -> cyan ring (~3.6v) + vertical targeting beam
+    fx.setSuperStrikePreview(true, 'orbital_laser', { x: 50, y: 15, z: 50 }, null);
+    expect(preview.visible).toBe(true);
+    expect(preview.position.y).toBeCloseTo(15.18, 2);
+    expect(outerRing.scale.x).toBeCloseTo(3.6, 2);
+    expect((outerRing.material as THREE.MeshBasicMaterial).color.getHexString()).toBe('38bdf8');
+    expect(beam.visible).toBe(true);
+
+    // 500KG Bomb -> red outer ~14.25v + inner 10.0v
+    fx.setSuperStrikePreview(true, 'bomb_500kg', { x: 70, y: 20, z: 70 });
+    expect(preview.visible).toBe(true);
+    expect(outerRing.scale.x).toBeCloseTo(14.25, 2);
+    expect(innerRing.visible).toBe(true);
+    expect(innerRing.scale.x).toBeCloseTo(10.0, 2);
+    expect((outerRing.material as THREE.MeshBasicMaterial).color.getHexString()).toBe('ef4444');
+    expect(beam.visible).toBe(false);
+
+    // Hide cleanly when invisible or null
+    fx.setSuperStrikePreview(false, 'bomb_500kg', { x: 70, y: 20, z: 70 });
+    expect(preview.visible).toBe(false);
+    fx.setSuperStrikePreview(true, null, null);
+    expect(preview.visible).toBe(false);
+
+    expect(() => fx.dispose()).not.toThrow();
+  });
+
+  it('syncs disaster meshes (obelisk, orbital_laser lock/beam, bomb_500kg beacon/falling/embedded) with Fog gating and cleans up on removal', () => {
+    const grid = createFlatGrid(14);
+    const config = createTestConfig();
+    config.fogOfWar = true;
+    config.fogVisionRadius = 18;
+    const engine = new MatchEngine(config, grid);
+    engine.units[0].pos = { x: 40, y: 16, z: 40 };
+    engine.units[1].pos = { x: 96, y: 16, z: 96 };
+    engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
+
+    const makeD = (overrides: Partial<DisasterState>): DisasterState => ({
+      id: 'd1',
+      kind: 'obelisk',
+      ownerId: 't0_u0',
+      ownerTeamIndex: 0,
+      phase: 'falling',
+      timer: 0,
+      age: 0.2,
+      target: { x: 42, y: 15, z: 40 },
+      pos: { x: 42, y: 30, z: 40 },
+      vel: { x: 0, y: -30, z: 0 },
+      slamsLeft: 6,
+      tickTimer: 0,
+      meteorsLeft: 0,
+      meteorTargets: [],
+      remainingCap: {},
+      burnCooldowns: {},
+      carveFloorY: 0,
+      ...overrides,
+    });
+
+    const mutableDisasters = engine.activeDisasters as unknown as DisasterState[];
+    mutableDisasters.push(
+      makeD({ id: 'd_ob_vis', kind: 'obelisk', ownerTeamIndex: 0, pos: { x: 42, y: 30, z: 40 } }),
+      makeD({
+        id: 'd_ob_fog',
+        kind: 'obelisk',
+        ownerId: 't1_u0',
+        ownerTeamIndex: 1,
+        target: { x: 96, y: 15, z: 96 },
+        pos: { x: 96, y: 30, z: 96 },
+      }),
+      makeD({
+        id: 'd_laser',
+        kind: 'orbital_laser',
+        ownerTeamIndex: 0,
+        phase: 'lock',
+        target: { x: 45, y: 15, z: 42 },
+        pos: { x: 45, y: 15, z: 42 },
+      }),
+      makeD({
+        id: 'd_bomb',
+        kind: 'bomb_500kg',
+        ownerTeamIndex: 0,
+        phase: 'beacon',
+        target: { x: 48, y: 15, z: 40 },
+        pos: { x: 48, y: 15, z: 40 },
+      }),
+    );
+
+    const fx = new EffectsRenderer();
+    fx.syncEntities(engine, 1.0, false, 0);
+
+    const disasterGroup = fx.group.getObjectByName('disasters') as THREE.Group;
+    expect(disasterGroup).toBeDefined();
+    expect(disasterGroup.children.length).toBe(4);
+
+    // Fog gating: viewerTeam 0 sees own disasters, enemy obelisk in fog is hidden
+    expect(disasterGroup.getObjectByName('disaster-d_ob_vis')!.visible).toBe(true);
+    expect(disasterGroup.getObjectByName('disaster-d_ob_fog')!.visible).toBe(false);
+
+    // Orbital laser lock phase shows lock reticle, hides beam
+    const laserObj = disasterGroup.getObjectByName('disaster-d_laser')!;
+    expect(laserObj.getObjectByName('laser-lock')!.visible).toBe(true);
+    expect(laserObj.getObjectByName('laser-beam')!.visible).toBe(false);
+
+    // Transition laser to beam phase -> beam visible extending up to grid.sizeY + 30
+    mutableDisasters[2].phase = 'beam';
+    mutableDisasters[2].pos = { x: 45, y: 12, z: 42 };
+    // Transition bomb through falling and embedded
+    mutableDisasters[3].phase = 'falling';
+    mutableDisasters[3].pos = { x: 48, y: 40, z: 40 };
+    mutableDisasters[3].vel = { x: 0, y: -50, z: 18 };
+    fx.syncEntities(engine, 1.5, false, 0);
+
+    expect(laserObj.getObjectByName('laser-lock')!.visible).toBe(false);
+    expect(laserObj.getObjectByName('laser-beam')!.visible).toBe(true);
+    const bombObj = disasterGroup.getObjectByName('disaster-d_bomb')!;
+    expect(bombObj.getObjectByName('bomb-beacon')!.visible).toBe(false);
+    expect(bombObj.getObjectByName('bomb-warhead')!.visible).toBe(true);
+    expect(bombObj.getObjectByName('bomb-trail')!.visible).toBe(true);
+    expect(bombObj.getObjectByName('bomb-glint')!.visible).toBe(false);
+
+    // Embedded phase: trail hidden, warning glint visible
+    mutableDisasters[3].phase = 'embedded';
+    mutableDisasters[3].pos = { x: 48, y: 15, z: 40 };
+    mutableDisasters[3].vel = { x: 0, y: 0, z: 0 };
+    fx.syncEntities(engine, 2.0, false, 0);
+    expect(bombObj.getObjectByName('bomb-trail')!.visible).toBe(false);
+    expect(bombObj.getObjectByName('bomb-glint')!.visible).toBe(true);
+
+    // Removing disasters cleans up meshes
+    mutableDisasters.length = 0;
+    fx.syncEntities(engine, 2.5, false, 0);
+    expect(disasterGroup.children.length).toBe(0);
+
+    fx.dispose();
+  });
+
+  it('renders molten meteor projectile mesh and Wave 4 transient VFX (including 500KG mushroom cloud and nuke flash) with strict disposal', () => {
+    const grid = createFlatGrid(14);
+    const engine = new MatchEngine(createTestConfig(), grid);
+    const fx = new EffectsRenderer();
+
+    // Meteor projectile mesh
+    engine.projectiles.push({
+      id: 'p_meteor_1',
+      weaponId: 'meteor_barrage',
+      ownerId: 't0_u0',
+      pos: { x: 64, y: 45, z: 64 },
+      vel: { x: 14, y: -32, z: 8 },
+      fuse: 8,
+      age: 0.3,
+      bounces: false,
+      windFactor: 0,
+      blastRadius: 4.5,
+      maxDamage: 45,
+      isMeteor: true,
+    });
+    fx.syncEntities(engine, 0.5, false, null);
+    const projGroup = fx.group.getObjectByName('projectiles') as THREE.Group;
+    const meteorMesh = projGroup.getObjectByName('proj-p_meteor_1')!;
+    expect(meteorMesh).toBeDefined();
+    expect(meteorMesh.getObjectByName('meteor-core')).toBeDefined();
+    expect(meteorMesh.getObjectByName('meteor-tail')).toBeDefined();
+
+    // All Wave 4 transient VFX events + 500KG mushroom cloud (radius >= 9.5)
+    fx.handleEvents([
+      { type: 'DISASTER_WARNING', kind: 'bomb_500kg', pos: { x: 60, y: 15, z: 60 }, ownerTeamIndex: 0 },
+      { type: 'OBELISK_SLAM', pos: { x: 55, y: 15, z: 55 } },
+      { type: 'LASER_TICK', pos: { x: 58, y: 14, z: 58 }, topY: 16 },
+      { type: 'BOMB_EMBEDDED', pos: { x: 60, y: 15, z: 60 } },
+      { type: 'EXPLOSION', pos: { x: 60, y: 15, z: 60 }, radius: 10.0, maxDamage: 100, rubble: [] },
+      { type: 'NUKE_DETONATED', waterLevel: 9.5, teamIndex: 0 },
+    ]);
+
+    const vfxGroup = fx.group.getObjectByName('transient-vfx') as THREE.Group;
+    expect(vfxGroup.getObjectByName('disaster-warning-ring')).toBeDefined();
+    expect(vfxGroup.getObjectByName('obelisk-slam-ring')).toBeDefined();
+    expect(vfxGroup.getObjectByName('laser-tick-flash')).toBeDefined();
+    expect(vfxGroup.getObjectByName('bomb-embedded-ring')).toBeDefined();
+    expect(vfxGroup.getObjectByName('mushroom-cloud')).toBeDefined();
+    expect(vfxGroup.getObjectByName('nuke-flash')).toBeDefined();
+
+    // Spy on per-instance materials inside mushroom-cloud and nuke-flash to verify disposal on expiry
+    const matSpies: Array<ReturnType<typeof vi.spyOn>> = [];
+    for (const name of ['mushroom-cloud', 'nuke-flash', 'obelisk-slam-ring', 'laser-tick-flash', 'bomb-embedded-ring']) {
+      const obj = vfxGroup.getObjectByName(name)!;
+      obj.traverse((child) => {
+        if (child instanceof THREE.Mesh && child.material instanceof THREE.Material) {
+          matSpies.push(vi.spyOn(child.material, 'dispose'));
+        }
+      });
+    }
+    expect(matSpies.length).toBeGreaterThanOrEqual(6);
+
+    // Step past 2.5s so all transient VFX (including 2.2s mushroom cloud) expire and dispose
+    for (let i = 0; i < 60; i++) {
+      fx.update(0.05);
+    }
+    expect(vfxGroup.children.length).toBe(0);
+    for (const spy of matSpies) {
+      expect(spy).toHaveBeenCalledTimes(1);
+    }
+
+    expect(() => fx.dispose()).not.toThrow();
   });
 });

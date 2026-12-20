@@ -19,6 +19,7 @@ import type {
   CpuDifficulty,
   CrateState,
   CritterState,
+  DisasterState,
   FireEmberState,
   GasCloudState,
   IslandPreset,
@@ -167,6 +168,7 @@ export interface FilteredMatchSnapshot {
   fireEmbers: FireEmberState[];
   gasClouds: GasCloudState[];
   critters: CritterState[];
+  disasters: DisasterState[];
   activeTeamIndex: number;
   activeUnitId: string | null;
   turnTimer: number;
@@ -348,6 +350,23 @@ const VALID_SIM_EVENT_TYPES = new Set<string>([
   'BOMB_EMBEDDED',
 ]);
 const VALID_CRITTER_KINDS = new Set<string>(['ram', 'hussar', 'babushka', 'bison', 'falcon']);
+const VALID_DISASTER_KINDS = new Set<string>([
+  'obelisk',
+  'earthquake',
+  'meteor_barrage',
+  'orbital_laser',
+  'bomb_500kg',
+]);
+const VALID_DISASTER_PHASES = new Set<string>([
+  'lock',
+  'beam',
+  'beacon',
+  'falling',
+  'embedded',
+  'quake',
+  'barrage',
+  'done',
+]);
 const VALID_BRIDGE_SHAPES = new Set<string>(['flat', 'ramp', 'wall']);
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -1153,6 +1172,32 @@ function validateCritterState(raw: unknown): raw is CritterState {
   return true;
 }
 
+function validateDisasterState(raw: unknown): raw is DisasterState {
+  return (
+    isRecord(raw) &&
+    typeof raw.id === 'string' &&
+    typeof raw.kind === 'string' &&
+    VALID_DISASTER_KINDS.has(raw.kind) &&
+    typeof raw.ownerId === 'string' &&
+    isIntInRange(raw.ownerTeamIndex, 0, 3) &&
+    typeof raw.phase === 'string' &&
+    VALID_DISASTER_PHASES.has(raw.phase) &&
+    isFiniteNumber(raw.timer) &&
+    isFiniteNumber(raw.age) &&
+    isVec3(raw.target) &&
+    isVec3(raw.pos) &&
+    isVec3(raw.vel) &&
+    isFiniteNumber(raw.slamsLeft) &&
+    isFiniteNumber(raw.tickTimer) &&
+    isFiniteNumber(raw.meteorsLeft) &&
+    Array.isArray(raw.meteorTargets) &&
+    raw.meteorTargets.every(isVec3) &&
+    isRecord(raw.remainingCap) &&
+    isRecord(raw.burnCooldowns) &&
+    isFiniteNumber(raw.carveFloorY)
+  );
+}
+
 function validateActiveToolState(raw: unknown): raw is ActiveToolState {
   if (!isRecord(raw) || typeof raw.kind !== 'string') return false;
   switch (raw.kind) {
@@ -1225,6 +1270,7 @@ function validateSnapshot(raw: unknown): raw is FilteredMatchSnapshot {
     !Array.isArray(raw.fireEmbers) ||
     !Array.isArray(raw.gasClouds) ||
     !Array.isArray(raw.critters) ||
+    !Array.isArray(raw.disasters) ||
     !isIntInRange(raw.activeTeamIndex, 0, 3) ||
     (raw.activeUnitId !== null && typeof raw.activeUnitId !== 'string') ||
     !isFiniteNumber(raw.turnTimer) ||
@@ -1276,7 +1322,8 @@ function validateSnapshot(raw: unknown): raw is FilteredMatchSnapshot {
     !raw.crates.every(validateCrateState) ||
     !raw.fireEmbers.every(validateFireEmberState) ||
     !raw.gasClouds.every(validateGasCloudState) ||
-    !raw.critters.every(validateCritterState)
+    !raw.critters.every(validateCritterState) ||
+    !raw.disasters.every(validateDisasterState)
   ) {
     return false;
   }
@@ -1310,7 +1357,26 @@ function validateSimEvent(raw: unknown): raw is SimEvent {
   if (raw.rubble !== undefined && (!Array.isArray(raw.rubble) || !raw.rubble.every(isVec3))) {
     return false;
   }
-  return true;
+  switch (raw.type) {
+    case 'DISASTER_WARNING':
+      return (
+        typeof raw.kind === 'string' &&
+        VALID_DISASTER_KINDS.has(raw.kind) &&
+        isVec3(raw.pos) &&
+        isIntInRange(raw.ownerTeamIndex, 0, 3)
+      );
+    case 'OBELISK_SLAM':
+    case 'BOMB_EMBEDDED':
+      return isVec3(raw.pos);
+    case 'EARTHQUAKE_TICK':
+      return isFiniteNumber(raw.intensity);
+    case 'NUKE_DETONATED':
+      return isFiniteNumber(raw.waterLevel) && isIntInRange(raw.teamIndex, 0, 3);
+    case 'LASER_TICK':
+      return isVec3(raw.pos) && isFiniteNumber(raw.topY);
+    default:
+      return true;
+  }
 }
 
 /**

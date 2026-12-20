@@ -1,10 +1,13 @@
 import * as THREE from 'three';
 import {
+  GRID_X,
+  GRID_Z,
   INITIAL_WATER_LEVEL,
   type CrateState,
-
   type CritterKind,
   type CritterState,
+  type DisasterKind,
+  type DisasterState,
   type MatchView,
   type MineState,
   type ProjectileState,
@@ -36,10 +39,32 @@ interface ProjectileVisual {
   group: THREE.Group;
   weaponId: ProjectileState['weaponId'];
   isBomblet: boolean;
+  isMeteor?: boolean;
+  meteorCore?: THREE.Mesh;
   thruster?: THREE.Mesh;
   spark?: THREE.Mesh;
   halo?: THREE.Mesh;
   led?: THREE.Mesh;
+}
+
+interface DisasterVisual {
+  group: THREE.Group;
+  kind: DisasterKind;
+  disposables: Array<{ dispose(): void }>;
+  lockGroup?: THREE.Group;
+  lockOuter?: THREE.Mesh;
+  lockInner?: THREE.Mesh;
+  beamGroup?: THREE.Group;
+  beamCore?: THREE.Mesh;
+  beamOuter?: THREE.Mesh;
+  beamBurnRing?: THREE.Mesh;
+  beaconGroup?: THREE.Group;
+  beaconRing?: THREE.Mesh;
+  warheadGroup?: THREE.Group;
+  bombTrail?: THREE.Mesh;
+  bombGlint?: THREE.Mesh;
+  bombGlintMat?: THREE.MeshBasicMaterial;
+  bombDangerRing?: THREE.Mesh;
 }
 
 /** Opacity multiplier for a gas cloud: 1 at full turns left, thinning 0.2 per turn end down to 0.4. */
@@ -98,6 +123,7 @@ export class EffectsRenderer {
   private readonly crateGroup: THREE.Group;
   private readonly hazardGroup: THREE.Group;
   private readonly critterGroup: THREE.Group;
+  private readonly disasterGroup: THREE.Group;
   private readonly aimGroup: THREE.Group;
   private readonly aimArrowGroup: THREE.Group;
   private readonly aimDotsGroup: THREE.Group;
@@ -127,8 +153,11 @@ export class EffectsRenderer {
   private readonly mineVisuals = new Map<string, MineVisual>();
   private readonly crateVisuals = new Map<string, CrateVisual>();
   private readonly critterMeshes = new Map<string, THREE.Group>();
+  private readonly disasterVisuals = new Map<string, DisasterVisual>();
   private readonly gasCloudPool: GasCloudPoolEntry[] = [];
   private readonly transientEffects: TransientEffect[] = [];
+  private boardCenterX = GRID_X * 0.5;
+  private boardCenterZ = GRID_Z * 0.5;
 
   private readonly sharedDisposables: Array<{ dispose(): void }> = [];
 
@@ -272,6 +301,49 @@ export class EffectsRenderer {
   private readonly matGlideCanopy: THREE.MeshStandardMaterial;
   private readonly matGlideBand: THREE.MeshStandardMaterial;
 
+  // Wave 4: Super Weapon placement preview, disaster meshes, meteor & mega-explosion VFX
+  private readonly superStrikePreviewGroup: THREE.Group;
+  private readonly superPreviewOuterRing: THREE.Mesh;
+  private readonly superPreviewInnerRing: THREE.Mesh;
+  private readonly superPreviewBeacon: THREE.Mesh;
+  private readonly superPreviewBeam: THREE.Mesh;
+  private readonly superPreviewOuterMat: THREE.MeshBasicMaterial;
+  private readonly superPreviewInnerMat: THREE.MeshBasicMaterial;
+  private readonly superPreviewBeaconMat: THREE.MeshBasicMaterial;
+  private readonly superPreviewBeamMat: THREE.MeshBasicMaterial;
+
+  private readonly meteorCoreGeo: THREE.IcosahedronGeometry;
+  private readonly meteorMagmaGeo: THREE.IcosahedronGeometry;
+  private readonly meteorTailGeo: THREE.ConeGeometry;
+  private readonly matMeteorRock: THREE.MeshStandardMaterial;
+  private readonly matMeteorMagma: THREE.MeshBasicMaterial;
+  private readonly matMeteorTail: THREE.MeshBasicMaterial;
+
+  private readonly obeliskPlinthGeo: THREE.BoxGeometry;
+  private readonly obeliskColumnGeo: THREE.CylinderGeometry;
+  private readonly obeliskCapGeo: THREE.ConeGeometry;
+  private readonly matMarble: THREE.MeshStandardMaterial;
+  private readonly matObeliskGold: THREE.MeshStandardMaterial;
+
+  private readonly unitCylinderGeo: THREE.CylinderGeometry;
+  private readonly unitOpenCylinderGeo: THREE.CylinderGeometry;
+  private readonly laserLockOuterGeo: THREE.RingGeometry;
+  private readonly laserLockInnerGeo: THREE.RingGeometry;
+  private readonly matLaserCore: THREE.MeshBasicMaterial;
+  private readonly matLaserOuter: THREE.MeshBasicMaterial;
+  private readonly matLaserLock: THREE.MeshBasicMaterial;
+
+  private readonly bomb500BodyGeo: THREE.CylinderGeometry;
+  private readonly bomb500NoseGeo: THREE.ConeGeometry;
+  private readonly bomb500FinGeo: THREE.BoxGeometry;
+  private readonly bomb500TrailGeo: THREE.ConeGeometry;
+  private readonly bomb500GlintGeo: THREE.SphereGeometry;
+  private readonly matBombBeacon: THREE.MeshBasicMaterial;
+  private readonly matBombRing: THREE.MeshBasicMaterial;
+
+  private readonly mushroomCapTorusGeo: THREE.TorusGeometry;
+  private readonly nukeDomeGeo: THREE.SphereGeometry;
+
   private readonly tmpDir = new THREE.Vector3();
   private readonly tmpQuat = new THREE.Quaternion();
   private disposed = false;
@@ -290,6 +362,8 @@ export class EffectsRenderer {
     this.hazardGroup.name = 'hazards';
     this.critterGroup = new THREE.Group();
     this.critterGroup.name = 'critters';
+    this.disasterGroup = new THREE.Group();
+    this.disasterGroup.name = 'disasters';
     this.vfxGroup = new THREE.Group();
     this.vfxGroup.name = 'transient-vfx';
 
@@ -299,6 +373,7 @@ export class EffectsRenderer {
       this.crateGroup,
       this.hazardGroup,
       this.critterGroup,
+      this.disasterGroup,
       this.vfxGroup,
     );
 
@@ -811,6 +886,165 @@ export class EffectsRenderer {
       this.parachuteGroup.add(line);
     }
     this.group.add(this.parachuteGroup);
+
+    // Wave 4: Shared meteor, disaster, and super-weapon VFX geometries & materials
+    this.meteorCoreGeo = this.track(new THREE.IcosahedronGeometry(0.55, 0));
+    this.meteorMagmaGeo = this.track(new THREE.IcosahedronGeometry(0.62, 0));
+    this.meteorTailGeo = this.track(new THREE.ConeGeometry(0.46, 2.3, 8));
+    this.matMeteorRock = this.track(
+      new THREE.MeshStandardMaterial({ color: '#292524', roughness: 0.95 }),
+    );
+    this.matMeteorMagma = this.track(
+      new THREE.MeshBasicMaterial({ color: '#ff5a1f', wireframe: true }),
+    );
+    this.matMeteorTail = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#fb923c',
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+      }),
+    );
+
+    this.obeliskPlinthGeo = this.track(new THREE.BoxGeometry(3.0, 0.75, 3.0));
+    this.obeliskColumnGeo = this.track(new THREE.CylinderGeometry(1.05, 1.32, 9.2, 8));
+    this.obeliskCapGeo = this.track(new THREE.ConeGeometry(1.42, 2.2, 4));
+    this.matMarble = this.track(
+      new THREE.MeshStandardMaterial({ color: '#f5f2eb', roughness: 0.42, metalness: 0.08 }),
+    );
+    this.matObeliskGold = this.track(
+      new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.25, metalness: 0.65 }),
+    );
+
+    this.unitCylinderGeo = this.track(new THREE.CylinderGeometry(1, 1, 1, 16));
+    this.unitOpenCylinderGeo = this.track(new THREE.CylinderGeometry(1, 1, 1, 16, 1, true));
+    this.laserLockOuterGeo = this.track(new THREE.RingGeometry(3.2, 3.65, 36));
+    this.laserLockInnerGeo = this.track(new THREE.RingGeometry(1.4, 1.75, 28));
+    this.matLaserCore = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#e0f2fe',
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+      }),
+    );
+    this.matLaserOuter = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0.42,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    this.matLaserLock = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0.88,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+
+    this.bomb500BodyGeo = this.track(new THREE.CylinderGeometry(0.5, 0.62, 2.4, 12));
+    this.bomb500NoseGeo = this.track(new THREE.ConeGeometry(0.62, 1.1, 12));
+    this.bomb500FinGeo = this.track(new THREE.BoxGeometry(1.65, 0.75, 0.12));
+    this.bomb500TrailGeo = this.track(new THREE.ConeGeometry(0.55, 2.8, 8));
+    this.bomb500GlintGeo = this.track(new THREE.SphereGeometry(0.32, 10, 8));
+    this.matBombBeacon = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#ef4444',
+        transparent: true,
+        opacity: 0.52,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    this.matBombRing = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#ef4444',
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+
+    this.mushroomCapTorusGeo = this.track(new THREE.TorusGeometry(1.0, 0.48, 10, 20));
+    this.nukeDomeGeo = this.track(
+      new THREE.SphereGeometry(1, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.5),
+    );
+
+    // Wave 4: Super Strike Placement Preview (surface-projected outer/inner rings + center beacon + laser beam)
+    this.superStrikePreviewGroup = new THREE.Group();
+    this.superStrikePreviewGroup.name = 'super-strike-preview';
+    this.superStrikePreviewGroup.visible = false;
+
+    const superRingGeo = this.track(new THREE.RingGeometry(0.92, 1.0, 48));
+    const superBeaconGeo = this.track(new THREE.OctahedronGeometry(0.65, 0));
+    const superBeamGeo = this.track(new THREE.CylinderGeometry(0.32, 0.32, 48, 12, 1, true));
+
+    this.superPreviewOuterMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#facc15',
+        transparent: true,
+        opacity: 0.88,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    this.superPreviewInnerMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#facc15',
+        transparent: true,
+        opacity: 0.55,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    this.superPreviewBeaconMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#facc15',
+        transparent: true,
+        opacity: 0.92,
+      }),
+    );
+    this.superPreviewBeamMat = this.track(
+      new THREE.MeshBasicMaterial({
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0.42,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+
+    this.superPreviewOuterRing = new THREE.Mesh(superRingGeo, this.superPreviewOuterMat);
+    this.superPreviewOuterRing.name = 'super-preview-outer-ring';
+    this.superPreviewOuterRing.rotation.x = -Math.PI / 2;
+
+    this.superPreviewInnerRing = new THREE.Mesh(superRingGeo, this.superPreviewInnerMat);
+    this.superPreviewInnerRing.name = 'super-preview-inner-ring';
+    this.superPreviewInnerRing.rotation.x = -Math.PI / 2;
+    this.superPreviewInnerRing.position.y = 0.04;
+
+    this.superPreviewBeacon = new THREE.Mesh(superBeaconGeo, this.superPreviewBeaconMat);
+    this.superPreviewBeacon.name = 'super-preview-beacon';
+    this.superPreviewBeacon.position.y = 1.1;
+
+    this.superPreviewBeam = new THREE.Mesh(superBeamGeo, this.superPreviewBeamMat);
+    this.superPreviewBeam.name = 'super-preview-beam';
+    this.superPreviewBeam.position.y = 24;
+    this.superPreviewBeam.visible = false;
+
+    this.superStrikePreviewGroup.add(
+      this.superPreviewOuterRing,
+      this.superPreviewInnerRing,
+      this.superPreviewBeacon,
+      this.superPreviewBeam,
+    );
+    this.group.add(this.superStrikePreviewGroup);
   }
 
   private track<T extends { dispose(): void }>(resource: T): T {
@@ -825,11 +1059,14 @@ export class EffectsRenderer {
     viewerTeamIndex: number | null = null,
   ): void {
     if (this.disposed) return;
+    this.boardCenterX = engine.grid.sizeX * 0.5;
+    this.boardCenterZ = engine.grid.sizeZ * 0.5;
     this.syncProjectiles(engine, time, viewerTeamIndex);
     this.syncMines(engine, time, viewerTeamIndex);
     this.syncCrates(engine, time, viewerTeamIndex);
     this.syncHazards(engine, viewerTeamIndex);
     this.syncCritters(engine, time, viewerTeamIndex);
+    this.syncDisasters(engine, time, viewerTeamIndex);
     this.syncParachute(engine, time, fpsActive, viewerTeamIndex);
     this.syncAimIndicator(engine, time, fpsActive, viewerTeamIndex);
   }
@@ -915,7 +1152,8 @@ export class EffectsRenderer {
       if (
         !visual ||
         visual.weaponId !== proj.weaponId ||
-        visual.isBomblet !== Boolean(proj.isBomblet)
+        visual.isBomblet !== Boolean(proj.isBomblet) ||
+        Boolean(visual.isMeteor) !== Boolean(proj.isMeteor)
       ) {
         if (visual) {
           this.projectileGroup.remove(visual.group);
@@ -934,7 +1172,21 @@ export class EffectsRenderer {
 
       visual.group.position.set(proj.pos.x, proj.pos.y, proj.pos.z);
 
-      if (
+      if (proj.isMeteor || proj.weaponId === 'meteor_barrage') {
+        const speed = Math.hypot(proj.vel.x, proj.vel.y, proj.vel.z);
+        if (speed > 1e-4) {
+          this.tmpDir.set(proj.vel.x / speed, proj.vel.y / speed, proj.vel.z / speed);
+          this.tmpQuat.setFromUnitVectors(UP_AXIS, this.tmpDir);
+          visual.group.quaternion.copy(this.tmpQuat);
+        }
+        if (visual.meteorCore) {
+          visual.meteorCore.rotation.set(proj.age * 6.5, proj.age * 4.8, proj.age * 5.2);
+        }
+        if (visual.thruster) {
+          const pulse = 0.85 + Math.sin(time * 36) * 0.25;
+          visual.thruster.scale.set(1, pulse, 1);
+        }
+      } else if (
         proj.weaponId === 'bazooka' ||
         proj.weaponId === 'homing' ||
         proj.weaponId === 'mortar' ||
@@ -1032,7 +1284,27 @@ export class EffectsRenderer {
     const group = new THREE.Group();
     group.name = `proj-${proj.id}`;
     const isBomblet = Boolean(proj.isBomblet);
-    const visual: ProjectileVisual = { group, weaponId: proj.weaponId, isBomblet };
+    const isMeteor = Boolean(proj.isMeteor || proj.weaponId === 'meteor_barrage');
+    const visual: ProjectileVisual = { group, weaponId: proj.weaponId, isBomblet, isMeteor };
+
+    if (isMeteor) {
+      const rockCore = new THREE.Mesh(this.meteorCoreGeo, this.matMeteorRock);
+      rockCore.name = 'meteor-core';
+      const magmaShell = new THREE.Mesh(this.meteorMagmaGeo, this.matMeteorMagma);
+      magmaShell.name = 'meteor-magma';
+      rockCore.add(magmaShell);
+
+      // Fiery tail cone trailing behind velocity (local -Y when +Y is aligned with vel)
+      const tail = new THREE.Mesh(this.meteorTailGeo, this.matMeteorTail);
+      tail.name = 'meteor-tail';
+      tail.position.y = -1.35;
+      tail.rotation.x = Math.PI;
+      visual.meteorCore = rockCore;
+      visual.thruster = tail;
+
+      group.add(rockCore, tail);
+      return visual;
+    }
 
     switch (proj.weaponId) {
       case 'bazooka': {
@@ -1450,6 +1722,250 @@ export class EffectsRenderer {
     }
   }
 
+  private syncDisasters(
+    engine: MatchView,
+    time: number,
+    viewerTeamIndex: number | null,
+  ): void {
+    const disasters = engine.activeDisasters;
+    const activeIds = new Set<string>();
+
+    for (const d of disasters) {
+      if (d.phase === 'done') continue;
+      // Earthquake & Meteor Barrage have no persistent world mesh (meteors render via syncProjectiles)
+      if (d.kind === 'earthquake' || d.kind === 'meteor_barrage') continue;
+
+      activeIds.add(d.id);
+      let visual = this.disasterVisuals.get(d.id);
+      if (!visual || visual.kind !== d.kind) {
+        if (visual) {
+          this.disposeDisasterVisual(visual);
+        }
+        visual = this.buildDisasterVisual(d);
+        this.disasterVisuals.set(d.id, visual);
+        this.disasterGroup.add(visual.group);
+      }
+
+      const visible =
+        viewerTeamIndex === null ||
+        d.ownerTeamIndex === viewerTeamIndex ||
+        engine.fog.isPointVisible(viewerTeamIndex, d.pos) ||
+        engine.fog.isPointVisible(viewerTeamIndex, d.target);
+      visual.group.visible = visible;
+      if (!visible) continue;
+
+      if (d.kind === 'obelisk') {
+        visual.group.position.set(d.pos.x, d.pos.y, d.pos.z);
+        visual.group.rotation.y = Math.sin(time * 1.4) * 0.08;
+      } else if (d.kind === 'orbital_laser') {
+        visual.group.position.set(0, 0, 0);
+        const isLock = d.phase === 'lock';
+        const isBeam = d.phase === 'beam';
+        if (visual.lockGroup) {
+          visual.lockGroup.visible = isLock;
+          if (isLock) {
+            visual.lockGroup.position.set(d.target.x, d.target.y + 0.2, d.target.z);
+            if (visual.lockOuter) visual.lockOuter.rotation.z = time * 2.4;
+            if (visual.lockInner) visual.lockInner.rotation.z = -time * 3.8;
+          }
+        }
+        if (visual.beamGroup) {
+          visual.beamGroup.visible = isBeam;
+          if (isBeam) {
+            const topY = engine.grid.sizeY + 30;
+            const headY = d.pos.y;
+            const height = Math.max(2, topY - headY);
+            const midY = headY + height * 0.5;
+            const pulse = 0.92 + Math.sin(time * 32) * 0.12;
+            if (visual.beamCore) {
+              visual.beamCore.position.set(d.target.x, midY, d.target.z);
+              visual.beamCore.scale.set(0.85 * pulse, height, 0.85 * pulse);
+            }
+            if (visual.beamOuter) {
+              visual.beamOuter.position.set(d.target.x, midY, d.target.z);
+              visual.beamOuter.scale.set(2.6 * pulse, height, 2.6 * pulse);
+            }
+            if (visual.beamBurnRing) {
+              visual.beamBurnRing.position.set(d.target.x, headY + 0.16, d.target.z);
+              visual.beamBurnRing.scale.setScalar(3.4 + Math.sin(time * 24) * 0.35);
+            }
+          }
+        }
+      } else if (d.kind === 'bomb_500kg') {
+        visual.group.position.set(0, 0, 0);
+        const isBeacon = d.phase === 'beacon';
+        const isFalling = d.phase === 'falling';
+        const isEmbedded = d.phase === 'embedded';
+
+        if (visual.beaconGroup) {
+          visual.beaconGroup.visible = isBeacon;
+          if (isBeacon) {
+            visual.beaconGroup.position.set(d.target.x, d.target.y + 0.15, d.target.z);
+            if (visual.beaconRing) {
+              visual.beaconRing.scale.setScalar(2.4 + Math.sin(time * 12) * 0.45);
+            }
+          }
+        }
+        if (visual.warheadGroup) {
+          visual.warheadGroup.visible = isFalling || isEmbedded;
+          if (isFalling) {
+            visual.warheadGroup.position.set(d.pos.x, d.pos.y, d.pos.z);
+            const speed = Math.hypot(d.vel.x, d.vel.y, d.vel.z);
+            if (speed > 1e-4) {
+              this.tmpDir.set(d.vel.x / speed, d.vel.y / speed, d.vel.z / speed);
+            } else {
+              this.tmpDir.copy(DOWN_AXIS);
+            }
+            this.tmpQuat.setFromUnitVectors(DOWN_AXIS, this.tmpDir);
+            visual.warheadGroup.quaternion.copy(this.tmpQuat);
+            if (visual.bombTrail) {
+              visual.bombTrail.visible = true;
+              visual.bombTrail.scale.set(1, 0.85 + Math.sin(time * 38) * 0.28, 1);
+            }
+            if (visual.bombGlint) visual.bombGlint.visible = false;
+            if (visual.bombDangerRing) visual.bombDangerRing.visible = false;
+          } else if (isEmbedded) {
+            visual.warheadGroup.position.set(d.pos.x, d.pos.y + 0.65, d.pos.z);
+            visual.warheadGroup.quaternion.identity();
+            if (visual.bombTrail) visual.bombTrail.visible = false;
+            if (visual.bombGlint && visual.bombGlintMat) {
+              visual.bombGlint.visible = true;
+              const hot = Math.sin(time * 28) > 0;
+              visual.bombGlintMat.color.setHex(hot ? 0xff2a2a : 0x7f1d1d);
+              visual.bombGlint.scale.setScalar(hot ? 1.35 : 0.7);
+            }
+            if (visual.bombDangerRing) {
+              visual.bombDangerRing.visible = true;
+              visual.bombDangerRing.scale.setScalar(3.5 + Math.sin(time * 18) * 0.85);
+            }
+          }
+        }
+      }
+    }
+
+    for (const [id, visual] of this.disasterVisuals) {
+      if (!activeIds.has(id)) {
+        this.disposeDisasterVisual(visual);
+        this.disasterVisuals.delete(id);
+      }
+    }
+  }
+
+  private buildDisasterVisual(d: DisasterState): DisasterVisual {
+    const group = new THREE.Group();
+    group.name = `disaster-${d.id}`;
+    group.userData.kind = d.kind;
+    const visual: DisasterVisual = { group, kind: d.kind, disposables: [] };
+
+    if (d.kind === 'obelisk') {
+      const plinth = new THREE.Mesh(this.obeliskPlinthGeo, this.matMarble);
+      plinth.position.y = 0.38;
+      const column = new THREE.Mesh(this.obeliskColumnGeo, this.matMarble);
+      column.position.y = 5.3;
+      const cap = new THREE.Mesh(this.obeliskCapGeo, this.matObeliskGold);
+      cap.position.y = 10.95;
+      cap.rotation.y = Math.PI * 0.25;
+      group.add(plinth, column, cap);
+      return visual;
+    }
+
+    if (d.kind === 'orbital_laser') {
+      const lockGroup = new THREE.Group();
+      lockGroup.name = 'laser-lock';
+      const lockOuter = new THREE.Mesh(this.laserLockOuterGeo, this.matLaserLock);
+      lockOuter.rotation.x = -Math.PI / 2;
+      const lockInner = new THREE.Mesh(this.laserLockInnerGeo, this.matLaserLock);
+      lockInner.rotation.x = -Math.PI / 2;
+      lockInner.position.y = 0.05;
+      const lockLine = new THREE.Mesh(this.unitOpenCylinderGeo, this.matLaserOuter);
+      lockLine.scale.set(0.18, 48, 0.18);
+      lockLine.position.y = 24;
+      lockGroup.add(lockOuter, lockInner, lockLine);
+      visual.lockGroup = lockGroup;
+      visual.lockOuter = lockOuter;
+      visual.lockInner = lockInner;
+
+      const beamGroup = new THREE.Group();
+      beamGroup.name = 'laser-beam';
+      beamGroup.visible = false;
+      const beamCore = new THREE.Mesh(this.unitCylinderGeo, this.matLaserCore);
+      beamCore.name = 'laser-beam-core';
+      const beamOuter = new THREE.Mesh(this.unitOpenCylinderGeo, this.matLaserOuter);
+      beamOuter.name = 'laser-beam-outer';
+      const beamBurnRing = new THREE.Mesh(this.shockwaveRingGeo, this.matLaserLock);
+      beamBurnRing.rotation.x = -Math.PI / 2;
+      beamGroup.add(beamCore, beamOuter, beamBurnRing);
+      visual.beamGroup = beamGroup;
+      visual.beamCore = beamCore;
+      visual.beamOuter = beamOuter;
+      visual.beamBurnRing = beamBurnRing;
+
+      group.add(lockGroup, beamGroup);
+      return visual;
+    }
+
+    // 'bomb_500kg'
+    const beaconGroup = new THREE.Group();
+    beaconGroup.name = 'bomb-beacon';
+    const beaconPillar = new THREE.Mesh(this.unitOpenCylinderGeo, this.matBombBeacon);
+    beaconPillar.scale.set(0.32, 42, 0.32);
+    beaconPillar.position.y = 21;
+    const beaconRing = new THREE.Mesh(this.shockwaveRingGeo, this.matBombRing);
+    beaconRing.rotation.x = -Math.PI / 2;
+    beaconGroup.add(beaconPillar, beaconRing);
+    visual.beaconGroup = beaconGroup;
+    visual.beaconRing = beaconRing;
+
+    const warheadGroup = new THREE.Group();
+    warheadGroup.name = 'bomb-warhead';
+    warheadGroup.visible = false;
+    const body = new THREE.Mesh(this.bomb500BodyGeo, this.matDarkMetal);
+    const nose = new THREE.Mesh(this.bomb500NoseGeo, this.matRed);
+    nose.position.y = -1.72;
+    nose.rotation.x = Math.PI;
+    const finA = new THREE.Mesh(this.bomb500FinGeo, this.matDarkMetal);
+    finA.position.y = 1.05;
+    const finB = new THREE.Mesh(this.bomb500FinGeo, this.matDarkMetal);
+    finB.position.y = 1.05;
+    finB.rotation.y = Math.PI / 2;
+
+    const trail = new THREE.Mesh(this.bomb500TrailGeo, this.matMeteorTail);
+    trail.name = 'bomb-trail';
+    trail.position.y = 2.55;
+    trail.visible = false;
+
+    const glintMat = new THREE.MeshBasicMaterial({ color: '#ff2a2a' });
+    visual.disposables.push(glintMat);
+    const glint = new THREE.Mesh(this.bomb500GlintGeo, glintMat);
+    glint.name = 'bomb-glint';
+    glint.position.y = 1.48;
+    glint.visible = false;
+
+    const dangerRing = new THREE.Mesh(this.shockwaveRingGeo, this.matBombRing);
+    dangerRing.name = 'bomb-danger-ring';
+    dangerRing.rotation.x = -Math.PI / 2;
+    dangerRing.position.y = -0.5;
+    dangerRing.visible = false;
+
+    warheadGroup.add(body, nose, finA, finB, trail, glint, dangerRing);
+    visual.warheadGroup = warheadGroup;
+    visual.bombTrail = trail;
+    visual.bombGlint = glint;
+    visual.bombGlintMat = glintMat;
+    visual.bombDangerRing = dangerRing;
+
+    group.add(beaconGroup, warheadGroup);
+    return visual;
+  }
+
+  private disposeDisasterVisual(visual: DisasterVisual): void {
+    this.disasterGroup.remove(visual.group);
+    for (const res of visual.disposables) {
+      res.dispose();
+    }
+    visual.disposables.length = 0;
+  }
+
   private animateCritterMesh(mesh: THREE.Group, critter: CritterState, time: number): void {
     if (critter.kind === 'hussar') {
       const wingLeft = mesh.getObjectByName('wing-left');
@@ -1847,7 +2363,10 @@ export class EffectsRenderer {
       activeVisible &&
       engine.selectedWeapon !== 'airstrike' &&
       engine.selectedWeapon !== 'napalm_strike' &&
-      engine.selectedWeapon !== 'teleport';
+      engine.selectedWeapon !== 'teleport' &&
+      engine.selectedWeapon !== 'obelisk' &&
+      engine.selectedWeapon !== 'orbital_laser' &&
+      engine.selectedWeapon !== 'bomb_500kg';
 
     this.aimGroup.visible = shouldShow;
     if (!shouldShow || !active) return;
@@ -2027,6 +2546,63 @@ export class EffectsRenderer {
     }
   }
 
+  /** Shows or hides the surface-projected placement preview for Marble Obelisk, Orbital Laser, or 500KG Bomb. */
+  setSuperStrikePreview(
+    visible: boolean,
+    kind: 'obelisk' | 'orbital_laser' | 'bomb_500kg' | null,
+    target: Vec3 | null,
+    grid?: VoxelGrid | null,
+  ): void {
+    if (this.disposed) return;
+    if (!visible || !kind || !target) {
+      this.superStrikePreviewGroup.visible = false;
+      return;
+    }
+
+    let surfaceY = target.y;
+    if (grid) {
+      const hit = raycastVoxels(
+        grid,
+        { x: target.x, y: grid.sizeY + 24, z: target.z },
+        { x: 0, y: -1, z: 0 },
+        grid.sizeY + 34,
+      );
+      if (hit.hit) {
+        surfaceY = hit.point.y;
+      }
+    }
+
+    this.superStrikePreviewGroup.visible = true;
+    this.superStrikePreviewGroup.position.set(target.x, surfaceY + 0.18, target.z);
+
+    if (kind === 'obelisk') {
+      this.superPreviewOuterMat.color.set('#facc15');
+      this.superPreviewInnerMat.color.set('#facc15');
+      this.superPreviewBeaconMat.color.set('#facc15');
+      this.superPreviewOuterRing.scale.setScalar(8.85);
+      this.superPreviewInnerRing.visible = true;
+      this.superPreviewInnerRing.scale.setScalar(6.0);
+      this.superPreviewBeam.visible = false;
+    } else if (kind === 'orbital_laser') {
+      this.superPreviewOuterMat.color.set('#38bdf8');
+      this.superPreviewInnerMat.color.set('#38bdf8');
+      this.superPreviewBeaconMat.color.set('#38bdf8');
+      this.superPreviewBeamMat.color.set('#38bdf8');
+      this.superPreviewOuterRing.scale.setScalar(3.6);
+      this.superPreviewInnerRing.visible = false;
+      this.superPreviewBeam.visible = true;
+    } else {
+      // 'bomb_500kg'
+      this.superPreviewOuterMat.color.set('#ef4444');
+      this.superPreviewInnerMat.color.set('#ef4444');
+      this.superPreviewBeaconMat.color.set('#ef4444');
+      this.superPreviewOuterRing.scale.setScalar(14.25);
+      this.superPreviewInnerRing.visible = true;
+      this.superPreviewInnerRing.scale.setScalar(10.0);
+      this.superPreviewBeam.visible = false;
+    }
+  }
+
   handleEvents(events: readonly SimEvent[]): void {
     if (this.disposed) return;
 
@@ -2043,6 +2619,9 @@ export class EffectsRenderer {
       switch (event.type) {
         case 'EXPLOSION':
           this.spawnExplosionVfx(event.pos, event.radius, event.rubble);
+          if (event.radius >= 9.5) {
+            this.spawnMushroomCloudVfx(event.pos, event.radius);
+          }
           break;
         case 'SPLASH':
           this.spawnSplashVfx(event.pos);
@@ -2125,6 +2704,27 @@ export class EffectsRenderer {
           break;
         case 'UNIT_THAWED':
           this.spawnUnitThawedVfx(event.pos);
+          break;
+        case 'DISASTER_WARNING':
+          if (
+            event.kind === 'obelisk' ||
+            event.kind === 'orbital_laser' ||
+            event.kind === 'bomb_500kg'
+          ) {
+            this.spawnDisasterWarningVfx(event.kind, event.pos);
+          }
+          break;
+        case 'OBELISK_SLAM':
+          this.spawnObeliskSlamVfx(event.pos);
+          break;
+        case 'LASER_TICK':
+          this.spawnLaserTickVfx(event.pos);
+          break;
+        case 'BOMB_EMBEDDED':
+          this.spawnBombEmbeddedVfx(event.pos);
+          break;
+        case 'NUKE_DETONATED':
+          this.spawnNukeFlashVfx(event.waterLevel);
           break;
         default:
           break;
@@ -3471,6 +4071,354 @@ export class EffectsRenderer {
     }
   }
 
+  private spawnDisasterWarningVfx(
+    kind: 'obelisk' | 'orbital_laser' | 'bomb_500kg',
+    pos: Vec3,
+  ): void {
+    const color = kind === 'obelisk' ? '#facc15' : kind === 'orbital_laser' ? '#38bdf8' : '#ef4444';
+    const maxScale = kind === 'bomb_500kg' ? 10 : kind === 'obelisk' ? 7 : 4.5;
+    const ringMat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.78,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(this.shockwaveRingGeo, ringMat);
+    ring.name = 'disaster-warning-ring';
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(pos.x, pos.y + 0.2, pos.z);
+    ring.scale.setScalar(1.2);
+    this.addTransient({
+      object: ring,
+      age: 0,
+      lifetime: 0.65,
+      step: (_dt, p) => {
+        ring.scale.setScalar(1.2 + p * maxScale);
+        ringMat.opacity = Math.max(0, 0.78 * (1 - p));
+      },
+      disposeResources: () => ringMat.dispose(),
+    });
+  }
+
+  private spawnObeliskSlamVfx(pos: Vec3): void {
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: '#fef08a',
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(this.shockwaveRingGeo, ringMat);
+    ring.name = 'obelisk-slam-ring';
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(pos.x, pos.y + 0.22, pos.z);
+    ring.scale.setScalar(1.6);
+    this.addTransient({
+      object: ring,
+      age: 0,
+      lifetime: 0.55,
+      step: (_dt, p) => {
+        ring.scale.setScalar(1.6 + p * 8.4);
+        ringMat.opacity = Math.max(0, 0.92 * (1 - p));
+      },
+      disposeResources: () => ringMat.dispose(),
+    });
+
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2 + Math.random() * 0.3;
+      const dustMat = new THREE.MeshStandardMaterial({
+        color: i % 2 === 0 ? '#f5f5f4' : '#e7e5e4',
+        roughness: 0.95,
+        transparent: true,
+        opacity: 0.78,
+      });
+      const puff = new THREE.Mesh(this.unitSphereGeo, dustMat);
+      puff.name = 'obelisk-marble-dust';
+      puff.position.set(pos.x + Math.cos(ang) * 1.4, pos.y + 0.4, pos.z + Math.sin(ang) * 1.4);
+      const vx = Math.cos(ang) * (4.5 + Math.random() * 3.0);
+      const vy = 2.6 + Math.random() * 2.4;
+      const vz = Math.sin(ang) * (4.5 + Math.random() * 3.0);
+      const baseScale = 0.65 + Math.random() * 0.4;
+      puff.scale.setScalar(baseScale);
+      this.addTransient({
+        object: puff,
+        age: 0,
+        lifetime: 0.75,
+        step: (dt, p) => {
+          puff.position.x += vx * (1 - p * 0.6) * dt;
+          puff.position.y += vy * dt;
+          puff.position.z += vz * (1 - p * 0.6) * dt;
+          puff.scale.setScalar(baseScale * (1 + p * 1.3));
+          dustMat.opacity = Math.max(0, 0.78 * (1 - p));
+        },
+        disposeResources: () => dustMat.dispose(),
+      });
+    }
+  }
+
+  private spawnLaserTickVfx(pos: Vec3): void {
+    const flashMat = new THREE.MeshBasicMaterial({
+      color: '#a5f3fc',
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+    });
+    const flash = new THREE.Mesh(this.unitSphereGeo, flashMat);
+    flash.name = 'laser-tick-flash';
+    flash.position.set(pos.x, pos.y + 0.3, pos.z);
+    flash.scale.setScalar(1.2);
+    this.addTransient({
+      object: flash,
+      age: 0,
+      lifetime: 0.24,
+      step: (_dt, p) => {
+        flash.scale.setScalar(1.2 + p * 2.6);
+        flashMat.opacity = Math.max(0, 0.92 * (1 - p));
+      },
+      disposeResources: () => flashMat.dispose(),
+    });
+
+    for (let i = 0; i < 5; i++) {
+      const ang = (i / 5) * Math.PI * 2 + Math.random() * 0.5;
+      const sparkMat = new THREE.MeshBasicMaterial({
+        color: i % 2 === 0 ? '#38bdf8' : '#e0f2fe',
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+      });
+      const spark = new THREE.Mesh(this.sparkGeo, sparkMat);
+      spark.name = 'laser-tick-spark';
+      spark.position.set(pos.x + Math.cos(ang) * 0.8, pos.y + 0.3, pos.z + Math.sin(ang) * 0.8);
+      const vx = Math.cos(ang) * (3.0 + Math.random() * 2.5);
+      const vy = 5.0 + Math.random() * 4.5;
+      const vz = Math.sin(ang) * (3.0 + Math.random() * 2.5);
+      this.addTransient({
+        object: spark,
+        age: 0,
+        lifetime: 0.36,
+        step: (dt, p) => {
+          spark.position.x += vx * dt;
+          spark.position.y += vy * dt;
+          spark.position.z += vz * dt;
+          spark.scale.setScalar(1.1 - p * 0.7);
+          sparkMat.opacity = Math.max(0, 0.95 * (1 - p));
+        },
+        disposeResources: () => sparkMat.dispose(),
+      });
+    }
+  }
+
+  private spawnBombEmbeddedVfx(pos: Vec3): void {
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: '#ef4444',
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(this.shockwaveRingGeo, ringMat);
+    ring.name = 'bomb-embedded-ring';
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(pos.x, pos.y + 0.18, pos.z);
+    ring.scale.setScalar(1.0);
+    this.addTransient({
+      object: ring,
+      age: 0,
+      lifetime: 0.5,
+      step: (_dt, p) => {
+        ring.scale.setScalar(1.0 + p * 6.5);
+        ringMat.opacity = Math.max(0, 0.9 * (1 - p));
+      },
+      disposeResources: () => ringMat.dispose(),
+    });
+
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2;
+      const dustMat = new THREE.MeshBasicMaterial({
+        color: '#d6d3d1',
+        transparent: true,
+        opacity: 0.75,
+        depthWrite: false,
+      });
+      const dust = new THREE.Mesh(this.unitSphereGeo, dustMat);
+      dust.name = 'bomb-embedded-dust';
+      dust.position.set(pos.x + Math.cos(ang) * 1.1, pos.y + 0.3, pos.z + Math.sin(ang) * 1.1);
+      dust.scale.setScalar(0.5);
+      const vx = Math.cos(ang) * 4.5;
+      const vz = Math.sin(ang) * 4.5;
+      this.addTransient({
+        object: dust,
+        age: 0,
+        lifetime: 0.45,
+        step: (dt, p) => {
+          dust.position.x += vx * (1 - p * 0.5) * dt;
+          dust.position.y += 1.8 * dt;
+          dust.position.z += vz * (1 - p * 0.5) * dt;
+          dust.scale.setScalar(0.5 + p * 0.8);
+          dustMat.opacity = Math.max(0, 0.75 * (1 - p));
+        },
+        disposeResources: () => dustMat.dispose(),
+      });
+    }
+  }
+
+  private spawnMushroomCloudVfx(pos: Vec3, radius: number): void {
+    const scale = Math.max(1.0, radius / 10.0);
+    const cloudGroup = new THREE.Group();
+    cloudGroup.name = 'mushroom-cloud';
+    cloudGroup.position.set(pos.x, pos.y, pos.z);
+
+    const stemMat = new THREE.MeshBasicMaterial({
+      color: '#ff922b',
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+    });
+    const capMat = new THREE.MeshBasicMaterial({
+      color: '#ffd43b',
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+    });
+    const crownMat = new THREE.MeshBasicMaterial({
+      color: '#ff6b35',
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    });
+    const groundRingMat = new THREE.MeshBasicMaterial({
+      color: '#fff3bf',
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+
+    const stem = new THREE.Mesh(this.unitCylinderGeo, stemMat);
+    stem.name = 'mushroom-stem';
+    stem.position.y = 2.0;
+    stem.scale.set(1.6 * scale, 4.0 * scale, 1.6 * scale);
+
+    const cap = new THREE.Mesh(this.mushroomCapTorusGeo, capMat);
+    cap.name = 'mushroom-cap';
+    cap.rotation.x = Math.PI / 2;
+    cap.position.y = 4.2 * scale;
+    cap.scale.setScalar(2.6 * scale);
+
+    const crown = new THREE.Mesh(this.unitSphereGeo, crownMat);
+    crown.name = 'mushroom-crown';
+    crown.position.y = 5.4 * scale;
+    crown.scale.set(3.2 * scale, 2.0 * scale, 3.2 * scale);
+
+    const groundRing = new THREE.Mesh(this.shockwaveRingGeo, groundRingMat);
+    groundRing.name = 'mushroom-shockwave';
+    groundRing.rotation.x = -Math.PI / 2;
+    groundRing.position.y = 0.25;
+    groundRing.scale.setScalar(3.0 * scale);
+
+    cloudGroup.add(stem, cap, crown, groundRing);
+
+    this.addTransient({
+      object: cloudGroup,
+      age: 0,
+      lifetime: 2.2,
+      step: (_dt, p) => {
+        const rise = Math.pow(p, 0.65);
+        const stemHeight = (3.5 + rise * 14.5) * scale;
+        const stemRadius = (1.5 + rise * 1.4) * scale;
+        stem.scale.set(stemRadius, stemHeight, stemRadius);
+        stem.position.y = stemHeight * 0.5;
+
+        const capY = stemHeight * 0.92;
+        cap.position.y = capY;
+        const capScale = (2.6 + rise * 5.8) * scale;
+        cap.scale.set(capScale, capScale, capScale * 0.82);
+
+        crown.position.y = capY + 1.4 * scale * (1 + rise);
+        crown.scale.set(capScale * 1.12, capScale * 0.62, capScale * 1.12);
+
+        groundRing.scale.setScalar((3.0 + p * 17.0) * scale);
+
+        const fade = p > 0.45 ? Math.max(0, (1 - p) / 0.55) : 1;
+        stemMat.opacity = 0.85 * fade;
+        capMat.opacity = 0.9 * fade;
+        crownMat.opacity = 0.82 * fade;
+        groundRingMat.opacity = Math.max(0, 0.85 * (1 - p));
+
+        if (p < 0.25) {
+          capMat.color.setHex(0xfff3bf);
+          crownMat.color.setHex(0xffa94d);
+          stemMat.color.setHex(0xff922b);
+        } else if (p < 0.55) {
+          capMat.color.setHex(0xf76707);
+          crownMat.color.setHex(0xd9480f);
+          stemMat.color.setHex(0x6b5b53);
+        } else {
+          capMat.color.setHex(0x495057);
+          crownMat.color.setHex(0x343a40);
+          stemMat.color.setHex(0x495057);
+        }
+      },
+      disposeResources: () => {
+        stemMat.dispose();
+        capMat.dispose();
+        crownMat.dispose();
+        groundRingMat.dispose();
+      },
+    });
+  }
+
+  private spawnNukeFlashVfx(waterLevel: number): void {
+    const nukeGroup = new THREE.Group();
+    nukeGroup.name = 'nuke-flash';
+    nukeGroup.position.set(this.boardCenterX, waterLevel, this.boardCenterZ);
+
+    const domeMat = new THREE.MeshBasicMaterial({
+      color: '#a3e635',
+      transparent: true,
+      opacity: 0.26,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const mistMat = new THREE.MeshBasicMaterial({
+      color: '#facc15',
+      transparent: true,
+      opacity: 0.34,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+
+    const dome = new THREE.Mesh(this.nukeDomeGeo, domeMat);
+    dome.name = 'nuke-dome';
+    dome.scale.setScalar(22);
+
+    const mistRing = new THREE.Mesh(this.shockwaveRingGeo, mistMat);
+    mistRing.name = 'nuke-mist-ring';
+    mistRing.rotation.x = -Math.PI / 2;
+    mistRing.position.y = 0.3;
+    mistRing.scale.setScalar(18);
+
+    nukeGroup.add(dome, mistRing);
+
+    this.addTransient({
+      object: nukeGroup,
+      age: 0,
+      lifetime: 1.4,
+      step: (dt, p) => {
+        dome.scale.setScalar(22 + p * 74);
+        mistRing.position.y += 4.5 * dt;
+        mistRing.scale.setScalar(18 + p * 68);
+        domeMat.opacity = Math.max(0, 0.26 * (1 - p));
+        mistMat.opacity = Math.max(0, 0.34 * (1 - p));
+      },
+      disposeResources: () => {
+        domeMat.dispose();
+        mistMat.dispose();
+      },
+    });
+  }
+
   update(dt: number): void {
     // Hazard particles emit on this dt (clamped), so a pause (dt 0) emits nothing
     this.fireSpawnDt = dt > 0 ? Math.min(0.1, dt) : 0;
@@ -3485,6 +4433,11 @@ export class EffectsRenderer {
     if (this.teleportPreviewGroup.visible) {
       const shimmer = 0.92 + Math.sin(this.elapsedTime * 7.5) * 0.1;
       this.teleportBeam.scale.set(shimmer, 1.0, shimmer);
+    }
+    if (this.superStrikePreviewGroup.visible) {
+      const pulse = 1.0 + Math.sin(this.elapsedTime * 7.0) * 0.2;
+      this.superPreviewBeacon.scale.setScalar(pulse);
+      this.superPreviewBeacon.rotation.y = this.elapsedTime * 2.5;
     }
 
     for (let i = this.transientEffects.length - 1; i >= 0; i--) {
@@ -3522,6 +4475,11 @@ export class EffectsRenderer {
     }
     this.critterMeshes.clear();
 
+    for (const visual of this.disasterVisuals.values()) {
+      this.disposeDisasterVisual(visual);
+    }
+    this.disasterVisuals.clear();
+
     for (const fx of this.transientEffects) {
       this.removeTransient(fx);
     }
@@ -3539,6 +4497,7 @@ export class EffectsRenderer {
     this.teleportPreviewGroup.visible = false;
     this.bridgePreviewGroup.visible = false;
     this.parachuteGroup.visible = false;
+    this.superStrikePreviewGroup.visible = false;
   }
 
   dispose(): void {

@@ -503,6 +503,82 @@ describe('SoundEngine', () => {
     expect(() => headlessSound.handleEvents(wave3Events)).not.toThrow();
     headlessSound.dispose();
   });
+
+  it('synthesizes all 6 Wave 4 disaster events, 500KG heavy boom, and meteor whoosh with throttling & safe no-ops', () => {
+    const { MockAudioContext, state } = createMockAudioContextClass();
+    (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
+
+    const sound = new SoundEngine();
+    sound.unlock();
+
+    const wave4Events: SimEvent[] = [
+      { type: 'DISASTER_WARNING', kind: 'obelisk', pos: { x: 50, y: 16, z: 50 }, ownerTeamIndex: 0 },
+      { type: 'DISASTER_WARNING', kind: 'orbital_laser', pos: { x: 52, y: 16, z: 50 }, ownerTeamIndex: 0 },
+      { type: 'DISASTER_WARNING', kind: 'bomb_500kg', pos: { x: 54, y: 16, z: 50 }, ownerTeamIndex: 0 },
+      { type: 'DISASTER_WARNING', kind: 'earthquake', pos: { x: 64, y: 16, z: 64 }, ownerTeamIndex: 0 },
+      { type: 'DISASTER_WARNING', kind: 'meteor_barrage', pos: { x: 64, y: 16, z: 64 }, ownerTeamIndex: 0 },
+      { type: 'OBELISK_SLAM', pos: { x: 50, y: 15, z: 50 } },
+      { type: 'EARTHQUAKE_TICK', intensity: 1 },
+      { type: 'NUKE_DETONATED', waterLevel: 9.5, teamIndex: 0 },
+      { type: 'LASER_TICK', pos: { x: 52, y: 14, z: 50 }, topY: 16 },
+      { type: 'BOMB_EMBEDDED', pos: { x: 54, y: 15, z: 50 } },
+      { type: 'WEAPON_FIRED', unitId: 'u1', weaponId: 'meteor_barrage', pos: { x: 64, y: 16, z: 64 } },
+    ];
+
+    for (const ev of wave4Events) {
+      const before = state.oscillators.length + state.bufferSources.length;
+      expect(() => sound.handleEvents([ev])).not.toThrow();
+      const after = state.oscillators.length + state.bufferSources.length;
+      expect(after).toBeGreaterThan(before);
+    }
+
+    // 500KG explosion (radius >= 9.5) spawns extra sub-bass boom layer compared to standard explosion
+    state.currentTime += 1.0;
+    const beforeStd = state.oscillators.length + state.bufferSources.length;
+    sound.handleEvents([{ type: 'EXPLOSION', pos: { x: 50, y: 15, z: 50 }, radius: 4.5, maxDamage: 45, rubble: [] }]);
+    const stdVoices = state.oscillators.length + state.bufferSources.length - beforeStd;
+
+    state.currentTime += 1.0;
+    const before500 = state.oscillators.length + state.bufferSources.length;
+    sound.handleEvents([{ type: 'EXPLOSION', pos: { x: 50, y: 15, z: 50 }, radius: 10.0, maxDamage: 100, rubble: [] }]);
+    const bomb500Voices = state.oscillators.length + state.bufferSources.length - before500;
+    expect(bomb500Voices).toBeGreaterThan(stdVoices);
+
+    // Throttling: rapid EARTHQUAKE_TICK and LASER_TICK within 0.18s do not spam voices
+    state.currentTime += 1.0;
+    const eqBefore = state.oscillators.length + state.bufferSources.length;
+    sound.handleEvents([{ type: 'EARTHQUAKE_TICK', intensity: 1 }]);
+    const eqAfterFirst = state.oscillators.length + state.bufferSources.length;
+    expect(eqAfterFirst).toBeGreaterThan(eqBefore);
+    state.currentTime += 0.05;
+    sound.handleEvents([{ type: 'EARTHQUAKE_TICK', intensity: 1 }]);
+    expect(state.oscillators.length + state.bufferSources.length).toBe(eqAfterFirst);
+
+    const lsBefore = state.oscillators.length + state.bufferSources.length;
+    sound.handleEvents([{ type: 'LASER_TICK', pos: { x: 52, y: 12, z: 50 }, topY: 16 }]);
+    const lsAfterFirst = state.oscillators.length + state.bufferSources.length;
+    expect(lsAfterFirst).toBeGreaterThan(lsBefore);
+    state.currentTime += 0.05;
+    sound.handleEvents([{ type: 'LASER_TICK', pos: { x: 52, y: 10, z: 50 }, topY: 16 }]);
+    expect(state.oscillators.length + state.bufferSources.length).toBe(lsAfterFirst);
+
+    // Muted no-ops
+    sound.setMuted(true);
+    const mutedBefore = state.oscillators.length + state.bufferSources.length;
+    expect(() => sound.handleEvents(wave4Events)).not.toThrow();
+    expect(state.oscillators.length + state.bufferSources.length).toBe(mutedBefore);
+
+    sound.dispose();
+
+    // Disposed no-ops
+    expect(() => sound.handleEvents(wave4Events)).not.toThrow();
+
+    // Unavailable AudioContext no-ops
+    delete (globalThis as Record<string, unknown>).AudioContext;
+    const headless = new SoundEngine();
+    expect(() => headless.handleEvents(wave4Events)).not.toThrow();
+    headless.dispose();
+  });
 });
 
 describe('SoundEngine team sounds', () => {

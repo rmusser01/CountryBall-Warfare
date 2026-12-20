@@ -1918,6 +1918,9 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
       get activeCritters() {
         return engine.activeCritters;
       },
+      get activeDisasters() {
+        return engine.activeDisasters;
+      },
       get bridgeUsedThisTurn() {
         return engine.bridgeUsedThisTurn;
       },
@@ -1971,6 +1974,9 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
       },
       getCritterFocusPoint() {
         return engine.getCritterFocusPoint();
+      },
+      getDisasterFocusPoint() {
+        return engine.getDisasterFocusPoint();
       },
       validateTeleportTarget(hitPoint, hitNormal, viewerTeam) {
         return engine.validateTeleportTarget(hitPoint, hitNormal, viewerTeam);

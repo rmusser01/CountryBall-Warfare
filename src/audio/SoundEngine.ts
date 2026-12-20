@@ -1,9 +1,18 @@
-import type { CritterKind, LoserSoundId, SimEvent, TeamConfig, VictorySoundId } from '../sim/game/Types';
+import type {
+  CritterKind,
+  DisasterKind,
+  LoserSoundId,
+  SimEvent,
+  TeamConfig,
+  VictorySoundId,
+} from '../sim/game/Types';
 import { assetUrl } from '../net/TeamLibraryFormat';
 
 const MAX_EXPLOSION_VOICES = 3;
 const EXPLOSION_CAP_WINDOW_SEC = 0.25;
 const TOOL_TICK_COOLDOWN_SEC = 0.12;
+const EARTHQUAKE_TICK_COOLDOWN_SEC = 0.18;
+const LASER_TICK_COOLDOWN_SEC = 0.18;
 const CHARGE_HUM_MIN_HZ = 180;
 const CHARGE_HUM_MAX_HZ = 520;
 const NOISE_BUFFER_SECONDS = 1.5;
@@ -45,6 +54,8 @@ export class SoundEngine {
 
   private readonly explosionTimestamps: number[] = [];
   private lastToolTickTime = -Infinity;
+  private lastEarthquakeTickTime = -Infinity;
+  private lastLaserTickTime = -Infinity;
 
   unlock(): void {
     if (this.disposed) return;
@@ -146,6 +157,8 @@ export class SoundEngine {
         case 'WEAPON_FIRED':
           if (event.weaponId === 'airstrike' || event.weaponId === 'napalm_strike') {
             this.playAirstrikeWhistle();
+          } else if (event.weaponId === 'meteor_barrage') {
+            this.playMeteorWhoosh();
           }
           break;
         case 'SHOTGUN_TRACE':
@@ -246,6 +259,24 @@ export class SoundEngine {
           break;
         case 'UNIT_THAWED':
           this.playUnitThawed();
+          break;
+        case 'DISASTER_WARNING':
+          this.playDisasterWarning(event.kind);
+          break;
+        case 'OBELISK_SLAM':
+          this.playObeliskSlam();
+          break;
+        case 'EARTHQUAKE_TICK':
+          this.playEarthquakeTick(event.intensity);
+          break;
+        case 'NUKE_DETONATED':
+          this.playNukeDetonated();
+          break;
+        case 'LASER_TICK':
+          this.playLaserTick();
+          break;
+        case 'BOMB_EMBEDDED':
+          this.playBombEmbedded();
           break;
         default:
           break;
@@ -350,6 +381,8 @@ export class SoundEngine {
     this.noiseBuffer = null;
     this.explosionTimestamps.length = 0;
     this.lastToolTickTime = -Infinity;
+    this.lastEarthquakeTickTime = -Infinity;
+    this.lastLaserTickTime = -Infinity;
   }
 
   private ensureContext(): AudioContext | null {
@@ -466,6 +499,39 @@ export class SoundEngine {
     noiseGain.connect(this.masterGain);
     noise.start(now);
     noise.stop(now + duration + 0.02);
+
+    // 500KG Bomb (radius >= 9.5): extra deep sub-bass boom + extended shockwave layer
+    if (radius >= 9.5) {
+      const megaDur = 1.45;
+      const megaOsc = this.ctx.createOscillator();
+      const megaGain = this.ctx.createGain();
+      megaOsc.type = 'sine';
+      megaOsc.frequency.setValueAtTime(68 * pitch, now);
+      megaOsc.frequency.exponentialRampToValueAtTime(18 * pitch, now + megaDur);
+
+      megaGain.gain.setValueAtTime(0.62, now);
+      megaGain.gain.exponentialRampToValueAtTime(0.001, now + megaDur);
+
+      megaOsc.connect(megaGain);
+      megaGain.connect(this.masterGain);
+      megaOsc.start(now);
+      megaOsc.stop(now + megaDur + 0.03);
+
+      const shockNoise = this.ctx.createBufferSource();
+      shockNoise.buffer = this.noiseBuffer;
+      const shockFilter = this.ctx.createBiquadFilter();
+      shockFilter.type = 'lowpass';
+      shockFilter.frequency.setValueAtTime(420 * pitch, now);
+      shockFilter.frequency.exponentialRampToValueAtTime(55, now + megaDur);
+      const shockGain = this.ctx.createGain();
+      shockGain.gain.setValueAtTime(0.5, now);
+      shockGain.gain.exponentialRampToValueAtTime(0.001, now + megaDur);
+      shockNoise.connect(shockFilter);
+      shockFilter.connect(shockGain);
+      shockGain.connect(this.masterGain);
+      shockNoise.start(now);
+      shockNoise.stop(now + megaDur + 0.03);
+    }
   }
 
   private playAirstrikeWhistle(): void {
@@ -2027,5 +2093,352 @@ export class SoundEngine {
       crack.start(now);
       crack.stop(now + 0.16);
     }
+  }
+
+  private playDisasterWarning(kind: DisasterKind): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const pitch = this.jitterPitch();
+
+    if (kind === 'orbital_laser') {
+      // Rising sci-fi orbital charge whine
+      const dur = 0.85;
+      const osc = this.ctx.createOscillator();
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(220 * pitch, now);
+      osc.frequency.exponentialRampToValueAtTime(1320 * pitch, now + dur);
+
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(480 * pitch, now);
+      filter.frequency.exponentialRampToValueAtTime(2400 * pitch, now + dur);
+      filter.Q.setValueAtTime(3.0, now);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.22, now + 0.1);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + dur + 0.03);
+      return;
+    }
+
+    if (kind === 'bomb_500kg') {
+      // Jet screech + urgent double klaxon alert
+      for (let i = 0; i < 2; i++) {
+        const t0 = now + i * 0.18;
+        const klaxon = this.ctx.createOscillator();
+        const kGain = this.ctx.createGain();
+        klaxon.type = 'square';
+        klaxon.frequency.setValueAtTime(880 * pitch, t0);
+        klaxon.frequency.exponentialRampToValueAtTime(620 * pitch, t0 + 0.13);
+        kGain.gain.setValueAtTime(0.16, t0);
+        kGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.14);
+        klaxon.connect(kGain);
+        kGain.connect(this.masterGain);
+        klaxon.start(t0);
+        klaxon.stop(t0 + 0.15);
+      }
+
+      if (this.noiseBuffer) {
+        const screech = this.ctx.createBufferSource();
+        screech.buffer = this.noiseBuffer;
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(2100 * pitch, now);
+        filter.frequency.exponentialRampToValueAtTime(520 * pitch, now + 0.55);
+        filter.Q.setValueAtTime(3.2, now);
+        const sGain = this.ctx.createGain();
+        sGain.gain.setValueAtTime(0.001, now);
+        sGain.gain.linearRampToValueAtTime(0.24, now + 0.06);
+        sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+        screech.connect(filter);
+        filter.connect(sGain);
+        sGain.connect(this.masterGain);
+        screech.start(now);
+        screech.stop(now + 0.6);
+      }
+      return;
+    }
+
+    if (kind === 'obelisk') {
+      // Deep resonant marble bell chime
+      const partials = [196, 293.66, 392];
+      partials.forEach((freq, idx) => {
+        if (!this.ctx || !this.masterGain) return;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = idx === 0 ? 'sine' : 'triangle';
+        osc.frequency.setValueAtTime(freq * pitch, now);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(0.18 / (idx + 1), now + 0.025);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+        osc.connect(gain);
+        gain.connect(this.masterGain);
+        osc.start(now);
+        osc.stop(now + 0.68);
+      });
+      return;
+    }
+
+    if (kind === 'earthquake') {
+      // Seismic rumble swell
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(42 * pitch, now);
+      osc.frequency.linearRampToValueAtTime(58 * pitch, now + 0.45);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.32, now + 0.14);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.58);
+      return;
+    }
+
+    // 'meteor_barrage'
+    this.playMeteorWhoosh();
+  }
+
+  private playMeteorWhoosh(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const pitch = this.jitterPitch();
+
+    if (this.noiseBuffer) {
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = this.noiseBuffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1600 * pitch, now);
+      filter.frequency.exponentialRampToValueAtTime(240 * pitch, now + 0.65);
+      filter.Q.setValueAtTime(2.0, now);
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.28, now + 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.68);
+      noise.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain);
+      noise.start(now);
+      noise.stop(now + 0.7);
+    } else {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(620 * pitch, now);
+      osc.frequency.exponentialRampToValueAtTime(140 * pitch, now + 0.45);
+      gain.gain.setValueAtTime(0.2, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.5);
+    }
+  }
+
+  private playObeliskSlam(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const pitch = this.jitterPitch();
+
+    // Heavy stone/marble low-end thud
+    const thud = this.ctx.createOscillator();
+    const thudGain = this.ctx.createGain();
+    thud.type = 'sine';
+    thud.frequency.setValueAtTime(96 * pitch, now);
+    thud.frequency.exponentialRampToValueAtTime(26 * pitch, now + 0.34);
+    thudGain.gain.setValueAtTime(0.5, now);
+    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    thud.connect(thudGain);
+    thudGain.connect(this.masterGain);
+    thud.start(now);
+    thud.stop(now + 0.4);
+
+    // Brittle marble crack transient
+    if (this.noiseBuffer) {
+      const crack = this.ctx.createBufferSource();
+      crack.buffer = this.noiseBuffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(2200 * pitch, now);
+      filter.Q.setValueAtTime(2.6, now);
+      const cGain = this.ctx.createGain();
+      cGain.gain.setValueAtTime(0.36, now);
+      cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      crack.connect(filter);
+      filter.connect(cGain);
+      cGain.connect(this.masterGain);
+      crack.start(now);
+      crack.stop(now + 0.16);
+    }
+  }
+
+  private playEarthquakeTick(intensity: number): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastEarthquakeTickTime < EARTHQUAKE_TICK_COOLDOWN_SEC) return;
+    this.lastEarthquakeTickTime = now;
+
+    const pitch = this.jitterPitch();
+    const amp = clamp(Number.isFinite(intensity) ? intensity : 1, 0.25, 1.5);
+
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(48 * pitch, now);
+    osc.frequency.exponentialRampToValueAtTime(28 * pitch, now + 0.22);
+    gain.gain.setValueAtTime(0.28 * amp, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.26);
+
+    if (this.noiseBuffer) {
+      const rumble = this.ctx.createBufferSource();
+      rumble.buffer = this.noiseBuffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(160 * pitch, now);
+      const nGain = this.ctx.createGain();
+      nGain.gain.setValueAtTime(0.24 * amp, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+      rumble.connect(filter);
+      filter.connect(nGain);
+      nGain.connect(this.masterGain);
+      rumble.start(now);
+      rumble.stop(now + 0.24);
+    }
+  }
+
+  private playNukeDetonated(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const pitch = this.jitterPitch();
+
+    // Rising/falling nuclear warning siren swell
+    const siren = this.ctx.createOscillator();
+    const sFilter = this.ctx.createBiquadFilter();
+    const sGain = this.ctx.createGain();
+    siren.type = 'sawtooth';
+    siren.frequency.setValueAtTime(310 * pitch, now);
+    siren.frequency.exponentialRampToValueAtTime(760 * pitch, now + 0.45);
+    siren.frequency.exponentialRampToValueAtTime(260 * pitch, now + 1.15);
+
+    sFilter.type = 'lowpass';
+    sFilter.frequency.setValueAtTime(1250, now);
+
+    sGain.gain.setValueAtTime(0.001, now);
+    sGain.gain.linearRampToValueAtTime(0.24, now + 0.14);
+    sGain.gain.exponentialRampToValueAtTime(0.001, now + 1.2);
+
+    siren.connect(sFilter);
+    sFilter.connect(sGain);
+    sGain.connect(this.masterGain);
+    siren.start(now);
+    siren.stop(now + 1.24);
+
+    // Geiger counter crackle clicks
+    const clickOffsets = [0.04, 0.11, 0.19, 0.31, 0.44, 0.62, 0.81];
+    for (const offset of clickOffsets) {
+      const t0 = now + offset;
+      const click = this.ctx.createOscillator();
+      const cGain = this.ctx.createGain();
+      click.type = 'square';
+      click.frequency.setValueAtTime((2400 + offset * 900) * pitch, t0);
+      cGain.gain.setValueAtTime(0.14, t0);
+      cGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.018);
+      click.connect(cGain);
+      cGain.connect(this.masterGain);
+      click.start(t0);
+      click.stop(t0 + 0.022);
+    }
+  }
+
+  private playLaserTick(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastLaserTickTime < LASER_TICK_COOLDOWN_SEC) return;
+    this.lastLaserTickTime = now;
+
+    const pitch = this.jitterPitch();
+    const dur = 0.24;
+
+    // High-energy sci-fi beam hum
+    const osc = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(140 * pitch, now);
+    osc.frequency.exponentialRampToValueAtTime(98 * pitch, now + dur);
+
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(920 * pitch, now);
+    filter.Q.setValueAtTime(2.2, now);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.24, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+
+    if (this.noiseBuffer) {
+      const roar = this.ctx.createBufferSource();
+      roar.buffer = this.noiseBuffer;
+      const rFilter = this.ctx.createBiquadFilter();
+      rFilter.type = 'bandpass';
+      rFilter.frequency.setValueAtTime(1500 * pitch, now);
+      rFilter.Q.setValueAtTime(1.4, now);
+      const rGain = this.ctx.createGain();
+      rGain.gain.setValueAtTime(0.18, now);
+      rGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      roar.connect(rFilter);
+      rFilter.connect(rGain);
+      rGain.connect(this.masterGain);
+      roar.start(now);
+      roar.stop(now + dur + 0.02);
+    }
+  }
+
+  private playBombEmbedded(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const pitch = this.jitterPitch();
+
+    // Heavy metallic thud
+    const thud = this.ctx.createOscillator();
+    const tGain = this.ctx.createGain();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(150 * pitch, now);
+    thud.frequency.exponentialRampToValueAtTime(42 * pitch, now + 0.16);
+    tGain.gain.setValueAtTime(0.38, now);
+    tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    thud.connect(tGain);
+    tGain.connect(this.masterGain);
+    thud.start(now);
+    thud.stop(now + 0.2);
+
+    // Sharp armed warning beep
+    const beep = this.ctx.createOscillator();
+    const bGain = this.ctx.createGain();
+    beep.type = 'square';
+    beep.frequency.setValueAtTime(1760 * pitch, now + 0.06);
+    bGain.gain.setValueAtTime(0.16, now + 0.06);
+    bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    beep.connect(bGain);
+    bGain.connect(this.masterGain);
+    beep.start(now + 0.06);
+    beep.stop(now + 0.24);
   }
 }

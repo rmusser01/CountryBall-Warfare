@@ -124,6 +124,8 @@ export class HybridCamera {
   private flyYaw = Math.PI;
   private flyPitch = -0.35;
 
+  private orbitLift = 0;
+
   private readonly tmpLookDir = new THREE.Vector3();
 
   setSetupPreview(enabled: boolean): void {
@@ -333,6 +335,7 @@ export class HybridCamera {
     this.yaw = DEFAULT_YAW;
     this.pitch = DEFAULT_PITCH;
     this.distance = clamp(DEFAULT_DISTANCE, this.minDistance, this.maxDistance);
+    this.orbitLift = 0;
     this.userControlledThisTurn = false;
   }
 
@@ -377,13 +380,41 @@ export class HybridCamera {
     this.userControlledThisTurn = true;
   }
 
-  /**
-   * Adjust tabletop orbit target height in world units, clamped to `[2 .. Math.max(12, boardSizeY - 4)]`.
-   */
-  adjustTargetY(dy: number): void {
-    if (!Number.isFinite(dy)) return;
-    this.target.y = clamp(this.target.y + dy, 2, Math.max(12, this.boardSizeY - 4));
-    this.userControlledThisTurn = true;
+  getTarget(): Vec3 {
+    return { ...this.target };
+  }
+
+  /** Eases the pivot height toward the ground (or water) under it. */
+  followGround(grid: VoxelGrid, waterLevel: number, dt: number): void {
+    const goal = Math.max(grid.getSurfaceY(this.target.x, this.target.z) + 1, waterLevel);
+    this.target.y += (goal - this.target.y) * (1 - Math.exp(-6 * Math.min(dt, 0.1)));
+  }
+
+  /** Multiplicative zoom that keeps `focus` fixed on screen; zooms about the pivot without one. */
+  zoomToward(factor: number, focus: Vec3 | null): void {
+    if (!Number.isFinite(factor) || factor <= 0) return;
+    const next = clamp(this.distance * factor, this.minDistance, this.maxDistance);
+    const s = next / this.distance;
+    this.distance = next;
+    if (!focus) return;
+    this.target.x = clamp(focus.x + (this.target.x - focus.x) * s, 0, this.boardSizeX);
+    this.target.y = focus.y + (this.target.y - focus.y) * s;
+    this.target.z = clamp(focus.z + (this.target.z - focus.z) * s, 0, this.boardSizeZ);
+  }
+
+  /** WASD pan along the camera heading at a speed scaled by distance. */
+  panByInput(forward: number, right: number, dt: number): void {
+    const sinY = Math.sin(this.cameraForwardYaw);
+    const cosY = Math.cos(this.cameraForwardYaw);
+    let dx = sinY * forward - cosY * right;
+    let dz = cosY * forward + sinY * right;
+    const len = Math.hypot(dx, dz);
+    if (len > 1) {
+      dx /= len;
+      dz /= len;
+    }
+    const step = Math.max(8, 0.65 * this.distance) * dt;
+    this.panWorld(dx * step, dz * step);
   }
 
   /**
@@ -520,7 +551,7 @@ export class HybridCamera {
         this.target.z += (clamp(focus.z, 0, this.boardSizeZ) - this.target.z) * blend;
       }
 
-      this.applyOrbitTransform(camera, grid, shakeOffsetX, shakeOffsetY, shakeOffsetZ);
+      this.applyOrbitTransform(camera, grid, shakeOffsetX, shakeOffsetY, shakeOffsetZ, safeDt);
       return { activeUnitOpacity: 1.0, hideActiveIndicators: false, fpsActive: false };
     }
 
@@ -624,7 +655,7 @@ export class HybridCamera {
       this.target.y += (clamp(controlled.pos.y, 2, maxY) - this.target.y) * blend;
       this.target.z += (clamp(controlled.pos.z, 0, this.boardSizeZ) - this.target.z) * blend;
 
-      this.applyOrbitTransform(camera, grid, shakeOffsetX, shakeOffsetY, shakeOffsetZ);
+      this.applyOrbitTransform(camera, grid, shakeOffsetX, shakeOffsetY, shakeOffsetZ, safeDt);
       return { activeUnitOpacity: 1.0, hideActiveIndicators: false, fpsActive: false };
     }
 
@@ -746,7 +777,7 @@ export class HybridCamera {
       this.target.z += (active.pos.z - this.target.z) * blend;
     }
 
-    this.applyOrbitTransform(camera, grid, shakeOffsetX, shakeOffsetY, shakeOffsetZ);
+    this.applyOrbitTransform(camera, grid, shakeOffsetX, shakeOffsetY, shakeOffsetZ, safeDt);
     return { activeUnitOpacity: 1.0, hideActiveIndicators: false, fpsActive: false };
   }
 
@@ -872,11 +903,24 @@ export class HybridCamera {
     shakeX: number,
     shakeY: number,
     shakeZ: number,
+    dt: number,
   ): void {
     const cosP = Math.cos(this.pitch);
     const camX = this.target.x + Math.sin(this.yaw) * cosP * this.distance + shakeX;
-    let camY = this.target.y + Math.sin(this.pitch) * this.distance + shakeY;
+    const rawY = this.target.y + Math.sin(this.pitch) * this.distance + shakeY;
     const camZ = this.target.z + Math.cos(this.yaw) * cosP * this.distance + shakeZ;
+
+    // Eased lift: rise early ahead of hills, settle slowly after them
+    let softY = -Infinity;
+    for (const ox of [-6, 0, 6]) {
+      for (const oz of [-6, 0, 6]) {
+        softY = Math.max(softY, grid.getSurfaceY(camX + ox, camZ + oz) + 2.6);
+      }
+    }
+    const wantLift = Math.max(0, softY - rawY);
+    const rate = wantLift > this.orbitLift ? 12 : 4;
+    this.orbitLift += (wantLift - this.orbitLift) * (1 - Math.exp(-rate * Math.min(dt, 0.1)));
+    let camY = rawY + this.orbitLift;
 
     // Prevent the Tabletop orbit lens from clipping inside solid foreground voxel hills
     if (

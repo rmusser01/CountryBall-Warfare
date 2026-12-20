@@ -77,8 +77,6 @@ const CREATIVE_REPEAT_INTERVAL = 0.16;
 const POINTER_LOCK_SETTLE_MS = 40;
 const POINTER_LOCK_MAX_DELTA = 120;
 const DOUBLE_TAP_W_MS = 280;
-const EDITOR_PAN_SPEED = 46;
-const EDITOR_ELEV_SPEED = 24;
 const EDITOR_MIN_CAMERA_DIST = 14;
 const DEFAULT_MIN_CAMERA_DIST = 22;
 const SPAWN_HOVER_RADIUS = 1.8;
@@ -580,6 +578,14 @@ function bootstrap(): void {
       hybridCamera.setEditorFlyMode(false, diorama.camera);
     }
     editorHoverHit = null;
+  };
+
+  /** Pivot on the ground at the map centre. */
+  const editorHomeTarget = (): Vec3 => {
+    const { grid, waterLevel } = editorSession!;
+    const x = grid.sizeX * 0.5;
+    const z = grid.sizeZ * 0.5;
+    return { x, y: Math.max(grid.getSurfaceY(x, z) + 1, waterLevel), z };
   };
 
   const recenterEditorCamera = (center: Vec3): void => {
@@ -1111,7 +1117,7 @@ function bootstrap(): void {
     session.grid.markAllDirty();
     diorama.mesher.syncDirtyChunks(session.grid);
     diorama.setWaterLevel(session.waterLevel, true);
-    recenterEditorCamera({ x: preset.sizeX * 0.5, y: Math.max(10, session.waterLevel + 4), z: preset.sizeZ * 0.5 });
+    recenterEditorCamera(editorHomeTarget());
     editorHoverHit = null;
     editorFlattenY = null;
     return preset;
@@ -1711,7 +1717,7 @@ function bootstrap(): void {
     orbitRadius = clamp(activeEditor.radius || 3, 1, 10);
     creativeRadius = 0;
 
-    const preset = ensureBoardSize(activeEditor.mapSize, activeEditor.waterLevel);
+    ensureBoardSize(activeEditor.mapSize, activeEditor.waterLevel);
     diorama.mesher.setBiome(activeEditor.biome);
     activeEditor.grid.markAllDirty();
     diorama.mesher.syncDirtyChunks(activeEditor.grid);
@@ -1724,11 +1730,7 @@ function bootstrap(): void {
     hybridCamera.setEditorFlyMode(false);
     hybridCamera.setMode('tabletop');
     hybridCamera.setMinDistance(EDITOR_MIN_CAMERA_DIST);
-    hybridCamera.recenter({
-      x: preset.sizeX * 0.5,
-      y: Math.max(10, activeEditor.waterLevel + 4),
-      z: preset.sizeZ * 0.5,
-    });
+    hybridCamera.recenter(editorHomeTarget());
 
     editorRenderer.setVisible(true);
     editorRenderer.updateBlockCursor(false, null, null, activeEditor.material);
@@ -3134,7 +3136,13 @@ function bootstrap(): void {
       const rawDelta = e.deltaY * lineMult;
       // Trackpad pinch emits ctrlKey=true with finer deltas; mouse wheel & 2-finger scroll use standard scale
       const zoomScale = e.ctrlKey ? 0.28 : 0.06;
-      hybridCamera.zoom(clamp(rawDelta * zoomScale, -16, 16));
+      const wheel = clamp(rawDelta * zoomScale, -16, 16);
+      if (appMode === 'editor' && editorSession) {
+        const hit = raycastEditorCursor(e.clientX, e.clientY);
+        hybridCamera.zoomToward(Math.exp(wheel * 0.02), hit?.point ?? null);
+      } else {
+        hybridCamera.zoom(wheel);
+      }
     },
     { passive: false },
   );
@@ -3281,11 +3289,7 @@ function bootstrap(): void {
       }
 
       if (e.code === 'KeyH') {
-        recenterEditorCamera({
-          x: editorSession.grid.sizeX * 0.5,
-          y: Math.max(10, editorSession.waterLevel + 4),
-          z: editorSession.grid.sizeZ * 0.5,
-        });
+        recenterEditorCamera(editorHomeTarget());
         return;
       }
 
@@ -3891,31 +3895,16 @@ function bootstrap(): void {
         diorama.mesher.syncDirtyChunks(editorSession.grid);
         editorHoverHit = pointerLocked ? raycastEditorCenter() : null;
       } else {
-        // Continuous WASD world pan & Q/E target elevation in Tabletop Orbit
+        // Continuous WASD world pan in Tabletop Orbit
         if (!isEditableElementFocused(null)) {
           const forwardInput = (heldKeys.has('KeyW') ? 1 : 0) - (heldKeys.has('KeyS') ? 1 : 0);
           const rightInput = (heldKeys.has('KeyD') ? 1 : 0) - (heldKeys.has('KeyA') ? 1 : 0);
           if (forwardInput !== 0 || rightInput !== 0) {
-            const camYaw = hybridCamera.getCameraYaw();
-            const sinY = Math.sin(camYaw);
-            const cosY = Math.cos(camYaw);
-            let dx = sinY * forwardInput - cosY * rightInput;
-            let dz = cosY * forwardInput + sinY * rightInput;
-            const len = Math.hypot(dx, dz);
-            if (len > 1) {
-              dx /= len;
-              dz /= len;
-            }
-            const step = EDITOR_PAN_SPEED * frameDt;
-            hybridCamera.panWorld(dx * step, dz * step);
-          }
-
-          const elevInput = (heldKeys.has('KeyE') ? 1 : 0) - (heldKeys.has('KeyQ') ? 1 : 0);
-          if (elevInput !== 0) {
-            hybridCamera.adjustTargetY(elevInput * EDITOR_ELEV_SPEED * frameDt);
+            hybridCamera.panByInput(forwardInput, rightInput, frameDt);
           }
         }
 
+        hybridCamera.followGround(editorSession.grid, editorSession.waterLevel, frameDt);
         diorama.mesher.syncDirtyChunks(editorSession.grid);
         hybridCamera.update(diorama.camera, null, editorSession.grid, frameDt);
 

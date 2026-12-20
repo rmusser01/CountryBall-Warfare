@@ -328,6 +328,22 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     overlay.dispose();
   });
 
+  it('shows the out-of-reach hint only when locked in fly and out of reach', () => {
+    const root = new FakeEl('DIV');
+    const overlay = new EditorOverlay(root as unknown as HTMLElement, makeCallbacks());
+    const session = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
+    overlay.show();
+    const hint = () => findAll(root, (e) => e.className.includes('editor-reach-hint'))[0];
+    overlay.sync(session, false, null, true, true, false, true);
+    expect(hint().style.display).toBe('block');
+    expect(hint().textContent).toBe('Out of reach — fly closer');
+    overlay.sync(session, false, null, true, true, false, false);
+    expect(hint().style.display).toBe('none');
+    overlay.sync(session, false, null, true, false, false, true);
+    expect(hint().style.display).toBe('none');
+    overlay.dispose();
+  });
+
   it('askChoice renders one button per choice and reports the click', () => {
     const root = new FakeEl('DIV');
     const overlay = new EditorOverlay(root as unknown as HTMLElement, makeCallbacks());

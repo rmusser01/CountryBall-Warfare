@@ -294,14 +294,13 @@ describe('HybridCamera', () => {
     const grid = new VoxelGrid(128, 64, 128);
     cam.recenter({ x: 64, y: 16, z: 64 });
     cam.update(threeCam, null, grid, 0.016);
-    const orbitPos = threeCam.position.clone();
 
-    // Enter Creative Fly -> starts seamlessly at current camera position with 68° FOV
-    cam.setEditorFlyMode(true, threeCam);
+    // Enter Creative Fly -> starts 6 voxels above the pivot with 68° FOV
+    cam.setEditorFlyMode(true);
     expect(cam.isEditorFlyMode()).toBe(true);
     cam.update(threeCam, null, grid, 0.016);
     expect(threeCam.fov).toBeCloseTo(68, 1);
-    expect(threeCam.position.distanceTo(orbitPos)).toBeLessThan(0.5);
+    expect(cam.getEditorFlyPosition().y).toBeCloseTo(22, 1);
 
     // Move upward (+vertical) and forward across 5 ticks of 0.1s, verify fast speed scales distance
     const startY = cam.getEditorFlyPosition().y;
@@ -321,10 +320,55 @@ describe('HybridCamera', () => {
     expect(lookDir.y).toBeLessThan(1.0);
 
     // Exiting Creative Fly restores default 44° FOV and tabletop orbit
-    cam.setEditorFlyMode(false, threeCam);
+    cam.setEditorFlyMode(false);
     expect(cam.isEditorFlyMode()).toBe(false);
     cam.update(threeCam, null, grid, 0.016);
     expect(threeCam.fov).toBeCloseTo(44, 1);
+  });
+
+  it('fly starts near the ground looking at the pivot', () => {
+    const cam = new HybridCamera();
+    const threeCam = new THREE.PerspectiveCamera(44, 16 / 9, 0.15, 600);
+    const grid = createFlatGrid(14);
+    cam.recenter({ x: 64, y: 15, z: 64 });
+    cam.update(threeCam, null, grid, 0.016);
+    cam.setEditorFlyMode(true, grid);
+    const p = cam.getEditorFlyPosition();
+    expect(p.y).toBeGreaterThanOrEqual(18);
+    expect(p.y).toBeLessThanOrEqual(23);
+    expect(Math.hypot(p.x - 64, p.z - 64)).toBeGreaterThan(11);
+    expect(Math.hypot(p.x - 64, p.z - 64)).toBeLessThan(13);
+    cam.update(threeCam, null, grid, 0.016);
+    const d = new THREE.Vector3();
+    threeCam.getWorldDirection(d);
+    expect(d.y).toBeLessThan(0);
+    expect(d.x * (64 - p.x) + d.z * (64 - p.z)).toBeGreaterThan(0);
+    expect(threeCam.fov).toBeCloseTo(68, 1);
+
+    const tall = createFlatGrid(14);
+    for (let y = 0; y <= 40; y++) tall.set(71, y, 73, VoxelMaterial.ROCK);
+    const cam2 = new HybridCamera();
+    cam2.recenter({ x: 64, y: 15, z: 64 });
+    cam2.update(threeCam, null, tall, 0.016);
+    cam2.setEditorFlyMode(true, tall);
+    expect(cam2.getEditorFlyPosition().y).toBeGreaterThanOrEqual(44);
+  });
+
+  it('orbit view round-trips', () => {
+    const cam = new HybridCamera();
+    const threeCam = new THREE.PerspectiveCamera(44, 16 / 9, 0.15, 600);
+    const grid = createFlatGrid(14);
+    cam.recenter({ x: 50, y: 15, z: 70 });
+    cam.orbit(100, 50);
+    cam.zoom(-20);
+    cam.update(threeCam, null, grid, 0.016);
+    const a = threeCam.position.clone();
+    const v = cam.getOrbitView();
+    cam.resetOrbit();
+    cam.recenter({ x: 10, y: 15, z: 10 });
+    cam.setOrbitView(v);
+    cam.update(threeCam, null, grid, 0.016);
+    expect(threeCam.position.distanceTo(a)).toBeLessThan(1e-6);
   });
 
   it('tracks active hazard centroid during RESOLVING when no projectiles remain and respects fog visibility', () => {

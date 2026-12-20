@@ -81,6 +81,13 @@ function wrapAngle(a: number): number {
  *
  * Strictly avoids Pointer Lock.
  */
+export interface OrbitView {
+  target: Vec3;
+  yaw: number;
+  pitch: number;
+  distance: number;
+}
+
 export class HybridCamera {
   mode: CameraMode = 'tabletop';
 
@@ -160,35 +167,18 @@ export class HybridCamera {
   }
 
   /** Enables or disables Minecraft Creative free-fly camera mode for the Level Editor. */
-  setEditorFlyMode(enabled: boolean, camera?: THREE.PerspectiveCamera): void {
+  setEditorFlyMode(enabled: boolean, grid?: VoxelGrid): void {
     if (enabled === this.editorFlyActive) return;
 
     if (enabled) {
-      if (camera) {
-        this.flyPos = {
-          x: clamp(camera.position.x, -EDITOR_FLY_MARGIN, this.boardSizeX + EDITOR_FLY_MARGIN),
-          y: clamp(camera.position.y, 2, this.boardSizeY + 32),
-          z: clamp(camera.position.z, -EDITOR_FLY_MARGIN, this.boardSizeZ + EDITOR_FLY_MARGIN),
-        };
-        camera.getWorldDirection(this.tmpLookDir);
-        if (this.tmpLookDir.lengthSq() > 1e-6) {
-          this.flyYaw = Math.atan2(this.tmpLookDir.x, this.tmpLookDir.z);
-          this.flyPitch = clamp(
-            Math.asin(clamp(this.tmpLookDir.y, -0.995, 0.995)),
-            -EDITOR_FLY_PITCH_LIMIT,
-            EDITOR_FLY_PITCH_LIMIT,
-          );
-        }
-      } else {
-        const cosP = Math.cos(this.pitch);
-        this.flyPos = {
-          x: clamp(this.target.x + Math.sin(this.yaw) * cosP * this.distance, -EDITOR_FLY_MARGIN, this.boardSizeX + EDITOR_FLY_MARGIN),
-          y: clamp(this.target.y + Math.sin(this.pitch) * this.distance, 2, this.boardSizeY + 32),
-          z: clamp(this.target.z + Math.cos(this.yaw) * cosP * this.distance, -EDITOR_FLY_MARGIN, this.boardSizeZ + EDITOR_FLY_MARGIN),
-        };
-        this.flyYaw = wrapAngle(this.yaw + Math.PI);
-        this.flyPitch = clamp(-this.pitch, -EDITOR_FLY_PITCH_LIMIT, EDITOR_FLY_PITCH_LIMIT);
-      }
+      // Start 12 voxels from the pivot toward the orbit camera, 6 up, at least 4 above the ground there.
+      const x = this.target.x + Math.sin(this.yaw) * 12;
+      const z = this.target.z + Math.cos(this.yaw) * 12;
+      let y = this.target.y + 6;
+      if (grid) y = Math.max(y, grid.getSurfaceY(x, z) + 4);
+      this.flyPos = { x, y, z };
+      this.flyYaw = wrapAngle(this.yaw + Math.PI);
+      this.flyPitch = clamp(-Math.atan2(y - this.target.y, 12), -EDITOR_FLY_PITCH_LIMIT, EDITOR_FLY_PITCH_LIMIT);
       this.editorFlyActive = true;
     } else {
       // Sync Tabletop Orbit smoothly ~24 voxels ahead of current fly position
@@ -378,6 +368,23 @@ export class HybridCamera {
     this.target.x = clamp(this.target.x + dx, 0, this.boardSizeX);
     this.target.z = clamp(this.target.z + dz, 0, this.boardSizeZ);
     this.userControlledThisTurn = true;
+  }
+
+  getOrbitView(): OrbitView {
+    return { target: { ...this.target }, yaw: this.yaw, pitch: this.pitch, distance: this.distance };
+  }
+
+  setOrbitView(view: OrbitView): void {
+    this.target = {
+      x: clamp(view.target.x, 0, this.boardSizeX),
+      y: clamp(view.target.y, 2, Math.max(8, this.boardSizeY - 8)),
+      z: clamp(view.target.z, 0, this.boardSizeZ),
+    };
+    this.yaw = view.yaw;
+    this.pitch = view.pitch;
+    this.distance = clamp(view.distance, this.minDistance, this.maxDistance);
+    this.orbitLift = 0;
+    this.userControlledThisTurn = false;
   }
 
   getTarget(): Vec3 {

@@ -19,7 +19,7 @@ import { EditorRenderer } from './render/EditorRenderer';
 import { EffectsRenderer } from './render/EffectsRenderer';
 import { getFlagPalette } from './render/FlagCanvas';
 import { DEATH_EYES_SECONDS, GraveField, type GraveLook } from './render/GraveField';
-import { HybridCamera } from './render/HybridCamera';
+import { HybridCamera, type OrbitView } from './render/HybridCamera';
 import { RenderInterpolator } from './render/RenderInterpolator';
 import { NameplateSprite } from './render/NameplateSprite';
 import { EditorSession } from './sim/editor/EditorSession';
@@ -286,11 +286,10 @@ function bootstrap(): void {
   let editorSculpting = false;
   let pointerOverCanvas = false;
   let editorCreativeFly = false;
+  let editorReturnView: { session: EditorSession; view: OrbitView } | null = null;
   let editorFastFly = false;
   let wSprintActive = false;
   let lastWTapMs = 0;
-  let creativeRadius = 0;
-  let orbitRadius = 3;
   let pointerLockedAtMs = 0;
   let creativeHoldButton: 0 | 2 | null = null;
   let creativeRepeatTimer = 0;
@@ -566,16 +565,12 @@ function bootstrap(): void {
     wSprintActive = false;
 
     if (enabled) {
-      orbitRadius = editorSession.radius;
-      editorSession.radius = creativeRadius;
       editorCreativeFly = true;
-      hybridCamera.setEditorFlyMode(true, diorama.camera);
+      hybridCamera.setEditorFlyMode(true, editorSession.grid);
     } else {
-      creativeRadius = editorSession.radius;
-      editorSession.radius = orbitRadius;
       editorCreativeFly = false;
       exitPointerLockSafe();
-      hybridCamera.setEditorFlyMode(false, diorama.camera);
+      hybridCamera.setEditorFlyMode(false);
     }
     editorHoverHit = null;
   };
@@ -594,7 +589,7 @@ function bootstrap(): void {
       hybridCamera.setEditorFlyMode(false);
       hybridCamera.recenter(center);
       hybridCamera.update(diorama.camera, null, editorSession.grid, 0);
-      hybridCamera.setEditorFlyMode(true, diorama.camera);
+      hybridCamera.setEditorFlyMode(true, editorSession.grid);
     } else {
       hybridCamera.recenter(center);
     }
@@ -1714,8 +1709,6 @@ function bootstrap(): void {
     wSprintActive = false;
     creativeHoldButton = null;
     creativeRepeatTimer = 0;
-    orbitRadius = clamp(activeEditor.radius || 3, 1, 10);
-    creativeRadius = 0;
 
     ensureBoardSize(activeEditor.mapSize, activeEditor.waterLevel);
     diorama.mesher.setBiome(activeEditor.biome);
@@ -1730,7 +1723,12 @@ function bootstrap(): void {
     hybridCamera.setEditorFlyMode(false);
     hybridCamera.setMode('tabletop');
     hybridCamera.setMinDistance(EDITOR_MIN_CAMERA_DIST);
-    hybridCamera.recenter(editorHomeTarget());
+    if (editorReturnView?.session === activeEditor) {
+      hybridCamera.setOrbitView(editorReturnView.view);
+    } else {
+      hybridCamera.recenter(editorHomeTarget());
+    }
+    editorReturnView = null;
 
     editorRenderer.setVisible(true);
     editorRenderer.updateBlockCursor(false, null, null, activeEditor.material);
@@ -2438,11 +2436,6 @@ function bootstrap(): void {
       if (!editorSession) return;
       const next = clamp(Math.round(radius), 0, 10);
       editorSession.radius = next;
-      if (editorCreativeFly) {
-        creativeRadius = next;
-      } else {
-        orbitRadius = next;
-      }
     },
     onSelectMaterial: (material) => {
       if (!editorSession) return;
@@ -2553,8 +2546,9 @@ function bootstrap(): void {
       if (appMode !== 'editor') return;
       // Importing replaces the session: never silently discard unsaved edits
       confirmLeaveEditor(() => {
+        const keepRadius = editorSession?.radius ?? 0;
         editorSession = EditorSession.fromCustomMap(imported.map, imported.grid);
-        editorSession.radius = editorCreativeFly ? creativeRadius : orbitRadius;
+        editorSession.radius = keepRadius;
         refreshSetupCustomMaps(selectedSetupCustomMapId);
         refreshEditorBoard();
         editorOverlay.showToast(`Imported "${imported.map.name}"!`);
@@ -2563,6 +2557,9 @@ function bootstrap(): void {
     onPlayMap: () => {
       if (!editorSession) return;
       editorSession.commitStroke();
+      editorCreativeFly = false;
+      hybridCamera.setEditorFlyMode(false);
+      editorReturnView = { session: editorSession, view: hybridCamera.getOrbitView() };
       if (!editorSession.hasPlayableDryLand(2)) {
         editorOverlay.showToast('Add dry terrain above water level before playing!', true);
         return;
@@ -3199,21 +3196,11 @@ function bootstrap(): void {
       if (e.code === 'BracketLeft') {
         const next = clamp(editorSession.radius - 1, 0, 10);
         editorSession.radius = next;
-        if (editorCreativeFly) {
-          creativeRadius = next;
-        } else {
-          orbitRadius = next;
-        }
         return;
       }
       if (e.code === 'BracketRight') {
         const next = clamp(editorSession.radius + 1, 0, 10);
         editorSession.radius = next;
-        if (editorCreativeFly) {
-          creativeRadius = next;
-        } else {
-          orbitRadius = next;
-        }
         return;
       }
 
@@ -3982,6 +3969,9 @@ function bootstrap(): void {
         editorCreativeFly,
         pointerLocked,
         fastFlyActive,
+        pointerLocked &&
+          editorHoverHit === null &&
+          raycastEditorFromNdc(0, 0, EDITOR_RAY_MAX_DIST, false) !== null,
       );
     } else {
       // Live 3D Setup Preview turntable

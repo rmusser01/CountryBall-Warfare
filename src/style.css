@@ -2856,6 +2856,14 @@ button.tp-head {
   transform: translateX(-50%);
 }
 
+.editor-reach-hint {
+  position: fixed;
+  top: calc(50% + 24px);
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
 .editor-fly-prompt {
   position: fixed;
   top: 62px;

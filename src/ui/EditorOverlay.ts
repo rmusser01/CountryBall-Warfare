@@ -248,6 +248,7 @@ export class EditorOverlay {
   private controlsHintEl!: HTMLSpanElement;
   private crosshairEl!: HTMLDivElement;
   private flyPromptEl!: HTMLDivElement;
+  private reachHintEl!: HTMLDivElement;
   private hotbarEl!: HTMLDivElement;
   private readonly hotbarButtons = new Map<VoxelMaterial, HTMLButtonElement>();
   private readonly hotbarSwatches = new Map<VoxelMaterial, HTMLSpanElement>();
@@ -881,6 +882,11 @@ export class EditorOverlay {
     this.flyPromptEl.textContent = 'Creative Fly · Click viewport to fly & build · [V] Tabletop Orbit';
     this.flyPromptEl.style.display = 'none';
 
+    this.reachHintEl = document.createElement('div');
+    this.reachHintEl.className = 'editor-reach-hint hud-outline';
+    this.reachHintEl.textContent = 'Out of reach — fly closer';
+    this.reachHintEl.style.display = 'none';
+
     // Bottom 6-slot Minecraft Material Hotbar
     this.hotbarEl = document.createElement('div');
     this.hotbarEl.className = 'editor-hotbar';
@@ -921,6 +927,7 @@ export class EditorOverlay {
     this.hotbarEl.appendChild(this.hotbarMetaEl);
 
     wrap.appendChild(this.crosshairEl);
+    wrap.appendChild(this.reachHintEl);
     wrap.appendChild(this.flyPromptEl);
     wrap.appendChild(this.hotbarEl);
     return wrap;
@@ -987,6 +994,7 @@ export class EditorOverlay {
     creativeFly = false,
     pointerLocked = false,
     fastFly = false,
+    outOfReach = false,
   ): void {
     // Top bar: Map Name, Creative Fly mode & Undo/Redo counts
     const activeEl = (document as { activeElement?: unknown }).activeElement;
@@ -998,6 +1006,7 @@ export class EditorOverlay {
     this.flyModeBtn.textContent = creativeFly ? '✈ Creative [V]' : 'Orbit [V]';
 
     this.crosshairEl.style.display = creativeFly && pointerLocked ? 'block' : 'none';
+    this.reachHintEl.style.display = creativeFly && pointerLocked && outOfReach ? 'block' : 'none';
     this.flyPromptEl.style.display = creativeFly && !pointerLocked ? 'block' : 'none';
     this.hotbarEl.style.display = creativeFly ? 'flex' : 'none';
 

@@ -1,12 +1,6 @@
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import * as THREE from 'three';
-import {
-  EffectsRenderer,
-  emberLook,
-  FIRE_SMOLDER_SECONDS,
-  gasCloudOpacityScale,
-  MAX_FIRE_SMOKE_PUFFS,
-} from '../../src/render/EffectsRenderer';
+import { EffectsRenderer, gasCloudOpacityScale } from '../../src/render/EffectsRenderer';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
   GRID_X,
@@ -593,25 +587,17 @@ describe('EffectsRenderer', () => {
       (c) => c.name.startsWith('gas-cloud-') && c.visible,
     ) as THREE.Group;
     expect(cloud).toBeDefined();
-    expect(cloud.scale.y / cloud.scale.x).toBeCloseTo(GAS_CLOUD_VERTICAL_SCALE, 3);
-    // World-space shell edge is exactly the damage ellipsoid, whatever the pulse is
-    expect(cloud.scale.x).not.toBeCloseTo(5.5, 2);
-    const shellMesh = cloud.children.find((c) => c.name === 'gas-cloud-shell') as THREE.Mesh;
-    expect(cloud.scale.x * shellMesh.scale.x).toBeCloseTo(5.5, 3);
-    expect(cloud.scale.y * shellMesh.scale.y).toBeCloseTo(5.5 * GAS_CLOUD_VERTICAL_SCALE, 3);
-    expect(cloud.scale.z * shellMesh.scale.z).toBeCloseTo(5.5, 3);
+    expect(cloud.scale.x).toBeCloseTo(5.5, 3);
+    expect(cloud.scale.y).toBeCloseTo(5.5 * GAS_CLOUD_VERTICAL_SCALE, 3);
+    expect(cloud.scale.z).toBeCloseTo(5.5, 3);
+    expect(cloud.children.length).toBe(1);
+    const shellMesh = cloud.children[0] as THREE.Mesh;
+    expect(shellMesh.name).toBe('gas-cloud-shell');
+    expect(shellMesh.scale.x).toBe(1);
+    expect(shellMesh.scale.y).toBe(1);
+    expect(shellMesh.scale.z).toBe(1);
     // Visible from inside the cloud
     expect((shellMesh.material as THREE.Material).side).toBe(THREE.BackSide);
-    const inner = (cloud.children[0] as THREE.Mesh).material as THREE.MeshBasicMaterial;
-    expect(inner.opacity).toBeCloseTo(0.36 * 0.6);
-    const shells = cloud.children.filter((c) => c.name === 'gas-cloud-shell');
-    expect(shells.length).toBe(1);
-    expect(shells[0].position.length()).toBe(0);
-    // no lobe pokes outside the damage ellipsoid
-    for (const c of cloud.children) {
-      if (c.name === 'gas-cloud-shell') continue;
-      expect(c.position.length() + c.scale.x).toBeLessThanOrEqual(1.0001);
-    }
   });
 
   it('each gas cloud shell fades with its own turns left', () => {
@@ -793,24 +779,16 @@ describe('EffectsRenderer', () => {
     const hazardGroup = fx.group.getObjectByName('hazards') as THREE.Group;
     expect(hazardGroup).toBeDefined();
 
-    const visibleEmbersFog = hazardGroup.children.filter(
-      (c) => c.name.startsWith('fire-ember-') && c.visible,
-    );
     const visibleCloudsFog = hazardGroup.children.filter(
       (c) => c.name.startsWith('gas-cloud-') && c.visible,
     );
-    expect(visibleEmbersFog.length).toBe(1);
     expect(visibleCloudsFog.length).toBe(1);
 
     // Sync with viewerTeam = null (no fog gating -> both visible)
     fx.syncEntities(engine, 1.2, false, null);
-    const visibleEmbersAll = hazardGroup.children.filter(
-      (c) => c.name.startsWith('fire-ember-') && c.visible,
-    );
     const visibleCloudsAll = hazardGroup.children.filter(
       (c) => c.name.startsWith('gas-cloud-') && c.visible,
     );
-    expect(visibleEmbersAll.length).toBe(2);
     expect(visibleCloudsAll.length).toBe(2);
 
     // Assert ZERO PointLights anywhere inside effects.group
@@ -825,6 +803,7 @@ describe('EffectsRenderer', () => {
     // clear() hides all pooled hazards
     fx.clear();
     expect(hazardGroup.children.some((c) => c.visible)).toBe(false);
+    expect(fx.particles.liveCounts()).toEqual({ fire: 0, smoke: 0, gas: 0 });
 
     expect(() => fx.dispose()).not.toThrow();
     expect(() => fx.dispose()).not.toThrow();
@@ -862,7 +841,9 @@ describe('EffectsRenderer', () => {
     expect(vfxGroup.getObjectByName('uppercut-ring')).toBeDefined();
     expect(vfxGroup.getObjectByName('poke-ring')).toBeDefined();
     expect(vfxGroup.getObjectByName('battle-axe-cleave')).toBeDefined();
-    expect(vfxGroup.getObjectByName('fire-shatter-flash')).toBeDefined();
+    const live = fx.particles.liveCounts();
+    expect(live.fire).toBeGreaterThan(0);
+    expect(live.gas).toBeGreaterThan(0);
     expect(vfxGroup.getObjectByName('gas-release-ring')).toBeDefined();
     expect(vfxGroup.getObjectByName('fire-tick-spark')).toBeDefined();
     expect(vfxGroup.getObjectByName('poison-tick-bubble')).toBeDefined();
@@ -891,75 +872,21 @@ describe('EffectsRenderer', () => {
     });
   };
 
-  it('emberLook burns, then smolders out in the last second', () => {
-    expect(FIRE_SMOLDER_SECONDS).toBe(1.0);
-    for (let t = 0; t <= 10; t += 0.37) {
-      const burning = emberLook(4, t, 0);
-      expect(burning.smoldering).toBe(false);
-      expect(burning.flameScale).toBeGreaterThan(0.3);
-      const smolder = emberLook(0.5, t, 0);
-      expect(smolder.smoldering).toBe(true);
-      expect(smolder.flameScale).toBeLessThan(burning.flameScale);
-      expect(emberLook(0, t, 0).flameScale).toBe(0);
-      for (const life of [6.35, 4, 1, 0.5, 0.01, 0]) {
-        const look = emberLook(life, t, 3);
-        expect(Number.isFinite(look.flameScale)).toBe(true);
-        expect(Number.isFinite(look.glowOpacity)).toBe(true);
-      }
-    }
-  });
-
-  it('each pooled ember draws 3 flame layers and a ground glow', () => {
-    const engine = new MatchEngine(createTestConfig(), createFlatGrid(14));
+  it('fire shatter bursts particles that burn out', () => {
     const fx = new EffectsRenderer();
-    pushEmber(engine, 'e0', { x: 40, y: 15.1, z: 40 });
-    fx.syncEntities(engine, 1, false, null);
-    const hazards = fx.group.getObjectByName('hazards') as THREE.Group;
-    const ember = hazards.getObjectByName('fire-ember-0') as THREE.Group;
-    expect(ember).toBeInstanceOf(THREE.Group);
-    expect(ember.visible).toBe(true);
-    expect(ember.children.filter((c) => c.name === 'fire-flame-layer').length).toBe(3);
-    expect(ember.children.filter((c) => c.name === 'fire-ground-glow').length).toBe(1);
-    fx.dispose();
-  });
-
-  it('the ground glow is only shown under grounded embers', () => {
-    const engine = new MatchEngine(createTestConfig(), createFlatGrid(14));
-    const fx = new EffectsRenderer();
-    pushEmber(engine, 'e0', { x: 40, y: 20, z: 40 });
-    pushEmber(engine, 'e1', { x: 44, y: 15.1, z: 40 });
-    (engine.fireEmbers[0] as { grounded: boolean }).grounded = false;
-    fx.syncEntities(engine, 1, false, null);
-    const hazards = fx.group.getObjectByName('hazards') as THREE.Group;
-    const glowOf = (n: string) =>
-      (hazards.getObjectByName(n) as THREE.Group).children.find(
-        (c) => c.name === 'fire-ground-glow',
-      )!;
-    expect(glowOf('fire-ember-0').visible).toBe(false);
-    expect(glowOf('fire-ember-1').visible).toBe(true);
-    fx.dispose();
-  });
-
-  it('fire shatter throws a fireball, 10–16 droplets, a smoke plume and a ring, then cleans up', () => {
-    const fx = new EffectsRenderer();
-    const vfxGroup = fx.group.getObjectByName('transient-vfx') as THREE.Group;
-    const named = (name: string) => vfxGroup.children.filter((c) => c.name === name).length;
-
     fx.handleEvents([{ type: 'FIRE_SHATTER', pos: { x: 50, y: 16, z: 50 }, count: 6 }]);
-    expect(named('fire-shatter-flash')).toBe(1);
-    expect(named('fire-shatter-droplet')).toBe(10);
-    expect(named('fire-shatter-smoke')).toBe(3);
-    expect(named('fire-shatter-ring')).toBe(1);
+    const live = fx.particles.liveCounts();
+    expect(live.fire).toBeGreaterThanOrEqual(80);
+    expect(live.smoke).toBeGreaterThanOrEqual(10);
 
-    fx.handleEvents([{ type: 'FIRE_SHATTER', pos: { x: 60, y: 16, z: 50 }, count: 30 }]);
-    expect(named('fire-shatter-droplet')).toBe(26);
-
-    for (let i = 0; i < 40; i++) fx.update(0.1);
-    expect(vfxGroup.children.length).toBe(0);
+    for (let i = 0; i < 30; i++) fx.update(0.1);
+    const after = fx.particles.liveCounts();
+    expect(after.fire).toBe(0);
+    expect(after.smoke).toBe(0);
     fx.dispose();
   });
 
-  it('fire smoke stays under the cap and never comes from fog-hidden fire', () => {
+  it('hazard particles never come from fog-hidden fire or gas, a pause emits nothing, and a viewer change clears them', () => {
     const run = (opts: { paused?: boolean; fogged?: boolean }) => {
       const config = createTestConfig();
       config.fogOfWar = true;
@@ -975,37 +902,48 @@ describe('EffectsRenderer', () => {
           opts.fogged ? { x: 96, y: 16, z: 96 } : { x: 30 + i * 2, y: 15.1, z: 40 },
         );
       }
+      (engine.gasClouds as unknown as object[]).push({
+        id: 'g0',
+        ownerTeamIndex: 0,
+        pos: opts.fogged ? { x: 96, y: 16, z: 96 } : { x: 40, y: 16, z: 40 },
+        radius: 5.5,
+        life: 2.8,
+        maxLife: 3.2,
+        affectedUnitIds: [],
+        turnEndsLeft: 4,
+      });
       const fx = new EffectsRenderer();
-      const vfxGroup = fx.group.getObjectByName('transient-vfx') as THREE.Group;
-      const seen = new Set<THREE.Object3D>();
-      const sources = new Set<number>();
-      let maxLive = 0;
       let time = 1;
       for (let frame = 0; frame < 120; frame++) {
+        fx.syncEntities(engine, time, false, 0);
         fx.update(opts.paused ? 0 : 1 / 60);
         time += 1 / 60;
-        fx.syncEntities(engine, time, false, opts.fogged ? 0 : null);
-        const puffs = vfxGroup.children.filter((c) => c.name === 'fire-smoke-puff');
-        maxLive = Math.max(maxLive, puffs.length);
-        for (const puff of puffs) {
-          if (seen.has(puff)) continue;
-          seen.add(puff);
-          sources.add(Math.round((puff.position.x - 30) / 2));
-        }
       }
-      fx.dispose();
-      return { maxLive, spawned: seen.size, sources: sources.size };
+      return { fx, engine, time };
     };
 
+    const fogged = run({ fogged: true });
+    expect(fogged.fx.particles.liveCounts()).toEqual({ fire: 0, smoke: 0, gas: 0 });
+    fogged.fx.dispose();
+
+    const paused = run({ paused: true });
+    expect(paused.fx.particles.liveCounts()).toEqual({ fire: 0, smoke: 0, gas: 0 });
+    paused.fx.dispose();
+
     const live = run({});
-    expect(live.maxLive).toBeGreaterThan(0);
-    expect(live.maxLive).toBeLessThanOrEqual(MAX_FIRE_SMOKE_PUFFS);
-    expect(live.sources).toBeGreaterThan(10);
+    const counts = live.fx.particles.liveCounts();
+    expect(counts.fire).toBeGreaterThan(0);
+    expect(counts.smoke).toBeGreaterThan(0);
+    expect(counts.gas).toBeGreaterThan(0);
 
-    expect(run({ paused: true }).spawned).toBe(0);
-    expect(run({ fogged: true }).spawned).toBe(0);
+    // Hot-seat handover to the all-seeing viewer prewarms the gas at once, before any update.
+    live.fx.syncEntities(live.engine, live.time, false, null);
+    expect(live.fx.particles.liveCounts().gas).toBeGreaterThan(100); // ~264 spawned, minus the part inside solid ground
+
+    live.fx.syncEntities(live.engine, live.time, false, 1);
+    expect(live.fx.particles.liveCounts()).toEqual({ fire: 0, smoke: 0, gas: 0 });
+    live.fx.dispose();
   });
-
 
   it('syncs all 5 critter kinds in critterGroup, animates flying hussar wings, and respects fog of war', () => {
     const grid = createFlatGrid(14);

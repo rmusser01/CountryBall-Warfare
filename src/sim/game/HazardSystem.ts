@@ -38,7 +38,7 @@ const EMBER_SURFACE_CLEARANCE = 0.1;
 const EMBER_GROUND_PROBE = 0.2;
 const EMBER_BURN_UPWARD_IMPULSE = 4.0;
 const EMBER_LIFETIME_JITTER = 0.35;
-const GAS_WIND_DRIFT_FACTOR = 0.12;
+export const GAS_WIND_DRIFT_FACTOR = 0.12;
 const POISON_HURT_TIMER = 0.6;
 
 export interface GasCloudCredit {

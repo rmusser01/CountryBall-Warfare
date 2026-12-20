@@ -14,7 +14,7 @@ import {
   type RoomStatePayload,
   type ServerMessage,
 } from '../../src/net/Protocol';
-import type { MatchConfig, SimEvent, UnitState } from '../../src/sim/game/Types';
+import type { DisasterState, MatchConfig, SimEvent, UnitState } from '../../src/sim/game/Types';
 
 function makeUnit(overrides: Partial<UnitState> = {}): UnitState {
   return {
@@ -81,6 +81,7 @@ function makeSnapshot(overrides: Partial<FilteredMatchSnapshot> = {}): FilteredM
     fireEmbers: [],
     gasClouds: [],
     critters: [],
+    disasters: [],
     activeTeamIndex: 0,
     activeUnitId: 'u1',
     turnTimer: 42.5,
@@ -130,6 +131,7 @@ function makeRoomStatePayload(overrides: Partial<RoomStatePayload> = {}): RoomSt
       crateIntervalTurns: 2,
       fogOfWar: true,
       fogVisionRadius: 34,
+      superWeapons: 'crates',
     },
     customMapSummary: null,
     teamSlots: [
@@ -1038,5 +1040,166 @@ describe('snapshot radarScan validation', () => {
     const snap = makeSnapshot() as unknown as Record<string, unknown>;
     delete snap.radarScan;
     expect(parseServerMessage(JSON.stringify({ type: 'match_tick', tick: 10, snapshot: snap, events: [] })).ok).toBe(false);
+  });
+});
+
+describe('Wave 4 disaster & event protocol validation', () => {
+  const validDisaster: DisasterState = {
+    id: 'disaster_1',
+    kind: 'bomb_500kg',
+    ownerId: 'u1',
+    ownerTeamIndex: 0,
+    phase: 'embedded',
+    timer: 0.75,
+    age: 1.5,
+    target: { x: 40, y: 16, z: 40 },
+    pos: { x: 40, y: 16.5, z: 40 },
+    vel: { x: 0, y: 0, z: 0 },
+    slamsLeft: 0,
+    tickTimer: 0,
+    meteorsLeft: 0,
+    meteorTargets: [],
+    remainingCap: {},
+    burnCooldowns: {},
+    carveFloorY: 0,
+  };
+
+  it('validates snapshot disasters array and rejects malformed disaster entries', () => {
+    const okTick = parseServerMessage(
+      JSON.stringify({
+        type: 'match_tick',
+        tick: 12,
+        snapshot: makeSnapshot({ disasters: [validDisaster] }),
+        events: [],
+      }),
+    );
+    expect(okTick.ok).toBe(true);
+
+    const badKind = parseServerMessage(
+      JSON.stringify({
+        type: 'match_tick',
+        tick: 12,
+        snapshot: makeSnapshot({ disasters: [{ ...validDisaster, kind: 'tsunami' } as never] }),
+        events: [],
+      }),
+    );
+    expect(badKind.ok).toBe(false);
+
+    const badPhase = parseServerMessage(
+      JSON.stringify({
+        type: 'match_tick',
+        tick: 12,
+        snapshot: makeSnapshot({ disasters: [{ ...validDisaster, phase: 'orbiting' } as never] }),
+        events: [],
+      }),
+    );
+    expect(badPhase.ok).toBe(false);
+  });
+
+  it('validates all 6 Wave 4 SimEvents and rejects malformed payloads', () => {
+    const validEvents: SimEvent[] = [
+      { type: 'DISASTER_WARNING', kind: 'orbital_laser', pos: { x: 20, y: 16, z: 20 }, ownerTeamIndex: 0 },
+      { type: 'OBELISK_SLAM', pos: { x: 22, y: 16, z: 22 } },
+      { type: 'EARTHQUAKE_TICK', intensity: 1 },
+      { type: 'NUKE_DETONATED', waterLevel: 9.5, teamIndex: 1 },
+      { type: 'LASER_TICK', pos: { x: 24, y: 14, z: 24 }, topY: 16 },
+      { type: 'BOMB_EMBEDDED', pos: { x: 26, y: 16, z: 26 } },
+    ];
+    const okRes = parseServerMessage(
+      JSON.stringify({
+        type: 'match_tick',
+        tick: 13,
+        snapshot: makeSnapshot(),
+        events: validEvents,
+      }),
+    );
+    expect(okRes.ok).toBe(true);
+
+    // Malformed DISASTER_WARNING (bad kind)
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'match_tick',
+          tick: 14,
+          snapshot: makeSnapshot(),
+          events: [{ type: 'DISASTER_WARNING', kind: 'invalid', pos: { x: 1, y: 2, z: 3 }, ownerTeamIndex: 0 }],
+        }),
+      ).ok,
+    ).toBe(false);
+
+    // Malformed NUKE_DETONATED (missing waterLevel)
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'match_tick',
+          tick: 15,
+          snapshot: makeSnapshot(),
+          events: [{ type: 'NUKE_DETONATED', teamIndex: 0 }],
+        }),
+      ).ok,
+    ).toBe(false);
+
+    // Malformed EARTHQUAKE_TICK (missing intensity)
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'match_tick',
+          tick: 16,
+          snapshot: makeSnapshot(),
+          events: [{ type: 'EARTHQUAKE_TICK' }],
+        }),
+      ).ok,
+    ).toBe(false);
+  });
+
+  it('parses fire_super_strike action and validates superWeapons in room config & room_state', () => {
+    const okAction = parseClientMessage(
+      JSON.stringify({
+        type: 'action',
+        kind: 'fire_super_strike',
+        target: { x: 40, y: 16, z: 42 },
+      }),
+    );
+    expect(okAction).toEqual({
+      ok: true,
+      msg: { type: 'action', kind: 'fire_super_strike', target: { x: 40, y: 16, z: 42 } },
+    });
+
+    const badAction = parseClientMessage(
+      JSON.stringify({
+        type: 'action',
+        kind: 'fire_super_strike',
+        target: { x: 40, y: 'bad', z: 42 },
+      }),
+    );
+    expect(badAction.ok).toBe(false);
+
+    const okPatch = parseClientMessage(
+      JSON.stringify({ type: 'update_room_config', superWeapons: 'sandbox' }),
+    );
+    expect(okPatch).toEqual({
+      ok: true,
+      msg: { type: 'update_room_config', superWeapons: 'sandbox' },
+    });
+
+    const badPatch = parseClientMessage(
+      JSON.stringify({ type: 'update_room_config', superWeapons: 'chaos' }),
+    );
+    expect(badPatch.ok).toBe(false);
+
+    const validRoom = makeRoomStatePayload();
+    const okRoomState = parseServerMessage(
+      JSON.stringify({ type: 'room_state', ...validRoom }),
+    );
+    expect(okRoomState.ok).toBe(true);
+
+    const badRoomState = parseServerMessage(
+      JSON.stringify({
+        type: 'room_state',
+        ...validRoom,
+        configSummary: { ...validRoom.configSummary, superWeapons: 'invalid' },
+      }),
+    );
+    expect(badRoomState.ok).toBe(false);
   });
 });

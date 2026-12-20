@@ -2054,6 +2054,9 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
       get activeCritters() {
         return engine.activeCritters;
       },
+      get activeDisasters() {
+        return engine.activeDisasters;
+      },
       get bridgeUsedThisTurn() {
         return engine.bridgeUsedThisTurn;
       },
@@ -2107,6 +2110,9 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
       },
       getCritterFocusPoint() {
         return engine.getCritterFocusPoint();
+      },
+      getDisasterFocusPoint() {
+        return engine.getDisasterFocusPoint();
       },
       validateTeleportTarget(hitPoint, hitNormal, viewerTeam) {
         return engine.validateTeleportTarget(hitPoint, hitNormal, viewerTeam);
@@ -2430,6 +2436,116 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
     expect(slot().classList.contains('locked')).toBe(true);
     expect(slot().disabled).toBe(true);
     hud.dispose();
+  });
+
+  it('MatchHud renders SUPER tag, Crate only tooltips, super-strike banners, and disables FPS Aim for placement supers', () => {
+    const root = new FakeElement('div');
+    const hud = new MatchHud(root as unknown as HTMLElement, {
+      onSelectWeapon: vi.fn(),
+      onToggleCamera: vi.fn(),
+      onToggleFps: vi.fn(),
+      onSkipTurn: vi.fn(),
+      onOpenPause: vi.fn(),
+      onToggleMute: vi.fn(),
+    });
+
+    const cratesEngine = new MatchEngine(makeTestConfig({ superWeapons: 'crates' }));
+    for (let i = 0; i < 120 && cratesEngine.phase !== 'ACTING'; i++) {
+      cratesEngine.step(
+        { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false },
+        1 / 60,
+      );
+    }
+
+    hud.update(cratesEngine, 'tabletop', false);
+
+    const superIds = ['obelisk', 'orbital_laser', 'bomb_500kg', 'meteor_barrage', 'earthquake', 'nuke'] as const;
+    for (const id of superIds) {
+      const btn = findAll(root, (el) => el.classList.contains('arsenal-item')).find(
+        (el) => el.dataset.weaponId === id,
+      )!;
+      expect(btn).toBeDefined();
+      const tag = btn.find((el) => el.classList.contains('aitem-super-tag'));
+      expect(tag).toBeDefined();
+      expect(tag!.textContent).toBe('SUPER');
+      expect(btn.title).toBe('Crate only');
+    }
+
+    // In Sandbox mode, teams start with 1 of each super weapon -> normal name — tip title
+    const sandboxEngine = new MatchEngine(makeTestConfig({ superWeapons: 'sandbox' }));
+    for (let i = 0; i < 120 && sandboxEngine.phase !== 'ACTING'; i++) {
+      sandboxEngine.step(
+        { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false },
+        1 / 60,
+      );
+    }
+    hud.update(sandboxEngine, 'tabletop', false);
+
+    for (const id of superIds) {
+      const btn = findAll(root, (el) => el.classList.contains('arsenal-item')).find(
+        (el) => el.dataset.weaponId === id,
+      )!;
+      expect(btn.title).not.toBe('Crate only');
+      expect(btn.title).toContain(' — ');
+    }
+
+    // Placement banners and disabled FPS Aim button for obelisk, orbital_laser, bomb_500kg
+    const promptEl = root.find((el) => el.classList.contains('hud-airstrike-prompt'))!;
+    const fpsBtn = root.find(
+      (el) => el.tagName === 'BUTTON' && el.textContent.includes('FPS Aim'),
+    )!;
+    expect(fpsBtn).toBeDefined();
+
+    const expectedBanners: ReadonlyArray<[typeof superIds[number], string]> = [
+      ['obelisk', 'MARBLE OBELISK · Click to drop'],
+      ['orbital_laser', 'ORBITAL LASER · Click to lock target'],
+      ['bomb_500kg', '500KG BOMB · Click to call in strike'],
+    ];
+    for (const [weaponId, banner] of expectedBanners) {
+      sandboxEngine.selectedWeapon = weaponId;
+      hud.update(sandboxEngine, 'tabletop', false);
+      expect(promptEl.style.display).toBe('block');
+      expect(promptEl.textContent).toBe(banner);
+      expect(fpsBtn.disabled).toBe(true);
+    }
+
+    // Switching back to bazooka re-enables FPS Aim
+    sandboxEngine.selectedWeapon = 'bazooka';
+    hud.update(sandboxEngine, 'tabletop', false);
+    expect(fpsBtn.disabled).toBe(false);
+
+    hud.dispose();
+  });
+
+  it('SetupOverlay Super Weapons selector defaults to crates, switches to off/sandbox, persists into config, and blurs on click', () => {
+    const parent = new FakeElement('div');
+    const setup = new SetupOverlay(parent as unknown as HTMLElement, {
+      onPreviewChange: vi.fn(),
+      onStartMatch: vi.fn(),
+    });
+
+    const cratesBtn = parent.find((el) => el.dataset.superWeapons === 'crates')!;
+    const offBtn = parent.find((el) => el.dataset.superWeapons === 'off')!;
+    const sandboxBtn = parent.find((el) => el.dataset.superWeapons === 'sandbox')!;
+
+    expect(cratesBtn).toBeDefined();
+    expect(offBtn).toBeDefined();
+    expect(sandboxBtn).toBeDefined();
+    expect(cratesBtn.classList.contains('active')).toBe(true);
+    expect(setup.getCurrentConfig().superWeapons).toBe('crates');
+
+    sandboxBtn.click();
+    expect(sandboxBtn.blurCount).toBe(1);
+    expect(sandboxBtn.classList.contains('active')).toBe(true);
+    expect(cratesBtn.classList.contains('active')).toBe(false);
+    expect(setup.getCurrentConfig().superWeapons).toBe('sandbox');
+
+    offBtn.click();
+    expect(offBtn.blurCount).toBe(1);
+    expect(offBtn.classList.contains('active')).toBe(true);
+    expect(setup.getCurrentConfig().superWeapons).toBe('off');
+
+    setup.dispose();
   });
 
 });

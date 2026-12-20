@@ -16,6 +16,7 @@ import {
   type MapSizeId,
   type MatchConfig,
   type NationShape,
+  type SuperWeaponMode,
   type TeamConfig,
   type VictorySoundId,
 } from '../sim/game/Types';
@@ -109,6 +110,22 @@ const FOG_VISION_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
   { value: 22, label: 'Tight' },
   { value: 30, label: 'Standard' },
   { value: 40, label: 'Wide' },
+];
+
+const SUPER_WEAPON_OPTIONS: ReadonlyArray<{
+  value: SuperWeaponMode;
+  label: string;
+  title: string;
+  ariaLabel?: string;
+}> = [
+  { value: 'crates', label: 'Rare Crates', title: 'Super weapons drop from rare supply crates' },
+  { value: 'off', label: 'Off', title: 'Disable super weapons' },
+  {
+    value: 'sandbox',
+    label: 'Sandbox',
+    title: 'Start with 1 of each super weapon',
+    ariaLabel: 'Sandbox — Start with 1 of each super weapon',
+  },
 ];
 
 const SHAPE_BADGES: Partial<Record<NationShape, string>> = {
@@ -248,6 +265,7 @@ export class SetupOverlay {
   private suddenDeathOneHp = false;
   private fogOfWar = true;
   private fogVisionRadius = 30;
+  private superWeapons: SuperWeaponMode = 'crates';
   private teams: TeamConfig[] = createQuickPlayTeams();
   private customMaps: CustomMapMeta[] = [];
   private selectedCustomMapId: string | null = null;
@@ -268,6 +286,7 @@ export class SetupOverlay {
   private readonly timerButtons = new Map<number, HTMLButtonElement>();
   private readonly sdButtons = new Map<number, HTMLButtonElement>();
   private readonly fogVisionButtons = new Map<number, HTMLButtonElement>();
+  private readonly superWeaponButtons = new Map<SuperWeaponMode, HTMLButtonElement>();
   private customMapsListEl!: HTMLDivElement;
   private customMapNoticeEl!: HTMLDivElement;
   private importMapInput!: HTMLInputElement;
@@ -827,6 +846,38 @@ export class SetupOverlay {
     visionField.appendChild(visionGroup);
     section.appendChild(visionField);
 
+    // Super Weapons mode selector
+    const superField = document.createElement('div');
+    superField.className = 'setup-field';
+    const superLabel = document.createElement('span');
+    superLabel.className = 'setup-label';
+    superLabel.textContent = 'Super Weapons';
+    const superGroup = document.createElement('div');
+    superGroup.className = 'pill-group';
+
+    for (const opt of SUPER_WEAPON_OPTIONS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.textContent = opt.label;
+      btn.dataset.superWeapons = opt.value;
+      btn.title = opt.title;
+      if (opt.ariaLabel) {
+        btn.setAttribute('aria-label', opt.ariaLabel);
+      }
+      btn.addEventListener('click', (e) => {
+        blurTarget(e);
+        this.superWeapons = opt.value;
+        this.syncMapAndRulesDom();
+      });
+      this.superWeaponButtons.set(opt.value, btn);
+      superGroup.appendChild(btn);
+    }
+
+    superField.appendChild(superLabel);
+    superField.appendChild(superGroup);
+    section.appendChild(superField);
+
     return section;
   }
 
@@ -1115,6 +1166,9 @@ export class SetupOverlay {
     for (const [radius, btn] of this.fogVisionButtons) {
       btn.classList.toggle('active', radius === this.fogVisionRadius);
       btn.disabled = !this.fogOfWar;
+    }
+    for (const [mode, btn] of this.superWeaponButtons) {
+      btn.classList.toggle('active', mode === this.superWeapons);
     }
   }
 
@@ -1709,6 +1763,7 @@ export class SetupOverlay {
       crateIntervalTurns: DEFAULT_CRATE_INTERVAL_TURNS,
       fogOfWar: this.fogOfWar,
       fogVisionRadius: this.fogVisionRadius,
+      superWeapons: this.superWeapons,
       teams: this.teams.map((t, idx) => {
         const names = cleanBallNames(t);
         return capTeamRoster(

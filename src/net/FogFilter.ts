@@ -10,6 +10,7 @@ import type {
   ActiveToolState,
   CrateState,
   CritterState,
+  DisasterState,
   FireEmberState,
   GasCloudState,
   MineState,
@@ -82,6 +83,18 @@ function cloneCritter(c: CritterState): CritterState {
     pos: cloneVec3(c.pos),
     vel: cloneVec3(c.vel),
     ...(c.targetPos ? { targetPos: cloneVec3(c.targetPos) } : {}),
+  };
+}
+
+function cloneDisaster(d: DisasterState, stripSecrets: boolean): DisasterState {
+  return {
+    ...d,
+    target: cloneVec3(d.target),
+    pos: cloneVec3(d.pos),
+    vel: cloneVec3(d.vel),
+    meteorTargets: stripSecrets ? [] : d.meteorTargets.map(cloneVec3),
+    remainingCap: stripSecrets ? {} : { ...d.remainingCap },
+    burnCooldowns: stripSecrets ? {} : { ...d.burnCooldowns },
   };
 }
 
@@ -210,6 +223,17 @@ export function buildTeamSnapshot(
       (c) => c.ownerTeamIndex === viewerTeamIndex || engine.fog.isPointVisible(viewerTeamIndex, c.pos),
       cloneCritter,
     ),
+    disasters: filterEntities(
+      engine.activeDisasters,
+      fogActive,
+      (d) =>
+        d.ownerTeamIndex === viewerTeamIndex ||
+        d.kind === 'earthquake' ||
+        d.kind === 'meteor_barrage' ||
+        engine.fog.isPointVisible(viewerTeamIndex, d.pos) ||
+        engine.fog.isPointVisible(viewerTeamIndex, d.target),
+      (d) => cloneDisaster(d, fogActive),
+    ),
     activeTeamIndex: engine.activeTeamIndex,
     activeUnitId:
       fogActive &&
@@ -278,6 +302,15 @@ function isSimEventRevealed(
       return engine.fog.isPointVisible(viewerTeam, ev.pos);
     case 'BUFF_ACTIVATED':
       return ev.teamIndex === viewerTeam || engine.fog.isPointVisible(viewerTeam, ev.pos);
+    case 'DISASTER_WARNING':
+      return ev.ownerTeamIndex === viewerTeam || engine.fog.isPointVisible(viewerTeam, ev.pos);
+    case 'OBELISK_SLAM':
+    case 'LASER_TICK':
+    case 'BOMB_EMBEDDED':
+      return engine.fog.isPointVisible(viewerTeam, ev.pos);
+    case 'EARTHQUAKE_TICK':
+    case 'NUKE_DETONATED':
+      return true;
     case 'SHOTGUN_TRACE':
     case 'SNIPER_TRACE':
     case 'SMG_TRACE':

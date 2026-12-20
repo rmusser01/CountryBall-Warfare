@@ -2143,6 +2143,218 @@ describe('CpuPlanner Wave 4 super weapons (placement safety, Fallout Surge, Trem
     expect(res.superStrikes.length).toBe(0);
     expect(res.fired.some((w) => ['obelisk', 'earthquake', 'nuke', 'meteor_barrage', 'orbital_laser', 'bomb_500kg'].includes(w))).toBe(false);
   });
+
+  it('strictly obeys Fog of War: hidden enemies are ignored by super selection', () => {
+    const grid = makeFlatIslandGrid(16);
+    const engine = new MatchEngine(
+      makeCpuConfig('hard', { seed: 'cpu-wave4-fow', fogOfWar: true, fogVisionRadius: 20 }),
+      grid,
+    );
+    advanceToActing(engine);
+    const active = engine.getActiveUnit()!;
+    const ally = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex)!;
+    const enemies = engine.units.filter((u) => u.alive && u.teamIndex !== active.teamIndex);
+
+    active.pos = { x: 26.5, y: UNIT_Y, z: 64.5 };
+    ally.pos = { x: 24.5, y: UNIT_Y, z: 60.5 };
+    enemies[0].pos = { x: 86.5, y: UNIT_Y, z: 64.5 };
+    enemies[1].pos = { x: 90.5, y: UNIT_Y, z: 64.5 };
+    for (const u of [active, ally, ...enemies]) {
+      u.grounded = true;
+      u.frozen = false;
+      u.vel = { x: 0, y: 0, z: 0 };
+    }
+    engine.wind = { x: 0, z: 0, strength: 0, angle: 0 };
+    engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
+    expect(engine.fog.isUnitVisibleToTeam(active.teamIndex, enemies[0])).toBe(false);
+    expect(engine.fog.isUnitVisibleToTeam(active.teamIndex, enemies[1])).toBe(false);
+
+    const team = engine.teams[active.teamIndex];
+    for (const key of Object.keys(team.ammo) as WeaponId[]) team.ammo[key] = 0;
+    const supers: WeaponId[] = ['obelisk', 'earthquake', 'nuke', 'meteor_barrage', 'orbital_laser', 'bomb_500kg'];
+    for (const id of supers) team.ammo[id] = 1;
+
+    const res = runCpuTurn(engine, new CpuPlanner());
+    expect(res.superStrikes.length).toBe(0);
+    expect(res.fired.some((w) => supers.includes(w))).toBe(false);
+    for (const id of supers) expect(team.ammo[id]).toBe(1);
+  });
+
+  it('excludes frozen enemies from super targeting and multi-enemy counts', () => {
+    // A: all enemies frozen -> no super fired
+    const a = makeSuperScenario('cpu-wave4-frozen-all', {
+      bomb_500kg: 1,
+      obelisk: 1,
+      orbital_laser: 1,
+      nuke: 1,
+      meteor_barrage: 1,
+    });
+    a.enemies[0].frozen = true;
+    a.enemies[1].frozen = true;
+    const resA = runCpuTurn(a.engine, new CpuPlanner());
+    expect(resA.superStrikes.length).toBe(0);
+    expect(resA.fired).toEqual([]);
+    expect(a.team.ammo.bomb_500kg).toBe(1);
+    expect(a.team.ammo.meteor_barrage).toBe(1);
+
+    // B: 1 frozen + 1 unfrozen -> Meteor Barrage requires 2+ unfrozen enemies, so it is refused
+    const b = makeSuperScenario('cpu-wave4-frozen-half', { meteor_barrage: 1 });
+    b.enemies[0].frozen = true;
+    b.enemies[1].frozen = false;
+    const resB = runCpuTurn(b.engine, new CpuPlanner());
+    expect(resB.fired).not.toContain('meteor_barrage');
+    expect(b.team.ammo.meteor_barrage).toBe(1);
+  });
+
+  it('isolates the 2-round super throttle per team (Team 0 firing does not throttle Team 1)', () => {
+    const planner = new CpuPlanner();
+
+    // Team 0 fires a super in Round 1
+    const r0 = makeSuperScenario('cpu-wave4-iso-t0', { bomb_500kg: 1 }, makeFlatIslandGrid(16), 1);
+    const team0Index = r0.active.teamIndex;
+    const res0 = runCpuTurn(r0.engine, planner);
+    expect(res0.fired).toContain('bomb_500kg');
+
+    // Team 1 acts in the very same Round 1 on the same planner -> NOT throttled
+    const r1 = makeSuperScenario('cpu-wave4-iso-t1', {}, makeFlatIslandGrid(16), 1);
+    r1.engine.skipTurn();
+    r1.engine.drainEvents();
+    advanceToActing(r1.engine, 10);
+    r1.engine.roundNumber = 1;
+    const t1Active = r1.engine.getActiveUnit()!;
+    expect(t1Active.teamIndex).not.toBe(team0Index);
+    const t1Ally = r1.engine.units.find((u) => u.id !== t1Active.id && u.teamIndex === t1Active.teamIndex)!;
+    const t1Enemies = r1.engine.units.filter((u) => u.alive && u.teamIndex !== t1Active.teamIndex);
+    t1Active.pos = { x: 30.5, y: UNIT_Y, z: 64.5 };
+    t1Ally.pos = { x: 22.5, y: UNIT_Y, z: 24.5 };
+    t1Enemies[0].pos = { x: 62.5, y: UNIT_Y, z: 64.5 };
+    t1Enemies[1].pos = { x: 66.5, y: UNIT_Y, z: 64.5 };
+    for (const u of [t1Active, t1Ally, ...t1Enemies]) {
+      u.grounded = true;
+      u.frozen = false;
+      u.vel = { x: 0, y: 0, z: 0 };
+    }
+    const t1Team = r1.engine.teams[t1Active.teamIndex];
+    for (const key of Object.keys(t1Team.ammo) as WeaponId[]) t1Team.ammo[key] = 0;
+    t1Team.ammo.bomb_500kg = 1;
+
+    const res1 = runCpuTurn(r1.engine, planner);
+    expect(res1.fired).toContain('bomb_500kg');
+    expect(t1Team.ammo.bomb_500kg).toBe(0);
+  });
+
+  it('rejects placement targets whose snapped column is over water', () => {
+    // Carve an open-water channel at x = 61..68 (only bedrock at y=0 < waterLevel=6)
+    const grid = makeFlatIslandGrid(16);
+    for (let z = 12; z <= 115; z++) {
+      for (let x = 61; x <= 68; x++) {
+        for (let y = 1; y <= 16; y++) grid.set(x, y, z, VoxelMaterial.AIR);
+      }
+    }
+
+    // A: two enemies on opposite shores of the water channel (14v apart -> Obelisk midpoint is over water)
+    const a = makeSuperScenario('cpu-wave4-water-centroid', { obelisk: 1 }, grid);
+    a.enemies[0].pos = { x: 57.5, y: UNIT_Y, z: 64.5 };
+    a.enemies[1].pos = { x: 71.5, y: UNIT_Y, z: 64.5 };
+    expect(grid.getSurfaceY(64.5, 64.5)).toBeLessThan(a.engine.waterLevel);
+    const resA = runCpuTurn(a.engine, new CpuPlanner());
+    expect(resA.superStrikes.length).toBe(1);
+    const strikeA = resA.superStrikes[0];
+    expect(grid.getSurfaceY(strikeA.target.x, strikeA.target.z)).toBeGreaterThanOrEqual(a.engine.waterLevel);
+
+    // B: only enemy is directly over the water channel -> refuses to drop 500KG/Obelisk into ocean
+    const b = makeSuperScenario('cpu-wave4-water-only', { bomb_500kg: 1, obelisk: 1 }, grid);
+    b.enemies[0].pos = { x: 64.5, y: UNIT_Y, z: 64.5 };
+    b.enemies[0].grounded = false;
+    b.enemies[1].alive = false;
+    b.enemies[1].hp = 0;
+    const resB = runCpuTurn(b.engine, new CpuPlanner());
+    expect(resB.superStrikes.length).toBe(0);
+    expect(b.team.ammo.bomb_500kg).toBe(1);
+    expect(b.team.ammo.obelisk).toBe(1);
+  });
+
+  it('targets the midpoint of two enemies spaced between R and 2R apart (16v for 500KG) to hit both', () => {
+    const { engine, enemies } = makeSuperScenario('cpu-wave4-2r-midpoint', { bomb_500kg: 1 });
+    // 16v apart: > 14.3v (R) so neither enemy's own position hits the other, but <= 28.6v (2R)
+    enemies[0].pos = { x: 60.5, y: UNIT_Y, z: 64.5 };
+    enemies[1].pos = { x: 76.5, y: UNIT_Y, z: 64.5 };
+
+    const res = runCpuTurn(engine, new CpuPlanner());
+    expect(res.superStrikes.length).toBe(1);
+    const strike = res.superStrikes[0];
+    expect(strike.weaponId).toBe('bomb_500kg');
+    expect(strike.target.x).toBeCloseTo(68.5, 1);
+    expect(strike.target.z).toBeCloseTo(64.5, 1);
+    for (const enemy of enemies) {
+      expect(Math.hypot(strike.target.x - enemy.pos.x, strike.target.z - enemy.pos.z)).toBeLessThan(14.3);
+    }
+  });
+
+  it('protects allies in the Obelisk vertical column even when 3D distance exceeds 8.85v', () => {
+    // A: enemy on high overhang (y=27), ally directly underneath in cave (y=11) -> 3D dist 16v > 8.85v, horiz 0v
+    const gridA = makeFlatIslandGrid(10);
+    for (let z = 58; z <= 70; z++) {
+      for (let x = 58; x <= 70; x++) {
+        gridA.set(x, 25, z, VoxelMaterial.ROCK);
+        gridA.set(x, 26, z, VoxelMaterial.ROCK);
+      }
+    }
+    const a = makeSuperScenario('cpu-wave4-obelisk-below', { obelisk: 1, bazooka: Infinity }, gridA);
+    a.active.pos = { x: 30.5, y: 11 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    a.ally.pos = { x: 62.5, y: 11 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    a.enemies[0].pos = { x: 62.5, y: 27 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    a.enemies[1].alive = false;
+    a.enemies[1].hp = 0;
+    const resA = runCpuTurn(a.engine, new CpuPlanner());
+    expect(resA.superStrikes.some((s) => s.weaponId === 'obelisk')).toBe(false);
+    expect(resA.fired).not.toContain('obelisk');
+    expect(a.team.ammo.obelisk).toBe(1);
+
+    // B: enemy on low ground (y=11), ally on adjacent tall cliff (x+4, y=27) -> 3D dist ~16.5v > 8.85v, horiz 4v
+    const gridB = makeFlatIslandGrid(10);
+    for (let z = 60; z <= 68; z++) {
+      for (let x = 65; x <= 72; x++) {
+        for (let y = 11; y <= 26; y++) gridB.set(x, y, z, VoxelMaterial.ROCK);
+      }
+    }
+    const b = makeSuperScenario('cpu-wave4-obelisk-above', { obelisk: 1, bazooka: Infinity }, gridB);
+    b.active.pos = { x: 30.5, y: 11 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    b.ally.pos = { x: 66.5, y: 27 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    b.enemies[0].pos = { x: 62.5, y: 11 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    b.enemies[1].alive = false;
+    b.enemies[1].hp = 0;
+    const resB = runCpuTurn(b.engine, new CpuPlanner());
+    expect(resB.superStrikes.some((s) => s.weaponId === 'obelisk')).toBe(false);
+    expect(resB.fired).not.toContain('obelisk');
+    expect(b.team.ammo.obelisk).toBe(1);
+  });
+
+  it('does not waste Overcharge (double_damage) before Tectonic Tremor (earthquake)', () => {
+    // Tall wall blocks bazooka LOS so earthquake (score 70) is the best offensive move while double_damage scores 85
+    const grid = makeFlatIslandGrid(16);
+    for (let z = 12; z <= 115; z++) {
+      for (let y = 17; y <= 45; y++) {
+        grid.set(82, y, z, VoxelMaterial.ROCK);
+        grid.set(83, y, z, VoxelMaterial.ROCK);
+      }
+    }
+    const { engine, active, ally, enemies, team } = makeSuperScenario(
+      'cpu-wave4-no-overcharge-quake',
+      { double_damage: 1, earthquake: 1, bazooka: Infinity },
+      grid,
+    );
+    active.pos = { x: 50.5, y: UNIT_Y, z: 64.5 };
+    ally.pos = { x: 50.5, y: UNIT_Y, z: 50.5 };
+    enemies[0].pos = { x: 114.5, y: UNIT_Y, z: 60.5 };
+    enemies[1].pos = { x: 114.5, y: UNIT_Y, z: 70.5 };
+
+    const res = runCpuTurn(engine, new CpuPlanner());
+    expect(res.fired).toContain('earthquake');
+    expect(res.fired).not.toContain('double_damage');
+    expect(team.ammo.double_damage).toBe(1);
+    expect(engine.doubleDamageUsedThisTurn).toBe(false);
+  });
 });
 
 describe('CpuPlanner think budget with many balls', () => {

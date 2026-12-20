@@ -209,7 +209,12 @@ describe('Wave 4 super weapons — fireSuperStrike', () => {
     engine.selectWeapon('obelisk');
     expect(engine.selectedWeapon).toBe('obelisk');
     expect(engine.fireSuperStrike({ x: -1, y: 17, z: 64.5 })).toBe(false);
+    expect(engine.fireSuperStrike({ x: engine.grid.sizeX, y: 17, z: 64.5 })).toBe(false);
+    expect(engine.fireSuperStrike({ x: 64.5, y: 17, z: engine.grid.sizeZ })).toBe(false);
     expect(engine.fireSuperStrike({ x: 64.5, y: 17, z: engine.grid.sizeZ + 1 })).toBe(false);
+    expect(engine.fireSuperStrike({ x: 64.5, y: -5, z: 64.5 })).toBe(false);
+    expect(engine.fireSuperStrike({ x: 64.5, y: 1e9, z: 64.5 })).toBe(false);
+    expect(engine.fireSuperStrike({ x: 64.5, y: engine.grid.sizeY + 25, z: 64.5 })).toBe(false);
     expect(engine.fireSuperStrike({ x: Number.NaN, y: 17, z: 64.5 })).toBe(false);
 
     engine.teams[active.teamIndex].ammo.obelisk = 0;

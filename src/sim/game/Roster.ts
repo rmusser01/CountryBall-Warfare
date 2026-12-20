@@ -447,6 +447,11 @@ export function registerCustomNations(defs: Readonly<Record<string, CustomCountr
   registry = defs;
 }
 
+/** Uploaded flag asset id of a registered custom nation, if any. */
+export function getCustomFlag(id: string): string | undefined {
+  return registry[id]?.flag;
+}
+
 /** Look up a nation definition by ID (built-ins plus the client registry). */
 export function getNationDef(id: string): NationDef {
   return resolveNation(id, registry);

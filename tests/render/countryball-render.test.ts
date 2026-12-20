@@ -1,6 +1,7 @@
-import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from 'vitest';
+import { assetUrl } from '../../src/net/TeamLibraryFormat';
 import * as THREE from 'three';
-import { ROSTER, getNationDef } from '../../src/sim/game/Roster';
+import { ROSTER, getNationDef, registerCustomNations } from '../../src/sim/game/Roster';
 import { EyeState, UNIT_COLLISION_RADIUS, UnitState } from '../../src/sim/game/Types';
 import {
   getBoxFlagMaterials,
@@ -701,5 +702,35 @@ describe('NameplateSprite', () => {
     plate.update(50, false, 0);
     plate.dispose();
     expect(matDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('custom country flags', () => {
+  const flag = 'a'.repeat(64) + '.png';
+  const def = { name: 'Atl', flag, accessory: 'fez' as const, quips: {} };
+  afterEach(() => registerCustomNations({}));
+
+  it('getters work without Image (node) and key caches on the flag', () => {
+    registerCustomNations({ c_atl: def });
+    const flagged = getSphereFlagTexture('c_atl');
+    expect(() => getFlatFlagTexture('c_atl')).not.toThrow();
+    expect(() => getFlagPalette('c_atl')).not.toThrow();
+    expect(getMiniFlagDataUrl('c_atl')).toBe(assetUrl(flag));
+    registerCustomNations({ c_atl: { ...def, flag: undefined } });
+    expect(getMiniFlagDataUrl('c_atl')).toMatch(/^data:/);
+    expect(getSphereFlagTexture('c_atl')).not.toBe(flagged);
+  });
+
+  it('unknown custom id gets a placeholder', () => {
+    expect(() => getSphereFlagTexture('c_missing')).not.toThrow();
+    expect(() => getMiniFlagDataUrl('c_missing')).not.toThrow();
+    expect(() => new CountryballMesh('c_missing', '#e63946').dispose()).not.toThrow();
+  });
+
+  it('builds a sphere ball for a custom id', () => {
+    registerCustomNations({ c_atl: def });
+    const mesh = new CountryballMesh('c_atl', '#e63946');
+    expect(mesh.root.getObjectByName('countryball-body')).toBeDefined();
+    mesh.dispose();
   });
 });

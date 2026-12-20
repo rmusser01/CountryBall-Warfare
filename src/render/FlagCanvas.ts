@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { getNationDef } from '../sim/game/Roster';
+import { getCustomFlag, getNationDef, isCustomNationId } from '../sim/game/Roster';
+import { assetUrl } from '../net/TeamLibraryFormat';
 
 const SPHERE_W = 512;
 const SPHERE_H = 256;
@@ -1184,20 +1185,50 @@ function drawFlagArt(
   }
 }
 
+/** Cache key: custom ids include their flag asset so a changed flag redraws. */
+function cacheKey(nationId: string): string {
+  return isCustomNationId(nationId) ? `${nationId}|${getCustomFlag(nationId) ?? ''}` : nationId;
+}
+
+/**
+ * Draw the grey placeholder, then (browser only) overlay the uploaded flag once it loads.
+ * Errors keep the placeholder.
+ */
+function drawCustomFlag(
+  ctx: CanvasRenderingContext2D,
+  nationId: string,
+  w: number,
+  h: number,
+  mode: 'sphere' | 'flat',
+  tex: () => THREE.CanvasTexture,
+): void {
+  drawFlagArt(ctx, nationId, w, h, mode);
+  const flag = getCustomFlag(nationId);
+  if (!flag || typeof Image === 'undefined') return;
+  const img = new Image();
+  img.onload = () => {
+    ctx.drawImage(img, 0, 0, w, h);
+    tex().needsUpdate = true;
+  };
+  img.src = assetUrl(flag);
+}
+
 /**
  * Globally cached 512×256 equatorial-safe MS-Paint CanvasTexture for spherical countryballs.
  */
 export function getSphereFlagTexture(nationId: string): THREE.CanvasTexture {
   getNationDef(nationId);
-  const cached = sphereTextureCache.get(nationId);
+  const key = cacheKey(nationId);
+  const cached = sphereTextureCache.get(key);
   if (cached) {
     return cached;
   }
 
   const { canvas, ctx } = createCanvas(SPHERE_W, SPHERE_H);
-  drawFlagArt(ctx, nationId, SPHERE_W, SPHERE_H, 'sphere');
   const tex = createFlagTexture(canvas);
-  sphereTextureCache.set(nationId, tex);
+  drawCustomFlag(ctx, nationId, SPHERE_W, SPHERE_H, 'sphere', () => tex);
+  tex.needsUpdate = true;
+  sphereTextureCache.set(key, tex);
   return tex;
 }
 
@@ -1206,16 +1237,18 @@ export function getSphereFlagTexture(nationId: string): THREE.CanvasTexture {
  */
 export function getFlatFlagTexture(nationId: string): THREE.CanvasTexture {
   getNationDef(nationId);
-  const cached = flatTextureCache.get(nationId);
+  const key = cacheKey(nationId);
+  const cached = flatTextureCache.get(key);
   if (cached) {
     return cached;
   }
 
   const size = 512;
   const { canvas, ctx } = createCanvas(size, size);
-  drawFlagArt(ctx, nationId, size, size, 'flat');
   const tex = createFlagTexture(canvas);
-  flatTextureCache.set(nationId, tex);
+  drawCustomFlag(ctx, nationId, size, size, 'flat', () => tex);
+  tex.needsUpdate = true;
+  flatTextureCache.set(key, tex);
   return tex;
 }
 
@@ -1348,6 +1381,8 @@ export function getBoxFlagMaterials(nationId: string): THREE.MeshToonMaterial[] 
  */
 export function getMiniFlagDataUrl(nationId: string): string {
   getNationDef(nationId);
+  const flag = getCustomFlag(nationId);
+  if (flag) return assetUrl(flag);
   const cached = miniDataUrlCache.get(nationId);
   if (cached) {
     return cached;

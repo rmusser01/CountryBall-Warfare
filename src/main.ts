@@ -55,7 +55,7 @@ import { prepareClip, recordClip, canRecord } from './audio/ClipPrep';
 import { preparePicture } from './ui/PicturePrep';
 import { loadPlayerName } from './storage/PlayerName';
 import { loadShowOthersMedia, saveShowOthersMedia } from './storage/MediaPrefs';
-import { visibleMedia } from './ui/teamMedia';
+import { visibleCustomNations, visibleMedia } from './ui/teamMedia';
 import { assetUrl } from './net/TeamLibraryFormat';
 import { EditorDraftStore, UNSAVED_DRAFT_ID } from './storage/EditorDraftStore';
 import { EditorOverlay } from './ui/EditorOverlay';
@@ -1900,11 +1900,18 @@ function bootstrap(): void {
     previewGridDirty = true;
 
     const remoteView = new RemoteMatchView();
-    const shownTeams = visibleMedia(init.config.teams, init.localTeamIndex, loadShowOthersMedia());
+    const showOthers = loadShowOthersMedia();
+    const shownTeams = visibleMedia(init.config.teams, init.localTeamIndex, showOthers);
+    const shownCustom = visibleCustomNations(
+      init.config.teams,
+      init.config.customNations,
+      init.localTeamIndex,
+      showOthers,
+    );
     preloadTeamClips(shownTeams);
     remoteView.applyMatchInit({
       ...init,
-      config: { ...init.config, teams: shownTeams },
+      config: { ...init.config, teams: shownTeams, customNations: shownCustom },
     });
     onlineRemoteView = remoteView;
     session = new OnlineMatchSession(networkClient, remoteView);

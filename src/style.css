@@ -3360,3 +3360,43 @@ button.tp-head {
   opacity: 0.8;
   padding-top: 4px;
 }
+
+.team-library-actions,
+.team-media-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  padding-top: 6px;
+  font-size: 0.78rem;
+}
+
+.team-library-menu {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 160px;
+  overflow-y: auto;
+}
+
+.team-library-row {
+  display: flex;
+  gap: 4px;
+}
+
+.team-media-thumb {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+}
+
+.team-media-status:empty {
+  display: none;
+}
+
+.team-media-status {
+  color: var(--gold);
+  font-size: 0.78rem;
+  padding-top: 4px;
+}

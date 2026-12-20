@@ -50,6 +50,9 @@ import { generateIsland } from './sim/voxel/IslandGenerator';
 import { hasRoofOverhead, VoxelGrid } from './sim/voxel/VoxelGrid';
 import { CustomMapStore, generateMapId, slugifyMapName } from './storage/CustomMapStore';
 import { MapLibrary } from './storage/MapLibrary';
+import { TeamLibrary } from './storage/TeamLibrary';
+import { prepareClip, recordClip, canRecord } from './audio/ClipPrep';
+import { preparePicture } from './ui/PicturePrep';
 import { loadPlayerName } from './storage/PlayerName';
 import { loadShowOthersMedia } from './storage/MediaPrefs';
 import { visibleMedia } from './ui/teamMedia';
@@ -259,6 +262,12 @@ function bootstrap(): void {
     local: customMapStore,
     savedBy: () => loadPlayerName() ?? 'Commander',
   });
+  const teamLibrary = new TeamLibrary({ savedBy: () => loadPlayerName() ?? 'Commander' });
+  const uploadAsset = async (blob: Blob, type: 'image/png' | 'audio/wav'): Promise<string> => {
+    const r = await teamLibrary.uploadAsset(blob, type);
+    if (!r.ok) throw new Error(r.error);
+    return r.id;
+  };
   const draftStore = new EditorDraftStore();
 
   // Mode & world/editor/match state
@@ -667,6 +676,9 @@ function bootstrap(): void {
   const refreshLibraryFor = (mode: AppMode): void => {
     const selectedBefore = selectedSetupCustomMapId;
     const updatedBefore = mapLibrary.listMaps().find((m) => m.id === selectedBefore)?.updatedAt;
+    void teamLibrary.refresh().then(() => {
+      if (mode === 'setup' && appMode === 'setup') setupOverlay.refreshTeamLibrary();
+    });
     void mapLibrary.refresh().then(() => {
       if (appMode !== mode) return;
       if (mode === 'lobby') {
@@ -2128,9 +2140,25 @@ function bootstrap(): void {
 
   // UI Overlays
   const setupOverlay = new SetupOverlay(appRoot, {
-    onPreviewTeamSound: (kind, id) => {
+    teamLibrary: {
+      online: () => teamLibrary.online,
+      list: () => teamLibrary.list(),
+      save: (t, id) => teamLibrary.save(t, id),
+      remove: (id) => teamLibrary.remove(id),
+    },
+    media: {
+      canRecord: canRecord(),
+      uploadPicture: async (f) => uploadAsset(await preparePicture(f), 'image/png'),
+      uploadClip: async (b) => uploadAsset(await prepareClip(b), 'audio/wav'),
+      record: async () => {
+        const b = await recordClip();
+        return b.size ? b : null;
+      },
+    },
+    onPreviewTeamSound: (kind, id, clipUrl) => {
       sound.unlock();
-      if (kind === 'victory') sound.playVictorySound(id as VictorySoundId);
+      if (clipUrl) sound.previewClip(clipUrl);
+      else if (kind === 'victory') sound.playVictorySound(id as VictorySoundId);
       else sound.playLoserSound(id as LoserSoundId);
     },
     onPreviewChange: (params) => {

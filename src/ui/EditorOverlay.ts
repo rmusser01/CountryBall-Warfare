@@ -6,6 +6,7 @@ import {
   TEAM_COLORS,
   VoxelMaterial,
   type BiomeId,
+  type IslandPreset,
   type MapSizeId,
   type Vec3,
 } from '../sim/game/Types';
@@ -26,6 +27,7 @@ export interface EditorOverlayCallbacks {
   onWaterPreview: (waterLevel: number) => void;
   onWaterCommit: (beforeY: number, afterY: number) => void;
   onApplyTemplate: (template: EditorStarterId) => void;
+  onRoll: (preset: IslandPreset) => void;
   onRemoveSpawn: (spawnId: string) => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -109,8 +111,14 @@ const BIOMES: ReadonlyArray<{ id: BiomeId; label: string }> = [
   { id: 'volcanic', label: 'Volcanic' },
 ];
 
+export const ISLAND_SHAPES: ReadonlyArray<{ id: IslandPreset; label: string }> = [
+  { id: 'archipelago', label: 'Archipelago' },
+  { id: 'twin_peaks', label: 'Twin Peaks' },
+  { id: 'atoll', label: 'Atoll' },
+  { id: 'fortress_mesa', label: 'Fortress Mesa' },
+];
+
 const TEMPLATES: ReadonlyArray<{ id: EditorStarterId; label: string }> = [
-  { id: 'procedural', label: 'Procedural' },
   { id: 'flat', label: 'Flat Island' },
   { id: 'ocean', label: 'Blank Ocean' },
 ];
@@ -313,7 +321,7 @@ export class EditorOverlay {
     saveBtn.type = 'button';
     saveBtn.className = 'btn btn-sm editor-save-btn';
     saveBtn.textContent = 'Save';
-    saveBtn.title = 'Save to browser library (Ctrl+S)';
+    saveBtn.title = 'Save to the map library (Ctrl+S)';
     bindButtonClick(saveBtn, () => this.callbacks.onSave());
 
     const exportBtn = document.createElement('button');
@@ -657,6 +665,32 @@ export class EditorOverlay {
     this.rightBodyEl = document.createElement('div');
     this.rightBodyEl.className = 'editor-right-body';
 
+    // Generate: shape pills, then Map Size and Biome rows, then Roll
+    const genSec = document.createElement('div');
+    genSec.className = 'editor-rail-section editor-generate-section';
+    const genLabel = document.createElement('div');
+    genLabel.className = 'editor-section-label';
+    genLabel.textContent = 'Generate';
+    const shapeRow = document.createElement('div');
+    shapeRow.className = 'pill-group editor-pill-row';
+    let rollShape: IslandPreset | 'surprise' = 'surprise';
+    const shapeBtns: HTMLButtonElement[] = [];
+    for (const item of [...ISLAND_SHAPES, { id: 'surprise', label: 'Surprise me' }] as const) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn editor-pill-sm' + (item.id === rollShape ? ' active' : '');
+      btn.dataset.editorShape = item.id;
+      btn.textContent = item.label;
+      bindButtonClick(btn, () => {
+        rollShape = item.id;
+        for (const b of shapeBtns) b.classList.toggle('active', b === btn);
+      });
+      shapeBtns.push(btn);
+      shapeRow.appendChild(btn);
+    }
+    genSec.appendChild(genLabel);
+    genSec.appendChild(shapeRow);
+
     // Map Size
     const sizeSec = document.createElement('div');
     sizeSec.className = 'editor-rail-section';
@@ -680,7 +714,7 @@ export class EditorOverlay {
 
     sizeSec.appendChild(sizeLabel);
     sizeSec.appendChild(sizePills);
-    this.rightBodyEl.appendChild(sizeSec);
+    genSec.appendChild(sizeSec);
 
     // Biome
     const biomeSec = document.createElement('div');
@@ -704,7 +738,22 @@ export class EditorOverlay {
 
     biomeSec.appendChild(biomeLabel);
     biomeSec.appendChild(biomePills);
-    this.rightBodyEl.appendChild(biomeSec);
+    genSec.appendChild(biomeSec);
+
+    const rollBtn = document.createElement('button');
+    rollBtn.type = 'button';
+    rollBtn.className = 'btn btn-primary btn-sm editor-roll-btn';
+    rollBtn.textContent = '🎲 Roll';
+    bindButtonClick(rollBtn, () => {
+      // UI-layer randomness only; never enters src/sim.
+      this.callbacks.onRoll(
+        rollShape === 'surprise'
+          ? ISLAND_SHAPES[Math.floor(Math.random() * ISLAND_SHAPES.length)].id
+          : rollShape,
+      );
+    });
+    genSec.appendChild(rollBtn);
+    this.rightBodyEl.appendChild(genSec);
 
     // Water Level slider (2..14, step 0.5) with debounced commit on change
     const waterSec = document.createElement('div');
@@ -775,7 +824,7 @@ export class EditorOverlay {
     tmplSec.className = 'editor-rail-section';
     const tmplLabel = document.createElement('div');
     tmplLabel.className = 'editor-section-label';
-    tmplLabel.textContent = 'Starter Templates';
+    tmplLabel.textContent = 'Start Over';
     const tmplRow = document.createElement('div');
     tmplRow.className = 'pill-group editor-pill-row';
 

@@ -58,7 +58,7 @@ import { loadShowOthersMedia, saveShowOthersMedia } from './storage/MediaPrefs';
 import { visibleMedia } from './ui/teamMedia';
 import { assetUrl } from './net/TeamLibraryFormat';
 import { EditorDraftStore, UNSAVED_DRAFT_ID } from './storage/EditorDraftStore';
-import { EditorOverlay } from './ui/EditorOverlay';
+import { EditorOverlay, ISLAND_SHAPES } from './ui/EditorOverlay';
 import { EndOverlay } from './ui/EndOverlay';
 import { LobbyOverlay } from './ui/LobbyOverlay';
 import { MatchHud, type MatchHudNetStatus } from './ui/MatchHud';
@@ -2496,13 +2496,7 @@ function bootstrap(): void {
     },
     onApplyTemplate: (template) => {
       if (!editorSession) return;
-      if (template === 'procedural') {
-        editorSession.applyProceduralTemplate(
-          previewParams.preset,
-          editorSession.biome,
-          generateRandomSeed(),
-        );
-      } else if (template === 'flat') {
+      if (template === 'flat') {
         editorSession.applyFlatIslandTemplate();
       } else {
         editorSession.applyBlankOceanTemplate();
@@ -2513,10 +2507,17 @@ function bootstrap(): void {
       editorOverlay.showToast(
         template === 'ocean'
           ? 'Applied Blank Ocean (Ctrl+Z to undo)'
-          : template === 'flat'
-            ? 'Applied Flat Island (Ctrl+Z to undo)'
-            : 'Generated Procedural Island (Ctrl+Z to undo)',
+          : 'Applied Flat Island (Ctrl+Z to undo)',
       );
+    },
+    onRoll: (preset) => {
+      if (!editorSession) return;
+      editorSession.applyProceduralTemplate(preset, editorSession.biome, generateRandomSeed());
+      diorama.mesher.setBiome(editorSession.biome);
+      editorSession.grid.markAllDirty();
+      diorama.mesher.syncDirtyChunks(editorSession.grid);
+      const label = ISLAND_SHAPES.find((sh) => sh.id === preset)?.label ?? preset;
+      editorOverlay.showToast(`Rolled ${label} (Ctrl+Z to undo)`);
     },
     onRemoveSpawn: (spawnId) => {
       if (!editorSession) return;

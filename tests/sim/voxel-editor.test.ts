@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { EditorSession } from '../../src/sim/editor/EditorSession';
-import { MAX_CUSTOM_SPAWNS, parseCustomMapJson } from '../../src/sim/editor/CustomMapFormat';
+import { MAX_CBMAP_BYTES, MAX_CUSTOM_SPAWNS, parseCustomMapJson } from '../../src/sim/editor/CustomMapFormat';
 import { VoxelMaterial } from '../../src/sim/game/Types';
 
 describe('EditorSession brushes, undo/redo, templates & spawn pins', () => {
@@ -583,4 +583,12 @@ describe('EditorSession brushes, undo/redo, templates & spawn pins', () => {
     expect(session.pickMaterialAt(60, topY + 5, 60)).toBeNull();
     expect(session.pickMaterialAt(60, 0, 60)).toBeNull();
   });
+
+  it.each(['archipelago', 'twin_peaks', 'atoll', 'fortress_mesa'] as const)(
+    'a rolled Large %s island stays under the map size cap',
+    (preset) => {
+      const s = new EditorSession({ mapSize: 'large', starter: 'procedural', preset, seed: 'cap-' + preset });
+      expect(JSON.stringify(s.toCustomMapData('cap')).length).toBeLessThan(MAX_CBMAP_BYTES);
+    },
+  );
 });

@@ -81,6 +81,7 @@ function makeCallbacks(overrides: Partial<EditorOverlayCallbacks> = {}): EditorO
     onWaterPreview: vi.fn(),
     onWaterCommit: vi.fn(),
     onApplyTemplate: vi.fn(),
+    onRoll: vi.fn(),
     onRemoveSpawn: vi.fn(),
     onUndo: vi.fn(),
     onRedo: vi.fn(),
@@ -344,5 +345,57 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     findAll(root, (e) => e.tagName === 'BUTTON' && e.textContent === 'Discard' && e.className.includes('btn-lg'))[0].click();
     expect(onChoice).toHaveBeenCalledWith('discard');
     for (const l of ['Save', 'Discard', 'Cancel']) expect(labels()).not.toContain(l);
+  });
+
+  describe('Generate panel', () => {
+    const build = () => {
+      const root = new FakeEl('DIV');
+      const cbs = makeCallbacks();
+      new EditorOverlay(root as unknown as HTMLElement, cbs).show();
+      const shape = (id: string) => findAll(root, (e) => e.dataset.editorShape === id)[0];
+      const roll = () => findAll(root, (e) => e.tagName === 'BUTTON' && e.className.includes('editor-roll-btn'))[0];
+      return { root, cbs, shape, roll };
+    };
+
+    it('defaults to Surprise me and holds size and biome pills', () => {
+      const { root, shape, roll } = build();
+      expect(findAll(root, (e) => e.dataset.editorShape !== undefined)).toHaveLength(5);
+      expect(shape('surprise').classList.contains('active')).toBe(true);
+      const sec = findAll(root, (e) => e.className.includes('editor-generate-section'))[0];
+      expect(findAll(sec, (e) => e.dataset.editorMapSize !== undefined)).toHaveLength(3);
+      expect(findAll(sec, (e) => e.dataset.editorBiome !== undefined)).toHaveLength(4);
+      expect(roll().textContent).toBe('🎲 Roll');
+    });
+
+    it('rolls the picked shape and blurs', () => {
+      const { cbs, shape, roll } = build();
+      shape('atoll').click();
+      expect(shape('atoll').classList.contains('active')).toBe(true);
+      expect(shape('surprise').classList.contains('active')).toBe(false);
+      roll().click();
+      expect(cbs.onRoll).toHaveBeenCalledWith('atoll');
+      expect(roll().blurCount).toBe(1);
+    });
+
+    it('Surprise me picks a random shape per roll', () => {
+      const { cbs, shape, roll } = build();
+      shape('atoll').click();
+      shape('surprise').click();
+      const spy = vi.spyOn(Math, 'random').mockReturnValue(0.99);
+      roll().click();
+      expect(cbs.onRoll).toHaveBeenLastCalledWith('fortress_mesa');
+      spy.mockReturnValue(0);
+      roll().click();
+      expect(cbs.onRoll).toHaveBeenLastCalledWith('archipelago');
+      spy.mockRestore();
+    });
+
+    it('drops the Procedural starter and renames the section Start Over', () => {
+      const { root } = build();
+      expect(findAll(root, (e) => e.dataset.editorTemplate === 'procedural')).toHaveLength(0);
+      expect(findAll(root, (e) => e.dataset.editorTemplate === 'flat')).toHaveLength(1);
+      expect(findAll(root, (e) => e.dataset.editorTemplate === 'ocean')).toHaveLength(1);
+      expect(root.textContent).toContain('Start Over');
+    });
   });
 });

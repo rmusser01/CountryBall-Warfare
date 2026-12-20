@@ -616,6 +616,38 @@ describe('UI Overlays (Task 10)', () => {
         expect(tiles(parent).filter((t) => !t.classList.contains('nation-pick-new'))).toHaveLength(29);
       });
 
+      it('opening New country on another team moves the editor, keeping fields, and saves to that team', async () => {
+        const { parent, setup, countryLibrary } = mk();
+        let resolve!: (v: { ok: true; id: string }) => void;
+        countryLibrary.save.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+        const openTeam = (i: number) => {
+          const t = parent.findAll(
+            (el) => el.classList.contains('roster-add-toggle') && !el.classList.contains('roster-names-toggle'),
+          );
+          if (t[i].textContent.startsWith('+')) t[i].click();
+        };
+        const newTile = () => parent.find((el) => el.classList.contains('nation-pick-new'))!;
+        newTile().click();
+        const name = lab(parent, 'Country name')[0];
+        name.value = 'Mu';
+        name.dispatch('input');
+        const file = lab(parent, 'Flag picture')[0];
+        file.files = [{ text: async () => '' }];
+        file.dispatch('change');
+        await flush();
+        lab(parent, 'Save country')[0].click();
+        openTeam(1);
+        newTile().click();
+        expect(lab(parent, 'Country name')).toHaveLength(1);
+        expect(lab(parent, 'Country name')[0].value).toBe('Mu');
+        const before = setup.getCurrentConfig().teams.map((t) => t.nations.length);
+        resolve({ ok: true, id: 'k3' });
+        await flush();
+        const after = setup.getCurrentConfig().teams;
+        expect(after[1].nations.at(-1)).toBe('c_k3');
+        expect(after[0].nations).toHaveLength(before[0]);
+      });
+
       it('keeps editor fields across a setup re-render', () => {
         const { parent, setup } = mk();
         parent.find((el) => el.classList.contains('nation-pick-new'))!.click();

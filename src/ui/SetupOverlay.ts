@@ -1438,19 +1438,29 @@ export class SetupOverlay {
     fresh.title = online ? 'Make your own country' : "Needs the game server's library";
     fresh.addEventListener('click', (e) => {
       blurTarget(e);
-      if (this.countryEditor?.team !== team) {
-        this.countryEditor = {
+      if (this.countryEditor) this.countryEditor.team = team; // one editor: move it, keeping its fields
+      else {
+        const ed: { team: TeamConfig; el: HTMLElement } = {
           team,
           el: buildCountryEditor({
             uploadPicture: this.callbacks.media!.uploadPicture,
             save: (c) => lib.save(c),
             onDone: (savedId) => {
+              if (this.countryEditor !== ed) return;
               this.countryEditor = null;
-              if (savedId) add(customNationId(savedId));
+              if (savedId) {
+                const t = ed.team;
+                const room = teamSizeCap(this.teams.length) - t.nations.length;
+                if (room > 0) {
+                  t.nations.push(customNationId(savedId));
+                  if (t.ballNames) t.ballNames.push('');
+                }
+              }
               this.renderTeams();
             },
           }),
         };
+        this.countryEditor = ed;
       }
       this.renderTeams();
     });

@@ -174,6 +174,7 @@ export function buildCountryEditor(deps: CountryEditorDeps): HTMLElement {
         r = { ok: false, error: e instanceof Error ? e.message : 'Save failed.' };
       }
       saving = false;
+      if (closed) return; // cancelled while saving
       if (r.ok) {
         closed = true;
         deps.onDone(r.id);

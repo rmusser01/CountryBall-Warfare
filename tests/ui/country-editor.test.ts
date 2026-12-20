@@ -133,4 +133,19 @@ describe('country editor', () => {
     by('Cancel new country').click();
     expect(deps.onDone).toHaveBeenLastCalledWith(null);
   });
+
+  it('cancel during a pending save ignores the later save result', async () => {
+    let resolve!: (v: { ok: true; id: string }) => void;
+    const save = vi.fn(() => new Promise<{ ok: true; id: string }>((r) => (resolve = r)));
+    const { by, upload, deps } = mk({ save });
+    by('Country name').value = 'X';
+    by('Country name').fire('input');
+    await upload();
+    by('Save country').click();
+    by('Cancel new country').click();
+    resolve({ ok: true, id: 'late' });
+    await flush();
+    expect(deps.onDone).toHaveBeenCalledTimes(1);
+    expect(deps.onDone).toHaveBeenCalledWith(null);
+  });
 });

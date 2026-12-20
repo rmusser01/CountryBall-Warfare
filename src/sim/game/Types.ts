@@ -18,6 +18,13 @@ export const AIM_PITCH_MAX = (85 * Math.PI) / 180;
 export const TEAM_COLORS = ['#e63946', '#3a86ff', '#ffb703', '#2ec4b6'] as const;
 export type TeamColor = (typeof TEAM_COLORS)[number];
 
+export const GRAVE_STYLES = ['headstone', 'cross', 'flag', 'statue', 'obelisk', 'helmet'] as const;
+export type GraveStyle = (typeof GRAVE_STYLES)[number];
+export const VICTORY_SOUNDS = ['fanfare', 'cheer', 'airhorn'] as const;
+export type VictorySoundId = (typeof VICTORY_SOUNDS)[number];
+export const LOSER_SOUNDS = ['trombone', 'boo', 'raspberry'] as const;
+export type LoserSoundId = (typeof LOSER_SOUNDS)[number];
+
 export interface Vec3 {
   x: number;
   y: number;
@@ -442,6 +449,11 @@ export interface TeamConfig {
   isCpu: boolean;
   cpuDifficulty: CpuDifficulty;
   nations: string[];
+  /** Parallel to `nations`; '' or missing = the country's default name. */
+  ballNames?: string[];
+  graveStyle?: GraveStyle;
+  victorySound?: VictorySoundId;
+  loserSound?: LoserSoundId;
 }
 
 export interface TeamState {

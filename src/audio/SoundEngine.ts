@@ -1,4 +1,4 @@
-import type { CritterKind, SimEvent } from '../sim/game/Types';
+import type { CritterKind, LoserSoundId, SimEvent, TeamConfig, VictorySoundId } from '../sim/game/Types';
 
 const MAX_EXPLOSION_VOICES = 3;
 const EXPLOSION_CAP_WINDOW_SEC = 0.25;
@@ -122,7 +122,7 @@ export class SoundEngine {
     osc.stop(now + 0.18);
   }
 
-  handleEvents(events: readonly SimEvent[]): void {
+  handleEvents(events: readonly SimEvent[], teams?: readonly TeamConfig[]): void {
     if (this.disposed || this.muted || events.length === 0) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
@@ -184,7 +184,7 @@ export class SoundEngine {
           this.playTurnStartClick();
           break;
         case 'MATCH_ENDED':
-          this.playMatchFanfare();
+          this.playMatchEnd(event.winnerTeamIndex, event.isDraw, teams);
           break;
         case 'HOLY_CHOIR':
           this.playHolyChoir();
@@ -751,6 +751,177 @@ export class SoundEngine {
     gain.connect(this.masterGain);
     osc.start(now);
     osc.stop(now + 0.09);
+  }
+
+  /** Winner's sound at 0, then each distinct loser sound 0.4 s apart (from 1.6 s; from 0 on a draw). */
+  private playMatchEnd(
+    winner: number | null,
+    isDraw: boolean,
+    teams: readonly TeamConfig[] | undefined,
+  ): void {
+    if (!teams || teams.length === 0) {
+      this.playMatchFanfare();
+      return;
+    }
+    const hasWinner = !isDraw && winner !== null && winner >= 0 && winner < teams.length;
+    if (hasWinner) this.playVictorySound(teams[winner!].victorySound ?? 'fanfare', 0);
+    const seen = new Set<LoserSoundId>();
+    let delay = hasWinner ? 1.6 : 0;
+    teams.forEach((team, i) => {
+      if (hasWinner && i === winner) return;
+      const id = team.loserSound ?? 'trombone';
+      if (seen.has(id)) return;
+      seen.add(id);
+      this.playLoserSound(id, delay);
+      delay += 0.4;
+    });
+  }
+
+  playVictorySound(id: VictorySoundId, delaySeconds = 0): void {
+    if (this.disposed || this.muted || !this.ensureContext()) return;
+    if (id === 'cheer') this.synthCheer(delaySeconds);
+    else if (id === 'airhorn') this.synthAirHorn(delaySeconds);
+    else this.synthBrassFanfare(delaySeconds);
+  }
+
+  playLoserSound(id: LoserSoundId, delaySeconds = 0): void {
+    if (this.disposed || this.muted || !this.ensureContext()) return;
+    if (id === 'boo') this.synthBoo(delaySeconds);
+    else if (id === 'raspberry') this.synthRaspberry(delaySeconds);
+    else this.synthTrombone(delaySeconds);
+  }
+
+  /** One enveloped oscillator (optionally lowpassed) into the master bus. */
+  private tone(
+    type: OscillatorType,
+    t0: number,
+    dur: number,
+    peak: number,
+    freq: (osc: OscillatorNode, t: number) => void,
+    lowpassHz?: number,
+  ): OscillatorNode | null {
+    if (!this.ctx || !this.masterGain) return null;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type;
+    freq(osc, t0);
+    gain.gain.setValueAtTime(0.001, t0);
+    gain.gain.linearRampToValueAtTime(peak, t0 + 0.03);
+    gain.gain.setValueAtTime(peak, t0 + dur * 0.7);
+    gain.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    if (lowpassHz) {
+      const f = this.ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.setValueAtTime(lowpassHz, t0);
+      osc.connect(f);
+      f.connect(gain);
+    } else {
+      osc.connect(gain);
+    }
+    gain.connect(this.masterGain);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.03);
+    return osc;
+  }
+
+  /** Filtered noise burst into the master bus. */
+  private noiseBurst(
+    t0: number,
+    dur: number,
+    peak: number,
+    filterType: BiquadFilterType,
+    hz: number,
+  ): GainNode | null {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return null;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.frequency.setValueAtTime(hz, t0);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, t0);
+    gain.gain.linearRampToValueAtTime(peak, t0 + 0.15);
+    gain.gain.setValueAtTime(peak, t0 + dur * 0.7);
+    gain.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    src.start(t0);
+    src.stop(t0 + dur + 0.03);
+    return gain;
+  }
+
+  /** Low-frequency wobble added onto an AudioParam. */
+  private wobble(param: AudioParam, t0: number, dur: number, hz: number, depth: number): void {
+    if (!this.ctx) return;
+    const lfo = this.ctx.createOscillator();
+    const amt = this.ctx.createGain();
+    lfo.frequency.setValueAtTime(hz, t0);
+    amt.gain.setValueAtTime(depth, t0);
+    lfo.connect(amt);
+    amt.connect(param);
+    lfo.start(t0);
+    lfo.stop(t0 + dur + 0.03);
+  }
+
+  /** Rising C-E-G-C brass, sawtooth through a lowpass (~1.4 s). */
+  private synthBrassFanfare(delay: number): void {
+    if (!this.ctx) return;
+    const t0 = this.ctx.currentTime + delay;
+    [523.25, 659.25, 783.99, 1046.5].forEach((hz, i) => {
+      const last = i === 3;
+      this.tone('sawtooth', t0 + i * 0.22, last ? 0.7 : 0.26, 0.16, (o, t) => o.frequency.setValueAtTime(hz, t), 2200);
+    });
+  }
+
+  /** Bandpassed noise with a 10 Hz wobble (~1.4 s). */
+  private synthCheer(delay: number): void {
+    if (!this.ctx) return;
+    const t0 = this.ctx.currentTime + delay;
+    const gain = this.noiseBurst(t0, 1.4, 0.4, 'bandpass', 1500);
+    if (gain) this.wobble(gain.gain, t0, 1.4, 10, 0.12);
+  }
+
+  /** Three blasts of a 440 + 554 Hz sawtooth pair (~1.5 s). */
+  private synthAirHorn(delay: number): void {
+    if (!this.ctx) return;
+    const t0 = this.ctx.currentTime + delay;
+    for (let i = 0; i < 3; i++) {
+      for (const hz of [440, 554]) {
+        this.tone('sawtooth', t0 + i * 0.5, 0.4, 0.1, (o, t) => o.frequency.setValueAtTime(hz, t), 1800);
+      }
+    }
+  }
+
+  /** Lowpassed noise plus a low sawtooth sliding down (~1.2 s). */
+  private synthBoo(delay: number): void {
+    if (!this.ctx) return;
+    const t0 = this.ctx.currentTime + delay;
+    this.noiseBurst(t0, 1.2, 0.3, 'lowpass', 500);
+    this.tone('sawtooth', t0, 1.2, 0.14, (o, t) => {
+      o.frequency.setValueAtTime(180, t);
+      o.frequency.exponentialRampToValueAtTime(90, t + 1.2);
+    }, 400);
+  }
+
+  /** Four falling notes G3 F#3 F3 E3, the last held with vibrato (~1.5 s). */
+  private synthTrombone(delay: number): void {
+    if (!this.ctx) return;
+    const t0 = this.ctx.currentTime + delay;
+    [196, 185, 174.61, 164.81].forEach((hz, i) => {
+      const last = i === 3;
+      const osc = this.tone('sawtooth', t0 + i * 0.3, last ? 0.6 : 0.28, 0.2, (o, t) => o.frequency.setValueAtTime(hz, t), 900);
+      if (last && osc) this.wobble(osc.frequency, t0 + i * 0.3, 0.6, 6, 4);
+    });
+  }
+
+  /** 90 Hz sawtooth with a 30 Hz wobble plus noise (~0.8 s). */
+  private synthRaspberry(delay: number): void {
+    if (!this.ctx) return;
+    const t0 = this.ctx.currentTime + delay;
+    const osc = this.tone('sawtooth', t0, 0.8, 0.22, (o, t) => o.frequency.setValueAtTime(90, t), 700);
+    if (osc) this.wobble(osc.frequency, t0, 0.8, 30, 40);
+    this.noiseBurst(t0, 0.8, 0.12, 'lowpass', 1200);
   }
 
   private playMatchFanfare(): void {

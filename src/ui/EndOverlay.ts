@@ -223,7 +223,18 @@ export class EndOverlay {
     const banner = document.createElement('h2');
     banner.className = 'victory-banner hud-outline';
     if (winnerTeam) {
-      banner.textContent = `🏆 ${winnerTeam.name} WINS!`;
+      const flagNation = engine.config.teams[winnerTeam.index]?.nations[0];
+      const flagUrl = flagNation ? safeMiniFlagUrl(flagNation) : '';
+      if (flagUrl) {
+        const flag = document.createElement('img');
+        flag.className = 'victory-team-flag';
+        flag.src = flagUrl;
+        flag.alt = '';
+        banner.appendChild(flag);
+      }
+      const text = document.createElement('span');
+      text.textContent = `🏆 ${winnerTeam.name} WINS!`;
+      banner.appendChild(text);
       banner.style.backgroundColor = winnerTeam.color;
     } else {
       banner.textContent = 'DRAW — MUTUAL ANNIHILATION!';

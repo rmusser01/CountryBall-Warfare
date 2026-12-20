@@ -75,6 +75,11 @@ const DEG_TO_RAD = Math.PI / 180;
 const ROLLOUTS_PER_TICK = 8;
 const MAX_THINK_TICKS = 20;
 const MAX_CANDIDATES = MAX_THINK_TICKS * ROLLOUTS_PER_TICK;
+
+/** Each rollout is checked against every living unit, so fewer rollouts per tick when crowded. */
+export function cpuRolloutsPerTick(livingUnitCount: number): number {
+  return Math.min(8, Math.max(2, Math.round(64 / Math.max(1, livingUnitCount))));
+}
 const MAX_MOVE_TICKS = 36;
 const AIM_MIN_TICKS = 24;
 const AIM_MAX_TICKS = 36;
@@ -808,6 +813,8 @@ export class CpuPlanner {
   private candidateQueue: Candidate[] = [];
   private queueCursor = 0;
   private thinkTicks = 0;
+  private rolloutsPerTick = ROLLOUTS_PER_TICK;
+  private maxThinkTicks = MAX_THINK_TICKS;
   private bestCandidate: Candidate | null = null;
   private bestScore = -Infinity;
   private bestOffensiveCandidate: Candidate | null = null;
@@ -844,6 +851,8 @@ export class CpuPlanner {
     this.candidateQueue = [];
     this.queueCursor = 0;
     this.thinkTicks = 0;
+    this.rolloutsPerTick = cpuRolloutsPerTick(engine.units.filter((u) => u.alive).length);
+    this.maxThinkTicks = Math.ceil(MAX_CANDIDATES / this.rolloutsPerTick);
     this.bestCandidate = null;
     this.bestScore = -Infinity;
     this.bestOffensiveCandidate = null;
@@ -2823,7 +2832,7 @@ export class CpuPlanner {
   private tickThinking(engine: MatchEngine, active: UnitState): CpuCommand {
     this.thinkTicks++;
 
-    const endIdx = Math.min(this.candidateQueue.length, this.queueCursor + ROLLOUTS_PER_TICK);
+    const endIdx = Math.min(this.candidateQueue.length, this.queueCursor + this.rolloutsPerTick);
     for (let i = this.queueCursor; i < endIdx; i++) {
       const cand = this.candidateQueue[i];
       const score = this.evaluateCandidate(engine, active, cand);
@@ -2839,7 +2848,7 @@ export class CpuPlanner {
     this.queueCursor = endIdx;
 
     const done =
-      this.queueCursor >= this.candidateQueue.length || this.thinkTicks >= MAX_THINK_TICKS;
+      this.queueCursor >= this.candidateQueue.length || this.thinkTicks >= this.maxThinkTicks;
 
     if (done) {
       this.finalizePlan(engine, active);

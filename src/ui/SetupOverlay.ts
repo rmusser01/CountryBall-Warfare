@@ -1,15 +1,22 @@
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
-import { getNationDef, ROSTER } from '../sim/game/Roster';
+import { ballNames, getNationDef, MAX_BALL_NAME_LEN, ROSTER } from '../sim/game/Roster';
+import { capTeamRoster, teamSizeCap } from '../sim/game/TeamRules';
+import { CROWDED_SMALL_MAP_BALLS, GRAVE_LABELS, LOSER_LABELS, VICTORY_LABELS } from './teamIdentityLabels';
 import {
+  GRAVE_STYLES,
+  LOSER_SOUNDS,
   MAP_SIZE_PRESETS,
   TEAM_COLORS,
+  VICTORY_SOUNDS,
   type BiomeId,
   type CpuDifficulty,
   type IslandPreset,
+  type LoserSoundId,
   type MapSizeId,
   type MatchConfig,
   type NationShape,
   type TeamConfig,
+  type VictorySoundId,
 } from '../sim/game/Types';
 import type { CustomMapMeta } from '../storage/CustomMapStore';
 
@@ -30,6 +37,7 @@ export interface SetupOverlayCallbacks {
   onEditCustomMap?: (mapId: string) => void;
   onDeleteCustomMap?: (mapId: string) => void;
   onImportCustomMapFile?: (rawJson: string) => void;
+  onPreviewTeamSound?: (kind: 'victory' | 'loser', id: VictorySoundId | LoserSoundId) => void;
 }
 
 const SEED_DEBOUNCE_MS = 250;
@@ -37,7 +45,6 @@ const CUSTOM_MAP_NOTICE_MS = 4000;
 const MIN_TEAMS = 2;
 const MAX_TEAMS = 4;
 const MIN_BALLS_PER_TEAM = 1;
-const MAX_BALLS_PER_TEAM = 5;
 const DEFAULT_CRATE_INTERVAL_TURNS = 2;
 
 const PRESETS: ReadonlyArray<{ id: IslandPreset; label: string }> = [
@@ -212,6 +219,8 @@ export class SetupOverlay {
   private customMaps: CustomMapMeta[] = [];
   private selectedCustomMapId: string | null = null;
   private openPickerTeamIndex: number | null = null;
+  private readonly openNamesTeams = new Set<TeamConfig>();
+  private crowdingEl!: HTMLDivElement;
   private seedDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private customMapNoticeTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -825,6 +834,11 @@ export class SetupOverlay {
     this.teamListEl.className = 'team-list';
     section.appendChild(this.teamListEl);
 
+    this.crowdingEl = document.createElement('div');
+    this.crowdingEl.className = 'crowding-warning';
+    this.crowdingEl.style.display = 'none';
+    section.appendChild(this.crowdingEl);
+
     return section;
   }
 
@@ -853,6 +867,7 @@ export class SetupOverlay {
 
   private removeTeam(index: number): void {
     if (this.teams.length <= MIN_TEAMS) return;
+    this.openNamesTeams.delete(this.teams[index]);
     this.teams.splice(index, 1);
     if (this.openPickerTeamIndex === index) {
       this.openPickerTeamIndex = null;
@@ -1037,6 +1052,7 @@ export class SetupOverlay {
     }
     this.seedInput.disabled = isCustom;
     this.randomSeedBtn.disabled = isCustom;
+    this.updateCrowding();
 
     if (isCustom) {
       const selected = this.customMaps.find((m) => m.id === this.selectedCustomMapId);
@@ -1064,6 +1080,7 @@ export class SetupOverlay {
   private renderTeams(): void {
     this.teamListEl.innerHTML = '';
     this.addTeamBtn.disabled = this.teams.length >= MAX_TEAMS;
+    const cap = teamSizeCap(this.teams.length);
 
     this.teams.forEach((team, teamIdx) => {
       const card = document.createElement('div');
@@ -1133,6 +1150,9 @@ export class SetupOverlay {
       const rosterRow = document.createElement('div');
       rosterRow.className = 'team-roster-row';
 
+      const shownNames = ballNames(team.nations, team.ballNames);
+      const chipLabels: HTMLSpanElement[] = [];
+      const nameInputs: HTMLInputElement[] = [];
       team.nations.forEach((nationId, slotIdx) => {
         const nation = getNationDef(nationId);
         const chip = document.createElement('button');
@@ -1143,6 +1163,7 @@ export class SetupOverlay {
           team.nations.length > MIN_BALLS_PER_TEAM
             ? `Click to remove ${nation.name}`
             : `${nation.name} (minimum 1 countryball per team)`;
+        chip.dataset.slot = String(slotIdx);
 
         const flagUrl = safeMiniFlagUrl(nation.id);
         if (flagUrl) {
@@ -1154,7 +1175,8 @@ export class SetupOverlay {
         }
 
         const label = document.createElement('span');
-        label.textContent = nation.name;
+        label.textContent = shownNames[slotIdx];
+        chipLabels.push(label);
         chip.appendChild(label);
 
         if (team.nations.length > MIN_BALLS_PER_TEAM) {
@@ -1168,6 +1190,7 @@ export class SetupOverlay {
           blurTarget(e);
           if (team.nations.length <= MIN_BALLS_PER_TEAM) return;
           team.nations.splice(slotIdx, 1);
+          if (team.ballNames) team.ballNames.splice(slotIdx, 1);
           this.renderTeams();
         });
 
@@ -1179,8 +1202,8 @@ export class SetupOverlay {
       togglePickerBtn.type = 'button';
       togglePickerBtn.className = 'roster-add-toggle';
       togglePickerBtn.textContent = isPickerOpen
-        ? `Done (${team.nations.length}/${MAX_BALLS_PER_TEAM})`
-        : `+ Roster (${team.nations.length}/${MAX_BALLS_PER_TEAM})`;
+        ? `Done (${team.nations.length}/${cap})`
+        : `+ Roster (${team.nations.length}/${cap})`;
       togglePickerBtn.addEventListener('click', (e) => {
         blurTarget(e);
         this.openPickerTeamIndex = isPickerOpen ? null : teamIdx;
@@ -1188,13 +1211,66 @@ export class SetupOverlay {
       });
       rosterRow.appendChild(togglePickerBtn);
 
+      const isNamesOpen = this.openNamesTeams.has(team);
+      const namesToggle = document.createElement('button');
+      namesToggle.type = 'button';
+      namesToggle.className = 'roster-add-toggle roster-names-toggle';
+      namesToggle.textContent = '\u270E Names';
+      namesToggle.addEventListener('click', (e) => {
+        blurTarget(e);
+        if (isNamesOpen) this.openNamesTeams.delete(team);
+        else this.openNamesTeams.add(team);
+        this.renderTeams();
+      });
+      rosterRow.appendChild(namesToggle);
+
       card.appendChild(rosterRow);
+
+      if (team.nations.length > cap) {
+        const note = document.createElement('div');
+        note.className = 'team-over-cap-note';
+        note.textContent = `Only the first ${cap} play with ${this.teams.length} teams.`;
+        card.appendChild(note);
+      }
+
+      if (isNamesOpen) {
+        const namesRow = document.createElement('div');
+        namesRow.className = 'team-names-row';
+        team.nations.forEach((_id, slotIdx) => {
+          const input = document.createElement('input');
+          input.type = 'text';
+          input.className = 'setup-input ball-name-input';
+          input.maxLength = MAX_BALL_NAME_LEN;
+          input.placeholder = shownNames[slotIdx];
+          input.value = team.ballNames?.[slotIdx] ?? '';
+          input.setAttribute('aria-label', `Name for ball ${slotIdx + 1}`);
+          input.addEventListener('input', () => {
+            const names = team.ballNames ?? [];
+            while (names.length < team.nations.length) names.push('');
+            names[slotIdx] = input.value;
+            team.ballNames = names;
+            // Refresh in place (no re-render) so focus survives Tab between boxes.
+            const resolved = ballNames(team.nations, names);
+            chipLabels.forEach((l, i) => {
+              l.textContent = resolved[i];
+            });
+            nameInputs.forEach((inp, i) => {
+              inp.placeholder = resolved[i];
+            });
+          });
+          nameInputs.push(input);
+          namesRow.appendChild(input);
+        });
+        card.appendChild(namesRow);
+      }
+
+      card.appendChild(this.buildIdentityRow(team));
 
       // Expandable nation picker grid
       if (isPickerOpen) {
         const pickerGrid = document.createElement('div');
         pickerGrid.className = 'nation-picker-grid';
-        const isFull = team.nations.length >= MAX_BALLS_PER_TEAM;
+        const isFull = team.nations.length >= cap;
 
         for (const nation of ROSTER) {
           const pickBtn = document.createElement('button');
@@ -1203,7 +1279,7 @@ export class SetupOverlay {
           pickBtn.disabled = isFull;
           pickBtn.dataset.nationId = nation.id;
           pickBtn.title = isFull
-            ? `Team full (${MAX_BALLS_PER_TEAM} max)`
+            ? `Team full (${cap} max with ${this.teams.length} teams)`
             : `Add ${nation.name} to ${team.name}`;
 
           const flagUrl = safeMiniFlagUrl(nation.id);
@@ -1230,8 +1306,9 @@ export class SetupOverlay {
 
           pickBtn.addEventListener('click', (e) => {
             blurTarget(e);
-            if (team.nations.length >= MAX_BALLS_PER_TEAM) return;
+            if (team.nations.length >= cap) return;
             team.nations.push(nation.id);
+            if (team.ballNames) team.ballNames.push('');
             this.renderTeams();
           });
 
@@ -1243,6 +1320,73 @@ export class SetupOverlay {
 
       this.teamListEl.appendChild(card);
     });
+    this.updateCrowding();
+  }
+
+  private buildIdentityRow(team: TeamConfig): HTMLDivElement {
+    const row = document.createElement('div');
+    row.className = 'team-identity-row';
+    const field = <T extends string>(
+      label: string,
+      aria: string,
+      ids: readonly T[],
+      labels: Record<T, string>,
+      current: T,
+      set: (v: T) => void,
+      preview?: { aria: string; fire: (v: T) => void },
+    ): void => {
+      const wrap = document.createElement('label');
+      wrap.className = 'team-identity-field';
+      const text = document.createElement('span');
+      text.textContent = label;
+      const select = document.createElement('select');
+      select.className = 'setup-select';
+      select.setAttribute('aria-label', `${aria} for ${team.name}`);
+      for (const id of ids) {
+        const opt = document.createElement('option');
+        opt.value = id;
+        opt.textContent = labels[id];
+        select.appendChild(opt);
+      }
+      select.value = current;
+      select.addEventListener('change', () => set(select.value as T));
+      wrap.appendChild(text);
+      wrap.appendChild(select);
+      if (preview) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn btn-sm sound-preview-btn';
+        btn.textContent = '\u25B6';
+        btn.setAttribute('aria-label', preview.aria);
+        btn.addEventListener('click', (e) => {
+          blurTarget(e);
+          preview.fire(select.value as T);
+        });
+        wrap.appendChild(btn);
+      }
+      row.appendChild(wrap);
+    };
+    field('Grave', 'Grave style', GRAVE_STYLES, GRAVE_LABELS, team.graveStyle ?? 'headstone', (v) => {
+      team.graveStyle = v;
+    });
+    field('Win', 'Victory sound', VICTORY_SOUNDS, VICTORY_LABELS, team.victorySound ?? 'fanfare', (v) => {
+      team.victorySound = v;
+    }, { aria: 'Preview victory sound', fire: (v) => this.callbacks.onPreviewTeamSound?.('victory', v) });
+    field('Lose', 'Loser sound', LOSER_SOUNDS, LOSER_LABELS, team.loserSound ?? 'trombone', (v) => {
+      team.loserSound = v;
+    }, { aria: 'Preview loser sound', fire: (v) => this.callbacks.onPreviewTeamSound?.('loser', v) });
+    return row;
+  }
+
+  private updateCrowding(): void {
+    if (!this.crowdingEl) return;
+    const selected = this.customMaps.find((m) => m.id === this.selectedCustomMapId);
+    const size = selected ? selected.mapSize : this.mapSize;
+    const n = this.teams.length;
+    const total = this.teams.reduce((sum, t) => sum + Math.min(t.nations.length, teamSizeCap(n)), 0);
+    const crowded = size === 'small' && total > CROWDED_SMALL_MAP_BALLS;
+    this.crowdingEl.textContent = crowded ? `\u26A0 Crowded: ${total} balls on a Small map` : '';
+    this.crowdingEl.style.display = crowded ? '' : 'none';
   }
 
   private scheduleSeedPreview(): void {
@@ -1302,13 +1446,24 @@ export class SetupOverlay {
       crateIntervalTurns: DEFAULT_CRATE_INTERVAL_TURNS,
       fogOfWar: this.fogOfWar,
       fogVisionRadius: this.fogVisionRadius,
-      teams: this.teams.map((t, idx) => ({
-        name: t.name.trim() || `Team ${idx + 1}`,
-        color: t.color,
-        isCpu: t.isCpu,
-        cpuDifficulty: t.cpuDifficulty,
-        nations: [...t.nations],
-      })),
+      teams: this.teams.map((t, idx) => {
+        const names = (t.ballNames ?? []).map((n) => n.trim().slice(0, MAX_BALL_NAME_LEN));
+        while (names.length > 0 && names[names.length - 1] === '') names.pop();
+        return capTeamRoster(
+          {
+            name: t.name.trim() || `Team ${idx + 1}`,
+            color: t.color,
+            isCpu: t.isCpu,
+            cpuDifficulty: t.cpuDifficulty,
+            nations: [...t.nations],
+            ...(names.length > 0 ? { ballNames: names } : {}),
+            graveStyle: t.graveStyle ?? 'headstone',
+            victorySound: t.victorySound ?? 'fanfare',
+            loserSound: t.loserSound ?? 'trombone',
+          },
+          this.teams.length,
+        );
+      }),
     };
 
     if (selectedCustom) {

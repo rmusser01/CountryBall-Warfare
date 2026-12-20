@@ -1295,6 +1295,8 @@ body {
   padding: 8px 10px;
   color: var(--text);
   font-size: 0.8rem;
+  max-height: calc(100vh - 200px);
+  overflow-y: auto;
 }
 
 .tp-panel:empty {
@@ -1400,6 +1402,25 @@ button.tp-head {
   flex: none;
   width: 18px;
   height: 18px;
+}
+
+.tp-team-flag {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+  object-fit: cover;
+}
+
+.victory-team-flag {
+  height: 28px;
+  width: 28px;
+  margin-right: 10px;
+  vertical-align: middle;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+  object-fit: cover;
 }
 
 .tp-flag img {
@@ -3306,4 +3327,36 @@ button.tp-head {
   margin-left: 4px;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.team-names-row,
+.team-identity-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding-top: 6px;
+}
+
+.ball-name-input {
+  width: 110px;
+}
+
+.team-identity-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.78rem;
+}
+
+.team-over-cap-note,
+.crowding-warning {
+  color: var(--gold);
+  font-size: 0.8rem;
+  padding-top: 4px;
+}
+
+.lobby-team-identity {
+  font-size: 0.78rem;
+  opacity: 0.8;
+  padding-top: 4px;
 }

@@ -38,7 +38,9 @@ import {
   type MatchView,
   type PlayerInput,
   type SimEvent,
+  type LoserSoundId,
   type Vec3,
+  type VictorySoundId,
   type WeaponId,
 } from './sim/game/Types';
 import { QUICK_BAR_WEAPONS } from './sim/game/Weapons';
@@ -1303,7 +1305,7 @@ function bootstrap(): void {
         : events.filter((ev) => isSimEventVisuallyRevealed(ev, viewerTeam));
 
     effects.handleEvents(visibleEvents);
-    sound.handleEvents(visibleEvents);
+    sound.handleEvents(visibleEvents, view?.config.teams);
 
     for (const ev of events) {
       if (ev.type === 'TURN_STARTED') {
@@ -1371,7 +1373,7 @@ function bootstrap(): void {
       const teamColor = (unit && view.teams[unit.teamIndex]?.color) || '#ffffff';
       effects.spawnDeathPoofVfx(anim.pos, palette.length > 0 ? palette : [teamColor, '#ffffff']);
       sound.playDeathPoof();
-      if (!graveField.add(unitId, anim.pos, view.grid, view.waterLevel, true)) {
+      if (!graveField.add(unitId, anim.pos, view.grid, view.waterLevel, true, unit && { style: view.config.teams[unit.teamIndex]?.graveStyle ?? 'headstone', nationId: unit.nationId })) {
         effects.spawnGhostVfx(surfacePos(anim.pos, view.waterLevel));
       }
     }
@@ -1385,7 +1387,7 @@ function bootstrap(): void {
         !graveField.has(unit.id) &&
         (viewer === null || view.fog.isPointVisible(viewer, unit.pos))
       ) {
-        graveField.add(unit.id, unit.pos, view.grid, view.waterLevel, false);
+        graveField.add(unit.id, unit.pos, view.grid, view.waterLevel, false, { style: view.config.teams[unit.teamIndex]?.graveStyle ?? 'headstone', nationId: unit.nationId });
         // Handled once, so a grave knocked away and sunk does not pop back at the death spot
         deathAnims.set(unit.id, { t: DEATH_EYES_SECONDS, drowned: false, poofed: true, pos: { ...unit.pos } });
       }
@@ -2098,6 +2100,11 @@ function bootstrap(): void {
 
   // UI Overlays
   const setupOverlay = new SetupOverlay(appRoot, {
+    onPreviewTeamSound: (kind, id) => {
+      sound.unlock();
+      if (kind === 'victory') sound.playVictorySound(id as VictorySoundId);
+      else sound.playLoserSound(id as LoserSoundId);
+    },
     onPreviewChange: (params) => {
       if (appMode !== 'setup' || selectedSetupCustomMapId !== null) return;
       buildPreviewIsland(params);
@@ -2303,8 +2310,13 @@ function bootstrap(): void {
     onSelectTeam: (teamIndex) => {
       networkClient.send({ type: 'select_team', teamIndex });
     },
-    onUpdateTeamRoster: (name, nations) => {
-      networkClient.send({ type: 'update_team_roster', name, nations });
+    onUpdateTeamRoster: (patch) => {
+      networkClient.send({ type: 'update_team_roster', ...patch });
+    },
+    onPreviewTeamSound: (kind, id) => {
+      sound.unlock();
+      if (kind === 'victory') sound.playVictorySound(id as VictorySoundId);
+      else sound.playLoserSound(id as LoserSoundId);
     },
     onSetReady: (ready) => {
       sound.unlock();

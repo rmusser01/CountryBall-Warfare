@@ -238,3 +238,82 @@ describe('GameRoom final-fix guards', () => {
     room.close();
   });
 });
+
+describe('GameRoom team identity', () => {
+  function lobby(slots: number) {
+    const room = new GameRoom({ roomCode: 'ID23CD' });
+    const hostWs = new FakeServerSocket();
+    const hostId = room.addHostPlayer(hostWs.asWs(), 'Host');
+    room.handleMessage(hostId, {
+      type: 'update_room_config',
+      teamSlots: [{ kind: 'human' }, ...Array.from({ length: slots - 1 }, () => ({ kind: 'cpu' as const }))],
+    });
+    return { room, hostWs, hostId };
+  }
+  const lastState = (ws: FakeServerSocket) =>
+    ws.sent.filter((m): m is Extract<ServerMessage, { type: 'room_state' }> => m.type === 'room_state').pop()!;
+
+  it('gives default slots the default identity', () => {
+    const { room, hostWs } = lobby(2);
+    expect(lastState(hostWs).teamSlots[0]).toMatchObject({
+      ballNames: [],
+      graveStyle: 'headstone',
+      victorySound: 'fanfare',
+      loserSound: 'trombone',
+    });
+    room.close();
+  });
+
+  it('applies a full update to the owner slot and broadcasts it', () => {
+    const { room, hostWs, hostId } = lobby(2);
+    room.handleMessage(hostId, {
+      type: 'update_team_roster',
+      nations: ['poland', 'usa'],
+      ballNames: ['Bolek', ''],
+      graveStyle: 'obelisk',
+      victorySound: 'airhorn',
+      loserSound: 'raspberry',
+    });
+    expect(lastState(hostWs).teamSlots[0]).toMatchObject({
+      nations: ['poland', 'usa'],
+      ballNames: ['Bolek', ''],
+      graveStyle: 'obelisk',
+      victorySound: 'airhorn',
+      loserSound: 'raspberry',
+    });
+    room.close();
+  });
+
+  it("an old tab's nations-only update clears ball names", () => {
+    const { room, hostWs, hostId } = lobby(2);
+    room.handleMessage(hostId, { type: 'update_team_roster', ballNames: ['Bolek'], graveStyle: 'flag' });
+    room.handleMessage(hostId, { type: 'update_team_roster', nations: ['uk', 'usa'] });
+    expect(lastState(hostWs).teamSlots[0]).toMatchObject({ ballNames: [], graveStyle: 'flag' });
+    room.close();
+  });
+
+  it('start_match cuts rosters to the 4-team cap', () => {
+    const { room, hostWs, hostId } = lobby(4);
+    const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+    room.handleMessage(hostId, {
+      type: 'update_team_roster',
+      nations: Array(8).fill('poland'),
+      ballNames: names,
+      graveStyle: 'statue',
+      victorySound: 'cheer',
+      loserSound: 'boo',
+    });
+    room.handleMessage(hostId, { type: 'start_match' });
+    const init = hostWs.sent.find(
+      (m): m is Extract<ServerMessage, { type: 'match_init' }> => m.type === 'match_init',
+    )!;
+    expect(init.config.teams[0]).toMatchObject({
+      ballNames: names.slice(0, 6),
+      graveStyle: 'statue',
+      victorySound: 'cheer',
+      loserSound: 'boo',
+    });
+    expect(init.config.teams[0].nations).toHaveLength(6);
+    room.close();
+  });
+});

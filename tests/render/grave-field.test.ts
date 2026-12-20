@@ -6,7 +6,9 @@ import {
   GraveField,
   findGraveRestY,
 } from '../../src/render/GraveField';
-import { DEATH_ANIM_SECONDS, VoxelMaterial } from '../../src/sim/game/Types';
+import * as THREE from 'three';
+import { ROSTER } from '../../src/sim/game/Roster';
+import { DEATH_ANIM_SECONDS, GRAVE_STYLES, VoxelMaterial } from '../../src/sim/game/Types';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 
 /** Bedrock everywhere at y=0; solid y=0..surfaceY inside x,z in [10, 118]. */
@@ -113,5 +115,122 @@ describe('GraveField', () => {
     expect(f.root.children).toHaveLength(0);
     expect(f.update(1, grid, 6).landed).toHaveLength(0);
     f.dispose();
+  });
+
+  describe('styles', () => {
+    const tex = new THREE.Texture();
+    const mk = (t: THREE.Texture | null = tex) => new GraveField({ flagTexture: () => t });
+    const P = { x: 40.5, y: 18, z: 40.5 };
+    const meshes = (f: GraveField) => {
+      const out: THREE.Mesh[] = [];
+      f.root.children[0].traverse((o) => o instanceof THREE.Mesh && out.push(o));
+      return out;
+    };
+
+    it('builds every grave style', () => {
+      const grid = flatGrid(16);
+      for (const style of GRAVE_STYLES) {
+        const f = mk();
+        expect(f.add('u', P, grid, 6, false, { style, nationId: 'reichtangle' })).toBe(true);
+        expect(f.root.children[0].userData.style).toBe(style);
+        const ms = meshes(f);
+        expect(ms.length).toBeGreaterThanOrEqual(2);
+        if (style === 'flag') {
+          expect(ms.some((m) => (m.material as THREE.MeshToonMaterial).map === tex)).toBe(true);
+        }
+        f.dispose();
+      }
+    });
+
+    it('flag grave falls back to a headstone without a texture', () => {
+      const f = mk(null);
+      f.add('u', P, flatGrid(16), 6, false, {
+        style: 'flag',
+        nationId: 'reichtangle',
+      });
+      expect(f.root.children[0].userData.style).toBe('headstone');
+      f.dispose();
+    });
+
+    it('a statue of a cube nation is a cube', () => {
+      const cube = ROSTER.find((n) => n.shape !== 'sphere')!;
+      const f = mk();
+      f.add('u', P, flatGrid(16), 6, false, {
+        style: 'statue',
+        nationId: cube.id,
+      });
+      expect(meshes(f).some((m) => m.geometry instanceof THREE.SphereGeometry)).toBe(false);
+      f.dispose();
+      const g = mk();
+      g.add('u', P, flatGrid(16), 6, false, {
+        style: 'statue',
+        nationId: 'nope',
+      });
+      expect(meshes(g).some((m) => m.geometry instanceof THREE.SphereGeometry)).toBe(true);
+      g.dispose();
+    });
+
+    it('sinking gives each mesh its own material and removal disposes it', () => {
+      const f = mk();
+      const grid = flatGrid(16);
+      f.add('u', P, grid, 6, false, {
+        style: 'cross',
+        nationId: 'reichtangle',
+      });
+      const before = meshes(f).map((m) => m.material as THREE.Material);
+      f.update(0.01, grid, 17); // water above ground: sink
+      const after = meshes(f).map((m) => m.material as THREE.Material);
+      expect(new Set(after).size).toBe(after.length);
+      after.forEach((m, i) => expect(m).not.toBe(before[i]));
+      const spies = after.map((m) => {
+        let n = 0;
+        m.addEventListener('dispose', () => n++);
+        return () => n;
+      });
+      f.update(5, grid, 17);
+      expect(f.has('u')).toBe(false);
+      spies.forEach((n) => expect(n()).toBe(1));
+      f.dispose();
+    });
+
+    it('adding many graves reuses the same geometries', () => {
+      const f = mk();
+      const grid = flatGrid(16);
+      const geoSet = () => {
+        const out = new Set<THREE.BufferGeometry>();
+        f.root.traverse((o) => o instanceof THREE.Mesh && out.add(o.geometry));
+        return out;
+      };
+      GRAVE_STYLES.forEach((style, i) => {
+        f.add(`a${i}`, { x: 20.5 + i * 3, y: 18, z: 40.5 }, grid, 6, false, {
+          style,
+          nationId: 'reichtangle',
+        });
+      });
+      const first = geoSet();
+      GRAVE_STYLES.forEach((style, i) => {
+        f.add(`b${i}`, { x: 20.5 + i * 3, y: 18, z: 50.5 }, grid, 6, false, {
+          style,
+          nationId: 'reichtangle',
+        });
+      });
+      expect(geoSet()).toEqual(first);
+      f.clear();
+      f.add('c', P, grid, 6, false, { style: 'helmet', nationId: 'reichtangle' });
+      for (const g of geoSet()) expect(first.has(g)).toBe(true);
+      f.dispose();
+    });
+
+    it('dispose never disposes flag textures', () => {
+      let n = 0;
+      tex.addEventListener('dispose', () => n++);
+      const f = mk();
+      f.add('u', P, flatGrid(16), 6, false, {
+        style: 'flag',
+        nationId: 'reichtangle',
+      });
+      f.dispose();
+      expect(n).toBe(0);
+    });
   });
 });

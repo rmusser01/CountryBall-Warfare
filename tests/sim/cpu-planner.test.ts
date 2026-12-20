@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { CpuPlanner, type CpuCommand } from '../../src/sim/ai/CpuPlanner';
+import { describe, expect, it, vi } from 'vitest';
+import { CpuPlanner, cpuRolloutsPerTick, type CpuCommand } from '../../src/sim/ai/CpuPlanner';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
   FIXED_DT,
@@ -2142,5 +2142,52 @@ describe('CpuPlanner Wave 4 super weapons (placement safety, Fallout Surge, Trem
     const res = runCpuTurn(engine, new CpuPlanner());
     expect(res.superStrikes.length).toBe(0);
     expect(res.fired.some((w) => ['obelisk', 'earthquake', 'nuke', 'meteor_barrage', 'orbital_laser', 'bomb_500kg'].includes(w))).toBe(false);
+  });
+});
+
+describe('CpuPlanner think budget with many balls', () => {
+  it('cpuRolloutsPerTick shrinks as living balls grow', () => {
+    expect(cpuRolloutsPerTick(4)).toBe(8);
+    expect(cpuRolloutsPerTick(8)).toBe(8);
+    expect(cpuRolloutsPerTick(16)).toBe(4);
+    expect(cpuRolloutsPerTick(24)).toBe(3);
+  });
+
+  it('24 living balls think in 3-rollout steps and still decide', () => {
+    const nations = Array.from({ length: 8 }, () => 'poland');
+    const team = (name: string, color: string) => ({
+      name,
+      color,
+      isCpu: true,
+      cpuDifficulty: 'normal' as CpuDifficulty,
+      nations,
+    });
+    const engine = new MatchEngine(
+      makeCpuConfig('normal', {
+        teams: [team('A', '#e63946'), team('B', '#3a86ff'), team('C', '#2a9d8f')],
+      }),
+      makeFlatIslandGrid(16),
+    );
+    advanceToActing(engine);
+    expect(engine.phase).toBe('ACTING');
+    expect(engine.units.filter((u) => u.alive).length).toBe(24);
+
+    const planner = new CpuPlanner();
+    const spy = vi.spyOn(
+      planner as unknown as { evaluateCandidate: () => number },
+      'evaluateCandidate',
+    );
+    planner.resetForTurn(engine);
+
+    let steps = 0;
+    while (planner.isThinking() && steps < 100) {
+      spy.mockClear();
+      planner.tick(engine);
+      expect(spy.mock.calls.length).toBeLessThanOrEqual(3);
+      steps++;
+    }
+    expect(planner.isThinking()).toBe(false);
+    expect(steps).toBeLessThanOrEqual(54);
+    expect(planner.tick(engine)).toBeDefined();
   });
 });

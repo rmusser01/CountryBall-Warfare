@@ -4,11 +4,19 @@ import {
   ROOM_CODE_LENGTH,
   type RoomStatePayload,
   type RoomConfigPatch,
+  type TeamIdentityPatch,
   type RoomTeamSlotConfig,
   type RoomTeamSlotState,
 } from '../net/Protocol';
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
-import { getNationDef, ROSTER } from '../sim/game/Roster';
+import { ballNames, getNationDef, MAX_BALL_NAME_LEN, ROSTER } from '../sim/game/Roster';
+import { teamSizeCap } from '../sim/game/TeamRules';
+import {
+  CROWDED_SMALL_MAP_BALLS,
+  GRAVE_LABELS,
+  LOSER_LABELS,
+  VICTORY_LABELS,
+} from './teamIdentityLabels';
 import {
   MAP_SIZE_PRESETS,
   type BiomeId,
@@ -16,6 +24,11 @@ import {
   type IslandPreset,
   type MapSizeId,
   type NationShape,
+  GRAVE_STYLES,
+  LOSER_SOUNDS,
+  VICTORY_SOUNDS,
+  type LoserSoundId,
+  type VictorySoundId,
 } from '../sim/game/Types';
 import type { CustomMapMeta } from '../storage/CustomMapStore';
 import { loadPlayerName, savePlayerName } from '../storage/PlayerName';
@@ -28,7 +41,8 @@ export interface LobbyOverlayCallbacks {
   onSelectCustomMap: (mapId: string | null) => void;
   onImportCustomMapFile: (rawJson: string) => void;
   onSelectTeam: (teamIndex: number) => void;
-  onUpdateTeamRoster: (name: string, nations: string[]) => void;
+  onUpdateTeamRoster: (patch: TeamIdentityPatch) => void;
+  onPreviewTeamSound?: (kind: 'victory' | 'loser', id: VictorySoundId | LoserSoundId) => void;
   onSetReady: (ready: boolean) => void;
   onKickPlayer: (playerId: string) => void;
   onStartMatch: () => void;
@@ -38,7 +52,6 @@ export interface LobbyOverlayCallbacks {
 const MIN_TEAMS = 2;
 const MAX_TEAMS = 4;
 const MIN_BALLS_PER_TEAM = 1;
-const MAX_BALLS_PER_TEAM = 5;
 const SEED_DEBOUNCE_MS = 250;
 const COPY_RESET_MS = 1500;
 
@@ -258,6 +271,9 @@ export class LobbyOverlay {
   private statusIsError = false;
   private openPickerTeamIndex: number | null = null;
   private teamNameDraft: { teamIndex: number; serverName: string; draftValue: string } | null = null;
+  /** Pending ball-name edits keyed `${teamIndex}:${ballIndex}`; dropped when the server's roster changes. */
+  private ballNameDrafts = new Map<string, string>();
+  private openNamesTeams = new Set<number>();
 
   private statusEl: HTMLDivElement | null = null;
   private joinCodeInput: HTMLInputElement | null = null;
@@ -321,12 +337,15 @@ export class LobbyOverlay {
 
   syncRoomState(room: RoomStatePayload | null, localPlayerId: string | null): void {
     const prevWasRoom = this.room !== null;
+    const prevRoom = this.room;
     this.room = room;
     this.localPlayerId = localPlayerId;
 
     if (room === null) {
       this.openPickerTeamIndex = null;
       this.teamNameDraft = null;
+      this.ballNameDrafts.clear();
+      this.openNamesTeams.clear();
       this.clearSeedDebounce();
       if (prevWasRoom) {
         this.render();
@@ -343,6 +362,27 @@ export class LobbyOverlay {
         draftedSlot.name !== this.teamNameDraft.serverName
       ) {
         this.teamNameDraft = null;
+      }
+    }
+
+    if (room.status !== 'LOBBY') {
+      // Unsent drafts would otherwise reappear as if saved after the match.
+      this.teamNameDraft = null;
+      this.ballNameDrafts.clear();
+    }
+
+    for (const [key, draft] of [...this.ballNameDrafts]) {
+      const [t, j] = key.split(':').map(Number);
+      const slot = room.teamSlots[t];
+      const was = prevRoom?.teamSlots[t];
+      if (
+        !slot ||
+        slot.playerId !== localPlayerId ||
+        JSON.stringify(slot.nations) !== JSON.stringify(was?.nations) ||
+        // Keep in step with buildPatch's normalisation: drop once the server has caught up.
+        (slot.ballNames[j] ?? '') === draft.trim().slice(0, MAX_BALL_NAME_LEN).trim()
+      ) {
+        this.ballNameDrafts.delete(key);
       }
     }
 
@@ -394,6 +434,13 @@ export class LobbyOverlay {
   }
 
   private render(): void {
+    const active = (document as { activeElement?: unknown }).activeElement as
+      | (HTMLElement & Partial<HTMLInputElement>)
+      | null
+      | undefined;
+    const focused = active?.dataset?.focusKey
+      ? { key: active.dataset.focusKey, start: active.selectionStart ?? null, end: active.selectionEnd ?? null }
+      : null;
     this.clearTimers();
     this.container.textContent = '';
     this.statusEl = null;
@@ -409,6 +456,40 @@ export class LobbyOverlay {
       this.renderRoomView(this.room);
     }
     this.syncStatusElement();
+    if (focused) {
+      const el = this.root.querySelector(`[data-focus-key="${focused.key}"]`) as HTMLInputElement | null;
+      if (el) {
+        try {
+          el.focus();
+          if (el.tagName === 'INPUT' && focused.start !== null && focused.end !== null) el.setSelectionRange(focused.start, focused.end);
+        } catch {
+          // non-text input or detached: focus is best effort
+        }
+      }
+    }
+  }
+
+  /** Ball names as the player currently sees them: pending drafts over the server's values. */
+  private effectiveBallNames(slot: RoomTeamSlotState): string[] {
+    return slot.nations.map(
+      (_, i) => this.ballNameDrafts.get(`${slot.teamIndex}:${i}`) ?? slot.ballNames[i] ?? '',
+    );
+  }
+
+  /** The whole identity patch: server values + pending drafts + overrides, names aligned to nations. */
+  private buildPatch(slot: RoomTeamSlotState, overrides: Partial<TeamIdentityPatch> = {}): TeamIdentityPatch {
+    const d = this.teamNameDraft;
+    const draftName = d && d.teamIndex === slot.teamIndex ? d.draftValue.trim() : '';
+    const nations = overrides.nations ?? [...slot.nations];
+    const raw = overrides.ballNames ?? this.effectiveBallNames(slot);
+    return {
+      name: overrides.name ?? (draftName || slot.name),
+      nations,
+      ballNames: nations.map((_, i) => (raw[i] ?? '').trim().slice(0, MAX_BALL_NAME_LEN)),
+      graveStyle: overrides.graveStyle ?? slot.graveStyle,
+      victorySound: overrides.victorySound ?? slot.victorySound,
+      loserSound: overrides.loserSound ?? slot.loserSound,
+    };
   }
 
   private getEffectiveServerUrl(): string | undefined {
@@ -1305,6 +1386,8 @@ export class LobbyOverlay {
     list.className = 'team-list';
 
     const playersById = new Map(room.players.map((p) => [p.playerId, p]));
+    const teamCount = room.teamSlots.length;
+    const cap = teamSizeCap(teamCount);
 
     for (const slot of room.teamSlots) {
       const occupant = slot.playerId ? (playersById.get(slot.playerId) ?? null) : null;
@@ -1326,6 +1409,15 @@ export class LobbyOverlay {
       colorDot.style.backgroundColor = slot.color;
       cardHead.appendChild(colorDot);
 
+      const headFlag = slot.nations[0] ? safeMiniFlagUrl(slot.nations[0]) : '';
+      if (headFlag) {
+        const img = document.createElement('img');
+        img.className = 'tp-team-flag';
+        img.src = headFlag;
+        img.alt = '';
+        cardHead.appendChild(img);
+      }
+
       let teamNameInput: HTMLInputElement | null = null;
       if (isOwnSlot) {
         teamNameInput = document.createElement('input');
@@ -1337,6 +1429,7 @@ export class LobbyOverlay {
             : slot.name;
         teamNameInput.maxLength = MAX_TEAM_NAME_LEN;
         teamNameInput.setAttribute('aria-label', `Team ${slot.teamIndex + 1} name`);
+        teamNameInput.dataset.focusKey = `team-name-${slot.teamIndex}`;
         teamNameInput.addEventListener('input', () => {
           this.teamNameDraft = {
             teamIndex: slot.teamIndex,
@@ -1351,7 +1444,7 @@ export class LobbyOverlay {
             serverName: slot.name,
             draftValue: nextName,
           };
-          this.callbacks.onUpdateTeamRoster(nextName, [...slot.nations]);
+          this.callbacks.onUpdateTeamRoster(this.buildPatch(slot, { name: nextName }));
         });
         cardHead.appendChild(teamNameInput);
       } else {
@@ -1462,8 +1555,9 @@ export class LobbyOverlay {
       const rosterRow = document.createElement('div');
       rosterRow.className = 'team-roster-row';
 
-      const readDraftName = (): string =>
-        teamNameInput ? teamNameInput.value.trim() || slot.name : slot.name;
+      const shownNames = ballNames(slot.nations, this.effectiveBallNames(slot));
+      const chipLabels: HTMLSpanElement[] = [];
+      const nameInputs: HTMLInputElement[] = [];
 
       slot.nations.forEach((nationId, idx) => {
         const nation = getNationDef(nationId);
@@ -1487,7 +1581,8 @@ export class LobbyOverlay {
         }
 
         const label = document.createElement('span');
-        label.textContent = nation.name;
+        label.textContent = shownNames[idx];
+        chipLabels.push(label);
         chip.appendChild(label);
 
         if (isOwnSlot && slot.nations.length > MIN_BALLS_PER_TEAM) {
@@ -1501,8 +1596,12 @@ export class LobbyOverlay {
           chip.addEventListener('click', (e) => {
             blurTarget(e);
             if (slot.nations.length <= MIN_BALLS_PER_TEAM) return;
-            const nextNations = slot.nations.filter((_, i) => i !== idx);
-            this.callbacks.onUpdateTeamRoster(readDraftName(), nextNations);
+            this.callbacks.onUpdateTeamRoster(
+              this.buildPatch(slot, {
+                nations: slot.nations.filter((_, i) => i !== idx),
+                ballNames: this.effectiveBallNames(slot).filter((_, i) => i !== idx),
+              }),
+            );
           });
         }
 
@@ -1515,23 +1614,78 @@ export class LobbyOverlay {
         togglePickerBtn.type = 'button';
         togglePickerBtn.className = 'roster-add-toggle';
         togglePickerBtn.textContent = isPickerOpen
-          ? `Done (${slot.nations.length}/${MAX_BALLS_PER_TEAM})`
-          : `+ Roster (${slot.nations.length}/${MAX_BALLS_PER_TEAM})`;
+          ? `Done (${slot.nations.length}/${cap})`
+          : `+ Roster (${slot.nations.length}/${cap})`;
         togglePickerBtn.addEventListener('click', (e) => {
           blurTarget(e);
           this.openPickerTeamIndex = isPickerOpen ? null : slot.teamIndex;
           this.render();
         });
         rosterRow.appendChild(togglePickerBtn);
+
+        const isNamesOpen = this.openNamesTeams.has(slot.teamIndex);
+        const namesToggle = document.createElement('button');
+        namesToggle.type = 'button';
+        namesToggle.className = 'roster-add-toggle roster-names-toggle';
+        namesToggle.textContent = '\u270E Names';
+        namesToggle.addEventListener('click', (e) => {
+          blurTarget(e);
+          if (isNamesOpen) this.openNamesTeams.delete(slot.teamIndex);
+          else this.openNamesTeams.add(slot.teamIndex);
+          this.render();
+        });
+        rosterRow.appendChild(namesToggle);
       }
 
       card.appendChild(rosterRow);
+
+      if (slot.nations.length > cap) {
+        const note = document.createElement('div');
+        note.className = 'team-over-cap-note';
+        note.textContent = `Only the first ${cap} play with ${teamCount} teams.`;
+        card.appendChild(note);
+      }
+
+      if (isOwnSlot && this.openNamesTeams.has(slot.teamIndex)) {
+        const namesRow = document.createElement('div');
+        namesRow.className = 'team-names-row';
+        slot.nations.forEach((_id, j) => {
+          const key = `${slot.teamIndex}:${j}`;
+          const input = document.createElement('input');
+          input.type = 'text';
+          input.className = 'setup-input ball-name-input';
+          input.maxLength = MAX_BALL_NAME_LEN;
+          input.placeholder = shownNames[j];
+          input.value = this.ballNameDrafts.get(key) ?? slot.ballNames[j] ?? '';
+          input.setAttribute('aria-label', `Name for ball ${j + 1}`);
+          input.dataset.focusKey = `ball-name-${slot.teamIndex}-${j}`;
+          input.addEventListener('input', () => {
+            this.ballNameDrafts.set(key, input.value);
+            // Refresh in place (no re-render) so focus survives Tab between boxes.
+            const resolved = ballNames(slot.nations, this.effectiveBallNames(slot));
+            chipLabels.forEach((l, i) => {
+              l.textContent = resolved[i];
+            });
+            nameInputs.forEach((inp, i) => {
+              inp.placeholder = resolved[i];
+            });
+          });
+          input.addEventListener('change', () => {
+            this.callbacks.onUpdateTeamRoster(this.buildPatch(slot));
+          });
+          nameInputs.push(input);
+          namesRow.appendChild(input);
+        });
+        card.appendChild(namesRow);
+      }
+
+      card.appendChild(isOwnSlot ? this.buildIdentityRow(slot) : this.buildIdentityLine(slot));
 
       // Expandable nation picker grid (own slot only)
       if (isOwnSlot && this.openPickerTeamIndex === slot.teamIndex) {
         const pickerGrid = document.createElement('div');
         pickerGrid.className = 'nation-picker-grid';
-        const isFull = slot.nations.length >= MAX_BALLS_PER_TEAM;
+        const isFull = slot.nations.length >= cap;
 
         for (const nation of ROSTER) {
           const pickBtn = document.createElement('button');
@@ -1540,7 +1694,7 @@ export class LobbyOverlay {
           pickBtn.disabled = isFull;
           pickBtn.dataset.nationId = nation.id;
           pickBtn.title = isFull
-            ? `Team full (${MAX_BALLS_PER_TEAM} max)`
+            ? `Team full (${cap} max with ${teamCount} teams)`
             : `Add ${nation.name} to ${slot.name}`;
 
           const flagUrl = safeMiniFlagUrl(nation.id);
@@ -1567,9 +1721,13 @@ export class LobbyOverlay {
 
           pickBtn.addEventListener('click', (e) => {
             blurTarget(e);
-            if (slot.nations.length >= MAX_BALLS_PER_TEAM) return;
-            const nextNations = [...slot.nations, nation.id];
-            this.callbacks.onUpdateTeamRoster(readDraftName(), nextNations);
+            if (slot.nations.length >= cap) return;
+            this.callbacks.onUpdateTeamRoster(
+              this.buildPatch(slot, {
+                nations: [...slot.nations, nation.id],
+                ballNames: [...this.effectiveBallNames(slot), ''],
+              }),
+            );
           });
 
           pickerGrid.appendChild(pickBtn);
@@ -1582,6 +1740,75 @@ export class LobbyOverlay {
     }
 
     section.appendChild(list);
+
+    const size = room.customMapSummary?.mapSize ?? room.configSummary.mapSize;
+    const total = room.teamSlots.reduce((sum, t) => sum + Math.min(t.nations.length, cap), 0);
+    if (size === 'small' && total > CROWDED_SMALL_MAP_BALLS) {
+      const warn = document.createElement('div');
+      warn.className = 'crowding-warning';
+      warn.textContent = `\u26A0 Crowded: ${total} balls on a Small map`;
+      section.appendChild(warn);
+    }
     return section;
+  }
+
+  private buildIdentityLine(slot: RoomTeamSlotState): HTMLDivElement {
+    const line = document.createElement('div');
+    line.className = 'lobby-team-identity';
+    line.textContent = `${GRAVE_LABELS[slot.graveStyle]} \u00B7 ${VICTORY_LABELS[slot.victorySound]} / ${LOSER_LABELS[slot.loserSound]}`;
+    return line;
+  }
+
+  private buildIdentityRow(slot: RoomTeamSlotState): HTMLDivElement {
+    const row = document.createElement('div');
+    row.className = 'team-identity-row';
+    const field = <T extends string>(
+      label: string,
+      aria: string,
+      ids: readonly T[],
+      labels: Record<T, string>,
+      current: T,
+      key: 'graveStyle' | 'victorySound' | 'loserSound',
+      previewAria?: string,
+      kind?: 'victory' | 'loser',
+    ): void => {
+      const wrap = document.createElement('label');
+      wrap.className = 'team-identity-field';
+      const text = document.createElement('span');
+      text.textContent = label;
+      const select = document.createElement('select');
+      select.className = 'setup-select';
+      select.dataset.focusKey = `${key}-${slot.teamIndex}`;
+      select.setAttribute('aria-label', `${aria} for ${slot.name}`);
+      for (const id of ids) {
+        const opt = document.createElement('option');
+        opt.value = id;
+        opt.textContent = labels[id];
+        select.appendChild(opt);
+      }
+      select.value = current;
+      select.addEventListener('change', () => {
+        this.callbacks.onUpdateTeamRoster(this.buildPatch(slot, { [key]: select.value }));
+      });
+      wrap.appendChild(text);
+      wrap.appendChild(select);
+      if (previewAria && kind) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn btn-sm sound-preview-btn';
+        btn.textContent = '\u25B6';
+        btn.setAttribute('aria-label', previewAria);
+        btn.addEventListener('click', (e) => {
+          blurTarget(e);
+          this.callbacks.onPreviewTeamSound?.(kind, select.value as VictorySoundId | LoserSoundId);
+        });
+        wrap.appendChild(btn);
+      }
+      row.appendChild(wrap);
+    };
+    field('Grave', 'Grave style', GRAVE_STYLES, GRAVE_LABELS, slot.graveStyle, 'graveStyle');
+    field('Win', 'Victory sound', VICTORY_SOUNDS, VICTORY_LABELS, slot.victorySound, 'victorySound', 'Preview victory sound', 'victory');
+    field('Lose', 'Loser sound', LOSER_SOUNDS, LOSER_LABELS, slot.loserSound, 'loserSound', 'Preview loser sound', 'loser');
+    return row;
   }
 }

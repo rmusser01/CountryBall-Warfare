@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import type { Vec3 } from '../sim/game/Types';
+import type { GraveStyle, Vec3 } from '../sim/game/Types';
+import { getNationDef } from '../sim/game/Roster';
 import type { VoxelGrid } from '../sim/voxel/VoxelGrid';
-import { getToonGradientMap } from './FlagCanvas';
+import { getFlatFlagTexture, getToonGradientMap } from './FlagCanvas';
 
 export const DEATH_EYES_SECONDS = 0.3; // ball shows X eyes, then poofs
 export const GRAVE_DROP_SECONDS = 0.35; // grave falls in after the poof
@@ -37,43 +38,197 @@ interface Grave {
   dropT: number | null; // non-null while the drop-in animation runs
   vy: number;
   sinkT: number | null; // non-null while sinking away
-  sinkMat: THREE.MeshToonMaterial | null;
+  sinkMats: THREE.Material[]; // per-mesh fading clones, filled when sinking starts
+}
+
+export interface GraveLook {
+  style: GraveStyle;
+  nationId: string;
+}
+
+const HALF = Math.PI / 2;
+
+function defaultFlagTexture(nationId: string): THREE.Texture | null {
+  try {
+    return getFlatFlagTexture(nationId);
+  } catch {
+    return null; // unknown nation, or no DOM (node tests)
+  }
 }
 
 /** Decorative headstones for dead balls. Render-only: never touches the sim. */
 export class GraveField {
   readonly root = new THREE.Group();
-  private readonly slabGeo = new THREE.BoxGeometry(1.1, 0.9, 0.28).translate(0, 0.45, 0);
-  private readonly capGeo = new THREE.CylinderGeometry(0.55, 0.55, 0.28, 16, 1, false, -Math.PI / 2, Math.PI)
-    .rotateX(-Math.PI / 2)
-    .translate(0, 0.9, 0);
-  private readonly mat = new THREE.MeshToonMaterial({ color: '#9aa0aa', gradientMap: getToonGradientMap() });
+  private readonly geos = new Map<string, THREE.BufferGeometry>();
+  private readonly flagMats = new Map<string, THREE.MeshToonMaterial>();
+  private readonly flagTexture: (nationId: string) => THREE.Texture | null;
   private readonly graves = new Map<string, Grave>();
+  private readonly slabGeo = this.geo('slab', () =>
+    new THREE.BoxGeometry(1.1, 0.9, 0.28).translate(0, 0.45, 0),
+  );
+  private readonly capGeo = this.geo('cap', () =>
+    new THREE.CylinderGeometry(0.55, 0.55, 0.28, 16, 1, false, -HALF, Math.PI)
+      .rotateX(-HALF)
+      .translate(0, 0.9, 0),
+  );
+  private readonly mat = this.toon('#9aa0aa');
+  private readonly woodMat = this.toon('#8b5a2b');
+  private readonly moundMat = this.toon('#6b4a2b');
+  private readonly oliveMat = this.toon('#5a6b3a');
+  private readonly plainMats = [this.mat, this.woodMat, this.moundMat, this.oliveMat];
 
-  constructor() {
+  constructor(opts: { flagTexture?: (nationId: string) => THREE.Texture | null } = {}) {
     this.root.name = 'graves-root';
+    this.flagTexture = opts.flagTexture ?? defaultFlagTexture;
+  }
+
+  /** Shared geometry, built once on first use and disposed only in dispose(). */
+  private geo(key: string, make: () => THREE.BufferGeometry): THREE.BufferGeometry {
+    let g = this.geos.get(key);
+    if (!g) this.geos.set(key, (g = make()));
+    return g;
+  }
+
+  private toon(color: string): THREE.MeshToonMaterial {
+    return new THREE.MeshToonMaterial({
+      color,
+      gradientMap: getToonGradientMap(),
+    });
+  }
+
+  private flagMat(nationId: string, map: THREE.Texture): THREE.MeshToonMaterial {
+    let m = this.flagMats.get(nationId);
+    if (!m) {
+      m = new THREE.MeshToonMaterial({
+        map,
+        side: THREE.DoubleSide,
+        gradientMap: getToonGradientMap(),
+      });
+      this.flagMats.set(nationId, m);
+    }
+    return m;
+  }
+
+  /** Fill `obj` with the style's meshes; returns the style actually built. */
+  private build(obj: THREE.Group, look: GraveLook): GraveStyle {
+    const part = (g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0): void => {
+      const mesh = new THREE.Mesh(g, m);
+      mesh.position.set(x, y, z);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      obj.add(mesh);
+    };
+    const box = (w: number, h: number, d: number) =>
+      this.geo(`box${w}x${h}x${d}`, () => new THREE.BoxGeometry(w, h, d));
+    switch (look.style) {
+      case 'cross':
+        part(box(0.18, 1.3, 0.14), this.woodMat, 0, 0.65);
+        part(box(0.8, 0.16, 0.14), this.woodMat, 0, 0.9);
+        return 'cross';
+      case 'flag': {
+        const tex = this.flagTexture(look.nationId);
+        if (!tex) break;
+        part(
+          this.geo('pole', () => new THREE.CylinderGeometry(0.04, 0.04, 1.6, 8)),
+          this.mat,
+          0,
+          0.8,
+        );
+        part(
+          this.geo('flag', () => new THREE.PlaneGeometry(0.75, 0.75)),
+          this.flagMat(look.nationId, tex),
+          0.4,
+          1.6 - 0.375,
+        );
+        return 'flag';
+      }
+      case 'statue': {
+        let sphere = true;
+        try {
+          sphere = getNationDef(look.nationId).shape === 'sphere';
+        } catch {
+          /* unknown nation: sphere */
+        }
+        part(box(0.9, 0.3, 0.9), this.mat, 0, 0.15);
+        if (sphere)
+          part(
+            this.geo('statue', () => new THREE.SphereGeometry(0.45, 16, 12)),
+            this.mat,
+            0,
+            0.75,
+          );
+        else part(box(0.8, 0.8, 0.8), this.mat, 0, 0.7);
+        return 'statue';
+      }
+      case 'obelisk':
+        part(
+          this.geo('shaft', () => new THREE.CylinderGeometry(0.15, 0.3, 1.6, 4)),
+          this.mat,
+          0,
+          0.8,
+        );
+        part(
+          this.geo('tip', () => new THREE.CylinderGeometry(0, 0.15, 0.3, 4)),
+          this.mat,
+          0,
+          1.75,
+        );
+        return 'obelisk';
+      case 'helmet': {
+        const half = (r: number, m: THREE.Material, y: number, sy: number) =>
+          part(
+            this.geo(`half${r}`, () =>
+              new THREE.SphereGeometry(r, 16, 8, 0, Math.PI * 2, 0, HALF).scale(1, sy, 1),
+            ),
+            m,
+            0,
+            y,
+          );
+        half(0.6, this.moundMat, 0, 0.35 / 0.6);
+        half(0.32, this.oliveMat, 0.35, 1);
+        part(
+          this.geo('brim', () => new THREE.CylinderGeometry(0.42, 0.42, 0.04, 16)),
+          this.oliveMat,
+          0,
+          0.37,
+        );
+        return 'helmet';
+      }
+    }
+    part(this.slabGeo, this.mat);
+    part(this.capGeo, this.mat);
+    return 'headstone';
   }
 
   has(unitId: string): boolean {
     return this.graves.has(unitId);
   }
 
-  add(unitId: string, pos: Vec3, grid: VoxelGrid, waterLevel: number, animate: boolean): boolean {
+  add(
+    unitId: string,
+    pos: Vec3,
+    grid: VoxelGrid,
+    waterLevel: number,
+    animate: boolean,
+    look?: GraveLook,
+  ): boolean {
     if (this.graves.has(unitId)) return true;
     const restY = findGraveRestY(grid, pos.x, pos.y, pos.z, waterLevel);
     if (restY === null) return false;
 
     const obj = new THREE.Group();
     obj.name = 'grave';
-    for (const geo of [this.slabGeo, this.capGeo]) {
-      const mesh = new THREE.Mesh(geo, this.mat);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      obj.add(mesh);
-    }
+    obj.userData.style = this.build(obj, look ?? { style: 'headstone', nationId: '' });
     obj.position.set(pos.x, animate ? restY + DROP_HEIGHT : restY, pos.z);
     this.root.add(obj);
-    this.graves.set(unitId, { obj, restY, dropT: animate ? 0 : null, vy: 0, sinkT: null, sinkMat: null });
+    this.graves.set(unitId, {
+      obj,
+      restY,
+      dropT: animate ? 0 : null,
+      vy: 0,
+      sinkT: null,
+      sinkMats: [],
+    });
     return true;
   }
 
@@ -123,18 +278,21 @@ export class GraveField {
       if (g.sinkT !== null) {
         g.sinkT += dt;
         p.y -= SINK_SPEED * dt;
-        g.sinkMat!.opacity = Math.max(0, 1 - g.sinkT / SINK_SECONDS);
+        for (const m of g.sinkMats) m.opacity = Math.max(0, 1 - g.sinkT / SINK_SECONDS);
         if (g.sinkT >= SINK_SECONDS) this.remove(unitId, g);
         continue;
       }
 
       const rest = findGraveRestY(grid, p.x, p.y, p.z, waterLevel);
       if (rest === null) {
-        // Void or water: sink away on a private fading material
+        // Void or water: sink away on private fading materials, one per mesh
         g.sinkT = 0;
-        g.sinkMat = this.mat.clone();
-        g.sinkMat.transparent = true;
-        for (const child of g.obj.children) (child as THREE.Mesh).material = g.sinkMat;
+        for (const child of g.obj.children as THREE.Mesh[]) {
+          const m = (child.material as THREE.Material).clone();
+          m.transparent = true;
+          g.sinkMats.push(m);
+          child.material = m;
+        }
       } else if (rest < p.y) {
         g.vy += FALL_GRAVITY * dt;
         p.y = Math.max(rest, p.y - g.vy * dt);
@@ -153,14 +311,13 @@ export class GraveField {
 
   dispose(): void {
     this.clear();
-    this.slabGeo.dispose();
-    this.capGeo.dispose();
-    this.mat.dispose();
+    for (const g of this.geos.values()) g.dispose();
+    for (const m of [...this.plainMats, ...this.flagMats.values()]) m.dispose();
   }
 
   private remove(unitId: string, g: Grave): void {
     this.root.remove(g.obj);
-    g.sinkMat?.dispose();
+    for (const m of g.sinkMats) m.dispose();
     this.graves.delete(unitId);
   }
 }

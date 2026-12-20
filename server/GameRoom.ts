@@ -18,6 +18,7 @@ import {
   type RoomStatus,
   type RoomTeamSlotState,
   type ServerMessage,
+  type TeamIdentityPatch,
 } from '../src/net/Protocol';
 import { CpuPlanner } from '../src/sim/ai/CpuPlanner';
 import {
@@ -28,6 +29,7 @@ import {
 } from '../src/sim/editor/CustomMapFormat';
 import { DEFAULT_FOG_VISION_RADIUS } from '../src/sim/game/FogOfWar';
 import { MatchEngine } from '../src/sim/game/MatchEngine';
+import { capTeamRoster } from '../src/sim/game/TeamRules';
 import {
   FIXED_DT,
   TEAM_COLORS,
@@ -176,6 +178,10 @@ function createDefaultSlot(
     name: DEFAULT_TEAM_NAMES[teamIndex] ?? `Team ${teamIndex + 1}`,
     color: TEAM_COLORS[teamIndex] ?? TEAM_COLORS[0],
     nations: [...(DEFAULT_TEAM_NATIONS[teamIndex] ?? ['poland', 'usa', 'uk'])],
+    ballNames: [],
+    graveStyle: 'headstone',
+    victorySound: 'fanfare',
+    loserSound: 'trombone',
     playerId: null,
   };
 }
@@ -471,7 +477,7 @@ export class GameRoom {
         this.handleSelectTeam(player, msg.teamIndex);
         break;
       case 'update_team_roster':
-        this.handleUpdateTeamRoster(player, msg.name, msg.nations);
+        this.handleUpdateTeamRoster(player, msg);
         break;
       case 'set_ready':
         this.handleSetReady(player, msg.ready);
@@ -845,8 +851,7 @@ export class GameRoom {
 
   private handleUpdateTeamRoster(
     player: RoomPlayer,
-    name?: string,
-    nations?: string[],
+    patch: Partial<TeamIdentityPatch>,
   ): void {
     if (!this.requireStatus(player, 'LOBBY')) return;
     if (player.teamIndex === null) {
@@ -868,8 +873,16 @@ export class GameRoom {
       return;
     }
 
-    if (name !== undefined) slot.name = name;
-    if (nations !== undefined) slot.nations = nations.slice();
+    if (patch.name !== undefined) slot.name = patch.name;
+    if (patch.nations !== undefined) {
+      slot.nations = patch.nations.slice();
+      // Names are parallel to nations; an update that changes nations without names resets them.
+      slot.ballNames = [];
+    }
+    if (patch.ballNames !== undefined) slot.ballNames = patch.ballNames.slice();
+    if (patch.graveStyle !== undefined) slot.graveStyle = patch.graveStyle;
+    if (patch.victorySound !== undefined) slot.victorySound = patch.victorySound;
+    if (patch.loserSound !== undefined) slot.loserSound = patch.loserSound;
     this.broadcastRoomState();
   }
 
@@ -1009,13 +1022,22 @@ export class GameRoom {
       crateIntervalTurns: this.configSummary.crateIntervalTurns,
       fogOfWar: this.configSummary.fogOfWar,
       fogVisionRadius: this.configSummary.fogVisionRadius,
-      teams: this.teamSlots.map((slot) => ({
-        name: slot.name,
-        color: slot.color,
-        isCpu: slot.kind === 'cpu',
-        cpuDifficulty: slot.cpuDifficulty,
-        nations: slot.nations.slice(),
-      })),
+      teams: this.teamSlots.map((slot) =>
+        capTeamRoster(
+          {
+            name: slot.name,
+            color: slot.color,
+            isCpu: slot.kind === 'cpu',
+            cpuDifficulty: slot.cpuDifficulty,
+            nations: slot.nations.slice(),
+            ballNames: slot.ballNames.slice(),
+            graveStyle: slot.graveStyle,
+            victorySound: slot.victorySound,
+            loserSound: slot.loserSound,
+          },
+          this.teamSlots.length,
+        ),
+      ),
     };
 
     const matchGrid = isCustom ? this.customGrid!.clone() : undefined;

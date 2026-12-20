@@ -105,6 +105,7 @@ const DRILL_DURATION = 2.6;
 const DRILL_SPEED = 5.5;
 const DRILL_RADIUS = 2.2;
 const DRILL_CARVE_STEP = 0.75;
+const FORT_DIG_TOOL_VOXEL_DAMAGE = 6;
 
 const JETPACK_MAX_FUEL = 4.5;
 const JETPACK_THRUST_ACCEL = 48; // offsets GRAVITY=32 for crisp +16 upward climb
@@ -1882,7 +1883,11 @@ export class MatchEngine implements MatchView {
 
     const weaponId = this.selectedWeapon;
     const def = WEAPONS[weaponId];
-    if (team.ammo[weaponId] <= 0) return;
+    const shotgunPaidBurstContinuation =
+      weaponId === 'shotgun' &&
+      this.shotgunShotsLeft < WEAPONS.shotgun.shotsPerTurn &&
+      this.shotgunShotsLeft > 0;
+    if (team.ammo[weaponId] <= 0 && !shotgunPaidBurstContinuation) return;
 
     const firePressed = input.fireHeld && !this.prevFireHeld;
 
@@ -1900,7 +1905,7 @@ export class MatchEngine implements MatchView {
 
     switch (weaponId) {
       case 'shotgun':
-        this.fireShotgun(active);
+        this.fireShotgun(active, team);
         break;
       case 'dynamite':
         this.dropDynamite(active, team);
@@ -1912,7 +1917,7 @@ export class MatchEngine implements MatchView {
         this.swingBat(active);
         break;
       case 'uppercut':
-        this.performUppercut(active);
+        this.performUppercut(active, team);
         break;
       case 'poke':
         this.performPoke(active);
@@ -2564,6 +2569,8 @@ export class MatchEngine implements MatchView {
     active.settled = false;
     active.sleepTimer = 0;
 
+    const activeHpBefore = active.hp;
+
     // Carve R=2.0 every 0.75 voxels ahead of the nozzle
     tool.distSinceCarve += stepDist;
     while (tool.distSinceCarve >= BLOWTORCH_CARVE_STEP) {
@@ -2576,10 +2583,10 @@ export class MatchEngine implements MatchView {
       const { carvedCount } = this.grid.carveCrater(nozzleCenter, BLOWTORCH_RADIUS);
 
       if (this.fortSystem && carvedCount > 0) {
-        const dmg = Math.round(WEAPONS.blowtorch.maxDamage * this.damageMultiplier);
+        const dmg = Math.max(1, Math.round(FORT_DIG_TOOL_VOXEL_DAMAGE * this.damageMultiplier));
         const fortRes = this.fortSystem.onVoxelDamage(nozzleCenter, dmg, 'blowtorch', this.grid);
         this.processFortDamageResult(fortRes, active.teamIndex);
-        if (!active.alive) {
+        if (!active.alive || active.hp < activeHpBefore) {
           this.activeUnitDamagedThisTurn = true;
           this.activeTool = null;
           this.enterResolving();
@@ -2651,7 +2658,6 @@ export class MatchEngine implements MatchView {
       active: true,
     });
 
-    const activeHpBefore = active.hp;
     this.stepAllUnits({ x: 0, z: 0 }, false, dt, true);
     this.stepCrates(dt);
     this.checkCratePickups();
@@ -2721,6 +2727,8 @@ export class MatchEngine implements MatchView {
       return;
     }
 
+    const activeHpBefore = active.hp;
+
     tool.distSinceCarve += stepDist;
     while (tool.distSinceCarve >= DRILL_CARVE_STEP) {
       tool.distSinceCarve -= DRILL_CARVE_STEP;
@@ -2734,10 +2742,10 @@ export class MatchEngine implements MatchView {
       const { carvedCount } = this.grid.carveCrater(carveCenter, DRILL_RADIUS);
 
       if (this.fortSystem && carvedCount > 0) {
-        const dmg = Math.max(1, Math.round(10 * this.damageMultiplier));
+        const dmg = Math.max(1, Math.round(FORT_DIG_TOOL_VOXEL_DAMAGE * this.damageMultiplier));
         const fortRes = this.fortSystem.onVoxelDamage(carveCenter, dmg, 'drill', this.grid);
         this.processFortDamageResult(fortRes, active.teamIndex);
-        if (!active.alive) {
+        if (!active.alive || active.hp < activeHpBefore) {
           this.activeUnitDamagedThisTurn = true;
           this.activeTool = null;
           this.enterResolving();
@@ -2770,7 +2778,6 @@ export class MatchEngine implements MatchView {
       active: true,
     });
 
-    const activeHpBefore = active.hp;
     this.stepAllUnits({ x: 0, z: 0 }, false, dt, true);
     this.stepCrates(dt);
     this.checkCratePickups();
@@ -3113,8 +3120,14 @@ export class MatchEngine implements MatchView {
     this.enterResolving();
   }
 
-  private fireShotgun(active: UnitState): void {
+  private fireShotgun(active: UnitState, team: TeamState): void {
     const def = WEAPONS.shotgun;
+    if (
+      this.shotgunShotsLeft === WEAPONS.shotgun.shotsPerTurn &&
+      Number.isFinite(team.ammo.shotgun)
+    ) {
+      team.ammo.shotgun--;
+    }
     const origin: Vec3 = {
       x: active.pos.x,
       y: active.pos.y + 0.35,
@@ -3331,8 +3344,11 @@ export class MatchEngine implements MatchView {
     this.enterResolving();
   }
 
-  private performUppercut(active: UnitState): void {
+  private performUppercut(active: UnitState, team: TeamState): void {
     const def = WEAPONS.uppercut;
+    if (Number.isFinite(team.ammo.uppercut)) {
+      team.ammo.uppercut--;
+    }
     const fwd: Vec3 = {
       x: Math.sin(active.aimYaw),
       y: 0,
@@ -3606,42 +3622,49 @@ export class MatchEngine implements MatchView {
       const actingUnit = this.turnActingUnitId
         ? (this.units.find((u) => u.id === this.turnActingUnitId) ?? null)
         : this.getActiveUnit();
-      const ow = this.fortSystem.stepOverwatch(
-        dt,
-        this.activeTeamIndex,
-        actingUnit,
-        this.turnSkippedThisTurn,
-        this.grid,
-        this.units,
-        this.fog,
-      );
-      if (ow.events.length > 0) {
-        this.events.push(...ow.events);
-      }
-      if (ow.active) {
-        overwatchActive = true;
-        this.resolveIdleTimer = 0;
-      }
-      if (ow.firedShell) {
-        const shell = ow.firedShell;
-        this.projectiles.push({
-          id: this.nextId('turret'),
-          weaponId: 'mortar',
-          ownerId: '',
-          ownerTeamIndex: shell.ownerTeamIndex,
-          isTurretShell: true,
-          pos: { ...shell.origin },
-          vel: { ...shell.vel },
-          fuse: DEFAULT_SAFETY_FUSE,
-          age: 0,
-          bounces: false,
-          bounceRestitution: 0,
-          windFactor: 0,
-          blastRadius: shell.blastRadius,
-          maxDamage: shell.maxDamage,
-          knockbackStrength: shell.knockback,
-        });
-        this.resolveIdleTimer = 0;
+      const pendingSecondShotgunShot =
+        this.shotgunPendingSecondShot &&
+        Boolean(actingUnit?.alive) &&
+        !this.activeUnitDamagedThisTurn &&
+        this.turnTimer > 0;
+      if (!pendingSecondShotgunShot) {
+        const ow = this.fortSystem.stepOverwatch(
+          dt,
+          this.activeTeamIndex,
+          actingUnit,
+          this.turnSkippedThisTurn,
+          this.grid,
+          this.units,
+          this.fog,
+        );
+        if (ow.events.length > 0) {
+          this.events.push(...ow.events);
+        }
+        if (ow.active) {
+          overwatchActive = true;
+          this.resolveIdleTimer = 0;
+        }
+        if (ow.firedShell) {
+          const shell = ow.firedShell;
+          this.projectiles.push({
+            id: this.nextId('turret'),
+            weaponId: 'mortar',
+            ownerId: '',
+            ownerTeamIndex: shell.ownerTeamIndex,
+            isTurretShell: true,
+            pos: { ...shell.origin },
+            vel: { ...shell.vel },
+            fuse: DEFAULT_SAFETY_FUSE,
+            age: 0,
+            bounces: false,
+            bounceRestitution: 0,
+            windFactor: 0,
+            blastRadius: shell.blastRadius,
+            maxDamage: shell.maxDamage,
+            knockbackStrength: shell.knockback,
+          });
+          this.resolveIdleTimer = 0;
+        }
       }
     }
 

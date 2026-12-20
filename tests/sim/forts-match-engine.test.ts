@@ -228,21 +228,30 @@ describe('MatchEngine — Forts Mode Integration', () => {
     expect(ammo.sniper).toBe(0);
     expect(ammo.radar).toBe(0);
 
-    // Move Team 0 units back next to Keep so a forward Watchtower visibly extends Fog of War
+    // Move Team 0 units back behind their Keep so a forward Watchtower demonstrably expands Fog of War
     advanceToActing(engine);
+    const keep0 = getTeamKeep(engine, 0);
     const s1 = findOpenConnectedSlot(engine, 0);
-    // Probe a point 25v further toward map center from s1 (beyond 20v unit radius, within Watchtower radius + elev)
-    const dirX = Math.sign(engine.grid.sizeX * 0.5 - s1.x) || 1;
-    const probePos = { x: s1.x + dirX * 26, y: s1.y, z: s1.z };
+    const dirX = Math.sign(engine.grid.sizeX * 0.5 - keep0.pos.x) || 1;
+    const rearX = Math.max(4, Math.min(engine.grid.sizeX - 5, keep0.pos.x - dirX * 10));
+    const rearSurfY = engine.grid.getSurfaceY(rearX, keep0.pos.z);
+    for (const u of engine.units.filter((u) => u.teamIndex === 0)) {
+      u.pos = { x: rearX, y: Math.max(engine.waterLevel + 4, rearSurfY + 2), z: keep0.pos.z };
+      u.vel = { x: 0, y: 0, z: 0 };
+      u.grounded = true;
+      u.settled = true;
+    }
+    engine.step(IDLE_INPUT, FIXED_DT);
 
-    // Verify Team 0 can build Watchtower and immediately get expanded Fog vision on the same tick
-    const beforeVisible = engine.fog.isPointVisible(0, probePos);
+    // Probe a point 25v further toward map center from s1 (beyond rear units' ~23v radius, inside Watchtower's 26+elev radius)
+    const probePos = { x: s1.x + dirX * 25, y: s1.y, z: s1.z };
+
+    // Verify Watchtower expands Fog of War on the exact same tick
+    expect(engine.fog.isPointVisible(0, probePos)).toBe(false);
     expect(engine.fortActionBuild(s1.id, 'watchtower')).toBe(true);
     expect(engine.fog.isPointVisible(0, probePos)).toBe(true);
-    // Even if probe was already visible, also verify Watchtower unlocks radar when fog is enabled
     expect(engine.teams[0].ammo.sniper).toBe(2);
     expect(engine.teams[0].ammo.radar).toBe(1);
-    void beforeVisible;
 
     // Build a 2nd building on next Team 0 turn, then a Wonder on the turn after -> globally revealed to Team 1!
     skipAndAdvanceToNextActing(engine); // Team 1
@@ -971,5 +980,184 @@ describe('MatchEngine — Forts Mode Integration', () => {
     expect(engine.forts!.wonderTurnsLeftByTeam[0]).toBeNull();
     // Repair is also disabled once Sudden Death is active
     expect(engine.fortActionRepair(getTeamKeep(engine, 0).id)).toBe(false);
+  });
+
+  it('decrements finite shotgun (once per burst, allowing Shot #2 at 0 ammo) and uppercut ammo in Forts mode', () => {
+    const engine = new MatchEngine(makeFortsConfig());
+    advanceToActing(engine);
+
+    // Set finite shotgun ammo to 1 to verify 1 -> 0 still grants Shot #2 of the paid burst
+    engine.teams[0].ammo.shotgun = 1;
+    engine.selectWeapon('shotgun');
+    const active0 = engine.getActiveUnit()!;
+    active0.aimPitch = 1.4; // harmlessly into sky
+
+    // Shot #1 decrements 1 -> 0 and returns to ACTING for Shot #2
+    engine.step({ ...IDLE_INPUT, fireHeld: true }, FIXED_DT);
+    expect(engine.teams[0].ammo.shotgun).toBe(0);
+    expect(engine.shotgunShotsLeft).toBe(1);
+    stepUntil(engine, () => engine.phase === 'ACTING', 5);
+    expect(engine.phase).toBe('ACTING');
+    expect(engine.selectedWeapon).toBe('shotgun');
+
+    // Release trigger then fire Shot #2 despite ammo === 0 -> allowed and does NOT go negative!
+    engine.step(IDLE_INPUT, FIXED_DT);
+    const shotsBefore = engine.stats.shotsFired;
+    engine.step({ ...IDLE_INPUT, fireHeld: true }, FIXED_DT);
+    expect(engine.stats.shotsFired).toBe(shotsBefore + 1);
+    expect(engine.teams[0].ammo.shotgun).toBe(0);
+    expect(engine.shotgunShotsLeft).toBe(0);
+    expect(engine.phase).toBe('RESOLVING');
+
+    // Advance to Team 1's turn and verify finite uppercut decrements per use (2 -> 1 -> 0)
+    stepUntil(engine, () => engine.phase === 'ACTING' && engine.activeTeamIndex === 1, 15);
+    expect(engine.teams[1].ammo.uppercut).toBe(2);
+    engine.selectWeapon('uppercut');
+    engine.step({ ...IDLE_INPUT, fireHeld: true }, FIXED_DT);
+    expect(engine.teams[1].ammo.uppercut).toBe(1);
+
+    stepUntil(engine, () => engine.phase === 'ACTING' && engine.activeTeamIndex === 0, 15);
+    skipAndAdvanceToNextActing(engine); // back to Team 1
+    engine.selectWeapon('uppercut');
+    engine.step({ ...IDLE_INPUT, fireHeld: true }, FIXED_DT);
+    expect(engine.teams[1].ammo.uppercut).toBe(0);
+  });
+
+  it('defers Turret overwatch past Shotgun Shot #1 and fires properly after Shot #2', () => {
+    const engine = new MatchEngine(makeFortsConfig({ fogOfWar: false }));
+    advanceToActing(engine);
+
+    // Team 1 builds a Turret
+    skipAndAdvanceToNextActing(engine);
+    expect(engine.activeTeamIndex).toBe(1);
+    const turretSlot = findOpenConnectedSlot(engine, 1);
+    expect(engine.fortActionBuild(turretSlot.id, 'turret')).toBe(true);
+    const turret = engine.forts!.buildings.find((b) => b.slotId === turretSlot.id)!;
+
+    // Keep Team 1 units away from target platform for FF safety
+    const keep1 = getTeamKeep(engine, 1);
+    for (const u of engine.units.filter((u) => u.teamIndex === 1)) {
+      u.pos = { x: keep1.pos.x + 8, y: keep1.pos.y + 2, z: keep1.pos.z };
+    }
+
+    // Team 0 turn: place active unit in unobstructed turret range
+    skipAndAdvanceToNextActing(engine);
+    expect(engine.activeTeamIndex).toBe(0);
+    const active0 = engine.getActiveUnit()!;
+    const targetX = Math.max(8, Math.min(engine.grid.sizeX - 9, Math.floor(turret.pos.x) - 16));
+    const targetZ = Math.floor(turret.pos.z);
+    const platY = Math.max(Math.ceil(engine.waterLevel) + 4, turretSlot.y - 1);
+    for (let dz = -2; dz <= 2; dz++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        for (let y = 1; y <= platY; y++) {
+          engine.grid.set(targetX + dx, y, targetZ + dz, VoxelMaterial.ROCK);
+        }
+        for (let y = platY + 1; y < engine.grid.sizeY; y++) {
+          engine.grid.set(targetX + dx, y, targetZ + dz, VoxelMaterial.AIR);
+        }
+      }
+    }
+    const minClearX = Math.min(targetX, turretSlot.x - 3);
+    const maxClearX = Math.max(targetX, turretSlot.x - 3);
+    for (let x = minClearX; x <= maxClearX; x++) {
+      for (let z = targetZ - 2; z <= targetZ + 2; z++) {
+        for (let y = platY + 1; y < engine.grid.sizeY; y++) {
+          engine.grid.set(x, y, z, VoxelMaterial.AIR);
+        }
+      }
+    }
+    active0.pos = { x: targetX + 0.5, y: platY + 1 + UNIT_COLLISION_RADIUS, z: targetZ + 0.5 };
+    active0.vel = { x: 0, y: 0, z: 0 };
+    active0.grounded = true;
+    active0.settled = true;
+
+    // Fire Shotgun Shot #1 into the sky -> must return to ACTING WITHOUT firing or exhausting Turret overwatch!
+    engine.selectWeapon('shotgun');
+    active0.aimPitch = 1.45;
+    engine.drainEvents();
+    engine.step({ ...IDLE_INPUT, fireHeld: true }, FIXED_DT);
+    expect(engine.phase).toBe('RESOLVING');
+    const shot1Events = stepUntil(engine, () => engine.phase === 'ACTING', 5);
+    expect(engine.phase).toBe('ACTING');
+    expect(engine.shotgunShotsLeft).toBe(1);
+    expect(shot1Events.some((e) => e.type === 'FORT_TURRET_FIRE')).toBe(false);
+
+    // Release trigger and fire Shotgun Shot #2 -> now Turret overwatch MUST fire during RESOLVING!
+    engine.step(IDLE_INPUT, FIXED_DT);
+    engine.drainEvents();
+    engine.step({ ...IDLE_INPUT, fireHeld: true }, FIXED_DT);
+    expect(engine.phase).toBe('RESOLVING');
+
+    let sawTurretShell = false;
+    const shot2Events: SimEvent[] = [];
+    for (let i = 0; i < 600; i++) {
+      if (engine.phase !== 'RESOLVING') break;
+      engine.step(IDLE_INPUT, FIXED_DT);
+      shot2Events.push(...engine.drainEvents());
+      if (engine.projectiles.some((p) => p.isTurretShell)) {
+        sawTurretShell = true;
+      }
+    }
+
+    expect(shot2Events.some((e) => e.type === 'FORT_TURRET_FIRE' && e.teamIndex === 1)).toBe(true);
+    expect(sawTurretShell).toBe(true);
+  });
+
+  it('interrupts active Blowtorch/Drill tool cleanly on non-lethal building collapse damage and preserves knockback', () => {
+    const engine = new MatchEngine(makeFortsConfig());
+    advanceToActing(engine);
+
+    // Build a Depot on t0_s1
+    const slot = findOpenConnectedSlot(engine, 0);
+    expect(engine.fortActionBuild(slot.id, 'depot')).toBe(true);
+    const depot = engine.forts!.buildings.find((b) => b.slotId === slot.id)!;
+
+    // Pre-weaken the Depot's foundation so a single Blowtorch carve triggers collapse (< 35% foundation)
+    for (let z = depot.bounds.minZ; z <= depot.bounds.maxZ; z++) {
+      for (let x = depot.bounds.minX; x <= depot.bounds.maxX; x++) {
+        // Leave a small strip of foundation near maxX for the Blowtorch to finish off
+        if (x < depot.bounds.maxX - 1) {
+          engine.grid.set(x, depot.bounds.minY, z, VoxelMaterial.AIR);
+          engine.grid.set(x, depot.bounds.minY + 1, z, VoxelMaterial.AIR);
+        }
+      }
+    }
+
+    // Position Team 0 active unit right next to the remaining Depot foundation, facing into it
+    const active0 = engine.getActiveUnit()!;
+    active0.hp = 100; // survives the 35-dmg building collapse blast (non-lethal!)
+    active0.pos = { x: depot.bounds.maxX + 1.4, y: depot.bounds.minY + 1.2, z: depot.pos.z };
+    active0.vel = { x: 0, y: 0, z: 0 };
+    active0.aimYaw = -Math.PI * 0.5; // -X into remaining foundation
+    active0.aimPitch = 0;
+
+    engine.selectWeapon('blowtorch');
+    engine.drainEvents();
+    engine.step({ ...IDLE_INPUT, fireHeld: true }, FIXED_DT);
+    expect(engine.activeTool?.kind).toBe('blowtorch');
+
+    // Step until the Depot collapses under the Blowtorch
+    let interruptedTick = false;
+    let knockbackMag = 0;
+    const events: SimEvent[] = [];
+    for (let i = 0; i < 60; i++) {
+      engine.step(IDLE_INPUT, FIXED_DT);
+      events.push(...engine.drainEvents());
+      if (engine.phase === 'RESOLVING') {
+        interruptedTick = true;
+        knockbackMag = Math.hypot(active0.vel.x, active0.vel.y, active0.vel.z);
+        break;
+      }
+    }
+
+    expect(events.some((e) => e.type === 'FORT_BUILDING_COLLAPSED' && e.buildingId === depot.id)).toBe(
+      true,
+    );
+    expect(interruptedTick).toBe(true);
+    expect(engine.activeTool).toBeNull();
+    expect(active0.alive).toBe(true);
+    expect(active0.hp).toBeLessThan(100);
+    // Knockback from collapse blast was preserved (not zeroed by Blowtorch continuing to run!)
+    expect(knockbackMag).toBeGreaterThan(2);
   });
 });

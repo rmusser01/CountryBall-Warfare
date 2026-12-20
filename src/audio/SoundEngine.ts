@@ -1,4 +1,5 @@
 import type { CritterKind, LoserSoundId, SimEvent, TeamConfig, VictorySoundId } from '../sim/game/Types';
+import { assetUrl } from '../net/TeamLibraryFormat';
 
 const MAX_EXPLOSION_VOICES = 3;
 const EXPLOSION_CAP_WINDOW_SEC = 0.25;
@@ -40,6 +41,7 @@ export class SoundEngine {
   private muted = false;
   private volume = 0.75;
   private disposed = false;
+  private readonly clips = new Map<string, AudioBuffer | 'loading' | 'failed'>();
 
   private readonly explosionTimestamps: number[] = [];
   private lastToolTickTime = -Infinity;
@@ -753,7 +755,7 @@ export class SoundEngine {
     osc.stop(now + 0.09);
   }
 
-  /** Winner's sound at 0, then each distinct loser sound 0.4 s apart (from 1.6 s; from 0 on a draw). */
+  /** Winner's sound at 0, then each distinct loser sound 0.4 s apart (from 1.6 s, or after a long winner clip; from 0 on a draw). */
   private playMatchEnd(
     winner: number | null,
     isDraw: boolean,
@@ -764,17 +766,73 @@ export class SoundEngine {
       return;
     }
     const hasWinner = !isDraw && winner !== null && winner >= 0 && winner < teams.length;
-    if (hasWinner) this.playVictorySound(teams[winner!].victorySound ?? 'fanfare', 0);
-    const seen = new Set<LoserSoundId>();
-    let delay = hasWinner ? 1.6 : 0;
+    let delay = 0;
+    if (hasWinner) {
+      const t = teams[winner!];
+      const vUrl = t.media?.victory ? assetUrl(t.media.victory) : null;
+      if (vUrl && this.playClip(vUrl, 0)) {
+        delay = Math.max(1.6, (this.clipDuration(vUrl) ?? 0) + 0.2);
+      } else {
+        this.playVictorySound(t.victorySound ?? 'fanfare', 0);
+        delay = 1.6;
+      }
+    }
+    const seen = new Set<string>();
     teams.forEach((team, i) => {
       if (hasWinner && i === winner) return;
+      const lUrl = team.media?.loser ? assetUrl(team.media.loser) : null;
+      const useClip = lUrl !== null && this.clipDuration(lUrl) !== null;
       const id = team.loserSound ?? 'trombone';
-      if (seen.has(id)) return;
-      seen.add(id);
-      this.playLoserSound(id, delay);
+      const key = useClip ? lUrl! : `builtin:${id}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      if (!useClip || !this.playClip(lUrl!, delay)) this.playLoserSound(id, delay);
       delay += 0.4;
     });
+  }
+
+  /** Fetch + decode clips into the cache (no gesture needed). Failures are remembered, never retried. */
+  preloadClips(urls: string[]): void {
+    for (const url of new Set(urls)) void this.loadClip(url);
+  }
+
+  private async loadClip(url: string): Promise<void> {
+    const ctx = this.disposed ? null : this.ensureContext();
+    if (!ctx || this.clips.has(url)) return;
+    this.clips.set(url, 'loading');
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(String(res.status));
+      this.clips.set(url, await ctx.decodeAudioData(await res.arrayBuffer()));
+    } catch {
+      this.clips.set(url, 'failed');
+    }
+  }
+
+  clipDuration(url: string): number | null {
+    const c = this.clips.get(url);
+    return c && typeof c === 'object' ? c.duration : null;
+  }
+
+  /** True when the clip is decoded (played, or silenced by mute); false means use the built-in. */
+  playClip(url: string, delaySeconds = 0): boolean {
+    const c = this.clips.get(url);
+    if (!c || typeof c !== 'object') return false;
+    if (this.disposed || this.muted) return true;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return true;
+    const src = ctx.createBufferSource();
+    src.buffer = c;
+    src.connect(this.masterGain);
+    src.start(ctx.currentTime + delaySeconds);
+    return true;
+  }
+
+  previewClip(url: string): void {
+    this.unlock();
+    if (this.playClip(url)) return;
+    // ponytail: a clip already 'loading' from preloadClips isn't awaited; preview is silent until it lands.
+    void this.loadClip(url).then(() => this.playClip(url));
   }
 
   playVictorySound(id: VictorySoundId, delaySeconds = 0): void {

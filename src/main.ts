@@ -1809,6 +1809,15 @@ function bootstrap(): void {
     );
   };
 
+  const preloadTeamClips = (teams: readonly TeamConfig[]): void => {
+    const urls: string[] = [];
+    for (const t of teams) {
+      if (t.media?.victory) urls.push(assetUrl(t.media.victory));
+      if (t.media?.loser) urls.push(assetUrl(t.media.loser));
+    }
+    sound.preloadClips(urls);
+  };
+
   const startMatch = (config: MatchConfig, customGrid?: VoxelGrid): void => {
     cancelSilentAutoRejoin();
     sound.unlock();
@@ -1820,6 +1829,7 @@ function bootstrap(): void {
 
     const safeConfig = cloneMatchConfig(config);
     lastMatchConfig = safeConfig;
+    preloadTeamClips(safeConfig.teams);
 
     // Board & voxel grid handoff (custom map clone vs zero-stutter Setup preview reuse)
     const preset = ensureBoardSize(safeConfig.mapSize, safeConfig.customWaterLevel);
@@ -1877,12 +1887,11 @@ function bootstrap(): void {
     previewGridDirty = true;
 
     const remoteView = new RemoteMatchView();
+    const shownTeams = visibleMedia(init.config.teams, init.localTeamIndex, loadShowOthersMedia());
+    preloadTeamClips(shownTeams);
     remoteView.applyMatchInit({
       ...init,
-      config: {
-        ...init.config,
-        teams: visibleMedia(init.config.teams, init.localTeamIndex, loadShowOthersMedia()),
-      },
+      config: { ...init.config, teams: shownTeams },
     });
     onlineRemoteView = remoteView;
     session = new OnlineMatchSession(networkClient, remoteView);

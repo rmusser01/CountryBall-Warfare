@@ -75,7 +75,7 @@ function wrapAngle(a: number): number {
 /**
  * Hybrid camera rig supporting:
  * 1. Setup Preview turntable orbit around (64, 14, 64)
- * 2. Tabletop Orbit (default) with turn-start auto-pan & manual orbit/pan/zoom
+ * 2. Tabletop Orbit (default) that follows the active ball (a pan holds until your ball moves on your turn) & manual orbit/pan/zoom
  * 3. Behind-the-Ball Aim ([C] toggle) with padded voxel occlusion raycast & <3.0 opacity fade
  * 4. Automatic Action Follow-Cam during RESOLVING / CRATE_DROP with explosion hold & trauma shake
  *

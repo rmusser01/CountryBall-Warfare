@@ -755,8 +755,9 @@ describe('HybridCamera', () => {
       expect(Math.abs(p.y)).toBeLessThan(0.1);
     });
 
-    it('walking after a pan brings the camera back to your ball', () => {
+    it.each(['ACTING', 'RETREAT'] as const)('walking after a pan brings the camera back to your ball (%s)', (phase) => {
       const { grid, engine, active, cam, hybrid } = setup();
+      engine.phase = phase;
       hybrid.pan(400, 0);
       for (let i = 0; i < 30; i++) hybrid.update(cam, engine, grid, 1 / 60);
       expect(Math.abs(onScreen(cam, active.pos).x)).toBeGreaterThan(0.2); // the pan moved the view off the ball

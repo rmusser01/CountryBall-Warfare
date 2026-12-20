@@ -275,4 +275,45 @@ describe('FogOfWar simulation', () => {
     // Ram spot transitioned to EXPLORED after removal
     expect(fog.getCellState(0, 64, 64)).toBe(FOG_EXPLORED);
   });
+
+  it('supports optional extraVisionSources for team-scoped Watchtowers and global Wonders', () => {
+    const fog = new FogOfWar(3, true, 16);
+    expect(fog.getBaseVisionRadius()).toBe(16);
+
+    const u0 = makeUnit({ id: 'u0', teamIndex: 0, pos: { x: 16, y: 12, z: 16 } });
+    const u1 = makeUnit({ id: 'u1', teamIndex: 1, pos: { x: 112, y: 12, z: 16 } });
+    const u2 = makeUnit({ id: 'u2', teamIndex: 2, pos: { x: 112, y: 12, z: 112 } });
+
+    fog.update([u0, u1, u2], [], INITIAL_WATER_LEVEL, FIXED_DT, [], [
+      // Team 0 Watchtower at (55, 22, 55) with radius 26
+      { teamIndex: 0, pos: { x: 55, y: 22, z: 55 }, radius: 26 },
+      // Global Wonder at (64, 15, 95) with radius 10 (teamIndex: null -> all teams)
+      { teamIndex: null, pos: { x: 64, y: 15, z: 95 }, radius: 10 },
+      // Zero-radius source ignored
+      { teamIndex: 1, pos: { x: 40, y: 15, z: 40 }, radius: 0 },
+    ]);
+
+    // Team 0 sees around Watchtower; Teams 1 & 2 do NOT
+    expect(fog.getCellState(0, 55, 55)).toBe(FOG_VISIBLE);
+    expect(fog.getCellState(0, 55 + 24, 55)).toBe(FOG_VISIBLE);
+    expect(fog.getCellState(1, 55, 55)).toBe(FOG_UNEXPLORED);
+    expect(fog.getCellState(2, 55, 55)).toBe(FOG_UNEXPLORED);
+
+    // ALL teams (0, 1, 2) see the global Wonder at (64, 95) within radius 10
+    for (const t of [0, 1, 2]) {
+      expect(fog.getCellState(t, 64, 95)).toBe(FOG_VISIBLE);
+      expect(fog.getCellState(t, 64 + 9, 95)).toBe(FOG_VISIBLE);
+      expect(fog.getCellState(t, 64 + 13, 95)).toBe(FOG_UNEXPLORED);
+    }
+
+    // Zero-radius source left unexplored
+    expect(fog.getCellState(1, 40, 40)).toBe(FOG_UNEXPLORED);
+
+    // Removing extra sources downgrades previously revealed cells to EXPLORED
+    fog.update([u0, u1, u2], [], INITIAL_WATER_LEVEL, FIXED_DT, [], []);
+    expect(fog.getCellState(0, 55, 55)).toBe(FOG_EXPLORED);
+    for (const t of [0, 1, 2]) {
+      expect(fog.getCellState(t, 64, 95)).toBe(FOG_EXPLORED);
+    }
+  });
 });

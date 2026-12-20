@@ -402,6 +402,7 @@ describe('GameRoom team library', () => {
     release({ ...rec });
     await flush();
     expect(lastState().teamSlots[0].name).not.toBe('Saved');
+    expect(lastState().teamSlots[1].name).not.toBe('Saved');
     room.close();
   });
 

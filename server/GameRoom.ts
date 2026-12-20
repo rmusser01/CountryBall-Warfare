@@ -920,7 +920,8 @@ export class GameRoom {
 
   private async handleLoadLibraryTeam(player: RoomPlayer, teamId: string): Promise<void> {
     if (!this.requireStatus(player, 'LOBBY')) return;
-    if (!this.ownLobbySlot(player)) {
+    const before = this.ownLobbySlot(player);
+    if (!before) {
       sendJson(player.socket, {
         type: 'error',
         code: 'FORBIDDEN',
@@ -930,7 +931,7 @@ export class GameRoom {
     }
     const saved = this.loadLibraryTeam ? await this.loadLibraryTeam(teamId) : null;
     const slot = this.ownLobbySlot(player);
-    if (!slot) return;
+    if (!slot || slot !== before) return;
     if (!saved) {
       sendJson(player.socket, {
         type: 'error',

@@ -169,6 +169,7 @@ export interface PadSupportResult {
 
 /**
  * Evaluates terrain support beneath a slot pad footprint (`[-halfXZ .. +halfXZ]`).
+ * Scans downward from `slot.y - 1` so overhead roofs or bridges cannot mask craters beneath the pad.
  * Returns `buildable: false` if more than 50% of columns are submerged (`surfaceY < waterLevel + 1`)
  * or if any column drops more than 6 voxels below `slot.y - 1`.
  */
@@ -182,7 +183,7 @@ export function measurePadSupport(
   const baseY = Math.floor(slot.y);
   const cz = Math.floor(slot.z);
   const r = Math.max(0, Math.floor(halfXZ));
-  const expectedGroundY = baseY - 1;
+  const expectedGroundY = Math.min(grid.sizeY - 1, baseY - 1);
   const minDrySurfaceY = waterLevel + 1;
 
   let totalCols = 0;
@@ -194,7 +195,15 @@ export function measurePadSupport(
       totalCols++;
       const x = cx + dx;
       const z = cz + dz;
-      const surfY = grid.getSurfaceY(x, z);
+      let surfY = -1;
+      if (x >= 0 && x < grid.sizeX && z >= 0 && z < grid.sizeZ && expectedGroundY >= 0) {
+        for (let y = expectedGroundY; y >= 0; y--) {
+          if (grid.isSolid(x, y, z)) {
+            surfY = y;
+            break;
+          }
+        }
+      }
       if (surfY < minDrySurfaceY) {
         submergedCols++;
       }
@@ -473,12 +482,21 @@ function stampWatchtower(stamper: BlueprintStamper, cx: number, baseY: number, c
         stamper.set(cx + dx, y, cz + dz, mat);
       }
     }
-    // Lv.2 gets heavy 2-wide lower corner buttresses on dy = 2..4
+    // Lv.2 gets heavy 2-wide lower corner buttresses on dy = 2..4, and cleans up
+    // any Lv.1 outer-ring deck/merlon voxels in dy = 5..deckStartDy - 1 on in-place upgrade.
     if (level === 2 && dy <= 4) {
       for (const sx of [-2, 2]) {
         for (const sz of [-1, 0, 1]) {
           stamper.set(cx + sx, y, cz + sz, VoxelMaterial.CHARRED);
           stamper.set(cx + sz, y, cz + sx, VoxelMaterial.CHARRED);
+        }
+      }
+    } else if (level === 2 && dy >= 5) {
+      for (let dz = -half; dz <= half; dz++) {
+        for (let dx = -half; dx <= half; dx++) {
+          if (Math.abs(dx) === half || Math.abs(dz) === half) {
+            stamper.clear(cx + dx, y, cz + dz);
+          }
         }
       }
     }
@@ -687,63 +705,95 @@ function stampBridge(
   const z0 = Math.floor(slot.z);
 
   const fallbackTargetX = x0 + (x0 < grid.sizeX * 0.5 ? 12 : -12);
-  const x1 = bridgeTargetSlot ? Math.floor(bridgeTargetSlot.x) : Math.max(2, Math.min(grid.sizeX - 3, fallbackTargetX));
-  const y1 = bridgeTargetSlot ? Math.floor(bridgeTargetSlot.y) : y0;
-  const z1 = bridgeTargetSlot ? Math.floor(bridgeTargetSlot.z) : z0;
+  const rawX1 = bridgeTargetSlot
+    ? Math.floor(bridgeTargetSlot.x)
+    : Math.max(2, Math.min(grid.sizeX - 3, fallbackTargetX));
+  const rawY1 = bridgeTargetSlot ? Math.floor(bridgeTargetSlot.y) : y0;
+  const rawZ1 = bridgeTargetSlot ? Math.floor(bridgeTargetSlot.z) : z0;
 
-  const dx = x1 - x0;
-  const dz = z1 - z0;
-  const horizDist = Math.max(1, Math.hypot(dx, dz));
-  const perpX = -dz / horizDist;
-  const perpZ = dx / horizDist;
+  const fullDx = rawX1 - x0;
+  const fullDz = rawZ1 - z0;
+  const fullDist = Math.max(1, Math.hypot(fullDx, fullDz));
+  const dirX = fullDx / fullDist;
+  const dirZ = fullDz / fullDist;
+  const perpX = -dirZ;
+  const perpZ = dirX;
 
-  // Flush entry at y0 - 1, gentle 1-voxel-stepped arch, flush exit at y1 - 1
+  // Stop at the outer rim of bridgeTargetSlot's 7x7 footprint (halfXZ = 3) so collapsing a
+  // bridge never carves the target slot's pad or an opposing bridge's anchor.
+  const targetStopTrim = bridgeTargetSlot && fullDist > 6 ? 4 : 0;
+  const spanDist = Math.max(2, fullDist - targetStopTrim);
+  const endX = x0 + dirX * spanDist;
+  const endZ = z0 + dirZ * spanDist;
+
+  // Flush entry at y0 - 1, gentle 1-voxel-stepped arch, flush exit at rawY1 - 1.
+  // Compute one integer deckY per 1-voxel horizontal advance so any two adjacent deck
+  // columns differ by at most 1 vertical voxel at any angle or slope.
   const startDeckY = Math.max(2, y0 - 1);
-  const endDeckY = Math.max(2, y1 - 1);
-  const archLift = Math.min(3, Math.max(1, Math.floor(horizDist / 10)));
-  const steps = Math.max(10, Math.ceil(horizDist * 2.5));
+  const endDeckY = Math.max(2, rawY1 - 1);
+  const archLift = Math.min(3, Math.max(1, Math.floor(spanDist / 10)));
+  const stationCount = Math.max(2, Math.ceil(spanDist));
 
-  // Precompute integer centerline deckY clamped to <= 1 voxel vertical change per horizontal step
-  const deckYs: number[] = [];
+  const stationDeckY: number[] = [];
   let prevY = startDeckY;
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
-    const rawY = Math.round(startDeckY + (endDeckY - startDeckY) * t + Math.sin(t * Math.PI) * archLift);
-    let clampedY = rawY;
-    if (i > 0) {
+  for (let k = 0; k <= stationCount; k++) {
+    const t = k / stationCount;
+    let clampedY = Math.round(startDeckY + (endDeckY - startDeckY) * t + Math.sin(t * Math.PI) * archLift);
+    if (k > 0) {
       if (clampedY > prevY + 1) clampedY = prevY + 1;
       if (clampedY < prevY - 1) clampedY = prevY - 1;
     }
     clampedY = Math.max(2, Math.min(grid.sizeY - 3, clampedY));
-    deckYs.push(clampedY);
+    stationDeckY.push(clampedY);
     prevY = clampedY;
   }
 
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
-    const fx = x0 + dx * t;
-    const fz = z0 + dz * t;
-    const deckY = deckYs[i];
+  // Collect deduplicated deck columns first so each (vx, vz) gets one exact projection-indexed deckY
+  const deckColumns = new Map<string, { vx: number; vz: number; isEdge: boolean; isAnchorEnd: boolean }>();
+  const sampleSteps = Math.max(10, Math.ceil(spanDist * 2.5));
+  for (let i = 0; i <= sampleSteps; i++) {
+    const t = i / sampleSteps;
+    const fx = x0 + (endX - x0) * t;
+    const fz = z0 + (endZ - z0) * t;
     const isAnchorEnd = t <= 0.18 || t >= 0.82;
 
-    // 5-voxel-wide deck (lat -2..+2 sampled at 0.5 intervals to prevent diagonal gaps at any angle)
+    // 5-voxel-wide deck (lat -2..+2 sampled at 0.5 intervals to prevent diagonal gaps)
     for (let lat = -2; lat <= 2; lat += 0.5) {
       const vx = Math.round(fx + perpX * lat);
       const vz = Math.round(fz + perpZ * lat);
-      const isEdge = Math.abs(lat) >= 1.75;
-
-      // Top deck surface (ROCK road, CHARRED steel edge trim) + solid CHARRED under-truss (thickness >= 2)
-      stamper.set(vx, deckY, vz, isEdge ? VoxelMaterial.CHARRED : VoxelMaterial.ROCK, {
-        foundation: isAnchorEnd,
-      });
-      stamper.set(vx, deckY - 1, vz, VoxelMaterial.CHARRED, {
-        foundation: isAnchorEnd,
-      });
-
-      // Pour solid stone anchor piers down to terrain at both bridgeheads
-      if (isAnchorEnd) {
-        stamper.pourColumn(vx, deckY - 2, vz, MAX_PAD_DROP);
+      // Never invade bridgeTargetSlot's 7x7 footprint [rawX1 - 3 .. rawX1 + 3] x [rawZ1 - 3 .. rawZ1 + 3]
+      if (bridgeTargetSlot && Math.abs(vx - rawX1) <= 3 && Math.abs(vz - rawZ1) <= 3) {
+        continue;
       }
+      const isEdge = Math.abs(lat) >= 1.75;
+      const key = `${vx},${vz}`;
+      const existing = deckColumns.get(key);
+      if (!existing) {
+        deckColumns.set(key, { vx, vz, isEdge, isAnchorEnd });
+      } else {
+        // Interior deck wins over outer edge trim; anchor end flag is sticky
+        existing.isEdge = existing.isEdge && isEdge;
+        existing.isAnchorEnd = existing.isAnchorEnd || isAnchorEnd;
+      }
+    }
+  }
+
+  for (const col of deckColumns.values()) {
+    const proj = (col.vx - x0) * dirX + (col.vz - z0) * dirZ;
+    const stationIdx = Math.max(0, Math.min(stationCount, Math.round(proj)));
+    const deckY = stationDeckY[stationIdx];
+
+    // Top deck surface (ROCK road, CHARRED steel edge trim) + solid CHARRED under-truss (thickness >= 2)
+    stamper.set(col.vx, deckY, col.vz, col.isEdge ? VoxelMaterial.CHARRED : VoxelMaterial.ROCK, {
+      foundation: col.isAnchorEnd,
+    });
+    stamper.set(col.vx, deckY - 1, col.vz, VoxelMaterial.CHARRED, {
+      foundation: col.isAnchorEnd,
+    });
+
+    // Pour solid stone anchor piers down to terrain at both bridgeheads
+    if (col.isAnchorEnd) {
+      stamper.pourColumn(col.vx, deckY - 2, col.vz, MAX_PAD_DROP);
     }
   }
 }

@@ -280,8 +280,8 @@ function collectTeamSpawnAnchors(
 
   const isValidAnchor = (ix: number, iz: number): Vec3 | null => {
     if (ix < 4 || ix >= grid.sizeX - 4 || iz < 4 || iz >= grid.sizeZ - 4) return null;
-    // Must be strictly outside the Keep's 13x13 footprint (halfXZ = 6)
-    if (Math.max(Math.abs(ix - keepSlot.x), Math.abs(iz - keepSlot.z)) < 7) return null;
+    // Keep 13x13 wall outer face is at +-7; require >= 8 so countryballs (radius 1.2) have >= 1.5v clearance
+    if (Math.max(Math.abs(ix - keepSlot.x), Math.abs(iz - keepSlot.z)) < 8) return null;
     // Stay clear of other team slots' center pads so initial balls don't block Turn-1 builds
     for (const s of teamSlots) {
       if (s.isKeep) continue;
@@ -307,18 +307,18 @@ function collectTeamSpawnAnchors(
     return { x: ix + 0.5, y: surfY + 1, z: iz + 0.5 };
   };
 
-  // Primary courtyard & inner flank positions in stronghold local frame
+  // Primary courtyard & inner flank positions in stronghold local frame (all >= 8 Chebyshev from Keep at fwd=-9)
   const localOffsets: ReadonlyArray<readonly [number, number]> = [
-    [3.5, -3.5],
-    [3.5, 3.5],
-    [5.0, 0],
-    [9.0, -3.0],
-    [9.0, 3.0],
-    [1.5, -7.5],
-    [1.5, 7.5],
-    [10.0, 0],
-    [-13.5, -3.5],
-    [-13.5, 3.5],
+    [2.5, -3.5],
+    [2.5, 3.5],
+    [4.5, 0],
+    [7.5, -3.5],
+    [7.5, 3.5],
+    [9.5, 0],
+    [1.0, -7.5],
+    [1.0, 7.5],
+    [-1.5, -6.5],
+    [-1.5, 6.5],
   ];
 
   for (const [fwd, right] of localOffsets) {
@@ -331,8 +331,8 @@ function collectTeamSpawnAnchors(
 
   // Deterministic spiral fallback around stronghold plateau if fewer than 6 anchors found
   if (anchors.length < 6) {
-    const scanR = Math.ceil(sh.plateauRadius);
-    for (let r = 8; r <= scanR && anchors.length < 6; r += 2) {
+    const scanR = Math.ceil(sh.plateauRadius) + 2;
+    for (let r = 9; r <= scanR && anchors.length < 6; r += 2) {
       for (let step = 0; step < 24 && anchors.length < 6; step++) {
         const angle = (step / 24) * Math.PI * 2;
         const ix = Math.round(keepSlot.x + Math.cos(angle) * r);
@@ -393,12 +393,12 @@ export function generateFortArena(
   const strongholds: StrongholdSpec[] = [];
   const strongDist =
     teams === 2
-      ? Math.round(35 * scaleXZ)
+      ? Math.round(37 * scaleXZ)
       : teams === 3
-        ? Math.round(35 * scaleXZ)
-        : Math.round(39 * scaleXZ);
+        ? Math.round(38 * scaleXZ)
+        : Math.round(42 * scaleXZ);
   const plateauRadius =
-    teams === 2 ? 22.5 * scaleXZ : teams === 3 ? 20.5 * scaleXZ : 19.5 * scaleXZ;
+    teams === 2 ? 23.5 * scaleXZ : teams === 3 ? 21.5 * scaleXZ : 21.0 * scaleXZ;
 
   for (let t = 0; t < teams; t++) {
     let centerX: number;
@@ -646,13 +646,15 @@ export function generateFortArena(
   }
 
   // Local slot layout relative to stronghold center: [suffix, fwd, right, isKeep, padHalfXZ]
+  // Spaced so every (keep, slot) pair has Chebyshev >= 11 and every (slot, slot) pair has
+  // Chebyshev >= 8 across all 2/3/4-team rotation angles and small/medium/large sizes.
   const teamSlotTemplates: ReadonlyArray<readonly [string, number, number, boolean, number]> = [
-    ['keep', -5, 0, true, 7],
-    ['s1', -4, -10.5, false, 3],
-    ['s2', -4, 10.5, false, 3],
-    ['s3', 6.5, -8.5, false, 3],
-    ['s4', 6.5, 8.5, false, 3],
-    ['s5', 13, 0, false, 3],
+    ['keep', -9, 0, true, 7],
+    ['s1', -1, -14.5, false, 3],
+    ['s2', -1, 14.5, false, 3],
+    ['s3', 10, -11, false, 3],
+    ['s4', 10, 11, false, 3],
+    ['s5', 17, 0, false, 3],
   ];
 
   // For mirrorTwoTeam, compute Team 0 slot coords first, then exact-mirror for Team 1

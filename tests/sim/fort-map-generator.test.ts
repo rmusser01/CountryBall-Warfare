@@ -82,8 +82,8 @@ describe('FortMapGenerator', () => {
           if (s.bridgeTargetSlotId) {
             expect(slotById.has(s.bridgeTargetSlotId)).toBe(true);
           }
-          // Every slot pad must be dry and buildable at match start
-          const support = measurePadSupport(arena.grid, s, arena.waterLevel, s.isKeep ? 6 : 2);
+          // Every slot pad must be dry and buildable at full building halfXZ (6 for Keep, 3 for 7x7 buildings)
+          const support = measurePadSupport(arena.grid, s, arena.waterLevel, s.isKeep ? 6 : 3);
           expect(support.buildable).toBe(true);
         }
 
@@ -134,8 +134,8 @@ describe('FortMapGenerator', () => {
             expect(Math.floor(a.y)).toBe(surfY + 1);
             expect(arena.grid.get(ix, surfY + 1, iz)).toBe(VoxelMaterial.AIR);
             expect(arena.grid.get(ix, surfY + 2, iz)).toBe(VoxelMaterial.AIR);
-            // Outside Keep 13x13 footprint (halfXZ = 6)
-            expect(Math.max(Math.abs(ix - keep.x), Math.abs(iz - keep.z))).toBeGreaterThanOrEqual(7);
+            // Outside Keep 13x13 wall face (+-7) with >= 1.5v clearance for countryball collision radius
+            expect(Math.max(Math.abs(ix - keep.x), Math.abs(iz - keep.z))).toBeGreaterThanOrEqual(8);
           }
         }
       }
@@ -201,5 +201,56 @@ describe('FortMapGenerator', () => {
       }
     }
     expect(diffCount).toBeGreaterThan(5);
+  });
+
+  it('enforces non-overlapping Keep/slot footprints, buildable pads (halfXZ 6/3), and spawn clearance >= 8 across ALL templates, team counts, and sizes', () => {
+    for (const template of TEMPLATES) {
+      for (const mapSize of SIZES) {
+        for (const teamCount of TEAM_COUNTS) {
+          const arena = generateFortArena(
+            `matrix-${template}-${mapSize}-${teamCount}`,
+            template,
+            'temperate',
+            mapSize,
+            teamCount,
+          );
+
+          // 1. Every slot pad is buildable at full footprint radius (6 for Keep, 3 for 7x7 buildings)
+          for (const s of arena.slots) {
+            const halfXZ = s.isKeep ? 6 : 3;
+            const support = measurePadSupport(arena.grid, s, arena.waterLevel, halfXZ);
+            expect(support.buildable).toBe(true);
+            expect(s.x - halfXZ).toBeGreaterThanOrEqual(1);
+            expect(s.x + halfXZ).toBeLessThanOrEqual(arena.grid.sizeX - 2);
+            expect(s.z - halfXZ).toBeGreaterThanOrEqual(1);
+            expect(s.z + halfXZ).toBeLessThanOrEqual(arena.grid.sizeZ - 2);
+          }
+
+          // 2. Pairwise Chebyshev separation: (keep, any) >= 11, (nonKeep, nonKeep) >= 8
+          for (let i = 0; i < arena.slots.length; i++) {
+            const a = arena.slots[i];
+            for (let j = i + 1; j < arena.slots.length; j++) {
+              const b = arena.slots[j];
+              const cheb = Math.max(Math.abs(a.x - b.x), Math.abs(a.z - b.z));
+              const minRequired = a.isKeep || b.isKeep ? 11 : 8;
+              expect(cheb).toBeGreaterThanOrEqual(minRequired);
+            }
+          }
+
+          // 3. Spawn anchors have >= 8 Chebyshev clearance from their Keep
+          for (let t = 0; t < teamCount; t++) {
+            const keep = arena.slots.find((s) => s.ownerTeamIndex === t && s.isKeep)!;
+            expect(arena.teamSpawnAnchors[t].length).toBeGreaterThanOrEqual(6);
+            for (const anchor of arena.teamSpawnAnchors[t]) {
+              const cheb = Math.max(
+                Math.abs(Math.floor(anchor.x) - keep.x),
+                Math.abs(Math.floor(anchor.z) - keep.z),
+              );
+              expect(cheb).toBeGreaterThanOrEqual(8);
+            }
+          }
+        }
+      }
+    }
   });
 });

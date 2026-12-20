@@ -307,13 +307,13 @@ describe('FortBlueprints', () => {
     expect(grid.get(slot.x + 3, slot.y, slot.z)).toBe(VoxelMaterial.AIR);
   });
 
-  it('stamps Fort Bridge spanning a chasm with width >= 4, thickness >= 2, and <= 1v steps', () => {
+  it('stamps Fort Bridge spanning a chasm with width >= 4, thickness >= 2, <= 1v steps, and no target pad invasion', () => {
     const grid = new VoxelGrid(64, 48, 64);
-    // Two mesas separated by a chasm from x = 22..41
+    // Two mesas separated by a chasm from x = 22..39 (target island rim at x = 40, target 7x7 pad at 41..47)
     for (let z = 0; z < 64; z++) {
       for (let x = 0; x < 64; x++) {
         grid.set(x, 0, z, VoxelMaterial.BEDROCK);
-        if (x <= 21 || x >= 42) {
+        if (x <= 21 || x >= 40) {
           for (let y = 1; y <= 14; y++) {
             grid.set(x, y, z, VoxelMaterial.ROCK);
           }
@@ -328,9 +328,15 @@ describe('FortBlueprints', () => {
     expect(res.structureVoxels.length).toBeGreaterThan(80);
     expect(res.foundationVoxels.length).toBeGreaterThan(0);
 
-    // Every x across the chasm has a continuous deck of width >= 4, thickness >= 2, and <= 1v vertical step
+    // Must never invade bridgeTargetSlot's 7x7 footprint [41..47] x [29..35]
+    for (const v of res.structureVoxels) {
+      const insideTargetPad = Math.abs(v.x - endSlot.x) <= 3 && Math.abs(v.z - endSlot.z) <= 3;
+      expect(insideTargetPad).toBe(false);
+    }
+
+    // Every x across the chasm up to the target rim (x = 40) has width >= 4, thickness >= 2, and <= 1v vertical step
     let prevDeckY: number | null = null;
-    for (let x = 20; x <= 43; x++) {
+    for (let x = 20; x <= 40; x++) {
       let widthCount = 0;
       const centerDeckY = grid.getSurfaceY(x, 32);
       expect(centerDeckY).toBeGreaterThanOrEqual(14);
@@ -349,6 +355,117 @@ describe('FortBlueprints', () => {
         }
       }
       expect(widthCount).toBeGreaterThanOrEqual(4);
+    }
+  });
+
+  it('stamps sloped diagonal Fort Bridge with <= 1v adjacent column steps and zero target 7x7 pad invasion', () => {
+    const grid = new VoxelGrid(64, 48, 64);
+    for (let z = 0; z < 64; z++) {
+      for (let x = 0; x < 64; x++) {
+        grid.set(x, 0, z, VoxelMaterial.BEDROCK);
+      }
+    }
+    // Elevated start pad around (14, 14) at y = 14 and higher target island around (40, 38) at y = 20
+    for (let z = 9; z <= 19; z++) {
+      for (let x = 9; x <= 19; x++) {
+        for (let y = 1; y <= 14; y++) grid.set(x, y, z, VoxelMaterial.ROCK);
+      }
+    }
+    for (let z = 33; z <= 45; z++) {
+      for (let x = 35; x <= 47; x++) {
+        for (let y = 1; y <= 20; y++) grid.set(x, y, z, VoxelMaterial.ROCK);
+      }
+    }
+
+    const startSlot = makeSlot('diag_a', 14, 15, 14, { bridgeTargetSlotId: 'diag_b' });
+    const endSlot = makeSlot('diag_b', 40, 21, 38);
+    const res = stampFortStructure(grid, startSlot, 'bridge', 1, endSlot);
+
+    // Map each stamped (x, z) column to its highest stamped y
+    const colTop = new Map<string, { x: number; z: number; maxY: number; minY: number }>();
+    for (const v of res.structureVoxels) {
+      // Zero invasion into endSlot's 7x7 footprint
+      expect(Math.abs(v.x - endSlot.x) <= 3 && Math.abs(v.z - endSlot.z) <= 3).toBe(false);
+      const key = `${v.x},${v.z}`;
+      const existing = colTop.get(key);
+      if (!existing) {
+        colTop.set(key, { x: v.x, z: v.z, maxY: v.y, minY: v.y });
+      } else {
+        if (v.y > existing.maxY) existing.maxY = v.y;
+        if (v.y < existing.minY) existing.minY = v.y;
+      }
+    }
+
+    expect(colTop.size).toBeGreaterThan(60);
+
+    // Every stamped bridge column is >= 2v thick and differs from orthogonal neighbors by <= 1v
+    for (const col of colTop.values()) {
+      expect(col.maxY - col.minY + 1).toBeGreaterThanOrEqual(2);
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        const nb = colTop.get(`${col.x + dx},${col.z + dz}`);
+        if (nb) {
+          expect(Math.abs(col.maxY - nb.maxY)).toBeLessThanOrEqual(1);
+        }
+      }
+    }
+  });
+
+  it('rejects a deep crater in measurePadSupport even when an overhead voxel roof/bridge covers the pad', () => {
+    const grid = makeFlatGrid(48, 36, 48, 14);
+    const slot = makeSlot('roof_masked', 24, 15, 24);
+
+    // Carve an 8-voxel deep crater beneath the pad (down to y = 6)
+    for (let z = 21; z <= 27; z++) {
+      for (let x = 21; x <= 27; x++) {
+        for (let y = 7; y <= 14; y++) {
+          grid.set(x, y, z, VoxelMaterial.AIR);
+        }
+        // Place a solid overhead bridge/ceiling 6 voxels above slot.y
+        grid.set(x, 21, z, VoxelMaterial.ROCK);
+        grid.set(x, 22, z, VoxelMaterial.ROCK);
+      }
+    }
+
+    const support = measurePadSupport(grid, slot, 6.0, 2);
+    expect(support.buildable).toBe(false);
+    expect(support.maxDrop).toBe(8);
+    expect(support.submergedRatio).toBe(1);
+  });
+
+  it('cleans up Lv.1 Watchtower outer-ring deck voxels on in-place Lv.2 upgrade leaving zero orphans', () => {
+    const grid = makeFlatGrid(48, 48, 48, 14);
+    const slot = makeSlot('wt_upgrade', 24, 15, 24);
+
+    stampFortStructure(grid, slot, 'watchtower', 1);
+    // Confirm Lv.1 deck outer ring existed at dy = 7, 8
+    expect(grid.isSolid(26, slot.y + 7, 24)).toBe(true);
+    expect(grid.isSolid(26, slot.y + 8, 24)).toBe(true);
+
+    const lv2 = stampFortStructure(grid, slot, 'watchtower', 2);
+    const tracked = new Set(lv2.structureVoxels.map((v) => `${v.x},${v.y},${v.z}`));
+
+    // Outer ring in mid-shaft dy = 5..9 must be cleared to AIR
+    for (let dy = 5; dy <= 9; dy++) {
+      for (let dz = -2; dz <= 2; dz++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          if (Math.abs(dx) === 2 || Math.abs(dz) === 2) {
+            expect(grid.get(slot.x + dx, slot.y + dy, slot.z + dz)).toBe(VoxelMaterial.AIR);
+          }
+        }
+      }
+    }
+
+    // Every solid voxel inside the 5x5 tower column above ground is tracked in lv2.structureVoxels
+    for (let y = slot.y; y <= lv2.topY + 2; y++) {
+      for (let dz = -2; dz <= 2; dz++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const x = slot.x + dx;
+          const z = slot.z + dz;
+          if (grid.isSolid(x, y, z)) {
+            expect(tracked.has(`${x},${y},${z}`)).toBe(true);
+          }
+        }
+      }
     }
   });
 

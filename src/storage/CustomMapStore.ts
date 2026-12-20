@@ -22,6 +22,8 @@ export interface CustomMapMeta {
   waterLevel: number;
   spawnCount: number;
   updatedAt: number;
+  /** Who saved it; set only for maps that came from the server library. */
+  savedBy?: string;
 }
 
 export interface StorageLike {

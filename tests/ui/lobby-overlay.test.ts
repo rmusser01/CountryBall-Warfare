@@ -277,6 +277,25 @@ describe('LobbyOverlay', () => {
 
   afterEach(() => {
     (globalThis as { document?: unknown }).document = originalDocument;
+    vi.unstubAllGlobals();
+  });
+
+  it('lobby remembers the player name', () => {
+    const store = new Map<string, string>([['cbw:player-name:v1', 'Ann']]);
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    });
+    const parent = new FakeElement('div');
+    const lobby = new LobbyOverlay(parent as unknown as HTMLElement, makeCallbacks());
+    lobby.show();
+    const nameInput = parent.find((el) => el.getAttribute('data-testid') === 'lobby-player-name-input')!;
+    expect(nameInput.value).toBe('Ann');
+    nameInput.value = 'Ben';
+    nameInput.dispatch('input');
+    expect(store.get('cbw:player-name:v1')).toBe('Ben');
+    lobby.dispose();
   });
 
   it('renders entry view, prefills uppercase join code, emits create/join with playerName & serverUrl, and prevents XSS in status', () => {

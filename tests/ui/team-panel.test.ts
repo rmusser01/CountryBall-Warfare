@@ -367,4 +367,16 @@ describe('TeamPanel DOM', () => {
     expect(teams[2].classList.contains('collapsed')).toBe(false);
     panel.dispose();
   });
+
+  it('shows the uploaded team flag in the head', () => {
+    const id = 'c'.repeat(64) + '.png';
+    const engine = makeEngine({ fogOfWar: false });
+    engine.config.teams[0].media = { flag: id };
+    const panel = new TeamPanel();
+    const root = panel.root as unknown as FakeElement;
+    panel.update(engine, []);
+    const flag = root.findAll((e) => e.classList.contains('tp-team-flag'))[0];
+    expect(flag.src.endsWith(`/api/library/assets/${id}`)).toBe(true);
+    panel.dispose();
+  });
 });

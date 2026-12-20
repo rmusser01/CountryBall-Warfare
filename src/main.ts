@@ -18,7 +18,7 @@ import { DioramaScene } from './render/DioramaScene';
 import { EditorRenderer } from './render/EditorRenderer';
 import { EffectsRenderer } from './render/EffectsRenderer';
 import { getFlagPalette } from './render/FlagCanvas';
-import { DEATH_EYES_SECONDS, GraveField } from './render/GraveField';
+import { DEATH_EYES_SECONDS, GraveField, type GraveLook } from './render/GraveField';
 import { HybridCamera } from './render/HybridCamera';
 import { RenderInterpolator } from './render/RenderInterpolator';
 import { NameplateSprite } from './render/NameplateSprite';
@@ -38,6 +38,7 @@ import {
   type MatchView,
   type PlayerInput,
   type SimEvent,
+  type TeamConfig,
   type LoserSoundId,
   type Vec3,
   type VictorySoundId,
@@ -50,6 +51,9 @@ import { hasRoofOverhead, VoxelGrid } from './sim/voxel/VoxelGrid';
 import { CustomMapStore, generateMapId, slugifyMapName } from './storage/CustomMapStore';
 import { MapLibrary } from './storage/MapLibrary';
 import { loadPlayerName } from './storage/PlayerName';
+import { loadShowOthersMedia } from './storage/MediaPrefs';
+import { visibleMedia } from './ui/teamMedia';
+import { assetUrl } from './net/TeamLibraryFormat';
 import { EditorDraftStore, UNSAVED_DRAFT_ID } from './storage/EditorDraftStore';
 import { EditorOverlay } from './ui/EditorOverlay';
 import { EndOverlay } from './ui/EndOverlay';
@@ -183,6 +187,15 @@ interface DragState {
   lastY: number;
   totalDist: number;
   shift: boolean;
+}
+
+function graveLook(team: TeamConfig | undefined, nationId: string): GraveLook {
+  return {
+    style: team?.graveStyle ?? 'headstone',
+    nationId,
+    ...(team?.media?.grave && { pictureUrl: assetUrl(team.media.grave) }),
+    ...(team?.media?.flag && { flagUrl: assetUrl(team.media.flag) }),
+  };
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -1373,7 +1386,7 @@ function bootstrap(): void {
       const teamColor = (unit && view.teams[unit.teamIndex]?.color) || '#ffffff';
       effects.spawnDeathPoofVfx(anim.pos, palette.length > 0 ? palette : [teamColor, '#ffffff']);
       sound.playDeathPoof();
-      if (!graveField.add(unitId, anim.pos, view.grid, view.waterLevel, true, unit && { style: view.config.teams[unit.teamIndex]?.graveStyle ?? 'headstone', nationId: unit.nationId })) {
+      if (!graveField.add(unitId, anim.pos, view.grid, view.waterLevel, true, unit && graveLook(view.config.teams[unit.teamIndex], unit.nationId))) {
         effects.spawnGhostVfx(surfacePos(anim.pos, view.waterLevel));
       }
     }
@@ -1387,7 +1400,7 @@ function bootstrap(): void {
         !graveField.has(unit.id) &&
         (viewer === null || view.fog.isPointVisible(viewer, unit.pos))
       ) {
-        graveField.add(unit.id, unit.pos, view.grid, view.waterLevel, false, { style: view.config.teams[unit.teamIndex]?.graveStyle ?? 'headstone', nationId: unit.nationId });
+        graveField.add(unit.id, unit.pos, view.grid, view.waterLevel, false, graveLook(view.config.teams[unit.teamIndex], unit.nationId));
         // Handled once, so a grave knocked away and sunk does not pop back at the death spot
         deathAnims.set(unit.id, { t: DEATH_EYES_SECONDS, drowned: false, poofed: true, pos: { ...unit.pos } });
       }
@@ -1864,7 +1877,13 @@ function bootstrap(): void {
     previewGridDirty = true;
 
     const remoteView = new RemoteMatchView();
-    remoteView.applyMatchInit(init);
+    remoteView.applyMatchInit({
+      ...init,
+      config: {
+        ...init.config,
+        teams: visibleMedia(init.config.teams, init.localTeamIndex, loadShowOthersMedia()),
+      },
+    });
     onlineRemoteView = remoteView;
     session = new OnlineMatchSession(networkClient, remoteView);
 

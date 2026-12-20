@@ -1,4 +1,4 @@
-import { getMiniFlagDataUrl } from '../render/FlagCanvas';
+import { flagImg, safeMiniFlagUrl } from './teamMedia';
 import { ballNames } from '../sim/game/Roster';
 import type { MatchView } from '../sim/game/Types';
 
@@ -18,6 +18,7 @@ export interface TeamRow {
   color: string;
   controller: string;
   flagNationId: string | null;
+  flagAsset?: string;
   total: number;
   totalKnown: boolean;
   balls: BallRow[];
@@ -82,6 +83,7 @@ export function buildTeamPanelModel(
       color: team.color,
       controller: team.isCpu ? 'CPU' : (controllers[t] ?? ''),
       flagNationId: nations[0] ?? null,
+      flagAsset: view.config.teams[t]?.media?.flag,
       total: living.reduce((sum, b) => sum + (b.hp ?? 0), 0),
       totalKnown: living.every((b) => b.hp !== null),
       balls,
@@ -104,14 +106,6 @@ function el<K extends keyof HTMLElementTagNameMap>(
 
 function add(parent: HTMLElement, ...children: HTMLElement[]): void {
   for (const child of children) parent.appendChild(child);
-}
-
-function safeMiniFlagUrl(nationId: string): string {
-  try {
-    return getMiniFlagDataUrl(nationId);
-  } catch {
-    return '';
-  }
 }
 
 interface BallNodes {
@@ -199,17 +193,11 @@ export class TeamPanel {
       const stripe = el('span', 'tp-stripe');
       stripe.style.backgroundColor = row.color;
       const who = el('span', 'tp-who');
-      const teamFlag = row.flagNationId ? safeMiniFlagUrl(row.flagNationId) : '';
-      let flagImg: HTMLImageElement | null = null;
-      if (teamFlag) {
-        flagImg = el('img', 'tp-team-flag');
-        flagImg.src = teamFlag;
-        flagImg.alt = '';
-      }
+      const teamFlag = flagImg(row.flagAsset, row.flagNationId, 'tp-team-flag');
       const total = el('span', 'tp-total');
       const caret = many ? el('span', 'tp-caret') : null;
       add(head, stripe);
-      if (flagImg) head.appendChild(flagImg);
+      if (teamFlag) head.appendChild(teamFlag);
       add(head, el('span', 'tp-name', row.name), who, total);
       if (caret) head.appendChild(caret);
 

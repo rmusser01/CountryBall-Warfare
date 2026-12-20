@@ -726,6 +726,14 @@ describe('UI Overlays (Task 10)', () => {
       expect(parent.textContent).toContain('185 dmg');
       expect(parent.textContent).toContain('70 dmg (Reichtangle)');
 
+      // Uploaded flag replaces the country flag in the banner
+      const flagId = 'd'.repeat(64) + '.png';
+      engine.config.teams[0].media = { flag: flagId };
+      overlay.showMatchOver(engine);
+      expect(
+        parent.find((el) => el.classList.contains('victory-team-flag'))!.src.endsWith(`/api/library/assets/${flagId}`),
+      ).toBe(true);
+
       // Match over draw state
       engine.winnerTeamIndex = null;
       engine.isDraw = true;

@@ -689,6 +689,36 @@ describe('SoundEngine', () => {
     expect(() => headless.handleEvents(fortEvents)).not.toThrow();
     headless.dispose();
   });
+
+  it('deduplicates Keep collapse SFX when FORT_BUILDING_COLLAPSED (kind: keep) and FORT_KEEP_DESTROYED arrive in one batch', () => {
+    const { MockAudioContext, state } = createMockAudioContextClass();
+    (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
+
+    const sound = new SoundEngine();
+    sound.unlock();
+
+    const beforeKeepOnly = state.oscillators.length + state.bufferSources.length;
+    sound.handleEvents([{ type: 'FORT_KEEP_DESTROYED', teamIndex: 1, pos: { x: 80, y: 15, z: 80 } }]);
+    const keepOnlyVoices = state.oscillators.length + state.bufferSources.length - beforeKeepOnly;
+    expect(keepOnlyVoices).toBeGreaterThan(0);
+
+    const beforeBatch = state.oscillators.length + state.bufferSources.length;
+    sound.handleEvents([
+      {
+        type: 'FORT_BUILDING_COLLAPSED',
+        buildingId: 'b_keep_1',
+        slotId: 's_keep_1',
+        kind: 'keep',
+        teamIndex: 1,
+        pos: { x: 80, y: 15, z: 80 },
+      },
+      { type: 'FORT_KEEP_DESTROYED', teamIndex: 1, pos: { x: 80, y: 15, z: 80 } },
+    ]);
+    const batchVoices = state.oscillators.length + state.bufferSources.length - beforeBatch;
+    expect(batchVoices).toBe(keepOnlyVoices);
+
+    sound.dispose();
+  });
 });
 
 describe('SoundEngine team sounds', () => {

@@ -536,6 +536,121 @@ describe('FortRenderer', () => {
     renderer.dispose();
   });
 
+  it('prevents Fog slot color/occupancy/ruin leaks on neutral slots for local viewers', () => {
+    const renderer = new FortRenderer();
+    // (a) Spotted neutral slot near team 0 (x=36,z=30) that is connected ONLY to enemy team 1
+    const spottedNeutral = makeSlot({
+      id: 's_neutral_spotted',
+      x: 36,
+      z: 30,
+      ownerTeamIndex: null,
+      connectedTeams: [1],
+      buildingId: null,
+    });
+    // (b) Unspotted neutral slot far from team 0 (x=96,z=96) that is connected to team 0 (via bridge),
+    //     but has an unspotted enemy building on it AND another unspotted neutral slot with ruinCooldown/destroyed
+    const unspottedNeutralEnemyBldg = makeSlot({
+      id: 's_neutral_unspotted_bldg',
+      x: 96,
+      z: 96,
+      ownerTeamIndex: null,
+      connectedTeams: [0, 1],
+      buildingId: 'b_t1_depot',
+    });
+    const unspottedNeutralRuin = makeSlot({
+      id: 's_neutral_unspotted_ruin',
+      x: 92,
+      z: 96,
+      ownerTeamIndex: null,
+      connectedTeams: [0],
+      ruinCooldown: 2,
+      destroyed: false,
+      buildingId: null,
+    });
+    const unspottedNeutralDestroyed = makeSlot({
+      id: 's_neutral_unspotted_dead',
+      x: 88,
+      z: 96,
+      ownerTeamIndex: null,
+      connectedTeams: [0],
+      ruinCooldown: 0,
+      destroyed: true,
+      buildingId: null,
+    });
+    const enemyDepot = makeBuilding({
+      id: 'b_t1_depot',
+      slotId: 's_neutral_unspotted_bldg',
+      kind: 'depot',
+      teamIndex: 1,
+      pos: { x: 96, y: 15, z: 96 },
+    });
+
+    const forts = makeFortState(
+      [spottedNeutral, unspottedNeutralEnemyBldg, unspottedNeutralRuin, unspottedNeutralDestroyed],
+      [enemyDepot],
+    );
+    const { view, engine } = createMockMatchView(forts, { fogOfWar: true, fogVisionRadius: 16 });
+    engine.units[0].pos = { x: 30, y: 16, z: 30 };
+    engine.units[1].pos = { x: 96, y: 16, z: 96 };
+    engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
+
+    renderer.sync(view, 0.5, 0);
+
+    const byId = new Map<string, THREE.Object3D>();
+    for (const child of renderer.padGroup.children) {
+      byId.set(child.userData.slotId as string, child);
+    }
+
+    // (a) Spotted neutral slot connected to unspotted enemy renders slate 'unconnected' (NOT enemy blue #3a86ff)
+    const spottedPad = byId.get('s_neutral_spotted')!;
+    expect(spottedPad).toBeDefined();
+    expect(spottedPad.visible).toBe(true);
+    expect(spottedPad.userData.padState).toBe('unconnected');
+    const spottedRing = spottedPad.getObjectByName('pad-ring') as THREE.Mesh;
+    expect((spottedRing.material as THREE.MeshBasicMaterial).color.getHexString()).toBe('64748b');
+
+    // (b) Unspotted neutral slots connected to team 0 do NOT leak enemy occupancy, ruinCooldown, or destroyed state
+    const unspottedBldgPad = byId.get('s_neutral_unspotted_bldg')!;
+    expect(unspottedBldgPad.visible).toBe(true);
+    expect(unspottedBldgPad.userData.padState).toBe('connected');
+
+    const unspottedRuinPad = byId.get('s_neutral_unspotted_ruin')!;
+    expect(unspottedRuinPad.visible).toBe(true);
+    expect(unspottedRuinPad.userData.padState).toBe('connected');
+
+    const unspottedDeadPad = byId.get('s_neutral_unspotted_dead')!;
+    expect(unspottedDeadPad.visible).toBe(true);
+    expect(unspottedDeadPad.userData.padState).toBe('connected');
+
+    renderer.dispose();
+  });
+
+  it('deduplicates Keep collapse VFX when FORT_BUILDING_COLLAPSED (kind: keep) and FORT_KEEP_DESTROYED arrive together', () => {
+    const singleKeepRenderer = new FortRenderer();
+    singleKeepRenderer.handleEvents([
+      { type: 'FORT_KEEP_DESTROYED', teamIndex: 1, pos: { x: 80, y: 15, z: 80 } },
+    ]);
+    const expectedVfxCount = singleKeepRenderer.vfxGroup.children.length;
+    expect(expectedVfxCount).toBeGreaterThan(0);
+
+    const batchRenderer = new FortRenderer();
+    batchRenderer.handleEvents([
+      {
+        type: 'FORT_BUILDING_COLLAPSED',
+        buildingId: 'b_keep_1',
+        slotId: 's_keep_1',
+        kind: 'keep',
+        teamIndex: 1,
+        pos: { x: 80, y: 15, z: 80 },
+      },
+      { type: 'FORT_KEEP_DESTROYED', teamIndex: 1, pos: { x: 80, y: 15, z: 80 } },
+    ]);
+    expect(batchRenderer.vfxGroup.children.length).toBe(expectedVfxCount);
+
+    singleKeepRenderer.dispose();
+    batchRenderer.dispose();
+  });
+
   it('spawns, animates, expires, and disposes transient VFX for FORT_* events', () => {
     const renderer = new FortRenderer();
     const events: SimEvent[] = [

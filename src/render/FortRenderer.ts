@@ -330,6 +330,7 @@ export class FortRenderer {
         this.accentVisuals.size > 0 ||
         this.badgeVisuals.size > 0 ||
         this.transientEffects.length > 0 ||
+        this.turretAimTargets.size > 0 ||
         this.previewGroup.visible
       ) {
         this.clear();
@@ -341,16 +342,32 @@ export class FortRenderer {
     this.group.visible = true;
     const focusTeam = viewerTeam ?? view.activeTeamIndex;
 
+    const visibleBuildingById = new Map<string, FortBuildingState>();
+    for (const b of forts.buildings) {
+      if (!b.alive) continue;
+      if (
+        viewerTeam === null ||
+        b.teamIndex === viewerTeam ||
+        (b.kind === 'wonder' && !b.isolated) ||
+        view.fog.isPointVisible(viewerTeam, b.pos)
+      ) {
+        visibleBuildingById.set(b.id, b);
+      }
+    }
+
     // 1. Sync tactical slot pads
     const activeSlotIds = new Set<string>();
     for (const slot of forts.slots) {
       activeSlotIds.add(slot.id);
 
+      const slotVisible = viewerTeam === null || view.fog.isPointVisible(viewerTeam, slot);
+      const visibleBuilding =
+        slot.buildingId !== null ? (visibleBuildingById.get(slot.buildingId) ?? null) : null;
       const visible =
         viewerTeam === null ||
         slot.ownerTeamIndex === viewerTeam ||
         slot.connectedTeams.includes(viewerTeam) ||
-        view.fog.isPointVisible(viewerTeam, slot);
+        slotVisible;
 
       let pad = this.slotVisuals.get(slot.id);
       if (!visible) {
@@ -366,19 +383,29 @@ export class FortRenderer {
 
       pad.group.position.set(slot.x, slot.y + 0.08, slot.z);
 
-      if (slot.destroyed) {
+      const hideNeutralHazardState =
+        viewerTeam !== null &&
+        slot.ownerTeamIndex === null &&
+        !slotVisible &&
+        visibleBuilding === null;
+      const effectiveDestroyed = hideNeutralHazardState ? false : slot.destroyed;
+      const effectiveRuinCooldown = hideNeutralHazardState ? 0 : slot.ruinCooldown;
+      const effectiveOccupied =
+        slot.buildingId !== null && (viewerTeam === null || slotVisible || visibleBuilding !== null);
+
+      if (effectiveDestroyed) {
         pad.group.visible = true;
         pad.group.userData.padState = 'destroyed';
         pad.ring.visible = false;
         pad.innerRing.visible = false;
         pad.destroyedCross.visible = true;
-      } else if (slot.buildingId !== null) {
+      } else if (effectiveOccupied) {
         pad.group.visible = false;
         pad.group.userData.padState = 'occupied';
         pad.ring.visible = false;
         pad.innerRing.visible = false;
         pad.destroyedCross.visible = false;
-      } else if (slot.ruinCooldown > 0) {
+      } else if (effectiveRuinCooldown > 0) {
         pad.group.visible = true;
         pad.group.userData.padState = 'ruin';
         pad.ring.visible = true;
@@ -403,7 +430,7 @@ export class FortRenderer {
         pad.innerMat.color.set(teamColor);
         pad.innerMat.opacity = 0.45 + wave * 0.15;
         pad.ring.scale.setScalar(1.0 + wave * 0.045);
-      } else if (slot.connectedTeams.length > 0) {
+      } else if (viewerTeam === null && slot.connectedTeams.length > 0) {
         pad.group.visible = true;
         pad.group.userData.padState = 'connected_other';
         pad.ring.visible = true;
@@ -588,7 +615,9 @@ export class FortRenderer {
           this.spawnConstructionVfx(ev.pos, '#34d399');
           break;
         case 'FORT_BUILDING_COLLAPSED':
-          this.spawnCollapseVfx(ev.pos, false);
+          if (ev.kind !== 'keep') {
+            this.spawnCollapseVfx(ev.pos, false);
+          }
           break;
         case 'FORT_KEEP_DESTROYED':
           this.spawnCollapseVfx(ev.pos, true);
@@ -1027,7 +1056,7 @@ export class FortRenderer {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = b.kind === 'wonder' ? '#fde047' : '#f8fafc';
-    ctx.fillText(title, 14, 26);
+    ctx.fillText(title, 14, 26, b.isolated ? BADGE_WIDTH - 102 : BADGE_WIDTH - 28);
 
     if (b.isolated) {
       ctx.font = '900 15px "Trebuchet MS", system-ui, sans-serif';

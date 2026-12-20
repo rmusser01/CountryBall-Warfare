@@ -299,7 +299,9 @@ export class SoundEngine {
           this.playFortDamaged();
           break;
         case 'FORT_BUILDING_COLLAPSED':
-          this.playFortCollapsed();
+          if (event.kind !== 'keep') {
+            this.playFortCollapsed();
+          }
           break;
         case 'FORT_KEEP_DESTROYED':
           this.playFortKeepDestroyed();

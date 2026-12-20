@@ -862,7 +862,7 @@ export class HybridCamera {
             !b.isolated &&
             b.kind === 'turret' &&
             b.teamIndex === viewerTeam &&
-            Math.hypot(b.pos.x - fortFocus.x, b.pos.z - fortFocus.z) <= 4,
+            Math.hypot(b.pos.x - fortFocus.x, b.pos.z - fortFocus.z) <= 1,
         );
       }
       if (fortVisible) {

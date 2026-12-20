@@ -253,6 +253,7 @@ function makeRoomState(overrides: Partial<RoomStatePayload> = {}): RoomStatePayl
         graveStyle: 'headstone',
         victorySound: 'fanfare',
         loserSound: 'trombone',
+        media: {},
         playerId: 'p1',
       },
       {
@@ -266,6 +267,7 @@ function makeRoomState(overrides: Partial<RoomStatePayload> = {}): RoomStatePayl
         graveStyle: 'headstone',
         victorySound: 'fanfare',
         loserSound: 'trombone',
+        media: {},
         playerId: 'p2',
       },
     ],
@@ -551,6 +553,7 @@ describe('LobbyOverlay', () => {
           graveStyle: 'headstone',
           victorySound: 'fanfare',
           loserSound: 'trombone',
+          media: {},
           playerId: 'p1',
         },
         {
@@ -564,6 +567,7 @@ describe('LobbyOverlay', () => {
           graveStyle: 'headstone',
           victorySound: 'fanfare',
           loserSound: 'trombone',
+          media: {},
           playerId: 'p2',
         },
         {
@@ -577,6 +581,7 @@ describe('LobbyOverlay', () => {
           graveStyle: 'headstone',
           victorySound: 'fanfare',
           loserSound: 'trombone',
+          media: {},
           playerId: null,
         },
       ],
@@ -605,6 +610,7 @@ describe('LobbyOverlay', () => {
       graveStyle: 'headstone',
       victorySound: 'fanfare',
       loserSound: 'trombone',
+      media: {},
     });
 
     // Expand nation picker on own slot and add a nation
@@ -666,6 +672,7 @@ describe('LobbyOverlay', () => {
       graveStyle: 'headstone' as const,
       victorySound: 'fanfare' as const,
       loserSound: 'trombone' as const,
+      media: {},
       playerId: `p${i + 1}`,
       ...over,
     });
@@ -707,6 +714,7 @@ describe('LobbyOverlay', () => {
         graveStyle: 'cross',
         victorySound: 'fanfare',
         loserSound: 'trombone',
+        media: {},
       });
     });
 

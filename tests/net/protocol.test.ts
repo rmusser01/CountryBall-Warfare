@@ -144,6 +144,7 @@ function makeRoomStatePayload(overrides: Partial<RoomStatePayload> = {}): RoomSt
         graveStyle: 'headstone',
         victorySound: 'fanfare',
         loserSound: 'trombone',
+        media: {},
         playerId: 'p1',
       },
       {
@@ -157,6 +158,7 @@ function makeRoomStatePayload(overrides: Partial<RoomStatePayload> = {}): RoomSt
         graveStyle: 'cross',
         victorySound: 'cheer',
         loserSound: 'boo',
+        media: {},
         playerId: null,
       },
     ],
@@ -588,6 +590,40 @@ describe('parseClientMessage — rejections', () => {
     expect(initWith({ ballNames: ['Bolek'], graveStyle: 'flag', victorySound: 'cheer', loserSound: 'boo' })).toBe(true);
     expect(initWith({ ballNames: 5 })).toBe(false);
     expect(initWith({ graveStyle: 'lava' })).toBe(false);
+  });
+
+  it('parseClientMessage accepts load_library_team with a library id only', () => {
+    const p = (teamId: string) => parseClientMessage(JSON.stringify({ type: 'load_library_team', teamId })).ok;
+    expect(p('team_1')).toBe(true);
+    expect(p('../x')).toBe(false);
+    expect(p('')).toBe(false);
+  });
+
+  it('update_team_roster cleans media and refuses a non-object', () => {
+    const H = 'b'.repeat(64);
+    const res = parseClientMessage(
+      JSON.stringify({ type: 'update_team_roster', media: { flag: `${H}.png`, victory: 'bad' } }),
+    );
+    expect(res).toEqual({ ok: true, msg: { type: 'update_team_roster', media: { flag: `${H}.png` } } });
+    expect(parseClientMessage(JSON.stringify({ type: 'update_team_roster', media: 5 })).ok).toBe(false);
+  });
+
+  it('validateMatchConfig keeps valid media and drops bad ids', () => {
+    const H = 'c'.repeat(64);
+    const config = makeMatchConfig();
+    config.teams[0] = { ...config.teams[0], media: { flag: `${H}.png`, grave: 'nope', victory: `${H}.png` } };
+    const res = parseServerMessage(
+      JSON.stringify({
+        type: 'match_init',
+        snapshotTick: 0,
+        localTeamIndex: 0,
+        config,
+        terrain: { kind: 'procedural', seed: 's', preset: 'archipelago', biome: 'temperate', mapSize: 'small', waterLevel: 6 },
+        snapshot: makeSnapshot(),
+        fogRle: null,
+      }),
+    );
+    expect(res.ok && res.msg.type === 'match_init' && res.msg.config.teams[0].media).toEqual({ flag: `${H}.png` });
   });
 
   it('rejects non-finite numbers (NaN/Infinity serialized as null or strings) in inputs and Vec3s', () => {

@@ -317,3 +317,101 @@ describe('GameRoom team identity', () => {
     room.close();
   });
 });
+
+describe('GameRoom team library', () => {
+  const A = `${'a'.repeat(64)}.png`;
+  const B = `${'b'.repeat(64)}.png`;
+  const rec = {
+    name: 'Saved',
+    nations: ['uk', 'usa'],
+    ballNames: ['Bo', ''],
+    graveStyle: 'obelisk' as const,
+    victorySound: 'airhorn' as const,
+    loserSound: 'raspberry' as const,
+    media: { flag: A },
+  };
+  function setup(loadLibraryTeam?: (id: string) => Promise<typeof rec | null>, second: 'cpu' | 'human' = 'cpu') {
+    const room = new GameRoom({ roomCode: 'LIB23C', loadLibraryTeam });
+    const ws = new FakeServerSocket();
+    const id = room.addHostPlayer(ws.asWs(), 'Host');
+    room.handleMessage(id, {
+      type: 'update_room_config',
+      teamSlots: [{ kind: 'human' }, { kind: second }],
+    });
+    const lastState = () =>
+      ws.sent.filter((m): m is Extract<ServerMessage, { type: 'room_state' }> => m.type === 'room_state').pop()!;
+    const lastError = () =>
+      ws.sent.filter((m): m is Extract<ServerMessage, { type: 'error' }> => m.type === 'error').pop();
+    return { room, ws, id, lastState, lastError };
+  }
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  it('update_team_roster media may only remove', async () => {
+    const { room, id, lastState, lastError } = setup(async () => ({ ...rec }));
+    room.handleMessage(id, { type: 'load_library_team', teamId: 't1' });
+    await flush();
+    room.handleMessage(id, { type: 'update_team_roster', media: { flag: A } });
+    expect(lastState().teamSlots[0].media).toEqual({ flag: A });
+    room.handleMessage(id, { type: 'update_team_roster', name: 'Nope', media: { flag: B } });
+    expect(lastError()?.code).toBe('MEDIA_NOT_ALLOWED');
+    expect(lastState().teamSlots[0].media).toEqual({ flag: A });
+    expect(lastState().teamSlots[0].name).toBe('Saved');
+    room.handleMessage(id, { type: 'update_team_roster', media: {} });
+    expect(lastState().teamSlots[0].media).toEqual({});
+    room.close();
+  });
+
+  it('load_library_team copies the record, and a missing id leaves the slot unchanged', async () => {
+    let next: typeof rec | null = { ...rec };
+    const { room, ws, id, lastState, lastError } = setup(async () => next);
+    room.handleMessage(id, { type: 'load_library_team', teamId: 't1' });
+    await flush();
+    expect(lastState().teamSlots[0]).toMatchObject({
+      name: 'Saved',
+      nations: ['uk', 'usa'],
+      ballNames: ['Bo', ''],
+      graveStyle: 'obelisk',
+      victorySound: 'airhorn',
+      loserSound: 'raspberry',
+      media: { flag: A },
+    });
+    next = { ...rec, name: 'Changed' };
+    expect(lastState().teamSlots[0].name).toBe('Saved');
+    next = null;
+    room.handleMessage(id, { type: 'load_library_team', teamId: 't2' });
+    await flush();
+    expect(lastError()?.code).toBe('TEAM_NOT_FOUND');
+    expect(lastState().teamSlots[0].name).toBe('Saved');
+    void ws;
+    room.close();
+  });
+
+  it('answers TEAM_NOT_FOUND without a loader', async () => {
+    const { room, id, lastError } = setup();
+    room.handleMessage(id, { type: 'load_library_team', teamId: 't1' });
+    await flush();
+    expect(lastError()?.code).toBe('TEAM_NOT_FOUND');
+    room.close();
+  });
+
+  it('does not touch the slot if the player left while the loader was pending', async () => {
+    let release!: (t: typeof rec) => void;
+    const { room, id, lastState } = setup(() => new Promise((r) => (release = r)), 'human');
+    room.handleMessage(id, { type: 'load_library_team', teamId: 't1' });
+    room.handleMessage(id, { type: 'select_team', teamIndex: 1 });
+    release({ ...rec });
+    await flush();
+    expect(lastState().teamSlots[0].name).not.toBe('Saved');
+    room.close();
+  });
+
+  it('start_match copies media into the match config', async () => {
+    const { room, ws, id } = setup(async () => ({ ...rec }));
+    room.handleMessage(id, { type: 'load_library_team', teamId: 't1' });
+    await flush();
+    room.handleMessage(id, { type: 'start_match' });
+    const init = ws.sent.find((m): m is Extract<ServerMessage, { type: 'match_init' }> => m.type === 'match_init')!;
+    expect(init.config.teams[0].media).toEqual({ flag: A });
+    room.close();
+  });
+});

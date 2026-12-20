@@ -443,6 +443,14 @@ export interface CrateState {
   grounded: boolean;
 }
 
+/** Library asset ids (`<sha256 hex>.png|.wav`); inert data, the sim never reads it. */
+export interface TeamMedia {
+  flag?: string;
+  grave?: string;
+  victory?: string;
+  loser?: string;
+}
+
 export interface TeamConfig {
   name: string;
   color: string;
@@ -454,6 +462,7 @@ export interface TeamConfig {
   graveStyle?: GraveStyle;
   victorySound?: VictorySoundId;
   loserSound?: LoserSoundId;
+  media?: TeamMedia;
 }
 
 export interface TeamState {

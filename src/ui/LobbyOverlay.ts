@@ -487,6 +487,7 @@ export class LobbyOverlay {
       nations,
       ballNames: nations.map((_, i) => (raw[i] ?? '').trim().slice(0, MAX_BALL_NAME_LEN)),
       graveStyle: overrides.graveStyle ?? slot.graveStyle,
+      media: overrides.media ?? slot.media,
       victorySound: overrides.victorySound ?? slot.victorySound,
       loserSound: overrides.loserSound ?? slot.loserSound,
     };

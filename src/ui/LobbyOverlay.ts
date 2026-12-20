@@ -9,7 +9,7 @@ import {
   type RoomTeamSlotState,
 } from '../net/Protocol';
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
-import { ballNames, getNationDef, MAX_BALL_NAME_LEN, ROSTER } from '../sim/game/Roster';
+import { ballNames, getNationDef, MAX_BALL_NAME_LEN, ROSTER, setHiddenCustomFlags } from '../sim/game/Roster';
 import { teamSizeCap } from '../sim/game/TeamRules';
 import {
   CROWDED_SMALL_MAP_BALLS,
@@ -32,6 +32,7 @@ import {
 } from '../sim/game/Types';
 import type { CustomMapMeta } from '../storage/CustomMapStore';
 import { loadPlayerName, savePlayerName } from '../storage/PlayerName';
+import type { CountryEntry } from '../storage/CountryLibrary';
 import type { LibraryItem } from '../net/LibraryApi';
 import { assetUrl, type SavedTeam } from '../net/TeamLibraryFormat';
 import { buildTeamLibraryMenu } from './TeamLibraryMenu';
@@ -50,6 +51,8 @@ export interface LobbyOverlayCallbacks {
   /** Ask the server to copy a saved team into our own slot. */
   onLoadLibraryTeam?: (teamId: string) => void;
   teamLibraryItems?: () => LibraryItem<SavedTeam>[];
+  onAddLibraryCountry?: (countryId: string) => void;
+  countryLibraryItems?: () => CountryEntry[];
   onShowOthersMediaChange?: (show: boolean) => void;
   onSetReady: (ready: boolean) => void;
   onKickPlayer: (playerId: string) => void;
@@ -347,7 +350,18 @@ export class LobbyOverlay {
 
   setShowOthersMedia(show: boolean): void {
     this.showOthersMedia = show;
+    this.syncHiddenFlags();
     if (this.room !== null) this.render();
+  }
+
+  /** Custom flags used only by other teams are hidden while "show others' media" is off. */
+  private syncHiddenFlags(): void {
+    const slots = this.room?.teamSlots ?? [];
+    const own = (s: RoomTeamSlotState) => this.localPlayerId !== null && s.playerId === this.localPlayerId;
+    const mine = new Set(slots.filter(own).flatMap((s) => s.nations));
+    setHiddenCustomFlags(
+      this.showOthersMedia ? [] : slots.filter((s) => !own(s)).flatMap((s) => s.nations).filter((id) => !mine.has(id)),
+    );
   }
 
   /** Saved teams arrived: redraw so the Load button appears. */
@@ -360,6 +374,7 @@ export class LobbyOverlay {
     const prevRoom = this.room;
     this.room = room;
     this.localPlayerId = localPlayerId;
+    this.syncHiddenFlags();
 
     if (room === null) {
       this.openPickerTeamIndex = null;
@@ -1761,6 +1776,40 @@ export class LobbyOverlay {
             );
           });
 
+          pickerGrid.appendChild(pickBtn);
+        }
+
+        for (const entry of this.callbacks.countryLibraryItems?.() ?? []) {
+          const pickBtn = document.createElement('button');
+          pickBtn.type = 'button';
+          pickBtn.className = 'nation-pick-btn nation-pick-custom';
+          pickBtn.disabled = isFull;
+          pickBtn.title = isFull
+            ? `Team full (${cap} max with ${teamCount} teams)`
+            : `Add ${entry.country.name} to ${slot.name}`;
+          // Hidden pictures stay hidden: placeholder instead of the uploaded flag.
+          // (an unregistered custom id resolves to the grey "Unknown" placeholder)
+          const flagUrl = !entry.country.flag
+            ? safeMiniFlagUrl(entry.nationId)
+            : this.showOthersMedia
+              ? assetUrl(entry.country.flag)
+              : safeMiniFlagUrl('c_hidden');
+          if (flagUrl) {
+            const img = document.createElement('img');
+            img.className = 'nation-pick-flag';
+            img.src = flagUrl;
+            img.alt = entry.country.name;
+            pickBtn.appendChild(img);
+          }
+          const nameSpan = document.createElement('span');
+          nameSpan.className = 'nation-pick-name';
+          nameSpan.textContent = `\u2605 ${entry.country.name}`;
+          pickBtn.appendChild(nameSpan);
+          pickBtn.addEventListener('click', (e) => {
+            blurTarget(e);
+            if (slot.nations.length >= cap) return;
+            this.callbacks.onAddLibraryCountry?.(entry.id);
+          });
           pickerGrid.appendChild(pickBtn);
         }
 

@@ -2409,6 +2409,10 @@ function bootstrap(): void {
       networkClient.send({ type: 'load_library_team', teamId });
     },
     teamLibraryItems: () => teamLibrary.list(),
+    onAddLibraryCountry: (countryId) => {
+      networkClient.send({ type: 'add_library_country', countryId });
+    },
+    countryLibraryItems: () => countryLibrary.list(),
     onShowOthersMediaChange: (show) => {
       saveShowOthersMedia(show);
       lobbyOverlay.setShowOthersMedia(show);

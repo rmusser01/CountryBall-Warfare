@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RoomStatePayload } from '../../src/net/Protocol';
 import type { CustomMapMeta } from '../../src/storage/CustomMapStore';
+import { clearCustomNations, registerCustomNations, setHiddenCustomFlags } from '../../src/sim/game/Roster';
 import { LobbyOverlay, type LobbyOverlayCallbacks } from '../../src/ui/LobbyOverlay';
 
 class FakeClassList {
@@ -311,6 +312,8 @@ describe('LobbyOverlay', () => {
   afterEach(() => {
     (globalThis as { document?: unknown }).document = originalDocument;
     vi.unstubAllGlobals();
+    clearCustomNations();
+    setHiddenCustomFlags([]);
   });
 
   it('lobby remembers the player name', () => {
@@ -831,6 +834,68 @@ describe('LobbyOverlay', () => {
       expect(parent.find((el) => el.classList.contains('crowding-warning'))!.textContent).toBe(
         '\u26A0 Crowded: 20 balls on a Small map',
       );
+    });
+
+    describe('library countries', () => {
+      const FLAG = 'c'.repeat(64) + '.png';
+      const def = (name: string, flag?: string) => ({ name, accessory: 'none', flag, quips: {} }) as never;
+      const entry = { id: 'x', nationId: 'c_x', country: { name: 'Xland', flag: FLAG, quips: {} } } as never;
+      const mk = (r: RoomStatePayload, over: Partial<LobbyOverlayCallbacks> = {}) => {
+        for (const s of r.teamSlots) registerCustomNations(s.customNations as never);
+        const parent = new FakeElement('div');
+        const cbs = makeCallbacks({ countryLibraryItems: () => [entry], onAddLibraryCountry: vi.fn(), ...over });
+        const lobby = new LobbyOverlay(parent as unknown as HTMLElement, cbs);
+        lobby.show();
+        lobby.syncRoomState(r, 'p1');
+        return { parent, cbs, lobby };
+      };
+      const openPicker = (p: FakeElement) =>
+        p.find((el) => el.classList.contains('roster-add-toggle'))?.click();
+      const tile = (p: FakeElement) => p.find((el) => el.classList.contains('nation-pick-custom'));
+
+      it('picker shows library tiles; click adds by id, not via roster update', () => {
+        const { parent, cbs } = mk(room([slot(0), slot(1)]));
+        openPicker(parent);
+        const t = tile(parent)!;
+        expect(t.textContent).toContain('Xland');
+        expect(t.textContent).toContain('\u2605');
+        t.click();
+        expect(cbs.onAddLibraryCountry).toHaveBeenCalledWith('x');
+        expect(cbs.onUpdateTeamRoster).not.toHaveBeenCalled();
+      });
+
+      it('tiles are disabled when the team is full', () => {
+        const { parent } = mk(room([slot(0, { nations: Array(10).fill('poland') }), slot(1)]));
+        openPicker(parent);
+        expect(tile(parent)!.disabled).toBe(true);
+      });
+
+      it('custom chip shows the name; unknown id renders Unknown', () => {
+        const { parent } = mk(
+          room([slot(0, { nations: ['c_x', 'c_missing'], ballNames: [], customNations: { c_x: def('Xland') } }), slot(1)]),
+        );
+        const chips = parent.find((el) => el.dataset.teamIndex === '0')!.findAll((el) => el.classList.contains('roster-chip'));
+        expect(chips[0].title).toContain('Xland');
+        expect(chips[1].title).toContain('Unknown');
+      });
+
+      it('hiding others media: placeholder on tiles and other slots chips, own chips keep flag', () => {
+        const r = room([
+          slot(0, { nations: ['c_x'], ballNames: [], customNations: { c_x: def('Xland', FLAG) } }),
+          slot(1, { nations: ['c_y'], ballNames: [], customNations: { c_y: def('Yland', FLAG) } }),
+        ]);
+        const { parent, lobby } = mk(r);
+        const srcs = (i: string) =>
+          parent.find((el) => el.dataset.teamIndex === i)!.findAll((el) => el.classList.contains('roster-chip-flag')).map((e) => e.src);
+        expect(srcs('1')[0]).toContain(FLAG);
+        lobby.setShowOthersMedia(false);
+        expect(srcs('1')[0] ?? '').not.toContain(FLAG);
+        expect(srcs('0')[0]).toContain(FLAG);
+        openPicker(parent);
+        expect(tile(parent)!.find((el) => el.tagName === 'IMG')?.src ?? '').not.toContain(FLAG);
+        lobby.setShowOthersMedia(true);
+        expect(tile(parent)!.find((el) => el.tagName === 'IMG')!.src).toContain(FLAG);
+      });
     });
 
     describe('saved teams and others\' media', () => {

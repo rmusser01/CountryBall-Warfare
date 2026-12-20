@@ -1855,6 +1855,25 @@ button.tp-head {
   color: var(--gold);
 }
 
+.arsenal-item.super-item {
+  padding-top: 14px;
+}
+
+.aitem-super-tag {
+  position: absolute;
+  top: 2px;
+  left: 4px;
+  z-index: 1;
+  padding: 1px 4px;
+  border-radius: 5px;
+  background: var(--gold);
+  color: var(--ink);
+  font-size: 0.46rem;
+  line-height: 1.1;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+}
+
 .arsenal-item.active {
   background: linear-gradient(180deg, var(--gold-hi), var(--gold));
   box-shadow: 0 0 0 2px #ffffff, 0 2px 0 var(--ink);
@@ -1863,6 +1882,11 @@ button.tp-head {
 .arsenal-item.active .aitem-name,
 .arsenal-item.active .aitem-ammo {
   color: var(--ink);
+}
+
+.arsenal-item.active .aitem-super-tag {
+  background: var(--ink);
+  color: var(--gold);
 }
 
 .arsenal-item.empty,

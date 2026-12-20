@@ -482,6 +482,27 @@ describe('GameRoom Wave 4 super weapons integration', () => {
 
     // Human selects obelisk and fires super strike via action message
     room.handleMessage(hostId, { type: 'action', kind: 'select_weapon', weaponId: 'obelisk' });
+
+    // Out-of-bounds y or x === sizeX must be rejected without consuming ammo or firing
+    room.handleMessage(hostId, {
+      type: 'action',
+      kind: 'fire_super_strike',
+      target: { x: 64, y: 1e9, z: 64 },
+    });
+    room.handleMessage(hostId, {
+      type: 'action',
+      kind: 'fire_super_strike',
+      target: { x: 64, y: -5, z: 64 },
+    });
+    room.handleMessage(hostId, {
+      type: 'action',
+      kind: 'fire_super_strike',
+      target: { x: 128, y: 18, z: 64 },
+    });
+    expect(internal.engine.phase).toBe('ACTING');
+    expect(internal.engine.activeDisasters).toHaveLength(0);
+    expect(internal.engine.teams[0].ammo.obelisk).toBe(1);
+
     room.handleMessage(hostId, {
       type: 'action',
       kind: 'fire_super_strike',
@@ -495,6 +516,10 @@ describe('GameRoom Wave 4 super weapons integration', () => {
     internal.engine.activeDisasters.length = 0;
     internal.engine.activeTeamIndex = 1;
     internal.engine.phase = 'ACTING';
+
+    // Guard: if CPU requests a weapon with 0 ammo while another super is already selected, do NOT misfire the prior weapon
+    internal.engine.selectWeapon('bomb_500kg');
+    internal.engine.teams[1].ammo.orbital_laser = 0;
     internal.cpuPlanner = {
       tick: () => ({
         moveX: 0,
@@ -509,6 +534,11 @@ describe('GameRoom Wave 4 super weapons integration', () => {
         },
       }),
     };
+    internal.stepSimulationOnce();
+    expect(internal.engine.activeDisasters).toHaveLength(0);
+    expect(internal.engine.teams[1].ammo.bomb_500kg).toBe(1);
+
+    internal.engine.teams[1].ammo.orbital_laser = 1;
     internal.stepSimulationOnce();
     expect(internal.engine.activeDisasters.some((d) => d.kind === 'orbital_laser')).toBe(true);
     expect(internal.engine.teams[1].ammo.orbital_laser).toBe(0);

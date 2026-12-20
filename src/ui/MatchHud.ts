@@ -510,7 +510,10 @@ export class MatchHud {
       const listEl = el('div', 'arsenal-cat-list');
       for (const weaponId of cat.weapons) {
         const def = WEAPONS[weaponId];
-        const itemBtn = el('button', 'arsenal-item');
+        const itemBtn = el(
+          'button',
+          def.category === 'super' ? 'arsenal-item super-item' : 'arsenal-item',
+        );
         itemBtn.type = 'button';
         itemBtn.dataset.weaponId = weaponId;
         itemBtn.title =
@@ -1012,14 +1015,6 @@ export class MatchHud {
     ) {
       this.closeArsenalDrawer();
     }
-    if (this.arsenalOpen) {
-      const detailWeapon = this.hoveredWeapon ?? weaponId;
-      const detailItem = this.arsenalItems.get(detailWeapon);
-      const isCrateOnly =
-        WEAPONS[detailWeapon].category === 'super' &&
-        Boolean(detailItem?.button.classList.contains('empty'));
-      this.renderArsenalDetail(detailWeapon, isCrateOnly);
-    }
 
     // Weapon hotbar & Arsenal drawer states (mutated in-place, never recreated)
     const shotgunLocked =
@@ -1084,6 +1079,15 @@ export class MatchHud {
     for (const id of WEAPON_ORDER) {
       const item = this.arsenalItems.get(id);
       if (item) syncSlotNode(id, item);
+    }
+
+    if (this.arsenalOpen) {
+      const detailWeapon = this.hoveredWeapon ?? weaponId;
+      const detailItem = this.arsenalItems.get(detailWeapon);
+      const isCrateOnly =
+        WEAPONS[detailWeapon].category === 'super' &&
+        Boolean(detailItem?.button.classList.contains('empty'));
+      this.renderArsenalDetail(detailWeapon, isCrateOnly);
     }
 
     // Arsenal toggle carries the equipped weapon's short name when it isn't on the hotbar

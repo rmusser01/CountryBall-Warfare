@@ -118,7 +118,9 @@ export class LocalMatchSession implements ActiveMatchSession {
           }
         } else if (cmd.triggerSuperStrike) {
           this.engine.selectWeapon(cmd.triggerSuperStrike.weaponId);
-          const fired = this.engine.fireSuperStrike(cmd.triggerSuperStrike.target);
+          const fired =
+            this.engine.selectedWeapon === cmd.triggerSuperStrike.weaponId &&
+            this.engine.fireSuperStrike(cmd.triggerSuperStrike.target);
           if (!fired) {
             this.engine.step(IDLE_INPUT, FIXED_DT);
           }

@@ -1316,11 +1316,21 @@ export class GameRoom {
           this.forceImmediateBroadcast = true;
         }
         break;
-      case 'fire_super_strike':
-        if (this.engine.fireSuperStrike(action.target)) {
+      case 'fire_super_strike': {
+        const { x, y, z } = action.target;
+        if (
+          x >= 0 &&
+          x < this.engine.grid.sizeX &&
+          z >= 0 &&
+          z < this.engine.grid.sizeZ &&
+          y >= 0 &&
+          y <= this.engine.grid.sizeY + 24 &&
+          this.engine.fireSuperStrike(action.target)
+        ) {
           this.forceImmediateBroadcast = true;
         }
         break;
+      }
     }
   }
 
@@ -1386,7 +1396,9 @@ export class GameRoom {
         }
       } else if (cmd.triggerSuperStrike) {
         engine.selectWeapon(cmd.triggerSuperStrike.weaponId);
-        const fired = engine.fireSuperStrike(cmd.triggerSuperStrike.target);
+        const fired =
+          engine.selectedWeapon === cmd.triggerSuperStrike.weaponId &&
+          engine.fireSuperStrike(cmd.triggerSuperStrike.target);
         if (!fired) {
           engine.step(IDLE_INPUT, FIXED_DT);
         }

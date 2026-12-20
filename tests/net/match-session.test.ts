@@ -110,10 +110,15 @@ describe('MatchSession Wave 4 super strikes', () => {
     expect(engine.activeDisasters.some((d) => d.kind === 'orbital_laser')).toBe(true);
     expect(events.some((ev) => ev.type === 'DISASTER_WARNING')).toBe(true);
 
-    // Fallback when fireSuperStrike returns false (e.g., 0 ammo): still steps simulation cleanly
+    // Fallback when selectWeapon fails (0 ammo on requested weapon while another super is selected):
+    // must NOT misfire the previously selected weapon and must still step simulation cleanly
     engine.phase = 'ACTING';
+    engine.selectWeapon('bomb_500kg');
+    expect(engine.selectedWeapon).toBe('bomb_500kg');
     const prevTimer = engine.turnTimer;
     session.step(FIXED_DT, null);
+    expect(engine.teams[0].ammo.bomb_500kg).toBe(1);
+    expect(engine.activeDisasters.some((d) => d.kind === 'bomb_500kg')).toBe(false);
     expect(engine.turnTimer).toBeLessThan(prevTimer);
 
     session.dispose();

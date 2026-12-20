@@ -407,7 +407,7 @@ export class HybridCamera {
    */
   addShake(intensity: number): void {
     if (intensity <= 0) return;
-    this.shakeTrauma = Math.min(1.5, this.shakeTrauma + intensity);
+    this.shakeTrauma = Math.min(1.6, this.shakeTrauma + intensity);
   }
 
   /**

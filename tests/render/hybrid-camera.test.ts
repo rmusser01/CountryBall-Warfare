@@ -23,6 +23,12 @@ function createFlatGrid(surfaceY = 14): VoxelGrid {
   return grid;
 }
 
+function onScreen(cam: THREE.PerspectiveCamera, p: { x: number; y: number; z: number }) {
+  cam.updateMatrixWorld();
+  const v = new THREE.Vector3(p.x, p.y, p.z).project(cam);
+  return { x: v.x, y: v.y };
+}
+
 function createTestConfig(): MatchConfig {
   return {
     seed: 'camera-test',
@@ -90,7 +96,7 @@ describe('HybridCamera', () => {
     expect(hybrid.toggleMode()).toBe('tabletop');
   });
 
-  it('auto-pans toward active unit on turn start and stops auto-pan after manual pan/orbit', () => {
+  it('auto-pans toward active unit on turn start and stops auto-pan after manual pan', () => {
     const grid = createFlatGrid(14);
     const engine = new MatchEngine(createTestConfig(), grid);
     const active = engine.getActiveUnit()!;
@@ -720,5 +726,73 @@ describe('HybridCamera', () => {
     expect(res.fpsActive).toBe(false);
     expect(res.activeUnitOpacity).toBe(1.0);
     expect(cam.fov).toBeCloseTo(44, 1);
+  });
+
+  describe('Tabletop follow', () => {
+    function setup(cfg: MatchConfig = createTestConfig()) {
+      const grid = createFlatGrid(14);
+      const engine = new MatchEngine(cfg, grid);
+      const active = engine.getActiveUnit()!;
+      active.pos = { x: 64, y: 16, z: 64 };
+      engine.phase = 'ACTING';
+      const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+      const hybrid = new HybridCamera();
+      hybrid.recenter(active.pos);
+      for (let i = 0; i < 60; i++) hybrid.update(cam, engine, grid, 1 / 60);
+      return { grid, engine, active, cam, hybrid };
+    }
+
+    it('keeps following your ball after you rotate the view', () => {
+      const { grid, engine, active, cam, hybrid } = setup();
+      hybrid.orbit(150, -50); // yaw ~ -0.25: the camera looks along -z, so +x walking crosses the screen
+      for (let i = 0; i < 90; i++) {
+        active.pos = { x: active.pos.x + 0.2, y: active.pos.y, z: active.pos.z };
+        hybrid.update(cam, engine, grid, 1 / 60);
+      }
+      for (let i = 0; i < 90; i++) hybrid.update(cam, engine, grid, 1 / 60);
+      const p = onScreen(cam, active.pos);
+      expect(Math.abs(p.x)).toBeLessThan(0.1);
+      expect(Math.abs(p.y)).toBeLessThan(0.1);
+    });
+
+    it('walking after a pan brings the camera back to your ball', () => {
+      const { grid, engine, active, cam, hybrid } = setup();
+      hybrid.pan(400, 0);
+      for (let i = 0; i < 30; i++) hybrid.update(cam, engine, grid, 1 / 60);
+      expect(Math.abs(onScreen(cam, active.pos).x)).toBeGreaterThan(0.2); // the pan moved the view off the ball
+      for (let i = 0; i < 60; i++) {
+        active.pos = { x: active.pos.x + 0.1, y: active.pos.y, z: active.pos.z };
+        hybrid.update(cam, engine, grid, 1 / 60);
+      }
+      for (let i = 0; i < 90; i++) hybrid.update(cam, engine, grid, 1 / 60);
+      const p = onScreen(cam, active.pos);
+      expect(Math.abs(p.x)).toBeLessThan(0.1);
+      expect(Math.abs(p.y)).toBeLessThan(0.1);
+    });
+
+    it('holds a pan while your ball stands still', () => {
+      const { grid, engine, cam, hybrid } = setup();
+      hybrid.pan(400, 0);
+      hybrid.update(cam, engine, grid, 1 / 60);
+      const held = cam.position.clone();
+      for (let i = 0; i < 90; i++) hybrid.update(cam, engine, grid, 1 / 60);
+      expect(cam.position.distanceTo(held)).toBeLessThan(0.01);
+    });
+
+    it('holds a pan on a turn you do not control even when the ball moves', () => {
+      const base = createTestConfig();
+      const { grid, engine, active, cam, hybrid } = setup({
+        ...base,
+        teams: base.teams.map((t) => ({ ...t, isCpu: true })),
+      });
+      hybrid.pan(400, 0);
+      hybrid.update(cam, engine, grid, 1 / 60);
+      const held = cam.position.clone();
+      for (let i = 0; i < 60; i++) {
+        active.pos = { x: active.pos.x + 0.1, y: active.pos.y, z: active.pos.z };
+        hybrid.update(cam, engine, grid, 1 / 60);
+      }
+      expect(cam.position.distanceTo(held)).toBeLessThan(0.01);
+    });
   });
 });

@@ -57,6 +57,8 @@ const EDITOR_FLY_SPEED = 26;
 const EDITOR_FLY_FAST_MULT = 2.2;
 const EDITOR_FLY_MARGIN = 16;
 
+// world units a ball must move between frames to re-engage Tabletop follow after a pan
+const FOLLOW_MOVE_EPSILON = 0.01;
 const EXPLOSION_HOLD_DURATION = 0.8;
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -102,6 +104,7 @@ export class HybridCamera {
   private lastActiveUnitId: string | null = null;
   private lastPhase: TurnPhase | null = null;
   private userControlledThisTurn = false;
+  private lastFollowPos: Vec3 | null = null;
 
   private behindDist = BEHIND_ARM_DIST;
   private wasBehindMode = false;
@@ -339,7 +342,6 @@ export class HybridCamera {
   orbit(dx: number, dy: number): void {
     this.yaw = wrapAngle(this.yaw - dx * ORBIT_SENSITIVITY);
     this.pitch = clamp(this.pitch + dy * ORBIT_SENSITIVITY, MIN_PITCH, MAX_PITCH);
-    this.userControlledThisTurn = true;
   }
 
   /**
@@ -483,6 +485,7 @@ export class HybridCamera {
       const activeUnitChanged = engine.activeUnitId !== this.lastActiveUnitId;
       if (enteredTurnIntro || activeUnitChanged) {
         this.userControlledThisTurn = false;
+        this.lastFollowPos = null;
         this.lastActiveUnitId = engine.activeUnitId;
       }
       this.lastPhase = engine.phase;
@@ -722,6 +725,19 @@ export class HybridCamera {
       active !== null &&
       active.alive &&
       engine.fog.isUnitVisibleToTeam(viewerTeam, active);
+
+    const prev = this.lastFollowPos;
+    if (
+      isHumanActingOrRetreat &&
+      active &&
+      active.alive &&
+      prev &&
+      Math.hypot(active.pos.x - prev.x, active.pos.y - prev.y, active.pos.z - prev.z) >
+        FOLLOW_MOVE_EPSILON
+    ) {
+      this.userControlledThisTurn = false;
+    }
+    this.lastFollowPos = active ? { ...active.pos } : null;
 
     if (activeVisibleToViewer && active && !this.userControlledThisTurn) {
       const blend = 1 - Math.exp(-5.5 * safeDt);

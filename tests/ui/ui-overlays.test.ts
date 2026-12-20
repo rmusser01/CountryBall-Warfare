@@ -488,6 +488,27 @@ describe('UI Overlays (Task 10)', () => {
         expect(onPreviewTeamSound).toHaveBeenCalledWith('victory', 'airhorn', `/api/library/assets/${CLIP}`);
       });
 
+      it('a re-render during a pending upload keeps controls disabled and the status, and a Load cannot clobber it', async () => {
+        const { parent, setup, media } = mk(true);
+        let done!: (id: string) => void;
+        media.uploadPicture.mockImplementationOnce(() => new Promise<string>((r) => (done = r)));
+        const graveInput = parent.findAll((el) => el.type === 'file' && el.accept === 'image/*')[1];
+        graveInput.files = [{ text: async () => '' }];
+        graveInput.dispatch('change');
+        await flush();
+        setup.refreshTeamLibrary();
+        const upload = lab(parent, 'Upload grave picture')[0];
+        expect(upload.disabled).toBe(true);
+        expect(lab(parent, 'Load a saved team into')[0].disabled).toBe(true);
+        expect(parent.find((el) => el.textContent === 'Uploading\u2026')).toBeDefined();
+        lab(parent, 'Load a saved team into')[0].click();
+        done(ASSET);
+        await flush();
+        expect(setup.getCurrentConfig().teams[0].media).toEqual({ grave: ASSET });
+        expect(setup.getCurrentConfig().teams[0].name).not.toBe('Saved <b>Crew');
+        expect(lab(parent, 'Upload grave picture')[0].disabled).toBe(false);
+      });
+
       it('config carries media', () => {
         const { parent, setup } = mk(true);
         expect(setup.getCurrentConfig().teams[0].media).toBeUndefined();

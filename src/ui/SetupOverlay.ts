@@ -52,7 +52,7 @@ export interface SetupOverlayCallbacks {
     save(team: SavedTeam, id?: string): Promise<{ ok: true; id: string } | { ok: false; error: string }>;
     remove(id: string): Promise<{ ok: true } | { ok: false; error: string }>;
   };
-  media?: Omit<TeamMediaDeps, 'onChange'>;
+  media?: Omit<TeamMediaDeps, 'onChange' | 'jobs'>;
 }
 
 function cleanBallNames(t: TeamConfig): string[] {
@@ -241,6 +241,7 @@ export class SetupOverlay {
   private selectedCustomMapId: string | null = null;
   private openPickerTeamIndex: number | null = null;
   private readonly openNamesTeams = new Set<TeamConfig>();
+  private readonly mediaJobs = new WeakMap<TeamConfig, { busy: boolean; msg: string }>();
   private readonly openLibraryMenus = new Set<TeamConfig>();
   private readonly libraryIds = new WeakMap<TeamConfig, string>();
   private crowdingEl!: HTMLDivElement;
@@ -1292,7 +1293,7 @@ export class SetupOverlay {
         card.appendChild(this.buildLibraryRow(team));
         if (this.callbacks.media) {
           card.appendChild(
-            buildTeamMediaControls(team, { ...this.callbacks.media, onChange: () => this.renderTeams() }),
+            buildTeamMediaControls(team, { ...this.callbacks.media, jobs: this.mediaJobs, onChange: () => this.renderTeams() }),
           );
         }
       }
@@ -1461,11 +1462,12 @@ export class SetupOverlay {
       wrap.appendChild(b);
       return b;
     };
-    mk('\uD83D\uDCDA Load', 'Load a saved team into', () => {
+    const load = mk('\uD83D\uDCDA Load', 'Load a saved team into', () => {
       if (this.openLibraryMenus.has(team)) this.openLibraryMenus.delete(team);
       else this.openLibraryMenus.add(team);
       this.renderTeams();
     });
+    load.disabled = !!this.mediaJobs.get(team)?.busy;
     const save = mk('\uD83D\uDCBE Save', 'Save team', () => {
       save.disabled = true;
       status.textContent = 'Saving\u2026';

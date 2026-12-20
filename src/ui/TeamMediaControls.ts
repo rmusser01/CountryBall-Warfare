@@ -7,6 +7,8 @@ export interface TeamMediaDeps {
   uploadClip(fileOrRecording: Blob): Promise<string | null>;
   record(): Promise<Blob | null>;
   onChange(): void;
+  /** Per-team job state owned by the caller so it survives re-renders. */
+  jobs: WeakMap<TeamConfig, { busy: boolean; msg: string }>;
 }
 
 /** Upload / record / remove controls for a team's flag, grave picture and win/lose clips. */
@@ -18,22 +20,25 @@ export function buildTeamMediaControls(team: TeamConfig, deps: TeamMediaDeps): H
   const buttons: HTMLButtonElement[] = [];
 
   const setBusy = (busy: boolean, msg = ''): void => {
+    deps.jobs.set(team, { busy, msg });
     for (const b of buttons) b.disabled = busy;
     status.textContent = msg;
   };
   /** Runs `job` with controls disabled; a thrown Error's message goes to the status line. */
   const run = async (msg: string, job: () => Promise<string | null>, field: keyof TeamMedia): Promise<void> => {
+    if (deps.jobs.get(team)?.busy) return;
+    const media = (team.media ??= {});
     setBusy(true, msg);
+    let err = '';
     try {
       const id = await job();
-      setBusy(false);
-      if (id) {
-        (team.media ??= {})[field] = id;
-        deps.onChange();
-      }
+      // A Load may have replaced team.media meanwhile; then the result is stale.
+      if (id && team.media === media) media[field] = id;
     } catch (e) {
-      setBusy(false, e instanceof Error ? e.message : 'Upload failed.');
+      err = e instanceof Error ? e.message : 'Upload failed.';
     }
+    setBusy(false, err);
+    deps.onChange(); // rebuilds the card (the controls may be a stale copy by now)
   };
 
   const btn = (label: string, aria: string, onClick: () => void): HTMLButtonElement => {
@@ -112,6 +117,11 @@ export function buildTeamMediaControls(team: TeamConfig, deps: TeamMediaDeps): H
   picture('Grave', 'grave picture', 'grave');
   clip('Win clip', 'victory', 'victory');
   clip('Lose clip', 'loser', 'loser');
+  const job = deps.jobs.get(team);
+  if (job) {
+    status.textContent = job.msg;
+    for (const b of buttons) b.disabled = job.busy;
+  }
   root.appendChild(status);
   return root;
 }

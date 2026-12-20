@@ -4,8 +4,11 @@ import {
   GENERIC_QUIPS,
   ROSTER,
   ballNames,
+  getCustomFlag,
   getNationDef,
+  setHiddenCustomFlags,
   pickQuip,
+  clearCustomNations,
   registerCustomNations,
   resolveNation,
 } from '../../src/sim/game/Roster';
@@ -18,7 +21,7 @@ const atl: CustomCountry = {
   quips: { fire: ['Glub!'] },
 };
 
-afterEach(() => registerCustomNations({}));
+afterEach(() => clearCustomNations());
 
 function config(customNations?: Record<string, CustomCountry>): MatchConfig {
   return {
@@ -77,5 +80,23 @@ describe('custom nations', () => {
     registerCustomNations({ c_atl: atl });
     const e2 = new MatchEngine(config({ c_atl: atl }));
     expect(e2.units[0].name).toBe('Atlantis');
+  });
+});
+
+describe('client registry', () => {
+  it('merges per id, last write wins', () => {
+    registerCustomNations({ c_a: atl });
+    registerCustomNations({ c_b: { ...atl, name: 'B' }, c_a: { ...atl, name: 'A2' } });
+    expect(getNationDef('c_a').name).toBe('A2');
+    expect(getNationDef('c_b').name).toBe('B');
+  });
+
+  it('hidden ids lose their flag only', () => {
+    registerCustomNations({ c_atl: atl });
+    setHiddenCustomFlags(['c_atl']);
+    expect(getCustomFlag('c_atl')).toBeUndefined();
+    expect(getNationDef('c_atl').name).toBe('Atlantis');
+    setHiddenCustomFlags([]);
+    expect(getCustomFlag('c_atl')).toBe(atl.flag);
   });
 });

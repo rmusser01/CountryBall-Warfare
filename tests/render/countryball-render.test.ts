@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from 'vitest';
 import { assetUrl } from '../../src/net/TeamLibraryFormat';
 import * as THREE from 'three';
-import { ROSTER, getNationDef, registerCustomNations } from '../../src/sim/game/Roster';
+import { ROSTER, getNationDef, registerCustomNations, clearCustomNations } from '../../src/sim/game/Roster';
 import { EyeState, UNIT_COLLISION_RADIUS, UnitState } from '../../src/sim/game/Types';
 import {
   getBoxFlagMaterials,
@@ -708,7 +708,7 @@ describe('NameplateSprite', () => {
 describe('custom country flags', () => {
   const flag = 'a'.repeat(64) + '.png';
   const def = { name: 'Atl', flag, accessory: 'fez' as const, quips: {} };
-  afterEach(() => registerCustomNations({}));
+  afterEach(() => clearCustomNations());
 
   it('getters work without Image (node) and key caches on the flag', () => {
     registerCustomNations({ c_atl: def });

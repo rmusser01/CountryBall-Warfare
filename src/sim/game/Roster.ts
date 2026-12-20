@@ -442,14 +442,32 @@ export function resolveNation(
 }
 
 // ponytail: client-only registry for UI/render lookups; the sim must pass its config's customNations instead.
-let registry: Readonly<Record<string, CustomCountry>> = {};
+const registry: Record<string, CustomCountry> = {};
+let hiddenFlags = new Set<string>();
+/** Merges per id (last write wins); entries always hold the full definition. */
 export function registerCustomNations(defs: Readonly<Record<string, CustomCountry>>): void {
-  registry = defs;
+  Object.assign(registry, defs);
+}
+/** Drops every registered definition and hidden flag (tests). */
+export function clearCustomNations(): void {
+  for (const k of Object.keys(registry)) delete registry[k];
+  hiddenFlags = new Set();
+}
+/** Ids whose flag is hidden (other players' media is off): getCustomFlag returns undefined for them. */
+export function setHiddenCustomFlags(ids: Iterable<string>): void {
+  hiddenFlags = new Set(ids);
 }
 
-/** Uploaded flag asset id of a registered custom nation, if any. */
+/** Uploaded flag asset id of a registered custom nation, if any and not hidden. */
 export function getCustomFlag(id: string): string | undefined {
-  return registry[id]?.flag;
+  return hiddenFlags.has(id) ? undefined : registry[id]?.flag;
+}
+
+/** Registered definitions for the given ids (unregistered/built-in ids are skipped). */
+export function registeredCustomNations(ids: readonly string[]): Record<string, CustomCountry> {
+  const out: Record<string, CustomCountry> = {};
+  for (const id of ids) if (registry[id]) out[id] = registry[id];
+  return out;
 }
 
 /** Look up a nation definition by ID (built-ins plus the client registry). */

@@ -1,5 +1,5 @@
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
-import { ballNames, getNationDef, MAX_BALL_NAME_LEN, ROSTER } from '../sim/game/Roster';
+import { ballNames, getNationDef, MAX_BALL_NAME_LEN, registerCustomNations, ROSTER } from '../sim/game/Roster';
 import { capTeamRoster, teamSizeCap } from '../sim/game/TeamRules';
 import { CROWDED_SMALL_MAP_BALLS, GRAVE_LABELS, LOSER_LABELS, VICTORY_LABELS } from './teamIdentityLabels';
 import {
@@ -1502,6 +1502,7 @@ export class SetupOverlay {
             const d = lib.list().find((i) => i.id === id)?.data;
             if (!d) return;
             team.name = d.name;
+            registerCustomNations(d.customNations ?? {});
             team.nations = [...d.nations];
             team.ballNames = [...d.ballNames];
             team.graveStyle = d.graveStyle;

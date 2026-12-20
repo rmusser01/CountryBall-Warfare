@@ -51,6 +51,8 @@ import { hasRoofOverhead, VoxelGrid } from './sim/voxel/VoxelGrid';
 import { CustomMapStore, generateMapId, slugifyMapName } from './storage/CustomMapStore';
 import { MapLibrary } from './storage/MapLibrary';
 import { TeamLibrary } from './storage/TeamLibrary';
+import { CountryLibrary } from './storage/CountryLibrary';
+import { registerCustomNations, setHiddenCustomFlags } from './sim/game/Roster';
 import { prepareClip, recordClip, canRecord } from './audio/ClipPrep';
 import { preparePicture } from './ui/PicturePrep';
 import { loadPlayerName } from './storage/PlayerName';
@@ -263,6 +265,7 @@ function bootstrap(): void {
     savedBy: () => loadPlayerName() ?? 'Commander',
   });
   const teamLibrary = new TeamLibrary({ savedBy: () => loadPlayerName() ?? 'Commander' });
+  const countryLibrary = new CountryLibrary({ savedBy: () => loadPlayerName() ?? 'Commander' });
   const uploadAsset = async (blob: Blob, type: 'image/png' | 'audio/wav'): Promise<string> => {
     const r = await teamLibrary.uploadAsset(blob, type);
     if (!r.ok) throw new Error(r.error);
@@ -676,6 +679,10 @@ function bootstrap(): void {
   const refreshLibraryFor = (mode: AppMode): void => {
     const selectedBefore = selectedSetupCustomMapId;
     const updatedBefore = mapLibrary.listMaps().find((m) => m.id === selectedBefore)?.updatedAt;
+    void countryLibrary.refresh().then(() => {
+      if (mode === 'setup' && appMode === 'setup') setupOverlay.refreshTeamLibrary();
+      if (mode === 'lobby' && appMode === 'lobby') lobbyOverlay.refreshTeamLibrary();
+    });
     void teamLibrary.refresh().then(() => {
       if (mode === 'setup' && appMode === 'setup') setupOverlay.refreshTeamLibrary();
       if (mode === 'lobby' && appMode === 'lobby') lobbyOverlay.refreshTeamLibrary();
@@ -1909,6 +1916,12 @@ function bootstrap(): void {
       showOthers,
     );
     preloadTeamClips(shownTeams);
+    registerCustomNations(init.config.customNations ?? {});
+    setHiddenCustomFlags(
+      Object.keys(init.config.customNations ?? {}).filter(
+        (id) => init.config.customNations?.[id]?.flag && !shownCustom?.[id]?.flag,
+      ),
+    );
     remoteView.applyMatchInit({
       ...init,
       config: { ...init.config, teams: shownTeams, customNations: shownCustom },
@@ -1995,6 +2008,7 @@ function bootstrap(): void {
       buildPreviewIsland(setupOverlay.getPreviewParams());
     }
     hybridCamera.setSetupPreview(true);
+    setHiddenCustomFlags([]);
     setupOverlay.show();
   };
 
@@ -2023,6 +2037,7 @@ function bootstrap(): void {
     },
     onRoomState: (room) => {
       silentAutoRejoinInFlight = false;
+      for (const slot of room.teamSlots) registerCustomNations(slot.customNations ?? {});
       lobbyOverlay.syncRoomState(room, networkClient.getLocalPlayerId());
       setupOverlay.setRejoinRoomCode(networkClient.getSavedSession()?.roomCode ?? null);
 
@@ -2151,7 +2166,10 @@ function bootstrap(): void {
     teamLibrary: {
       online: () => teamLibrary.online,
       list: () => teamLibrary.list(),
-      save: (t, id) => teamLibrary.save(t, id),
+      save: (t, id) => {
+        const customNations = countryLibrary.customNationsFor(t.nations);
+        return teamLibrary.save(Object.keys(customNations).length ? { ...t, customNations } : t, id);
+      },
       remove: (id) => teamLibrary.remove(id),
     },
     media: {
@@ -2174,6 +2192,8 @@ function bootstrap(): void {
       buildPreviewIsland(params);
     },
     onStartMatch: (config) => {
+      setHiddenCustomFlags([]);
+      config.customNations = countryLibrary.customNationsFor(config.teams.flatMap((t) => t.nations));
       const targetCustomId = selectedSetupCustomMapId ?? config.customMapId ?? null;
       if (targetCustomId !== null) {
         if (!activeCustomGridTemplate || activeCustomMapId !== targetCustomId) {

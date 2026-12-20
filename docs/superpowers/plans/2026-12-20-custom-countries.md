@@ -69,7 +69,7 @@
     - Saving adds the new country to the team whose picker is open, if that team isn't full.
     - **Without a server library:** the tile is disabled with the hint "Needs the game server's library".
     - **Lobby:** its picker shows the same library countries, for picking only.
-14. **No 3D preview in the editor:** it shows the flag thumbnail and the prop name. This is open for the owner to ask for.
+14. **3D preview (the owner asked for it on 2026-12-20):** the editor shows a small, slowly turning 3D ball wearing the draft's uploaded flag and prop. Without WebGL, it falls back to the flag thumbnail.
 15. **Fog:** nation ids and country definitions are public in configs, as built-in nations are today.
 16. **Library limits.**
     - **`countries` body cap:** 4 KB.
@@ -394,7 +394,44 @@
 - [ ] **Step 4: Run the tests.** Run the files, then `npm run typecheck && npm test`. Everything should PASS.
 - [ ] **Step 5: Commit** with the message `feat(setup): create, pick and delete custom countries`.
 
-### Task 7: Lobby: pick library countries
+### Task 7: Country editor 3D preview
+
+**Files:**
+- Create: `src/render/CountryPreview.ts`.
+- Modify:
+  - `src/ui/CountryEditor.ts`: the preview slot and update calls;
+  - `src/main.ts`: pass the real preview factory;
+  - the stylesheet: preview size.
+- Test: `tests/ui/country-editor.test.ts`.
+
+**Interfaces:**
+- Consumes the Task 1 registry, the Task 4 custom flag textures, `CountryballMesh`, and the Task 6 `buildCountryEditor`.
+- Produces:
+  - `interface CountryPreview { readonly element: HTMLElement; update(draft: { flag?: string; accessory: AccessoryId }): void; dispose(): void }`;
+  - `createCountryPreview(): CountryPreview | null`. It returns null when WebGL is unavailable.
+  - `buildCountryEditor` deps gain an optional `createPreview?: () => CountryPreview | null`.
+
+- [ ] **Step 1: Write the failing tests** with a fake preview `{ element, update: vi.fn(), dispose: vi.fn() }`:
+  - The editor mounts `preview.element` in `.country-preview`.
+  - `update` is called with `{ accessory: 'none' }` on open, again with the new flag after an upload, and again with the new accessory when the prop changes.
+  - Save, Cancel and removing the editor all call `dispose` exactly once.
+  - **Fallback:** when `createPreview` returns null or is absent, no `.country-preview` exists and the flag thumbnail still works.
+- [ ] **Step 2: Run the tests.** Run `npx vitest run tests/ui/country-editor.test.ts`. They should FAIL.
+- [ ] **Step 3: Implement `createCountryPreview`.**
+  - **Renderer:** a 160×160 `WebGLRenderer` (`alpha: true`, `antialias: true`), a small scene with ambient and directional light, and a camera framing a ball of radius 1.2. Return null if the renderer can't be created.
+  - **`update`:** register the draft as `c__draft` (`{ name: 'Preview', flag, accessory, quips: {} }`), dispose any previous mesh, and build `new CountryballMesh('c__draft', '#ffffff')`. The cache key includes the flag id, so each new upload shows.
+  - **Animation:** a `requestAnimationFrame` loop turns the ball slowly, about 0.6 rad/s.
+  - **`dispose`:**
+    - stop the loop;
+    - dispose the mesh;
+    - call `renderer.dispose()` and `renderer.forceContextLoss()`;
+    - remove the canvas;
+    - unregister `c__draft`.
+  - **Editor:** wire `buildCountryEditor` to call `update` on open, after each upload and on each prop change, and to call `dispose` on Save and Cancel and when the editor is removed.
+- [ ] **Step 4: Run the tests.** Run the file, then `npm run typecheck && npm test`. Everything should PASS.
+- [ ] **Step 5: Commit** with the message `feat(countries): live 3D preview of the ball in the country editor`.
+
+### Task 8: Lobby: pick library countries
 
 **Files:**
 - Modify:
@@ -416,13 +453,13 @@
 - [ ] **Step 4: Run the tests.** Run the file, then `npm run typecheck && npm test`. Everything should PASS.
 - [ ] **Step 5: Commit** with the message `feat(lobby): add saved countries to your slot by id`.
 
-### Task 8: Controller-run browser check
+### Task 9: Controller-run browser check
 
 The controller runs this itself; it is not dispatched. Run `npm run build`, then start `PORT=8791 HOST=127.0.0.1 DATA_DIR=<scratch> node dist-server/index.js`. Use headless Playwright, with `lan.test` mapped to 127.0.0.1 for a second, insecure-origin player.
 
 - [ ] **Local:**
   1. Create a country: name, flag PNG, prop "Fez", and a fire quip.
-  2. Expected: it appears as a tile and is added to the open team.
+  2. Expected: the 3D preview shows the ball with the uploaded flag and fez. The country appears as a tile and is added to the open team.
   3. Start a match.
   4. Expected: a screenshot shows the ball wearing the uploaded flag and the fez. When it fires, the bubble shows the custom fire line (or a generic one if the category was blank).
 - [ ] **Saved team:**

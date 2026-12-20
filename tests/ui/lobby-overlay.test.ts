@@ -826,5 +826,88 @@ describe('LobbyOverlay', () => {
         '\u26A0 Crowded: 20 balls on a Small map',
       );
     });
+
+    describe('saved teams and others\' media', () => {
+      const FLAG = 'a'.repeat(64) + '.png';
+      const CLIP = 'b'.repeat(64) + '.wav';
+      const item = { id: 't1', savedBy: 'Zed', savedAt: 1, data: { name: 'Saved', nations: ['poland'], ballNames: [''], graveStyle: 'headstone', victorySound: 'fanfare', loserSound: 'trombone', media: {} } };
+      const withCbs = (r: RoomStatePayload, over: Partial<LobbyOverlayCallbacks> = {}) => {
+        const parent = new FakeElement('div');
+        const cbs = makeCallbacks(over);
+        const lobby = new LobbyOverlay(parent as unknown as HTMLElement, cbs);
+        lobby.show();
+        lobby.syncRoomState(r, 'p1');
+        return { parent, cbs, lobby };
+      };
+      const loadBtn = (p: FakeElement) => p.find((el) => el.tagName === 'BUTTON' && el.textContent.includes('Load saved team'));
+
+      it('own slot can load a saved team', () => {
+        const onLoadLibraryTeam = vi.fn();
+        const { parent } = withCbs(room([slot(0), slot(1)]), {
+          onLoadLibraryTeam,
+          teamLibraryItems: () => [item] as never,
+        });
+        loadBtn(parent)!.click();
+        parent.find((el) => el.classList.contains('team-library-pick'))!.click();
+        expect(onLoadLibraryTeam).toHaveBeenCalledWith('t1');
+        expect(parent.find((el) => el.classList.contains('team-library-menu'))).toBeUndefined();
+      });
+
+      it('no load button without saved teams', () => {
+        const { parent } = withCbs(room([slot(0), slot(1)]), { onLoadLibraryTeam: vi.fn(), teamLibraryItems: () => [] });
+        expect(loadBtn(parent)).toBeUndefined();
+      });
+
+      it('choosing a built-in grave removes the uploaded picture', () => {
+        const { parent, cbs } = withCbs(room([slot(0, { media: { grave: FLAG, victory: CLIP } }), slot(1)]));
+        const sel = byAria(parent, 'Grave style for T0');
+        expect(sel.value).toBe('uploaded');
+        sel.value = 'cross';
+        sel.dispatch('change');
+        expect(cbs.onUpdateTeamRoster).toHaveBeenCalledWith(
+          expect.objectContaining({ graveStyle: 'cross', media: { victory: CLIP } }),
+        );
+      });
+
+      it('previewing an uploaded clip passes its url', () => {
+        const onPreviewTeamSound = vi.fn();
+        const { parent } = withCbs(room([slot(0, { media: { victory: CLIP } }), slot(1)]), { onPreviewTeamSound });
+        parent.find((el) => el.getAttribute('aria-label') === 'Preview victory sound')!.click();
+        expect(onPreviewTeamSound).toHaveBeenCalledWith('victory', 'fanfare', expect.stringContaining(CLIP));
+      });
+
+      const headSrcs = (p: FakeElement, idx: string) =>
+        p.find((el) => el.dataset.teamIndex === idx)!.findAll((el) => el.classList.contains('tp-team-flag')).map((e) => e.src);
+
+      it('hide-others shows the country flag for other slots', () => {
+        const r = room([slot(0, { media: { flag: FLAG } }), slot(1, { media: { flag: FLAG, grave: FLAG } })]);
+        const { parent, lobby } = withCbs(r);
+        expect(headSrcs(parent, '1')[0]).toContain(FLAG);
+        lobby.setShowOthersMedia(false);
+        expect((headSrcs(parent, '1')[0] ?? '')).not.toContain(FLAG);
+        expect(headSrcs(parent, '0')[0]).toContain(FLAG);
+        const line = parent.find((el) => el.dataset.teamIndex === '1')!.find((el) => el.classList.contains('lobby-team-identity'))!;
+        expect(line.textContent).not.toContain('Uploaded');
+      });
+
+      it('other slot identity line says uploaded when shown', () => {
+        const { parent } = withCbs(room([slot(0), slot(1, { media: { grave: FLAG, loser: CLIP } })]));
+        const line = parent.find((el) => el.dataset.teamIndex === '1')!.find((el) => el.classList.contains('lobby-team-identity'))!;
+        expect(line.textContent).toContain('Uploaded picture');
+        expect(line.textContent).toContain('Uploaded clip');
+      });
+
+      it('the checkbox reports changes and reflects the stored value', () => {
+        const onShowOthersMediaChange = vi.fn();
+        const { parent, lobby } = withCbs(room([slot(0), slot(1)]), { onShowOthersMediaChange });
+        const box = parent.find((el) => el.getAttribute('aria-label') === "Show other players' pictures and sounds")!;
+        expect(box.checked).toBe(true);
+        box.checked = false;
+        box.dispatch('change');
+        expect(onShowOthersMediaChange).toHaveBeenCalledWith(false);
+        lobby.setShowOthersMedia(false);
+        expect(parent.find((el) => el.getAttribute('aria-label') === "Show other players' pictures and sounds")!.checked).toBe(false);
+      });
+    });
   });
 });

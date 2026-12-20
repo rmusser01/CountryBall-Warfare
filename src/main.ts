@@ -54,7 +54,7 @@ import { TeamLibrary } from './storage/TeamLibrary';
 import { prepareClip, recordClip, canRecord } from './audio/ClipPrep';
 import { preparePicture } from './ui/PicturePrep';
 import { loadPlayerName } from './storage/PlayerName';
-import { loadShowOthersMedia } from './storage/MediaPrefs';
+import { loadShowOthersMedia, saveShowOthersMedia } from './storage/MediaPrefs';
 import { visibleMedia } from './ui/teamMedia';
 import { assetUrl } from './net/TeamLibraryFormat';
 import { EditorDraftStore, UNSAVED_DRAFT_ID } from './storage/EditorDraftStore';
@@ -678,6 +678,7 @@ function bootstrap(): void {
     const updatedBefore = mapLibrary.listMaps().find((m) => m.id === selectedBefore)?.updatedAt;
     void teamLibrary.refresh().then(() => {
       if (mode === 'setup' && appMode === 'setup') setupOverlay.refreshTeamLibrary();
+      if (mode === 'lobby' && appMode === 'lobby') lobbyOverlay.refreshTeamLibrary();
     });
     void mapLibrary.refresh().then(() => {
       if (appMode !== mode) return;
@@ -2369,9 +2370,18 @@ function bootstrap(): void {
     onUpdateTeamRoster: (patch) => {
       networkClient.send({ type: 'update_team_roster', ...patch });
     },
-    onPreviewTeamSound: (kind, id) => {
+    onLoadLibraryTeam: (teamId) => {
+      networkClient.send({ type: 'load_library_team', teamId });
+    },
+    teamLibraryItems: () => teamLibrary.list(),
+    onShowOthersMediaChange: (show) => {
+      saveShowOthersMedia(show);
+      lobbyOverlay.setShowOthersMedia(show);
+    },
+    onPreviewTeamSound: (kind, id, clipUrl) => {
       sound.unlock();
-      if (kind === 'victory') sound.playVictorySound(id as VictorySoundId);
+      if (clipUrl) sound.previewClip(clipUrl);
+      else if (kind === 'victory') sound.playVictorySound(id as VictorySoundId);
       else sound.playLoserSound(id as LoserSoundId);
     },
     onSetReady: (ready) => {
@@ -2402,6 +2412,7 @@ function bootstrap(): void {
       returnToSetup();
     },
   });
+  lobbyOverlay.setShowOthersMedia(loadShowOthersMedia());
 
   const editorOverlay = new EditorOverlay(appRoot, {
     onNameChange: (name) => {

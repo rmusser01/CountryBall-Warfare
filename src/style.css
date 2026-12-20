@@ -3400,3 +3400,14 @@ button.tp-head {
   font-size: 0.78rem;
   padding-top: 4px;
 }
+
+.lobby-show-others {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.78rem;
+}
+
+.lobby-load-team-btn {
+  margin-top: 6px;
+}

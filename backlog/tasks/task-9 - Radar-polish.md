@@ -24,6 +24,7 @@ Known limits from PR #7.
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
+Owner decision 2026-12-20 (2A): with no hidden enemy, show "No hidden enemies" and keep the charge.
 
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 

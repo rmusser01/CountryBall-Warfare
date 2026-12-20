@@ -23,6 +23,7 @@ Known limit from PR #8: the ten new countries only appear when picked by hand.
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
+Owner decision 2026-12-20 (3A): add the new countries to the preset teams used when adding a 3rd, 4th or 5th team; Quick Play stays as it is.
 
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 

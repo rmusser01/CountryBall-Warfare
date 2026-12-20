@@ -128,7 +128,7 @@ describe('FogOfWar simulation', () => {
     }
     const config: MatchConfig = {
       seed: 'fog-viewer-test',
-      preset: 'fortress_mesa',
+      preset: 'canyon_mesa',
       biome: 'temperate',
       turnSeconds: 45,
       suddenDeathRound: 10,
@@ -171,7 +171,7 @@ describe('FogOfWar simulation', () => {
     }
     const config: MatchConfig = {
       seed: 'fog-cpu-scout',
-      preset: 'fortress_mesa',
+      preset: 'canyon_mesa',
       biome: 'temperate',
       turnSeconds: 45,
       suddenDeathRound: 10,

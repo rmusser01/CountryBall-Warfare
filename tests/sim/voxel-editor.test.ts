@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { EditorSession } from '../../src/sim/editor/EditorSession';
 import { MAX_CUSTOM_SPAWNS, parseCustomMapJson } from '../../src/sim/editor/CustomMapFormat';
 import { VoxelMaterial } from '../../src/sim/game/Types';
+import { generateIsland } from '../../src/sim/voxel/IslandGenerator';
+import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 
 describe('EditorSession brushes, undo/redo, templates & spawn pins', () => {
   it('dirty = true counts an edit; dirty = false does not', () => {
@@ -200,13 +202,35 @@ describe('EditorSession brushes, undo/redo, templates & spawn pins', () => {
     expect(session.hasPlayableDryLand(2)).toBe(true);
 
     // Procedural template wipe is also undoable and restores previous biome & voxels
-    session.applyProceduralTemplate('twin_peaks', 'alpine', 'test-seed-1');
+    session.applyProceduralTemplate('alpine_ridge', 'alpine', 'test-seed-1');
     expect(session.biome).toBe('alpine');
     expect(session.hasPlayableDryLand(2)).toBe(true);
     const undoProc = session.undo();
     expect(undoProc.gridChanged).toBe(true);
     expect(undoProc.biomeChanged).toBe(true);
     expect(session.biome).toBe('temperate');
+
+    // Country template generation is also undoable via Ctrl+Z (undo()) and restores prior voxels & biome
+    const beforeCountryRaw = new Uint8Array(session.grid.rawData());
+    const bytesEqual = (a: Uint8Array, b: Uint8Array): boolean => {
+      if (a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++) {
+        if (a[i] !== b[i]) return false;
+      }
+      return true;
+    };
+    session.applyProceduralTemplate('country', 'volcanic', 'country-editor-seed', {
+      layout: 'single',
+      countries: ['japan'],
+    });
+    expect(session.biome).toBe('volcanic');
+    expect(session.hasPlayableDryLand(2)).toBe(true);
+    expect(bytesEqual(session.grid.rawData(), beforeCountryRaw)).toBe(false);
+    const undoCountry = session.undo();
+    expect(undoCountry.gridChanged).toBe(true);
+    expect(undoCountry.biomeChanged).toBe(true);
+    expect(session.biome).toBe('temperate');
+    expect(bytesEqual(session.grid.rawData(), beforeCountryRaw)).toBe(true);
 
     // Center-copy resize Small -> Medium preserves center island & translates spawn pin
     const topY = session.grid.getSurfaceY(64, 64);
@@ -537,5 +561,39 @@ describe('EditorSession brushes, undo/redo, templates & spawn pins', () => {
     expect(session.material).toBe(VoxelMaterial.SNOW);
     expect(session.pickMaterialAt(60, topY + 5, 60)).toBeNull();
     expect(session.pickMaterialAt(60, 0, 60)).toBeNull();
+  });
+
+  it('initializes a country starter via EditorSession constructor options matching generateIsland', () => {
+    const seed = 'editor-ctor-italy';
+    const session = new EditorSession({
+      mapSize: 'small',
+      biome: 'temperate',
+      starter: 'procedural',
+      preset: 'country',
+      countryMap: { layout: 'single', countries: ['italy'] },
+      seed,
+    });
+    expect(session.hasPlayableDryLand(2)).toBe(true);
+
+    const expectedGrid = new VoxelGrid();
+    generateIsland(expectedGrid, {
+      seed,
+      preset: 'country',
+      biome: 'temperate',
+      waterLevel: session.waterLevel,
+      countryMap: { layout: 'single', countries: ['italy'] },
+    });
+
+    const a = session.grid.rawData();
+    const b = expectedGrid.rawData();
+    expect(a.length).toBe(b.length);
+    let diff = -1;
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) {
+        diff = i;
+        break;
+      }
+    }
+    expect(diff).toBe(-1);
   });
 });

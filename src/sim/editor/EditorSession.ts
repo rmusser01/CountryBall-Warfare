@@ -1,12 +1,15 @@
 import {
   BiomeId,
+  CountryMapConfig,
   CustomSpawnPin,
+  DEFAULT_ISLAND_PRESET,
   getMapSizePreset,
   IslandPreset,
   MapSizeId,
   Vec3,
   VoxelMaterial,
 } from '../game/Types';
+import { resolveCountryMap } from '../voxel/CountryShapes';
 import { generateIsland } from '../voxel/IslandGenerator';
 import { VoxelGrid } from '../voxel/VoxelGrid';
 import {
@@ -32,6 +35,7 @@ export interface EditorSessionOptions {
   biome?: BiomeId;
   starter?: EditorStarterId;
   preset?: IslandPreset;
+  countryMap?: CountryMapConfig;
   seed?: string;
   name?: string;
   mapId?: string | null;
@@ -213,11 +217,17 @@ export class EditorSession {
       if (starter === 'ocean') {
         fillBlankOcean(this.grid);
       } else if (starter === 'procedural') {
+        const seed = options?.seed ?? 'editor-island';
+        const islandPreset = options?.preset ?? DEFAULT_ISLAND_PRESET;
         generateIsland(this.grid, {
-          seed: options?.seed ?? 'editor-island',
-          preset: options?.preset ?? 'archipelago',
+          seed,
+          preset: islandPreset,
           biome: this.biome,
           waterLevel: this.waterLevel,
+          countryMap:
+            islandPreset === 'country'
+              ? resolveCountryMap(options?.countryMap, [], seed)
+              : undefined,
         });
       } else {
         fillFlatIsland(this.grid, this.biome, this.waterLevel);
@@ -670,8 +680,13 @@ export class EditorSession {
     return false;
   }
 
-  /** Replaces the island with a procedural preset as an undoable RLE snapshot. */
-  applyProceduralTemplate(preset: IslandPreset, biome: BiomeId, seed: string): void {
+  /** Replaces the island with a procedural or country preset as an undoable RLE snapshot. */
+  applyProceduralTemplate(
+    preset: IslandPreset,
+    biome: BiomeId,
+    seed: string,
+    countryMap?: CountryMapConfig,
+  ): void {
     this.commitStroke();
     const before = EditorHistory.captureSnapshot(this);
     this.biome = biome;
@@ -681,6 +696,7 @@ export class EditorSession {
       preset,
       biome,
       waterLevel: this.waterLevel,
+      countryMap: preset === 'country' ? resolveCountryMap(countryMap, [], seed) : undefined,
     });
     const after = EditorHistory.captureSnapshot(this);
     this.history.pushSnapshot(before, after);

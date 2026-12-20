@@ -44,7 +44,7 @@ function makeFlatIslandGrid(surfaceY = 16): VoxelGrid {
 function makeConfig(overrides: Partial<MatchConfig> = {}): MatchConfig {
   return {
     seed: 'test-seed-42',
-    preset: 'archipelago',
+    preset: 'shattered_archipelago',
     biome: 'temperate',
     turnSeconds: 45,
     suddenDeathRound: 0,

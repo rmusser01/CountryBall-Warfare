@@ -57,7 +57,8 @@ export const PROCEDURAL_PRESETS: readonly ProceduralPreset[] = [
   'peninsula_bay',
 ] as const;
 
-export type IslandPreset = 'archipelago' | 'twin_peaks' | 'atoll' | 'fortress_mesa';
+export type IslandPreset = ProceduralPreset | 'country';
+export const DEFAULT_ISLAND_PRESET: IslandPreset = 'shattered_archipelago';
 export type BiomeId = 'temperate' | 'alpine' | 'desert' | 'volcanic';
 export type MapSizeId = 'small' | 'medium' | 'large';
 

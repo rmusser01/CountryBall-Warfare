@@ -33,7 +33,7 @@ function onScreen(cam: THREE.PerspectiveCamera, p: { x: number; y: number; z: nu
 function createTestConfig(): MatchConfig {
   return {
     seed: 'camera-test',
-    preset: 'fortress_mesa',
+    preset: 'canyon_mesa',
     biome: 'temperate',
     turnSeconds: 45,
     suddenDeathRound: 8,

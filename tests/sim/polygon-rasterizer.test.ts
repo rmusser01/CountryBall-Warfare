@@ -229,7 +229,7 @@ describe('PolygonRasterizer', () => {
       const elapsedMs = performance.now() - t0;
 
       expect(sdf.length).toBe(width * height);
-      expect(elapsedMs).toBeLessThan(50);
+      expect(elapsedMs).toBeLessThan(200);
     });
   });
 

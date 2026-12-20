@@ -50,7 +50,7 @@ function makeCpuConfig(
 ): MatchConfig {
   return {
     seed: `cpu-test-${difficulty}`,
-    preset: 'archipelago',
+    preset: 'shattered_archipelago',
     biome: 'temperate',
     turnSeconds: 45,
     suddenDeathRound: 0,

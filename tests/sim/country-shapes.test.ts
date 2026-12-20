@@ -1,16 +1,26 @@
 import { describe, expect, it } from 'vitest';
+import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
   COUNTRY_MAP_IDS,
+  INITIAL_WATER_LEVEL,
+  MAP_SIZE_PRESETS,
+  TEAM_COLORS,
+  VoxelMaterial,
   type BiomeId,
   type CountryMapConfig,
   type CountryMapId,
+  type MatchConfig,
 } from '../../src/sim/game/Types';
 import { ROSTER } from '../../src/sim/game/Roster';
+import { generateIsland } from '../../src/sim/voxel/IslandGenerator';
 import {
   hasSelfIntersection,
   polygonSignedArea,
   rasterizePolygonsIntoMask,
 } from '../../src/sim/voxel/PolygonRasterizer';
+import { createRng } from '../../src/sim/voxel/Prng';
+import { findSpawnPoints } from '../../src/sim/voxel/SpawnValidator';
+import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 import {
   COUNTRY_SHAPES,
   countryMapKey,
@@ -374,5 +384,352 @@ describe('resolveCountryMap & countryMapKey', () => {
     );
     expect(countryMapKey(null)).toBe('');
     expect(countryMapKey(undefined)).toBe('');
+  });
+});
+
+function assertBorderAndSpawns(
+  grid: VoxelGrid,
+  ownerMask: Int8Array | null,
+  waterLevel: number,
+  spawnSeed: string,
+  label: string,
+): void {
+  const { sizeX, sizeZ } = grid;
+  const borderMargin = Math.max(6, Math.round(sizeX * 0.055));
+
+  // Verify y = 0 bedrock, underwater borderMargin, and ownerMask === -1 in borderMargin
+  for (let z = 0; z < sizeZ; z += 4) {
+    for (let bx = 0; bx < borderMargin; bx++) {
+      expect(grid.get(bx, 0, z), `${label} west bedrock`).toBe(VoxelMaterial.BEDROCK);
+      expect(grid.getSurfaceY(bx, z), `${label} west submerged`).toBeLessThan(waterLevel);
+      if (ownerMask) expect(ownerMask[z * sizeX + bx]).toBe(-1);
+
+      const rx = sizeX - 1 - bx;
+      expect(grid.get(rx, 0, z), `${label} east bedrock`).toBe(VoxelMaterial.BEDROCK);
+      expect(grid.getSurfaceY(rx, z), `${label} east submerged`).toBeLessThan(waterLevel);
+      if (ownerMask) expect(ownerMask[z * sizeX + rx]).toBe(-1);
+    }
+  }
+  for (let x = 0; x < sizeX; x += 4) {
+    for (let bz = 0; bz < borderMargin; bz++) {
+      expect(grid.get(x, 0, bz), `${label} north bedrock`).toBe(VoxelMaterial.BEDROCK);
+      expect(grid.getSurfaceY(x, bz), `${label} north submerged`).toBeLessThan(waterLevel);
+      if (ownerMask) expect(ownerMask[bz * sizeX + x]).toBe(-1);
+
+      const rz = sizeZ - 1 - bz;
+      expect(grid.get(x, 0, rz), `${label} south bedrock`).toBe(VoxelMaterial.BEDROCK);
+      expect(grid.getSurfaceY(x, rz), `${label} south submerged`).toBeLessThan(waterLevel);
+      if (ownerMask) expect(ownerMask[rz * sizeX + x]).toBe(-1);
+    }
+  }
+
+  const spawns = findSpawnPoints(grid, 12, waterLevel, createRng(spawnSeed));
+  expect(spawns, `${label} 12 valid dry spawns`).toHaveLength(12);
+  for (const sp of spawns) {
+    const gx = Math.floor(sp.x);
+    const gy = Math.floor(sp.y);
+    const gz = Math.floor(sp.z);
+    expect(gy - 1, `${label} dry elevation`).toBeGreaterThanOrEqual(waterLevel + 1);
+    expect(grid.isSolid(gx, gy - 1, gz), `${label} solid footing`).toBe(true);
+    expect(grid.get(gx, gy, gz), `${label} headroom 0`).toBe(VoxelMaterial.AIR);
+    expect(grid.get(gx, gy + 1, gz), `${label} headroom 1`).toBe(VoxelMaterial.AIR);
+    expect(grid.get(gx, gy + 2, gz), `${label} headroom 2`).toBe(VoxelMaterial.AIR);
+  }
+}
+
+function typedArraysEqual(
+  a: Uint8Array | Int8Array | null,
+  b: Uint8Array | Int8Array | null,
+): boolean {
+  if (a === null || b === null) return a === b;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+describe('Country maps end-to-end voxel generation & MatchEngine homeland spawns', () => {
+  it(
+    'generates all 25 single countries on Small 128x64x128 with underwater borders, y=0 bedrock, >=12 dry spawns, and determinism',
+    () => {
+      for (const id of COUNTRY_MAP_IDS) {
+        const def = getCountryShapeDef(id);
+        const grid = new VoxelGrid();
+        const res = generateIsland(grid, {
+          seed: `single-${id}`,
+          preset: 'country',
+          biome: def.defaultBiome,
+          waterLevel: INITIAL_WATER_LEVEL,
+          countryMap: { layout: 'single', countries: [id] },
+        });
+        expect(res.countryOwnerMask).not.toBeNull();
+        assertBorderAndSpawns(grid, res.countryOwnerMask, INITIAL_WATER_LEVEL, `sp-${id}`, `small-${id}`);
+      }
+
+      // Determinism check on a representative country
+      const g1 = new VoxelGrid();
+      const g2 = new VoxelGrid();
+      const r1 = generateIsland(g1, {
+        seed: 'det-country',
+        preset: 'country',
+        biome: 'temperate',
+        countryMap: { layout: 'single', countries: ['italy'] },
+      });
+      const r2 = generateIsland(g2, {
+        seed: 'det-country',
+        preset: 'country',
+        biome: 'temperate',
+        countryMap: { layout: 'single', countries: ['italy'] },
+      });
+      expect(typedArraysEqual(g1.rawData(), g2.rawData())).toBe(true);
+      expect(typedArraysEqual(r1.countryOwnerMask, r2.countryOwnerMask)).toBe(true);
+    },
+    15_000,
+  );
+
+  it('generates representative single countries cleanly on Medium 192x72x192 and Large 256x80x256', () => {
+    const reps: CountryMapId[] = ['italy', 'japan', 'israel'];
+    for (const sizeId of ['medium', 'large'] as const) {
+      const p = MAP_SIZE_PRESETS[sizeId];
+      for (const id of reps) {
+        const def = getCountryShapeDef(id);
+        const grid = new VoxelGrid(p.sizeX, p.sizeY, p.sizeZ);
+        const res = generateIsland(grid, {
+          seed: `${sizeId}-${id}`,
+          preset: 'country',
+          biome: def.defaultBiome,
+          waterLevel: p.initialWaterLevel,
+          countryMap: { layout: 'single', countries: [id] },
+        });
+        expect(res.countryOwnerMask).not.toBeNull();
+        assertBorderAndSpawns(grid, res.countryOwnerMask, p.initialWaterLevel, `sp-${sizeId}-${id}`, `${sizeId}-${id}`);
+      }
+    }
+  });
+
+  it('supports worst-case skinny 4-country mixes (israel, italy, japan, sweden) in islands and joined on Small 128x64x128', () => {
+    for (const layout of ['islands', 'joined'] as const) {
+      const grid = new VoxelGrid();
+      const res = generateIsland(grid, {
+        seed: `skinny-4-${layout}`,
+        preset: 'country',
+        biome: 'temperate',
+        waterLevel: INITIAL_WATER_LEVEL,
+        countryMap: {
+          layout,
+          countries: ['israel', 'italy', 'japan', 'sweden'],
+        },
+      });
+      expect(res.countryOwnerMask).not.toBeNull();
+      assertBorderAndSpawns(grid, res.countryOwnerMask, INITIAL_WATER_LEVEL, `sp-skinny-${layout}`, `skinny-${layout}`);
+    }
+  });
+
+  it('places every unit on its team island in useTeamCountries islands matches (distinct, mirror, and existingGrid handoff)', () => {
+    const cases: Array<{
+      name: string;
+      seed: string;
+      teams: MatchConfig['teams'];
+      expectedCountries: CountryMapId[];
+    }> = [
+      {
+        name: 'distinct poland vs germany',
+        seed: 'homeland-pl-de',
+        teams: [
+          { name: 'Poland', color: TEAM_COLORS[0], isCpu: false, cpuDifficulty: 'normal', nations: ['poland', 'poland', 'poland'] },
+          { name: 'Germany', color: TEAM_COLORS[1], isCpu: false, cpuDifficulty: 'normal', nations: ['germany', 'germany', 'germany'] },
+        ],
+        expectedCountries: ['poland', 'germany'],
+      },
+      {
+        name: 'mirror poland vs poland',
+        seed: 'homeland-mirror',
+        teams: [
+          { name: 'Poland A', color: TEAM_COLORS[0], isCpu: false, cpuDifficulty: 'normal', nations: ['poland', 'poland', 'poland'] },
+          { name: 'Poland B', color: TEAM_COLORS[1], isCpu: false, cpuDifficulty: 'normal', nations: ['poland', 'poland', 'poland'] },
+        ],
+        expectedCountries: ['poland', 'poland'],
+      },
+    ];
+
+    for (const tc of cases) {
+      const config: MatchConfig = {
+        seed: tc.seed,
+        preset: 'country',
+        biome: 'temperate',
+        mapSize: 'small',
+        countryMap: {
+          layout: 'islands',
+          countries: [],
+          useTeamCountries: true,
+        },
+        turnSeconds: 45,
+        suddenDeathRound: 0,
+        suddenDeathOneHp: false,
+        crateIntervalTurns: 0,
+        teams: tc.teams,
+      };
+
+      // Generate independent reference grid + ownerMask for verification & handoff test
+      const resolved = resolveCountryMap(config.countryMap, config.teams, config.seed);
+      expect(resolved).toEqual({ layout: 'islands', countries: tc.expectedCountries });
+
+      const prebuiltGrid = new VoxelGrid();
+      const prebuiltRes = generateIsland(prebuiltGrid, {
+        seed: config.seed,
+        preset: 'country',
+        biome: config.biome,
+        waterLevel: INITIAL_WATER_LEVEL,
+        countryMap: resolved,
+      });
+      const ownerMask = prebuiltRes.countryOwnerMask!;
+      expect(ownerMask).not.toBeNull();
+
+      // 1. Fresh MatchEngine generation
+      const freshEngine = new MatchEngine(config);
+      expect(freshEngine.resolvedCountryMap).toEqual(resolved);
+      expect(freshEngine.units).toHaveLength(6);
+
+      for (const unit of freshEngine.units) {
+        const gx = Math.floor(unit.pos.x);
+        const gz = Math.floor(unit.pos.z);
+        const cellOwner = ownerMask[gz * freshEngine.grid.sizeX + gx];
+        expect(cellOwner, `${tc.name}: ${unit.id} on team ${unit.teamIndex} island`).toBe(unit.teamIndex);
+      }
+
+      // 2. Local preview handoff (existingGrid + existingOwnerMask) produces identical homeland spawns
+      const handoffEngine = new MatchEngine(config, prebuiltGrid, ownerMask);
+      expect(handoffEngine.resolvedCountryMap).toEqual(resolved);
+      expect(handoffEngine.units).toHaveLength(freshEngine.units.length);
+      for (let i = 0; i < freshEngine.units.length; i++) {
+        expect(handoffEngine.units[i].teamIndex).toBe(freshEngine.units[i].teamIndex);
+        expect(handoffEngine.units[i].pos).toEqual(freshEngine.units[i].pos);
+      }
+    }
+  });
+
+  it('places all 12 units on their assigned skinny team islands (israel/italy/japan/sweden) on Small 128x64x128', () => {
+    const config: MatchConfig = {
+      seed: 'homeland-skinny-4team',
+      preset: 'country',
+      biome: 'temperate',
+      mapSize: 'small',
+      countryMap: {
+        layout: 'islands',
+        countries: [],
+        useTeamCountries: true,
+      },
+      turnSeconds: 45,
+      suddenDeathRound: 0,
+      suddenDeathOneHp: false,
+      crateIntervalTurns: 0,
+      teams: [
+        { name: 'Israel', color: TEAM_COLORS[0], isCpu: false, cpuDifficulty: 'normal', nations: ['israel', 'israel', 'israel'] },
+        { name: 'Italy', color: TEAM_COLORS[1], isCpu: false, cpuDifficulty: 'normal', nations: ['italy', 'italy', 'italy'] },
+        { name: 'Japan', color: TEAM_COLORS[2], isCpu: false, cpuDifficulty: 'normal', nations: ['japan', 'japan', 'japan'] },
+        { name: 'Sweden', color: TEAM_COLORS[3], isCpu: false, cpuDifficulty: 'normal', nations: ['sweden', 'sweden', 'sweden'] },
+      ],
+    };
+
+    const resolved = resolveCountryMap(config.countryMap, config.teams, config.seed);
+    expect(resolved).toEqual({
+      layout: 'islands',
+      countries: ['israel', 'italy', 'japan', 'sweden'],
+    });
+
+    const refGrid = new VoxelGrid();
+    const refRes = generateIsland(refGrid, {
+      seed: config.seed,
+      preset: 'country',
+      biome: config.biome,
+      waterLevel: INITIAL_WATER_LEVEL,
+      countryMap: resolved,
+    });
+    const ownerMask = refRes.countryOwnerMask!;
+    expect(ownerMask).not.toBeNull();
+
+    const engine = new MatchEngine(config);
+    expect(engine.units).toHaveLength(12);
+    for (const unit of engine.units) {
+      const gx = Math.floor(unit.pos.x);
+      const gz = Math.floor(unit.pos.z);
+      expect(
+        ownerMask[gz * engine.grid.sizeX + gx],
+        `skinny 4-team: ${unit.id} on team ${unit.teamIndex} island`,
+      ).toBe(unit.teamIndex);
+    }
+  });
+
+  it('gracefully falls back to global dry spawns when a team island has fewer dry cells than team size (and ignores mismatched ownerMask length)', () => {
+    const grid = new VoxelGrid();
+    for (let z = 16; z < 112; z++) {
+      for (let x = 16; x < 112; x++) {
+        grid.set(x, 0, z, VoxelMaterial.BEDROCK);
+        for (let y = 1; y <= 12; y++) {
+          grid.set(x, y, z, y === 12 ? VoxelMaterial.GRASS : VoxelMaterial.DIRT);
+        }
+      }
+    }
+
+    // Synthetic ownerMask: Team 0 owns ONLY 1 dry cell at (30, 30); Team 1 owns a wide region on the east side.
+    const syntheticMask = new Int8Array(grid.sizeX * grid.sizeZ);
+    syntheticMask.fill(-1);
+    syntheticMask[30 * grid.sizeX + 30] = 0;
+    for (let z = 40; z <= 80; z++) {
+      for (let x = 70; x <= 100; x++) {
+        syntheticMask[z * grid.sizeX + x] = 1;
+      }
+    }
+
+    const config: MatchConfig = {
+      seed: 'homeland-fallback-1cell',
+      preset: 'country',
+      biome: 'temperate',
+      mapSize: 'small',
+      countryMap: {
+        layout: 'islands',
+        countries: [],
+        useTeamCountries: true,
+      },
+      turnSeconds: 45,
+      suddenDeathRound: 0,
+      suddenDeathOneHp: false,
+      crateIntervalTurns: 0,
+      teams: [
+        { name: 'Team 0', color: TEAM_COLORS[0], isCpu: false, cpuDifficulty: 'normal', nations: ['poland', 'poland', 'poland'] },
+        { name: 'Team 1', color: TEAM_COLORS[1], isCpu: false, cpuDifficulty: 'normal', nations: ['germany', 'germany', 'germany'] },
+      ],
+    };
+
+    const engine = new MatchEngine(config, grid, syntheticMask);
+    expect(engine.units).toHaveLength(6);
+
+    const team0Units = engine.units.filter((u) => u.teamIndex === 0);
+    const team1Units = engine.units.filter((u) => u.teamIndex === 1);
+    expect(team0Units).toHaveLength(3);
+    expect(team1Units).toHaveLength(3);
+
+    // Team 0's first unit gets the lone owned cell (30.5, _, 30.5); remaining 2 fall back cleanly to dry cells
+    const onOwnedCell = team0Units.filter(
+      (u) => Math.floor(u.pos.x) === 30 && Math.floor(u.pos.z) === 30,
+    );
+    expect(onOwnedCell).toHaveLength(1);
+    for (const u of engine.units) {
+      expect(u.pos.y).toBeGreaterThan(INITIAL_WATER_LEVEL + 1);
+      expect(Number.isFinite(u.pos.x)).toBe(true);
+      expect(Number.isFinite(u.pos.z)).toBe(true);
+    }
+    // Team 1 units all stay on Team 1's owned region
+    for (const u of team1Units) {
+      const gx = Math.floor(u.pos.x);
+      const gz = Math.floor(u.pos.z);
+      expect(syntheticMask[gz * grid.sizeX + gx]).toBe(1);
+    }
+
+    // Mismatched existingOwnerMask length is safely ignored without throwing
+    const badLengthMask = new Int8Array(10);
+    const safeEngine = new MatchEngine(config, grid, badLengthMask);
+    expect(safeEngine.units).toHaveLength(6);
   });
 });

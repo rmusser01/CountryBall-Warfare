@@ -37,7 +37,7 @@ function makeFlatGrid(sizeX = 128, sizeY = 64, sizeZ = 128, surfaceY = 16): Voxe
 function makeConfig(overrides: Partial<MatchConfig> = {}): MatchConfig {
   return {
     seed: 'wave2-critters-test',
-    preset: 'archipelago',
+    preset: 'shattered_archipelago',
     biome: 'temperate',
     mapSize: 'small',
     turnSeconds: 45,

@@ -788,12 +788,15 @@ export class HybridCamera {
   private resolveActionFocus(engine: MatchView, dt: number): Vec3 | null {
     const viewerTeam = engine.getViewerTeamIndex();
 
-    // Priority 1: Visible active non-meteor projectiles (friendly shots always visible via scout trail)
+    // Priority 1: Visible active non-meteor projectiles (friendly shots & turret shells always visible)
     const visibleProjs = engine.projectiles.filter((p) => {
       if (p.isMeteor) return false;
       if (viewerTeam === null) return true;
-      const owner = engine.units.find((u) => u.id === p.ownerId);
-      if (owner && owner.teamIndex === viewerTeam) return true;
+      const ownerTeam =
+        p.ownerTeamIndex !== undefined
+          ? p.ownerTeamIndex
+          : engine.units.find((u) => u.id === p.ownerId)?.teamIndex;
+      if (ownerTeam === viewerTeam) return true;
       return engine.fog.isPointVisible(viewerTeam, p.pos);
     });
     if (visibleProjs.length > 0) {
@@ -840,6 +843,30 @@ export class HybridCamera {
       }
       if (disasterVisible) {
         const focus: Vec3 = { x: disasterFocus.x, y: disasterFocus.y, z: disasterFocus.z };
+        this.lastActionFocus = focus;
+        this.hadActionObject = true;
+        this.explosionHoldTimer = 0;
+        return focus;
+      }
+    }
+
+    // Priority 1c: Forts turret overwatch telegraph focus (Fog-gated; active friendly turrets always visible)
+    const fortFocus = engine.getFortFocusPoint();
+    if (fortFocus) {
+      let fortVisible =
+        viewerTeam === null || engine.fog.isPointVisible(viewerTeam, fortFocus);
+      if (!fortVisible && engine.forts) {
+        fortVisible = engine.forts.buildings.some(
+          (b) =>
+            b.alive &&
+            !b.isolated &&
+            b.kind === 'turret' &&
+            b.teamIndex === viewerTeam &&
+            Math.hypot(b.pos.x - fortFocus.x, b.pos.z - fortFocus.z) <= 4,
+        );
+      }
+      if (fortVisible) {
+        const focus: Vec3 = { x: fortFocus.x, y: fortFocus.y, z: fortFocus.z };
         this.lastActionFocus = focus;
         this.hadActionObject = true;
         this.explosionHoldTimer = 0;

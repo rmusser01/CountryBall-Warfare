@@ -1303,7 +1303,7 @@ function bootstrap(): void {
         : events.filter((ev) => isSimEventVisuallyRevealed(ev, viewerTeam));
 
     effects.handleEvents(visibleEvents);
-    sound.handleEvents(visibleEvents);
+    sound.handleEvents(visibleEvents, view?.config.teams);
 
     for (const ev of events) {
       if (ev.type === 'TURN_STARTED') {

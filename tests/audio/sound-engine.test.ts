@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { SoundEngine } from '../../src/audio/SoundEngine';
-import type { SimEvent } from '../../src/sim/game/Types';
+import type { SimEvent, TeamConfig } from '../../src/sim/game/Types';
 
 interface MockAudioParam {
   value: number;
@@ -502,5 +502,81 @@ describe('SoundEngine', () => {
     const headlessSound = new SoundEngine();
     expect(() => headlessSound.handleEvents(wave3Events)).not.toThrow();
     headlessSound.dispose();
+  });
+});
+
+describe('SoundEngine team sounds', () => {
+  const orig = (globalThis as Record<string, unknown>).AudioContext;
+  afterEach(() => {
+    if (orig === undefined) delete (globalThis as Record<string, unknown>).AudioContext;
+    else (globalThis as Record<string, unknown>).AudioContext = orig;
+  });
+
+  const team = (victorySound?: TeamConfig['victorySound'], loserSound?: TeamConfig['loserSound']) =>
+    ({ nations: ['poland'], victorySound, loserSound }) as unknown as TeamConfig;
+  const ended = (w: number | null, draw = false): SimEvent[] => [
+    { type: 'MATCH_ENDED', winnerTeamIndex: w, isDraw: draw },
+  ];
+
+  it('synthesizes all six team sounds', () => {
+    const { MockAudioContext, state } = createMockAudioContextClass();
+    (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
+    const sound = new SoundEngine();
+    for (const id of ['fanfare', 'cheer', 'airhorn'] as const) {
+      const before = state.oscillators.length + state.bufferSources.length;
+      expect(() => sound.playVictorySound(id)).not.toThrow();
+      expect(state.oscillators.length + state.bufferSources.length).toBeGreaterThan(before);
+    }
+    for (const id of ['trombone', 'boo', 'raspberry'] as const) {
+      const before = state.oscillators.length + state.bufferSources.length;
+      expect(() => sound.playLoserSound(id, 0.4)).not.toThrow();
+      expect(state.oscillators.length + state.bufferSources.length).toBeGreaterThan(before);
+    }
+  });
+
+  it('winner cheers first, then each distinct loser sound', () => {
+    const { MockAudioContext } = createMockAudioContextClass();
+    (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
+    const sound = new SoundEngine();
+    const v = vi.spyOn(sound, 'playVictorySound').mockImplementation(() => {});
+    const l = vi.spyOn(sound, 'playLoserSound').mockImplementation(() => {});
+    sound.handleEvents(ended(0), [
+      team('airhorn', 'trombone'),
+      team('fanfare', 'boo'),
+      team('fanfare', 'boo'),
+      team('cheer', 'raspberry'),
+    ]);
+    expect(v).toHaveBeenCalledTimes(1);
+    expect(v.mock.calls[0][0]).toBe('airhorn');
+    expect(v.mock.calls[0][1] ?? 0).toBe(0);
+    expect(l).toHaveBeenCalledTimes(2);
+    expect(l.mock.calls[0][0]).toBe('boo');
+    expect(l.mock.calls[0][1]).toBeCloseTo(1.6);
+    expect(l.mock.calls[1][0]).toBe('raspberry');
+    expect(l.mock.calls[1][1]).toBeCloseTo(2.0);
+  });
+
+  it('a draw plays each distinct loser sound', () => {
+    const { MockAudioContext } = createMockAudioContextClass();
+    (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
+    const sound = new SoundEngine();
+    const v = vi.spyOn(sound, 'playVictorySound').mockImplementation(() => {});
+    const l = vi.spyOn(sound, 'playLoserSound').mockImplementation(() => {});
+    sound.handleEvents(ended(null, true), [team(undefined, 'trombone'), team()]);
+    expect(v).not.toHaveBeenCalled();
+    expect(l).toHaveBeenCalledTimes(1);
+    expect(l.mock.calls[0][0]).toBe('trombone');
+    expect(l.mock.calls[0][1]).toBeCloseTo(0);
+  });
+
+  it('no team list plays the old fanfare', () => {
+    const { MockAudioContext, state } = createMockAudioContextClass();
+    (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
+    const sound = new SoundEngine();
+    sound.handleEvents(ended(0));
+    expect(state.oscillators.filter((o) => o.type === 'triangle').length).toBe(3);
+    const n = state.oscillators.length;
+    sound.handleEvents(ended(0), []);
+    expect(state.oscillators.slice(n).filter((o) => o.type === 'triangle').length).toBe(3);
   });
 });

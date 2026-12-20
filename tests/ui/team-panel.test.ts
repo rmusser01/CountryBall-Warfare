@@ -106,6 +106,12 @@ describe('team panel model', () => {
     expect(rows[0].balls.map((b) => b.name)).toEqual(['Bolek', 'USA']);
   });
 
+  it('exposes each team flag nation', () => {
+    const engine = makeEngine({ fogOfWar: false });
+    const rows = buildTeamPanelModel(engine, new Map(), [], new Map());
+    expect(rows.map((r) => r.flagNationId)).toEqual(['poland', 'uk']);
+  });
+
   it('numbers repeated countries', () => {
     expect(ballNames(['poland', 'usa', 'poland', 'poland'])).toEqual([
       'Poland',

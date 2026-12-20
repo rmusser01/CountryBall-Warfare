@@ -611,6 +611,7 @@ describe('UI Overlays (Task 10)', () => {
 
       const banner = parent.find((el) => el.classList.contains('victory-banner'))!;
       expect(banner.textContent).toContain('Allies WINS!');
+      expect(banner.textContent).toMatch(/^🏆 Allies WINS!$/);
       expect(parent.textContent).toContain('185 dmg');
       expect(parent.textContent).toContain('70 dmg (Reichtangle)');
 

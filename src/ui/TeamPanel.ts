@@ -17,6 +17,7 @@ export interface TeamRow {
   name: string;
   color: string;
   controller: string;
+  flagNationId: string | null;
   total: number;
   totalKnown: boolean;
   balls: BallRow[];
@@ -80,6 +81,7 @@ export function buildTeamPanelModel(
       name: team.name,
       color: team.color,
       controller: team.isCpu ? 'CPU' : (controllers[t] ?? ''),
+      flagNationId: nations[0] ?? null,
       total: living.reduce((sum, b) => sum + (b.hp ?? 0), 0),
       totalKnown: living.every((b) => b.hp !== null),
       balls,
@@ -197,9 +199,18 @@ export class TeamPanel {
       const stripe = el('span', 'tp-stripe');
       stripe.style.backgroundColor = row.color;
       const who = el('span', 'tp-who');
+      const teamFlag = row.flagNationId ? safeMiniFlagUrl(row.flagNationId) : '';
+      let flagImg: HTMLImageElement | null = null;
+      if (teamFlag) {
+        flagImg = el('img', 'tp-team-flag');
+        flagImg.src = teamFlag;
+        flagImg.alt = '';
+      }
       const total = el('span', 'tp-total');
       const caret = many ? el('span', 'tp-caret') : null;
-      add(head, stripe, el('span', 'tp-name', row.name), who, total);
+      add(head, stripe);
+      if (flagImg) head.appendChild(flagImg);
+      add(head, el('span', 'tp-name', row.name), who, total);
       if (caret) head.appendChild(caret);
 
       const roster = el('div', 'tp-roster');

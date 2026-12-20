@@ -1295,6 +1295,8 @@ body {
   padding: 8px 10px;
   color: var(--text);
   font-size: 0.8rem;
+  max-height: calc(100vh - 200px);
+  overflow-y: auto;
 }
 
 .tp-panel:empty {
@@ -1400,6 +1402,25 @@ button.tp-head {
   flex: none;
   width: 18px;
   height: 18px;
+}
+
+.tp-team-flag {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+  object-fit: cover;
+}
+
+.victory-team-flag {
+  height: 28px;
+  width: 28px;
+  margin-right: 10px;
+  vertical-align: middle;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+  object-fit: cover;
 }
 
 .tp-flag img {

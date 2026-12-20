@@ -72,6 +72,13 @@ function wrapAngle(a: number): number {
   return r;
 }
 
+export interface OrbitView {
+  target: Vec3;
+  yaw: number;
+  pitch: number;
+  distance: number;
+}
+
 /**
  * Hybrid camera rig supporting:
  * 1. Setup Preview turntable orbit around (64, 14, 64)
@@ -125,6 +132,8 @@ export class HybridCamera {
   private flyYaw = Math.PI;
   private flyPitch = -0.35;
 
+  private orbitLift = 0;
+
   private readonly tmpLookDir = new THREE.Vector3();
 
   setSetupPreview(enabled: boolean): void {
@@ -160,35 +169,18 @@ export class HybridCamera {
   }
 
   /** Enables or disables Minecraft Creative free-fly camera mode for the Level Editor. */
-  setEditorFlyMode(enabled: boolean, camera?: THREE.PerspectiveCamera): void {
+  setEditorFlyMode(enabled: boolean, grid?: VoxelGrid): void {
     if (enabled === this.editorFlyActive) return;
 
     if (enabled) {
-      if (camera) {
-        this.flyPos = {
-          x: clamp(camera.position.x, -EDITOR_FLY_MARGIN, this.boardSizeX + EDITOR_FLY_MARGIN),
-          y: clamp(camera.position.y, 2, this.boardSizeY + 32),
-          z: clamp(camera.position.z, -EDITOR_FLY_MARGIN, this.boardSizeZ + EDITOR_FLY_MARGIN),
-        };
-        camera.getWorldDirection(this.tmpLookDir);
-        if (this.tmpLookDir.lengthSq() > 1e-6) {
-          this.flyYaw = Math.atan2(this.tmpLookDir.x, this.tmpLookDir.z);
-          this.flyPitch = clamp(
-            Math.asin(clamp(this.tmpLookDir.y, -0.995, 0.995)),
-            -EDITOR_FLY_PITCH_LIMIT,
-            EDITOR_FLY_PITCH_LIMIT,
-          );
-        }
-      } else {
-        const cosP = Math.cos(this.pitch);
-        this.flyPos = {
-          x: clamp(this.target.x + Math.sin(this.yaw) * cosP * this.distance, -EDITOR_FLY_MARGIN, this.boardSizeX + EDITOR_FLY_MARGIN),
-          y: clamp(this.target.y + Math.sin(this.pitch) * this.distance, 2, this.boardSizeY + 32),
-          z: clamp(this.target.z + Math.cos(this.yaw) * cosP * this.distance, -EDITOR_FLY_MARGIN, this.boardSizeZ + EDITOR_FLY_MARGIN),
-        };
-        this.flyYaw = wrapAngle(this.yaw + Math.PI);
-        this.flyPitch = clamp(-this.pitch, -EDITOR_FLY_PITCH_LIMIT, EDITOR_FLY_PITCH_LIMIT);
-      }
+      // Start 12 voxels from the pivot toward the orbit camera, 6 up, at least 4 above the ground there.
+      const x = this.target.x + Math.sin(this.yaw) * 12;
+      const z = this.target.z + Math.cos(this.yaw) * 12;
+      let y = this.target.y + 6;
+      if (grid) y = Math.max(y, grid.getSurfaceY(x, z) + 4);
+      this.flyPos = { x, y, z };
+      this.flyYaw = wrapAngle(this.yaw + Math.PI);
+      this.flyPitch = clamp(-Math.atan2(y - this.target.y, 12), -EDITOR_FLY_PITCH_LIMIT, EDITOR_FLY_PITCH_LIMIT);
       this.editorFlyActive = true;
     } else {
       // Sync Tabletop Orbit smoothly ~24 voxels ahead of current fly position
@@ -335,6 +327,7 @@ export class HybridCamera {
     this.yaw = DEFAULT_YAW;
     this.pitch = DEFAULT_PITCH;
     this.distance = clamp(DEFAULT_DISTANCE, this.minDistance, this.maxDistance);
+    this.orbitLift = 0;
     this.preBarrageDistance = null;
     this.userControlledThisTurn = false;
   }
@@ -380,13 +373,58 @@ export class HybridCamera {
     this.userControlledThisTurn = true;
   }
 
-  /**
-   * Adjust tabletop orbit target height in world units, clamped to `[2 .. Math.max(12, boardSizeY - 4)]`.
-   */
-  adjustTargetY(dy: number): void {
-    if (!Number.isFinite(dy)) return;
-    this.target.y = clamp(this.target.y + dy, 2, Math.max(12, this.boardSizeY - 4));
-    this.userControlledThisTurn = true;
+  getOrbitView(): OrbitView {
+    return { target: { ...this.target }, yaw: this.yaw, pitch: this.pitch, distance: this.distance };
+  }
+
+  setOrbitView(view: OrbitView): void {
+    this.target = {
+      x: clamp(view.target.x, 0, this.boardSizeX),
+      y: clamp(view.target.y, 2, Math.max(8, this.boardSizeY - 8)),
+      z: clamp(view.target.z, 0, this.boardSizeZ),
+    };
+    this.yaw = view.yaw;
+    this.pitch = view.pitch;
+    this.distance = clamp(view.distance, this.minDistance, this.maxDistance);
+    this.orbitLift = 0;
+    this.userControlledThisTurn = false;
+  }
+
+  getTarget(): Vec3 {
+    return { ...this.target };
+  }
+
+  /** Eases the pivot height toward the ground (or water) under it. */
+  followGround(grid: VoxelGrid, waterLevel: number, dt: number): void {
+    const goal = Math.max(grid.getSurfaceY(this.target.x, this.target.z) + 1, waterLevel);
+    this.target.y += (goal - this.target.y) * (1 - Math.exp(-6 * Math.min(dt, 0.1)));
+  }
+
+  /** Multiplicative zoom that keeps `focus` fixed on screen; zooms about the pivot without one. */
+  zoomToward(factor: number, focus: Vec3 | null): void {
+    if (!Number.isFinite(factor) || factor <= 0) return;
+    const next = clamp(this.distance * factor, this.minDistance, this.maxDistance);
+    const s = next / this.distance;
+    this.distance = next;
+    if (!focus) return;
+    this.target.x = clamp(focus.x + (this.target.x - focus.x) * s, 0, this.boardSizeX);
+    this.target.y = clamp(focus.y + (this.target.y - focus.y) * s, 2, Math.max(8, this.boardSizeY - 8));
+    this.target.z = clamp(focus.z + (this.target.z - focus.z) * s, 0, this.boardSizeZ);
+  }
+
+  /** WASD pan along the camera heading at a speed scaled by distance. */
+  panByInput(forward: number, right: number, dt: number): void {
+    const sinY = Math.sin(this.cameraForwardYaw);
+    const cosY = Math.cos(this.cameraForwardYaw);
+    let dx = sinY * forward - cosY * right;
+    let dz = cosY * forward + sinY * right;
+    const len = Math.hypot(dx, dz);
+    if (len > 1) {
+      dx /= len;
+      dz /= len;
+    }
+    const step = Math.max(8, 0.65 * this.distance) * dt;
+    this.panWorld(dx * step, dz * step);
   }
 
   /**
@@ -548,7 +586,7 @@ export class HybridCamera {
         this.target.z += (clamp(focus.z, 0, this.boardSizeZ) - this.target.z) * blend;
       }
 
-      this.applyOrbitTransform(camera, grid, shakeOffsetX, shakeOffsetY, shakeOffsetZ);
+      this.applyOrbitTransform(camera, grid, shakeOffsetX, shakeOffsetY, shakeOffsetZ, safeDt);
       return { activeUnitOpacity: 1.0, hideActiveIndicators: false, fpsActive: false };
     }
 
@@ -652,7 +690,7 @@ export class HybridCamera {
       this.target.y += (clamp(controlled.pos.y, 2, maxY) - this.target.y) * blend;
       this.target.z += (clamp(controlled.pos.z, 0, this.boardSizeZ) - this.target.z) * blend;
 
-      this.applyOrbitTransform(camera, grid, shakeOffsetX, shakeOffsetY, shakeOffsetZ);
+      this.applyOrbitTransform(camera, grid, shakeOffsetX, shakeOffsetY, shakeOffsetZ, safeDt);
       return { activeUnitOpacity: 1.0, hideActiveIndicators: false, fpsActive: false };
     }
 
@@ -774,7 +812,7 @@ export class HybridCamera {
       this.target.z += (active.pos.z - this.target.z) * blend;
     }
 
-    this.applyOrbitTransform(camera, grid, shakeOffsetX, shakeOffsetY, shakeOffsetZ);
+    this.applyOrbitTransform(camera, grid, shakeOffsetX, shakeOffsetY, shakeOffsetZ, safeDt);
     return { activeUnitOpacity: 1.0, hideActiveIndicators: false, fpsActive: false };
   }
 
@@ -935,11 +973,24 @@ export class HybridCamera {
     shakeX: number,
     shakeY: number,
     shakeZ: number,
+    dt: number,
   ): void {
     const cosP = Math.cos(this.pitch);
     const camX = this.target.x + Math.sin(this.yaw) * cosP * this.distance + shakeX;
-    let camY = this.target.y + Math.sin(this.pitch) * this.distance + shakeY;
+    const rawY = this.target.y + Math.sin(this.pitch) * this.distance + shakeY;
     const camZ = this.target.z + Math.cos(this.yaw) * cosP * this.distance + shakeZ;
+
+    // Eased lift: rise early ahead of hills, settle slowly after them
+    let softY = -Infinity;
+    for (const ox of [-6, 0, 6]) {
+      for (const oz of [-6, 0, 6]) {
+        softY = Math.max(softY, grid.getSurfaceY(camX + ox, camZ + oz) + 2.6);
+      }
+    }
+    const wantLift = Math.max(0, softY - rawY);
+    const rate = wantLift > this.orbitLift ? 12 : 4;
+    this.orbitLift += (wantLift - this.orbitLift) * (1 - Math.exp(-rate * Math.min(dt, 0.1)));
+    let camY = rawY + this.orbitLift;
 
     // Prevent the Tabletop orbit lens from clipping inside solid foreground voxel hills
     if (

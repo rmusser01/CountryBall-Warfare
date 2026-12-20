@@ -1,3 +1,4 @@
+import { editorControlsHint } from './editorKeys';
 import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../sim/editor/CustomMapFormat';
 import type { EditorSession, EditorStarterId, SpawnPinStatus } from '../sim/editor/EditorSession';
 import type { BrushShape, EditorToolId, TunnelMode } from '../sim/editor/VoxelBrush';
@@ -6,6 +7,7 @@ import {
   TEAM_COLORS,
   VoxelMaterial,
   type BiomeId,
+  type IslandPreset,
   type MapSizeId,
   type Vec3,
 } from '../sim/game/Types';
@@ -26,6 +28,7 @@ export interface EditorOverlayCallbacks {
   onWaterPreview: (waterLevel: number) => void;
   onWaterCommit: (beforeY: number, afterY: number) => void;
   onApplyTemplate: (template: EditorStarterId) => void;
+  onRoll: (preset: IslandPreset) => void;
   onRemoveSpawn: (spawnId: string) => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -109,8 +112,14 @@ const BIOMES: ReadonlyArray<{ id: BiomeId; label: string }> = [
   { id: 'volcanic', label: 'Volcanic' },
 ];
 
+export const ISLAND_SHAPES: ReadonlyArray<{ id: IslandPreset; label: string }> = [
+  { id: 'archipelago', label: 'Archipelago' },
+  { id: 'twin_peaks', label: 'Twin Peaks' },
+  { id: 'atoll', label: 'Atoll' },
+  { id: 'fortress_mesa', label: 'Fortress Mesa' },
+];
+
 const TEMPLATES: ReadonlyArray<{ id: EditorStarterId; label: string }> = [
-  { id: 'procedural', label: 'Procedural' },
   { id: 'flat', label: 'Flat Island' },
   { id: 'ocean', label: 'Blank Ocean' },
 ];
@@ -240,6 +249,7 @@ export class EditorOverlay {
   private controlsHintEl!: HTMLSpanElement;
   private crosshairEl!: HTMLDivElement;
   private flyPromptEl!: HTMLDivElement;
+  private reachHintEl!: HTMLDivElement;
   private hotbarEl!: HTMLDivElement;
   private readonly hotbarButtons = new Map<VoxelMaterial, HTMLButtonElement>();
   private readonly hotbarSwatches = new Map<VoxelMaterial, HTMLSpanElement>();
@@ -313,7 +323,7 @@ export class EditorOverlay {
     saveBtn.type = 'button';
     saveBtn.className = 'btn btn-sm editor-save-btn';
     saveBtn.textContent = 'Save';
-    saveBtn.title = 'Save to browser library (Ctrl+S)';
+    saveBtn.title = 'Save to the map library (Ctrl+S)';
     bindButtonClick(saveBtn, () => this.callbacks.onSave());
 
     const exportBtn = document.createElement('button');
@@ -500,7 +510,7 @@ export class EditorOverlay {
     this.materialGroupEl.className = 'editor-rail-section';
     const matLabel = document.createElement('div');
     matLabel.className = 'editor-section-label';
-    matLabel.textContent = 'Material';
+    matLabel.textContent = 'Material [Q / E]';
     const matGrid = document.createElement('div');
     matGrid.className = 'editor-material-grid';
 
@@ -657,6 +667,32 @@ export class EditorOverlay {
     this.rightBodyEl = document.createElement('div');
     this.rightBodyEl.className = 'editor-right-body';
 
+    // Generate: shape pills, then Map Size and Biome rows, then Roll
+    const genSec = document.createElement('div');
+    genSec.className = 'editor-rail-section editor-generate-section';
+    const genLabel = document.createElement('div');
+    genLabel.className = 'editor-section-label';
+    genLabel.textContent = 'Generate';
+    const shapeRow = document.createElement('div');
+    shapeRow.className = 'pill-group editor-pill-row';
+    let rollShape: IslandPreset | 'surprise' = 'surprise';
+    const shapeBtns: HTMLButtonElement[] = [];
+    for (const item of [...ISLAND_SHAPES, { id: 'surprise', label: 'Surprise me' }] as const) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn editor-pill-sm' + (item.id === rollShape ? ' active' : '');
+      btn.dataset.editorShape = item.id;
+      btn.textContent = item.label;
+      bindButtonClick(btn, () => {
+        rollShape = item.id;
+        for (const b of shapeBtns) b.classList.toggle('active', b === btn);
+      });
+      shapeBtns.push(btn);
+      shapeRow.appendChild(btn);
+    }
+    genSec.appendChild(genLabel);
+    genSec.appendChild(shapeRow);
+
     // Map Size
     const sizeSec = document.createElement('div');
     sizeSec.className = 'editor-rail-section';
@@ -680,7 +716,7 @@ export class EditorOverlay {
 
     sizeSec.appendChild(sizeLabel);
     sizeSec.appendChild(sizePills);
-    this.rightBodyEl.appendChild(sizeSec);
+    genSec.appendChild(sizeSec);
 
     // Biome
     const biomeSec = document.createElement('div');
@@ -704,7 +740,22 @@ export class EditorOverlay {
 
     biomeSec.appendChild(biomeLabel);
     biomeSec.appendChild(biomePills);
-    this.rightBodyEl.appendChild(biomeSec);
+    genSec.appendChild(biomeSec);
+
+    const rollBtn = document.createElement('button');
+    rollBtn.type = 'button';
+    rollBtn.className = 'btn btn-primary btn-sm editor-roll-btn';
+    rollBtn.textContent = '🎲 Roll';
+    bindButtonClick(rollBtn, () => {
+      // UI-layer randomness only; never enters src/sim.
+      this.callbacks.onRoll(
+        rollShape === 'surprise'
+          ? ISLAND_SHAPES[Math.floor(Math.random() * ISLAND_SHAPES.length)].id
+          : rollShape,
+      );
+    });
+    genSec.appendChild(rollBtn);
+    this.rightBodyEl.appendChild(genSec);
 
     // Water Level slider (2..14, step 0.5) with debounced commit on change
     const waterSec = document.createElement('div');
@@ -775,7 +826,7 @@ export class EditorOverlay {
     tmplSec.className = 'editor-rail-section';
     const tmplLabel = document.createElement('div');
     tmplLabel.className = 'editor-section-label';
-    tmplLabel.textContent = 'Starter Templates';
+    tmplLabel.textContent = 'Start Over';
     const tmplRow = document.createElement('div');
     tmplRow.className = 'pill-group editor-pill-row';
 
@@ -832,21 +883,22 @@ export class EditorOverlay {
     this.flyPromptEl.textContent = 'Creative Fly · Click viewport to fly & build · [V] Tabletop Orbit';
     this.flyPromptEl.style.display = 'none';
 
+    this.reachHintEl = document.createElement('div');
+    this.reachHintEl.className = 'editor-reach-hint hud-outline';
+    this.reachHintEl.textContent = 'Out of reach — fly closer';
+    this.reachHintEl.style.display = 'none';
+
     // Bottom 6-slot Minecraft Material Hotbar
     this.hotbarEl = document.createElement('div');
     this.hotbarEl.className = 'editor-hotbar';
     this.hotbarEl.style.display = 'none';
 
-    MATERIALS.forEach((mat, idx) => {
+    MATERIALS.forEach((mat) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'editor-hotbar-slot';
       btn.dataset.hotbarMaterial = String(mat.id);
-      btn.title = `${idx + 1}. ${mat.label} (Scroll or key ${idx + 1})`;
-
-      const keyEl = document.createElement('span');
-      keyEl.className = 'editor-hotbar-key';
-      keyEl.textContent = String(idx + 1);
+      btn.title = `${mat.label} (Q / E)`;
 
       const swatch = document.createElement('span');
       swatch.className = 'editor-hotbar-swatch';
@@ -856,7 +908,6 @@ export class EditorOverlay {
       nameEl.className = 'editor-hotbar-label';
       nameEl.textContent = mat.label;
 
-      btn.appendChild(keyEl);
       btn.appendChild(swatch);
       btn.appendChild(nameEl);
       bindButtonClick(btn, () => this.callbacks.onSelectMaterial(mat.id));
@@ -872,6 +923,7 @@ export class EditorOverlay {
     this.hotbarEl.appendChild(this.hotbarMetaEl);
 
     wrap.appendChild(this.crosshairEl);
+    wrap.appendChild(this.reachHintEl);
     wrap.appendChild(this.flyPromptEl);
     wrap.appendChild(this.hotbarEl);
     return wrap;
@@ -906,8 +958,8 @@ export class EditorOverlay {
 
     this.controlsHintEl = document.createElement('span');
     this.controlsHintEl.className = 'editor-controls-hint';
-    this.controlsHintEl.textContent =
-      'LMB Sculpt · RMB Orbit · Shift+Drag/WASD Pan · Wheel Zoom · [V] Creative Fly · Ctrl+Z Undo';
+    this.controlsHintEl.textContent = editorControlsHint(false);
+    this.controlsHintEl.title = editorControlsHint(false);
 
     bar.appendChild(leftMeta);
     bar.appendChild(this.toastEl);
@@ -938,6 +990,7 @@ export class EditorOverlay {
     creativeFly = false,
     pointerLocked = false,
     fastFly = false,
+    outOfReach = false,
   ): void {
     // Top bar: Map Name, Creative Fly mode & Undo/Redo counts
     const activeEl = (document as { activeElement?: unknown }).activeElement;
@@ -949,12 +1002,12 @@ export class EditorOverlay {
     this.flyModeBtn.textContent = creativeFly ? '✈ Creative [V]' : 'Orbit [V]';
 
     this.crosshairEl.style.display = creativeFly && pointerLocked ? 'block' : 'none';
+    this.reachHintEl.style.display = creativeFly && pointerLocked && outOfReach ? 'block' : 'none';
     this.flyPromptEl.style.display = creativeFly && !pointerLocked ? 'block' : 'none';
     this.hotbarEl.style.display = creativeFly ? 'flex' : 'none';
 
-    this.controlsHintEl.textContent = creativeFly
-      ? 'WASD Fly · Space/Shift Y · LMB Break · RMB Place · MMB/P Pick · 1-6/Wheel Block · [/] Size · Q Fast · Esc Cursor'
-      : 'LMB Sculpt · RMB Orbit · Shift+Drag/WASD Pan · Wheel Zoom · [V] Creative Fly · [/] Size · Ctrl+Z Undo';
+    this.controlsHintEl.textContent = editorControlsHint(creativeFly);
+    this.controlsHintEl.title = editorControlsHint(creativeFly);
 
     this.undoBtn.disabled = !session.history.canUndo;
     this.undoBtn.textContent = `↶ Undo (${session.history.undoCount})`;

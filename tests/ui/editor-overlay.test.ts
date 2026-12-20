@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EditorSession } from '../../src/sim/editor/EditorSession';
 import { VoxelMaterial } from '../../src/sim/game/Types';
+import { editorControlsHint } from '../../src/ui/editorKeys';
 import { EditorOverlay, type EditorOverlayCallbacks } from '../../src/ui/EditorOverlay';
 
 // Minimal FakeElement harness matching tests/ui/ui-overlays.test.ts
@@ -81,6 +82,7 @@ function makeCallbacks(overrides: Partial<EditorOverlayCallbacks> = {}): EditorO
     onWaterPreview: vi.fn(),
     onWaterCommit: vi.fn(),
     onApplyTemplate: vi.fn(),
+    onRoll: vi.fn(),
     onRemoveSpawn: vi.fn(),
     onUndo: vi.fn(),
     onRedo: vi.fn(),
@@ -323,7 +325,34 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     hotbarSlots[4].click(); // SNOW
     expect(onSelectMaterial).toHaveBeenCalledWith(VoxelMaterial.SNOW);
     expect(hotbarSlots[4].blurCount).toBeGreaterThan(0);
+    for (const slot of hotbarSlots) {
+      expect(slot.children.some((c) => c.className === 'editor-hotbar-key')).toBe(false);
+    }
+    expect(hotbarSlots[0].title).toBe('Grass (Q / E)');
 
+    const hintEl = findAll(root, (e) => e.className === 'editor-controls-hint')[0];
+    expect(hintEl.textContent).toBe(editorControlsHint(true));
+    expect(hintEl.title).toBe(editorControlsHint(true));
+    overlay.sync(session, false, null, false);
+    expect(hintEl.textContent).toBe(editorControlsHint(false));
+    expect(hintEl.title).toBe(editorControlsHint(false));
+
+    overlay.dispose();
+  });
+
+  it('shows the out-of-reach hint only when locked in fly and out of reach', () => {
+    const root = new FakeEl('DIV');
+    const overlay = new EditorOverlay(root as unknown as HTMLElement, makeCallbacks());
+    const session = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
+    overlay.show();
+    const hint = () => findAll(root, (e) => e.className.includes('editor-reach-hint'))[0];
+    overlay.sync(session, false, null, true, true, false, true);
+    expect(hint().style.display).toBe('block');
+    expect(hint().textContent).toBe('Out of reach — fly closer');
+    overlay.sync(session, false, null, true, true, false, false);
+    expect(hint().style.display).toBe('none');
+    overlay.sync(session, false, null, true, false, false, true);
+    expect(hint().style.display).toBe('none');
     overlay.dispose();
   });
 
@@ -344,5 +373,57 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     findAll(root, (e) => e.tagName === 'BUTTON' && e.textContent === 'Discard' && e.className.includes('btn-lg'))[0].click();
     expect(onChoice).toHaveBeenCalledWith('discard');
     for (const l of ['Save', 'Discard', 'Cancel']) expect(labels()).not.toContain(l);
+  });
+
+  describe('Generate panel', () => {
+    const build = () => {
+      const root = new FakeEl('DIV');
+      const cbs = makeCallbacks();
+      new EditorOverlay(root as unknown as HTMLElement, cbs).show();
+      const shape = (id: string) => findAll(root, (e) => e.dataset.editorShape === id)[0];
+      const roll = () => findAll(root, (e) => e.tagName === 'BUTTON' && e.className.includes('editor-roll-btn'))[0];
+      return { root, cbs, shape, roll };
+    };
+
+    it('defaults to Surprise me and holds size and biome pills', () => {
+      const { root, shape, roll } = build();
+      expect(findAll(root, (e) => e.dataset.editorShape !== undefined)).toHaveLength(5);
+      expect(shape('surprise').classList.contains('active')).toBe(true);
+      const sec = findAll(root, (e) => e.className.includes('editor-generate-section'))[0];
+      expect(findAll(sec, (e) => e.dataset.editorMapSize !== undefined)).toHaveLength(3);
+      expect(findAll(sec, (e) => e.dataset.editorBiome !== undefined)).toHaveLength(4);
+      expect(roll().textContent).toBe('🎲 Roll');
+    });
+
+    it('rolls the picked shape and blurs', () => {
+      const { cbs, shape, roll } = build();
+      shape('atoll').click();
+      expect(shape('atoll').classList.contains('active')).toBe(true);
+      expect(shape('surprise').classList.contains('active')).toBe(false);
+      roll().click();
+      expect(cbs.onRoll).toHaveBeenCalledWith('atoll');
+      expect(roll().blurCount).toBe(1);
+    });
+
+    it('Surprise me picks a random shape per roll', () => {
+      const { cbs, shape, roll } = build();
+      shape('atoll').click();
+      shape('surprise').click();
+      const spy = vi.spyOn(Math, 'random').mockReturnValue(0.99);
+      roll().click();
+      expect(cbs.onRoll).toHaveBeenLastCalledWith('fortress_mesa');
+      spy.mockReturnValue(0);
+      roll().click();
+      expect(cbs.onRoll).toHaveBeenLastCalledWith('archipelago');
+      spy.mockRestore();
+    });
+
+    it('drops the Procedural starter and renames the section Start Over', () => {
+      const { root } = build();
+      expect(findAll(root, (e) => e.dataset.editorTemplate === 'procedural')).toHaveLength(0);
+      expect(findAll(root, (e) => e.dataset.editorTemplate === 'flat')).toHaveLength(1);
+      expect(findAll(root, (e) => e.dataset.editorTemplate === 'ocean')).toHaveLength(1);
+      expect(root.textContent).toContain('Start Over');
+    });
   });
 });

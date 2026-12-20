@@ -1,4 +1,4 @@
-import { BiomeId, CustomSpawnPin, VoxelMaterial } from '../game/Types';
+import { BiomeId, CustomSpawnPin, getMapSizePreset, MapSizeId, VoxelMaterial } from '../game/Types';
 import { VoxelGrid } from '../voxel/VoxelGrid';
 import { decodeVoxelsRle, encodeVoxelsRle } from './CustomMapFormat';
 
@@ -7,6 +7,7 @@ export interface EditorSnapshot {
   spawns: CustomSpawnPin[];
   waterLevel: number;
   biome: BiomeId;
+  mapSize: MapSizeId;
 }
 
 export interface EditorHistoryState {
@@ -14,6 +15,7 @@ export interface EditorHistoryState {
   spawns: CustomSpawnPin[];
   waterLevel: number;
   biome: BiomeId;
+  mapSize: MapSizeId;
 }
 
 export interface HistoryApplyResult {
@@ -22,6 +24,7 @@ export interface HistoryApplyResult {
   spawnsChanged: boolean;
   waterChanged: boolean;
   biomeChanged: boolean;
+  sizeChanged: boolean;
 }
 
 type HistoryEntry =
@@ -58,6 +61,7 @@ function emptyResult(): HistoryApplyResult {
     spawnsChanged: false,
     waterChanged: false,
     biomeChanged: false,
+    sizeChanged: false,
   };
 }
 
@@ -80,15 +84,20 @@ function applySnapshot(
   state: EditorHistoryState,
   target: EditorSnapshot,
 ): HistoryApplyResult {
-  const raw = state.grid.rawData();
+  const sizeChanged = target.mapSize !== state.mapSize;
+  const p = sizeChanged ? getMapSizePreset(target.mapSize) : null;
+  const nextGrid = p ? new VoxelGrid(p.sizeX, p.sizeY, p.sizeZ) : state.grid;
+  const raw = nextGrid.rawData();
   const decoded = decodeVoxelsRle(target.voxelsRle, raw.length);
   if (decoded === null) {
     return emptyResult();
   }
 
   raw.set(decoded);
-  raw.fill(VoxelMaterial.BEDROCK, 0, state.grid.sizeX * state.grid.sizeZ);
-  state.grid.markAllDirty();
+  raw.fill(VoxelMaterial.BEDROCK, 0, nextGrid.sizeX * nextGrid.sizeZ);
+  nextGrid.markAllDirty();
+  state.grid = nextGrid;
+  state.mapSize = target.mapSize;
 
   const waterChanged = state.waterLevel !== target.waterLevel;
   const biomeChanged = state.biome !== target.biome;
@@ -104,6 +113,7 @@ function applySnapshot(
     spawnsChanged,
     waterChanged,
     biomeChanged,
+    sizeChanged,
   };
 }
 
@@ -142,6 +152,7 @@ export class EditorHistory {
       spawns: cloneSpawns(state.spawns),
       waterLevel: state.waterLevel,
       biome: state.biome,
+      mapSize: state.mapSize,
     };
   }
 
@@ -180,6 +191,7 @@ export class EditorHistory {
     });
   }
 
+  // ponytail: one step holds two RLE grids (~0.1-0.3 MB on Large, ~25 MB worst case), no dedupe
   pushSnapshot(before: EditorSnapshot, after: EditorSnapshot): void {
     this.pushEntry({
       kind: 'snapshot',
@@ -188,12 +200,14 @@ export class EditorHistory {
         spawns: cloneSpawns(before.spawns),
         waterLevel: before.waterLevel,
         biome: before.biome,
+        mapSize: before.mapSize,
       },
       after: {
         voxelsRle: after.voxelsRle,
         spawns: cloneSpawns(after.spawns),
         waterLevel: after.waterLevel,
         biome: after.biome,
+        mapSize: after.mapSize,
       },
     });
   }
@@ -212,6 +226,7 @@ export class EditorHistory {
           spawnsChanged: false,
           waterChanged: false,
           biomeChanged: false,
+          sizeChanged: false,
         };
         break;
       case 'spawns':
@@ -222,6 +237,7 @@ export class EditorHistory {
           spawnsChanged: true,
           waterChanged: false,
           biomeChanged: false,
+          sizeChanged: false,
         };
         break;
       case 'water':
@@ -232,6 +248,7 @@ export class EditorHistory {
           spawnsChanged: false,
           waterChanged: true,
           biomeChanged: false,
+          sizeChanged: false,
         };
         break;
       case 'snapshot':
@@ -259,6 +276,7 @@ export class EditorHistory {
           spawnsChanged: false,
           waterChanged: false,
           biomeChanged: false,
+          sizeChanged: false,
         };
         break;
       case 'spawns':
@@ -269,6 +287,7 @@ export class EditorHistory {
           spawnsChanged: true,
           waterChanged: false,
           biomeChanged: false,
+          sizeChanged: false,
         };
         break;
       case 'water':
@@ -279,6 +298,7 @@ export class EditorHistory {
           spawnsChanged: false,
           waterChanged: true,
           biomeChanged: false,
+          sizeChanged: false,
         };
         break;
       case 'snapshot':

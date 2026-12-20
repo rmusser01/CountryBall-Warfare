@@ -1371,7 +1371,7 @@ function bootstrap(): void {
       const teamColor = (unit && view.teams[unit.teamIndex]?.color) || '#ffffff';
       effects.spawnDeathPoofVfx(anim.pos, palette.length > 0 ? palette : [teamColor, '#ffffff']);
       sound.playDeathPoof();
-      if (!graveField.add(unitId, anim.pos, view.grid, view.waterLevel, true)) {
+      if (!graveField.add(unitId, anim.pos, view.grid, view.waterLevel, true, unit && { style: view.config.teams[unit.teamIndex]?.graveStyle ?? 'headstone', nationId: unit.nationId })) {
         effects.spawnGhostVfx(surfacePos(anim.pos, view.waterLevel));
       }
     }
@@ -1385,7 +1385,7 @@ function bootstrap(): void {
         !graveField.has(unit.id) &&
         (viewer === null || view.fog.isPointVisible(viewer, unit.pos))
       ) {
-        graveField.add(unit.id, unit.pos, view.grid, view.waterLevel, false);
+        graveField.add(unit.id, unit.pos, view.grid, view.waterLevel, false, { style: view.config.teams[unit.teamIndex]?.graveStyle ?? 'headstone', nationId: unit.nationId });
         // Handled once, so a grave knocked away and sunk does not pop back at the death spot
         deathAnims.set(unit.id, { t: DEATH_EYES_SECONDS, drowned: false, poofed: true, pos: { ...unit.pos } });
       }

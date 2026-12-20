@@ -1815,7 +1815,10 @@ export class LobbyOverlay {
     if (this.openLibraryMenuTeam === slot.teamIndex) {
       card.appendChild(
         buildTeamLibraryMenu({
-          items,
+          // Hidden pictures stay hidden here too: show the country flag, leave the library's own items alone.
+          items: this.showOthersMedia
+            ? items
+            : items.map((it) => ({ ...it, data: { ...it.data, media: { ...it.data.media, flag: undefined } } })),
           onPick: (id) => {
             this.openLibraryMenuTeam = null;
             this.callbacks.onLoadLibraryTeam?.(id);

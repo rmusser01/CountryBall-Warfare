@@ -728,6 +728,7 @@ export class GameRoom {
             ...prev,
             teamIndex: i,
             kind: cfg.kind,
+            media: cfg.kind === prev.kind ? prev.media : {},
             cpuDifficulty: cfg.cpuDifficulty ?? prev.cpuDifficulty,
           });
         } else {
@@ -849,12 +850,14 @@ export class GameRoom {
       const prevSlot = this.teamSlots[player.teamIndex];
       if (prevSlot && prevSlot.playerId === player.playerId) {
         prevSlot.playerId = null;
+        prevSlot.media = {};
       }
       if (player.playerId !== this.hostPlayerId) {
         player.ready = false;
       }
     }
 
+    if (targetSlot.playerId === null) targetSlot.media = {};
     targetSlot.playerId = player.playerId;
     player.teamIndex = teamIndex;
     this.broadcastRoomState();
@@ -1679,6 +1682,7 @@ export class GameRoom {
       const slot = this.teamSlots[player.teamIndex];
       if (slot && slot.playerId === player.playerId) {
         slot.playerId = null;
+        slot.media = {};
       }
     }
     this.players.delete(player.playerId);

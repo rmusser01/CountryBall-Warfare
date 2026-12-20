@@ -406,6 +406,20 @@ describe('GameRoom team library', () => {
     room.close();
   });
 
+  it('slot media is cleared when its owner moves away, and when the slot becomes CPU', async () => {
+    const { room, id, lastState } = setup(async () => ({ ...rec }), 'human');
+    room.handleMessage(id, { type: 'load_library_team', teamId: 't1' });
+    await flush();
+    expect(lastState().teamSlots[0].media).toEqual({ flag: A });
+    room.handleMessage(id, { type: 'select_team', teamIndex: 1 });
+    expect(lastState().teamSlots[0].media).toEqual({});
+    room.handleMessage(id, { type: 'load_library_team', teamId: 't1' });
+    await flush();
+    room.handleMessage(id, { type: 'select_team', teamIndex: 0 });
+    room.handleMessage(id, { type: 'update_room_config', teamSlots: [{ kind: 'human' }, { kind: 'cpu' }] });
+    expect(lastState().teamSlots[1].media).toEqual({});
+  });
+
   it('start_match copies media into the match config', async () => {
     const { room, ws, id } = setup(async () => ({ ...rec }));
     room.handleMessage(id, { type: 'load_library_team', teamId: 't1' });

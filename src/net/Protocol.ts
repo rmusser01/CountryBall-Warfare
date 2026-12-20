@@ -878,11 +878,12 @@ function validateRoomStatePayload(obj: Record<string, unknown>): obj is Record<s
       !isGraveStyle(slot.graveStyle) ||
       !isVictorySound(slot.victorySound) ||
       !isLoserSound(slot.loserSound) ||
-      !isRecord(slot.media) ||
       (slot.playerId !== null && typeof slot.playerId !== 'string')
     ) {
       return false;
     }
+    // Older servers send no media; unchecked values are dropped.
+    slot.media = cleanMedia(slot.media);
   }
 
   if (!Array.isArray(obj.players)) return false;

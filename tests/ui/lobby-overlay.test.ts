@@ -853,6 +853,20 @@ describe('LobbyOverlay', () => {
         expect(parent.find((el) => el.classList.contains('team-library-menu'))).toBeUndefined();
       });
 
+      it('hide-others strips uploaded flags from the load menu rows', () => {
+        const flagged = { ...item, data: { ...item.data, media: { flag: FLAG } } };
+        const items = [flagged];
+        const open = (hide: boolean) => {
+          const { parent, lobby } = withCbs(room([slot(0), slot(1)]), { onLoadLibraryTeam: vi.fn(), teamLibraryItems: () => items as never });
+          lobby.setShowOthersMedia(!hide);
+          loadBtn(parent)!.click();
+          return parent.find((el) => el.classList.contains('team-library-pick'))!.find((el) => el.tagName === 'IMG');
+        };
+        expect(open(false)?.src).toContain(FLAG);
+        expect(open(true)?.src ?? '').not.toContain(FLAG);
+        expect(flagged.data.media.flag).toBe(FLAG);
+      });
+
       it('no load button without saved teams', () => {
         const { parent } = withCbs(room([slot(0), slot(1)]), { onLoadLibraryTeam: vi.fn(), teamLibraryItems: () => [] });
         expect(loadBtn(parent)).toBeUndefined();

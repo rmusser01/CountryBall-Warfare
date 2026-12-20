@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { MAX_WS_PAYLOAD_BYTES } from '../src/net/Protocol';
-import type { SavedTeam } from '../src/net/TeamLibraryFormat';
+import { parseSavedTeam, type SavedTeam } from '../src/net/TeamLibraryFormat';
 import { handleLibraryRequest, LibraryStore, resolveDataDir } from './Library';
 import { RoomManager, type RoomManagerOptions } from './RoomManager';
 
@@ -36,6 +36,12 @@ export interface GameServerHandle {
   port: number;
   roomManager: RoomManager;
   close: () => Promise<void>;
+}
+
+/** Stored team JSON is untrusted (hand-edited, other builds): re-validate before it reaches a room. */
+export async function loadValidTeam(library: Pick<LibraryStore, 'get'>, id: string): Promise<SavedTeam | null> {
+  const parsed = parseSavedTeam((await library.get('teams', id))?.data);
+  return parsed.ok ? parsed.team : null;
 }
 
 function sendNotFound(res: http.ServerResponse): void {
@@ -155,7 +161,7 @@ export function createGameServer(options: GameServerOptions = {}): Promise<GameS
   });
 
   const roomManager = new RoomManager({
-    loadLibraryTeam: async (id) => ((await library.get('teams', id))?.data as SavedTeam | undefined) ?? null,
+    loadLibraryTeam: (id) => loadValidTeam(library, id),
     maxRooms: options.maxRooms,
     graceMs: options.graceMs,
     heartbeatMs: options.heartbeatMs,

@@ -522,7 +522,8 @@ describe('UI Overlays (Task 10)', () => {
         const del = lab(parent, 'Delete saved team')[0];
         del.click();
         expect(teamLibrary.remove).not.toHaveBeenCalled();
-        expect(del.textContent).toBe('Sure?');
+        expect(del.textContent).toBe('Delete?');
+        expect(del.getAttribute('aria-label')).toBe('Confirm delete saved team Saved <b>Crew');
         del.click();
         await flush();
         expect(teamLibrary.remove).toHaveBeenCalledWith('team_x');

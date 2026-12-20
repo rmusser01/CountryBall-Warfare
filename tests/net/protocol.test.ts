@@ -566,6 +566,23 @@ describe('parseClientMessage — rejections', () => {
     expect(ok({ loserSound: 'fanfare' })).toBe(false);
   });
 
+  it('room_state without media is accepted as empty; bad media ids are dropped', () => {
+    const A = `${'a'.repeat(64)}.png`;
+    const parse = (media: unknown) => {
+      const payload = makeRoomStatePayload();
+      const slot = payload.teamSlots[0] as unknown as Record<string, unknown>;
+      if (media === undefined) delete slot.media;
+      else slot.media = media;
+      return parseServerMessage(JSON.stringify({ type: 'room_state', ...payload }));
+    };
+    const none = parse(undefined);
+    expect(none.ok).toBe(true);
+    if (none.ok && none.msg.type === 'room_state') expect(none.msg.teamSlots[0].media).toEqual({});
+    const dirty = parse({ flag: A, grave: 'nope', victory: 5 });
+    if (dirty.ok && dirty.msg.type === 'room_state') expect(dirty.msg.teamSlots[0].media).toEqual({ flag: A });
+    else throw new Error('rejected');
+  });
+
   it('validates the identity fields of room_state slots and match_init teams', () => {
     const payload = makeRoomStatePayload();
     payload.teamSlots[0].graveStyle = 'lava' as never;

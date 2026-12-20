@@ -40,13 +40,19 @@ export function buildTeamLibraryMenu(opts: {
       del.className = 'btn btn-sm team-library-delete';
       del.textContent = '×';
       del.setAttribute('aria-label', `Delete saved team ${t.name}`);
-      let armed = false;
+      let armTimer: ReturnType<typeof setTimeout> | null = null;
       del.addEventListener('click', () => {
-        if (!armed) {
-          armed = true;
-          del.textContent = 'Sure?';
+        if (armTimer === null) {
+          del.textContent = 'Delete?';
+          del.setAttribute('aria-label', `Confirm delete saved team ${t.name}`);
+          armTimer = setTimeout(() => {
+            armTimer = null;
+            del.textContent = '×';
+            del.setAttribute('aria-label', `Delete saved team ${t.name}`);
+          }, 3000);
           return;
         }
+        clearTimeout(armTimer);
         onDelete(it.id);
       });
       row.appendChild(del);

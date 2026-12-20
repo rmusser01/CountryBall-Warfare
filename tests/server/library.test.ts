@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createGameServer, type GameServerHandle } from '../../server/index';
+import { createGameServer, loadValidTeam, type GameServerHandle } from '../../server/index';
 import { LibraryStore, MAX_LIBRARY_BODY_BYTES, resolveDataDir, sniffAsset } from '../../server/Library';
 import { parseSavedTeam } from '../../src/net/TeamLibraryFormat';
 import { serializeCustomMap } from '../../src/sim/editor/CustomMapFormat';
@@ -52,6 +52,17 @@ async function start(dataDir: string) {
   return { base, put, list };
 }
 const mapBody = (id: string, savedBy = 'Robert') => ({ savedBy, data: smallMap(id, 'Island A') });
+
+describe('loadValidTeam', () => {
+  const good = { name: 'Ok', nations: ['uk'], ballNames: [''], graveStyle: 'headstone', victorySound: 'fanfare', loserSound: 'trombone', media: {} };
+  const lib = (data: unknown) => ({ get: async () => ({ data }) }) as never;
+  it('returns null for a malformed stored record and the team for a good one', async () => {
+    expect(await loadValidTeam(lib({ name: 'Bad', nations: 'uk' }), 'x')).toBeNull();
+    expect(await loadValidTeam(lib(null), 'x')).toBeNull();
+    expect(await loadValidTeam({ get: async () => null } as never, 'x')).toBeNull();
+    expect((await loadValidTeam(lib(good), 'x'))?.name).toBe('Ok');
+  });
+});
 
 describe('server library', () => {
   it('PUT then GET returns the item with savedBy and a server savedAt', async () => {

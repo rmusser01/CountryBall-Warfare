@@ -1,4 +1,4 @@
-import type { NationDef, QuipCategory } from './Types';
+import type { CustomCountry, NationDef, QuipCategory } from './Types';
 
 export const ROSTER: readonly NationDef[] = [
   {
@@ -397,23 +397,71 @@ export const ROSTER: readonly NationDef[] = [
 
 const ROSTER_BY_ID = new Map<string, NationDef>(ROSTER.map((nation) => [nation.id, nation]));
 
-/**
- * Look up a canon nation definition by its ID.
- * Throws a clear Error if the ID does not exist in ROSTER.
- */
-export function getNationDef(id: string): NationDef {
-  const nation = ROSTER_BY_ID.get(id);
-  if (!nation) {
-    throw new Error(`Unknown nation ID: "${id}"`);
+export const CUSTOM_NATION_RE = /^c_[A-Za-z0-9_-]{1,64}$/;
+export const isCustomNationId = (id: string): boolean => CUSTOM_NATION_RE.test(id);
+export const customNationId = (libraryId: string): string => 'c_' + libraryId;
+
+export const GENERIC_QUIPS: Record<QuipCategory, readonly string[]> = {
+  fire: ['Incoming!', 'Say cheese!', 'Special delivery!'],
+  hurt: ['Ouch!', 'Hey, rude!', 'That tickled... badly!'],
+  drown: ['Blub blub...', 'I forgot my floaties!', 'Splash landing!'],
+  victory: ['Flag up!', 'Easy peasy!', 'Who is the champ?'],
+  crate: ['Ooh, a present!', 'Finders keepers!', 'Shiny!'],
+};
+
+const PLACEHOLDER: CustomCountry = { name: 'Unknown', accessory: 'none', quips: {} };
+
+function fromCustom(id: string, c: CustomCountry): NationDef {
+  const quips = { ...GENERIC_QUIPS };
+  for (const cat of Object.keys(GENERIC_QUIPS) as QuipCategory[]) {
+    const own = c.quips[cat];
+    if (own && own.length > 0) quips[cat] = own;
   }
-  return nation;
+  return {
+    id,
+    name: c.name,
+    shape: 'sphere',
+    accessory: c.accessory,
+    capsuleRadius: 1.2,
+    capsuleHeight: 2.4,
+    quips,
+  };
+}
+
+/** Pure lookup: built-in, then `custom[id]`, then a placeholder for custom-syntax ids. */
+export function resolveNation(
+  id: string,
+  custom?: Readonly<Record<string, CustomCountry>>,
+): NationDef {
+  const nation = ROSTER_BY_ID.get(id);
+  if (nation) return nation;
+  const def = custom?.[id];
+  if (def) return fromCustom(id, def);
+  if (isCustomNationId(id)) return fromCustom(id, PLACEHOLDER);
+  throw new Error(`Unknown nation ID: "${id}"`);
+}
+
+// ponytail: client-only registry for UI/render lookups; the sim must pass its config's customNations instead.
+let registry: Readonly<Record<string, CustomCountry>> = {};
+export function registerCustomNations(defs: Readonly<Record<string, CustomCountry>>): void {
+  registry = defs;
+}
+
+/** Look up a nation definition by ID (built-ins plus the client registry). */
+export function getNationDef(id: string): NationDef {
+  return resolveNation(id, registry);
 }
 
 /**
  * Deterministically pick a comic quip for a nation and event category.
  */
-export function pickQuip(nationId: string, category: QuipCategory, rng: () => number): string {
-  const nation = getNationDef(nationId);
+export function pickQuip(
+  nationId: string,
+  category: QuipCategory,
+  rng: () => number,
+  custom?: Readonly<Record<string, CustomCountry>>,
+): string {
+  const nation = custom ? resolveNation(nationId, custom) : getNationDef(nationId);
   const options = nation.quips[category];
   if (options.length === 0) {
     return '...';
@@ -432,15 +480,16 @@ export const MAX_BALL_NAME_LEN = 14;
  */
 export function ballNames(
   nationIds: readonly string[],
-  custom?: readonly (string | undefined)[],
+  names?: readonly (string | undefined)[],
+  custom?: Readonly<Record<string, CustomCountry>>,
 ): string[] {
   const counts = new Map<string, number>();
   return nationIds.map((id, i) => {
-    const own = custom?.[i]?.trim().slice(0, MAX_BALL_NAME_LEN).trim();
+    const own = names?.[i]?.trim().slice(0, MAX_BALL_NAME_LEN).trim();
     if (own) return own;
     const n = (counts.get(id) ?? 0) + 1;
     counts.set(id, n);
-    const name = getNationDef(id).name;
+    const name = (custom ? resolveNation(id, custom) : getNationDef(id)).name;
     return n === 1 ? name : `${name} ${n}`;
   });
 }

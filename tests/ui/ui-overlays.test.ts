@@ -6,6 +6,7 @@ import { QUICK_BAR_WEAPONS, WEAPON_ORDER } from '../../src/sim/game/Weapons';
 import { EndOverlay } from '../../src/ui/EndOverlay';
 import { MatchHud } from '../../src/ui/MatchHud';
 import { SetupOverlay } from '../../src/ui/SetupOverlay';
+import { registerCustomNations } from '../../src/sim/game/Roster';
 import { RadarOverlay } from '../../src/ui/RadarOverlay';
 import { SpeechBubbles } from '../../src/ui/SpeechBubbles';
 
@@ -528,6 +529,99 @@ describe('UI Overlays (Task 10)', () => {
         await flush();
         expect(teamLibrary.remove).toHaveBeenCalledWith('team_x');
         expect(lab(parent, 'Load team ')).toHaveLength(0);
+      });
+    });
+
+    describe('custom countries', () => {
+      const FLAGA = 'a'.repeat(64) + '.png';
+      const country = (n: string) => ({ name: n, flag: FLAGA, accessory: 'fez' as const, quips: {} });
+      const mk = (online = true) => {
+        const parent = new FakeElement('div');
+        const items = [
+          { id: 'k1', nationId: 'c_k1', country: country('Kappa') },
+          { id: 'k2', nationId: 'c_k2', country: country('Lambda') },
+        ];
+        registerCustomNations({ c_k1: country('Kappa'), c_k2: country('Lambda'), c_k3: country('Mu') });
+        const countryLibrary = {
+          online: () => online,
+          list: () => items,
+          save: vi.fn(async () => {
+            items.push({ id: 'k3', nationId: 'c_k3', country: country('Mu') });
+            return { ok: true as const, id: 'k3' };
+          }),
+          remove: vi.fn(async () => ({ ok: true })),
+        };
+        const uploadPicture = vi.fn(async () => FLAGA as string | null);
+        const setup = new SetupOverlay(parent as unknown as HTMLElement, {
+          onPreviewChange: vi.fn(),
+          onStartMatch: vi.fn(),
+          countryLibrary,
+          media: { canRecord: false, uploadPicture, uploadClip: vi.fn(), record: vi.fn() },
+        });
+        parent.findAll((el) => el.classList.contains('roster-add-toggle'))[0].click();
+        return { parent, setup, countryLibrary };
+      };
+      const lab = (p: FakeElement, l: string) => p.findAll((el) => el.attributes['aria-label'] === l);
+      const tiles = (p: FakeElement) => p.findAll((el) => el.classList.contains('nation-pick-btn'));
+      const flush = () => new Promise((r) => setTimeout(r, 0));
+
+      it('shows a tile per library country plus a New country tile; clicking adds it', () => {
+        const { parent, setup } = mk();
+        expect(tiles(parent).filter((t) => !t.classList.contains('nation-pick-new'))).toHaveLength(28);
+        expect(parent.findAll((el) => el.classList.contains('nation-pick-new'))).toHaveLength(1);
+        parent.find((el) => el.dataset.nationId === 'c_k1')!.click();
+        expect(setup.getCurrentConfig().teams[0].nations.at(-1)).toBe('c_k1');
+        const chip = parent.find((el) => el.classList.contains('roster-chip') && el.textContent.includes('Kappa'))!;
+        expect(chip).toBeDefined();
+        expect(chip.find((e) => e.src === `/api/library/assets/${FLAGA}`)).toBeDefined();
+      });
+
+      it('x arms for 3s then deletes without adding the country', async () => {
+        vi.useFakeTimers();
+        const { parent, countryLibrary, setup } = mk();
+        const before = setup.getCurrentConfig().teams[0].nations.length;
+        const del = lab(parent, 'Delete country Kappa')[0];
+        del.click();
+        expect(del.textContent).toBe('Delete?');
+        vi.advanceTimersByTime(3100);
+        expect(del.textContent).toBe('×');
+        del.click();
+        expect(countryLibrary.remove).not.toHaveBeenCalled();
+        lab(parent, 'Confirm delete country Kappa')[0].click();
+        expect(countryLibrary.remove).toHaveBeenCalledWith('k1');
+        expect(setup.getCurrentConfig().teams[0].nations).toHaveLength(before);
+      });
+
+      it('New country is disabled offline', () => {
+        const { parent } = mk(false);
+        const n = parent.find((el) => el.classList.contains('nation-pick-new'))!;
+        expect(n.disabled).toBe(true);
+        expect(n.title).toBe("Needs the game server's library");
+      });
+
+      it('saving a new country adds it to the open team', async () => {
+        const { parent, setup } = mk();
+        parent.find((el) => el.classList.contains('nation-pick-new'))!.click();
+        const name = lab(parent, 'Country name')[0];
+        name.value = 'Mu';
+        name.dispatch('input');
+        const file = lab(parent, 'Flag picture')[0];
+        file.files = [{ text: async () => '' }];
+        file.dispatch('change');
+        await flush();
+        lab(parent, 'Save country')[0].click();
+        await flush();
+        expect(setup.getCurrentConfig().teams[0].nations.at(-1)).toBe('c_k3');
+        expect(lab(parent, 'Country name')).toHaveLength(0);
+        expect(tiles(parent).filter((t) => !t.classList.contains('nation-pick-new'))).toHaveLength(29);
+      });
+
+      it('keeps editor fields across a setup re-render', () => {
+        const { parent, setup } = mk();
+        parent.find((el) => el.classList.contains('nation-pick-new'))!.click();
+        lab(parent, 'Country name')[0].value = 'Draft';
+        setup.refreshTeamLibrary();
+        expect(lab(parent, 'Country name')[0].value).toBe('Draft');
       });
     });
 

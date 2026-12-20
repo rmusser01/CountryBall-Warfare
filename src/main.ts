@@ -2172,6 +2172,12 @@ function bootstrap(): void {
       },
       remove: (id) => teamLibrary.remove(id),
     },
+    countryLibrary: {
+      online: () => countryLibrary.online,
+      list: () => countryLibrary.list(),
+      save: (c) => countryLibrary.save(c),
+      remove: (id) => countryLibrary.remove(id),
+    },
     media: {
       canRecord: canRecord(),
       uploadPicture: async (f) => uploadAsset(await preparePicture(f), 'image/png'),

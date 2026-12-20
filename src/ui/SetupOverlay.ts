@@ -1152,6 +1152,8 @@ export class SetupOverlay {
       rosterRow.className = 'team-roster-row';
 
       const shownNames = ballNames(team.nations, team.ballNames);
+      const chipLabels: HTMLSpanElement[] = [];
+      const nameInputs: HTMLInputElement[] = [];
       team.nations.forEach((nationId, slotIdx) => {
         const nation = getNationDef(nationId);
         const chip = document.createElement('button');
@@ -1175,6 +1177,7 @@ export class SetupOverlay {
 
         const label = document.createElement('span');
         label.textContent = shownNames[slotIdx];
+        chipLabels.push(label);
         chip.appendChild(label);
 
         if (team.nations.length > MIN_BALLS_PER_TEAM) {
@@ -1239,7 +1242,7 @@ export class SetupOverlay {
           input.type = 'text';
           input.className = 'setup-input ball-name-input';
           input.maxLength = MAX_BALL_NAME_LEN;
-          input.placeholder = ballNames(team.nations)[slotIdx];
+          input.placeholder = shownNames[slotIdx];
           input.value = team.ballNames?.[slotIdx] ?? '';
           input.setAttribute('aria-label', `Name for ball ${slotIdx + 1}`);
           input.addEventListener('input', () => {
@@ -1247,8 +1250,16 @@ export class SetupOverlay {
             while (names.length < team.nations.length) names.push('');
             names[slotIdx] = input.value;
             team.ballNames = names;
+            // Refresh in place (no re-render) so focus survives Tab between boxes.
+            const resolved = ballNames(team.nations, names);
+            chipLabels.forEach((l, i) => {
+              l.textContent = resolved[i];
+            });
+            nameInputs.forEach((inp, i) => {
+              inp.placeholder = resolved[i];
+            });
           });
-          input.addEventListener('change', () => this.renderTeams());
+          nameInputs.push(input);
           namesRow.appendChild(input);
         });
         card.appendChild(namesRow);

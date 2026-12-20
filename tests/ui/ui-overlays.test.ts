@@ -415,6 +415,22 @@ describe('UI Overlays (Task 10)', () => {
         expect(t.ballNames).toEqual(['A', 'C']);
       });
 
+      it('typing a ball name refreshes chips and placeholders in place', () => {
+        const { parent } = mk();
+        // team 0 default: poland, uk, usa, israel -> add a 2nd Poland
+        grow(parent, 0, 1);
+        parent.find((el) => el.textContent === '\u270E Names')!.click();
+        const inputs = () => byLabel(parent, 'Name for ball ');
+        const before = inputs()[0];
+        expect(inputs()[4].placeholder).toBe('Poland 2');
+        before.value = 'Bolek';
+        before.dispatch('input');
+        expect(inputs()[0]).toBe(before);
+        const chips = parent.findAll((el) => el.classList.contains('roster-chip'));
+        expect(chips[0].textContent).toContain('Bolek');
+        expect(inputs()[4].placeholder).toBe('Poland');
+      });
+
       it('pickers set grave and sounds, and preview calls back', () => {
         const onPreviewTeamSound = vi.fn();
         const { parent, setup } = mk({ onPreviewTeamSound });

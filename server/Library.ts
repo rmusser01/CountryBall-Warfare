@@ -6,13 +6,19 @@
  * Emptying trash by hand (or cap eviction) lets a browser's old copy of a deleted map upload again.
  */
 
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import type http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { LIBRARY_API_BASE, LIBRARY_ID_RE, type LibraryItem } from '../src/net/LibraryApi';
 import { sanitizeDisplayName } from '../src/net/Protocol';
+import {
+  ASSET_ID_RE,
+  MAX_ASSET_BYTES,
+  MAX_TEAM_BODY_BYTES,
+  parseSavedTeam,
+} from '../src/net/TeamLibraryFormat';
 import { MAX_CBMAP_BYTES, parseCustomMapJson } from '../src/sim/editor/CustomMapFormat';
 
 export const MAX_LIBRARY_BODY_BYTES = MAX_CBMAP_BYTES + 16 * 1024;
@@ -22,12 +28,60 @@ export function resolveDataDir(): string {
   return process.env.DATA_DIR ?? path.join(os.homedir(), '.countryball-warfare', 'data');
 }
 
-export type LibraryKind = 'maps';
-const KINDS: readonly string[] = ['maps'];
+export type LibraryKind = 'maps' | 'teams';
+const KINDS: readonly string[] = ['maps', 'teams'];
+const MAX_BODY: Record<LibraryKind, number> = {
+  maps: MAX_LIBRARY_BODY_BYTES,
+  teams: MAX_TEAM_BODY_BYTES,
+};
 
 type PutResult =
   | { ok: true; item: LibraryItem }
   | { ok: false; status: 400 | 507; error: string };
+
+export type AssetResult =
+  | { ok: true; id: string }
+  | { ok: false; status: 413 | 415 | 507; error: string };
+
+const MAX_PNG_SIDE = 1024;
+const MAX_WAV_SECONDS = 3.05;
+
+/** Decides the asset type from the bytes alone (never from a client header or name). */
+export function sniffAsset(b: Buffer): { ok: true; ext: 'png' | 'wav' } | { ok: false; error: string } {
+  if (b.length >= 24 && b.readUInt32BE(0) === 0x89504e47 && b.readUInt32BE(4) === 0x0d0a1a0a) {
+    if (b.toString('latin1', 12, 16) !== 'IHDR') return { ok: false, error: 'Bad PNG header.' };
+    const w = b.readUInt32BE(16);
+    const h = b.readUInt32BE(20);
+    if (w < 1 || h < 1 || w > MAX_PNG_SIDE || h > MAX_PNG_SIDE) {
+      return { ok: false, error: `Picture must be 1-${MAX_PNG_SIDE} px per side.` };
+    }
+    return { ok: true, ext: 'png' };
+  }
+  if (b.length >= 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WAVE') {
+    let rate = 0;
+    let pos = 12;
+    while (pos + 8 <= b.length) {
+      const type = b.toString('latin1', pos, pos + 4);
+      const size = b.readUInt32LE(pos + 4);
+      const body = pos + 8;
+      if (type === 'fmt ') {
+        if (size < 16 || body + 16 > b.length) break;
+        rate = b.readUInt32LE(body + 4);
+        if (b.readUInt16LE(body) !== 1 || b.readUInt16LE(body + 2) !== 1 || b.readUInt16LE(body + 14) !== 16 || rate < 8000 || rate > 48000) {
+          return { ok: false, error: 'Sound must be PCM mono 16-bit, 8-48 kHz.' };
+        }
+      } else if (type === 'data') {
+        if (!rate) return { ok: false, error: 'Sound has no format chunk before its data.' };
+        if (body + size > b.length) return { ok: false, error: 'Sound data is truncated.' };
+        if (size > Math.ceil(MAX_WAV_SECONDS * rate) * 2) return { ok: false, error: 'Sound is longer than 3 seconds.' };
+        return { ok: true, ext: 'wav' };
+      }
+      pos = body + size + (size & 1);
+    }
+    return { ok: false, error: 'Sound has no usable data chunk.' };
+  }
+  return { ok: false, error: 'Only PNG pictures and WAV sounds are accepted.' };
+}
 
 export class LibraryStore {
   private readonly dataDir: string;
@@ -47,6 +101,14 @@ export class LibraryStore {
 
   private liveDir(kind: LibraryKind): string {
     return path.join(this.dataDir, kind);
+  }
+
+  assetPath(id: string): string {
+    return path.join(this.assetsDir(), id);
+  }
+
+  private assetsDir(): string {
+    return path.join(this.dataDir, 'assets');
   }
 
   private trashDir(kind: LibraryKind): string {
@@ -85,38 +147,92 @@ export class LibraryStore {
     return [...new Set(names.map((n) => n.split('.')[0] ?? ''))].filter(Boolean);
   }
 
+  async get(kind: LibraryKind, id: string): Promise<LibraryItem | null> {
+    if (!LIBRARY_ID_RE.test(id)) return null;
+    try {
+      return JSON.parse(
+        await fs.promises.readFile(path.join(this.liveDir(kind), `${id}.json`), 'utf8'),
+      ) as LibraryItem;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Makes room for `extra` bytes (oldest trash of `trashKind` goes first). Returns an error text if still over the cap. */
+  private async ensureRoom(trashKind: LibraryKind, extra: number): Promise<string | null> {
+    let total = (await dirSize(this.dataDir)) + extra;
+    const trashBytes = await dirSize(this.trashDir(trashKind));
+    if (total - trashBytes <= this.maxTotalBytes && total > this.maxTotalBytes) {
+      for (const f of await oldestFirst(this.trashDir(trashKind))) {
+        if (total <= this.maxTotalBytes) break;
+        const size = (await fs.promises.stat(f)).size;
+        await fs.promises.unlink(f);
+        total -= size;
+      }
+    }
+    if (total <= this.maxTotalBytes) return null;
+    return `Library is full (${Math.round(this.maxTotalBytes / (1024 * 1024))} MB).`;
+  }
+
+  /** Stores a picture/sound under its content hash; the name is never client-supplied. */
+  putAsset(bytes: Buffer): Promise<AssetResult> {
+    return this.serial(async () => {
+      if (bytes.length > MAX_ASSET_BYTES) return { ok: false, status: 413, error: 'File too large.' };
+      const sniff = sniffAsset(bytes);
+      if (!sniff.ok) return { ok: false, status: 415, error: sniff.error };
+      const id = `${createHash('sha256').update(bytes).digest('hex')}.${sniff.ext}`;
+      const finalPath = path.join(this.assetsDir(), id);
+      if (fs.existsSync(finalPath)) return { ok: true, id };
+
+      await fs.promises.mkdir(this.assetsDir(), { recursive: true });
+      await fs.promises.mkdir(this.trashDir('teams'), { recursive: true });
+      const full = await this.ensureRoom('teams', bytes.length);
+      if (full) return { ok: false, status: 507, error: full };
+
+      const tmp = `${finalPath}.${randomBytes(4).toString('hex')}.tmp`;
+      try {
+        await fs.promises.writeFile(tmp, bytes);
+        await fs.promises.rename(tmp, finalPath);
+      } catch (err) {
+        await fs.promises.unlink(tmp).catch(() => undefined);
+        throw err;
+      }
+      return { ok: true, id };
+    });
+  }
+
   put(kind: LibraryKind, id: string, body: unknown): Promise<PutResult> {
     return this.serial(async () => {
       const b = (body ?? {}) as { savedBy?: unknown; data?: unknown };
-      const parsed = parseCustomMapJson(JSON.stringify(b.data ?? null));
-      if (!parsed.ok) return { ok: false, status: 400, error: parsed.error };
+      let data: unknown;
+      if (kind === 'maps') {
+        const parsed = parseCustomMapJson(JSON.stringify(b.data ?? null));
+        if (!parsed.ok) return { ok: false, status: 400, error: parsed.error };
+        data = { ...parsed.map, id };
+      } else {
+        const parsed = parseSavedTeam(b.data);
+        if (!parsed.ok) return { ok: false, status: 400, error: parsed.error };
+        const team = parsed.team;
+        for (const k of Object.keys(team.media) as (keyof typeof team.media)[]) {
+          if (!fs.existsSync(path.join(this.assetsDir(), team.media[k] as string))) delete team.media[k];
+        }
+        data = team;
+      }
 
       const stamp = this.now();
       const item: LibraryItem = {
         id,
         savedBy: sanitizeDisplayName(b.savedBy, 'Player'),
         savedAt: stamp,
-        data: { ...parsed.map, id },
+        data,
       };
       const text = JSON.stringify(item);
 
       await fs.promises.mkdir(this.liveDir(kind), { recursive: true });
       await fs.promises.mkdir(this.trashDir(kind), { recursive: true });
 
-      let total = (await dirSize(this.dataDir)) + Buffer.byteLength(text);
-      const trashBytes = await dirSize(this.trashDir(kind));
-      if (total - trashBytes <= this.maxTotalBytes && total > this.maxTotalBytes) {
-        for (const f of await oldestFirst(this.trashDir(kind))) {
-          if (total <= this.maxTotalBytes) break;
-          const size = (await fs.promises.stat(f)).size;
-          await fs.promises.unlink(f);
-          total -= size;
-        }
-      }
-      if (total > this.maxTotalBytes) {
-        const mb = Math.round(this.maxTotalBytes / (1024 * 1024));
-        return { ok: false, status: 507, error: `Library is full (${mb} MB).` };
-      }
+      const full = await this.ensureRoom(kind, Buffer.byteLength(text));
+      if (full) return { ok: false, status: 507, error: full };
 
       const finalPath = path.join(this.liveDir(kind), `${id}.json`);
       const tmp = `${finalPath}.${randomBytes(4).toString('hex')}.tmp`;
@@ -192,14 +308,14 @@ function sendJson(res: http.ServerResponse, status: number, body?: unknown): voi
 }
 
 /** Reads the body; resolves null when it exceeded the limit (rest is drained, socket kept for the 413). */
-function readBody(req: http.IncomingMessage): Promise<Buffer | null> {
+function readBody(req: http.IncomingMessage, limit: number): Promise<Buffer | null> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let bytes = 0;
     let tooBig = false;
     req.on('data', (c: Buffer) => {
       bytes += c.length;
-      if (bytes > MAX_LIBRARY_BODY_BYTES) {
+      if (bytes > limit) {
         tooBig = true;
         chunks.length = 0;
       } else if (!tooBig) {
@@ -238,6 +354,7 @@ async function route(
     ? pathname.slice(LIBRARY_API_BASE.length + 1).split('/')
     : [];
   const [kind = '', id, ...extra] = rest;
+  if (kind === 'assets') return routeAsset(req, res, store, method, id, extra);
   if (!store.isKind(kind) || extra.length > 0 || id === '') {
     req.resume();
     return sendJson(res, 404, { error: 'Not found.' });
@@ -271,7 +388,7 @@ async function route(
     req.resume();
     return sendJson(res, 415, { error: 'Content-Type must be application/json.' });
   }
-  const raw = await readBody(req);
+  const raw = await readBody(req, MAX_BODY[kind]);
   if (raw === null) return sendJson(res, 413, { error: 'Request body too large.' });
 
   let body: unknown;
@@ -286,4 +403,43 @@ async function route(
   const result = await store.put(kind, id, body);
   if (!result.ok) return sendJson(res, result.status, { error: result.error });
   return sendJson(res, 200, { item: result.item });
+}
+
+const ASSET_TYPES: Record<string, string> = { png: 'image/png', wav: 'audio/wav' };
+
+async function routeAsset(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  store: LibraryStore,
+  method: string,
+  id: string | undefined,
+  extra: string[],
+): Promise<void> {
+  if (extra.length > 0) {
+    req.resume();
+    return sendJson(res, 404, { error: 'Not found.' });
+  }
+  if (id === undefined && method === 'POST') {
+    const raw = await readBody(req, MAX_ASSET_BYTES);
+    if (raw === null) return sendJson(res, 413, { error: 'File too large.' });
+    const r = await store.putAsset(raw);
+    return r.ok ? sendJson(res, 200, { id: r.id }) : sendJson(res, r.status, { error: r.error });
+  }
+  req.resume();
+  if (id === undefined || method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed.' });
+  if (!ASSET_ID_RE.test(id)) return sendJson(res, 400, { error: 'Invalid id.' });
+  let buf: Buffer;
+  try {
+    buf = await fs.promises.readFile(store.assetPath(id));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return sendJson(res, 404, { error: 'Not found.' });
+    throw err;
+  }
+  res.writeHead(200, {
+    'Content-Type': ASSET_TYPES[id.slice(-3)] ?? 'application/octet-stream',
+    'Content-Length': buf.length,
+    'Cache-Control': 'public, max-age=31536000, immutable',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(buf);
 }

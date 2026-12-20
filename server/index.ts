@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { MAX_WS_PAYLOAD_BYTES } from '../src/net/Protocol';
+import type { SavedTeam } from '../src/net/TeamLibraryFormat';
 import { handleLibraryRequest, LibraryStore, resolveDataDir } from './Library';
 import { RoomManager, type RoomManagerOptions } from './RoomManager';
 
@@ -154,6 +155,7 @@ export function createGameServer(options: GameServerOptions = {}): Promise<GameS
   });
 
   const roomManager = new RoomManager({
+    loadLibraryTeam: async (id) => ((await library.get('teams', id))?.data as SavedTeam | undefined) ?? null,
     maxRooms: options.maxRooms,
     graceMs: options.graceMs,
     heartbeatMs: options.heartbeatMs,

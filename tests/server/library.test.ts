@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createGameServer, type GameServerHandle } from '../../server/index';
-import { LibraryStore, MAX_LIBRARY_BODY_BYTES, resolveDataDir } from '../../server/Library';
+import { LibraryStore, MAX_LIBRARY_BODY_BYTES, resolveDataDir, sniffAsset } from '../../server/Library';
+import { parseSavedTeam } from '../../src/net/TeamLibraryFormat';
 import { serializeCustomMap } from '../../src/sim/editor/CustomMapFormat';
 import { VoxelMaterial } from '../../src/sim/game/Types';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
@@ -147,7 +149,7 @@ describe('server library', () => {
 
   it('unknown kinds and routes -> 404', async () => {
     const { base } = await start(tmp());
-    expect((await fetch(`${base}/api/library/teams`)).status).toBe(404);
+    expect((await fetch(`${base}/api/library/bogus`)).status).toBe(404);
     expect((await fetch(`${base}/api/nope`)).status).toBe(404);
   });
 
@@ -243,5 +245,159 @@ describe('server library', () => {
     expect(typeof ((await r.json()) as any).error).toBe('string');
     await expect(fetch(`${base}/api/library/maps`)).resolves.toBeDefined();
     await expect(fetch(`${base}/`)).resolves.toBeDefined();
+  });
+});
+
+// ---- saved teams and assets ----
+function png(w = 2, h = 2): Buffer {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    return Buffer.concat([len, Buffer.from(type), data, Buffer.alloc(4)]);
+  };
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', Buffer.from([1, 2, 3])),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+function wav(opts: { rate?: number; ch?: number; bits?: number; seconds?: number; dataFirst?: boolean } = {}): Buffer {
+  const { rate = 22050, ch = 1, bits = 16, seconds = 1 } = opts;
+  const dataLen = Math.round(rate * seconds) * 2;
+  const fmt = Buffer.alloc(24);
+  fmt.write('fmt ', 0);
+  fmt.writeUInt32LE(16, 4);
+  fmt.writeUInt16LE(1, 8);
+  fmt.writeUInt16LE(ch, 10);
+  fmt.writeUInt32LE(rate, 12);
+  fmt.writeUInt32LE(rate * 2, 16);
+  fmt.writeUInt16LE(2, 20);
+  fmt.writeUInt16LE(bits, 22);
+  const dh = Buffer.alloc(8);
+  dh.write('data', 0);
+  dh.writeUInt32LE(dataLen, 4);
+  const head = Buffer.alloc(12);
+  head.write('RIFF', 0);
+  head.writeUInt32LE(4 + 24 + 8 + dataLen, 4);
+  head.write('WAVE', 8);
+  return Buffer.concat([head, ...(opts.dataFirst ? [dh, Buffer.alloc(dataLen), fmt] : [fmt, dh, Buffer.alloc(dataLen)])]);
+}
+const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+const teamData = (media: Record<string, string> = {}) => ({
+  name: 'Reds',
+  nations: ['poland', 'usa'],
+  ballNames: ['A', 'B'],
+  graveStyle: 'cross',
+  victorySound: 'cheer',
+  loserSound: 'boo',
+  media,
+});
+const upload = (base: string, body: Buffer | string) =>
+  fetch(`${base}/api/library/assets`, { method: 'POST', body: typeof body === 'string' ? body : new Uint8Array(body) });
+const putTeam = (base: string, id: string, data: unknown) =>
+  fetch(`${base}/api/library/teams/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ savedBy: 'Robert', data }),
+  });
+
+describe('teams and assets', () => {
+  it('teams kind saves, lists, trashes', async () => {
+    const dir = tmp();
+    const { base } = await start(dir);
+    expect((await putTeam(base, 't1', teamData())).status).toBe(200);
+    const { items } = (await (await fetch(`${base}/api/library/teams`)).json()) as any;
+    expect(items[0]).toMatchObject({ id: 't1', savedBy: 'Robert' });
+    expect(items[0].data.id).toBeUndefined();
+    expect((await putTeam(base, 't2', { ...teamData(), nations: ['atlantis'] })).status).toBe(400);
+    expect((await fetch(`${base}/api/library/teams/t1`, { method: 'DELETE' })).status).toBe(204);
+    expect(fs.readdirSync(path.join(dir, 'trash', 'teams'))).toHaveLength(1);
+  });
+
+  it('team body over 16 KB -> 413', async () => {
+    const { base } = await start(tmp());
+    expect((await putTeam(base, 't1', { ...teamData(), pad: 'x'.repeat(17 * 1024) })).status).toBe(413);
+  });
+
+  it('saving a team drops media ids whose file is missing', async () => {
+    const { base } = await start(tmp());
+    const { id } = (await (await upload(base, png())).json()) as any;
+    const ghost = `${'a'.repeat(64)}.png`;
+    expect((await putTeam(base, 't1', teamData({ flag: id, grave: ghost }))).status).toBe(200);
+    const { items } = (await (await fetch(`${base}/api/library/teams`)).json()) as any;
+    expect(items[0].data.media).toEqual({ flag: id });
+  });
+
+  it('asset upload stores by content hash and dedupes', async () => {
+    const dir = tmp();
+    const { base } = await start(dir);
+    const bytes = png();
+    const r = await upload(base, bytes);
+    expect(r.status).toBe(200);
+    const { id } = (await r.json()) as any;
+    expect(id).toBe(`${sha(bytes)}.png`);
+    expect(fs.existsSync(path.join(dir, 'assets', id))).toBe(true);
+    const n = fs.readdirSync(path.join(dir, 'assets')).length;
+    expect(((await (await upload(base, bytes)).json()) as any).id).toBe(id);
+    expect(fs.readdirSync(path.join(dir, 'assets'))).toHaveLength(n);
+    const g = await fetch(`${base}/api/library/assets/${id}`);
+    expect(g.status).toBe(200);
+    expect(g.headers.get('content-type')).toBe('image/png');
+    expect(g.headers.get('cache-control')).toContain('immutable');
+    expect(g.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(Buffer.from(await g.arrayBuffer()).equals(bytes)).toBe(true);
+  });
+
+  it('asset upload refuses non-PNG/WAV bytes, oversized PNG dimensions and bad WAVs', async () => {
+    const { base } = await start(tmp());
+    expect((await upload(base, 'hello world, not media at all')).status).toBe(415);
+    expect((await upload(base, png(2000, 10))).status).toBe(415);
+    expect((await upload(base, wav({ seconds: 3.2 }))).status).toBe(415);
+    expect((await upload(base, wav({ ch: 2 }))).status).toBe(415);
+    expect((await upload(base, wav({ dataFirst: true }))).status).toBe(415);
+    expect((await upload(base, Buffer.alloc(400 * 1024))).status).toBe(413);
+  });
+
+  it('sniffAsset is bounds-safe on truncated input', () => {
+    expect(sniffAsset(png().subarray(0, 20)).ok).toBe(false);
+    const w = wav();
+    expect(sniffAsset(w.subarray(0, w.length - 5)).ok).toBe(false);
+    expect(sniffAsset(w.subarray(0, 30)).ok).toBe(false);
+    expect(sniffAsset(w)).toEqual({ ok: true, ext: 'wav' });
+  });
+
+  it('a valid 3 s WAV is accepted', async () => {
+    const { base } = await start(tmp());
+    const r = await upload(base, wav({ seconds: 3 }));
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as any).id).toMatch(/\.wav$/);
+  });
+
+  it('asset GET with a bad id -> 400; unknown id -> 404; other methods refused', async () => {
+    const { base } = await start(tmp());
+    expect((await fetch(`${base}/api/library/assets/nope`)).status).toBe(400);
+    expect((await fetch(`${base}/api/library/assets/${'b'.repeat(64)}.png`)).status).toBe(404);
+    expect((await fetch(`${base}/api/library/assets`)).status).toBe(405);
+    expect((await fetch(`${base}/api/library/assets/${'b'.repeat(64)}.png`, { method: 'DELETE' })).status).toBe(405);
+  });
+
+  it('asset upload that would pass the cap -> 507', async () => {
+    const store = new LibraryStore({ dataDir: tmp(), maxTotalBytes: 50 });
+    expect(await store.putAsset(png())).toMatchObject({ ok: false, status: 507 });
+  });
+
+  it('get returns the stored team record and null for an unknown id', async () => {
+    const dir = tmp();
+    const store = new LibraryStore({ dataDir: dir });
+    await store.put('teams', 't1', { savedBy: 'R', data: teamData() });
+    const p = parseSavedTeam(teamData());
+    expect((await store.get('teams', 't1'))?.data).toEqual(p.ok && p.team);
+    expect(await store.get('teams', 'nope')).toBeNull();
   });
 });

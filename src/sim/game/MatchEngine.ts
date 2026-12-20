@@ -1247,9 +1247,11 @@ export class MatchEngine implements MatchView {
       !Number.isFinite(target.y) ||
       !Number.isFinite(target.z) ||
       target.x < 0 ||
-      target.x > this.grid.sizeX ||
+      target.x >= this.grid.sizeX ||
       target.z < 0 ||
-      target.z > this.grid.sizeZ
+      target.z >= this.grid.sizeZ ||
+      target.y < 0 ||
+      target.y > this.grid.sizeY + 24
     ) {
       return false;
     }

@@ -9,6 +9,7 @@ import {
   type ActiveToolState,
   type CrateState,
   type CritterState,
+  type DisasterState,
   type FireEmberState,
   type GasCloudState,
   type MatchConfig,
@@ -127,6 +128,18 @@ function cloneCritter(c: CritterState): CritterState {
   };
 }
 
+function cloneDisaster(d: DisasterState): DisasterState {
+  return {
+    ...d,
+    target: cloneVec3(d.target),
+    pos: cloneVec3(d.pos),
+    vel: cloneVec3(d.vel),
+    meteorTargets: d.meteorTargets.map(cloneVec3),
+    remainingCap: { ...d.remainingCap },
+    burnCooldowns: { ...d.burnCooldowns },
+  };
+}
+
 function cloneActiveTool(tool: ActiveToolState | null): ActiveToolState | null {
   if (!tool) return null;
   if (tool.kind === 'blowtorch') {
@@ -225,6 +238,7 @@ export class RemoteMatchView implements MatchView {
   fireEmbers: FireEmberState[] = [];
   gasClouds: GasCloudState[] = [];
   activeCritters: CritterState[] = [];
+  activeDisasters: DisasterState[] = [];
 
   activeTeamIndex = 0;
   activeUnitId: string | null = null;
@@ -268,6 +282,7 @@ export class RemoteMatchView implements MatchView {
   private fireEmberTracks = new Map<string, InterpTrack>();
   private gasCloudTracks = new Map<string, InterpTrack>();
   private critterTracks = new Map<string, InterpTrack>();
+  private disasterTracks = new Map<string, InterpTrack>();
   private localAimOverride: LocalAimOverride | null = null;
 
   constructor(init?: Extract<ServerMessage, { type: 'match_init' }>) {
@@ -378,6 +393,7 @@ export class RemoteMatchView implements MatchView {
     applyInterpolatedPositions(this.fireEmbers, this.fireEmberTracks, alpha);
     applyInterpolatedPositions(this.gasClouds, this.gasCloudTracks, alpha);
     applyInterpolatedPositions(this.activeCritters, this.critterTracks, alpha);
+    applyInterpolatedPositions(this.activeDisasters, this.disasterTracks, alpha);
   }
 
   /**
@@ -500,6 +516,25 @@ export class RemoteMatchView implements MatchView {
     return target ? cloneVec3(target.pos) : null;
   }
 
+  /**
+   * Mirrors `DisasterSystem.getFocusPoint(this.grid)` with explicit priority:
+   * `bomb_500kg` -> `orbital_laser` -> `obelisk` -> `meteor_barrage` (island center); `null` for `earthquake`/empty.
+   */
+  getDisasterFocusPoint(): Vec3 | null {
+    const active = this.activeDisasters.filter((d) => d.phase !== 'done' && d.kind !== 'earthquake');
+    const bomb = active.find((d) => d.kind === 'bomb_500kg');
+    if (bomb) return cloneVec3(bomb.pos);
+    const laser = active.find((d) => d.kind === 'orbital_laser');
+    if (laser) return cloneVec3(laser.pos);
+    const obelisk = active.find((d) => d.kind === 'obelisk');
+    if (obelisk) return cloneVec3(obelisk.pos);
+    const barrage = active.find((d) => d.kind === 'meteor_barrage');
+    if (barrage) {
+      return { x: this.grid.sizeX / 2, y: barrage.pos.y, z: this.grid.sizeZ / 2 };
+    }
+    return null;
+  }
+
   getLocalTeamIndex(): number | null {
     return this.localTeamIndex;
   }
@@ -516,6 +551,7 @@ export class RemoteMatchView implements MatchView {
     const prevEmberPos = interpolate ? snapshotPositions(this.fireEmbers) : null;
     const prevGasPos = interpolate ? snapshotPositions(this.gasClouds) : null;
     const prevCritterPos = interpolate ? snapshotPositions(this.activeCritters) : null;
+    const prevDisasterPos = interpolate ? snapshotPositions(this.activeDisasters) : null;
 
     this.phase = snapshot.phase;
     this.roundNumber = snapshot.roundNumber;
@@ -550,6 +586,7 @@ export class RemoteMatchView implements MatchView {
     this.fireEmbers = snapshot.fireEmbers.map(cloneFireEmber);
     this.gasClouds = snapshot.gasClouds.map(cloneGasCloud);
     this.activeCritters = snapshot.critters.map(cloneCritter);
+    this.activeDisasters = snapshot.disasters.map(cloneDisaster);
 
     this.activeTeamIndex = snapshot.activeTeamIndex;
     this.activeUnitId = snapshot.activeUnitId;
@@ -619,5 +656,6 @@ export class RemoteMatchView implements MatchView {
     this.fireEmberTracks = buildTracksAndInitializePos(this.fireEmbers, prevEmberPos);
     this.gasCloudTracks = buildTracksAndInitializePos(this.gasClouds, prevGasPos);
     this.critterTracks = buildTracksAndInitializePos(this.activeCritters, prevCritterPos);
+    this.disasterTracks = buildTracksAndInitializePos(this.activeDisasters, prevDisasterPos);
   }
 }

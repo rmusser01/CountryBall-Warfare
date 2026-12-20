@@ -6,6 +6,7 @@ import {
   GRID_X,
   GRID_Z,
   VoxelMaterial,
+  type DisasterState,
   type MatchConfig,
   type MatchView,
 } from '../../src/sim/game/Types';
@@ -689,6 +690,7 @@ describe('HybridCamera', () => {
       fireEmbers: engine.fireEmbers,
       gasClouds: engine.gasClouds,
       activeCritters: engine.activeCritters,
+      activeDisasters: engine.activeDisasters,
       activeTeamIndex: engine.activeTeamIndex,
       activeUnitId: engine.activeUnitId,
       turnTimer: engine.turnTimer,
@@ -718,6 +720,7 @@ describe('HybridCamera', () => {
       getHazardFocusPoint: () => engine.getHazardFocusPoint(),
       getControlledCritter: () => engine.getControlledCritter(),
       getCritterFocusPoint: () => engine.getCritterFocusPoint(),
+      getDisasterFocusPoint: () => engine.getDisasterFocusPoint(),
       validateTeleportTarget: (hp, hn, vt) => engine.validateTeleportTarget(hp, hn, vt),
       getLocalTeamIndex: () => 1,
       isLocalPlayerControllingTurn: () => false,
@@ -795,6 +798,226 @@ describe('HybridCamera', () => {
         hybrid.update(cam, engine, grid, 1 / 60);
       }
       expect(cam.position.distanceTo(held)).toBeLessThan(0.01);
+    });
+  });
+
+  describe('Wave 4 disaster camera focus & meteor exclusion', () => {
+    function makeDisaster(overrides: Partial<DisasterState>): DisasterState {
+      return {
+        id: 'd_cam_1',
+        kind: 'obelisk',
+        ownerId: 't0_u0',
+        ownerTeamIndex: 0,
+        phase: 'falling',
+        timer: 0,
+        age: 0.1,
+        target: { x: 96, y: 15, z: 96 },
+        pos: { x: 96, y: 30, z: 96 },
+        vel: { x: 0, y: -30, z: 0 },
+        slamsLeft: 6,
+        tickTimer: 0,
+        meteorsLeft: 0,
+        meteorTargets: [],
+        remainingCap: {},
+        burnCooldowns: {},
+        carveFloorY: 0,
+        ...overrides,
+      };
+    }
+
+    it('excludes isMeteor projectiles from projectile centroid and pulls back onto island center during meteor_barrage', () => {
+      const grid = createFlatGrid(14);
+      const engine = new MatchEngine(createTestConfig(), grid);
+      engine.phase = 'RESOLVING';
+      engine.projectiles.push(
+        {
+          id: 'm1',
+          weaponId: 'meteor_barrage',
+          ownerId: 't0_u0',
+          pos: { x: 118, y: 40, z: 118 },
+          vel: { x: 0, y: -30, z: 0 },
+          fuse: 8,
+          age: 0.2,
+          bounces: false,
+          windFactor: 0,
+          blastRadius: 4.5,
+          maxDamage: 45,
+          isMeteor: true,
+        },
+        {
+          id: 'm2',
+          weaponId: 'meteor_barrage',
+          ownerId: 't0_u0',
+          pos: { x: 120, y: 38, z: 120 },
+          vel: { x: 0, y: -30, z: 0 },
+          fuse: 8,
+          age: 0.3,
+          bounces: false,
+          windFactor: 0,
+          blastRadius: 4.5,
+          maxDamage: 45,
+          isMeteor: true,
+        },
+      );
+      (engine.activeDisasters as unknown as DisasterState[]).push(
+        makeDisaster({
+          id: 'd_barrage',
+          kind: 'meteor_barrage',
+          phase: 'barrage',
+          target: { x: 64, y: 18, z: 64 },
+          pos: { x: 64, y: 18, z: 64 },
+          meteorsLeft: 8,
+        }),
+      );
+
+      const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+      const hybrid = new HybridCamera();
+      hybrid.recenter({ x: 24, y: 16, z: 24 });
+      hybrid.zoom(-35); // zoom close first (~37v) so we can verify pull-back during barrage
+      hybrid.update(cam, null, grid, 0.016);
+      const startDist = cam.position.distanceTo(new THREE.Vector3(24, 16, 24));
+      expect(startDist).toBeLessThan(50);
+
+      for (let i = 0; i < 120; i++) {
+        hybrid.update(cam, engine, grid, 1 / 60);
+      }
+
+      // Camera looks at island center (64, 18, 64), NOT whipped to corner meteors (119, 39, 119)
+      const islandCenter = new THREE.Vector3(64, 18, 64);
+      const centerOnScreen = onScreen(cam, islandCenter);
+      expect(Math.abs(centerOnScreen.x)).toBeLessThan(0.15);
+      expect(Math.abs(centerOnScreen.y)).toBeLessThan(0.15);
+
+      // Camera pulled back smoothly toward >= setupDistance * 0.95 (~87.4)
+      expect(cam.position.distanceTo(islandCenter)).toBeGreaterThan(80);
+    });
+
+    it('restores camera zoom distance after meteor_barrage ends and cancels restoration on manual zoom', () => {
+      const grid = createFlatGrid(14);
+      const engine = new MatchEngine(createTestConfig(), grid);
+      engine.phase = 'RESOLVING';
+      const mutableDisasters = engine.activeDisasters as unknown as DisasterState[];
+      mutableDisasters.push(
+        makeDisaster({
+          id: 'd_barrage_restore',
+          kind: 'meteor_barrage',
+          phase: 'barrage',
+          target: { x: 64, y: 18, z: 64 },
+          pos: { x: 64, y: 18, z: 64 },
+          meteorsLeft: 4,
+        }),
+      );
+
+      const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+      const hybrid = new HybridCamera();
+      hybrid.recenter({ x: 64, y: 18, z: 64 });
+      hybrid.zoom(-32); // distance = 72 - 32 = 40
+      hybrid.update(cam, null, grid, 0.016);
+      const islandCenter = new THREE.Vector3(64, 18, 64);
+      expect(cam.position.distanceTo(islandCenter)).toBeCloseTo(40, 1);
+
+      // During meteor_barrage, camera pulls out toward ~87.4
+      for (let i = 0; i < 120; i++) {
+        hybrid.update(cam, engine, grid, 1 / 60);
+      }
+      expect(cam.position.distanceTo(islandCenter)).toBeGreaterThan(80);
+
+      // Barrage finishes -> camera smoothly restores back to pre-barrage distance (40)
+      mutableDisasters.length = 0;
+      engine.phase = 'ACTING';
+      const active = engine.getActiveUnit()!;
+      active.pos = { x: 64, y: 18, z: 64 };
+      for (let i = 0; i < 180; i++) {
+        hybrid.update(cam, engine, grid, 1 / 60);
+      }
+      expect(cam.position.distanceTo(islandCenter)).toBeCloseTo(40, 0);
+
+      // Repeat barrage, then cancel restoration mid-return with manual zoom()
+      engine.phase = 'RESOLVING';
+      mutableDisasters.push(
+        makeDisaster({
+          id: 'd_barrage_cancel',
+          kind: 'meteor_barrage',
+          phase: 'barrage',
+          target: { x: 64, y: 18, z: 64 },
+          pos: { x: 64, y: 18, z: 64 },
+          meteorsLeft: 4,
+        }),
+      );
+      for (let i = 0; i < 120; i++) {
+        hybrid.update(cam, engine, grid, 1 / 60);
+      }
+      expect(cam.position.distanceTo(islandCenter)).toBeGreaterThan(80);
+
+      mutableDisasters.length = 0;
+      engine.phase = 'ACTING';
+      hybrid.update(cam, engine, grid, 1 / 60);
+      // User manually zooms out/in -> must cancel restoration and hold user's chosen zoom
+      hybrid.zoom(10);
+      hybrid.update(cam, engine, grid, 1 / 60);
+      const manualDist = cam.position.distanceTo(islandCenter);
+      for (let i = 0; i < 120; i++) {
+        hybrid.update(cam, engine, grid, 1 / 60);
+      }
+      expect(cam.position.distanceTo(islandCenter)).toBeCloseTo(manualDist, 1);
+    });
+
+    it('tracks visible disaster focus point during RESOLVING and respects Fog gating on hidden enemy disasters', () => {
+      const grid = createFlatGrid(14);
+      const engine = new MatchEngine(createTestConfig(), grid);
+      engine.phase = 'RESOLVING';
+      (engine.activeDisasters as unknown as DisasterState[]).push(
+        makeDisaster({
+          id: 'd_bomb_vis',
+          kind: 'bomb_500kg',
+          phase: 'embedded',
+          pos: { x: 96, y: 16, z: 96 },
+          target: { x: 96, y: 16, z: 96 },
+        }),
+      );
+
+      const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+      const hybrid = new HybridCamera();
+      hybrid.recenter({ x: 30, y: 16, z: 30 });
+      hybrid.update(cam, null, grid, 0.016);
+      const startPos = cam.position.clone();
+
+      for (let i = 0; i < 60; i++) {
+        hybrid.update(cam, engine, grid, 1 / 60);
+      }
+      expect(cam.position.distanceTo(startPos)).toBeGreaterThan(25);
+
+      // Fog of War: hidden enemy disaster must NOT pull the camera
+      const fogConfig = createTestConfig();
+      fogConfig.fogOfWar = true;
+      fogConfig.fogVisionRadius = 15;
+      fogConfig.teams[1].isCpu = true;
+      const fogEngine = new MatchEngine(fogConfig, grid);
+      fogEngine.units[0].pos = { x: 30, y: 16, z: 30 };
+      fogEngine.units[1].pos = { x: 96, y: 16, z: 96 };
+      fogEngine.fog.update(fogEngine.units, fogEngine.projectiles, fogEngine.waterLevel, 0);
+      fogEngine.phase = 'RESOLVING';
+      (fogEngine.activeDisasters as unknown as DisasterState[]).push(
+        makeDisaster({
+          id: 'd_enemy_hidden',
+          kind: 'bomb_500kg',
+          ownerId: 't1_u0',
+          ownerTeamIndex: 1,
+          phase: 'embedded',
+          pos: { x: 96, y: 16, z: 96 },
+          target: { x: 96, y: 16, z: 96 },
+        }),
+      );
+
+      const fogCam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+      const fogHybrid = new HybridCamera();
+      fogHybrid.recenter({ x: 30, y: 16, z: 30 });
+      fogHybrid.update(fogCam, fogEngine, grid, 0.016);
+      const fogStart = fogCam.position.clone();
+      for (let i = 0; i < 40; i++) {
+        fogHybrid.update(fogCam, fogEngine, grid, 1 / 60);
+      }
+      expect(fogCam.position.distanceTo(fogStart)).toBeLessThan(1.0);
     });
   });
 });

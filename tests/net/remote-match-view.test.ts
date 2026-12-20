@@ -23,6 +23,7 @@ import {
   FIXED_DT,
   VoxelMaterial,
   type CrateState,
+  type DisasterState,
   type FireEmberState,
   type GasCloudState,
   type MatchConfig,
@@ -150,6 +151,7 @@ function makeSnapshot(overrides: Partial<FilteredMatchSnapshot> = {}): FilteredM
     fireEmbers: [],
     gasClouds: [],
     critters: [],
+    disasters: [],
     activeTeamIndex: 0,
     activeUnitId: 't0_u0',
     turnTimer: 40,
@@ -1119,6 +1121,7 @@ describe('NetworkClient', () => {
         crateIntervalTurns: 0,
         fogOfWar: true,
         fogVisionRadius: 30,
+        superWeapons: 'crates',
       },
       customMapSummary: null,
       teamSlots: [
@@ -1530,6 +1533,102 @@ describe('LocalMatchSession', () => {
       events: [],
     });
     expect(view.getHazardFocusPoint()!.x).toBe(17);
+  });
+
+  it('syncs activeDisasters with cloned vectors, clears on reset, and resolves getDisasterFocusPoint() priority', () => {
+    const makeD = (overrides: Partial<DisasterState>): DisasterState => ({
+      id: 'd1',
+      kind: 'obelisk',
+      ownerId: 't0_u0',
+      ownerTeamIndex: 0,
+      phase: 'falling',
+      timer: 0,
+      age: 0.1,
+      target: { x: 20, y: 12, z: 20 },
+      pos: { x: 20, y: 28, z: 20 },
+      vel: { x: 0, y: -30, z: 0 },
+      slamsLeft: 6,
+      tickTimer: 0,
+      meteorsLeft: 0,
+      meteorTargets: [],
+      remainingCap: {},
+      burnCooldowns: {},
+      carveFloorY: 0,
+      ...overrides,
+    });
+
+    const grid = makeFlatGrid(64, 32, 64, 12);
+    const view = new RemoteMatchView();
+    const obelisk = makeD({ id: 'd_ob', kind: 'obelisk', pos: { x: 22, y: 26, z: 22 } });
+    view.applyMatchInit(makeRleMatchInit(grid, makeSnapshot({ disasters: [obelisk] }), { snapshotTick: 10 }));
+
+    expect(view.activeDisasters).toHaveLength(1);
+    // Cloned vectors — mutating input must not mutate view state
+    obelisk.pos.x = 999;
+    expect(view.activeDisasters[0].pos.x).toBe(22);
+    expect(view.getDisasterFocusPoint()).toEqual({ x: 22, y: 26, z: 22 });
+
+    // Priority: bomb_500kg > orbital_laser > obelisk > meteor_barrage > earthquake (null)
+    view.applyTick({
+      type: 'match_tick',
+      tick: 11,
+      snapshot: makeSnapshot({
+        disasters: [
+          makeD({ id: 'd_eq', kind: 'earthquake', phase: 'quake', pos: { x: 10, y: 12, z: 10 } }),
+          makeD({ id: 'd_mb', kind: 'meteor_barrage', phase: 'barrage', pos: { x: 32, y: 18, z: 32 } }),
+          makeD({ id: 'd_ob', kind: 'obelisk', pos: { x: 22, y: 20, z: 22 } }),
+          makeD({ id: 'd_ls', kind: 'orbital_laser', phase: 'beam', pos: { x: 30, y: 15, z: 30 } }),
+          makeD({ id: 'd_bm', kind: 'bomb_500kg', phase: 'embedded', pos: { x: 44, y: 13, z: 44 } }),
+        ],
+      }),
+      events: [],
+    });
+    expect(view.getDisasterFocusPoint()).toEqual({ x: 44, y: 13, z: 44 });
+
+    // Without bomb -> orbital_laser wins
+    view.applyTick({
+      type: 'match_tick',
+      tick: 12,
+      snapshot: makeSnapshot({
+        disasters: [
+          makeD({ id: 'd_ob', kind: 'obelisk', pos: { x: 22, y: 20, z: 22 } }),
+          makeD({ id: 'd_ls', kind: 'orbital_laser', phase: 'beam', pos: { x: 30, y: 15, z: 30 } }),
+        ],
+      }),
+      events: [],
+    });
+    expect(view.getDisasterFocusPoint()).toEqual({ x: 30, y: 15, z: 30 });
+
+    // Only meteor_barrage -> island center
+    view.applyTick({
+      type: 'match_tick',
+      tick: 13,
+      snapshot: makeSnapshot({
+        disasters: [
+          makeD({ id: 'd_mb', kind: 'meteor_barrage', phase: 'barrage', pos: { x: 5, y: 18, z: 5 } }),
+        ],
+      }),
+      events: [],
+    });
+    expect(view.getDisasterFocusPoint()).toEqual({ x: 32, y: 18, z: 32 });
+
+    // Only earthquake -> null
+    view.applyTick({
+      type: 'match_tick',
+      tick: 14,
+      snapshot: makeSnapshot({
+        disasters: [
+          makeD({ id: 'd_eq', kind: 'earthquake', phase: 'quake', pos: { x: 32, y: 12, z: 32 } }),
+        ],
+      }),
+      events: [],
+    });
+    expect(view.getDisasterFocusPoint()).toBeNull();
+
+    // Reset via applyMatchInit clears disasters
+    view.applyMatchInit(makeRleMatchInit(grid, makeSnapshot({ disasters: [] }), { snapshotTick: 0 }));
+    expect(view.activeDisasters).toHaveLength(0);
+    expect(view.getDisasterFocusPoint()).toBeNull();
   });
 
 });

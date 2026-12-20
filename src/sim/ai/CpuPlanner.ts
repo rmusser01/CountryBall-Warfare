@@ -213,8 +213,10 @@ const SUPER_WEAPON_IDS: readonly WeaponId[] = [
 interface PlacementSuperSpec {
   id: SuperStrikeWeaponId;
   damageRadius: number;
-  /** Laser burns a vertical column: measure horizontally. Others are spherical blasts. */
+  /** Laser burns a vertical column: measure horizontally for both hits and safety. */
   horizontal: boolean;
+  /** True when the strike descends through a full vertical column (obelisk, laser): measure self/ally safety horizontally. */
+  horizontalSafety: boolean;
   selfMinDist: number;
   baseScore: number;
   expectedDamage: (dist: number, damageRadius: number) => number;
@@ -225,6 +227,7 @@ const PLACEMENT_SUPERS: readonly PlacementSuperSpec[] = [
     id: 'obelisk',
     damageRadius: getExplosionDamageRadius(WEAPONS.obelisk.blastRadius),
     horizontal: false,
+    horizontalSafety: true,
     selfMinDist: 10,
     baseScore: 85,
     expectedDamage: () => 75,
@@ -233,6 +236,7 @@ const PLACEMENT_SUPERS: readonly PlacementSuperSpec[] = [
     id: 'orbital_laser',
     damageRadius: WEAPONS.orbital_laser.blastRadius + LASER_DAMAGE_MARGIN,
     horizontal: true,
+    horizontalSafety: true,
     selfMinDist: 10,
     baseScore: 82,
     expectedDamage: () => 60,
@@ -241,6 +245,7 @@ const PLACEMENT_SUPERS: readonly PlacementSuperSpec[] = [
     id: 'bomb_500kg',
     damageRadius: getExplosionDamageRadius(WEAPONS.bomb_500kg.blastRadius),
     horizontal: false,
+    horizontalSafety: false,
     selfMinDist: 18,
     baseScore: 92,
     expectedDamage: (dist, r) => 100 * (1 - DAMAGE_FALLOFF_FACTOR * Math.min(1, dist / r)),
@@ -1132,7 +1137,7 @@ export class CpuPlanner {
     // Placement supers: Obelisk, Orbital Laser, 500KG Bomb
     for (const spec of PLACEMENT_SUPERS) {
       if (team.ammo[spec.id] <= 0) continue;
-      const best = this.findBestPlacementTarget(active, spec, enemies, allies);
+      const best = this.findBestPlacementTarget(engine, active, spec, enemies, allies);
       if (best) candidates.push(makeCandidate(spec.id, best.score, best.target));
     }
 
@@ -1183,8 +1188,9 @@ export class CpuPlanner {
     return expectedDamage >= SUPER_MIN_EXPECTED_DAMAGE || targetsHit >= SUPER_MIN_TARGETS_HIT;
   }
 
-  /** Best safe target (a visible enemy, or the centroid of an enemy cluster) for a placement super. */
+  /** Best safe target (a visible enemy, pairwise midpoint, or enemy-cluster centroid) for a placement super. */
   private findBestPlacementTarget(
+    engine: MatchEngine,
     active: UnitState,
     spec: PlacementSuperSpec,
     enemies: UnitState[],
@@ -1192,14 +1198,32 @@ export class CpuPlanner {
   ): { target: Vec3; score: number } | null {
     const distTo = (target: Vec3, unit: UnitState): number =>
       spec.horizontal ? horizontalDistance(target, unit.pos) : distanceToUnitCapsule(target, unit);
+    const safetyDistTo = (target: Vec3, unit: UnitState): number =>
+      spec.horizontalSafety ? horizontalDistance(target, unit.pos) : distanceToUnitCapsule(target, unit);
 
-    const targets: Vec3[] = [];
-    for (const enemy of enemies) {
-      targets.push({ ...enemy.pos });
-      const cluster = enemies.filter((e) => distTo(enemy.pos, e) <= spec.damageRadius);
-      if (cluster.length >= 2) {
+    const rawTargets: Vec3[] = [];
+    const clusterRadius = spec.damageRadius * 2;
+    for (let i = 0; i < enemies.length; i++) {
+      const enemy = enemies[i];
+      rawTargets.push({ ...enemy.pos });
+
+      // Pairwise midpoints catch enemy pairs spaced between R and 2R apart.
+      for (let j = i + 1; j < enemies.length; j++) {
+        const other = enemies[j];
+        if (distTo(enemy.pos, other) <= clusterRadius) {
+          rawTargets.push({
+            x: (enemy.pos.x + other.pos.x) * 0.5,
+            y: (enemy.pos.y + other.pos.y) * 0.5,
+            z: (enemy.pos.z + other.pos.z) * 0.5,
+          });
+        }
+      }
+
+      // Multi-enemy cluster centroid within 2R (pairs are already covered above).
+      const cluster = enemies.filter((e) => distTo(enemy.pos, e) <= clusterRadius);
+      if (cluster.length >= 3) {
         const n = cluster.length;
-        targets.push({
+        rawTargets.push({
           x: cluster.reduce((s, e) => s + e.pos.x, 0) / n,
           y: cluster.reduce((s, e) => s + e.pos.y, 0) / n,
           z: cluster.reduce((s, e) => s + e.pos.z, 0) / n,
@@ -1208,12 +1232,17 @@ export class CpuPlanner {
     }
 
     let best: { target: Vec3; score: number; expected: number } | null = null;
-    for (const target of targets) {
-      const selfDist = spec.horizontal
+    for (const raw of rawTargets) {
+      // Reject water/void columns and snap Y to the real impact surface before safety and damage checks.
+      const surfY = engine.grid.getSurfaceY(raw.x, raw.z);
+      if (surfY < engine.waterLevel) continue;
+      const target: Vec3 = { x: raw.x, y: surfY + 1, z: raw.z };
+
+      const selfDist = spec.horizontalSafety
         ? horizontalDistance(active.pos, target)
         : distance3(active.pos, target);
-      if (selfDist < spec.selfMinDist) continue;
-      if (allies.some((ally) => distTo(target, ally) <= spec.damageRadius)) continue;
+      if (selfDist <= spec.selfMinDist) continue;
+      if (allies.some((ally) => safetyDistTo(target, ally) <= spec.damageRadius)) continue;
 
       let hits = 0;
       let expected = 0;
@@ -2866,13 +2895,17 @@ export class CpuPlanner {
       this.bestCandidate && this.bestScore > 0 ? this.bestCandidate : null;
 
     // Never pop Overcharge without a viable offensive follow-up, when defensive Freeze is preferred,
-    // or when the best offensive move is pure-knockback Poke (0 damage).
+    // or when the best offensive move does not benefit from damageMultiplier (Poke, Tremor, Fallout Surge).
     if (selected && selected.weaponId === 'double_damage') {
       const defensiveFreezePreferred =
         this.canUseDefensiveFreeze(engine, active) &&
         this.bestOffensiveScore < DEFENSIVE_FREEZE_MIN_OFFENSIVE_SCORE;
-      const pokeOnly = this.bestOffensiveCandidate?.weaponId === 'poke';
-      if (this.bestOffensiveScore <= 0 || defensiveFreezePreferred || pokeOnly) {
+      const bestOffWeapon = this.bestOffensiveCandidate?.weaponId;
+      const nonDamagingFollowUp =
+        bestOffWeapon === 'poke' ||
+        bestOffWeapon === 'earthquake' ||
+        bestOffWeapon === 'nuke';
+      if (this.bestOffensiveScore <= 0 || defensiveFreezePreferred || nonDamagingFollowUp) {
         const lowGravCand = this.candidateQueue.find((c) => c.weaponId === 'low_gravity') ?? null;
         if (lowGravCand && !defensiveFreezePreferred) {
           selected = lowGravCand;

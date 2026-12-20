@@ -239,6 +239,7 @@ function makeRoomState(overrides: Partial<RoomStatePayload> = {}): RoomStatePayl
       crateIntervalTurns: 2,
       fogOfWar: true,
       fogVisionRadius: 30,
+      superWeapons: 'crates',
     },
     customMapSummary: null,
     teamSlots: [
@@ -922,6 +923,42 @@ describe('LobbyOverlay', () => {
         lobby.setShowOthersMedia(false);
         expect(parent.find((el) => el.getAttribute('aria-label') === "Show other players' pictures and sounds")!.checked).toBe(false);
       });
+    });
+    it('exposes Super Weapons controls for host and summary row for guest', () => {
+      const parent = new FakeElement('div');
+      const cbs = makeCallbacks();
+      const lobby = new LobbyOverlay(parent as unknown as HTMLElement, cbs);
+      lobby.show();
+
+      // Host view
+      const hostRoom = makeRoomState();
+      lobby.syncRoomState(hostRoom, 'p1');
+      const cratesBtn = parent.find((el) => el.dataset.superWeapons === 'crates')!;
+      const sandboxBtn = parent.find((el) => el.dataset.superWeapons === 'sandbox')!;
+      const offBtn = parent.find((el) => el.dataset.superWeapons === 'off')!;
+      expect(cratesBtn).toBeDefined();
+      expect(sandboxBtn).toBeDefined();
+      expect(offBtn).toBeDefined();
+      expect(cratesBtn.classList.contains('active')).toBe(true);
+
+      sandboxBtn.click();
+      expect(sandboxBtn.blurCount).toBe(1);
+      expect(cbs.onUpdateConfig).toHaveBeenCalledWith({ superWeapons: 'sandbox' });
+
+      // Non-host (guest) summary view
+      const guestRoom = makeRoomState({
+        configSummary: {
+          ...makeRoomState().configSummary,
+          superWeapons: 'sandbox',
+        },
+      });
+      lobby.syncRoomState(guestRoom, 'p2');
+      const rows = parent.findAll((el) => el.classList.contains('lobby-summary-row'));
+      const superRow = rows.find((r) => r.textContent.includes('Super Weapons'));
+      expect(superRow).toBeDefined();
+      expect(superRow!.textContent).toContain('Sandbox');
+
+      lobby.dispose();
     });
   });
 });

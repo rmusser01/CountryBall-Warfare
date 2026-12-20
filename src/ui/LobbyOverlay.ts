@@ -24,6 +24,7 @@ import {
   type IslandPreset,
   type MapSizeId,
   type NationShape,
+  type SuperWeaponMode,
   GRAVE_STYLES,
   LOSER_SOUNDS,
   VICTORY_SOUNDS,
@@ -92,6 +93,22 @@ const FOG_VISION_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
   { value: 22, label: 'Tight' },
   { value: 30, label: 'Standard' },
   { value: 40, label: 'Wide' },
+];
+
+const SUPER_WEAPON_OPTIONS: ReadonlyArray<{
+  value: SuperWeaponMode;
+  label: string;
+  title: string;
+  ariaLabel?: string;
+}> = [
+  { value: 'crates', label: 'Rare Crates', title: 'Super weapons drop from rare supply crates' },
+  { value: 'off', label: 'Off', title: 'Disable super weapons' },
+  {
+    value: 'sandbox',
+    label: 'Sandbox',
+    title: 'Start with 1 of each super weapon',
+    ariaLabel: 'Sandbox — Start with 1 of each super weapon',
+  },
 ];
 
 const SHAPE_BADGES: Partial<Record<NationShape, string>> = {
@@ -200,6 +217,10 @@ function decodeSlotController(value: string): RoomTeamSlotConfig {
 function getVisionLabel(radius: number): string {
   const found = FOG_VISION_OPTIONS.find((o) => o.value === radius);
   return found ? found.label : `${radius}m`;
+}
+
+function formatSuperWeaponsLabel(mode: SuperWeaponMode): string {
+  return SUPER_WEAPON_OPTIONS.find((o) => o.value === mode)?.label ?? 'Rare Crates';
 }
 
 function buildInviteUrl(roomCode: string): string {
@@ -1254,6 +1275,36 @@ export class LobbyOverlay {
     visionField.appendChild(visionGroup);
     section.appendChild(visionField);
 
+    // Super Weapons
+    const superField = document.createElement('div');
+    superField.className = 'setup-field';
+    const superLabel = document.createElement('span');
+    superLabel.className = 'setup-label';
+    superLabel.textContent = 'Super Weapons';
+    const superGroup = document.createElement('div');
+    superGroup.className = 'pill-group';
+    for (const opt of SUPER_WEAPON_OPTIONS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.textContent = opt.label;
+      btn.dataset.superWeapons = opt.value;
+      btn.title = opt.title;
+      if (opt.ariaLabel) {
+        btn.setAttribute('aria-label', opt.ariaLabel);
+      }
+      btn.classList.toggle('active', cfg.superWeapons === opt.value);
+      btn.addEventListener('click', (e) => {
+        blurTarget(e);
+        if (cfg.superWeapons === opt.value) return;
+        this.callbacks.onUpdateConfig({ superWeapons: opt.value });
+      });
+      superGroup.appendChild(btn);
+    }
+    superField.appendChild(superLabel);
+    superField.appendChild(superGroup);
+    section.appendChild(superField);
+
     // Team Count (2 / 3 / 4)
     const teamCountField = document.createElement('div');
     teamCountField.className = 'setup-field';
@@ -1353,6 +1404,7 @@ export class LobbyOverlay {
           : 'Off',
       ],
       ['Fog of War', cfg.fogOfWar ? `On (${getVisionLabel(cfg.fogVisionRadius)})` : 'Off'],
+      ['Super Weapons', formatSuperWeaponsLabel(cfg.superWeapons)],
       ['Teams', `${room.teamSlots.length}`],
     );
 

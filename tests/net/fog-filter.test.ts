@@ -12,6 +12,7 @@ import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
   FIXED_DT,
   VoxelMaterial,
+  type DisasterState,
   type FireEmberState,
   type GasCloudState,
   type MatchConfig,
@@ -734,5 +735,151 @@ describe('radar scan snapshot', () => {
     expect(json).not.toContain('"bearing"');
     expect(json).not.toContain('"pings"');
     expect(buildTeamSnapshot(engine, -1).radarScan).toBeNull();
+  });
+});
+
+describe('Wave 4 disaster Fog filtering', () => {
+  function makeDisaster(overrides: Partial<DisasterState>): DisasterState {
+    return {
+      id: 'd_1',
+      kind: 'obelisk',
+      ownerId: 't1_u0',
+      ownerTeamIndex: 1,
+      phase: 'falling',
+      timer: 0,
+      age: 0.2,
+      target: { x: 100, y: 17, z: 100 },
+      pos: { x: 100, y: 40, z: 100 },
+      vel: { x: 0, y: -30, z: 0 },
+      slamsLeft: 6,
+      tickTimer: 0,
+      meteorsLeft: 0,
+      meteorTargets: [],
+      remainingCap: {},
+      burnCooldowns: {},
+      carveFloorY: 0,
+      ...overrides,
+    };
+  }
+
+  it('filters unseen enemy disasters, keeps own/visible/earthquake/meteor_barrage, and strips remainingCap/burnCooldowns under Fog', () => {
+    const engine = makeFogEngine(true);
+    const team0Unit = engine.units.find((u) => u.teamIndex === 0)!;
+    const team1Unit = engine.units.find((u) => u.teamIndex === 1)!;
+    engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
+
+    const visiblePos = { x: 26, y: 17, z: 25 };
+    const hiddenPos = { x: 100, y: 17, z: 100 };
+
+    const mutableDisasters = engine.activeDisasters as unknown as DisasterState[];
+    mutableDisasters.push(
+      makeDisaster({
+        id: 'd_enemy_hidden',
+        kind: 'obelisk',
+        ownerId: team1Unit.id,
+        ownerTeamIndex: 1,
+        target: { ...hiddenPos },
+        pos: { x: 100, y: 42, z: 100 },
+      }),
+      makeDisaster({
+        id: 'd_enemy_visible_target',
+        kind: 'orbital_laser',
+        ownerId: team1Unit.id,
+        ownerTeamIndex: 1,
+        phase: 'beam',
+        target: { ...visiblePos },
+        pos: { ...hiddenPos },
+        remainingCap: { [team1Unit.id]: 73, [team0Unit.id]: 60 },
+        burnCooldowns: { [team1Unit.id]: 0.2 },
+      }),
+      makeDisaster({
+        id: 'd_own_far',
+        kind: 'bomb_500kg',
+        ownerId: team0Unit.id,
+        ownerTeamIndex: 0,
+        phase: 'beacon',
+        target: { ...hiddenPos },
+        pos: { ...hiddenPos },
+        remainingCap: { [team1Unit.id]: 50 },
+      }),
+      makeDisaster({
+        id: 'd_quake',
+        kind: 'earthquake',
+        ownerId: team1Unit.id,
+        ownerTeamIndex: 1,
+        phase: 'quake',
+        target: { x: 64, y: 17, z: 64 },
+        pos: { x: 64, y: 17, z: 64 },
+      }),
+      makeDisaster({
+        id: 'd_meteors',
+        kind: 'meteor_barrage',
+        ownerId: team1Unit.id,
+        ownerTeamIndex: 1,
+        phase: 'barrage',
+        target: { x: 64, y: 17, z: 64 },
+        pos: { x: 64, y: 18, z: 64 },
+        meteorsLeft: 5,
+        meteorTargets: [{ x: 100, y: 17, z: 100 }],
+      }),
+    );
+
+    const snap = buildTeamSnapshot(engine, 0);
+    expect(snap.disasters.map((d) => d.id).sort()).toEqual([
+      'd_enemy_visible_target',
+      'd_meteors',
+      'd_own_far',
+      'd_quake',
+    ]);
+
+    const visLaser = snap.disasters.find((d) => d.id === 'd_enemy_visible_target')!;
+    expect(visLaser.remainingCap).toEqual({});
+    expect(visLaser.burnCooldowns).toEqual({});
+
+    const ownBomb = snap.disasters.find((d) => d.id === 'd_own_far')!;
+    expect(ownBomb.remainingCap).toEqual({});
+    // Ensure hidden enemy unitId doesn't leak via remainingCap/burnCooldowns
+    expect(JSON.stringify(visLaser.remainingCap)).not.toContain(team1Unit.id);
+    expect(JSON.stringify(visLaser.burnCooldowns)).not.toContain(team1Unit.id);
+    expect(JSON.stringify(ownBomb.remainingCap)).not.toContain(team1Unit.id);
+
+    // Passes wire validation
+    const parsed = parseServerMessage(
+      JSON.stringify({ type: 'match_tick', tick: 2, snapshot: snap, events: [] }),
+    );
+    expect(parsed.ok).toBe(true);
+  });
+
+  it('applies exact Fog gating to all 6 Wave 4 SimEvents', () => {
+    const engine = makeFogEngine(true);
+    engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
+
+    const visiblePos = { x: 26, y: 17, z: 25 };
+    const hiddenPos = { x: 100, y: 17, z: 100 };
+
+    const events: SimEvent[] = [
+      { type: 'DISASTER_WARNING', kind: 'obelisk', pos: { ...hiddenPos }, ownerTeamIndex: 0 }, // own -> keep
+      { type: 'DISASTER_WARNING', kind: 'obelisk', pos: { ...hiddenPos }, ownerTeamIndex: 1 }, // enemy hidden -> drop
+      { type: 'DISASTER_WARNING', kind: 'bomb_500kg', pos: { ...visiblePos }, ownerTeamIndex: 1 }, // enemy visible -> keep
+      { type: 'OBELISK_SLAM', pos: { ...hiddenPos } }, // hidden -> drop
+      { type: 'OBELISK_SLAM', pos: { ...visiblePos } }, // visible -> keep
+      { type: 'LASER_TICK', pos: { ...hiddenPos }, topY: 17 }, // hidden -> drop
+      { type: 'LASER_TICK', pos: { ...visiblePos }, topY: 17 }, // visible -> keep
+      { type: 'BOMB_EMBEDDED', pos: { ...hiddenPos } }, // hidden -> drop
+      { type: 'BOMB_EMBEDDED', pos: { ...visiblePos } }, // visible -> keep
+      { type: 'EARTHQUAKE_TICK', intensity: 1 }, // island-wide -> keep
+      { type: 'NUKE_DETONATED', waterLevel: 9.5, teamIndex: 1 }, // island-wide -> keep
+    ];
+
+    const filtered = filterTeamEvents(engine, events, 0);
+    expect(filtered).toEqual([
+      { type: 'DISASTER_WARNING', kind: 'obelisk', pos: { ...hiddenPos }, ownerTeamIndex: 0 },
+      { type: 'DISASTER_WARNING', kind: 'bomb_500kg', pos: { ...visiblePos }, ownerTeamIndex: 1 },
+      { type: 'OBELISK_SLAM', pos: { ...visiblePos } },
+      { type: 'LASER_TICK', pos: { ...visiblePos }, topY: 17 },
+      { type: 'BOMB_EMBEDDED', pos: { ...visiblePos } },
+      { type: 'EARTHQUAKE_TICK', intensity: 1 },
+      { type: 'NUKE_DETONATED', waterLevel: 9.5, teamIndex: 1 },
+    ]);
   });
 });

@@ -14,6 +14,7 @@ import {
 } from './net/Protocol';
 import { RemoteMatchView } from './net/RemoteMatchView';
 import { CountryballMesh } from './render/CountryballMesh';
+import { createCountryPreview } from './render/CountryPreview';
 import { DioramaScene } from './render/DioramaScene';
 import { EditorRenderer } from './render/EditorRenderer';
 import { EffectsRenderer } from './render/EffectsRenderer';
@@ -50,11 +51,13 @@ import { hasRoofOverhead, VoxelGrid } from './sim/voxel/VoxelGrid';
 import { CustomMapStore, generateMapId, slugifyMapName } from './storage/CustomMapStore';
 import { MapLibrary } from './storage/MapLibrary';
 import { TeamLibrary } from './storage/TeamLibrary';
+import { CountryLibrary } from './storage/CountryLibrary';
+import { registerCustomNations, setHiddenCustomFlags } from './sim/game/Roster';
 import { prepareClip, recordClip, canRecord } from './audio/ClipPrep';
 import { preparePicture } from './ui/PicturePrep';
 import { loadPlayerName } from './storage/PlayerName';
 import { loadShowOthersMedia, saveShowOthersMedia } from './storage/MediaPrefs';
-import { visibleMedia } from './ui/teamMedia';
+import { visibleCustomNations, visibleMedia } from './ui/teamMedia';
 import { assetUrl } from './net/TeamLibraryFormat';
 import { EditorDraftStore, UNSAVED_DRAFT_ID } from './storage/EditorDraftStore';
 import { EditorOverlay, ISLAND_SHAPES } from './ui/EditorOverlay';
@@ -270,6 +273,7 @@ function bootstrap(): void {
     savedBy: () => loadPlayerName() ?? 'Commander',
   });
   const teamLibrary = new TeamLibrary({ savedBy: () => loadPlayerName() ?? 'Commander' });
+  const countryLibrary = new CountryLibrary({ savedBy: () => loadPlayerName() ?? 'Commander' });
   const uploadAsset = async (blob: Blob, type: 'image/png' | 'audio/wav'): Promise<string> => {
     const r = await teamLibrary.uploadAsset(blob, type);
     if (!r.ok) throw new Error(r.error);
@@ -687,6 +691,10 @@ function bootstrap(): void {
   const refreshLibraryFor = (mode: AppMode): void => {
     const selectedBefore = selectedSetupCustomMapId;
     const updatedBefore = mapLibrary.listMaps().find((m) => m.id === selectedBefore)?.updatedAt;
+    void countryLibrary.refresh().then(() => {
+      if (mode === 'setup' && appMode === 'setup') setupOverlay.refreshTeamLibrary();
+      if (mode === 'lobby' && appMode === 'lobby') lobbyOverlay.refreshTeamLibrary();
+    });
     void teamLibrary.refresh().then(() => {
       if (mode === 'setup' && appMode === 'setup') setupOverlay.refreshTeamLibrary();
       if (mode === 'lobby' && appMode === 'lobby') lobbyOverlay.refreshTeamLibrary();
@@ -1946,11 +1954,24 @@ function bootstrap(): void {
     previewGridDirty = true;
 
     const remoteView = new RemoteMatchView();
-    const shownTeams = visibleMedia(init.config.teams, init.localTeamIndex, loadShowOthersMedia());
+    const showOthers = loadShowOthersMedia();
+    const shownTeams = visibleMedia(init.config.teams, init.localTeamIndex, showOthers);
+    const shownCustom = visibleCustomNations(
+      init.config.teams,
+      init.config.customNations,
+      init.localTeamIndex,
+      showOthers,
+    );
     preloadTeamClips(shownTeams);
+    registerCustomNations(init.config.customNations ?? {});
+    setHiddenCustomFlags(
+      Object.keys(init.config.customNations ?? {}).filter(
+        (id) => init.config.customNations?.[id]?.flag && !shownCustom?.[id]?.flag,
+      ),
+    );
     remoteView.applyMatchInit({
       ...init,
-      config: { ...init.config, teams: shownTeams },
+      config: { ...init.config, teams: shownTeams, customNations: shownCustom },
     });
     onlineRemoteView = remoteView;
     session = new OnlineMatchSession(networkClient, remoteView);
@@ -2034,6 +2055,7 @@ function bootstrap(): void {
       buildPreviewIsland(setupOverlay.getPreviewParams());
     }
     hybridCamera.setSetupPreview(true);
+    setHiddenCustomFlags([]);
     setupOverlay.show();
   };
 
@@ -2062,6 +2084,7 @@ function bootstrap(): void {
     },
     onRoomState: (room) => {
       silentAutoRejoinInFlight = false;
+      for (const slot of room.teamSlots) registerCustomNations(slot.customNations ?? {});
       lobbyOverlay.syncRoomState(room, networkClient.getLocalPlayerId());
       setupOverlay.setRejoinRoomCode(networkClient.getSavedSession()?.roomCode ?? null);
 
@@ -2190,8 +2213,18 @@ function bootstrap(): void {
     teamLibrary: {
       online: () => teamLibrary.online,
       list: () => teamLibrary.list(),
-      save: (t, id) => teamLibrary.save(t, id),
+      save: (t, id) => {
+        const customNations = countryLibrary.customNationsFor(t.nations);
+        return teamLibrary.save(Object.keys(customNations).length ? { ...t, customNations } : t, id);
+      },
       remove: (id) => teamLibrary.remove(id),
+    },
+    createCountryPreview,
+    countryLibrary: {
+      online: () => countryLibrary.online,
+      list: () => countryLibrary.list(),
+      save: (c) => countryLibrary.save(c),
+      remove: (id) => countryLibrary.remove(id),
     },
     media: {
       canRecord: canRecord(),
@@ -2213,6 +2246,8 @@ function bootstrap(): void {
       buildPreviewIsland(params);
     },
     onStartMatch: (config) => {
+      setHiddenCustomFlags([]);
+      config.customNations = countryLibrary.customNationsFor(config.teams.flatMap((t) => t.nations));
       const targetCustomId = selectedSetupCustomMapId ?? config.customMapId ?? null;
       if (targetCustomId !== null) {
         if (!activeCustomGridTemplate || activeCustomMapId !== targetCustomId) {
@@ -2420,6 +2455,10 @@ function bootstrap(): void {
       networkClient.send({ type: 'load_library_team', teamId });
     },
     teamLibraryItems: () => teamLibrary.list(),
+    onAddLibraryCountry: (countryId) => {
+      networkClient.send({ type: 'add_library_country', countryId });
+    },
+    countryLibraryItems: () => countryLibrary.list(),
     onShowOthersMediaChange: (show) => {
       saveShowOthersMedia(show);
       lobbyOverlay.setShowOthersMedia(show);

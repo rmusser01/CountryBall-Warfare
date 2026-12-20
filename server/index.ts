@@ -4,6 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { MAX_WS_PAYLOAD_BYTES } from '../src/net/Protocol';
+import { parseCustomCountry } from '../src/net/CountryLibraryFormat';
+import type { CustomCountry } from '../src/sim/game/Types';
 import { parseSavedTeam, type SavedTeam } from '../src/net/TeamLibraryFormat';
 import { handleLibraryRequest, LibraryStore, resolveDataDir } from './Library';
 import { RoomManager, type RoomManagerOptions } from './RoomManager';
@@ -42,6 +44,12 @@ export interface GameServerHandle {
 export async function loadValidTeam(library: Pick<LibraryStore, 'get'>, id: string): Promise<SavedTeam | null> {
   const parsed = parseSavedTeam((await library.get('teams', id))?.data);
   return parsed.ok ? parsed.team : null;
+}
+
+/** Same for countries. A flag asset deleted later still loads (the ball gets a placeholder). */
+export async function loadValidCountry(library: Pick<LibraryStore, 'get'>, id: string): Promise<CustomCountry | null> {
+  const parsed = parseCustomCountry((await library.get('countries', id))?.data, { requireFlag: true });
+  return parsed.ok ? parsed.country : null;
 }
 
 function sendNotFound(res: http.ServerResponse): void {
@@ -162,6 +170,7 @@ export function createGameServer(options: GameServerOptions = {}): Promise<GameS
 
   const roomManager = new RoomManager({
     loadLibraryTeam: (id) => loadValidTeam(library, id),
+    loadLibraryCountry: (id) => loadValidCountry(library, id),
     maxRooms: options.maxRooms,
     graceMs: options.graceMs,
     heartbeatMs: options.heartbeatMs,

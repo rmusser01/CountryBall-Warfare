@@ -8,7 +8,7 @@ vi.mock('../../src/render/FlagCanvas', () => ({
   },
 }));
 
-import { flagImg, teamFlagImg, visibleMedia } from '../../src/ui/teamMedia';
+import { flagImg, teamFlagImg, visibleCustomNations, visibleMedia } from '../../src/ui/teamMedia';
 import { loadShowOthersMedia, saveShowOthersMedia } from '../../src/storage/MediaPrefs';
 
 const A = 'a'.repeat(64) + '.png';
@@ -91,5 +91,28 @@ describe('MediaPrefs', () => {
     expect(loadShowOthersMedia(s)).toBe(false);
     saveShowOthersMedia(true, s);
     expect(loadShowOthersMedia(s)).toBe(true);
+  });
+});
+
+describe('visibleCustomNations', () => {
+  const teams = [team('A', undefined, ['c_a']), team('B', undefined, ['c_b', 'c_a'])];
+  const custom = {
+    c_a: { name: 'A', flag: A, accessory: 'none' as const, quips: {} },
+    c_b: { name: 'B', flag: B, accessory: 'none' as const, quips: {} },
+  };
+  it('hides flags of countries only other teams use', () => {
+    const out = visibleCustomNations(teams, custom, 0, false)!;
+    expect(out.c_a.flag).toBe(A);
+    expect(out.c_b.flag).toBeUndefined();
+  });
+  it('keeps all of own team', () => {
+    const out = visibleCustomNations(teams, custom, 1, false)!;
+    expect(out.c_a.flag).toBe(A);
+    expect(out.c_b.flag).toBe(B);
+  });
+  it('is unchanged when showing others, spectating, or undefined', () => {
+    expect(visibleCustomNations(teams, custom, 0, true)).toBe(custom);
+    expect(visibleCustomNations(teams, custom, null, false)).toBe(custom);
+    expect(visibleCustomNations(teams, undefined, 0, false)).toBeUndefined();
   });
 });

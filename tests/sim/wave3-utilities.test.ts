@@ -724,7 +724,7 @@ describe('Wave 3 Tactical Utilities & Buffs', () => {
       const overchargeFallDmg = 100 - ofActive.hp;
       expect(overchargeFallDmg).toBe(normalFallDmg);
 
-      // 2. Mustard Gas poison damage test: initial cloud tick is 5 (not 10), turn-end tick is 5 (not 10)
+      // 2. Mustard Gas poison damage test: cloud entry is status-only; the single turn-end tick is cloud 5 + poison 5 = 10 (not doubled to 20)
       const gasSetup = setupArena();
       const gActive = gasSetup.engine.getActiveUnit()!;
       const gEnemy = gasSetup.engine.units.find((u) => u.teamIndex !== gActive.teamIndex)!;
@@ -756,8 +756,7 @@ describe('Wave 3 Tactical Utilities & Buffs', () => {
           poisonDamages.push(ev.damage);
         }
       }
-      expect(poisonDamages.length).toBeGreaterThanOrEqual(2);
-      expect(poisonDamages.every((d) => d === 5)).toBe(true);
+      expect(poisonDamages).toEqual([10]);
     });
   });
 });

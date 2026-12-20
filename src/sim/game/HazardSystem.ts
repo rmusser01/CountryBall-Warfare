@@ -12,15 +12,21 @@ import type { VoxelGrid } from '../voxel/VoxelGrid';
 export type Rng = () => number;
 
 export const MAX_ACTIVE_FIRE_EMBERS = 36;
-export const FIRE_EMBER_LIFETIME = 3.0;
+export const FIRE_EMBER_LIFETIME = 6.0;
 export const FIRE_EMBER_GRAVITY = 28;
 export const FIRE_EMBER_BURN_RADIUS = 1.65;
 export const FIRE_EMBER_BURN_DAMAGE = 4;
 export const FIRE_EMBER_BURN_COOLDOWN = 0.35;
 export const FIRE_EMBER_SLIDE_KNOCKBACK = 6.5;
 export const GAS_CLOUD_RADIUS = 5.5;
+/** Drift/settle window after release, not the cloud's lifespan (that is GAS_CLOUD_TURN_ENDS). */
 export const GAS_CLOUD_LIFETIME = 3.2;
 export const POISON_TICK_DAMAGE = 5;
+/** A cloud hurts balls inside it at this many turn ends (the throw turn's end counts). */
+export const GAS_CLOUD_TURN_ENDS = 4;
+export const GAS_CLOUD_TURN_DAMAGE = 5;
+/** Drawn cloud is an ellipsoid, flattened vertically by this factor. */
+export const GAS_CLOUD_VERTICAL_SCALE = 0.72;
 export const FIRE_MINE_TRIGGER_RADIUS = 1.2;
 
 const EMBER_WIND_FACTOR = 0.25;
@@ -34,6 +40,44 @@ const EMBER_BURN_UPWARD_IMPULSE = 4.0;
 const EMBER_LIFETIME_JITTER = 0.35;
 const GAS_WIND_DRIFT_FACTOR = 0.12;
 const POISON_HURT_TIMER = 0.6;
+
+export interface GasCloudCredit {
+  ownerTeamIndex: number;
+  damage: number;
+}
+
+export function isInsideGasCloud(cloud: Pick<GasCloudState, 'pos' | 'radius'>, p: Vec3): boolean {
+  const dx = (p.x - cloud.pos.x) / cloud.radius;
+  const dy = (p.y - cloud.pos.y) / (cloud.radius * GAS_CLOUD_VERTICAL_SCALE);
+  const dz = (p.z - cloud.pos.z) / cloud.radius;
+  return dx * dx + dy * dy + dz * dz <= 1;
+}
+
+/** Centroid of all embers plus clouds that are still settling; null if none. */
+export function hazardFocusPoint(
+  embers: readonly { pos: Vec3 }[],
+  clouds: readonly { pos: Vec3; life: number }[],
+): Vec3 | null {
+  let sx = 0;
+  let sy = 0;
+  let sz = 0;
+  let n = 0;
+  for (const e of embers) {
+    sx += e.pos.x;
+    sy += e.pos.y;
+    sz += e.pos.z;
+    n++;
+  }
+  for (const c of clouds) {
+    if (c.life <= 0) continue;
+    sx += c.pos.x;
+    sy += c.pos.y;
+    sz += c.pos.z;
+    n++;
+  }
+  if (n === 0) return null;
+  return { x: sx / n, y: sy / n, z: sz / n };
+}
 
 export interface HazardStepCallbacks {
   onFireDamage: (unit: UnitState, amount: number, emberPos: Vec3, ownerTeamIndex: number) => void;
@@ -75,7 +119,7 @@ export class HazardSystem {
       const angle = baseAngle + (rng() - 0.5) * 0.65;
       const horizSpeed = 4 + rng() * 7; // 4..11 v/s
       const vertSpeed = 4 + rng() * 5; // 4..9 v/s
-      const life = FIRE_EMBER_LIFETIME + (rng() * 2 - 1) * EMBER_LIFETIME_JITTER; // 3.0 ± 0.35s
+      const life = FIRE_EMBER_LIFETIME + (rng() * 2 - 1) * EMBER_LIFETIME_JITTER; // 6.0 ± 0.35s
 
       this.fireEmbers.push({
         id: `ember_${this.nextIdCounter++}`,
@@ -107,11 +151,12 @@ export class HazardSystem {
       life: GAS_CLOUD_LIFETIME,
       maxLife: GAS_CLOUD_LIFETIME,
       affectedUnitIds: [],
+      turnEndsLeft: GAS_CLOUD_TURN_ENDS,
     });
   }
 
   /**
-   * Advance all active fire embers and gas clouds by `dt`.
+   * Advance all active fire embers by `dt` (gas clouds: see `stepGasClouds`).
    */
   step(
     dt: number,
@@ -122,50 +167,51 @@ export class HazardSystem {
     wind: { x: number; z: number },
     callbacks: HazardStepCallbacks,
   ): void {
+    if (this.fireEmbers.length === 0) return;
     this.stepFireEmbers(dt, grid, units, mines, waterLevel, wind, callbacks);
-    this.stepGasClouds(dt, units, wind, callbacks);
   }
 
   /**
-   * Apply end-of-turn poison ticks (-5 HP, strictly floored at 1 HP) to all alive poisoned units.
+   * End-of-turn damage: poison tick (-5) plus -5 for standing inside any gas cloud (not stacked
+   * across clouds), floored at 1 HP. Then every cloud loses a turn and expired ones are dropped.
    */
   applyTurnEndPoisonTicks(
     units: readonly UnitState[],
-    onPoisonTick: (unit: UnitState, damage: number) => void,
+    onTick: (unit: UnitState, damage: number, cloudCredit: GasCloudCredit | null) => void,
   ): void {
     for (const unit of units) {
-      if (!unit.alive || unit.frozen || !unit.poisoned) continue;
-      const dmg = Math.min(POISON_TICK_DAMAGE, Math.max(0, unit.hp - 1));
-      if (dmg > 0) {
-        unit.hp -= dmg;
-        unit.hurtTimer = POISON_HURT_TIMER;
-        onPoisonTick(unit, dmg);
-      }
+      if (!unit.alive || unit.frozen) continue;
+      const cloud = this.gasClouds.find((c) => c.turnEndsLeft > 0 && isInsideGasCloud(c, unit.pos));
+      const requested = (unit.poisoned ? POISON_TICK_DAMAGE : 0) + (cloud ? GAS_CLOUD_TURN_DAMAGE : 0);
+      const dmg = Math.min(requested, Math.max(0, unit.hp - 1));
+      if (dmg <= 0) continue;
+      unit.hp -= dmg;
+      unit.hurtTimer = POISON_HURT_TIMER;
+      onTick(
+        unit,
+        dmg,
+        cloud ? { ownerTeamIndex: cloud.ownerTeamIndex, damage: Math.min(GAS_CLOUD_TURN_DAMAGE, dmg) } : null,
+      );
+    }
+    for (const c of this.gasClouds) c.turnEndsLeft--;
+    for (let i = this.gasClouds.length - 1; i >= 0; i--) {
+      if (this.gasClouds[i].turnEndsLeft <= 0) this.gasClouds.splice(i, 1);
     }
   }
 
   hasActiveHazards(): boolean {
-    return this.fireEmbers.length > 0 || this.gasClouds.length > 0;
+    return this.fireEmbers.length > 0 || this.gasClouds.some((c) => c.life > 0);
   }
 
   getFocusCentroid(): Vec3 | null {
-    const total = this.fireEmbers.length + this.gasClouds.length;
-    if (total === 0) return null;
+    return hazardFocusPoint(this.fireEmbers, this.gasClouds);
+  }
 
-    let sx = 0;
-    let sy = 0;
-    let sz = 0;
-    for (const ember of this.fireEmbers) {
-      sx += ember.pos.x;
-      sy += ember.pos.y;
-      sz += ember.pos.z;
-    }
-    for (const cloud of this.gasClouds) {
-      sx += cloud.pos.x;
-      sy += cloud.pos.y;
-      sz += cloud.pos.z;
-    }
-    return { x: sx / total, y: sy / total, z: sz / total };
+  /** Resolve-timeout: fire out, clouds stop drifting but keep their remaining turns. Ids are not reset. */
+  settleForTimeout(): void {
+    this.fireEmbers.length = 0;
+    this.unitBurnCooldowns.clear();
+    for (const c of this.gasClouds) c.life = 0;
   }
 
   clear(): void {
@@ -366,42 +412,27 @@ export class HazardSystem {
     this.fireEmbers.length = writeIdx;
   }
 
-  private stepGasClouds(
+  stepGasClouds(
     dt: number,
     units: readonly UnitState[],
     wind: { x: number; z: number },
     callbacks: HazardStepCallbacks,
   ): void {
-    let writeIdx = 0;
-
-    for (let i = 0; i < this.gasClouds.length; i++) {
-      const cloud = this.gasClouds[i];
-      cloud.life -= dt;
-      if (cloud.life <= 0) {
-        continue;
+    for (const cloud of this.gasClouds) {
+      cloud.life = Math.max(0, cloud.life - dt);
+      if (cloud.life > 0) {
+        cloud.pos.x += wind.x * GAS_WIND_DRIFT_FACTOR * dt;
+        cloud.pos.z += wind.z * GAS_WIND_DRIFT_FACTOR * dt;
       }
-
-      cloud.pos.x += wind.x * GAS_WIND_DRIFT_FACTOR * dt;
-      cloud.pos.z += wind.z * GAS_WIND_DRIFT_FACTOR * dt;
 
       for (const unit of units) {
         if (!unit.alive || unit.frozen) continue;
-        const dist = Math.hypot(
-          unit.pos.x - cloud.pos.x,
-          unit.pos.y - cloud.pos.y,
-          unit.pos.z - cloud.pos.z,
-        );
-        if (dist <= cloud.radius && !cloud.affectedUnitIds.includes(unit.id)) {
-          cloud.affectedUnitIds.push(unit.id);
-          unit.poisoned = true;
-          const dmg = Math.min(POISON_TICK_DAMAGE, Math.max(0, unit.hp - 1));
-          callbacks.onGasPoison(unit, dmg, { ...cloud.pos }, cloud.ownerTeamIndex);
-        }
+        if (cloud.affectedUnitIds.includes(unit.id) || !isInsideGasCloud(cloud, unit.pos)) continue;
+        cloud.affectedUnitIds.push(unit.id);
+        unit.poisoned = true;
+        // Status only: damage comes at turn end, so walking in on your own turn keeps the turn.
+        callbacks.onGasPoison(unit, 0, { ...cloud.pos }, cloud.ownerTeamIndex);
       }
-
-      this.gasClouds[writeIdx++] = cloud;
     }
-
-    this.gasClouds.length = writeIdx;
   }
 }

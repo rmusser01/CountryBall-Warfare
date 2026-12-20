@@ -388,6 +388,8 @@ export interface GasCloudState {
   life: number;
   maxLife: number;
   affectedUnitIds: string[];
+  /** Turn ends left before the cloud disappears. */
+  turnEndsLeft: number;
 }
 
 export interface MineState {

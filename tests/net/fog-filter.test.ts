@@ -319,6 +319,7 @@ describe('FogFilter', () => {
         life: 4,
         maxLife: 8,
         affectedUnitIds: [],
+        turnEndsLeft: 4,
       },
       {
         id: 'g_hidden',
@@ -328,6 +329,7 @@ describe('FogFilter', () => {
         life: 4,
         maxLife: 8,
         affectedUnitIds: [],
+        turnEndsLeft: 4,
       },
     );
 
@@ -368,6 +370,7 @@ describe('FogFilter', () => {
       life: 4,
       maxLife: 8,
       affectedUnitIds: [team1Unit.id, team0Unit.id],
+      turnEndsLeft: 4,
     });
 
     engine.phase = 'ACTING';
@@ -697,4 +700,18 @@ describe('team snapshot fog hiding', () => {
     snap.teams[1].totalHp = 'lots';
     expect(parseServerMessage(JSON.stringify({ type: 'match_tick', tick: 1, snapshot: snap, events: [] })).ok).toBe(false);
   });
+
+  it('turn-end gas damage on a hidden enemy is filtered out', () => {
+    const engine = makeFogEngine(true);
+    const enemy = engine.units.find((u) => u.teamIndex === 1)!;
+    engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
+    const pos = { x: 100, y: 17, z: 100 };
+    const events: SimEvent[] = [
+      { type: 'UNIT_DAMAGED', unitId: enemy.id, pos, source: 'poison', damage: 5, killed: false },
+      { type: 'POISON_TICK', unitId: enemy.id, pos, amount: 5 },
+    ];
+    expect(filterTeamEvents(engine, events, 0)).toEqual([]);
+    expect(filterTeamEvents(engine, events, 1)).toEqual(events);
+  });
+
 });

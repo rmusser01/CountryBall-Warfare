@@ -1,3 +1,4 @@
+import { GAS_CLOUD_TURN_ENDS } from '../sim/game/HazardSystem';
 import { ROSTER } from '../sim/game/Roster';
 import type {
   ActiveToolState,
@@ -1020,7 +1021,8 @@ function validateGasCloudState(raw: unknown): raw is GasCloudState {
     isFiniteNumber(raw.radius) &&
     isFiniteNumber(raw.life) &&
     isFiniteNumber(raw.maxLife) &&
-    isStringArray(raw.affectedUnitIds)
+    isStringArray(raw.affectedUnitIds) &&
+    isIntInRange(raw.turnEndsLeft, 0, GAS_CLOUD_TURN_ENDS)
   );
 }
 

@@ -860,6 +860,13 @@ export class LobbyOverlay {
 
       mapBtn.appendChild(nameSpan);
       mapBtn.appendChild(sizeSpan);
+      if (map.savedBy) {
+        const bySpan = document.createElement('span');
+        bySpan.className = 'custom-map-by';
+        bySpan.textContent = `by ${map.savedBy}`;
+        mapBtn.appendChild(bySpan);
+        mapBtn.title += ` · saved by ${map.savedBy}`;
+      }
       mapBtn.addEventListener('click', (e) => {
         blurTarget(e);
         this.callbacks.onSelectCustomMap(map.id);

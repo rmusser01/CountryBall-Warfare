@@ -909,7 +909,15 @@ export class SetupOverlay {
     }
   }
 
+  private deleteConfirmTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private clearDeleteConfirmTimer(): void {
+    if (this.deleteConfirmTimer !== null) clearTimeout(this.deleteConfirmTimer);
+    this.deleteConfirmTimer = null;
+  }
+
   private renderCustomMaps(): void {
+    this.clearDeleteConfirmTimer();
     this.customMapsListEl.innerHTML = '';
 
     const procBtn = document.createElement('button');
@@ -950,6 +958,13 @@ export class SetupOverlay {
 
       selectBtn.appendChild(nameSpan);
       selectBtn.appendChild(sizeSpan);
+      if (map.savedBy) {
+        const bySpan = document.createElement('span');
+        bySpan.className = 'custom-map-by';
+        bySpan.textContent = `by ${map.savedBy}`;
+        selectBtn.appendChild(bySpan);
+        selectBtn.title += ` · saved by ${map.savedBy}`;
+      }
       selectBtn.addEventListener('click', (e) => {
         blurTarget(e);
         this.clearCustomMapNotice();
@@ -984,6 +999,15 @@ export class SetupOverlay {
       deleteBtn.addEventListener('click', (e) => {
         blurTarget(e);
         this.clearCustomMapNotice();
+        if (!deleteBtn.classList.contains('confirming')) {
+          deleteBtn.classList.add('confirming');
+          deleteBtn.textContent = 'Delete?';
+          deleteBtn.title = 'Click again to delete for everyone';
+          this.clearDeleteConfirmTimer();
+          this.deleteConfirmTimer = setTimeout(() => this.renderCustomMaps(), 3000);
+          return;
+        }
+        this.clearDeleteConfirmTimer();
         this.callbacks.onDeleteCustomMap?.(map.id);
       });
 
@@ -1296,6 +1320,7 @@ export class SetupOverlay {
   }
 
   dispose(): void {
+    this.clearDeleteConfirmTimer();
     this.clearSeedDebounce();
     this.clearCustomMapNotice();
     if (this.root.parentNode) {

@@ -46,6 +46,8 @@ import { raycastUnits, raycastVoxels } from './sim/physics/VoxelRaycast';
 import { generateIsland } from './sim/voxel/IslandGenerator';
 import { hasRoofOverhead, VoxelGrid } from './sim/voxel/VoxelGrid';
 import { CustomMapStore, generateMapId, slugifyMapName } from './storage/CustomMapStore';
+import { MapLibrary } from './storage/MapLibrary';
+import { loadPlayerName } from './storage/PlayerName';
 import { EditorDraftStore, UNSAVED_DRAFT_ID } from './storage/EditorDraftStore';
 import { EditorOverlay } from './ui/EditorOverlay';
 import { EndOverlay } from './ui/EndOverlay';
@@ -238,6 +240,10 @@ function bootstrap(): void {
   const speechBubbles = new SpeechBubbles(appRoot);
   const radarOverlay = new RadarOverlay(appRoot);
   const customMapStore = new CustomMapStore();
+  const mapLibrary = new MapLibrary({
+    local: customMapStore,
+    savedBy: () => loadPlayerName() ?? 'Commander',
+  });
   const draftStore = new EditorDraftStore();
 
   // Mode & world/editor/match state
@@ -600,7 +606,7 @@ function bootstrap(): void {
   };
 
   const refreshSetupCustomMaps = (selectedId: string | null = selectedSetupCustomMapId): void => {
-    const maps = customMapStore.listMaps();
+    const maps = mapLibrary.listMaps();
     const validSelected =
       selectedId !== null && maps.some((m) => m.id === selectedId) ? selectedId : null;
     selectedSetupCustomMapId = validSelected;
@@ -608,7 +614,7 @@ function bootstrap(): void {
   };
 
   const loadSetupCustomMapPreview = (mapId: string): boolean => {
-    const loaded = customMapStore.loadMap(mapId);
+    const loaded = mapLibrary.loadMap(mapId);
     if (!loaded.ok) {
       selectedSetupCustomMapId = null;
       clearCustomMapMatchTemplate();
@@ -636,6 +642,32 @@ function bootstrap(): void {
     diorama.fogTexture.setCutaway(false);
     diorama.fogTexture.resetImmediate(null);
     return true;
+  };
+
+  /**
+   * Re-sync the shared library, then re-render only if the player is still in `mode`.
+   * In setup, a selected map that vanished or changed on the server is reloaded so
+   * nobody plays a stale or deleted map.
+   */
+  const refreshLibraryFor = (mode: AppMode): void => {
+    const selectedBefore = selectedSetupCustomMapId;
+    const updatedBefore = mapLibrary.listMaps().find((m) => m.id === selectedBefore)?.updatedAt;
+    void mapLibrary.refresh().then(() => {
+      if (appMode !== mode) return;
+      if (mode === 'lobby') {
+        lobbyOverlay.setCustomMaps(mapLibrary.listMaps());
+        return;
+      }
+      const sel = selectedSetupCustomMapId;
+      if (sel !== null && sel === selectedBefore) {
+        const now = mapLibrary.listMaps().find((m) => m.id === sel);
+        if (!now || now.updatedAt !== updatedBefore) {
+          loadSetupCustomMapPreview(sel);
+          return;
+        }
+      }
+      refreshSetupCustomMaps(selectedSetupCustomMapId);
+    });
   };
 
   const syncAllUnitVisuals = (
@@ -1086,20 +1118,35 @@ function bootstrap(): void {
     }
   };
 
-  const saveEditorMap = (): boolean => {
-    if (!editorSession) return false;
-    editorSession.commitStroke();
-    if (!editorSession.mapId) {
-      editorSession.mapId = generateMapId();
+  let editorSaveInFlight: Promise<boolean> | null = null;
+  const saveEditorMap = (): Promise<boolean> => {
+    if (editorSaveInFlight) return editorSaveInFlight;
+    const p = doSaveEditorMap().finally(() => {
+      editorSaveInFlight = null;
+    });
+    editorSaveInFlight = p;
+    return p;
+  };
+  const doSaveEditorMap = async (): Promise<boolean> => {
+    const session = editorSession;
+    if (!session) return false;
+    session.commitStroke();
+    if (!session.mapId) {
+      session.mapId = generateMapId();
     }
-    const cleanName = editorSession.name.trim() || 'Untitled Island';
-    editorSession.name = cleanName;
-    const mapData = editorSession.toCustomMapData(editorSession.mapId);
-    const saved = customMapStore.saveMap(mapData);
+    const cleanName = session.name.trim() || 'Untitled Island';
+    session.name = cleanName;
+    const mapData = session.toCustomMapData(session.mapId);
+    const editsAtStart = session.editCount;
+    const saved = await mapLibrary.saveMap(mapData);
     if (saved.ok) {
-      editorSession.dirty = false;
-      draftStore.clear();
-      refreshSetupCustomMaps(selectedSetupCustomMapId);
+      session.mapId = saved.meta.id;
+      // Edits made while the save was in flight stay unsaved.
+      if (session.editCount === editsAtStart) {
+        session.dirty = false;
+        draftStore.clear();
+      }
+      if (appMode === 'setup') refreshSetupCustomMaps(selectedSetupCustomMapId);
       editorOverlay.showToast('Saved!');
       return true;
     }
@@ -1129,7 +1176,9 @@ function bootstrap(): void {
       ],
       (id) => {
         if (id === 'save') {
-          if (saveEditorMap()) proceed();
+          void saveEditorMap().then((ok) => {
+            if (ok) proceed();
+          });
         } else if (id === 'discard') {
           draftStore.clear();
           if (editorSession) editorSession.dirty = false;
@@ -1396,7 +1445,7 @@ function bootstrap(): void {
     lastLobbyPreviewKey = key;
 
     if (lobbyCustomMapPreviewId !== null) {
-      const loaded = customMapStore.loadMap(lobbyCustomMapPreviewId);
+      const loaded = mapLibrary.loadMap(lobbyCustomMapPreviewId);
       if (
         loaded.ok &&
         loaded.map.name === custom.name &&
@@ -1472,7 +1521,8 @@ function bootstrap(): void {
     appMode = 'lobby';
     lastLobbyPreviewKey = null;
     hybridCamera.setSetupPreview(true);
-    lobbyOverlay.setCustomMaps(customMapStore.listMaps());
+    lobbyOverlay.setCustomMaps(mapLibrary.listMaps());
+    refreshLibraryFor('lobby');
     const currentRoom = activeRoom && networkClient.isConnected() ? activeRoom : null;
     lobbyRoomActive = currentRoom !== null;
     lobbyOverlay.syncRoomState(
@@ -1511,7 +1561,8 @@ function bootstrap(): void {
     lastLobbyPreviewKey = null;
     previewGridDirty = true;
     hybridCamera.setSetupPreview(true);
-    lobbyOverlay.setCustomMaps(customMapStore.listMaps());
+    lobbyOverlay.setCustomMaps(mapLibrary.listMaps());
+    refreshLibraryFor('lobby');
     lobbyOverlay.syncRoomState(room, networkClient.getLocalPlayerId());
     lobbyOverlay.setConnectionStatus('Connected', false);
     lobbyOverlay.show();
@@ -1577,7 +1628,7 @@ function bootstrap(): void {
       if (editorSession !== null && editorSession.mapId === fromCustomMapId) {
         // Reuse preserved live EditorSession for the same map ID
       } else {
-        const loaded = customMapStore.loadMap(fromCustomMapId);
+        const loaded = mapLibrary.loadMap(fromCustomMapId);
         if (loaded.ok) {
           editorSession = EditorSession.fromCustomMap(loaded.map, loaded.grid);
         } else {
@@ -1885,6 +1936,7 @@ function bootstrap(): void {
 
     setupOverlay.setRejoinRoomCode(networkClient.getSavedSession()?.roomCode ?? null);
     refreshSetupCustomMaps(selectedSetupCustomMapId);
+    refreshLibraryFor('setup');
     if (selectedSetupCustomMapId !== null) {
       loadSetupCustomMapPreview(selectedSetupCustomMapId);
     } else {
@@ -2130,8 +2182,12 @@ function bootstrap(): void {
       sound.unlock();
       enterEditorMode(mapId);
     },
-    onDeleteCustomMap: (mapId) => {
-      customMapStore.deleteMap(mapId);
+    onDeleteCustomMap: async (mapId) => {
+      const deleted = await mapLibrary.deleteMap(mapId);
+      if (!deleted.ok) {
+        setupOverlay.showCustomMapNotice(deleted.error, true);
+        return;
+      }
       if (editorSession && editorSession.mapId === mapId) {
         dropEditorSession();
       }
@@ -2144,8 +2200,8 @@ function bootstrap(): void {
         refreshSetupCustomMaps(selectedSetupCustomMapId);
       }
     },
-    onImportCustomMapFile: (rawJson) => {
-      const imported = customMapStore.importMapJson(rawJson);
+    onImportCustomMapFile: async (rawJson) => {
+      const imported = await mapLibrary.importMapJson(rawJson);
       if (!imported.ok) {
         setupOverlay.showCustomMapNotice(imported.error, true);
         return;
@@ -2204,30 +2260,30 @@ function bootstrap(): void {
         networkClient.send({ type: 'set_custom_map', mapJson: null });
         return;
       }
-      const loaded = customMapStore.loadMap(mapId);
+      const loaded = mapLibrary.loadMap(mapId);
       if (!loaded.ok) {
         lobbyOverlay.setConnectionStatus(loaded.error, true);
         return;
       }
       lobbyCustomMapPreviewId = loaded.map.id;
-      const mapJson = customMapStore.exportMapJson(loaded.map);
+      const mapJson = mapLibrary.exportMapJson(loaded.map);
       networkClient.send({ type: 'set_custom_map', mapJson });
     },
-    onImportCustomMapFile: (rawJson) => {
-      const imported = customMapStore.importMapJson(rawJson);
+    onImportCustomMapFile: async (rawJson) => {
+      const imported = await mapLibrary.importMapJson(rawJson);
       if (!imported.ok) {
         lobbyOverlay.setConnectionStatus(imported.error, true);
         return;
       }
-      const maps = customMapStore.listMaps();
+      const maps = mapLibrary.listMaps();
       setupOverlay.setCustomMaps(maps, selectedSetupCustomMapId);
       lobbyOverlay.setCustomMaps(maps);
-      const loaded = customMapStore.loadMap(imported.meta.id);
+      const loaded = mapLibrary.loadMap(imported.meta.id);
       if (loaded.ok) {
         lobbyCustomMapPreviewId = loaded.map.id;
         networkClient.send({
           type: 'set_custom_map',
-          mapJson: customMapStore.exportMapJson(loaded.map),
+          mapJson: mapLibrary.exportMapJson(loaded.map),
         });
         lobbyOverlay.setConnectionStatus(`Uploaded "${imported.meta.name}"`, false);
       }
@@ -2387,12 +2443,12 @@ function bootstrap(): void {
     },
     onUndo: () => performEditorUndo(),
     onRedo: () => performEditorRedo(),
-    onSave: () => saveEditorMap(),
+    onSave: () => void saveEditorMap(),
     onExport: () => {
       if (!editorSession) return;
       editorSession.commitStroke();
       const mapData = editorSession.toCustomMapData(editorSession.mapId ?? generateMapId());
-      const json = customMapStore.exportMapJson(mapData);
+      const json = mapLibrary.exportMapJson(mapData);
       const blob = new Blob([json], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -2404,12 +2460,13 @@ function bootstrap(): void {
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       editorOverlay.showToast(`Exported ${link.download}`);
     },
-    onImportFile: (rawJson) => {
-      const imported = customMapStore.importMapJson(rawJson);
+    onImportFile: async (rawJson) => {
+      const imported = await mapLibrary.importMapJson(rawJson);
       if (!imported.ok) {
         editorOverlay.showToast(imported.error, true);
         return;
       }
+      if (appMode !== 'editor') return;
       // Importing replaces the session: never silently discard unsaved edits
       confirmLeaveEditor(() => {
         editorSession = EditorSession.fromCustomMap(imported.map, imported.grid);
@@ -2575,6 +2632,7 @@ function bootstrap(): void {
 
   // Boot into live 3D Setup Preview immediately
   refreshSetupCustomMaps(null);
+  refreshLibraryFor('setup');
   buildPreviewIsland(setupOverlay.getPreviewParams());
   hybridCamera.setSetupPreview(true);
   setupOverlay.show();
@@ -3047,7 +3105,7 @@ function bootstrap(): void {
         }
         if (e.code === 'KeyS') {
           e.preventDefault();
-          saveEditorMap();
+          void saveEditorMap();
           return;
         }
         return;

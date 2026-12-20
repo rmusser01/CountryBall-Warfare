@@ -4,6 +4,23 @@ import { MAX_CUSTOM_SPAWNS, parseCustomMapJson } from '../../src/sim/editor/Cust
 import { VoxelMaterial } from '../../src/sim/game/Types';
 
 describe('EditorSession brushes, undo/redo, templates & spawn pins', () => {
+  it('dirty = true counts an edit; dirty = false does not', () => {
+    const s = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
+    const n = s.editCount;
+    s.dirty = true;
+    expect(s.editCount).toBe(n + 1);
+    s.dirty = false;
+    expect(s.editCount).toBe(n + 1);
+    expect(s.dirty).toBe(false);
+    const y = s.grid.getSurfaceY(64, 64);
+    s.tool = 'add';
+    s.beginStroke();
+    s.applyDab({ x: 64.5, y: y + 1, z: 64.5 }, { x: 0, y: 1, z: 0 }, { x: 0, y: -0.5, z: 1 }, true);
+    s.commitStroke();
+    expect(s.editCount).toBe(n + 2);
+    expect(s.dirty).toBe(true);
+  });
+
   it('supports Add with drag spacing, Smart Auto-Grass buried cleanup, Carve, Paint, Raise, Flatten, and Tunnel', () => {
     const session = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
     const baseY = session.grid.getSurfaceY(64, 64);

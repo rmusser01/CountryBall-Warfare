@@ -361,6 +361,29 @@ describe('LobbyOverlay', () => {
     lobby.dispose();
   });
 
+  it('lobby map button shows who saved it', () => {
+    const parent = new FakeElement('div');
+    const lobby = new LobbyOverlay(parent as unknown as HTMLElement, makeCallbacks());
+    const meta: CustomMapMeta = {
+      id: 'map-1',
+      name: 'Fort',
+      mapSize: 'small',
+      biome: 'alpine',
+      waterLevel: 6,
+      spawnCount: 4,
+      updatedAt: 1000,
+    };
+    lobby.setCustomMaps([{ ...meta, savedBy: 'Ann' }]);
+    lobby.show();
+    lobby.syncRoomState(makeRoomState(), 'p1');
+    const btn = parent.find((el) => el.classList.contains('lobby-custom-map-btn'))!;
+    expect(btn.find((el) => el.classList.contains('custom-map-by'))!.textContent).toBe('by Ann');
+    lobby.setCustomMaps([meta]);
+    const btn2 = parent.find((el) => el.classList.contains('lobby-custom-map-btn'))!;
+    expect(btn2.find((el) => el.classList.contains('custom-map-by'))).toBeUndefined();
+    lobby.dispose();
+  });
+
   it('renders Host room view, gates Start Match until guests ready & slots filled, and emits config/custom-map/kick/start callbacks', () => {
     const parent = new FakeElement('div');
     const cbs = makeCallbacks();

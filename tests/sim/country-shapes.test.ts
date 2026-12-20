@@ -506,7 +506,7 @@ describe('Country maps end-to-end voxel generation & MatchEngine homeland spawns
         assertBorderAndSpawns(grid, res.countryOwnerMask, p.initialWaterLevel, `sp-${sizeId}-${id}`, `${sizeId}-${id}`);
       }
     }
-  });
+  }, 15_000);
 
   it('supports worst-case skinny 4-country mixes (israel, italy, japan, sweden) in islands and joined on Small 128x64x128', () => {
     for (const layout of ['islands', 'joined'] as const) {

@@ -193,6 +193,34 @@ describe('GraveField', () => {
       f.dispose();
     });
 
+    it('adding many graves reuses the same geometries', () => {
+      const f = mk();
+      const grid = flatGrid(16);
+      const geoSet = () => {
+        const out = new Set<THREE.BufferGeometry>();
+        f.root.traverse((o) => o instanceof THREE.Mesh && out.add(o.geometry));
+        return out;
+      };
+      GRAVE_STYLES.forEach((style, i) => {
+        f.add(`a${i}`, { x: 20.5 + i * 3, y: 18, z: 40.5 }, grid, 6, false, {
+          style,
+          nationId: 'reichtangle',
+        });
+      });
+      const first = geoSet();
+      GRAVE_STYLES.forEach((style, i) => {
+        f.add(`b${i}`, { x: 20.5 + i * 3, y: 18, z: 50.5 }, grid, 6, false, {
+          style,
+          nationId: 'reichtangle',
+        });
+      });
+      expect(geoSet()).toEqual(first);
+      f.clear();
+      f.add('c', P, grid, 6, false, { style: 'helmet', nationId: 'reichtangle' });
+      for (const g of geoSet()) expect(first.has(g)).toBe(true);
+      f.dispose();
+    });
+
     it('dispose never disposes flag textures', () => {
       let n = 0;
       tex.addEventListener('dispose', () => n++);

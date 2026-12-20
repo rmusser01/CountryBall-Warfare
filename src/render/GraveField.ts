@@ -59,12 +59,14 @@ function defaultFlagTexture(nationId: string): THREE.Texture | null {
 /** Decorative headstones for dead balls. Render-only: never touches the sim. */
 export class GraveField {
   readonly root = new THREE.Group();
-  private readonly geos: THREE.BufferGeometry[] = [];
+  private readonly geos = new Map<string, THREE.BufferGeometry>();
   private readonly flagMats = new Map<string, THREE.MeshToonMaterial>();
   private readonly flagTexture: (nationId: string) => THREE.Texture | null;
   private readonly graves = new Map<string, Grave>();
-  private readonly slabGeo = this.geo(new THREE.BoxGeometry(1.1, 0.9, 0.28).translate(0, 0.45, 0));
-  private readonly capGeo = this.geo(
+  private readonly slabGeo = this.geo('slab', () =>
+    new THREE.BoxGeometry(1.1, 0.9, 0.28).translate(0, 0.45, 0),
+  );
+  private readonly capGeo = this.geo('cap', () =>
     new THREE.CylinderGeometry(0.55, 0.55, 0.28, 16, 1, false, -HALF, Math.PI)
       .rotateX(-HALF)
       .translate(0, 0.9, 0),
@@ -80,8 +82,10 @@ export class GraveField {
     this.flagTexture = opts.flagTexture ?? defaultFlagTexture;
   }
 
-  private geo<T extends THREE.BufferGeometry>(g: T): T {
-    this.geos.push(g);
+  /** Shared geometry, built once on first use and disposed only in dispose(). */
+  private geo(key: string, make: () => THREE.BufferGeometry): THREE.BufferGeometry {
+    let g = this.geos.get(key);
+    if (!g) this.geos.set(key, (g = make()));
     return g;
   }
 
@@ -114,7 +118,8 @@ export class GraveField {
       mesh.receiveShadow = true;
       obj.add(mesh);
     };
-    const box = (w: number, h: number, d: number) => this.geo(new THREE.BoxGeometry(w, h, d));
+    const box = (w: number, h: number, d: number) =>
+      this.geo(`box${w}x${h}x${d}`, () => new THREE.BoxGeometry(w, h, d));
     switch (look.style) {
       case 'cross':
         part(box(0.18, 1.3, 0.14), this.woodMat, 0, 0.65);
@@ -123,9 +128,14 @@ export class GraveField {
       case 'flag': {
         const tex = this.flagTexture(look.nationId);
         if (!tex) break;
-        part(this.geo(new THREE.CylinderGeometry(0.04, 0.04, 1.6, 8)), this.mat, 0, 0.8);
         part(
-          this.geo(new THREE.PlaneGeometry(0.75, 0.75)),
+          this.geo('pole', () => new THREE.CylinderGeometry(0.04, 0.04, 1.6, 8)),
+          this.mat,
+          0,
+          0.8,
+        );
+        part(
+          this.geo('flag', () => new THREE.PlaneGeometry(0.75, 0.75)),
           this.flagMat(look.nationId, tex),
           0.4,
           1.6 - 0.375,
@@ -140,25 +150,48 @@ export class GraveField {
           /* unknown nation: sphere */
         }
         part(box(0.9, 0.3, 0.9), this.mat, 0, 0.15);
-        if (sphere) part(this.geo(new THREE.SphereGeometry(0.45, 16, 12)), this.mat, 0, 0.75);
+        if (sphere)
+          part(
+            this.geo('statue', () => new THREE.SphereGeometry(0.45, 16, 12)),
+            this.mat,
+            0,
+            0.75,
+          );
         else part(box(0.8, 0.8, 0.8), this.mat, 0, 0.7);
         return 'statue';
       }
       case 'obelisk':
-        part(this.geo(new THREE.CylinderGeometry(0.15, 0.3, 1.6, 4)), this.mat, 0, 0.8);
-        part(this.geo(new THREE.CylinderGeometry(0, 0.15, 0.3, 4)), this.mat, 0, 1.75);
+        part(
+          this.geo('shaft', () => new THREE.CylinderGeometry(0.15, 0.3, 1.6, 4)),
+          this.mat,
+          0,
+          0.8,
+        );
+        part(
+          this.geo('tip', () => new THREE.CylinderGeometry(0, 0.15, 0.3, 4)),
+          this.mat,
+          0,
+          1.75,
+        );
         return 'obelisk';
       case 'helmet': {
         const half = (r: number, m: THREE.Material, y: number, sy: number) =>
           part(
-            this.geo(new THREE.SphereGeometry(r, 16, 8, 0, Math.PI * 2, 0, HALF).scale(1, sy, 1)),
+            this.geo(`half${r}`, () =>
+              new THREE.SphereGeometry(r, 16, 8, 0, Math.PI * 2, 0, HALF).scale(1, sy, 1),
+            ),
             m,
             0,
             y,
           );
         half(0.6, this.moundMat, 0, 0.35 / 0.6);
         half(0.32, this.oliveMat, 0.35, 1);
-        part(this.geo(new THREE.CylinderGeometry(0.42, 0.42, 0.04, 16)), this.oliveMat, 0, 0.37);
+        part(
+          this.geo('brim', () => new THREE.CylinderGeometry(0.42, 0.42, 0.04, 16)),
+          this.oliveMat,
+          0,
+          0.37,
+        );
         return 'helmet';
       }
     }
@@ -278,7 +311,7 @@ export class GraveField {
 
   dispose(): void {
     this.clear();
-    for (const g of this.geos) g.dispose();
+    for (const g of this.geos.values()) g.dispose();
     for (const m of [...this.plainMats, ...this.flagMats.values()]) m.dispose();
   }
 

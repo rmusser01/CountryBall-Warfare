@@ -3435,3 +3435,293 @@ button.tp-head {
 .lobby-load-team-btn {
   margin-top: 6px;
 }
+
+/* ---------- Shared Map Selector (Procedural & Country Maps) ---------- */
+.map-selector {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.map-selector.is-disabled {
+  opacity: 0.65;
+}
+
+.map-mode-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.map-preset-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.map-single-panel,
+.map-mix-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.country-active-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 12px;
+  border: 2px solid var(--ink);
+  background: var(--panel-lo);
+  box-shadow: 0 2px 0 var(--ink);
+}
+
+.country-active-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.country-active-name {
+  font-family: var(--font-display);
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.country-active-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.country-chip-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  max-height: 168px;
+  overflow-y: auto;
+  padding: 4px 2px;
+}
+
+.country-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 7px 4px 5px;
+  border-radius: 10px;
+  border: 2px solid var(--ink);
+  background: var(--panel-lo);
+  box-shadow: 0 2px 0 var(--ink);
+  color: var(--text-dim);
+  font-family: var(--font-display);
+  font-size: 0.74rem;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.country-chip:hover:not(:disabled) {
+  background: var(--panel-hi);
+  color: var(--text);
+}
+
+.country-chip.active {
+  background: var(--gold);
+  color: var(--ink);
+}
+
+.country-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.country-chip:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 1px;
+}
+
+.country-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.country-chip-flag {
+  width: 22px;
+  height: 15px;
+  border-radius: 3px;
+  border: 1.5px solid var(--ink);
+  object-fit: cover;
+  flex-shrink: 0;
+  display: block;
+}
+
+.country-mix-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.country-team-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  color: var(--text);
+}
+
+.country-team-checkbox {
+  width: 38px;
+  height: 22px;
+}
+
+.country-team-checkbox::before {
+  width: 14px;
+  height: 14px;
+}
+
+.country-team-checkbox:checked::before {
+  transform: translateX(16px);
+}
+
+.country-team-checkbox:disabled,
+.map-selector.is-disabled .country-team-toggle {
+  cursor: not-allowed;
+}
+
+.country-mix-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.country-mix-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 3px 8px 3px 5px;
+  border-radius: 999px;
+  border: 2px solid var(--ink);
+  background: var(--panel-hi);
+  box-shadow: 0 2px 0 var(--ink);
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: 0.76rem;
+}
+
+.country-mix-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.country-mix-chip.readonly {
+  background: var(--panel-lo);
+  border-color: rgba(255, 200, 61, 0.55);
+}
+
+.country-mix-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  margin-left: 2px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.35);
+  color: #ff9aa5;
+  font-family: var(--font-display);
+  font-size: 0.85rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.country-mix-remove:hover:not(:disabled) {
+  background: var(--red);
+  color: #ffffff;
+}
+
+.country-mix-remove:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.country-mix-hint {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-dim);
+}
+
+.lobby-map-flags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Compact mode for 234px Level Editor right rail */
+.map-selector-compact {
+  gap: 6px;
+}
+
+.map-selector-compact .pill-btn {
+  padding: 3px 7px;
+  font-size: 0.7rem;
+}
+
+.map-selector-compact .map-preset-grid {
+  gap: 4px;
+}
+
+.map-selector-compact .country-active-row {
+  padding: 4px 6px;
+}
+
+.map-selector-compact .country-active-name {
+  font-size: 0.76rem;
+}
+
+.map-selector-compact .country-chip-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  max-height: 168px;
+}
+
+.map-selector-compact .country-chip {
+  padding: 3px 5px;
+  gap: 4px;
+  font-size: 0.68rem;
+}
+
+.map-selector-compact .country-chip-flag {
+  width: 18px;
+  height: 12px;
+}
+
+.map-selector-compact .country-mix-chip {
+  padding: 2px 6px 2px 4px;
+  font-size: 0.7rem;
+}
+
+.map-selector-compact .btn-sm {
+  padding: 3px 6px;
+  font-size: 0.7rem;
+}

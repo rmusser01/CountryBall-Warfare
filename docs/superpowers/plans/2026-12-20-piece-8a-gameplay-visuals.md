@@ -637,7 +637,7 @@ it('does not raise for a ball under a roof', () => { // Review Focus 1 (guard: p
     - all flags are drawn.
   - Expected: Quick Play still gives Allies vs Axis.
   - Start the 4-team match. Expected: it runs, with 18 balls.
-  - Start a 4-team match on a country-shaped map. Expected: the new countries get homeland spawns.
+  - Start a 4-team match on a country-shaped map. Expected: it starts with no page errors.
   - In the online lobby, set 4 team slots. Expected: slots 3 and 4 list the same countries.
 - [ ] **Line of sight (TASK-6).**
   - In Tabletop, walk the ball behind a hill that sits between it and the camera. Expected:

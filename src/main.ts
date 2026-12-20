@@ -1103,11 +1103,27 @@ function bootstrap(): void {
     }
   };
 
+  /** Rebuilds the board for the session's current size and recentres the camera. */
+  const refreshEditorBoard = () => {
+    const session = editorSession!;
+    const preset = ensureBoardSize(session.mapSize, session.waterLevel);
+    diorama.mesher.setBiome(session.biome);
+    session.grid.markAllDirty();
+    diorama.mesher.syncDirtyChunks(session.grid);
+    diorama.setWaterLevel(session.waterLevel, true);
+    recenterEditorCamera({ x: preset.sizeX * 0.5, y: Math.max(10, session.waterLevel + 4), z: preset.sizeZ * 0.5 });
+    editorHoverHit = null;
+    editorFlattenY = null;
+    return preset;
+  };
+
   const performEditorUndo = (): void => {
     if (!editorSession) return;
     const res = editorSession.undo();
     if (!res.applied) return;
-    if (res.gridChanged) {
+    if (res.sizeChanged) {
+      refreshEditorBoard();
+    } else if (res.gridChanged) {
       diorama.mesher.setBiome(editorSession.biome);
       diorama.mesher.syncDirtyChunks(editorSession.grid);
     }
@@ -1121,7 +1137,9 @@ function bootstrap(): void {
     if (!editorSession) return;
     const res = editorSession.redo();
     if (!res.applied) return;
-    if (res.gridChanged) {
+    if (res.sizeChanged) {
+      refreshEditorBoard();
+    } else if (res.gridChanged) {
       diorama.mesher.setBiome(editorSession.biome);
       diorama.mesher.syncDirtyChunks(editorSession.grid);
     }
@@ -2453,22 +2471,9 @@ function bootstrap(): void {
       if (!editorSession || editorSession.mapSize === nextSize) return;
       const cropped = editorSession.wouldCropSolidTerrain(nextSize);
       if (!editorSession.resizeMapSize(nextSize)) return;
-      const preset = ensureBoardSize(nextSize, editorSession.waterLevel);
-      diorama.mesher.setBiome(editorSession.biome);
-      editorSession.grid.markAllDirty();
-      diorama.mesher.syncDirtyChunks(editorSession.grid);
-      diorama.setWaterLevel(editorSession.waterLevel, true);
-      recenterEditorCamera({
-        x: preset.sizeX * 0.5,
-        y: Math.max(10, editorSession.waterLevel + 4),
-        z: preset.sizeZ * 0.5,
-      });
-      editorHoverHit = null;
-      editorFlattenY = null;
+      const preset = refreshEditorBoard();
       editorOverlay.showToast(
-        cropped
-          ? `Resized to ${preset.label} (outer terrain cropped)`
-          : `Resized to ${preset.label}`,
+        `Resized to ${preset.label}${cropped ? ' (outer terrain cropped)' : ''} (Ctrl+Z to undo)`,
       );
     },
     onSelectBiome: (biome) => {
@@ -2548,18 +2553,7 @@ function bootstrap(): void {
         editorSession = EditorSession.fromCustomMap(imported.map, imported.grid);
         editorSession.radius = editorCreativeFly ? creativeRadius : orbitRadius;
         refreshSetupCustomMaps(selectedSetupCustomMapId);
-        const preset = ensureBoardSize(editorSession.mapSize, editorSession.waterLevel);
-        diorama.mesher.setBiome(editorSession.biome);
-        editorSession.grid.markAllDirty();
-        diorama.mesher.syncDirtyChunks(editorSession.grid);
-        diorama.setWaterLevel(editorSession.waterLevel, true);
-        recenterEditorCamera({
-          x: preset.sizeX * 0.5,
-          y: Math.max(10, editorSession.waterLevel + 4),
-          z: preset.sizeZ * 0.5,
-        });
-        editorHoverHit = null;
-        editorFlattenY = null;
+        refreshEditorBoard();
         editorOverlay.showToast(`Imported "${imported.map.name}"!`);
       });
     },

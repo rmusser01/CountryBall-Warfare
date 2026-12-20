@@ -852,13 +852,15 @@ export class EditorSession {
    * Non-destructively resizes the grid to `nextSize` via center-copy of voxels
    * (restricting copied terrain strictly to the target editable interior so shrinking
    * never produces uncarvable edge or ceiling walls), translates Spawn Pins by the
-   * center offset (dropping any out-of-bounds pins), and resets `EditorHistory`.
+   * center offset (dropping any out-of-bounds pins), and pushes one undoable snapshot step.
    */
   resizeMapSize(nextSize: MapSizeId): boolean {
     if (nextSize === this.mapSize) {
       return false;
     }
 
+    this.commitStroke();
+    const before = EditorHistory.captureSnapshot(this);
     const oldGrid = this.grid;
     const nextPreset = getMapSizePreset(nextSize);
     const newGrid = new VoxelGrid(nextPreset.sizeX, nextPreset.sizeY, nextPreset.sizeZ);
@@ -919,11 +921,7 @@ export class EditorSession {
     this.grid = newGrid;
     this.mapSize = nextSize;
     this.spawns = translatedSpawns;
-    this.history.clear();
-    this.strokeActive = false;
-    this.strokeDeltas.clear();
-    this.lastDabCenter = null;
-    this.strokeFlattenY = undefined;
+    this.history.pushSnapshot(before, EditorHistory.captureSnapshot(this));
     this.dirty = true;
     return true;
   }

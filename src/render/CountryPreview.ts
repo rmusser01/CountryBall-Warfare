@@ -52,12 +52,17 @@ export function createCountryPreview(): CountryPreview | null {
     mesh = null;
   };
   const frame = (t: number): void => {
-    // A missed dispose (editor element dropped) must not leave the loop running.
-    if (disposed || !canvas.isConnected) return;
+    if (disposed) return;
+    raf = requestAnimationFrame(frame);
+    // Detached or under a display:none ancestor (setup hidden, match running): idle, and
+    // restart the delta on resume so the ball doesn't jump. Only dispose ends the loop.
+    if (!canvas.isConnected || canvas.getClientRects().length === 0) {
+      last = t;
+      return;
+    }
     if (mesh) mesh.root.rotation.y += ((t - last) / 1000) * TURN_RAD_PER_S;
     last = t;
     renderer.render(scene, camera);
-    raf = requestAnimationFrame(frame);
   };
   last = performance.now();
   raf = requestAnimationFrame(frame);

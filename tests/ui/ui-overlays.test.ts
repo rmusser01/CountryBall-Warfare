@@ -1312,8 +1312,9 @@ describe('SetupOverlay Custom Maps & EndOverlay Edit Map controls', () => {
 
     const deleteBetaBtn = root.find((el) => el.dataset.deleteCustomMap === 'map_beta')!;
     deleteBetaBtn.click();
+    deleteBetaBtn.click();
     expect(onDeleteCustomMap).toHaveBeenCalledWith('map_beta');
-    expect(deleteBetaBtn.blurCount).toBe(1);
+    expect(deleteBetaBtn.blurCount).toBe(2);
 
     // Import .cbmap file input
     const importInput = root.find((el) => el.tagName === 'INPUT' && el.type === 'file')!;
@@ -1331,6 +1332,71 @@ describe('SetupOverlay Custom Maps & EndOverlay Edit Map controls', () => {
     expect(atollBtn.disabled).toBe(false);
     expect(setup.getCurrentConfig().customMapId).toBeUndefined();
 
+    setup.dispose();
+  });
+
+  it('setup map chip shows who saved it', () => {
+    const root = new FakeElement('div');
+    const setup = new SetupOverlay(root as unknown as HTMLElement, {
+      onPreviewChange: vi.fn(),
+      onStartMatch: vi.fn(),
+      onOpenEditor: vi.fn(),
+      onSelectCustomMap: vi.fn(),
+      onEditCustomMap: vi.fn(),
+      onDeleteCustomMap: vi.fn(),
+      onImportCustomMapFile: vi.fn(),
+    });
+    const meta = {
+      id: 'map_a',
+      name: 'A',
+      mapSize: 'small' as const,
+      biome: 'alpine' as const,
+      waterLevel: 6,
+      spawnCount: 2,
+      updatedAt: 1,
+    };
+    setup.setCustomMaps([{ ...meta, savedBy: 'Ann' }], null);
+    const by = root.find((el) => el.classList.contains('custom-map-by'))!;
+    expect(by.textContent).toBe('by Ann');
+    setup.setCustomMaps([meta], null);
+    expect(root.find((el) => el.classList.contains('custom-map-by'))).toBeUndefined();
+    setup.dispose();
+  });
+
+  it('setup delete asks once before deleting', () => {
+    const onDeleteCustomMap = vi.fn();
+    const root = new FakeElement('div');
+    const setup = new SetupOverlay(root as unknown as HTMLElement, {
+      onPreviewChange: vi.fn(),
+      onStartMatch: vi.fn(),
+      onOpenEditor: vi.fn(),
+      onSelectCustomMap: vi.fn(),
+      onEditCustomMap: vi.fn(),
+      onDeleteCustomMap,
+      onImportCustomMapFile: vi.fn(),
+    });
+    setup.setCustomMaps(
+      [
+        {
+          id: 'map_a',
+          name: 'A',
+          mapSize: 'small',
+          biome: 'alpine',
+          waterLevel: 6,
+          spawnCount: 2,
+          updatedAt: 1,
+        },
+      ],
+      null,
+    );
+    const btn = root.find((el) => el.dataset.deleteCustomMap === 'map_a')!;
+    btn.click();
+    expect(onDeleteCustomMap).not.toHaveBeenCalled();
+    expect(btn.textContent).toBe('Delete?');
+    expect(btn.getAttribute('aria-label')).toBe('Confirm delete A');
+    btn.click();
+    expect(onDeleteCustomMap).toHaveBeenCalledTimes(1);
+    expect(onDeleteCustomMap).toHaveBeenCalledWith('map_a');
     setup.dispose();
   });
 

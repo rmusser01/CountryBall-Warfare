@@ -5,3 +5,4 @@ dist-server/
 .superpowers/
 .DS_Store
 *.log
+data/

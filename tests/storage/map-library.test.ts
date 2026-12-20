@@ -1,0 +1,276 @@
+import { describe, it, expect } from 'vitest';
+import { serializeCustomMap } from '../../src/sim/editor/CustomMapFormat';
+import { VoxelMaterial, MAP_SIZE_PRESETS } from '../../src/sim/game/Types';
+import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
+import { CustomMapStore, type StorageLike } from '../../src/storage/CustomMapStore';
+import { LIBRARY_UNREACHABLE_ERROR, MapLibrary } from '../../src/storage/MapLibrary';
+import { loadPlayerName, savePlayerName } from '../../src/storage/PlayerName';
+
+class MemoryStorage implements StorageLike {
+  readonly data = new Map<string, string>();
+  getItem(k: string): string | null {
+    return this.data.get(k) ?? null;
+  }
+  setItem(k: string, v: string): void {
+    this.data.set(k, v);
+  }
+  removeItem(k: string): void {
+    this.data.delete(k);
+  }
+}
+
+function makeMap(id: string, name = id, updatedAt = 1700000000000) {
+  const sz = MAP_SIZE_PRESETS.small;
+  const grid = new VoxelGrid(sz.sizeX, sz.sizeY, sz.sizeZ);
+  grid.set(64, 0, 64, VoxelMaterial.BEDROCK);
+  return serializeCustomMap({
+    id,
+    name,
+    mapSize: 'small',
+    biome: 'temperate',
+    waterLevel: 6.0,
+    spawns: [],
+    grid,
+    updatedAt,
+  });
+}
+
+interface Item {
+  id: string;
+  savedBy: string;
+  savedAt: number;
+  data: ReturnType<typeof makeMap>;
+}
+
+function fakeServer() {
+  const items = new Map<string, Item>();
+  const trashed = new Set<string>();
+  const s = {
+    items,
+    trashed,
+    down: false,
+    mode: 'ok' as 'ok' | 'html' | '500',
+    failPutOnce: new Set<string>(),
+    putStatus: 0,
+    getCount: 0,
+    putCount: new Map<string, number>(),
+    reset() {
+      items.clear();
+      trashed.clear();
+    },
+    fetchFn: (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (s.down) throw new TypeError('fetch failed');
+      const json = (body: unknown, status = 200) =>
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { 'content-type': 'application/json; charset=utf-8' },
+        });
+      const method = init?.method ?? 'GET';
+      const url = String(input);
+      if (method === 'GET') {
+        s.getCount++;
+        if (s.mode === 'html') {
+          return new Response('<html></html>', { status: 200, headers: { 'content-type': 'text/html' } });
+        }
+        if (s.mode === '500') return json({ error: 'boom' }, 500);
+        return json({ items: [...items.values()], trashedIds: [...trashed] });
+      }
+      const id = url.slice(url.lastIndexOf('/') + 1);
+      if (method === 'PUT') {
+        s.putCount.set(id, (s.putCount.get(id) ?? 0) + 1);
+        if (s.putStatus) return json({ error: 'Library is full (256 MB).' }, s.putStatus);
+        if (s.failPutOnce.delete(id)) throw new TypeError('fetch failed');
+        const body = JSON.parse(init!.body as string);
+        const item = { id, savedBy: body.savedBy, savedAt: Date.now(), data: body.data };
+        items.set(id, item);
+        return json({ item });
+      }
+      if (method === 'DELETE') {
+        if (!items.delete(id)) return json({ error: 'nope' }, 404);
+        trashed.add(id);
+        return new Response(null, { status: 204 });
+      }
+      return json({ error: 'bad' }, 400);
+    }) as typeof fetch,
+  };
+  return s;
+}
+
+function setup(server = fakeServer(), mem = new MemoryStorage()) {
+  const local = new CustomMapStore(mem);
+  const lib = new MapLibrary({ local, savedBy: () => 'Robert', fetchFn: server.fetchFn });
+  return { server, mem, local, lib };
+}
+
+describe('MapLibrary', () => {
+  it('offline when unreachable: browser storage works as before', async () => {
+    const { server, local, lib } = setup();
+    server.down = true;
+    await lib.refresh();
+    expect(lib.online).toBe(false);
+    const map = makeMap('map_a');
+    expect((await lib.saveMap(map)).ok).toBe(true);
+    expect(local.listMaps().map((m) => m.id)).toEqual(['map_a']);
+    expect(lib.loadMap('map_a').ok).toBe(true);
+    expect((await lib.deleteMap('map_a')).ok).toBe(true);
+    expect(local.listMaps()).toEqual([]);
+  });
+
+  it('offline when /api answers HTML or 500', async () => {
+    const { server, lib } = setup();
+    server.mode = 'html';
+    await lib.refresh();
+    expect(lib.online).toBe(false);
+    server.mode = '500';
+    await lib.refresh();
+    expect(lib.online).toBe(false);
+  });
+
+  it('online lists server items with savedBy and loads them', async () => {
+    const { server, lib } = setup();
+    server.items.set('map_s', { id: 'map_s', savedBy: 'Ann', savedAt: 1, data: makeMap('map_s') });
+    await lib.refresh();
+    expect(lib.online).toBe(true);
+    expect(lib.listMaps()[0].savedBy).toBe('Ann');
+    const r = lib.loadMap('map_s');
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.grid.sizeX).toBe(MAP_SIZE_PRESETS.small.sizeX);
+    }
+    expect(lib.loadMap('zzz')).toEqual({ ok: false, error: 'Saved map "zzz" was not found.' });
+  });
+
+  it('online save goes to the server only', async () => {
+    const { server, local, lib } = setup();
+    await lib.refresh();
+    const res = await lib.saveMap(makeMap('map_a'));
+    expect(res.ok).toBe(true);
+    expect(server.items.get('map_a')!.savedBy).toBe('Robert');
+    expect(local.listMaps()).toEqual([]);
+    expect(lib.listMaps().map((m) => m.id)).toContain('map_a');
+  });
+
+  it('unsafe ids are stored under a safe id', async () => {
+    const { server, lib } = setup();
+    await lib.refresh();
+    const res = await lib.saveMap(makeMap('my map!'));
+    expect(res.ok && res.meta.id).toBe('my_map_');
+    expect(server.items.has('my_map_')).toBe(true);
+  });
+
+  it('after going online, failures report an error and never write locally', async () => {
+    const { server, local, lib } = setup();
+    await lib.refresh();
+    server.items.set('map_s', { id: 'map_s', savedBy: 'Ann', savedAt: 1, data: makeMap('map_s') });
+    await lib.refresh();
+    const before = lib.listMaps();
+    server.down = true;
+    await lib.refresh();
+    expect(lib.online).toBe(true);
+    expect(lib.listMaps()).toEqual(before);
+    expect(await lib.saveMap(makeMap('map_x'))).toEqual({ ok: false, error: LIBRARY_UNREACHABLE_ERROR });
+    expect(local.listMaps()).toEqual([]);
+  });
+
+  async function withBrowserMaps() {
+    const ctx = setup();
+    ctx.local.saveMap(makeMap('map_a'));
+    ctx.local.saveMap(makeMap('map_b'));
+    await ctx.lib.refresh();
+    return ctx;
+  }
+
+  it('online refresh uploads browser maps the server lacks and keeps them', async () => {
+    const { server, local, lib } = await withBrowserMaps();
+    expect([...server.items.keys()].sort()).toEqual(['map_a', 'map_b']);
+    expect(server.items.get('map_a')!.savedBy).toBe('Robert');
+    expect(local.listMaps()).toHaveLength(2);
+    await lib.refresh();
+    expect(server.putCount.get('map_a')).toBe(1);
+    expect(server.putCount.get('map_b')).toBe(1);
+  });
+
+  it('a newer browser copy of a live map is re-uploaded once', async () => {
+    const server = fakeServer();
+    server.items.set('map_a', { id: 'map_a', savedBy: 'Ann', savedAt: 1, data: makeMap('map_a', 'A', 1000) });
+    server.items.set('map_b', { id: 'map_b', savedBy: 'Ann', savedAt: 1, data: makeMap('map_b', 'B', 2000) });
+    server.items.set('map_c', { id: 'map_c', savedBy: 'Ann', savedAt: 1, data: makeMap('map_c', 'C', 3000) });
+    const { local, lib } = setup(server);
+    local.saveMap(makeMap('map_a', 'A new', 1500));
+    local.saveMap(makeMap('map_b', 'B same', 2000));
+    local.saveMap(makeMap('map_c', 'C old', 2500));
+    await lib.refresh();
+    expect(server.putCount.get('map_a')).toBe(1);
+    expect(server.putCount.get('map_b')).toBeUndefined();
+    expect(server.putCount.get('map_c')).toBeUndefined();
+    expect(lib.loadMap('map_a')).toMatchObject({ ok: true, map: { name: 'A new' } });
+    await lib.refresh();
+    expect(server.putCount.get('map_a')).toBe(1);
+  });
+
+  it('a map deleted on the server is not re-uploaded', async () => {
+    const { server, mem, lib } = await withBrowserMaps();
+    await lib.deleteMap('map_a');
+    const lib2 = new MapLibrary({ local: new CustomMapStore(mem), savedBy: () => 'Robert', fetchFn: server.fetchFn });
+    await lib2.refresh();
+    expect(server.items.has('map_a')).toBe(false);
+  });
+
+  it('a failed upload retries next time without duplicates', async () => {
+    const server = fakeServer();
+    server.failPutOnce.add('map_b');
+    const { local, lib } = setup(server);
+    local.saveMap(makeMap('map_a'));
+    local.saveMap(makeMap('map_b'));
+    await lib.refresh();
+    expect([...server.items.keys()]).toEqual(['map_a']);
+    await lib.refresh();
+    expect([...server.items.keys()].sort()).toEqual(['map_a', 'map_b']);
+  });
+
+  it('import gets a fresh id when the id is taken', async () => {
+    const { server, lib } = setup();
+    server.items.set('map_a', { id: 'map_a', savedBy: 'Ann', savedAt: 1, data: makeMap('map_a') });
+    await lib.refresh();
+    const res = await lib.importMapJson(JSON.stringify(makeMap('map_a')));
+    expect(res.ok && res.meta.id).not.toBe('map_a');
+    expect(res.ok).toBe(true);
+    expect(server.items.size).toBe(2);
+  });
+
+  it('server error text is surfaced', async () => {
+    const { server, lib } = setup();
+    await lib.refresh();
+    server.putStatus = 507;
+    expect(await lib.saveMap(makeMap('map_a'))).toEqual({ ok: false, error: 'Library is full (256 MB).' });
+  });
+
+  it('player name round-trip', () => {
+    const mem = new MemoryStorage();
+    savePlayerName('  Robert  ', mem);
+    expect(loadPlayerName(mem)).toBe('Robert');
+    savePlayerName('', mem);
+    expect(loadPlayerName(mem)).toBeNull();
+    expect(loadPlayerName(null)).toBeNull();
+  });
+
+  it('a fresh empty library is refilled from the browser', async () => {
+    const { server, mem } = await withBrowserMaps();
+    server.reset();
+    const lib2 = new MapLibrary({ local: new CustomMapStore(mem), savedBy: () => 'Robert', fetchFn: server.fetchFn });
+    await lib2.refresh();
+    expect([...server.items.keys()].sort()).toEqual(['map_a', 'map_b']);
+  });
+
+  it('overlapping refreshes share one request', async () => {
+    const { server, local, lib } = setup();
+    local.saveMap(makeMap('map_a'));
+    local.saveMap(makeMap('map_b'));
+    const p1 = lib.refresh();
+    const p2 = lib.refresh();
+    await Promise.all([p1, p2]);
+    expect(server.getCount).toBe(1);
+    expect(server.putCount.get('map_a')).toBe(1);
+    expect(server.putCount.get('map_b')).toBe(1);
+  });
+});

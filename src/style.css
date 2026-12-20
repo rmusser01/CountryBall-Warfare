@@ -763,7 +763,7 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  max-width: 150px;
+  max-width: 190px;
   padding: 5px 8px 5px 11px;
   border: none;
   background: transparent;
@@ -802,6 +802,12 @@ body {
 .custom-map-edit-btn:hover {
   background: rgba(255, 200, 61, 0.3);
   color: var(--text);
+}
+
+.custom-map-delete-btn.confirming {
+  background: var(--red);
+  color: #ffffff;
+  font-weight: 700;
 }
 
 .custom-map-delete-btn:hover {
@@ -3292,4 +3298,12 @@ button.tp-head {
 
 .arsenal-item[hidden] {
   display: none;
+}
+
+.custom-map-by {
+  font-size: 11px;
+  opacity: 0.7;
+  margin-left: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }

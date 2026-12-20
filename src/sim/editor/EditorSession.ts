@@ -174,7 +174,16 @@ export class EditorSession {
   autoGrass = true;
   tunnelMode: TunnelMode = 'level';
   spawnTeamIndex: number | null = null;
-  dirty = false;
+  /** Number of edits made (each `dirty = true`); lets an async save tell if edits landed meanwhile. */
+  editCount = 0;
+  private dirtyFlag = false;
+  get dirty(): boolean {
+    return this.dirtyFlag;
+  }
+  set dirty(v: boolean) {
+    this.dirtyFlag = v;
+    if (v) this.editCount++;
+  }
 
   private strokeActive = false;
   private readonly strokeDeltas = new Map<number, number>();

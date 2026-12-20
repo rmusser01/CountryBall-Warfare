@@ -18,6 +18,7 @@ import {
   type NationShape,
 } from '../sim/game/Types';
 import type { CustomMapMeta } from '../storage/CustomMapStore';
+import { loadPlayerName, savePlayerName } from '../storage/PlayerName';
 
 export interface LobbyOverlayCallbacks {
   onCreateRoom: (playerName: string, serverUrl?: string) => void;
@@ -249,7 +250,7 @@ export class LobbyOverlay {
   private localPlayerId: string | null = null;
   private customMaps: CustomMapMeta[] = [];
 
-  private playerNameDraft = 'Commander';
+  private playerNameDraft = loadPlayerName() ?? 'Commander';
   private joinCodeDraft = '';
   private serverUrlDraft = '';
   private advancedOpen = false;
@@ -473,6 +474,7 @@ export class LobbyOverlay {
     nameInput.setAttribute('aria-label', 'Player Name');
     nameInput.addEventListener('input', () => {
       this.playerNameDraft = nameInput.value;
+      savePlayerName(nameInput.value);
     });
     this.playerNameInput = nameInput;
 
@@ -858,6 +860,13 @@ export class LobbyOverlay {
 
       mapBtn.appendChild(nameSpan);
       mapBtn.appendChild(sizeSpan);
+      if (map.savedBy) {
+        const bySpan = document.createElement('span');
+        bySpan.className = 'custom-map-by';
+        bySpan.textContent = `by ${map.savedBy}`;
+        mapBtn.appendChild(bySpan);
+        mapBtn.title += ` · saved by ${map.savedBy}`;
+      }
       mapBtn.addEventListener('click', (e) => {
         blurTarget(e);
         this.callbacks.onSelectCustomMap(map.id);

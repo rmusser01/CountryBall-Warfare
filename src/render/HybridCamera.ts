@@ -114,6 +114,7 @@ export class HybridCamera {
   private lastActionFocus: Vec3 | null = null;
   private hadActionObject = false;
   private explosionHoldTimer = 0;
+  private preBarrageDistance: number | null = null;
 
   private shakeTrauma = 0;
   private shakeClock = 0;
@@ -145,6 +146,7 @@ export class HybridCamera {
     this.maxDistance = maxOrbitDistance ?? Math.round(DEFAULT_MAX_DISTANCE * scale);
     this.setupDistance = setupOrbitDistance ?? Math.round(DEFAULT_SETUP_DISTANCE * scale);
     this.distance = clamp(this.distance, this.minDistance, this.maxDistance);
+    this.preBarrageDistance = null;
     this.target.x = clamp(this.target.x, 0, this.boardSizeX);
     this.target.y = clamp(this.target.y, 2, Math.max(8, this.boardSizeY - 8));
     this.target.z = clamp(this.target.z, 0, this.boardSizeZ);
@@ -333,6 +335,7 @@ export class HybridCamera {
     this.yaw = DEFAULT_YAW;
     this.pitch = DEFAULT_PITCH;
     this.distance = clamp(DEFAULT_DISTANCE, this.minDistance, this.maxDistance);
+    this.preBarrageDistance = null;
     this.userControlledThisTurn = false;
   }
 
@@ -395,6 +398,7 @@ export class HybridCamera {
       this.fpsFov = clamp(this.fpsFov + delta * 1.4, FPS_MIN_FOV, FPS_MAX_FOV);
       return;
     }
+    this.preBarrageDistance = null;
     this.distance = clamp(this.distance + delta, this.minDistance, this.maxDistance);
   }
 
@@ -506,6 +510,30 @@ export class HybridCamera {
     // 2. Action Follow-Cam (automatic during RESOLVING and CRATE_DROP)
     const isActionPhase =
       engine !== null && (engine.phase === 'RESOLVING' || engine.phase === 'CRATE_DROP');
+    const barrageActive =
+      isActionPhase &&
+      engine !== null &&
+      engine.activeDisasters.some((d) => d.phase !== 'done' && d.kind === 'meteor_barrage');
+
+    if (barrageActive) {
+      if (this.preBarrageDistance === null) {
+        this.preBarrageDistance = this.distance;
+      }
+      const desiredDist = Math.min(
+        this.maxDistance,
+        Math.max(this.distance, this.setupDistance * 0.95),
+      );
+      const distBlend = 1 - Math.exp(-3.5 * safeDt);
+      this.distance += (desiredDist - this.distance) * distBlend;
+    } else if (this.preBarrageDistance !== null) {
+      const restoreTarget = clamp(this.preBarrageDistance, this.minDistance, this.maxDistance);
+      const distBlend = 1 - Math.exp(-3.5 * safeDt);
+      this.distance += (restoreTarget - this.distance) * distBlend;
+      if (Math.abs(this.distance - restoreTarget) <= 0.15) {
+        this.distance = restoreTarget;
+        this.preBarrageDistance = null;
+      }
+    }
 
     if (isActionPhase && engine) {
       this.wasBehindMode = false;
@@ -518,16 +546,6 @@ export class HybridCamera {
         this.target.x += (clamp(focus.x, 0, this.boardSizeX) - this.target.x) * blend;
         this.target.y += (clamp(focus.y, 2, maxY) - this.target.y) * blend;
         this.target.z += (clamp(focus.z, 0, this.boardSizeZ) - this.target.z) * blend;
-      }
-
-      // Pulled-back island overview while Meteor Barrage is active (§5.7)
-      if (engine.activeDisasters.some((d) => d.phase !== 'done' && d.kind === 'meteor_barrage')) {
-        const desiredDist = Math.min(
-          this.maxDistance,
-          Math.max(this.distance, this.setupDistance * 0.95),
-        );
-        const distBlend = 1 - Math.exp(-3.5 * safeDt);
-        this.distance += (desiredDist - this.distance) * distBlend;
       }
 
       this.applyOrbitTransform(camera, grid, shakeOffsetX, shakeOffsetY, shakeOffsetZ);
@@ -798,15 +816,28 @@ export class HybridCamera {
     // Priority 1b: Active super-weapon disasters (Fog-gated; meteor_barrage focuses island center)
     const disasterFocus = engine.getDisasterFocusPoint();
     if (disasterFocus) {
-      const disasterVisible =
-        viewerTeam === null ||
-        engine.activeDisasters.some(
+      let disasterVisible =
+        viewerTeam === null || engine.fog.isPointVisible(viewerTeam, disasterFocus);
+      if (!disasterVisible) {
+        const focusDisaster = engine.activeDisasters.find(
           (d) =>
             d.phase !== 'done' &&
             d.kind !== 'earthquake' &&
-            (d.ownerTeamIndex === viewerTeam || d.kind === 'meteor_barrage'),
-        ) ||
-        engine.fog.isPointVisible(viewerTeam, disasterFocus);
+            ((d.kind === 'meteor_barrage' &&
+              Math.abs(engine.grid.sizeX / 2 - disasterFocus.x) < 1e-3 &&
+              Math.abs(d.pos.y - disasterFocus.y) < 1e-3 &&
+              Math.abs(engine.grid.sizeZ / 2 - disasterFocus.z) < 1e-3) ||
+              (Math.abs(d.pos.x - disasterFocus.x) < 1e-3 &&
+                Math.abs(d.pos.y - disasterFocus.y) < 1e-3 &&
+                Math.abs(d.pos.z - disasterFocus.z) < 1e-3)),
+        );
+        if (focusDisaster) {
+          disasterVisible =
+            focusDisaster.ownerTeamIndex === viewerTeam ||
+            focusDisaster.kind === 'meteor_barrage' ||
+            engine.fog.isPointVisible(viewerTeam!, focusDisaster.target);
+        }
+      }
       if (disasterVisible) {
         const focus: Vec3 = { x: disasterFocus.x, y: disasterFocus.y, z: disasterFocus.z };
         this.lastActionFocus = focus;

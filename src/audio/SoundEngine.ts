@@ -149,6 +149,7 @@ export class SoundEngine {
       }
     }
 
+    let playedMeteorWhoosh = false;
     for (const event of events) {
       switch (event.type) {
         case 'EXPLOSION':
@@ -157,7 +158,8 @@ export class SoundEngine {
         case 'WEAPON_FIRED':
           if (event.weaponId === 'airstrike' || event.weaponId === 'napalm_strike') {
             this.playAirstrikeWhistle();
-          } else if (event.weaponId === 'meteor_barrage') {
+          } else if (event.weaponId === 'meteor_barrage' && !playedMeteorWhoosh) {
+            playedMeteorWhoosh = true;
             this.playMeteorWhoosh();
           }
           break;
@@ -261,7 +263,14 @@ export class SoundEngine {
           this.playUnitThawed();
           break;
         case 'DISASTER_WARNING':
-          this.playDisasterWarning(event.kind);
+          if (event.kind === 'meteor_barrage') {
+            if (!playedMeteorWhoosh) {
+              playedMeteorWhoosh = true;
+              this.playMeteorWhoosh();
+            }
+          } else {
+            this.playDisasterWarning(event.kind);
+          }
           break;
         case 'OBELISK_SLAM':
           this.playObeliskSlam();

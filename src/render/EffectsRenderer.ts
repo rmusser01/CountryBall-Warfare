@@ -1153,7 +1153,7 @@ export class EffectsRenderer {
         !visual ||
         visual.weaponId !== proj.weaponId ||
         visual.isBomblet !== Boolean(proj.isBomblet) ||
-        Boolean(visual.isMeteor) !== Boolean(proj.isMeteor)
+        Boolean(visual.isMeteor) !== Boolean(proj.isMeteor || proj.weaponId === 'meteor_barrage')
       ) {
         if (visual) {
           this.projectileGroup.remove(visual.group);

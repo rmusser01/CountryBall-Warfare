@@ -892,6 +892,76 @@ describe('HybridCamera', () => {
       expect(cam.position.distanceTo(islandCenter)).toBeGreaterThan(80);
     });
 
+    it('restores camera zoom distance after meteor_barrage ends and cancels restoration on manual zoom', () => {
+      const grid = createFlatGrid(14);
+      const engine = new MatchEngine(createTestConfig(), grid);
+      engine.phase = 'RESOLVING';
+      const mutableDisasters = engine.activeDisasters as unknown as DisasterState[];
+      mutableDisasters.push(
+        makeDisaster({
+          id: 'd_barrage_restore',
+          kind: 'meteor_barrage',
+          phase: 'barrage',
+          target: { x: 64, y: 18, z: 64 },
+          pos: { x: 64, y: 18, z: 64 },
+          meteorsLeft: 4,
+        }),
+      );
+
+      const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+      const hybrid = new HybridCamera();
+      hybrid.recenter({ x: 64, y: 18, z: 64 });
+      hybrid.zoom(-32); // distance = 72 - 32 = 40
+      hybrid.update(cam, null, grid, 0.016);
+      const islandCenter = new THREE.Vector3(64, 18, 64);
+      expect(cam.position.distanceTo(islandCenter)).toBeCloseTo(40, 1);
+
+      // During meteor_barrage, camera pulls out toward ~87.4
+      for (let i = 0; i < 120; i++) {
+        hybrid.update(cam, engine, grid, 1 / 60);
+      }
+      expect(cam.position.distanceTo(islandCenter)).toBeGreaterThan(80);
+
+      // Barrage finishes -> camera smoothly restores back to pre-barrage distance (40)
+      mutableDisasters.length = 0;
+      engine.phase = 'ACTING';
+      const active = engine.getActiveUnit()!;
+      active.pos = { x: 64, y: 18, z: 64 };
+      for (let i = 0; i < 180; i++) {
+        hybrid.update(cam, engine, grid, 1 / 60);
+      }
+      expect(cam.position.distanceTo(islandCenter)).toBeCloseTo(40, 0);
+
+      // Repeat barrage, then cancel restoration mid-return with manual zoom()
+      engine.phase = 'RESOLVING';
+      mutableDisasters.push(
+        makeDisaster({
+          id: 'd_barrage_cancel',
+          kind: 'meteor_barrage',
+          phase: 'barrage',
+          target: { x: 64, y: 18, z: 64 },
+          pos: { x: 64, y: 18, z: 64 },
+          meteorsLeft: 4,
+        }),
+      );
+      for (let i = 0; i < 120; i++) {
+        hybrid.update(cam, engine, grid, 1 / 60);
+      }
+      expect(cam.position.distanceTo(islandCenter)).toBeGreaterThan(80);
+
+      mutableDisasters.length = 0;
+      engine.phase = 'ACTING';
+      hybrid.update(cam, engine, grid, 1 / 60);
+      // User manually zooms out/in -> must cancel restoration and hold user's chosen zoom
+      hybrid.zoom(10);
+      hybrid.update(cam, engine, grid, 1 / 60);
+      const manualDist = cam.position.distanceTo(islandCenter);
+      for (let i = 0; i < 120; i++) {
+        hybrid.update(cam, engine, grid, 1 / 60);
+      }
+      expect(cam.position.distanceTo(islandCenter)).toBeCloseTo(manualDist, 1);
+    });
+
     it('tracks visible disaster focus point during RESOLVING and respects Fog gating on hidden enemy disasters', () => {
       const grid = createFlatGrid(14);
       const engine = new MatchEngine(createTestConfig(), grid);

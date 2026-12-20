@@ -579,6 +579,41 @@ describe('SoundEngine', () => {
     expect(() => headless.handleEvents(wave4Events)).not.toThrow();
     headless.dispose();
   });
+
+  it('deduplicates meteor_barrage whoosh when WEAPON_FIRED and DISASTER_WARNING arrive in the same handleEvents batch', () => {
+    const { MockAudioContext, state } = createMockAudioContextClass();
+    (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
+
+    const sound = new SoundEngine();
+    sound.unlock();
+
+    // Single DISASTER_WARNING (meteor_barrage) node count
+    const beforeSingle = state.oscillators.length + state.bufferSources.length;
+    sound.handleEvents([
+      { type: 'DISASTER_WARNING', kind: 'meteor_barrage', pos: { x: 64, y: 16, z: 64 }, ownerTeamIndex: 0 },
+    ]);
+    const singleCount = state.oscillators.length + state.bufferSources.length - beforeSingle;
+    expect(singleCount).toBeGreaterThan(0);
+
+    // Combined WEAPON_FIRED + DISASTER_WARNING in one batch must play only once (same node count)
+    const beforeCombined = state.oscillators.length + state.bufferSources.length;
+    sound.handleEvents([
+      { type: 'WEAPON_FIRED', unitId: 'u1', weaponId: 'meteor_barrage', pos: { x: 64, y: 16, z: 64 } },
+      { type: 'DISASTER_WARNING', kind: 'meteor_barrage', pos: { x: 64, y: 16, z: 64 }, ownerTeamIndex: 0 },
+    ]);
+    const combinedCount = state.oscillators.length + state.bufferSources.length - beforeCombined;
+    expect(combinedCount).toBe(singleCount);
+
+    // Single WEAPON_FIRED (meteor_barrage) alone still plays once
+    const beforeFiredOnly = state.oscillators.length + state.bufferSources.length;
+    sound.handleEvents([
+      { type: 'WEAPON_FIRED', unitId: 'u1', weaponId: 'meteor_barrage', pos: { x: 64, y: 16, z: 64 } },
+    ]);
+    const firedOnlyCount = state.oscillators.length + state.bufferSources.length - beforeFiredOnly;
+    expect(firedOnlyCount).toBe(singleCount);
+
+    sound.dispose();
+  });
 });
 
 describe('SoundEngine team sounds', () => {

@@ -1,3 +1,4 @@
+import { cleanCustomNations } from '../src/net/CountryLibraryFormat';
 import type { SavedTeam } from '../src/net/TeamLibraryFormat';
 import crypto from 'node:crypto';
 import WebSocket from 'ws';
@@ -30,9 +31,11 @@ import {
 } from '../src/sim/editor/CustomMapFormat';
 import { DEFAULT_FOG_VISION_RADIUS } from '../src/sim/game/FogOfWar';
 import { MatchEngine } from '../src/sim/game/MatchEngine';
-import { capTeamRoster } from '../src/sim/game/TeamRules';
+import { customNationId, isCustomNationId } from '../src/sim/game/Roster';
+import { capTeamRoster, teamSizeCap } from '../src/sim/game/TeamRules';
 import {
   FIXED_DT,
+  type CustomCountry,
   TEAM_COLORS,
   type MatchConfig,
   type PlayerInput,
@@ -128,6 +131,8 @@ export interface GameRoomOptions {
   onClose?: (roomCode: string) => void;
   /** Resolves a saved team from the server's own library; null = not found. */
   loadLibraryTeam?: (id: string) => Promise<SavedTeam | null>;
+  /** Resolves a custom country from the server's own library; null = not found. */
+  loadLibraryCountry?: (id: string) => Promise<CustomCountry | null>;
 }
 
 export type JoinRoomResult =
@@ -191,6 +196,20 @@ function createDefaultSlot(
   };
 }
 
+/** Drops a slot's custom nations (and their names); falls back to the slot's defaults if none are left. */
+function resetCustomNations(slot: RoomTeamSlotState): void {
+  if (slot.nations.some(isCustomNationId)) {
+    const keep = slot.nations.flatMap((n, i) => (isCustomNationId(n) ? [] : [i]));
+    if (slot.ballNames.length > 0) slot.ballNames = keep.map((i) => slot.ballNames[i] ?? '');
+    slot.nations = keep.map((i) => slot.nations[i]);
+    if (slot.nations.length === 0) {
+      slot.nations = [...(DEFAULT_TEAM_NATIONS[slot.teamIndex] ?? ['poland', 'usa', 'uk'])];
+      slot.ballNames = [];
+    }
+  }
+  slot.customNations = {};
+}
+
 /**
  * Authoritative multiplayer room managing the `LOBBY -> PLAYING -> MATCH_OVER -> LOBBY`
  * lifecycle, 60Hz fixed-timestep `MatchEngine` loop, 20Hz per-team Fog-filtered broadcasts,
@@ -203,6 +222,7 @@ export class GameRoom {
   private readonly idleLobbyMs: number;
   private readonly finishedRoomMs: number;
   private readonly loadLibraryTeam?: (id: string) => Promise<SavedTeam | null>;
+  private readonly loadLibraryCountry?: (id: string) => Promise<CustomCountry | null>;
   private readonly onCloseCallback?: (roomCode: string) => void;
 
   private status: RoomStatus = 'LOBBY';
@@ -257,6 +277,7 @@ export class GameRoom {
     this.idleLobbyMs = options.idleLobbyMs ?? DEFAULT_IDLE_LOBBY_MS;
     this.finishedRoomMs = options.finishedRoomMs ?? DEFAULT_FINISHED_ROOM_MS;
     this.loadLibraryTeam = options.loadLibraryTeam;
+    this.loadLibraryCountry = options.loadLibraryCountry;
     this.onCloseCallback = options.onClose;
   }
 
@@ -489,6 +510,11 @@ export class GameRoom {
       case 'load_library_team':
         this.handleLoadLibraryTeam(player, msg.teamId).catch((err) => {
           console.error('load_library_team failed', err);
+        });
+        break;
+      case 'add_library_country':
+        this.handleAddLibraryCountry(player, msg.countryId).catch((err) => {
+          console.error('add_library_country failed', err);
         });
         break;
       case 'set_ready':
@@ -725,14 +751,15 @@ export class GameRoom {
         const cfg = patch.teamSlots[i];
         const prev = this.teamSlots[i];
         if (prev) {
-          nextSlots.push({
+          const next = {
             ...prev,
             teamIndex: i,
             kind: cfg.kind,
             media: cfg.kind === prev.kind ? prev.media : {},
-            customNations: cfg.kind === prev.kind ? prev.customNations : {},
             cpuDifficulty: cfg.cpuDifficulty ?? prev.cpuDifficulty,
-          });
+          };
+          if (cfg.kind !== prev.kind) resetCustomNations(next);
+          nextSlots.push(next);
         } else {
           nextSlots.push(createDefaultSlot(i, cfg.kind, cfg.cpuDifficulty ?? 'normal'));
         }
@@ -853,13 +880,17 @@ export class GameRoom {
       if (prevSlot && prevSlot.playerId === player.playerId) {
         prevSlot.playerId = null;
         prevSlot.media = {};
+        resetCustomNations(prevSlot);
       }
       if (player.playerId !== this.hostPlayerId) {
         player.ready = false;
       }
     }
 
-    if (targetSlot.playerId === null) targetSlot.media = {};
+    if (targetSlot.playerId === null) {
+      targetSlot.media = {};
+      resetCustomNations(targetSlot);
+    }
     targetSlot.playerId = player.playerId;
     player.teamIndex = teamIndex;
     this.broadcastRoomState();
@@ -903,6 +934,15 @@ export class GameRoom {
       }
       slot.media = { ...patch.media };
     }
+    // Custom nations only enter via add_library_country / load_library_team; a patch may keep, drop or reorder them.
+    if (patch.nations?.some((n) => isCustomNationId(n) && !slot.nations.includes(n))) {
+      sendJson(player.socket, {
+        type: 'error',
+        code: 'CUSTOM_NATION_NOT_ALLOWED',
+        message: 'Custom countries can only come from the library.',
+      });
+      return;
+    }
     if (patch.name !== undefined) slot.name = patch.name;
     if (patch.nations !== undefined) {
       slot.nations = patch.nations.slice();
@@ -910,6 +950,7 @@ export class GameRoom {
       slot.ballNames = [];
     }
     if (patch.ballNames !== undefined) slot.ballNames = patch.ballNames.slice();
+    if (patch.nations !== undefined) slot.customNations = cleanCustomNations(slot.customNations, slot.nations);
     if (patch.graveStyle !== undefined) slot.graveStyle = patch.graveStyle;
     if (patch.victorySound !== undefined) slot.victorySound = patch.victorySound;
     if (patch.loserSound !== undefined) slot.loserSound = patch.loserSound;
@@ -952,6 +993,26 @@ export class GameRoom {
     slot.victorySound = saved.victorySound;
     slot.loserSound = saved.loserSound;
     slot.media = { ...saved.media };
+    slot.customNations = cleanCustomNations(saved.customNations, slot.nations);
+    this.broadcastRoomState();
+  }
+
+  private async handleAddLibraryCountry(player: RoomPlayer, countryId: string): Promise<void> {
+    if (!this.requireStatus(player, 'LOBBY')) return;
+    const before = this.ownLobbySlot(player);
+    const fail = (code: string, message: string) => sendJson(player.socket, { type: 'error', code, message });
+    if (!before) return fail('FORBIDDEN', 'Claim a human team slot before adding a country.');
+    const cap = teamSizeCap(this.teamSlots.length);
+    if (before.nations.length >= cap) return fail('TEAM_FULL', 'Your team is full.');
+    const country = this.loadLibraryCountry ? await this.loadLibraryCountry(countryId) : null;
+    const slot = this.ownLobbySlot(player);
+    if (!slot || slot !== before) return;
+    if (!country) return fail('COUNTRY_NOT_FOUND', 'That country was not found.');
+    if (slot.nations.length >= teamSizeCap(this.teamSlots.length)) return fail('TEAM_FULL', 'Your team is full.');
+    const nid = customNationId(countryId);
+    slot.nations.push(nid);
+    if (slot.ballNames.length > 0) slot.ballNames.push('');
+    slot.customNations[nid] = country;
     this.broadcastRoomState();
   }
 
@@ -1109,6 +1170,12 @@ export class GameRoom {
         ),
       ),
     };
+
+    // Only ids the (capped) teams still use; the server is the sole source of definitions.
+    matchConfig.customNations = cleanCustomNations(
+      Object.assign({}, ...this.teamSlots.map((s) => s.customNations)),
+      matchConfig.teams.flatMap((t) => t.nations),
+    );
 
     const matchGrid = isCustom ? this.customGrid!.clone() : undefined;
     this.engine = new MatchEngine(matchConfig, matchGrid);
@@ -1686,6 +1753,7 @@ export class GameRoom {
       if (slot && slot.playerId === player.playerId) {
         slot.playerId = null;
         slot.media = {};
+        resetCustomNations(slot);
       }
     }
     this.players.delete(player.playerId);

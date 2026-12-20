@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createGameServer, loadValidTeam, type GameServerHandle } from '../../server/index';
+import { createGameServer, loadValidCountry, loadValidTeam, type GameServerHandle } from '../../server/index';
 import { LibraryStore, MAX_LIBRARY_BODY_BYTES, resolveDataDir, sniffAsset } from '../../server/Library';
 import { parseSavedTeam } from '../../src/net/TeamLibraryFormat';
 import { serializeCustomMap } from '../../src/sim/editor/CustomMapFormat';
@@ -410,5 +410,45 @@ describe('teams and assets', () => {
     const p = parseSavedTeam(teamData());
     expect((await store.get('teams', 't1'))?.data).toEqual(p.ok && p.team);
     expect(await store.get('teams', 'nope')).toBeNull();
+  });
+});
+
+describe('countries', () => {
+  const putCountry = (base: string, id: string, data: unknown) =>
+    fetch(`${base}/api/library/countries/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ savedBy: 'Robert', data }),
+    });
+
+  it('is write-once (live and trash), checks the flag asset, caps the body, lists', async () => {
+    const { base } = await start(tmp());
+    const { id: flag } = (await (await upload(base, png())).json()) as any;
+    const c = { name: 'Okland', accessory: 'none', flag, quips: {} };
+    expect((await putCountry(base, 'c1', c)).status).toBe(200);
+    expect((await putCountry(base, 'c1', c)).status).toBe(409);
+    const { items } = (await (await fetch(`${base}/api/library/countries`)).json()) as any;
+    expect(items[0]).toMatchObject({ id: 'c1', data: { name: 'Okland' } });
+    expect((await fetch(`${base}/api/library/countries/c1`, { method: 'DELETE' })).status).toBe(204);
+    expect((await putCountry(base, 'c1', c)).status).toBe(409);
+    expect((await putCountry(base, 'c2', { ...c, flag: `${'a'.repeat(64)}.png` })).status).toBe(400);
+    expect((await putCountry(base, 'c3', { ...c, pad: 'x'.repeat(5000) })).status).toBe(413);
+  });
+
+  it('a team PUT drops a missing flag from embedded customNations', async () => {
+    const { base } = await start(tmp());
+    const ghost = `${'a'.repeat(64)}.png`;
+    const data = { ...teamData(), nations: ['uk', 'c_x'], ballNames: ['', ''], customNations: { c_x: { name: 'X', accessory: 'none', flag: ghost, quips: {} } } };
+    expect((await putTeam(base, 't1', data)).status).toBe(200);
+    const { items } = (await (await fetch(`${base}/api/library/teams`)).json()) as any;
+    expect(items[0].data.customNations.c_x.flag).toBeUndefined();
+    expect(items[0].data.customNations.c_x.name).toBe('X');
+  });
+
+  it('loadValidCountry returns null for malformed and the country for a good one', async () => {
+    const lib = (data: unknown) => ({ get: async () => ({ data }) }) as never;
+    expect(await loadValidCountry(lib({ name: '' }), 'x')).toBeNull();
+    const f = `${'b'.repeat(64)}.png`;
+    expect(await loadValidCountry(lib({ name: 'Ok', accessory: 'none', flag: f, quips: {} }), 'x')).toMatchObject({ name: 'Ok', flag: f });
   });
 });

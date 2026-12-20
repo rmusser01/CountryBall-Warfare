@@ -12,6 +12,7 @@ import type http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { LIBRARY_API_BASE, LIBRARY_ID_RE, type LibraryItem } from '../src/net/LibraryApi';
+import { MAX_COUNTRY_BODY_BYTES, parseCustomCountry } from '../src/net/CountryLibraryFormat';
 import { sanitizeDisplayName } from '../src/net/Protocol';
 import {
   ASSET_ID_RE,
@@ -28,16 +29,17 @@ export function resolveDataDir(): string {
   return process.env.DATA_DIR ?? path.join(os.homedir(), '.countryball-warfare', 'data');
 }
 
-export type LibraryKind = 'maps' | 'teams';
-const KINDS: readonly string[] = ['maps', 'teams'];
+export type LibraryKind = 'maps' | 'teams' | 'countries';
+const KINDS: readonly string[] = ['maps', 'teams', 'countries'];
 const MAX_BODY: Record<LibraryKind, number> = {
   maps: MAX_LIBRARY_BODY_BYTES,
   teams: MAX_TEAM_BODY_BYTES,
+  countries: MAX_COUNTRY_BODY_BYTES,
 };
 
 type PutResult =
   | { ok: true; item: LibraryItem }
-  | { ok: false; status: 400 | 507; error: string };
+  | { ok: false; status: 400 | 409 | 507; error: string };
 
 export type AssetResult =
   | { ok: true; id: string }
@@ -209,10 +211,24 @@ export class LibraryStore {
         const parsed = parseCustomMapJson(JSON.stringify(b.data ?? null));
         if (!parsed.ok) return { ok: false, status: 400, error: parsed.error };
         data = { ...parsed.map, id };
+      } else if (kind === 'countries') {
+        // Write-once: a country id is never reused, even after delete (teams embed copies by id).
+        if (fs.existsSync(path.join(this.liveDir(kind), `${id}.json`)) || (await this.trashedIds(kind)).includes(id)) {
+          return { ok: false, status: 409, error: 'Country id already used.' };
+        }
+        const parsed = parseCustomCountry(b.data, { requireFlag: true });
+        if (!parsed.ok) return { ok: false, status: 400, error: parsed.error };
+        if (!fs.existsSync(path.join(this.assetsDir(), parsed.country.flag as string))) {
+          return { ok: false, status: 400, error: 'Flag picture not found.' };
+        }
+        data = parsed.country;
       } else {
         const parsed = parseSavedTeam(b.data);
         if (!parsed.ok) return { ok: false, status: 400, error: parsed.error };
         const team = parsed.team;
+        for (const c of Object.values(team.customNations ?? {})) {
+          if (c.flag && !fs.existsSync(path.join(this.assetsDir(), c.flag))) delete c.flag;
+        }
         for (const k of Object.keys(team.media) as (keyof typeof team.media)[]) {
           if (!fs.existsSync(path.join(this.assetsDir(), team.media[k] as string))) delete team.media[k];
         }

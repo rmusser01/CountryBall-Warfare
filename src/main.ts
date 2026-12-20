@@ -64,7 +64,11 @@ import { EditorDraftStore, UNSAVED_DRAFT_ID } from './storage/EditorDraftStore';
 import { EditorOverlay } from './ui/EditorOverlay';
 import { EndOverlay } from './ui/EndOverlay';
 import { LobbyOverlay } from './ui/LobbyOverlay';
-import { pickFortTarget, type FortPlacementMode } from './ui/FortTargeting';
+import {
+  isFortBuildTargetValid,
+  pickFortTarget,
+  type FortPlacementMode,
+} from './ui/FortTargeting';
 import { MatchHud, type MatchHudNetStatus } from './ui/MatchHud';
 import { SetupOverlay, type PreviewParams } from './ui/SetupOverlay';
 import { RadarOverlay, visibleRadarScan } from './ui/RadarOverlay';
@@ -419,6 +423,14 @@ function bootstrap(): void {
       !endOverlay.isOpen() &&
       (view.phase === 'ACTING' || view.phase === 'RETREAT') &&
       view.isLocalPlayerControllingTurn()
+    );
+  };
+
+  const isShotgunMidBurst = (view: MatchView): boolean => {
+    return (
+      view.phase === 'ACTING' &&
+      view.selectedWeapon === 'shotgun' &&
+      view.shotgunShotsLeft < WEAPONS.shotgun.shotsPerTurn
     );
   };
 
@@ -1499,6 +1511,7 @@ function bootstrap(): void {
         }
         case 'FORT_KEEP_DESTROYED': {
           hybridCamera.addShake(1.5);
+          matchHud.markKeepDestroyed(ev.teamIndex);
           const teamName = view?.teams[ev.teamIndex]?.name ?? `Team ${ev.teamIndex + 1}`;
           matchHud.showSiegeToast(`${teamName} KEEP DESTROYED!`, 'danger');
           break;
@@ -2891,7 +2904,8 @@ function bootstrap(): void {
         !view.forts ||
         view.forts.fortActionUsedThisTurn ||
         view.activeTool !== null ||
-        view.isCharging
+        view.isCharging ||
+        isShotgunMidBurst(view)
       ) {
         return;
       }
@@ -2907,7 +2921,8 @@ function bootstrap(): void {
         !view.forts ||
         view.forts.fortActionUsedThisTurn ||
         view.activeTool !== null ||
-        view.isCharging
+        view.isCharging ||
+        isShotgunMidBurst(view)
       ) {
         return;
       }
@@ -2923,7 +2938,8 @@ function bootstrap(): void {
         !view.forts ||
         view.forts.fortActionUsedThisTurn ||
         view.activeTool !== null ||
-        view.isCharging
+        view.isCharging ||
+        isShotgunMidBurst(view)
       ) {
         return;
       }
@@ -3348,13 +3364,17 @@ function bootstrap(): void {
       session &&
       view &&
       view.forts &&
-      !view.forts.fortActionUsedThisTurn
+      !view.forts.fortActionUsedThisTurn &&
+      !isShotgunMidBurst(view)
     ) {
       const hit = raycastPlacementSurface(e.clientX, e.clientY, false) ?? placementHoverHit;
       const teamIndex = view.getLocalTeamIndex() ?? view.activeTeamIndex;
       const pick = pickFortTarget(hit?.point ?? null, fortPlacement, view.forts, teamIndex);
       let ok = false;
       if (fortPlacement.mode === 'build' && pick?.kind === 'slot') {
+        if (!isFortBuildTargetValid(view, pick.slot, fortPlacement.kind, teamIndex)) {
+          return;
+        }
         ok = session.fortBuild(pick.slot.id, fortPlacement.kind);
       } else if (fortPlacement.mode === 'upgrade' && pick?.kind === 'building') {
         ok = session.fortUpgrade(pick.building.id);
@@ -3713,7 +3733,8 @@ function bootstrap(): void {
         view.forts !== null &&
         !view.forts.fortActionUsedThisTurn &&
         !view.isCharging &&
-        view.activeTool === null
+        view.activeTool === null &&
+        !isShotgunMidBurst(view)
       ) {
         const opened = matchHud.toggleFortBuildTray();
         if (opened) {
@@ -4063,7 +4084,8 @@ function bootstrap(): void {
           view.forts === null ||
           view.forts.fortActionUsedThisTurn ||
           view.activeTool !== null ||
-          view.isCharging)
+          view.isCharging ||
+          isShotgunMidBurst(view))
       ) {
         clearFortPlacement();
       }
@@ -4081,11 +4103,12 @@ function bootstrap(): void {
         if (fortPlacement.mode === 'build') {
           hoveredFortBuildingId = null;
           if (pick?.kind === 'slot') {
+            const valid = isFortBuildTargetValid(view, pick.slot, fortPlacement.kind, fortTeam);
             fortRenderer.setBuildPreview(
               true,
               pick.slot,
               fortPlacement.kind,
-              true,
+              valid,
               pick.bridgeTargetSlot,
             );
           } else {

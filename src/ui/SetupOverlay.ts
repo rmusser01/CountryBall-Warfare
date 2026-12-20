@@ -564,7 +564,9 @@ export class SetupOverlay {
         if (clearedCustomMap) {
           this.callbacks.onSelectCustomMap?.(null);
         }
-        this.emitPreviewImmediate();
+        if (!clearedCustomMap || !this.callbacks.onSelectCustomMap) {
+          this.emitPreviewImmediate();
+        }
       });
       this.gameModeButtons.set(item.id, btn);
       modeGroup.appendChild(btn);

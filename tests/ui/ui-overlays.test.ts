@@ -4,7 +4,7 @@ import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import { TEAM_COLORS, type MatchConfig, type MatchView, type UnitState } from '../../src/sim/game/Types';
 import { QUICK_BAR_WEAPONS, WEAPON_ORDER } from '../../src/sim/game/Weapons';
 import { EndOverlay } from '../../src/ui/EndOverlay';
-import { pickFortTarget } from '../../src/ui/FortTargeting';
+import { isFortBuildTargetValid, pickFortTarget } from '../../src/ui/FortTargeting';
 import { MatchHud } from '../../src/ui/MatchHud';
 import { SetupOverlay } from '../../src/ui/SetupOverlay';
 import { RadarOverlay } from '../../src/ui/RadarOverlay';
@@ -2517,6 +2517,18 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
         }),
       );
 
+      // Removing a team in Forts emits immediate preview with teamCount: 2
+      const removeTeamBtn = parent.find((el) => el.classList.contains('team-remove-btn'))!;
+      expect(removeTeamBtn).toBeDefined();
+      removeTeamBtn.click();
+      expect(onPreviewChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          gameMode: 'forts',
+          fortTemplate: 'siege_causeway',
+          teamCount: 2,
+        }),
+      );
+
       // Quick Play ALWAYS launches Classic Skirmish even if Custom Match was set to Forts
       const quickPlayBtn = parent.find((el) => el.classList.contains('setup-quickplay-btn'))!;
       quickPlayBtn.click();
@@ -2757,6 +2769,35 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
       expect(buildToggle.textContent).toContain('Built ✓');
       expect(hud.isFortBuildTrayOpen()).toBe(false);
 
+      // Mid-Shotgun burst (shot #1 fired, shotgunShotsLeft = 1) disables Build and auto-closes Fort Build Tray
+      hud.openFortBuildTray();
+      expect(hud.isFortBuildTrayOpen()).toBe(true);
+      const shotgunBurstView = {
+        ...wonderView,
+        selectedWeapon: 'shotgun' as const,
+        shotgunShotsLeft: 1,
+        forts: { ...baseForts, fortActionUsedThisTurn: false },
+      } as unknown as MatchView;
+      hud.update(shotgunBurstView, 'tabletop', false);
+      expect(buildToggle.disabled).toBe(true);
+      expect(hud.isFortBuildTrayOpen()).toBe(false);
+
+      // Online Fog: enemy Keep omitted from snapshot shows 🏰 ? until markKeepDestroyed(1) flips it to 🏰 0
+      const redactedOnlineFogView = {
+        ...wonderView,
+        forts: {
+          ...baseForts,
+          buildings: baseForts.buildings.filter((b) => b.teamIndex === 0),
+        },
+      } as unknown as MatchView;
+      hud.update(redactedOnlineFogView, 'tabletop', false);
+      expect(keepBadges[1].textContent).toBe('🏰 ?');
+
+      hud.markKeepDestroyed(1);
+      hud.update(redactedOnlineFogView, 'tabletop', false);
+      expect(keepBadges[1].textContent).toBe('🏰 0');
+      expect(keepBadges[1].classList.contains('destroyed')).toBe(true);
+
       // 5. Siege Toasts show and auto-fade after 3s
       hud.showSiegeToast('Axis KEEP DESTROYED!', 'danger');
       const toastEl = parent.find((el) => el.classList.contains('hud-siege-toast'))!;
@@ -2904,6 +2945,72 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
       if (repairKeepPick?.kind === 'building') {
         expect(repairKeepPick.building.id).toBe(ownKeep.id);
       }
+    });
+
+    it('isFortBuildTargetValid validates intact pads and rejects >6v cratered pads, over-cap builds, Wonder without 2 buildings, and visible enemy unit blockers', () => {
+      const fortsEngine = new MatchEngine(
+        makeTestConfig({
+          gameMode: 'forts',
+          fortTemplate: 'twin_citadels',
+          mapSize: 'medium',
+          fogOfWar: false,
+        }),
+      );
+      for (let i = 0; i < 120 && fortsEngine.phase !== 'ACTING'; i++) {
+        fortsEngine.step(
+          { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false },
+          1 / 60,
+        );
+      }
+
+      const fortState = fortsEngine.forts!;
+      const openSlot = fortState.slots.find(
+        (s) => !s.isKeep && s.connectedTeams.includes(0) && s.buildingId === null && !s.bridgeTargetSlotId,
+      )!;
+      expect(openSlot).toBeDefined();
+
+      // 1. Valid open connected slot
+      expect(isFortBuildTargetValid(fortsEngine, openSlot, 'watchtower', 0)).toBe(true);
+
+      // 2. Wonder rejected without >= 2 connected buildings
+      expect(isFortBuildTargetValid(fortsEngine, openSlot, 'wonder', 0)).toBe(false);
+
+      // 3. Over building cap (5/5) rejected
+      const ownKeep = fortState.buildings.find((b) => b.teamIndex === 0 && b.kind === 'keep')!;
+      const cappedBuildings = Array.from({ length: 5 }, (_, idx) => ({
+        ...ownKeep,
+        id: `fake_wt_${idx}`,
+        slotId: `fake_slot_${idx}`,
+        kind: 'watchtower' as const,
+        alive: true,
+        isolated: false,
+      }));
+      const cappedView = {
+        ...fortsEngine,
+        getViewerTeamIndex: () => 0,
+        forts: {
+          ...fortState,
+          buildings: [...fortState.buildings, ...cappedBuildings],
+        },
+      } as unknown as MatchView;
+      expect(isFortBuildTargetValid(cappedView, openSlot, 'watchtower', 0)).toBe(false);
+
+      // 4. Visible alive enemy unit standing inside prospective footprint rejected
+      const enemyUnit = fortsEngine.units.find((u) => u.alive && u.teamIndex === 1)!;
+      const origEnemyPos = { ...enemyUnit.pos };
+      enemyUnit.pos = { x: openSlot.x, y: openSlot.y + 1, z: openSlot.z };
+      expect(isFortBuildTargetValid(fortsEngine, openSlot, 'watchtower', 0)).toBe(false);
+      enemyUnit.pos = origEnemyPos;
+      expect(isFortBuildTargetValid(fortsEngine, openSlot, 'watchtower', 0)).toBe(true);
+
+      // 5. >6v crater carved beneath pad rejected
+      const cx = Math.floor(openSlot.x);
+      const cz = Math.floor(openSlot.z);
+      const baseY = Math.floor(openSlot.y);
+      for (let y = Math.max(1, baseY - 8); y <= baseY; y++) {
+        fortsEngine.grid.set(cx, y, cz, 0);
+      }
+      expect(isFortBuildTargetValid(fortsEngine, openSlot, 'watchtower', 0)).toBe(false);
     });
   });
 

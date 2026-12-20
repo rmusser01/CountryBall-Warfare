@@ -859,6 +859,11 @@ export class MatchHud {
     this.teamPanel.reset();
   }
 
+  /** Record globally-announced Keep destruction so TeamPanel shows `🏰 0` even under online Fog. */
+  markKeepDestroyed(teamIndex: number): void {
+    this.teamPanel.markKeepDestroyed(teamIndex);
+  }
+
   show(): void {
     this.root.style.display = 'block';
   }
@@ -1262,6 +1267,11 @@ export class MatchHud {
       this.closeArsenalDrawer();
     }
 
+    const shotgunLocked =
+      engine.phase === 'ACTING' &&
+      engine.selectedWeapon === 'shotgun' &&
+      engine.shotgunShotsLeft < WEAPONS.shotgun.shotsPerTurn;
+
     // Forts Build Toggle & Single-Row Fort Build Tray
     const forts = engine.forts;
     const localIdx = engine.getLocalTeamIndex();
@@ -1277,6 +1287,7 @@ export class MatchHud {
         engine.phase !== 'ACTING' ||
         engine.isCharging ||
         activeTool !== null ||
+        shotgunLocked ||
         fortSpent;
       this.fortBuildToggle.label.textContent = fortSpent ? 'Built ✓' : 'Build';
       this.fortBuildToggle.btn.disabled = fortDisabled;
@@ -1394,11 +1405,6 @@ export class MatchHud {
     }
 
     // Weapon hotbar & Arsenal drawer states (mutated in-place, never recreated)
-    const shotgunLocked =
-      engine.phase === 'ACTING' &&
-      engine.selectedWeapon === 'shotgun' &&
-      engine.shotgunShotsLeft < WEAPONS.shotgun.shotsPerTurn;
-
     const switchBlockedByPhase =
       !localControlsTurn ||
       engine.isCharging ||

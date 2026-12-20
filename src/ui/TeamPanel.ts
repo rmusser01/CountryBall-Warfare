@@ -46,6 +46,7 @@ export function buildTeamPanelModel(
   memory: BallMemory,
   controllers: readonly (string | null)[],
   expandOverrides: ReadonlyMap<number, boolean>,
+  destroyedKeepTeams?: ReadonlySet<number>,
 ): TeamRow[] {
   const viewer = view.getViewerTeamIndex();
   const focusTeam = view.getLocalTeamIndex() ?? viewer;
@@ -89,26 +90,30 @@ export function buildTeamPanelModel(
     let wonderTurnsLeft: number | null = null;
 
     if (view.forts !== null) {
-      const keepBuilding =
-        view.forts.buildings.find((b) => b.kind === 'keep' && b.teamIndex === t) ?? null;
-      if (keepBuilding !== null) {
-        const keepVisible =
-          viewer === null ||
-          t === viewer ||
-          !keepBuilding.alive ||
-          view.fog.isPointVisible(viewer, keepBuilding.pos);
-        keep = keepVisible
-          ? {
-              hp: keepBuilding.alive ? Math.max(0, Math.ceil(keepBuilding.hp)) : 0,
-              alive: keepBuilding.alive,
-              known: true,
-            }
-          : { hp: 0, alive: true, known: false };
+      if (destroyedKeepTeams?.has(t)) {
+        keep = { hp: 0, alive: false, known: true };
       } else {
-        keep =
-          living.length === 0
-            ? { hp: 0, alive: false, known: true }
+        const keepBuilding =
+          view.forts.buildings.find((b) => b.kind === 'keep' && b.teamIndex === t) ?? null;
+        if (keepBuilding !== null) {
+          const keepVisible =
+            viewer === null ||
+            t === viewer ||
+            !keepBuilding.alive ||
+            view.fog.isPointVisible(viewer, keepBuilding.pos);
+          keep = keepVisible
+            ? {
+                hp: keepBuilding.alive ? Math.max(0, Math.ceil(keepBuilding.hp)) : 0,
+                alive: keepBuilding.alive,
+                known: true,
+              }
             : { hp: 0, alive: true, known: false };
+        } else {
+          keep =
+            living.length === 0
+              ? { hp: 0, alive: false, known: true }
+              : { hp: 0, alive: true, known: false };
+        }
       }
       const rawWonder = view.forts.wonderTurnsLeftByTeam[t];
       wonderTurnsLeft = typeof rawWonder === 'number' ? rawWonder : null;
@@ -167,6 +172,7 @@ export class TeamPanel {
   readonly root: HTMLDivElement;
   private readonly memory: BallMemory = new Map();
   private readonly overrides = new Map<number, boolean>();
+  private readonly destroyedKeepTeams = new Set<number>();
   private rows: TeamRow[] = [];
   private signature = '';
   private nodes: TeamNodes[] = [];
@@ -175,8 +181,18 @@ export class TeamPanel {
     this.root = el('div', 'tp-panel');
   }
 
+  markKeepDestroyed(teamIndex: number): void {
+    this.destroyedKeepTeams.add(teamIndex);
+  }
+
   update(view: MatchView, controllers: readonly (string | null)[]): void {
-    this.rows = buildTeamPanelModel(view, this.memory, controllers, this.overrides);
+    this.rows = buildTeamPanelModel(
+      view,
+      this.memory,
+      controllers,
+      this.overrides,
+      this.destroyedKeepTeams,
+    );
     const signature = JSON.stringify(
       this.rows.map((r) => [r.name, r.color, r.balls.map((b) => b.unitId)]),
     );
@@ -233,6 +249,7 @@ export class TeamPanel {
   reset(): void {
     this.memory.clear();
     this.overrides.clear();
+    this.destroyedKeepTeams.clear();
     this.rows = [];
     this.signature = '';
     this.nodes = [];

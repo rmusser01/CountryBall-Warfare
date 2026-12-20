@@ -1,10 +1,17 @@
-import { FORT_BUILDING_DEFS } from '../sim/game/FortBlueprints';
-import type {
-  ConstructibleFortKind,
-  FortBuildingState,
-  FortSlotState,
-  FortStateView,
-  Vec3,
+import { FORT_BUILDING_DEFS, measurePadSupport } from '../sim/game/FortBlueprints';
+import {
+  FORT_BRIDGE_CAP,
+  FORT_BUILDING_CAP,
+  FORT_WONDER_MIN_BUILDINGS,
+} from '../sim/game/FortSystem';
+import {
+  UNIT_COLLISION_RADIUS,
+  type ConstructibleFortKind,
+  type FortBuildingState,
+  type FortSlotState,
+  type FortStateView,
+  type MatchView,
+  type Vec3,
 } from '../sim/game/Types';
 
 export type FortPlacementMode =
@@ -33,6 +40,87 @@ function isPointInsidePaddedBounds(
     p.z >= b.minZ - pad &&
     p.z <= b.maxZ + pad
   );
+}
+
+/**
+ * Validates whether constructing `kind` on `slot` is currently legal for `teamIndex`
+ * (connectivity, slot state, building/bridge caps, Wonder prerequisites, pad crater support,
+ * and visible enemy unit clearance) — used for green/red preview tinting and invalid-click guards.
+ */
+export function isFortBuildTargetValid(
+  view: MatchView,
+  slot: FortSlotState,
+  kind: ConstructibleFortKind,
+  teamIndex: number,
+): boolean {
+  const forts = view.forts;
+  if (!forts) return false;
+  if (
+    slot.isKeep ||
+    slot.destroyed ||
+    slot.buildingId !== null ||
+    slot.ruinCooldown > 0 ||
+    !slot.connectedTeams.includes(teamIndex)
+  ) {
+    return false;
+  }
+
+  const ownAlive = forts.buildings.filter((b) => b.alive && b.teamIndex === teamIndex);
+  if (kind === 'bridge') {
+    if (!slot.bridgeTargetSlotId) return false;
+    const bridgeTarget = forts.slots.find((s) => s.id === slot.bridgeTargetSlotId);
+    if (!bridgeTarget) return false;
+    const activeBridges = ownAlive.filter((b) => b.kind === 'bridge').length;
+    if (activeBridges >= FORT_BRIDGE_CAP) return false;
+  } else {
+    const activeBuildings = ownAlive.filter(
+      (b) => b.kind !== 'keep' && b.kind !== 'bridge',
+    ).length;
+    if (activeBuildings >= FORT_BUILDING_CAP) return false;
+
+    if (kind === 'wonder') {
+      if (ownAlive.some((b) => b.kind === 'wonder')) return false;
+      const connectedNonKeep = ownAlive.filter((b) => b.kind !== 'keep' && !b.isolated).length;
+      if (connectedNonKeep < FORT_WONDER_MIN_BUILDINGS) return false;
+    }
+  }
+
+  const def = FORT_BUILDING_DEFS[kind];
+  if (!measurePadSupport(view.grid, slot, view.waterLevel, def.footprintHalfXZ).buildable) {
+    return false;
+  }
+
+  // Zero-spoiler visible enemy unit clearance inside prospective footprint
+  const cx = Math.floor(slot.x);
+  const cz = Math.floor(slot.z);
+  const baseY = Math.floor(slot.y);
+  const topY = baseY + def.heightByLevel[1] - 1;
+  const minX = cx - def.footprintHalfXZ - UNIT_COLLISION_RADIUS;
+  const maxX = cx + def.footprintHalfXZ + 1 + UNIT_COLLISION_RADIUS;
+  const minZ = cz - def.footprintHalfXZ - UNIT_COLLISION_RADIUS;
+  const maxZ = cz + def.footprintHalfXZ + 1 + UNIT_COLLISION_RADIUS;
+  const minY = baseY - 1;
+  const maxY = topY + 1;
+  const viewerTeam = view.getViewerTeamIndex();
+
+  for (const u of view.units) {
+    if (!u.alive || u.teamIndex === teamIndex) continue;
+    if (viewerTeam !== null && !view.fog.isUnitVisibleToTeam(viewerTeam, u)) continue;
+    const uBottomY = u.pos.y - UNIT_COLLISION_RADIUS;
+    const uTopY = uBottomY + u.capsuleHeight;
+    if (
+      u.pos.x >= minX &&
+      u.pos.x <= maxX &&
+      u.pos.z >= minZ &&
+      u.pos.z <= maxZ &&
+      uTopY >= minY &&
+      uBottomY <= maxY
+    ) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 /**
@@ -76,15 +164,13 @@ export function pickFortTarget(
         if (!slot.bridgeTargetSlotId) continue;
         bridgeTarget = slotById.get(slot.bridgeTargetSlotId) ?? null;
         if (!bridgeTarget) continue;
-      } else if (slot.bridgeTargetSlotId) {
-        bridgeTarget = slotById.get(slot.bridgeTargetSlotId) ?? null;
       }
 
       const dist = Math.hypot(slot.x - hitPoint.x, slot.z - hitPoint.z);
       if (dist <= bestDist) {
         bestDist = dist;
         bestSlot = slot;
-        bestBridgeTarget = placement.kind === 'bridge' ? bridgeTarget : null;
+        bestBridgeTarget = bridgeTarget;
       }
     }
 

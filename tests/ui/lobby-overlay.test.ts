@@ -995,6 +995,20 @@ describe('LobbyOverlay', () => {
         mapSize: 'medium',
       });
 
+      // Switching from Classic(large) -> Forts preserves mapSize: 'large' (only sends { gameMode: 'forts' })
+      const largeClassicRoom = makeRoomState({
+        configSummary: {
+          ...makeRoomState().configSummary,
+          gameMode: 'classic',
+          mapSize: 'large',
+        },
+      });
+      lobby.syncRoomState(largeClassicRoom, 'p1');
+      const fortsFromLargeBtn = parent.find((el) => el.dataset.gameMode === 'forts')!;
+      fortsFromLargeBtn.click();
+      expect(fortsFromLargeBtn.blurCount).toBe(1);
+      expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({ gameMode: 'forts' });
+
       // Host in Forts Siege sees Fort Template pills and hides Island Preset pills
       const fortsRoom = makeRoomState({
         configSummary: {

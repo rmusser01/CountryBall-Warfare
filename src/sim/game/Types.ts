@@ -43,6 +43,69 @@ export enum VoxelMaterial {
 }
 
 export type IslandPreset = 'archipelago' | 'twin_peaks' | 'atoll' | 'fortress_mesa';
+export type GameMode = 'classic' | 'forts';
+export type FortTemplateId = 'twin_citadels' | 'siege_causeway' | 'highland_bastion';
+export type FortBuildingKind = 'keep' | 'watchtower' | 'turret' | 'depot' | 'bunker' | 'bridge' | 'wonder';
+export type ConstructibleFortKind = Exclude<FortBuildingKind, 'keep'>;
+
+export interface FortSlotDef {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  /** `null` denotes a neutral contested slot. */
+  ownerTeamIndex: number | null;
+  isKeep: boolean;
+  neighbors: string[];
+  bridgeTargetSlotId?: string;
+}
+
+export interface FortSlotState extends FortSlotDef {
+  ruinCooldown: number;
+  destroyed: boolean;
+  buildingId: string | null;
+  connectedTeams: number[];
+}
+
+export interface FortBounds {
+  minX: number;
+  minY: number;
+  minZ: number;
+  maxX: number;
+  maxY: number;
+  maxZ: number;
+}
+
+export interface FortBuildingState {
+  id: string;
+  slotId: string;
+  kind: FortBuildingKind;
+  teamIndex: number;
+  level: 1 | 2;
+  hp: number;
+  maxHp: number;
+  pos: Vec3;
+  bounds: FortBounds;
+  foundationRatio: number;
+  structureRatio: number;
+  isolated: boolean;
+  alive: boolean;
+}
+
+export interface FortStateView {
+  slots: readonly FortSlotState[];
+  buildings: readonly FortBuildingState[];
+  fortActionUsedThisTurn: boolean;
+  repairCooldownByTeam: readonly number[];
+  wonderTurnsLeftByTeam: ReadonlyArray<number | null>;
+  unlockedTiersByTeam: ReadonlyArray<readonly string[]>;
+}
+
+export type FortActionCommand =
+  | { action: 'build'; slotId: string; building: ConstructibleFortKind }
+  | { action: 'upgrade'; buildingId: string }
+  | { action: 'repair'; buildingId: string };
+
 export type BiomeId = 'temperate' | 'alpine' | 'desert' | 'volcanic';
 export type MapSizeId = 'small' | 'medium' | 'large';
 
@@ -395,6 +458,8 @@ export interface ProjectileState {
   isMustardGas?: boolean;
   isStickyClay?: boolean;
   isMeteor?: boolean;
+  isTurretShell?: boolean;
+  ownerTeamIndex?: number;
 }
 
 export interface FireEmberState {
@@ -488,6 +553,8 @@ export interface MatchConfig {
   seed: string;
   preset: IslandPreset;
   biome: BiomeId;
+  gameMode?: GameMode;
+  fortTemplate?: FortTemplateId;
   mapSize?: MapSizeId;
   customWaterLevel?: number;
   customSpawns?: CustomSpawnPin[];
@@ -551,7 +618,15 @@ export type SimEvent =
   | { type: 'EARTHQUAKE_TICK'; intensity: number }
   | { type: 'NUKE_DETONATED'; waterLevel: number; teamIndex: number }
   | { type: 'LASER_TICK'; pos: Vec3; topY: number }
-  | { type: 'BOMB_EMBEDDED'; pos: Vec3 };
+  | { type: 'BOMB_EMBEDDED'; pos: Vec3 }
+  | { type: 'FORT_BUILDING_BUILT'; buildingId: string; slotId: string; kind: FortBuildingKind; teamIndex: number; level: 1 | 2; pos: Vec3 }
+  | { type: 'FORT_BUILDING_REPAIRED'; buildingId: string; teamIndex: number; hpRestored: number; pos: Vec3 }
+  | { type: 'FORT_BUILDING_DAMAGED'; buildingId: string; teamIndex: number; damage: number; hp: number; maxHp: number; pos: Vec3 }
+  | { type: 'FORT_BUILDING_COLLAPSED'; buildingId: string; slotId: string; kind: FortBuildingKind; teamIndex: number; pos: Vec3 }
+  | { type: 'FORT_KEEP_DESTROYED'; teamIndex: number; pos: Vec3 }
+  | { type: 'FORT_TURRET_FIRE'; buildingId: string; teamIndex: number; from: Vec3; targetPos: Vec3 }
+  | { type: 'FORT_DEPOT_RESUPPLY'; teamIndex: number; weaponIds: WeaponId[]; pos: Vec3 }
+  | { type: 'FORT_WONDER_TICK'; teamIndex: number; turnsLeft: number; pos: Vec3 };
 
 /**
  * Read-only view of match state consumed by rendering, camera, and HUD layers

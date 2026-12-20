@@ -435,6 +435,34 @@ describe('SoundEngine', () => {
     headlessSound.dispose();
   });
 
+  it('death poof and grave thud play without throwing', () => {
+    const { MockAudioContext, state } = createMockAudioContextClass();
+    (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
+
+    const sound = new SoundEngine();
+    sound.unlock();
+    expect(() => sound.playDeathPoof()).not.toThrow();
+    expect(state.bufferSources.length).toBe(1);
+    expect(() => sound.playGraveThud()).not.toThrow();
+    const thud = state.oscillators[state.oscillators.length - 1];
+    expect(thud.type).toBe('sine');
+    expect(thud.frequency.setValueAtTime.mock.calls[0][0]).toBeCloseTo(110, 0);
+    expect(thud.frequency.exponentialRampToValueAtTime.mock.calls[0][0]).toBeCloseTo(60, 0);
+
+    sound.setMuted(true);
+    const before = state.oscillators.length + state.bufferSources.length;
+    sound.playDeathPoof();
+    sound.playGraveThud();
+    expect(state.oscillators.length + state.bufferSources.length).toBe(before);
+    sound.dispose();
+
+    delete (globalThis as Record<string, unknown>).AudioContext;
+    const headless = new SoundEngine();
+    expect(() => headless.playDeathPoof()).not.toThrow();
+    expect(() => headless.playGraveThud()).not.toThrow();
+    headless.dispose();
+  });
+
   it('synthesizes BRIDGE_PLACED, CHUTE_DEPLOYED, BUFF_ACTIVATED (3 kinds), and UNIT_THAWED cleanly', () => {
     const { MockAudioContext, state } = createMockAudioContextClass();
     (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;

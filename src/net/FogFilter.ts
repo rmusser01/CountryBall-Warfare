@@ -139,16 +139,19 @@ export function buildTeamSnapshot(
   const hideTurnSecrets = fogActive && engine.activeTeamIndex !== viewerTeamIndex;
   const hideActiveTool = hideTurnSecrets && (activeUnit === null || activeUnitHidden);
 
-  const teams: TeamSnapshot[] = engine.teams.map((team) => ({
-    index: team.index,
-    name: team.name,
-    color: team.color,
-    isCpu: team.isCpu,
-    cpuDifficulty: team.cpuDifficulty,
-    ammo: fogActive && team.index !== viewerTeamIndex ? {} : { ...team.ammo },
-    nextUnitCursor: team.nextUnitCursor,
-    totalHp: engine.getTeamTotalHp(team.index),
-  }));
+  const teams: TeamSnapshot[] = engine.teams.map((team) => {
+    const hidden = fogActive && team.index !== viewerTeamIndex;
+    return {
+      index: team.index,
+      name: team.name,
+      color: team.color,
+      isCpu: team.isCpu,
+      cpuDifficulty: team.cpuDifficulty,
+      ammo: hidden ? {} : { ...team.ammo },
+      nextUnitCursor: hidden ? null : team.nextUnitCursor,
+      totalHp: hidden ? null : engine.getTeamTotalHp(team.index),
+    };
+  });
 
   return {
     phase: engine.phase,

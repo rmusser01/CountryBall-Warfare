@@ -345,6 +345,23 @@ describe('EffectsRenderer', () => {
     effects.dispose();
   });
 
+  it('spawns death poof and ghost VFX and cleans them up', () => {
+    const effects = new EffectsRenderer();
+    const vfxGroup = effects.group.getObjectByName('transient-vfx') as THREE.Group;
+    effects.spawnDeathPoofVfx({ x: 64, y: 17, z: 64 }, ['#ffffff', '#dc143c']);
+    effects.spawnGhostVfx({ x: 64, y: 17, z: 64 });
+    expect(vfxGroup.children.filter((c) => c.name === 'death-smoke')).toHaveLength(6);
+    expect(vfxGroup.getObjectByName('death-confetti')!.children).toHaveLength(18);
+    const ghost = vfxGroup.getObjectByName('death-ghost')!;
+    expect(ghost).toBeDefined();
+
+    effects.update(1.0);
+    expect(ghost.position.y).toBeGreaterThan(17);
+    for (let i = 0; i < 10; i++) effects.update(0.1);
+    expect(vfxGroup.children).toHaveLength(0);
+    effects.dispose();
+  });
+
   it('deduplicates splash VFX when UNIT_DROWNED and SPLASH occur at the same XZ in one batch', () => {
     const effects = new EffectsRenderer();
     const vfxGroup = effects.group.getObjectByName('transient-vfx') as THREE.Group;

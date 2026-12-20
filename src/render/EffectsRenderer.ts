@@ -15,6 +15,7 @@ import { WEAPONS } from '../sim/game/Weapons';
 import { GRAVITY } from '../sim/physics/PhysicsStepper';
 import { raycastVoxels } from '../sim/physics/VoxelRaycast';
 import type { VoxelGrid } from '../sim/voxel/VoxelGrid';
+import { GHOST_SECONDS } from './GraveField';
 
 const AIRSTRIKE_BOMB_COUNT = 5;
 const AIRSTRIKE_SPACING = 3.8;
@@ -130,6 +131,7 @@ export class EffectsRenderer {
   private readonly unitBoxGeo: THREE.BoxGeometry;
   private readonly shockwaveRingGeo: THREE.RingGeometry;
   private readonly batArcGeo: THREE.TorusGeometry;
+  private readonly confettiGeo: THREE.PlaneGeometry;
 
   // Projectile shared geometries & materials
   private readonly bazBodyGeo: THREE.CylinderGeometry;
@@ -299,6 +301,7 @@ export class EffectsRenderer {
     this.unitBoxGeo = this.track(new THREE.BoxGeometry(1, 1, 1));
     this.shockwaveRingGeo = this.track(new THREE.RingGeometry(0.72, 1.0, 28));
     this.batArcGeo = this.track(new THREE.TorusGeometry(1.4, 0.16, 8, 18, Math.PI * 0.72));
+    this.confettiGeo = this.track(new THREE.PlaneGeometry(1, 1));
 
     this.matRubbleDark = this.track(
       new THREE.MeshStandardMaterial({ color: '#3b3532', roughness: 0.92, metalness: 0.04 }),
@@ -2096,7 +2099,7 @@ export class EffectsRenderer {
           this.spawnBatSwingVfx(event.pos, event.dir);
           break;
         case 'UNIT_DAMAGED':
-          this.spawnDamagePopupVfx(event.pos, event.damage);
+          this.spawnDamagePopupVfx(event.pos, event.damage, event.source);
           break;
         case 'HOLY_CHOIR':
           this.spawnHolyChoirVfx(event.pos);
@@ -2338,6 +2341,110 @@ export class EffectsRenderer {
     }
   }
 
+  /** Grey smoke puffs plus flag-colored confetti when a dead ball poofs. */
+  spawnDeathPoofVfx(pos: Vec3, colors: readonly string[]): void {
+    for (let i = 0; i < 6; i++) {
+      const angle = (i / 6) * Math.PI * 2 + Math.random() * 0.6;
+      const spread = 0.3 + Math.random() * 0.4;
+      const smokeMat = new THREE.MeshStandardMaterial({
+        color: i % 2 === 0 ? '#9a9ea6' : '#c4c8ce',
+        roughness: 0.95,
+        transparent: true,
+        opacity: 0.8,
+      });
+      const puff = new THREE.Mesh(this.unitSphereGeo, smokeMat);
+      puff.name = 'death-smoke';
+      puff.position.set(pos.x + Math.cos(angle) * spread, pos.y + Math.random() * 0.5, pos.z + Math.sin(angle) * spread);
+      const vx = Math.cos(angle) * (1 + Math.random() * 1.5);
+      const vy = 1.5 + Math.random() * 1.5;
+      const vz = Math.sin(angle) * (1 + Math.random() * 1.5);
+      const baseScale = 0.5 + Math.random() * 0.4;
+      this.addTransient({
+        object: puff,
+        age: 0,
+        lifetime: 0.7 + Math.random() * 0.4,
+        step: (dt, p) => {
+          puff.position.x += vx * dt * (1 - p * 0.5);
+          puff.position.y += vy * dt;
+          puff.position.z += vz * dt * (1 - p * 0.5);
+          puff.scale.setScalar(baseScale * (1 + p * 1.2));
+          smokeMat.opacity = Math.max(0, 0.8 * (1 - p));
+        },
+        disposeResources: () => smokeMat.dispose(),
+      });
+    }
+
+    // One transient for all confetti so the per-color materials are disposed exactly once
+    const confettiMats = colors.map(
+      (color) => new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true }),
+    );
+    const confetti = new THREE.Group();
+    confetti.name = 'death-confetti';
+    const pieces: { mesh: THREE.Mesh; v: THREE.Vector3; spin: THREE.Vector3 }[] = [];
+    for (let i = 0; i < 18; i++) {
+      const mesh = new THREE.Mesh(this.confettiGeo, confettiMats[i % confettiMats.length]);
+      mesh.position.set(pos.x, pos.y + 0.4, pos.z);
+      mesh.scale.setScalar(0.16 + Math.random() * 0.08);
+      const angle = Math.random() * Math.PI * 2;
+      const horiz = 1.5 + Math.random() * 2.5;
+      pieces.push({
+        mesh,
+        v: new THREE.Vector3(Math.cos(angle) * horiz, 5 + Math.random() * 4, Math.sin(angle) * horiz),
+        spin: new THREE.Vector3((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14),
+      });
+      confetti.add(mesh);
+    }
+    this.addTransient({
+      object: confetti,
+      age: 0,
+      lifetime: 1.2,
+      step: (dt, p) => {
+        for (const piece of pieces) {
+          piece.v.y -= GRAVITY * 0.4 * dt;
+          piece.mesh.position.addScaledVector(piece.v, dt);
+          piece.mesh.rotation.x += piece.spin.x * dt;
+          piece.mesh.rotation.y += piece.spin.y * dt;
+          piece.mesh.rotation.z += piece.spin.z * dt;
+        }
+        for (const mat of confettiMats) mat.opacity = p > 0.7 ? Math.max(0, (1 - p) / 0.3) : 1;
+      },
+      disposeResources: () => {
+        for (const mat of confettiMats) mat.dispose();
+      },
+    });
+  }
+
+  /** Small translucent ghost with a gold halo that rises 3 units over GHOST_SECONDS while fading. */
+  spawnGhostVfx(pos: Vec3): void {
+    const bodyMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.75, depthWrite: false });
+    const haloMat = new THREE.MeshBasicMaterial({ color: '#ffc83d', transparent: true, opacity: 0.95, depthWrite: false });
+    const ghost = new THREE.Group();
+    ghost.name = 'death-ghost';
+    const body = new THREE.Mesh(this.unitSphereGeo, bodyMat);
+    body.scale.set(0.4, 0.5, 0.4);
+    const halo = new THREE.Mesh(this.holyHaloGeo, haloMat);
+    halo.rotation.x = Math.PI / 2;
+    halo.position.y = 0.68;
+    halo.scale.setScalar(0.42);
+    ghost.add(body, halo);
+    const startY = pos.y + 0.8;
+    ghost.position.set(pos.x, startY, pos.z);
+    this.addTransient({
+      object: ghost,
+      age: 0,
+      lifetime: GHOST_SECONDS,
+      step: (_dt, p) => {
+        ghost.position.y = startY + 3 * p;
+        bodyMat.opacity = 0.75 * (1 - p);
+        haloMat.opacity = 0.95 * (1 - p);
+      },
+      disposeResources: () => {
+        bodyMat.dispose();
+        haloMat.dispose();
+      },
+    });
+  }
+
   private spawnSplashVfx(pos: Vec3): void {
     // 10 cyan-white water droplets arcing upward
     for (let i = 0; i < SPLASH_DROPLET_COUNT; i++) {
@@ -2452,7 +2559,7 @@ export class EffectsRenderer {
     });
   }
 
-  private spawnDamagePopupVfx(pos: Vec3, damage: number): void {
+  private spawnDamagePopupVfx(pos: Vec3, damage: number, source: string): void {
     const amount = Math.max(1, Math.round(damage));
     if (typeof document === 'undefined') return;
 
@@ -2471,7 +2578,7 @@ export class EffectsRenderer {
     ctx.strokeStyle = '#141414';
     const label = `-${amount}`;
     ctx.strokeText(label, 64, 34);
-    ctx.fillStyle = '#ff3b30';
+    ctx.fillStyle = source === 'poison' ? '#3ddc84' : '#ff3b30';
     ctx.fillText(label, 64, 34);
 
     const texture = new THREE.CanvasTexture(canvas);

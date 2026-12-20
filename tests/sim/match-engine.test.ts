@@ -3,6 +3,7 @@ import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
   AIM_PITCH_MAX,
   AIM_PITCH_MIN,
+  DEATH_ANIM_SECONDS,
   FIXED_DT,
   INITIAL_WATER_LEVEL,
   UNIT_COLLISION_RADIUS,
@@ -899,5 +900,106 @@ describe('MatchEngine', () => {
     // Without the flag (tabletop) the unit keeps auto-facing its movement direction
     const facing = run(false);
     expect(facing.yawChange).toBeGreaterThan(0.5);
+  });
+});
+
+describe('death animation hold', () => {
+  function batScenario(enemyHp: number, enemyZ = 62.5, fogOfWar = false) {
+    const engine = new MatchEngine(makeConfig({ fogOfWar }), makeFlatIslandGrid(16));
+    stepUntil(engine, () => engine.phase === 'ACTING', 3);
+    const active = engine.getActiveUnit()!;
+    const enemy = engine.units.find((u) => u.teamIndex !== active.teamIndex)!;
+    active.pos = { x: 60, y: 17 + UNIT_COLLISION_RADIUS, z: 60 };
+    active.aimYaw = 0;
+    active.aimPitch = 0;
+    enemy.pos = { x: 60, y: 17 + UNIT_COLLISION_RADIUS, z: enemyZ };
+    enemy.hp = enemyHp;
+    engine.selectWeapon('bat');
+    engine.step({ ...IDLE_INPUT, fireHeld: true }, FIXED_DT);
+    let elapsed = 0;
+    while (engine.phase !== 'TURN_INTRO' && elapsed < 20) {
+      engine.step(IDLE_INPUT, FIXED_DT);
+      elapsed += FIXED_DT;
+    }
+    return { engine, enemy, elapsed };
+  }
+
+  it('fog off: next turn starts no sooner than DEATH_ANIM_SECONDS after a kill', () => {
+    const { engine, enemy, elapsed } = batScenario(5);
+    expect(enemy.alive).toBe(false);
+    expect(engine.phase).toBe('TURN_INTRO');
+    expect(elapsed).toBeGreaterThanOrEqual(DEATH_ANIM_SECONDS - FIXED_DT);
+  });
+
+  it('fog off control: a non-lethal swing reaches the next turn faster than DEATH_ANIM_SECONDS', () => {
+    const { engine, enemy, elapsed } = batScenario(100, 80);
+    expect(enemy.alive).toBe(true);
+    expect(engine.phase).toBe('TURN_INTRO');
+    expect(elapsed).toBeLessThan(DEATH_ANIM_SECONDS);
+  });
+
+  function rocketKill(fogOfWar: boolean) {
+    const engine = new MatchEngine(makeConfig({ fogOfWar }), makeFlatIslandGrid(16));
+    stepUntil(engine, () => engine.phase === 'ACTING', 3);
+    const active = engine.getActiveUnit()!;
+    const enemy = engine.units.find((u) => u.teamIndex !== active.teamIndex)!;
+    active.pos = { x: 40, y: 17 + UNIT_COLLISION_RADIUS, z: 40 };
+    enemy.pos = { x: 60, y: 17 + UNIT_COLLISION_RADIUS, z: 60 };
+    enemy.hp = 5;
+    engine.projectiles.push({
+      id: 'test_rocket',
+      weaponId: 'bazooka',
+      ownerId: active.id,
+      pos: { x: 60, y: 18, z: 60 },
+      vel: { x: 0, y: -20, z: 0 },
+      fuse: 0.05,
+      age: 0.5,
+      bounces: false,
+      windFactor: 0,
+      blastRadius: 4.5,
+      maxDamage: 45,
+      knockbackStrength: 24,
+    });
+    engine.phase = 'RESOLVING';
+    return { engine, enemy };
+  }
+
+  it('fog off: an explosion kill holds the next turn for DEATH_ANIM_SECONDS', () => {
+    const { engine, enemy } = rocketKill(false);
+    let sinceKill = -1;
+    for (let i = 0; i < 20 / FIXED_DT && engine.phase !== 'TURN_INTRO'; i++) {
+      engine.step(IDLE_INPUT, FIXED_DT);
+      if (sinceKill < 0 && !enemy.alive) sinceKill = 0;
+      if (sinceKill >= 0) sinceKill += FIXED_DT;
+    }
+    expect(enemy.alive).toBe(false);
+    expect(engine.phase).toBe('TURN_INTRO');
+    expect(sinceKill).toBeGreaterThanOrEqual(DEATH_ANIM_SECONDS - FIXED_DT);
+  });
+
+  it('fog on: a kill does not change turn-end length', () => {
+    const { engine, enemy } = rocketKill(true);
+    stepUntil(engine, () => engine.phase === 'TURN_END', 20);
+    expect(enemy.alive).toBe(false);
+    let elapsed = 0;
+    while (engine.phase === 'TURN_END') {
+      engine.step(IDLE_INPUT, FIXED_DT);
+      elapsed += FIXED_DT;
+    }
+    expect(elapsed).toBeCloseTo(DEATH_ANIM_SECONDS, 1);
+  });
+
+  it('fog on: turn end is always DEATH_ANIM_SECONDS, death or not', () => {
+    const engine = new MatchEngine(makeConfig({ fogOfWar: true }), makeFlatIslandGrid(16));
+    stepUntil(engine, () => engine.phase === 'ACTING', 3);
+    engine.skipTurn();
+    stepUntil(engine, () => engine.phase === 'TURN_END', 20);
+    expect(engine.phase).toBe('TURN_END');
+    let elapsed = 0;
+    while (engine.phase === 'TURN_END') {
+      engine.step(IDLE_INPUT, FIXED_DT);
+      elapsed += FIXED_DT;
+    }
+    expect(elapsed).toBeCloseTo(DEATH_ANIM_SECONDS, 1);
   });
 });

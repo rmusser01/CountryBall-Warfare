@@ -4,6 +4,7 @@ import { ROSTER } from '../../src/sim/game/Roster';
 import { EyeState, UNIT_COLLISION_RADIUS, UnitState } from '../../src/sim/game/Types';
 import {
   getBoxFlagMaterials,
+  getFlagPalette,
   getFlatFlagTexture,
   getMiniFlagDataUrl,
   getSphereFlagTexture,
@@ -169,6 +170,19 @@ afterAll(() => {
 });
 
 describe('FlagCanvas', () => {
+  it('getFlagPalette returns [] without getImageData, else distinct colors most frequent first', () => {
+    expect(getFlagPalette('poland')).toEqual([]);
+
+    const canvas = getFlatFlagTexture('poland').image as HTMLCanvasElement;
+    const ctx = canvas.getContext('2d') as unknown as Record<string, unknown>;
+    ctx.getImageData = (_x: number, y: number) => ({
+      data: y < canvas.height / 2 ? [255, 255, 255, 255] : [220, 20, 60, 255],
+    });
+    expect(getFlagPalette('poland')).toEqual(['#dc143c', '#ffffff']);
+    expect(getFlagPalette('poland', 1)).toEqual(['#dc143c']);
+    delete ctx.getImageData;
+  });
+
   it('globally caches sphere, box, flat, and mini flags for all 16 nations with SRGBColorSpace', () => {
     expect(ROSTER).toHaveLength(16);
 
@@ -569,20 +583,20 @@ describe('NameplateSprite', () => {
     const initialDisposeSpy = vi.spyOn(initialTex, 'dispose');
 
     // Fractional HP change that rounds to same integer (100) and same isActive (false) -> NO re-bake!
-    plate.update(100.3, false);
-    plate.update(99.7, false);
+    plate.update(100.3, false, 0);
+    plate.update(99.7, false, 0);
     expect(mat.map).toBe(initialTex);
     expect(initialDisposeSpy).not.toHaveBeenCalled();
 
     // Changing isActive -> re-bakes and disposes previous texture
-    plate.update(100, true);
+    plate.update(100, true, 0);
     const activeTex = mat.map as THREE.CanvasTexture;
     expect(activeTex).not.toBe(initialTex);
     expect(initialDisposeSpy).toHaveBeenCalledTimes(1);
 
     // Changing rounded HP -> re-bakes and disposes previous texture
     const activeDisposeSpy = vi.spyOn(activeTex, 'dispose');
-    plate.update(74.6, true);
+    plate.update(74.6, true, 0);
     const hurtTex = mat.map as THREE.CanvasTexture;
     expect(hurtTex).not.toBe(activeTex);
     expect(activeDisposeSpy).toHaveBeenCalledTimes(1);
@@ -596,7 +610,7 @@ describe('NameplateSprite', () => {
     expect(mat.map).toBeNull();
 
     // Safe no-op after dispose
-    plate.update(50, false);
+    plate.update(50, false, 0);
     plate.dispose();
     expect(matDisposeSpy).toHaveBeenCalledTimes(1);
   });

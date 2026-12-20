@@ -544,7 +544,7 @@ export class RemoteMatchView implements MatchView {
 
     this.teamTotalHp.clear();
     this.teams = snapshot.teams.map((t: TeamSnapshot): TeamState => {
-      this.teamTotalHp.set(t.index, t.totalHp);
+      if (t.totalHp !== null) this.teamTotalHp.set(t.index, t.totalHp);
       return {
         index: t.index,
         name: t.name,
@@ -552,7 +552,7 @@ export class RemoteMatchView implements MatchView {
         isCpu: t.isCpu,
         cpuDifficulty: t.cpuDifficulty,
         ammo: expandTeamAmmo(t.ammo),
-        nextUnitCursor: t.nextUnitCursor,
+        nextUnitCursor: t.nextUnitCursor ?? -1,
       };
     });
 

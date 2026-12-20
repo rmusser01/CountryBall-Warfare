@@ -270,3 +270,17 @@ export function pickQuip(nationId: string, category: QuipCategory, rng: () => nu
   const index = Math.min(options.length - 1, Math.max(0, Math.floor(rng() * options.length)));
   return options[index];
 }
+
+/**
+ * Display names for a team's balls: the nation name, numbered from the second
+ * repeat on (['poland','usa','poland'] -> ['Poland','USA','Poland 2']).
+ */
+export function ballNames(nationIds: readonly string[]): string[] {
+  const counts = new Map<string, number>();
+  return nationIds.map((id) => {
+    const n = (counts.get(id) ?? 0) + 1;
+    counts.set(id, n);
+    const name = getNationDef(id).name;
+    return n === 1 ? name : `${name} ${n}`;
+  });
+}

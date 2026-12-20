@@ -855,7 +855,7 @@ body {
 .hud-unit-card,
 .hud-wind,
 .hud-weapon-card,
-.hud-team-summary,
+.tp-panel,
 .hud-controls-legend {
   background: var(--panel-bg);
   border: 3px solid var(--ink);
@@ -1275,71 +1275,190 @@ body {
   color: var(--text);
 }
 
-/* Bottom-left: team health bars */
+/* Bottom-left: team roster panel (every ball, fog-honest HP) */
 .hud-bottom-left {
   position: absolute;
   left: 14px;
   bottom: 14px;
 }
 
-.hud-team-summary {
+.tp-panel {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
+  gap: 7px;
+  padding: 8px 10px;
+  color: var(--text);
+  font-size: 0.8rem;
 }
 
-.hud-team-row {
-  display: grid;
-  grid-template-columns: 76px 150px 34px;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.8rem;
-  opacity: 0.78;
+.tp-panel:empty {
+  display: none;
+}
+
+.tp-team {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  opacity: 0.8;
   transition: opacity 0.2s ease;
 }
 
-.hud-team-row.active {
+.tp-team.active {
   opacity: 1;
 }
 
-.hud-team-row.active .htr-track {
-  border-color: #ffffff;
-  box-shadow: 0 0 0 2px var(--ink);
+.tp-team.eliminated {
+  opacity: 0.4;
 }
 
-.hud-team-row.eliminated {
-  opacity: 0.32;
+.tp-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
 }
 
-.htr-name {
-  padding-left: 7px;
-  border-left: 5px solid currentColor;
-  border-radius: 2px;
-  color: #ffffff;
+button.tp-head {
+  cursor: pointer;
+}
+
+.tp-stripe {
+  width: 5px;
+  height: 16px;
+  border-radius: 3px;
+  flex: none;
+}
+
+.tp-name {
+  font-weight: 900;
+  max-width: 110px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.htr-track {
-  height: 14px;
+.tp-who {
+  font-size: 0.7rem;
+  color: var(--text-dim);
+  max-width: 90px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tp-total {
+  margin-left: auto;
+  min-width: 28px;
+  padding-left: 8px;
+  font-weight: 900;
+  text-align: right;
+}
+
+.tp-caret {
+  width: 10px;
+  color: var(--text-dim);
+}
+
+.tp-roster {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-left: 13px;
+}
+
+.tp-team.collapsed .tp-roster {
+  display: none;
+}
+
+.tp-ball {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 4px 1px 0;
   border-radius: 999px;
+  font-size: 0.75rem;
+}
+
+.tp-ball.active {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.tp-flag {
+  position: relative;
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.tp-flag img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
   border: 2px solid var(--ink);
-  background: rgba(0, 0, 0, 0.5);
+  object-fit: cover;
+}
+
+.tp-ball.next .tp-flag img {
+  box-shadow: 0 0 0 2px var(--gold);
+}
+
+.tp-bname {
+  width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tp-bar {
+  width: 60px;
+  height: 8px;
+  border: 2px solid var(--ink);
+  border-radius: 5px;
+  background: #3a3f55;
   overflow: hidden;
 }
 
-.htr-fill {
+.tp-fill {
+  display: block;
   height: 100%;
   width: 0%;
-  box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.25), inset 0 3px 0 rgba(255, 255, 255, 0.3);
   transition: width 0.5s ease;
 }
 
-.htr-hp {
+.tp-hp {
+  min-width: 22px;
   text-align: right;
-  color: #ffffff;
+  font-weight: 900;
+}
+
+.tp-ball.fallen .tp-flag img {
+  filter: grayscale(1) brightness(0.55);
+}
+
+.tp-ball.fallen .tp-flag::after {
+  content: '✕';
+  position: absolute;
+  inset: -3px 0 0 0;
+  text-align: center;
+  color: var(--red);
+  font: 900 15px system-ui, sans-serif;
+}
+
+.tp-ball.fallen .tp-bname {
+  color: #6c7399;
+  text-decoration: line-through;
+}
+
+.tp-ball.fallen .tp-bar,
+.tp-ball.fallen .tp-hp {
+  display: none;
 }
 
 /* Bottom-center: arsenal drawer, charge meter, weapon card, hotbar */
@@ -1766,8 +1885,8 @@ body {
 }
 
 @media (max-width: 1180px) {
-  .hud-team-row {
-    grid-template-columns: 64px 96px 30px;
+  .tp-bar {
+    width: 40px;
   }
 
   .weapon-slot {

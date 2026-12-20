@@ -326,4 +326,23 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
 
     overlay.dispose();
   });
+
+  it('askChoice renders one button per choice and reports the click', () => {
+    const root = new FakeEl('DIV');
+    const overlay = new EditorOverlay(root as unknown as HTMLElement, makeCallbacks());
+    const onChoice = vi.fn();
+    overlay.askChoice('You have unsaved changes.', [
+      { id: 'save', label: 'Save', primary: true },
+      { id: 'discard', label: 'Discard' },
+      { id: 'cancel', label: 'Cancel' },
+    ], onChoice);
+    const labels = (): string[] =>
+      findAll(root, (e) => e.className.includes('modal-card')).flatMap((m) =>
+        findAll(m, (e) => e.tagName === 'BUTTON').map((b) => b.textContent));
+    for (const l of ['Save', 'Discard', 'Cancel']) expect(labels()).toContain(l);
+    expect(root.textContent).toContain('You have unsaved changes.');
+    findAll(root, (e) => e.tagName === 'BUTTON' && e.textContent === 'Discard' && e.className.includes('btn-lg'))[0].click();
+    expect(onChoice).toHaveBeenCalledWith('discard');
+    for (const l of ['Save', 'Discard', 'Cancel']) expect(labels()).not.toContain(l);
+  });
 });

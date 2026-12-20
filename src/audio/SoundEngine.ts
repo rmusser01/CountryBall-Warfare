@@ -77,6 +77,51 @@ export class SoundEngine {
     return this.volume;
   }
 
+  /** Soft noise puff (~0.25 s) when a dead ball poofs. */
+  playDeathPoof(): void {
+    if (this.disposed || this.muted || !this.ensureContext()) return;
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const pitch = this.jitterPitch();
+
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(1400 * pitch, now);
+    filter.frequency.exponentialRampToValueAtTime(300 * pitch, now + 0.25);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.3, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    noise.start(now);
+    noise.stop(now + 0.27);
+  }
+
+  /** Low sine drop (110 -> 60 Hz over 0.15 s) when a headstone lands. */
+  playGraveThud(): void {
+    if (this.disposed || this.muted || !this.ensureContext()) return;
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(110, now);
+    osc.frequency.exponentialRampToValueAtTime(60, now + 0.15);
+    gain.gain.setValueAtTime(0.4, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.18);
+  }
+
   handleEvents(events: readonly SimEvent[]): void {
     if (this.disposed || this.muted || events.length === 0) return;
     const ctx = this.ensureContext();

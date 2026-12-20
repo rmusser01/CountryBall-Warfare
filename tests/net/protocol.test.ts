@@ -1530,6 +1530,40 @@ describe('Forts Mode protocol validation', () => {
       ).ok,
     ).toBe(false);
 
+    // Reject negative building HP and >4 connectedTeams on a slot
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'match_tick',
+          tick: 45,
+          snapshot: {
+            ...makeSnapshot(),
+            forts: {
+              ...validFortState,
+              buildings: [{ ...validFortState.buildings[0], hp: -5 }],
+            },
+          },
+          events: [],
+        }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'match_tick',
+          tick: 45,
+          snapshot: {
+            ...makeSnapshot(),
+            forts: {
+              ...validFortState,
+              slots: [{ ...validFortState.slots[0], connectedTeams: [0, 1, 2, 3, 0] }],
+            },
+          },
+          events: [],
+        }),
+      ).ok,
+    ).toBe(false);
+
     // Reject malformed FORT_* events
     expect(
       parseServerMessage(

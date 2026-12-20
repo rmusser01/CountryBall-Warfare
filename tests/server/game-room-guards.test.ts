@@ -576,6 +576,21 @@ describe('GameRoom Forts Mode integration & authoritative guards', () => {
     expect(latestRoomState().configSummary.fortTemplate).toBe('siege_causeway');
     expect(latestRoomState().customMapSummary).toBeNull();
 
+    // Reverse guard: uploading a custom map while in Forts mode reverts gameMode back to 'classic'
+    room.handleMessage(hostId, { type: 'set_custom_map', mapJson: makeValidCustomMapJson() });
+    expect(latestRoomState().configSummary.gameMode).toBe('classic');
+    expect(latestRoomState().customMapSummary).not.toBeNull();
+
+    // Switch back to Forts mode for match start verification
+    room.handleMessage(hostId, {
+      type: 'update_room_config',
+      gameMode: 'forts',
+      fortTemplate: 'siege_causeway',
+      mapSize: 'small',
+    });
+    expect(latestRoomState().configSummary.gameMode).toBe('forts');
+    expect(latestRoomState().customMapSummary).toBeNull();
+
     room.handleMessage(hostId, { type: 'start_match' });
     const init = hostWs.sent.find(
       (m): m is Extract<ServerMessage, { type: 'match_init' }> => m.type === 'match_init',
@@ -681,16 +696,66 @@ describe('GameRoom Forts Mode integration & authoritative guards', () => {
     });
     expect(internal.engine.forts!.buildings.find((b) => b.id === builtId)!.level).toBe(1);
 
+    // Positive fort_upgrade on Team 0's next turn -> upgrades Lv.1 -> Lv.2 + immediate broadcast
+    const fortSys = internal.engine as unknown as {
+      fortSystem: {
+        onTurnStart: (t: number, r: () => number, a: Record<string, number>) => void;
+        buildingMap: Map<string, { state: { hp: number } }>;
+      };
+      teams: Array<{ ammo: Record<string, number> }>;
+    };
+    fortSys.fortSystem.onTurnStart(0, () => 0.5, fortSys.teams[0].ammo);
+    const ticksBeforeUpgrade = hostWs.sent.filter((m) => m.type === 'match_tick').length;
+    room.handleMessage(hostId, {
+      type: 'action',
+      kind: 'fort_upgrade',
+      buildingId: builtId,
+    });
+    internal.stepSimulationOnce();
+    expect(internal.engine.forts!.buildings.find((b) => b.id === builtId)!.level).toBe(2);
+    const ticksAfterUpgrade = hostWs.sent.filter(
+      (m): m is Extract<ServerMessage, { type: 'match_tick' }> => m.type === 'match_tick',
+    );
+    expect(ticksAfterUpgrade.length).toBeGreaterThan(ticksBeforeUpgrade);
+    expect(
+      ticksAfterUpgrade[ticksAfterUpgrade.length - 1].events.some(
+        (e) => e.type === 'FORT_BUILDING_BUILT' && e.level === 2,
+      ),
+    ).toBe(true);
+
+    // Positive fort_repair on Team 0's next turn -> restores HP, sets repair cooldown, broadcasts immediately
+    const t0Keep = internal.engine.forts!.buildings.find(
+      (b) => b.teamIndex === 0 && b.kind === 'keep',
+    )!;
+    fortSys.fortSystem.buildingMap.get(t0Keep.id)!.state.hp = 200;
+    fortSys.fortSystem.onTurnStart(0, () => 0.5, fortSys.teams[0].ammo);
+    const ticksBeforeRepair = hostWs.sent.filter((m) => m.type === 'match_tick').length;
+    room.handleMessage(hostId, {
+      type: 'action',
+      kind: 'fort_repair',
+      buildingId: t0Keep.id,
+    });
+    internal.stepSimulationOnce();
+    expect(internal.engine.forts!.buildings.find((b) => b.id === t0Keep.id)!.hp).toBeGreaterThan(
+      200,
+    );
+    expect(
+      (internal.engine.forts as unknown as { repairCooldownByTeam: number[] })
+        .repairCooldownByTeam[0],
+    ).toBeGreaterThan(0);
+    const ticksAfterRepair = hostWs.sent.filter(
+      (m): m is Extract<ServerMessage, { type: 'match_tick' }> => m.type === 'match_tick',
+    );
+    expect(ticksAfterRepair.length).toBeGreaterThan(ticksBeforeRepair);
+    expect(
+      ticksAfterRepair[ticksAfterRepair.length - 1].events.some(
+        (e) => e.type === 'FORT_BUILDING_REPAIRED',
+      ),
+    ).toBe(true);
+
     // CPU fortAction dispatch on server loop (take over Team 1 as CPU)
     internal.engine.teams[1].isCpu = true;
     internal.engine.activeTeamIndex = 1;
-    // Reset fort turn state cleanly via FortSystem.onTurnStart
-    const fortSys = (internal.engine as unknown as {
-      fortSystem: {
-        onTurnStart: (t: number, r: () => number, a: Record<string, number>) => void;
-      };
-      teams: Array<{ ammo: Record<string, number> }>;
-    });
     fortSys.fortSystem.onTurnStart(1, () => 0.5, fortSys.teams[1].ammo);
 
     internal.cpuPlanner = {

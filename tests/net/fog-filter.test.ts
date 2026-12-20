@@ -989,17 +989,16 @@ describe('Forts Mode FogFilter redaction', () => {
       (b) => b.teamIndex === 1 && b.kind === 'wonder',
     );
     expect(visibleEnemyWonder).toBeDefined();
-    // Team 1's unspotted Keep / Watchtower / Depot are NOT leaked
+    // Team 1's Keep and Depot are outside Team 0's Fog vision and MUST NOT be leaked
     const t1Keep = engine.forts!.buildings.find((b) => b.teamIndex === 1 && b.kind === 'keep')!;
-    if (!engine.fog.isPointVisible(0, t1Keep.pos)) {
-      expect(forts0.buildings.some((b) => b.id === t1Keep.id)).toBe(false);
-    }
+    expect(engine.fog.isPointVisible(0, t1Keep.pos)).toBe(false);
+    expect(forts0.buildings.some((b) => b.id === t1Keep.id)).toBe(false);
+
     const t1Depot = engine.forts!.buildings.find((b) => b.teamIndex === 1 && b.kind === 'depot')!;
-    if (!engine.fog.isPointVisible(0, t1Depot.pos)) {
-      expect(forts0.buildings.some((b) => b.id === t1Depot.id)).toBe(false);
-      // Unspotted enemy home slot is omitted completely
-      expect(forts0.slots.some((s) => s.id === t1Depot.slotId)).toBe(false);
-    }
+    expect(engine.fog.isPointVisible(0, t1Depot.pos)).toBe(false);
+    expect(forts0.buildings.some((b) => b.id === t1Depot.id)).toBe(false);
+    // Unspotted enemy home slot is omitted completely
+    expect(forts0.slots.some((s) => s.id === t1Depot.slotId)).toBe(false);
 
     // Cooldowns, unlocked tiers, and opponent fortActionUsedThisTurn are redacted
     expect(forts0.repairCooldownByTeam[0]).toBeGreaterThanOrEqual(0);
@@ -1018,24 +1017,75 @@ describe('Forts Mode FogFilter redaction', () => {
       }
     }
 
-    // Explicitly verify neutral slot holding an unspotted enemy building gets buildingId=null and enemy connectedTeams stripped
-    const rawSlots = (engine as unknown as {
-      fortSystem: { slots: Array<{ id: string; ownerTeamIndex: number | null; buildingId: string | null; connectedTeams: number[]; x: number; y: number; z: number }> };
-    }).fortSystem.slots;
-    const hiddenNeutral = rawSlots.find(
+    // Explicitly verify unspotted neutral slot redacts buildingId, connectedTeams, ruinCooldown, and destroyed
+    const fortSystemInternal = (engine as unknown as {
+      fortSystem: {
+        slots: Array<{
+          id: string;
+          ownerTeamIndex: number | null;
+          buildingId: string | null;
+          connectedTeams: number[];
+          ruinCooldown: number;
+          destroyed: boolean;
+          x: number;
+          y: number;
+          z: number;
+        }>;
+        buildingMap: Map<string, { state: { alive: boolean; isolated: boolean; pos: { x: number; y: number; z: number } } }>;
+      };
+    }).fortSystem;
+
+    const hiddenNeutral = fortSystemInternal.slots.find(
       (s) => s.ownerTeamIndex === null && !engine.fog.isPointVisible(0, { x: s.x, y: s.y, z: s.z }),
     );
-    if (hiddenNeutral) {
-      hiddenNeutral.buildingId = 'b_unspotted_enemy_neutral';
-      hiddenNeutral.connectedTeams = [0, 1];
-      const neutralSnap = buildTeamSnapshot(engine, 0);
-      const redactedNeutral = neutralSnap.forts!.slots.find((s) => s.id === hiddenNeutral.id)!;
-      expect(redactedNeutral.buildingId).toBeNull();
-      expect(redactedNeutral.connectedTeams).toEqual([0]);
-      // Restore clean state before wire validation
-      hiddenNeutral.buildingId = null;
-      hiddenNeutral.connectedTeams = [];
-    }
+    expect(hiddenNeutral).toBeDefined();
+    hiddenNeutral!.buildingId = 'b_unspotted_enemy_neutral';
+    hiddenNeutral!.connectedTeams = [0, 1, 2];
+    hiddenNeutral!.ruinCooldown = 2;
+    hiddenNeutral!.destroyed = true;
+    const neutralSnap = buildTeamSnapshot(engine, 0);
+    const redactedNeutral = neutralSnap.forts!.slots.find((s) => s.id === hiddenNeutral!.id)!;
+    expect(redactedNeutral.buildingId).toBeNull();
+    expect(redactedNeutral.connectedTeams).toEqual([0]);
+    expect(redactedNeutral.ruinCooldown).toBe(0);
+    expect(redactedNeutral.destroyed).toBe(false);
+    hiddenNeutral!.buildingId = null;
+    hiddenNeutral!.connectedTeams = [];
+    hiddenNeutral!.ruinCooldown = 0;
+    hiddenNeutral!.destroyed = false;
+
+    // Slot holding a visible building (Team 1 Wonder) MUST strip unspotted 3rd-party team indices from connectedTeams
+    const wonderSlot = fortSystemInternal.slots.find((s) => s.id === visibleEnemyWonder!.slotId)!;
+    const prevWonderConn = wonderSlot.connectedTeams.slice();
+    wonderSlot.connectedTeams = [0, 1, 2];
+    const wonderConnSnap = buildTeamSnapshot(engine, 0);
+    const redactedWonderSlot = wonderConnSnap.forts!.slots.find((s) => s.id === wonderSlot.id)!;
+    expect(redactedWonderSlot.buildingId).toBe(visibleEnemyWonder!.id);
+    expect(redactedWonderSlot.connectedTeams).toEqual([0, 1]);
+    wonderSlot.connectedTeams = prevWonderConn;
+
+    // Isolated unspotted enemy Wonder MUST stay hidden under Fog!
+    const rawWonder = fortSystemInternal.buildingMap.get(visibleEnemyWonder!.id)!;
+    rawWonder.state.isolated = true;
+    engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
+    expect(engine.fog.isPointVisible(0, rawWonder.state.pos)).toBe(false);
+    const isolatedWonderSnap = buildTeamSnapshot(engine, 0);
+    expect(isolatedWonderSnap.forts!.buildings.some((b) => b.id === visibleEnemyWonder!.id)).toBe(
+      false,
+    );
+    rawWonder.state.isolated = false;
+
+    // Historical collapsed (!alive) enemy building MUST be excluded under Fog even if its position is visible
+    const t0Unit = engine.units.find((u) => u.teamIndex === 0)!;
+    const rawDepot = fortSystemInternal.buildingMap.get(t1Depot.id)!;
+    const prevDepotPos = { ...rawDepot.state.pos };
+    rawDepot.state.pos = { ...t0Unit.pos };
+    rawDepot.state.alive = false;
+    expect(engine.fog.isPointVisible(0, rawDepot.state.pos)).toBe(true);
+    const deadEnemySnap = buildTeamSnapshot(engine, 0);
+    expect(deadEnemySnap.forts!.buildings.some((b) => b.id === t1Depot.id)).toBe(false);
+    rawDepot.state.pos = prevDepotPos;
+    rawDepot.state.alive = true;
 
     // Passes wire validation
     expect(

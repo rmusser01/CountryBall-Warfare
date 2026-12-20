@@ -1159,6 +1159,7 @@ function validateUnitState(raw: unknown): raw is UnitState {
     typeof raw.nationId === 'string' &&
     typeof raw.name === 'string' &&
     isFiniteNumber(raw.hp) &&
+    raw.hp >= 0 &&
     isFiniteNumber(raw.maxHp) &&
     typeof raw.alive === 'boolean' &&
     typeof raw.poisoned === 'boolean' &&
@@ -1405,6 +1406,7 @@ function validateFortSlotState(raw: unknown): raw is FortSlotState {
     typeof raw.destroyed === 'boolean' &&
     (raw.buildingId === null || isNonEmptyBoundedId(raw.buildingId, 64)) &&
     Array.isArray(raw.connectedTeams) &&
+    raw.connectedTeams.length <= 4 &&
     raw.connectedTeams.every((t) => isIntInRange(t, 0, 3))
   );
 }
@@ -1418,6 +1420,7 @@ function validateFortBuildingState(raw: unknown): raw is FortBuildingState {
     isIntInRange(raw.teamIndex, 0, 3) &&
     (raw.level === 1 || raw.level === 2) &&
     isFiniteNumber(raw.hp) &&
+    raw.hp >= 0 &&
     isFiniteNumber(raw.maxHp) &&
     raw.maxHp > 0 &&
     isVec3(raw.pos) &&
@@ -1436,7 +1439,7 @@ function validateFortStateView(raw: unknown): raw is FortStateView {
     raw.slots.length <= 128 &&
     raw.slots.every(validateFortSlotState) &&
     Array.isArray(raw.buildings) &&
-    raw.buildings.length <= 128 &&
+    raw.buildings.length <= 512 &&
     raw.buildings.every(validateFortBuildingState) &&
     typeof raw.fortActionUsedThisTurn === 'boolean' &&
     Array.isArray(raw.repairCooldownByTeam) &&

@@ -1710,6 +1710,76 @@ describe('LocalMatchSession', () => {
     view.advanceInterpolation(0.6);
     expect(view.getFortFocusPoint()).toBeNull();
 
+    // Clears immediately when an isTurretShell projectile arrives during RESOLVING
+    view.applyTick({
+      type: 'match_tick',
+      tick: 12,
+      snapshot: makeSnapshot({ phase: 'RESOLVING', forts: fortsInput }),
+      events: [
+        {
+          type: 'FORT_TURRET_FIRE',
+          buildingId: 'b_turret_1',
+          teamIndex: 1,
+          from: { x: 48, y: 18, z: 48 },
+          targetPos: { x: 24, y: 14, z: 24 },
+        },
+      ],
+    });
+    expect(view.getFortFocusPoint()).toEqual({ x: 24, y: 14, z: 24 });
+
+    view.applyTick({
+      type: 'match_tick',
+      tick: 13,
+      snapshot: makeSnapshot({
+        phase: 'RESOLVING',
+        forts: fortsInput,
+        projectiles: [
+          {
+            id: 'p_turret_1',
+            weaponId: 'bazooka',
+            ownerId: 'b_turret_1',
+            ownerTeamIndex: 1,
+            isTurretShell: true,
+            pos: { x: 40, y: 20, z: 40 },
+            vel: { x: -12, y: 2, z: -12 },
+            fuse: 5,
+            age: 0.05,
+            bounces: false,
+            windFactor: 0,
+            blastRadius: 2.6,
+            maxDamage: 20,
+          },
+        ],
+      }),
+      events: [],
+    });
+    expect(view.getFortFocusPoint()).toBeNull();
+
+    // Clears immediately when phase transitions out of RESOLVING
+    view.applyTick({
+      type: 'match_tick',
+      tick: 14,
+      snapshot: makeSnapshot({ phase: 'RESOLVING', forts: fortsInput }),
+      events: [
+        {
+          type: 'FORT_TURRET_FIRE',
+          buildingId: 'b_turret_1',
+          teamIndex: 1,
+          from: { x: 48, y: 18, z: 48 },
+          targetPos: { x: 26, y: 14, z: 26 },
+        },
+      ],
+    });
+    expect(view.getFortFocusPoint()).toEqual({ x: 26, y: 14, z: 26 });
+
+    view.applyTick({
+      type: 'match_tick',
+      tick: 15,
+      snapshot: makeSnapshot({ phase: 'TURN_END', forts: fortsInput }),
+      events: [],
+    });
+    expect(view.getFortFocusPoint()).toBeNull();
+
     // Re-init with forts: null resets cleanly
     view.applyMatchInit(makeRleMatchInit(grid, makeSnapshot({ forts: null } as never), { snapshotTick: 0 }));
     expect(view.forts).toBeNull();

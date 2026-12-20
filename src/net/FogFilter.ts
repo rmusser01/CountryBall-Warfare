@@ -152,35 +152,49 @@ function filterFortState(
   }
 
   const visibleBuildings: FortBuildingState[] = [];
-  const visibleBuildingIds = new Set<string>();
+  const visibleBuildingById = new Map<string, FortBuildingState>();
   for (const b of forts.buildings) {
+    if (b.teamIndex !== viewerTeamIndex && !b.alive) {
+      continue;
+    }
     if (
       b.teamIndex === viewerTeamIndex ||
       (b.kind === 'wonder' && b.alive && !b.isolated) ||
       engine.fog.isPointVisible(viewerTeamIndex, b.pos)
     ) {
-      visibleBuildings.push(cloneFortBuilding(b));
-      visibleBuildingIds.add(b.id);
+      const cloned = cloneFortBuilding(b);
+      visibleBuildings.push(cloned);
+      visibleBuildingById.set(b.id, cloned);
     }
   }
 
   const visibleSlots: FortSlotState[] = [];
   for (const s of forts.slots) {
-    const hasVisibleBuilding = s.buildingId !== null && visibleBuildingIds.has(s.buildingId);
+    const visibleBuilding =
+      s.buildingId !== null ? (visibleBuildingById.get(s.buildingId) ?? null) : null;
+    const hasVisibleBuilding = visibleBuilding !== null;
+    const slotVisible = engine.fog.isPointVisible(viewerTeamIndex, { x: s.x, y: s.y, z: s.z });
     const includeSlot =
       s.ownerTeamIndex === viewerTeamIndex ||
       s.ownerTeamIndex === null ||
       hasVisibleBuilding ||
-      engine.fog.isPointVisible(viewerTeamIndex, { x: s.x, y: s.y, z: s.z });
+      slotVisible;
     if (!includeSlot) continue;
+
+    const visibleBuildingTeam = visibleBuilding ? visibleBuilding.teamIndex : null;
+    const redactedConnectedTeams = s.connectedTeams.filter(
+      (t) => t === viewerTeamIndex || (visibleBuildingTeam !== null && t === visibleBuildingTeam),
+    );
+    const hideNeutralHazardState =
+      !slotVisible && s.ownerTeamIndex === null && !hasVisibleBuilding;
 
     visibleSlots.push({
       ...s,
       neighbors: s.neighbors.slice(),
+      ruinCooldown: hideNeutralHazardState ? 0 : s.ruinCooldown,
+      destroyed: hideNeutralHazardState ? false : s.destroyed,
       buildingId: hasVisibleBuilding ? s.buildingId : null,
-      connectedTeams: hasVisibleBuilding
-        ? s.connectedTeams.slice()
-        : s.connectedTeams.filter((t) => t === viewerTeamIndex),
+      connectedTeams: redactedConnectedTeams,
     });
   }
 

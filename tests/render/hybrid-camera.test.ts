@@ -701,6 +701,7 @@ describe('HybridCamera', () => {
       lowGravityUsedThisTurn: engine.lowGravityUsedThisTurn,
       damageMultiplier: engine.damageMultiplier,
       doubleDamageUsedThisTurn: engine.doubleDamageUsedThisTurn,
+      radarScan: engine.radarScan,
       homingTarget: engine.homingTarget,
       winnerTeamIndex: engine.winnerTeamIndex,
       isDraw: engine.isDraw,

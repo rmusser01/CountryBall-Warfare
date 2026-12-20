@@ -234,6 +234,13 @@ export function buildTeamSnapshot(
     lowGravityActive: hideActiveTool ? false : engine.lowGravityActive,
     damageMultiplier: hideActiveTool ? 1 : engine.damageMultiplier,
     homingTarget: hideTurnSecrets || !engine.homingTarget ? null : cloneVec3(engine.homingTarget),
+    radarScan:
+      hideTurnSecrets || !engine.radarScan
+        ? null
+        : {
+            origin: cloneVec3(engine.radarScan.origin),
+            pings: engine.radarScan.pings.map((p) => ({ ...p })),
+          },
     winnerTeamIndex: engine.winnerTeamIndex,
     isDraw: engine.isDraw,
     stats: {

@@ -16,6 +16,7 @@ import {
   type MatchView,
   type MineState,
   type ProjectileState,
+  type RadarScan,
   type SimEvent,
   type TeamState,
   type TurnPhase,
@@ -243,6 +244,7 @@ export class RemoteMatchView implements MatchView {
   lowGravityUsedThisTurn = false;
   damageMultiplier = 1;
   doubleDamageUsedThisTurn = false;
+  radarScan: RadarScan | null = null;
   homingTarget: Vec3 | null = null;
   winnerTeamIndex: number | null = null;
   isDraw = false;
@@ -568,6 +570,9 @@ export class RemoteMatchView implements MatchView {
     this.damageMultiplier = snapshot.damageMultiplier;
     this.doubleDamageUsedThisTurn = snapshot.doubleDamageUsedThisTurn;
     this.homingTarget = snapshot.homingTarget ? cloneVec3(snapshot.homingTarget) : null;
+    this.radarScan = snapshot.radarScan
+      ? { origin: cloneVec3(snapshot.radarScan.origin), pings: snapshot.radarScan.pings.map((p) => ({ ...p })) }
+      : null;
     this.winnerTeamIndex = snapshot.winnerTeamIndex;
     this.isDraw = snapshot.isDraw;
     this.stats = {

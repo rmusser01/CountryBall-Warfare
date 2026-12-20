@@ -52,6 +52,7 @@ import { EndOverlay } from './ui/EndOverlay';
 import { LobbyOverlay } from './ui/LobbyOverlay';
 import { MatchHud, type MatchHudNetStatus } from './ui/MatchHud';
 import { SetupOverlay, type PreviewParams } from './ui/SetupOverlay';
+import { RadarOverlay, visibleRadarScan } from './ui/RadarOverlay';
 import { SpeechBubbles } from './ui/SpeechBubbles';
 
 const MAX_FRAME_DT = 0.1;
@@ -235,6 +236,7 @@ function bootstrap(): void {
   const hybridCamera = new HybridCamera();
   const sound = new SoundEngine();
   const speechBubbles = new SpeechBubbles(appRoot);
+  const radarOverlay = new RadarOverlay(appRoot);
   const customMapStore = new CustomMapStore();
   const draftStore = new EditorDraftStore();
 
@@ -1454,6 +1456,7 @@ function bootstrap(): void {
     disposeUnitVisuals();
     effects.clear();
     speechBubbles.clear();
+    radarOverlay.clear();
     endOverlay.hide();
     matchHud.hide();
     setupOverlay.hide();
@@ -1490,6 +1493,7 @@ function bootstrap(): void {
     disposeUnitVisuals();
     effects.clear();
     speechBubbles.clear();
+    radarOverlay.clear();
     endOverlay.hide();
     matchHud.hide();
     setupOverlay.hide();
@@ -1550,6 +1554,7 @@ function bootstrap(): void {
     disposeUnitVisuals();
     effects.clear();
     speechBubbles.clear();
+    radarOverlay.clear();
     matchHud.hide();
     endOverlay.hide();
     setupOverlay.hide();
@@ -1674,6 +1679,7 @@ function bootstrap(): void {
     disposeUnitVisuals();
     effects.clear();
     speechBubbles.clear();
+    radarOverlay.clear();
     endOverlay.hide();
     setupOverlay.hide();
     lobbyOverlay.hide();
@@ -1861,6 +1867,7 @@ function bootstrap(): void {
     disposeUnitVisuals();
     effects.clear();
     speechBubbles.clear();
+    radarOverlay.clear();
     endOverlay.hide();
     matchHud.hide();
     lobbyOverlay.hide();
@@ -3696,6 +3703,7 @@ function bootstrap(): void {
       );
       const viewW = diorama.canvas.clientWidth || window.innerWidth || 1;
       const viewH = diorama.canvas.clientHeight || window.innerHeight || 1;
+      radarOverlay.update(visibleRadarScan(view, viewerTeam), diorama.camera, viewW, viewH);
       speechBubbles.update(
         freezeVisuals ? 0 : frameDt,
         view.units,

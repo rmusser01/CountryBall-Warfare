@@ -15,6 +15,7 @@ import type {
   MatchStats,
   MineState,
   ProjectileState,
+  RadarScan,
   SimEvent,
   TurnPhase,
   UnitState,
@@ -158,6 +159,8 @@ export interface FilteredMatchSnapshot {
   damageMultiplier: number;
   doubleDamageUsedThisTurn: boolean;
   homingTarget: Vec3 | null;
+  /** null for non-active viewers and when no radar was used this turn. */
+  radarScan: RadarScan | null;
   winnerTeamIndex: number | null;
   isDraw: boolean;
   stats: MatchStats;
@@ -1103,6 +1106,16 @@ function validateActiveToolState(raw: unknown): raw is ActiveToolState {
   }
 }
 
+function validateRadarScan(raw: unknown): boolean {
+  return (
+    isRecord(raw) &&
+    isVec3(raw.origin) &&
+    Array.isArray(raw.pings) &&
+    raw.pings.length <= 64 &&
+    raw.pings.every((p) => isRecord(p) && isFiniteNumber(p.bearing) && isFiniteNumber(p.distance) && p.distance >= 0)
+  );
+}
+
 function validateSnapshot(raw: unknown): raw is FilteredMatchSnapshot {
   if (
     !isRecord(raw) ||
@@ -1144,6 +1157,7 @@ function validateSnapshot(raw: unknown): raw is FilteredMatchSnapshot {
     !isFiniteInRange(raw.damageMultiplier, 1, 4) ||
     typeof raw.doubleDamageUsedThisTurn !== 'boolean' ||
     (raw.homingTarget !== null && !isVec3(raw.homingTarget)) ||
+    (raw.radarScan !== null && !validateRadarScan(raw.radarScan)) ||
     (raw.winnerTeamIndex !== null && !isIntInRange(raw.winnerTeamIndex, 0, 3)) ||
     typeof raw.isDraw !== 'boolean'
   ) {

@@ -169,6 +169,7 @@ function makeSnapshot(overrides: Partial<FilteredMatchSnapshot> = {}): FilteredM
     damageMultiplier: 1,
     doubleDamageUsedThisTurn: false,
     homingTarget: null,
+    radarScan: null,
     winnerTeamIndex: null,
     isDraw: false,
     stats: {
@@ -270,6 +271,16 @@ describe('RemoteMatchView', () => {
     expect(view.fog.getCellState(0, 20, 20)).toBe(FOG_VISIBLE);
     expect(view.fog.getCellState(0, 25, 25)).toBe(FOG_EXPLORED);
     expect(view.fog.getCellState(0, 50, 50)).toBe(FOG_UNEXPLORED);
+  });
+
+  it('mirrors radarScan and clears it on a later null', () => {
+    const view = new RemoteMatchView();
+    view.applyMatchInit(makeRleMatchInit(makeFlatGrid(), makeSnapshot(), { snapshotTick: 1 }));
+    const scan = { origin: { x: 1, y: 2, z: 3 }, pings: [{ bearing: 0.2, distance: 40 }] };
+    view.applyTick({ type: 'match_tick', tick: 2, snapshot: makeSnapshot({ radarScan: scan }), events: [] });
+    expect(view.radarScan).toEqual(scan);
+    view.applyTick({ type: 'match_tick', tick: 3, snapshot: makeSnapshot(), events: [] });
+    expect(view.radarScan).toBeNull();
   });
 
   it('drops stale match_tick frames with tick <= lastAppliedTick', () => {

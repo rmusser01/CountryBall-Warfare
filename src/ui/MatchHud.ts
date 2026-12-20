@@ -63,6 +63,7 @@ export const WEAPON_ICONS: Record<WeaponId, string> = {
   freeze: '🧊',
   low_gravity: '🌙',
   double_damage: '💪',
+  radar: '🧭',
   obelisk: '🗿',
   earthquake: '🌋',
   nuke: '☢️',
@@ -1020,6 +1021,7 @@ export class MatchHud {
     const ammoTeam = localIdx !== null ? (engine.teams[localIdx] ?? activeTeam) : activeTeam;
 
     const syncSlotNode = (id: WeaponId, slot: WeaponSlotNodes): void => {
+      slot.button.hidden = id === 'radar' && !engine.fog.enabled;
       const slotAmmo = ammoTeam ? ammoTeam.ammo[id] : 0;
       const isActive = localControlsTurn && engine.selectedWeapon === id;
       const isJetpackDetachSlot =
@@ -1032,7 +1034,8 @@ export class MatchHud {
         (id === 'girder' && engine.bridgeUsedThisTurn) ||
         (id === 'parachute' && engine.parachuteUsedThisTurn && !isParachuteDetachSlot) ||
         (id === 'low_gravity' && engine.lowGravityUsedThisTurn) ||
-        (id === 'double_damage' && engine.doubleDamageUsedThisTurn);
+        (id === 'double_damage' && engine.doubleDamageUsedThisTurn) ||
+        (id === 'radar' && engine.radarScan !== null);
       const isEmpty = slotAmmo <= 0 && !isDetachSlot;
       const isLockedOut =
         ((shotgunLocked && id !== 'shotgun') || switchBlockedByPhase || isFreeActionSpent) &&

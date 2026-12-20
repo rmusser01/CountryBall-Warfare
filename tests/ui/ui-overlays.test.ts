@@ -6,6 +6,7 @@ import { QUICK_BAR_WEAPONS, WEAPON_ORDER } from '../../src/sim/game/Weapons';
 import { EndOverlay } from '../../src/ui/EndOverlay';
 import { MatchHud } from '../../src/ui/MatchHud';
 import { SetupOverlay } from '../../src/ui/SetupOverlay';
+import { RadarOverlay } from '../../src/ui/RadarOverlay';
 import { SpeechBubbles } from '../../src/ui/SpeechBubbles';
 
 class FakeClassList {
@@ -1573,6 +1574,9 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
       get damageMultiplier() {
         return engine.damageMultiplier;
       },
+      get radarScan() {
+        return engine.radarScan;
+      },
       get doubleDamageUsedThisTurn() {
         return engine.doubleDamageUsedThisTurn;
       },
@@ -1883,4 +1887,51 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
 
     setup.dispose();
   });
+  it('RadarOverlay renders one arrow per ping, hides on null, clears', () => {
+    const parent = new FakeElement('div');
+    const overlay = new RadarOverlay(parent as unknown as HTMLElement);
+    const cam = new THREE.PerspectiveCamera(44, 16 / 10);
+    cam.lookAt(0, 0, -1);
+    cam.updateMatrixWorld(true);
+    const scan = {
+      origin: { x: 0, y: 0, z: 0 },
+      pings: [{ bearing: 0, distance: 40 }, { bearing: 3, distance: 60 }],
+    };
+    overlay.update(scan, cam, 1600, 1000);
+    const arrows = () => findAll(parent, (el) => el.className.includes('radar-arrow'));
+    expect(arrows()).toHaveLength(2);
+    expect(findAll(parent, (el) => el.className.includes('radar-distance'))[0].textContent).toBe('~40m');
+    overlay.update(null, cam, 1600, 1000);
+    expect(arrows().every((a) => a.style.display === 'none')).toBe(true);
+    overlay.clear();
+    expect(arrows()).toHaveLength(0);
+  });
+
+  it('MatchHud radar slot is hidden without fog, visible with fog, spent after a scan', () => {
+    const root = new FakeElement('div');
+    const hud = new MatchHud(root as unknown as HTMLElement, {
+      onSelectWeapon: vi.fn(), onToggleCamera: vi.fn(), onToggleFps: vi.fn(),
+      onSkipTurn: vi.fn(), onOpenPause: vi.fn(), onToggleMute: vi.fn(),
+    });
+    const mk = (fogOfWar: boolean) => {
+      const e = new MatchEngine(makeTestConfig({ fogOfWar }));
+      for (let i = 0; i < 120 && e.phase !== 'ACTING'; i++) {
+        e.step({ moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false }, 1 / 60);
+      }
+      return e;
+    };
+    const slot = () =>
+      findAll(root, (el) => el.className.includes('arsenal-item')).find((el) => el.dataset.weaponId === 'radar')!;
+    hud.update(mk(false), 'tabletop', false, false, null);
+    expect((slot() as unknown as { hidden: boolean }).hidden).toBe(true);
+    const fogEngine = mk(true);
+    hud.update(fogEngine, 'tabletop', false, false, null);
+    expect((slot() as unknown as { hidden: boolean }).hidden).toBe(false);
+    fogEngine.radarScan = { origin: { x: 0, y: 0, z: 0 }, pings: [] };
+    hud.update(fogEngine, 'tabletop', false, false, null);
+    expect(slot().classList.contains('locked')).toBe(true);
+    expect(slot().disabled).toBe(true);
+    hud.dispose();
+  });
+
 });

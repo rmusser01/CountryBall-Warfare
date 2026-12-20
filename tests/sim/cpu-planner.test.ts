@@ -851,6 +851,88 @@ describe('CpuPlanner expanded arsenal (Sniper, Mortar, Homing, Holy/Banana, Fog 
   });
 });
 
+describe('CpuPlanner radar', () => {
+  function setup(fog: boolean, radarAmmo: number) {
+    const grid = new VoxelGrid(192, 72, 192);
+    for (let z = 20; z < 170; z++) {
+      for (let x = 20; x < 170; x++) {
+        grid.set(x, 0, z, VoxelMaterial.BEDROCK);
+        for (let y = 1; y <= 14; y++) grid.set(x, y, z, VoxelMaterial.ROCK);
+      }
+    }
+    const engine = new MatchEngine(
+      makeCpuConfig('hard', {
+        seed: 'cpu-radar-1',
+        mapSize: 'medium',
+        fogOfWar: fog,
+        fogVisionRadius: 24,
+      }),
+      grid,
+    );
+    advanceToActing(engine);
+    const active = engine.getActiveUnit()!;
+    active.pos = { x: 40.5, y: 15 + UNIT_COLLISION_RADIUS, z: 96.5 };
+    engine.units
+      .filter((u) => u.teamIndex !== active.teamIndex)
+      .forEach((e, i) => {
+        e.pos = { x: 110.5, y: 15 + UNIT_COLLISION_RADIUS, z: 90.5 + i * 8 };
+        e.grounded = true;
+      });
+    active.grounded = true;
+    active.vel = { x: 0, y: 0, z: 0 };
+    engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
+    const team = engine.teams[active.teamIndex];
+    team.ammo.radar = radarAmmo;
+    return { engine, team };
+  }
+
+  function play(engine: MatchEngine) {
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+    const startKey = engine.turnCount;
+    let scanSeen = false;
+    let radarSelected = false;
+    let secondShotYaw: number | null = null;
+    const shots0 = engine.stats.shotsFired;
+    for (let i = 0; i < 400 && engine.turnCount === startKey; i++) {
+      const before = engine.stats.shotsFired;
+      const unit = engine.getActiveUnit();
+      applyCpuCommand(engine, planner.tick(engine));
+      if (before - shots0 === 1 && engine.stats.shotsFired - shots0 === 2 && unit) secondShotYaw = unit.aimYaw;
+      if (engine.radarScan) scanSeen = true;
+      if (engine.selectedWeapon === 'radar') radarSelected = true;
+    }
+    return { scanSeen, radarSelected, secondShotYaw };
+  }
+
+  it('scans once with radar when no enemy is visible, then still fires a scout bazooka', () => {
+    const { engine, team } = setup(true, 2);
+    const shots = engine.stats.shotsFired;
+    const { scanSeen, secondShotYaw } = play(engine);
+    expect(scanSeen).toBe(true);
+    // Enemies sit due +x of the shooter; engine yaw maps to (sin yaw, cos yaw) in (x, z), so ~PI/2.
+    expect(secondShotYaw).not.toBeNull();
+    expect(Math.abs(secondShotYaw! - Math.PI / 2)).toBeLessThan(Math.PI / 6);
+    expect(team.ammo.radar).toBe(1);
+    expect(engine.stats.shotsFired - shots).toBe(2);
+  });
+
+  it('skips radar when out of radar ammo', () => {
+    const { engine, team } = setup(true, 0);
+    const shots = engine.stats.shotsFired;
+    const { scanSeen, radarSelected } = play(engine);
+    expect(scanSeen).toBe(false);
+    expect(radarSelected).toBe(false);
+    expect(team.ammo.radar).toBe(0);
+    expect(engine.stats.shotsFired - shots).toBe(1);
+  });
+
+  it('never selects radar with fog off', () => {
+    const { engine } = setup(false, 2);
+    expect(play(engine).radarSelected).toBe(false);
+  });
+});
+
 describe('CpuPlanner Wave 1 arsenal heuristics', () => {
   it('holds steady aim with downward recoil counter during an active SMG burst without re-thinking or pressing fire', () => {
     const grid = makeFlatIslandGrid(16);

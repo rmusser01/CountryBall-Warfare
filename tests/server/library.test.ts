@@ -167,6 +167,26 @@ describe('server library', () => {
     expect(fs.existsSync(path.join(dir, 'maps', 'd.json'))).toBe(false);
   });
 
+  it('evicts trash by trash time, not by last-saved time', async () => {
+    const dir = tmp();
+    let t = 1000;
+    const opts = { dataDir: dir, now: () => t };
+    const first = new LibraryStore(opts);
+    await first.put('maps', 'old', mapBody('old'));
+    await first.put('maps', 'kep', mapBody('kep'));
+    const S = fs.statSync(path.join(dir, 'maps', 'old.json')).size;
+    const store = new LibraryStore({ ...opts, maxTotalBytes: Math.floor(3.5 * S) });
+    t = 5000;
+    await store.put('maps', 'kep', mapBody('kep'));
+    t = 9000;
+    expect(await store.remove('maps', 'old')).toBe(true);
+    t = 9500;
+    expect((await store.put('maps', 'new', mapBody('new'))).ok).toBe(true);
+    const left = fs.readdirSync(path.join(dir, 'trash', 'maps'));
+    expect(left).toHaveLength(1);
+    expect(left[0]).toMatch(/^old\.9000-/);
+  });
+
   it('no data folder until the first write', async () => {
     const dir = path.join(tmp(), 'nope');
     const { base } = await start(dir);

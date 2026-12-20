@@ -78,10 +78,11 @@ export class LibraryStore {
       const parsed = parseCustomMapJson(JSON.stringify(b.data ?? null));
       if (!parsed.ok) return { ok: false, status: 400, error: parsed.error };
 
+      const stamp = this.now();
       const item: LibraryItem = {
         id,
         savedBy: sanitizeDisplayName(b.savedBy, 'Player'),
-        savedAt: this.now(),
+        savedAt: stamp,
         data: { ...parsed.map, id },
       };
       const text = JSON.stringify(item);
@@ -108,7 +109,7 @@ export class LibraryStore {
       try {
         await fs.promises.writeFile(tmp, text);
         if (fs.existsSync(finalPath)) {
-          await fs.promises.copyFile(finalPath, this.trashPath(kind, id));
+          await fs.promises.copyFile(finalPath, this.trashPath(kind, id, stamp));
         }
         await fs.promises.rename(tmp, finalPath);
       } catch (err) {
@@ -124,14 +125,13 @@ export class LibraryStore {
       const finalPath = path.join(this.liveDir(kind), `${id}.json`);
       if (!fs.existsSync(finalPath)) return false;
       await fs.promises.mkdir(this.trashDir(kind), { recursive: true });
-      await fs.promises.rename(finalPath, this.trashPath(kind, id));
+      await fs.promises.rename(finalPath, this.trashPath(kind, id, this.now()));
       return true;
     });
   }
 
-  private trashPath(kind: LibraryKind, id: string): string {
-    const stamp = `${Date.now()}-${randomBytes(4).toString('hex')}`;
-    return path.join(this.trashDir(kind), `${id}.${stamp}.json`);
+  private trashPath(kind: LibraryKind, id: string, stamp: number): string {
+    return path.join(this.trashDir(kind), `${id}.${stamp}-${randomBytes(4).toString('hex')}.json`);
   }
 }
 
@@ -153,14 +153,13 @@ async function dirSize(dir: string): Promise<number> {
   return sum;
 }
 
+/** Oldest trash first, by the stamp in `<id>.<stamp>-<hex>.json` (not mtime: rename keeps the old one). */
 async function oldestFirst(dir: string): Promise<string[]> {
-  const files = await Promise.all(
-    (await fs.promises.readdir(dir)).map(async (n) => {
-      const p = path.join(dir, n);
-      return { p, m: (await fs.promises.stat(p)).mtimeMs };
-    }),
+  const stamp = (n: string) => Number(n.split('.')[1]?.split('-')[0]) || 0;
+  const names = (await fs.promises.readdir(dir)).sort(
+    (a, b) => stamp(a) - stamp(b) || (a < b ? -1 : a > b ? 1 : 0),
   );
-  return files.sort((a, b) => a.m - b.m).map((f) => f.p);
+  return names.map((n) => path.join(dir, n));
 }
 
 function sendJson(res: http.ServerResponse, status: number, body?: unknown): void {

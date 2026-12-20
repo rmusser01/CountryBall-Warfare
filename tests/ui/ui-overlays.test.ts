@@ -310,7 +310,7 @@ describe('UI Overlays (Task 10)', () => {
       setup.dispose();
     });
 
-    it('launches curated Allies vs Axis on Quick Play and enforces 2-4 teams & 1-5 countryballs', () => {
+    it('launches curated Allies vs Axis on Quick Play and enforces 2-4 teams & 1-8 countryballs (6 with 4 teams)', () => {
       const parent = new FakeElement('div');
       const onStartMatch = vi.fn();
       const setup = new SetupOverlay(parent as unknown as HTMLElement, {
@@ -350,9 +350,104 @@ describe('UI Overlays (Task 10)', () => {
         const polandPick = parent.find((el) => el.dataset.nationId === 'poland');
         if (polandPick && !polandPick.disabled) polandPick.click();
       }
-      expect(setup.getCurrentConfig().teams[3].nations).toHaveLength(5);
+      expect(setup.getCurrentConfig().teams[3].nations).toHaveLength(6);
 
       setup.dispose();
+    });
+
+    describe('team identity', () => {
+      const mk = (cb: Record<string, unknown> = {}) => {
+        const parent = new FakeElement('div');
+        const setup = new SetupOverlay(parent as unknown as HTMLElement, {
+          onPreviewChange: vi.fn(),
+          onStartMatch: vi.fn(),
+          ...cb,
+        });
+        return { parent, setup };
+      };
+      const byLabel = (p: FakeElement, prefix: string) =>
+        p.findAll((el) => (el.attributes['aria-label'] ?? '').startsWith(prefix));
+      const grow = (p: FakeElement, teamIdx: number, n: number) => {
+        const toggles = () => p.findAll((el) => el.classList.contains('roster-add-toggle'));
+        if (toggles()[teamIdx].textContent.startsWith('+')) toggles()[teamIdx].click();
+        for (let i = 0; i < n; i++) {
+          const pick = p.find((el) => el.dataset.nationId === 'poland')!;
+          pick.click();
+        }
+      };
+      const add = (p: FakeElement) =>
+        p.find((el) => el.tagName === 'BUTTON' && el.textContent.includes('+ Add Team'))!.click();
+
+      it('grows a 2-team roster to 8 and ignores a 9th pick', () => {
+        const { parent, setup } = mk();
+        grow(parent, 0, 6);
+        expect(setup.getCurrentConfig().teams[0].nations).toHaveLength(8);
+        expect(parent.find((el) => el.textContent === 'Done (8/8)')).toBeDefined();
+        parent.find((el) => el.dataset.nationId === 'poland')!.click();
+        expect(setup.getCurrentConfig().teams[0].nations).toHaveLength(8);
+      });
+
+      it('adding a 4th team caps 8-ball rosters and removing it restores them', () => {
+        const { parent, setup } = mk();
+        grow(parent, 0, 4);
+        add(parent);
+        add(parent);
+        const note = parent.find((el) => el.classList.contains('team-over-cap-note'))!;
+        expect(note.textContent).toBe('Only the first 6 play with 4 teams.');
+        expect(setup.getCurrentConfig().teams[0].nations).toHaveLength(6);
+        byLabel(parent, 'Remove ')[3].click();
+        expect(parent.find((el) => el.classList.contains('team-over-cap-note'))).toBeUndefined();
+        byLabel(parent, 'Remove ')[2].click();
+        expect(setup.getCurrentConfig().teams[0].nations).toHaveLength(8);
+      });
+
+      it('removing a middle ball keeps the other names in place', () => {
+        const { parent, setup } = mk();
+        parent.find((el) => el.textContent === '\u270E Names')!.click();
+        const inputs = () => byLabel(parent, 'Name for ball ');
+        inputs()[0].value = 'A';
+        inputs()[0].dispatch('input');
+        inputs()[2].value = 'C';
+        inputs()[2].dispatch('input');
+        parent.findAll((el) => el.classList.contains('roster-chip'))[1].click();
+        const t = setup.getCurrentConfig().teams[0];
+        expect(t.nations).toEqual(['poland', 'usa', 'israel']);
+        expect(t.ballNames).toEqual(['A', 'C']);
+      });
+
+      it('pickers set grave and sounds, and preview calls back', () => {
+        const onPreviewTeamSound = vi.fn();
+        const { parent, setup } = mk({ onPreviewTeamSound });
+        const d = setup.getCurrentConfig().teams[0];
+        expect([d.graveStyle, d.victorySound, d.loserSound]).toEqual(['headstone', 'fanfare', 'trombone']);
+        const sel = (p: string) => byLabel(parent, p)[0];
+        sel('Grave style for').value = 'obelisk';
+        sel('Grave style for').dispatch('change');
+        sel('Victory sound for').value = 'airhorn';
+        sel('Victory sound for').dispatch('change');
+        sel('Loser sound for').value = 'raspberry';
+        sel('Loser sound for').dispatch('change');
+        const t = setup.getCurrentConfig().teams[0];
+        expect([t.graveStyle, t.victorySound, t.loserSound]).toEqual(['obelisk', 'airhorn', 'raspberry']);
+        byLabel(parent, 'Preview victory sound')[0].click();
+        expect(onPreviewTeamSound).toHaveBeenCalledWith('victory', 'airhorn');
+        byLabel(parent, 'Preview loser sound')[0].click();
+        expect(onPreviewTeamSound).toHaveBeenCalledWith('loser', 'raspberry');
+      });
+
+      it('warns about crowding only on a Small map', () => {
+        const { parent } = mk();
+        add(parent);
+        grow(parent, 0, 2);
+        grow(parent, 1, 2);
+        grow(parent, 2, 3);
+        const warn = () => parent.find((el) => el.classList.contains('crowding-warning'))!;
+        parent.find((el) => el.dataset.mapSize === 'small')!.click();
+        expect(warn().style.display).not.toBe('none');
+        expect(warn().textContent).toBe('\u26A0 Crowded: 18 balls on a Small map');
+        parent.find((el) => el.dataset.mapSize === 'medium')!.click();
+        expect(warn().style.display).toBe('none');
+      });
     });
   });
 

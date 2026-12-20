@@ -3328,3 +3328,29 @@ button.tp-head {
   white-space: nowrap;
   flex-shrink: 0;
 }
+
+.team-names-row,
+.team-identity-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding-top: 6px;
+}
+
+.ball-name-input {
+  width: 110px;
+}
+
+.team-identity-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.78rem;
+}
+
+.team-over-cap-note,
+.crowding-warning {
+  color: var(--gold);
+  font-size: 0.8rem;
+  padding-top: 4px;
+}

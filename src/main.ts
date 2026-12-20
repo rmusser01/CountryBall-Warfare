@@ -38,7 +38,9 @@ import {
   type MatchView,
   type PlayerInput,
   type SimEvent,
+  type LoserSoundId,
   type Vec3,
+  type VictorySoundId,
   type WeaponId,
 } from './sim/game/Types';
 import { QUICK_BAR_WEAPONS } from './sim/game/Weapons';
@@ -2098,6 +2100,11 @@ function bootstrap(): void {
 
   // UI Overlays
   const setupOverlay = new SetupOverlay(appRoot, {
+    onPreviewTeamSound: (kind, id) => {
+      sound.unlock();
+      if (kind === 'victory') sound.playVictorySound(id as VictorySoundId);
+      else sound.playLoserSound(id as LoserSoundId);
+    },
     onPreviewChange: (params) => {
       if (appMode !== 'setup' || selectedSetupCustomMapId !== null) return;
       buildPreviewIsland(params);

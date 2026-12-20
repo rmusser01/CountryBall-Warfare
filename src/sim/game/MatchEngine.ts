@@ -618,7 +618,7 @@ export class MatchEngine implements MatchView {
 
     const centerX = this.grid.sizeX * 0.5;
     const centerZ = this.grid.sizeZ * 0.5;
-    const namesByTeam = this.config.teams.map((team) => ballNames(team.nations));
+    const namesByTeam = this.config.teams.map((team) => ballNames(team.nations, team.ballNames));
 
     for (let i = 0; i < totalUnits; i++) {
       const entry = interleavedSlots[i];

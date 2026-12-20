@@ -44,7 +44,7 @@ export function buildTeamPanelModel(
 
   return view.teams.map((team, t) => {
     const nations = view.config.teams[t]?.nations ?? [];
-    const names = ballNames(nations);
+    const names = ballNames(nations, view.config.teams[t]?.ballNames);
     const balls: BallRow[] = nations.map((nationId, slot) => {
       const unitId = `t${t}_u${slot}`;
       const key = `${viewer ?? 'all'}|${unitId}`;

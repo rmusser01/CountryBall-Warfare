@@ -29,7 +29,7 @@ const CORNERS = [
   { x: 100, z: 25 },
 ];
 
-function makeEngine(opts: { fogOfWar: boolean; nations?: string[][] }): MatchEngine {
+function makeEngine(opts: { fogOfWar: boolean; nations?: string[][]; ballNames?: string[] }): MatchEngine {
   const nations = opts.nations ?? [
     ['poland', 'usa'],
     ['uk', 'france'],
@@ -59,6 +59,7 @@ function makeEngine(opts: { fogOfWar: boolean; nations?: string[][] }): MatchEng
       isCpu: false,
       cpuDifficulty: 'normal' as const,
       nations: list,
+      ...(t === 0 && opts.ballNames ? { ballNames: opts.ballNames } : {}),
     })),
   };
   return new MatchEngine(config, makeFlatIslandGrid(16));
@@ -97,6 +98,12 @@ describe('team panel model', () => {
     expect(rows[1].balls.some((b) => b.isNext)).toBe(false);
     expect(rows[1].totalKnown).toBe(false);
     expect(rows[1].balls.map((b) => b.name)).toEqual(['UK', 'France']); // names are never hidden
+  });
+
+  it('uses custom ball names', () => {
+    const engine = makeEngine({ fogOfWar: false, ballNames: ['Bolek', ''] });
+    const rows = buildTeamPanelModel(engine, new Map(), [], new Map());
+    expect(rows[0].balls.map((b) => b.name)).toEqual(['Bolek', 'USA']);
   });
 
   it('numbers repeated countries', () => {

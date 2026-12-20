@@ -140,6 +140,10 @@ function makeRoomStatePayload(overrides: Partial<RoomStatePayload> = {}): RoomSt
         name: 'Red',
         color: '#e63946',
         nations: ['poland'],
+        ballNames: [],
+        graveStyle: 'headstone',
+        victorySound: 'fanfare',
+        loserSound: 'trombone',
         playerId: 'p1',
       },
       {
@@ -149,6 +153,10 @@ function makeRoomStatePayload(overrides: Partial<RoomStatePayload> = {}): RoomSt
         name: 'Blue',
         color: '#3a86ff',
         nations: ['uk'],
+        ballNames: ['Bolek'],
+        graveStyle: 'cross',
+        victorySound: 'cheer',
+        loserSound: 'boo',
         playerId: null,
       },
     ],
@@ -516,10 +524,70 @@ describe('parseClientMessage — rejections', () => {
       parseClientMessage(
         JSON.stringify({
           type: 'update_team_roster',
-          nations: ['poland', 'usa', 'uk', 'france', 'germany', 'italy'],
+          nations: Array(9).fill('poland'),
         }),
       ).ok,
     ).toBe(false);
+    expect(
+      parseClientMessage(
+        JSON.stringify({ type: 'update_team_roster', nations: Array(8).fill('poland') }),
+      ).ok,
+    ).toBe(true);
+  });
+
+  it('update_team_roster cleans and limits ball names', () => {
+    const res = parseClientMessage(
+      JSON.stringify({
+        type: 'update_team_roster',
+        ballNames: ['Bo\u0007lek', 'x'.repeat(30), ''],
+      }),
+    );
+    expect(res).toEqual({
+      ok: true,
+      msg: { type: 'update_team_roster', ballNames: ['Bolek', 'x'.repeat(14), ''] },
+    });
+    const bad = (ballNames: unknown) =>
+      parseClientMessage(JSON.stringify({ type: 'update_team_roster', ballNames })).ok;
+    expect(bad(['ok', 5])).toBe(false);
+    expect(bad(Array(9).fill('a'))).toBe(false);
+    expect(bad('Bolek')).toBe(false);
+  });
+
+  it('update_team_roster checks grave style and sounds against their lists', () => {
+    const ok = (f: object) =>
+      parseClientMessage(JSON.stringify({ type: 'update_team_roster', ...f })).ok;
+    expect(ok({ graveStyle: 'obelisk' })).toBe(true);
+    expect(ok({ graveStyle: 'lava' })).toBe(false);
+    expect(ok({ victorySound: 'airhorn' })).toBe(true);
+    expect(ok({ victorySound: 'trombone' })).toBe(false);
+    expect(ok({ loserSound: 'raspberry' })).toBe(true);
+    expect(ok({ loserSound: 'fanfare' })).toBe(false);
+  });
+
+  it('validates the identity fields of room_state slots and match_init teams', () => {
+    const payload = makeRoomStatePayload();
+    payload.teamSlots[0].graveStyle = 'lava' as never;
+    expect(parseServerMessage(JSON.stringify({ type: 'room_state', ...payload })).ok).toBe(false);
+
+    const initWith = (team: object) => {
+      const config = makeMatchConfig();
+      config.teams[0] = { ...config.teams[0], ...team };
+      return parseServerMessage(
+        JSON.stringify({
+          type: 'match_init',
+          snapshotTick: 0,
+          localTeamIndex: 0,
+          config,
+          terrain: { kind: 'procedural', seed: 's', preset: 'archipelago', biome: 'temperate', mapSize: 'small', waterLevel: 6 },
+          snapshot: makeSnapshot(),
+          fogRle: null,
+        }),
+      ).ok;
+    };
+    expect(initWith({})).toBe(true);
+    expect(initWith({ ballNames: ['Bolek'], graveStyle: 'flag', victorySound: 'cheer', loserSound: 'boo' })).toBe(true);
+    expect(initWith({ ballNames: 5 })).toBe(false);
+    expect(initWith({ graveStyle: 'lava' })).toBe(false);
   });
 
   it('rejects non-finite numbers (NaN/Infinity serialized as null or strings) in inputs and Vec3s', () => {

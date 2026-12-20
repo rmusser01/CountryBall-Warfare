@@ -1,5 +1,14 @@
 import { GAS_CLOUD_TURN_ENDS } from '../sim/game/HazardSystem';
-import { ROSTER } from '../sim/game/Roster';
+import { MAX_BALL_NAME_LEN, ROSTER } from '../sim/game/Roster';
+import { MAX_BALLS_PER_TEAM } from '../sim/game/TeamRules';
+import {
+  GRAVE_STYLES,
+  LOSER_SOUNDS,
+  VICTORY_SOUNDS,
+  type GraveStyle,
+  type LoserSoundId,
+  type VictorySoundId,
+} from '../sim/game/Types';
 import type {
   ActiveToolState,
   BiomeId,
@@ -87,7 +96,20 @@ export interface RoomTeamSlotState {
   name: string;
   color: string;
   nations: string[];
+  ballNames: string[];
+  graveStyle: GraveStyle;
+  victorySound: VictorySoundId;
+  loserSound: LoserSoundId;
   playerId: string | null;
+}
+
+export interface TeamIdentityPatch {
+  name: string;
+  nations: string[];
+  ballNames: string[];
+  graveStyle: GraveStyle;
+  victorySound: VictorySoundId;
+  loserSound: LoserSoundId;
 }
 
 export interface RoomPlayerPublicState {
@@ -220,7 +242,7 @@ export type ClientMessage =
   | ({ type: 'update_room_config' } & RoomConfigPatch)
   | { type: 'set_custom_map'; mapJson: string | null }
   | { type: 'select_team'; teamIndex: number }
-  | { type: 'update_team_roster'; name?: string; nations?: string[] }
+  | ({ type: 'update_team_roster' } & Partial<TeamIdentityPatch>)
   | { type: 'set_ready'; ready: boolean }
   | { type: 'kick_player'; playerId: string }
   | { type: 'start_match' }
@@ -340,6 +362,18 @@ function isIntInRange(v: unknown, min: number, max: number): v is number {
 
 function isVec3(v: unknown): v is Vec3 {
   return isRecord(v) && isFiniteNumber(v.x) && isFiniteNumber(v.y) && isFiniteNumber(v.z);
+}
+
+function isGraveStyle(v: unknown): v is GraveStyle {
+  return (GRAVE_STYLES as readonly unknown[]).includes(v);
+}
+
+function isVictorySound(v: unknown): v is VictorySoundId {
+  return (VICTORY_SOUNDS as readonly unknown[]).includes(v);
+}
+
+function isLoserSound(v: unknown): v is LoserSoundId {
+  return (LOSER_SOUNDS as readonly unknown[]).includes(v);
 }
 
 function isStringArray(v: unknown): v is string[] {
@@ -651,7 +685,7 @@ export function parseClientMessage(
     }
 
     case 'update_team_roster': {
-      const msg: { type: 'update_team_roster'; name?: string; nations?: string[] } = {
+      const msg: { type: 'update_team_roster' } & Partial<TeamIdentityPatch> = {
         type: 'update_team_roster',
       };
       if (obj.name !== undefined) {
@@ -662,12 +696,36 @@ export function parseClientMessage(
         if (
           !Array.isArray(obj.nations) ||
           obj.nations.length < 1 ||
-          obj.nations.length > 5 ||
+          obj.nations.length > MAX_BALLS_PER_TEAM ||
           !obj.nations.every((id) => typeof id === 'string' && VALID_NATION_IDS.has(id))
         ) {
           return { ok: false, error: 'Invalid nations list' };
         }
         msg.nations = obj.nations as string[];
+      }
+      if (obj.ballNames !== undefined) {
+        if (
+          !Array.isArray(obj.ballNames) ||
+          obj.ballNames.length > MAX_BALLS_PER_TEAM ||
+          !obj.ballNames.every((n) => typeof n === 'string')
+        ) {
+          return { ok: false, error: 'Invalid ball names' };
+        }
+        msg.ballNames = (obj.ballNames as string[]).map((n) =>
+          sanitizeDisplayName(n, '', MAX_BALL_NAME_LEN),
+        );
+      }
+      if (obj.graveStyle !== undefined) {
+        if (!isGraveStyle(obj.graveStyle)) return { ok: false, error: 'Invalid grave style' };
+        msg.graveStyle = obj.graveStyle;
+      }
+      if (obj.victorySound !== undefined) {
+        if (!isVictorySound(obj.victorySound)) return { ok: false, error: 'Invalid victory sound' };
+        msg.victorySound = obj.victorySound;
+      }
+      if (obj.loserSound !== undefined) {
+        if (!isLoserSound(obj.loserSound)) return { ok: false, error: 'Invalid loser sound' };
+        msg.loserSound = obj.loserSound;
       }
       return { ok: true, msg };
     }
@@ -799,6 +857,10 @@ function validateRoomStatePayload(obj: Record<string, unknown>): obj is Record<s
       typeof slot.name !== 'string' ||
       typeof slot.color !== 'string' ||
       !isStringArray(slot.nations) ||
+      !isStringArray(slot.ballNames) ||
+      !isGraveStyle(slot.graveStyle) ||
+      !isVictorySound(slot.victorySound) ||
+      !isLoserSound(slot.loserSound) ||
       (slot.playerId !== null && typeof slot.playerId !== 'string')
     ) {
       return false;
@@ -870,7 +932,11 @@ function validateMatchConfig(raw: unknown): raw is MatchConfig {
       typeof team.color !== 'string' ||
       typeof team.isCpu !== 'boolean' ||
       !isCpuDifficulty(team.cpuDifficulty) ||
-      !isStringArray(team.nations)
+      !isStringArray(team.nations) ||
+      (team.ballNames !== undefined && !isStringArray(team.ballNames)) ||
+      (team.graveStyle !== undefined && !isGraveStyle(team.graveStyle)) ||
+      (team.victorySound !== undefined && !isVictorySound(team.victorySound)) ||
+      (team.loserSound !== undefined && !isLoserSound(team.loserSound))
     ) {
       return false;
     }

@@ -422,13 +422,22 @@ export function pickQuip(nationId: string, category: QuipCategory, rng: () => nu
   return options[index];
 }
 
+export const MAX_BALL_NAME_LEN = 14;
+
 /**
- * Display names for a team's balls: the nation name, numbered from the second
- * repeat on (['poland','usa','poland'] -> ['Poland','USA','Poland 2']).
+ * Display names for a team's balls. A non-blank custom name (trimmed, cut to
+ * MAX_BALL_NAME_LEN) is used as is; the rest get the nation name, numbered from
+ * the second repeat on among unnamed balls of that country
+ * (['poland','usa','poland'] -> ['Poland','USA','Poland 2']).
  */
-export function ballNames(nationIds: readonly string[]): string[] {
+export function ballNames(
+  nationIds: readonly string[],
+  custom?: readonly (string | undefined)[],
+): string[] {
   const counts = new Map<string, number>();
-  return nationIds.map((id) => {
+  return nationIds.map((id, i) => {
+    const own = custom?.[i]?.trim().slice(0, MAX_BALL_NAME_LEN).trim();
+    if (own) return own;
     const n = (counts.get(id) ?? 0) + 1;
     counts.set(id, n);
     const name = getNationDef(id).name;

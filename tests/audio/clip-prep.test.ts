@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { MAX_CLIP_SOURCE_BYTES, encodeWavMono16, prepareClip, trimLeadingSilence } from '../../src/audio/ClipPrep';
+import { afterEach, describe, expect, it } from 'vitest';
+import { MAX_CLIP_SOURCE_BYTES, encodeWavMono16, prepareClip, recordClip, trimLeadingSilence } from '../../src/audio/ClipPrep';
 
 describe('clip prep', () => {
   it('trims leading silence and cuts to 3 s', () => {
@@ -25,5 +25,58 @@ describe('clip prep', () => {
 
   it('prepareClip refuses huge files before decoding', async () => {
     await expect(prepareClip({ size: MAX_CLIP_SOURCE_BYTES + 1 } as Blob)).rejects.toThrow('That file is too big.');
+  });
+});
+
+describe('recordClip stream cleanup', () => {
+  const g = globalThis as any;
+  const saved = { nav: Object.getOwnPropertyDescriptor(g, 'navigator'), mr: g.MediaRecorder };
+  afterEach(() => {
+    if (saved.nav) Object.defineProperty(g, 'navigator', saved.nav);
+    g.MediaRecorder = saved.mr;
+  });
+  function setup(recorder: unknown) {
+    let stops = 0;
+    const stream = { getTracks: () => [{ stop: () => stops++ }] };
+    Object.defineProperty(g, 'navigator', {
+      configurable: true,
+      value: { mediaDevices: { getUserMedia: async () => stream } },
+    });
+    g.MediaRecorder = recorder;
+    return () => stops;
+  }
+
+  it('already-aborted signal stops tracks and resolves empty', async () => {
+    const stops = setup(class {});
+    const ac = new AbortController();
+    ac.abort();
+    expect((await recordClip(ac.signal)).size).toBe(0);
+    expect(stops()).toBe(1);
+  });
+
+  it('recorder constructor failure stops tracks and rejects', async () => {
+    const stops = setup(class { constructor() { throw new Error('x'); } });
+    await expect(recordClip()).rejects.toThrow('Recording failed.');
+    expect(stops()).toBe(1);
+  });
+
+  it('abort during recording stops tracks once and resolves', async () => {
+    class FakeRec {
+      state = 'inactive';
+      mimeType = 'audio/webm';
+      ondataavailable: ((e: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      start() { this.state = 'recording'; }
+      stop() { this.state = 'inactive'; this.onstop?.(); }
+    }
+    const stops = setup(FakeRec);
+    const ac = new AbortController();
+    const p = recordClip(ac.signal);
+    await Promise.resolve();
+    await Promise.resolve();
+    ac.abort();
+    await p;
+    expect(stops()).toBe(1);
   });
 });

@@ -68,27 +68,45 @@ export function canRecord(): boolean {
 /** Browser-only: records up to 3 s (or until abort); resolves with the raw recording. */
 export async function recordClip(signal?: AbortSignal): Promise<Blob> {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    stream.getTracks().forEach((t) => t.stop());
+  };
+  if (signal?.aborted) {
+    release();
+    return new Blob([]);
+  }
   return new Promise<Blob>((resolve, reject) => {
-    const rec = new MediaRecorder(stream);
-    const parts: Blob[] = [];
-    const stop = () => rec.state !== 'inactive' && rec.stop();
-    const timer = setTimeout(stop, MAX_CLIP_SECONDS * 1000);
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const done = () => {
       clearTimeout(timer);
-      signal?.removeEventListener('abort', stop);
-      stream.getTracks().forEach((t) => t.stop());
+      release();
     };
-    rec.ondataavailable = (e) => e.data.size && parts.push(e.data);
-    rec.onstop = () => {
-      done();
-      resolve(new Blob(parts, { type: rec.mimeType }));
-    };
-    rec.onerror = () => {
+    try {
+      const rec = new MediaRecorder(stream);
+      const parts: Blob[] = [];
+      const stop = () => {
+        if (rec.state !== 'inactive') rec.stop();
+      };
+      rec.ondataavailable = (e) => e.data.size && parts.push(e.data);
+      rec.onstop = () => {
+        done();
+        signal?.removeEventListener('abort', stop);
+        resolve(new Blob(parts, { type: rec.mimeType }));
+      };
+      rec.onerror = () => {
+        done();
+        signal?.removeEventListener('abort', stop);
+        reject(new Error('Recording failed.'));
+      };
+      signal?.addEventListener('abort', stop);
+      rec.start();
+      timer = setTimeout(stop, MAX_CLIP_SECONDS * 1000);
+    } catch {
       done();
       reject(new Error('Recording failed.'));
-    };
-    signal?.addEventListener('abort', stop);
-    if (signal?.aborted) return stop();
-    rec.start();
+    }
   });
 }

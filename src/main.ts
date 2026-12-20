@@ -2937,7 +2937,7 @@ function bootstrap(): void {
       dragState.totalDist += Math.hypot(dx, dy);
 
       if (editorSculpting) {
-        if (editorHoverHit) {
+        if (editorHoverHit && editorSession.tool !== 'raise') {
           applyEditorDabAtHit(editorSession, editorHoverHit, false);
           diorama.mesher.syncDirtyChunks(editorSession.grid);
         }
@@ -3928,6 +3928,15 @@ function bootstrap(): void {
           editorHoverHit = raycastEditorCursor(lastPointerClient.x, lastPointerClient.y);
         } else if (!editorSculpting) {
           editorHoverHit = null;
+        }
+        if (editorSculpting && editorSession.tool === 'raise' && editorHoverHit) {
+          editorSession.holdRaise(
+            frameDt,
+            editorSession.brushCenter(editorHoverHit.point, editorHoverHit.normal),
+            editorHoverHit.normal,
+            getEditorCameraDir(),
+          );
+          diorama.mesher.syncDirtyChunks(editorSession.grid);
         }
       }
 

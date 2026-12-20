@@ -82,3 +82,57 @@ describe('editor strokes aim at the stroke-start grid', () => {
     }
   });
 });
+
+describe('held Raise', () => {
+  const up = { x: 0, y: 1, z: 0 };
+  const down = { x: 0, y: -1, z: 0 };
+  const raiseSession = () => {
+    const s = mk();
+    s.tool = 'raise';
+    s.radius = 1;
+    return s;
+  };
+  const P = (x: number, z: number) => ({ x, y: Y + 1, z });
+
+  it('rises 8 voxels per second regardless of frame rate', () => {
+    const a = raiseSession();
+    a.beginStroke();
+    for (let i = 0; i < 64; i++) a.holdRaise(1 / 64, P(64.5, 64.5), up, down);
+    expect(a.grid.getSurfaceY(64, 64)).toBe(Y + 8);
+    const b = raiseSession();
+    b.beginStroke();
+    for (let i = 0; i < 4; i++) b.holdRaise(0.25, P(40.5, 40.5), up, down);
+    expect(b.grid.getSurfaceY(40, 40)).toBe(Y + 8);
+  });
+
+  it('clamps a long frame to 0.25 s', () => {
+    const s = raiseSession();
+    s.beginStroke();
+    s.holdRaise(5, P(64.5, 64.5), up, down);
+    expect(s.grid.getSurfaceY(64, 64)).toBe(Y + 2);
+  });
+
+  it('does nothing after the stroke ends or with another tool', () => {
+    const s = raiseSession();
+    s.beginStroke();
+    s.holdRaise(0.25, P(64.5, 64.5), up, down);
+    s.commitStroke();
+    const y = s.grid.getSurfaceY(64, 64);
+    expect(s.holdRaise(1, P(64.5, 64.5), up, down)).toBe(0);
+    expect(s.grid.getSurfaceY(64, 64)).toBe(y);
+    const t = raiseSession();
+    t.tool = 'add';
+    t.beginStroke();
+    expect(t.holdRaise(1, P(64.5, 64.5), up, down)).toBe(0);
+  });
+
+  it('is one undo step', () => {
+    const s = raiseSession();
+    s.beginStroke();
+    for (let i = 0; i < 8; i++) s.holdRaise(0.125, P(64.5, 64.5), up, down);
+    s.commitStroke();
+    expect(s.grid.getSurfaceY(64, 64)).toBe(Y + 8);
+    s.undo();
+    expect(s.grid.getSurfaceY(64, 64)).toBe(Y);
+  });
+});

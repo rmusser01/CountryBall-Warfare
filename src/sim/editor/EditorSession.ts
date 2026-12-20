@@ -157,6 +157,9 @@ function computeNextSpawnSeq(spawns: readonly CustomSpawnPin[]): number {
  * Pure-TypeScript authoring session coordinating voxel sculpting brushes, drag spacing,
  * sparse/RLE undo-redo history, starter templates, center-copy resizing, and Spawn Pin rules.
  */
+/** Seconds between Raise steps while the button is held. */
+export const RAISE_STEP_SECONDS = 0.125;
+
 export class EditorSession {
   grid: VoxelGrid;
   mapId: string | null;
@@ -226,6 +229,7 @@ export class EditorSession {
   }
 
   private strokeStartGrid: VoxelGrid | null = null;
+  private raiseClock = 0;
 
   /** Grid as it was at `beginStroke` during an open stroke; otherwise the live grid. */
   get aimGrid(): VoxelGrid {
@@ -269,6 +273,22 @@ export class EditorSession {
     this.strokeDeltas.clear();
     this.lastDabCenter = null;
     this.strokeFlattenY = flattenY;
+    this.raiseClock = 0;
+  }
+
+  /**
+   * Held Raise: one dab per `RAISE_STEP_SECONDS` of (clamped) elapsed time, so the rate is
+   * frame-rate independent. Returns 0 unless a Raise stroke is open.
+   */
+  holdRaise(dt: number, center: Vec3, normal: Vec3, cameraDir: Vec3): number {
+    if (!this.strokeActive || this.tool !== 'raise') return 0;
+    this.raiseClock += Math.min(dt, 0.25);
+    let changed = 0;
+    while (this.raiseClock >= RAISE_STEP_SECONDS) {
+      this.raiseClock -= RAISE_STEP_SECONDS;
+      changed += this.applyDab(center, normal, cameraDir, false);
+    }
+    return changed;
   }
 
   /**

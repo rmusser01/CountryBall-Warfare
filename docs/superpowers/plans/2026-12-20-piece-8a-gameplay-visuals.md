@@ -7,7 +7,7 @@
 - fire and gas edge cases;
 - radar polish;
 - readability limits: graves, damage pop-ups and nameplates;
-- the ten new countries in the 3rd- and 4th-team presets.
+- the ten new countries in the 3rd- and 4th-team presets, in local setup and in the online lobby.
 
 **Architecture:** Almost everything is render-side and covered by pure or node-testable helpers. There are two sim changes:
 - the radar keeps its charge on an empty scan;
@@ -17,7 +17,12 @@ Both run unchanged on the authoritative server. They reach online clients throug
 
 **Tech Stack:** Vite 6, TypeScript, three.js 0.174, vitest 3 (node env, `FakeElement` DOM fakes), Node `ws` server.
 
-**Spec:** backlog TASK-6, TASK-8, TASK-9, TASK-10 and TASK-14, plus owner decisions 2A and 3A (recorded in the TASK-9 and TASK-14 implementation notes).
+**Spec:** backlog TASK-6, TASK-8, TASK-9, TASK-10 and TASK-14, plus owner decisions 2A and 3A (recorded in the TASK-9 and TASK-14 implementation notes), and the owner's plan answers of 2026-12-20:
+- **1A:** five-ball presets.
+- **2A:** the online lobby's 3rd and 4th teams use the same presets.
+- **3A:** end-screen damage stats count only HP actually lost.
+
+**Base:** main `ad138c9`, which adds organic and country-shaped maps (TASK-17) on top of #14 and #16. Line numbers are approximate; find the named code.
 
 ## Global Constraints
 - **Working area:** work only in `/Users/macbook-dev/Documents/GitHub/CountryBall-Warfare/.worktrees/piece-8`, on branch `feat/piece-8a`.
@@ -113,7 +118,7 @@ Both run unchanged on the authoritative server. They reach online clients throug
 - **Decided:** cap damage in the sim at the three places HP drops: `applyDirectDamage`, `applyExplosion`, and fall damage in `stepUnitMovement`.
   - The event and the stats use the same capped number.
   - Online clients get the identical value, because the server runs this engine and forwards `UNIT_DAMAGED`.
-  - **Side effect:** the end screen's total damage and biggest hit no longer count overkill.
+  - **Side effect:** the end screen's total damage and biggest hit no longer count overkill. The owner accepted this (answer 3A).
 - **Rejected:**
   - A render-side cap from the nameplate's last HP: stale under fog, and different per client.
   - An event-only cap: it needs two damage values threaded through `recordDamageOutcome`.
@@ -141,6 +146,10 @@ Both run unchanged on the authoritative server. They reach online clients throug
   - Default totals are 13 balls with 3 teams and 18 with 4, both ≤ 24.
   - The third template (`Alliance`) is deleted because it can't be reached.
   - **Side effect:** 4 teams on a Small map now show the crowding warning (18 > 16).
+- **Owner answers:**
+  - **1A:** five per preset, accepting the Small-map crowding warning with 4 teams.
+  - **2A:** the online lobby's default slots 3 and 4 (`server/GameRoom.ts` `DEFAULT_TEAM_NATIONS`) get the same two lists. The server keeps its own team names (Gold Squad, Teal Squad).
+- **Shared list:** both places read one list, `EXTRA_TEAM_NATIONS` in `src/sim/game/TeamRules.ts`, so local and online can't drift.
 - **Rejected:**
   - Four per preset: balanced with Quick Play and no warning, but only 8 of the 10 appear.
   - Keeping the old nations: this either exceeds 6 or drops new ones.
@@ -160,6 +169,8 @@ Both run unchanged on the authoritative server. They reach online clients throug
 - `src/sim/physics/Explosion.ts`
 - `src/sim/physics/PhysicsStepper.ts`
 - `src/main.ts`
+- `src/sim/game/TeamRules.ts`
+- `server/GameRoom.ts`
 
 **Test files modified:**
 - `tests/ui/ui-overlays.test.ts`
@@ -173,21 +184,31 @@ Both run unchanged on the authoritative server. They reach online clients throug
 - `tests/sim/physics.test.ts`
 - `tests/net/protocol.test.ts`
 - `tests/net/fog-filter.test.ts`
+- `tests/server/game-room-countries.test.ts`
 
 No files are created.
 
 ## Tasks
 
-### Task 1: New countries in the 3rd- and 4th-team presets (TASK-14)
+### Task 1: New countries in the 3rd- and 4th-team presets, local and online (TASK-14)
 
 **Files:**
-- Modify: `src/ui/SetupOverlay.ts:138-142` (`EXTRA_TEAM_TEMPLATES`).
-- Test: `tests/ui/ui-overlays.test.ts`. The `team identity` describe is at about line 670, the crowding test at about 766, and a stale comment in the Quick Play test at about 350.
-- Render-only. Quick Play (`createQuickPlayTeams`) is unchanged.
+- Modify:
+  - `src/sim/game/TeamRules.ts`: a new export.
+  - `src/ui/SetupOverlay.ts:139-143` (`EXTRA_TEAM_TEMPLATES`).
+  - `server/GameRoom.ts:61-66` (`DEFAULT_TEAM_NATIONS` rows 2 and 3).
+- Test:
+  - `tests/ui/ui-overlays.test.ts`. The `team identity` describe is at about line 670, the crowding test at about 766, and a stale comment in the Quick Play test at about 350.
+  - `tests/server/game-room-countries.test.ts`.
+- Quick Play (`createQuickPlayTeams`) is unchanged.
+- Online: the server's default slots change, and they reach clients in `room_state` as today.
 
 **Interfaces:**
 - Consumes: `teamSizeCap` and `MAX_TOTAL_BALLS` from `src/sim/game/TeamRules.ts`.
-- Produces: no new exports. `EXTRA_TEAM_TEMPLATES` becomes the two entries in R9.
+- Produces:
+  - In `TeamRules.ts`: `export const EXTRA_TEAM_NATIONS: readonly (readonly string[])[] = [['spain', 'netherlands', 'switzerland', 'greece', 'turkey'], ['mexico', 'egypt', 'india', 'australia', 'south_korea']];`
+  - `EXTRA_TEAM_TEMPLATES` becomes `[{ name: 'Coalition', nations: [...EXTRA_TEAM_NATIONS[0]] }, { name: 'Entente', nations: [...EXTRA_TEAM_NATIONS[1]] }]`.
+  - `DEFAULT_TEAM_NATIONS` keeps rows 0 and 1 and uses `EXTRA_TEAM_NATIONS[0]` and `[1]` for rows 2 and 3.
 
 - [ ] **Step 1: Failing test.** Add this test inside `describe('team identity')`, importing `teamSizeCap` and `MAX_TOTAL_BALLS` from `../../src/sim/game/TeamRules`:
 ```ts
@@ -201,13 +222,25 @@ it('3rd and 4th team presets field the ten new countries within the caps', () =>
   expect(t.reduce((s, team) => s + team.nations.length, 0)).toBeLessThanOrEqual(MAX_TOTAL_BALLS);
 });
 ```
-- [ ] **Step 2: Run it.** Run `npx vitest run tests/ui/ui-overlays.test.ts --testTimeout=60000`. Expected FAIL: `t[2].nations` is `['france','japan','kazakhstan']`.
+  In `game-room-countries.test.ts`, using the file's existing `setup(second, slots)` helper:
+```ts
+it('lobby teams 3 and 4 default to the new-country presets (owner 2A)', () => {
+  const { state } = setup('cpu', 4);
+  expect(state().teamSlots[2].nations).toEqual(['spain', 'netherlands', 'switzerland', 'greece', 'turkey']);
+  expect(state().teamSlots[3].nations).toEqual(['mexico', 'egypt', 'india', 'australia', 'south_korea']);
+  expect(state().teamSlots[0].nations).toEqual(['poland', 'usa', 'uk']);
+});
+```
+- [ ] **Step 2: Run it.** Run `npx vitest run tests/ui/ui-overlays.test.ts tests/server/game-room-countries.test.ts --testTimeout=60000`. Expected failures:
+  - `t[2].nations` is `['france','japan','kazakhstan']`;
+  - the lobby's slot 2 is `['italy','brazil','canada']`.
 - [ ] **Step 3: Implement.**
-  - Replace `EXTRA_TEAM_TEMPLATES` with the two R9 entries. The modulo index in `addTeam` (about line 943) still works with length 2.
+  - Add `EXTRA_TEAM_NATIONS` to `TeamRules.ts`.
+  - Point `EXTRA_TEAM_TEMPLATES` and `DEFAULT_TEAM_NATIONS` rows 2 and 3 at it, per the Interfaces block. The modulo index in `addTeam` (about line 937) still works with length 2.
   - In the crowding test, change `grow(parent, 2, 3)` to `grow(parent, 2, 1)`, so the total stays 18.
   - Change the Quick Play comment to "team 4 started with 5 nations".
-- [ ] **Step 4: Run it again.** Re-run the test, plus `npm run typecheck`. Expected PASS.
-- [ ] **Step 5: Commit.** `feat(setup): 3rd and 4th team presets field the ten new countries (TASK-14)`
+- [ ] **Step 4: Run it again.** Re-run both test files, then `npx vitest run tests/server tests/ui --testTimeout=60000` and `npm run typecheck`. Expected PASS. If a server or lobby test pins the old slot-2 or slot-3 nations, update it to the new lists.
+- [ ] **Step 5: Commit.** `feat(setup,server): 3rd and 4th team presets field the ten new countries, local and online (TASK-14)`
 
 ### Task 2: Fire and gas edge cases (TASK-8)
 
@@ -296,7 +329,7 @@ it('haze stops with its cloud when the drift ends', () => {
 
 **Files:**
 - Modify:
-  - `src/sim/game/MatchEngine.ts:4310-4328` (`applyDirectDamage`);
+  - `src/sim/game/MatchEngine.ts:~4381` (`applyDirectDamage`);
   - `src/sim/physics/Explosion.ts:61-67` (`lost` before `unit.hp` changes; the hit's `damage`);
   - `src/sim/physics/PhysicsStepper.ts:399-404` (`fallDamage`).
 - Test:
@@ -413,7 +446,7 @@ describe('nameplateScale', () => {
 
 **Files:**
 - Modify:
-  - `src/sim/game/MatchEngine.ts:1855-1860`, the radar case. Shared with Task 3.
+  - `src/sim/game/MatchEngine.ts:~1926`, the radar case. Shared with Task 3.
   - `src/ui/RadarOverlay.ts`: constants, a new export, the constructor, `update` and `clear`.
   - `src/ui/MatchHud.ts`: a `panels` field, pushes at lines 345, 370, 429, 468, 618 and 658, and `panelRects()`.
   - `src/main.ts:~3903`, the radar update. Shared with Tasks 4 and 5.
@@ -604,6 +637,8 @@ it('does not raise for a ball under a roof', () => { // Review Focus 1 (guard: p
     - all flags are drawn.
   - Expected: Quick Play still gives Allies vs Axis.
   - Start the 4-team match. Expected: it runs, with 18 balls.
+  - Start a 4-team match on a country-shaped map. Expected: the new countries get homeland spawns.
+  - In the online lobby, set 4 team slots. Expected: slots 3 and 4 list the same countries.
 - [ ] **Line of sight (TASK-6).**
   - In Tabletop, walk the ball behind a hill that sits between it and the camera. Expected:
     - the camera tilts up and the ball stays visible (screenshot);

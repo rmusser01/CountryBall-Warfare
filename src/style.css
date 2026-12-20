@@ -1666,13 +1666,15 @@ button.tp-head {
   color: var(--ink);
 }
 
-/* Bottom-right: arsenal + skip */
+/* Bottom-right: stacked Forts Build row above [Arsenal + Skip] */
 .hud-bottom-right {
   position: absolute;
   right: 14px;
   bottom: 14px;
-  display: flex;
-  align-items: flex-end;
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-items: end;
+  align-items: end;
   gap: 8px;
 }
 
@@ -3497,24 +3499,31 @@ button.tp-head {
   animation: wonderPulse 1.5s ease-in-out infinite;
 }
 
-/* Build (B) toggle button beside Arsenal */
+/* Build (B) toggle button stacked right-aligned above Arsenal + Skip */
 .fort-build-toggle-btn {
-  padding: 12px 15px;
-  font-size: 1.02rem;
-  border-radius: 16px;
+  grid-column: 1 / -1;
+  padding: 9px 14px;
+  font-size: 0.95rem;
+  border-radius: 14px;
   background: linear-gradient(180deg, #2b3c58, #1e293b);
 }
 
 .fort-build-toggle-btn .hab-icon {
-  font-size: 1.35rem;
+  font-size: 1.25rem;
 }
 
-/* Single-row Fort Build Tray above weapon hotbar */
+.hud-bottom-center.fort-tray-open,
+.hud-bottom-center.arsenal-open {
+  z-index: 12;
+}
+
+/* Single-row Fort Build Tray above weapon hotbar & stacked Build button */
 .fort-build-tray {
   display: flex;
   flex-direction: column;
   gap: 8px;
   width: min(1020px, calc(100vw - 28px));
+  margin-bottom: 4px;
   padding: 10px 12px 12px;
   border: 3px solid var(--ink);
   border-radius: 18px;

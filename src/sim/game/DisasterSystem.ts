@@ -82,6 +82,10 @@ export interface DisasterCallbacks {
   directDamage(unit: UnitState, amount: number, ownerTeamIndex: number, source: string): void;
   spawnMeteor(origin: Vec3, vel: Vec3, ownerId: string): void;
   emit(ev: SimEvent): void;
+  /** Optional predicate preventing explosion/beam carving of protected voxels (e.g. Keep core plinth). */
+  isProtectedVoxel?: (x: number, y: number, z: number) => boolean;
+  /** Optional hook notified right after an Orbital Laser disc carve so structures take damage & reconcile. */
+  onLaserCarve?: (pos: Vec3, radius: number, damage: number, ownerTeamIndex: number) => void;
 }
 
 export interface DisasterDangerZone {
@@ -438,7 +442,8 @@ export class DisasterSystem {
     if (d.tickTimer <= EPS && d.pos.y > d.carveFloorY) {
       d.tickTimer += LASER_STEP;
       const carveAt = { x: d.target.x, y: d.pos.y, z: d.target.z };
-      grid.carveCrater(carveAt, LASER_RADIUS);
+      grid.carveCrater(carveAt, LASER_RADIUS, callbacks.isProtectedVoxel);
+      callbacks.onLaserCarve?.(carveAt, LASER_RADIUS, LASER_BURN, d.ownerTeamIndex);
       d.pos.y -= LASER_STEP_DROP;
       callbacks.emit({ type: 'LASER_TICK', pos: carveAt, topY: d.target.y });
     }

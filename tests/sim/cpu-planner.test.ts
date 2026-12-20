@@ -2509,10 +2509,25 @@ describe('CpuPlanner — Forts Mode', () => {
     const cmd = planner.tick(engine);
     expect(cmd.fortAction).toEqual({ action: 'repair', buildingId: ownKeep.id });
 
-    // Apply repair and verify cooldown blocks immediate repair on next turn; Sudden Death also blocks repair
+    // Apply repair, advance to team's next turn while repair cooldown is active, re-damage Keep < 65%,
+    // and verify repair cooldown prevents emitting another repair action
     const events = applyFortsCpuCommand(engine, cmd);
     expect(events.some((e) => e.type === 'FORT_BUILDING_REPAIRED')).toBe(true);
     expect(engine.forts!.fortActionUsedThisTurn).toBe(true);
+
+    advanceTurnToTeam(engine, teamIdx);
+    expect(engine.forts!.repairCooldownByTeam[teamIdx]).toBeGreaterThan(0);
+    fortSys.onExplosion(
+      { x: ownKeep.bounds.minX, y: ownKeep.bounds.minY + 3, z: ownKeep.pos.z },
+      4,
+      160,
+      'bazooka',
+      engine.grid,
+    );
+    const redamagedKeep = engine.forts!.buildings.find((b) => b.id === ownKeep.id)!;
+    expect(redamagedKeep.hp / redamagedKeep.maxHp).toBeLessThan(0.65);
+    const cdCmd = planner.tick(engine);
+    expect(cdCmd.fortAction?.action).not.toBe('repair');
 
     // Sudden Death active check on a fresh engine
     const sdEngine = new MatchEngine(makeFortsCpuConfig({ seed: 'cpu-forts-repair-sd' }));
@@ -3099,117 +3114,85 @@ describe('CpuPlanner — Forts Mode', () => {
   });
 
   it('prefers a high-value enemy ball kill shot near cliff over a full-HP Keep, but focuses a critical < 40% HP Keep', () => {
-    const setupScenario = (keepLowHp: boolean) => {
-      const engine = new MatchEngine(
-        makeFortsCpuConfig({
-          seed: keepLowHp ? 'cpu-forts-low-keep' : 'cpu-forts-full-keep',
-          fogOfWar: false,
-        }),
-      );
-      advanceToActing(engine);
-      const team0 = engine.activeTeamIndex;
-      const team1 = 1 - team0;
-      expect(engine.fortActionBuild(`t${team0}_s1`, 'depot')).toBe(true);
-      engine.drainEvents();
+    // Part 1: Full-HP Keep (score ~67.5) vs cliff-edge ball kill shot (score ~93) -> CPU takes the ball kill!
+    const engineFull = new MatchEngine(
+      makeFortsCpuConfig({ seed: 'cpu-forts-full-keep', fogOfWar: false }),
+    );
+    advanceToActing(engineFull);
+    const team0 = engineFull.activeTeamIndex;
+    const team1 = 1 - team0;
+    expect(engineFull.fortActionBuild(`t${team0}_s1`, 'depot')).toBe(true);
+    engineFull.drainEvents();
 
-      const enemyKeep = engine.forts!.buildings.find(
-        (b) => b.alive && b.teamIndex === team1 && b.kind === 'keep',
-      )!;
-      if (keepLowHp) {
-        // Drop enemy Keep below 40% HP (350 * 0.40 = 140)
-        const fortSys = (engine as unknown as {
-          fortSystem: {
-            onExplosion: (c: { x: number; y: number; z: number }, r: number, d: number, s: string, g: VoxelGrid) => void;
-          };
-        }).fortSystem;
-        fortSys.onExplosion(
-          { x: enemyKeep.bounds.minX, y: enemyKeep.bounds.minY + 3, z: enemyKeep.pos.z },
-          4,
-          230,
-          'bazooka',
-          engine.grid,
-        );
-      }
-
-      const active = engine.getActiveUnit()!;
-      const standX = Math.max(12, enemyKeep.bounds.minX - 24);
-      const standZ = enemyKeep.pos.z;
-      const perchY = Math.max(engine.waterLevel + 4, enemyKeep.bounds.minY + 2);
-      for (let dz = -2; dz <= 2; dz++) {
-        for (let dx = -2; dx <= 2; dx++) {
-          for (let y = 1; y <= perchY; y++) {
-            engine.grid.set(Math.floor(standX) + dx, y, Math.floor(standZ) + dz, VoxelMaterial.ROCK);
-          }
-          for (let y = perchY + 1; y < engine.grid.sizeY; y++) {
-            engine.grid.set(Math.floor(standX) + dx, y, Math.floor(standZ) + dz, VoxelMaterial.AIR);
-          }
+    const enemyKeep = engineFull.forts!.buildings.find(
+      (b) => b.alive && b.teamIndex === team1 && b.kind === 'keep',
+    )!;
+    const active = engineFull.getActiveUnit()!;
+    const standX = Math.max(12, enemyKeep.bounds.minX - 24);
+    const standZ = enemyKeep.pos.z;
+    const perchY = Math.max(engineFull.waterLevel + 4, enemyKeep.bounds.minY + 2);
+    for (let dz = -2; dz <= 2; dz++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        for (let y = 1; y <= perchY; y++) {
+          engineFull.grid.set(Math.floor(standX) + dx, y, Math.floor(standZ) + dz, VoxelMaterial.ROCK);
+        }
+        for (let y = perchY + 1; y < engineFull.grid.sizeY; y++) {
+          engineFull.grid.set(Math.floor(standX) + dx, y, Math.floor(standZ) + dz, VoxelMaterial.AIR);
         }
       }
-      active.pos = { x: Math.floor(standX) + 0.5, y: perchY + 1 + UNIT_COLLISION_RADIUS, z: Math.floor(standZ) + 0.5 };
-      active.vel = { x: 0, y: 0, z: 0 };
-      active.grounded = true;
+    }
+    active.pos = { x: Math.floor(standX) + 0.5, y: perchY + 1 + UNIT_COLLISION_RADIUS, z: Math.floor(standZ) + 0.5 };
+    active.vel = { x: 0, y: 0, z: 0 };
+    active.grounded = true;
 
-      // Place one low-HP enemy ball (30 HP) on a narrow cliff pillar 42v away (>= SNIPER_MIN_DIST = 36)
-      const enemies = engine.units.filter((u) => u.alive && u.teamIndex === team1);
-      const bx = Math.floor(standX);
-      const bz = Math.max(12, Math.floor(standZ) - 42);
-      for (let dz = -1; dz <= 1; dz++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          for (let y = 1; y <= perchY; y++) {
-            engine.grid.set(bx + dx, y, bz + dz, VoxelMaterial.ROCK);
-          }
-          for (let y = perchY + 1; y < engine.grid.sizeY; y++) {
-            engine.grid.set(bx + dx, y, bz + dz, VoxelMaterial.AIR);
-          }
+    // Place one low-HP enemy ball (30 HP) on a narrow cliff pillar 42v away (>= SNIPER_MIN_DIST = 36)
+    const enemies = engineFull.units.filter((u) => u.alive && u.teamIndex === team1);
+    const bx = Math.floor(standX);
+    const bz = Math.max(12, Math.floor(standZ) - 42);
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let y = 1; y <= perchY; y++) {
+          engineFull.grid.set(bx + dx, y, bz + dz, VoxelMaterial.ROCK);
+        }
+        for (let y = perchY + 1; y < engineFull.grid.sizeY; y++) {
+          engineFull.grid.set(bx + dx, y, bz + dz, VoxelMaterial.AIR);
         }
       }
-      enemies[0].pos = { x: bx + 0.5, y: perchY + 1 + UNIT_COLLISION_RADIUS, z: bz + 0.5 };
-      enemies[0].hp = 30;
-      enemies[0].vel = { x: 0, y: 0, z: 0 };
-      enemies[0].grounded = true;
-      if (enemies[1]) {
-        enemies[1].alive = false;
-        enemies[1].hp = 0;
+    }
+    enemies[0].pos = { x: bx + 0.5, y: perchY + 1 + UNIT_COLLISION_RADIUS, z: bz + 0.5 };
+    enemies[0].hp = 30;
+    enemies[0].vel = { x: 0, y: 0, z: 0 };
+    enemies[0].grounded = true;
+    if (enemies[1]) {
+      enemies[1].alive = false;
+      enemies[1].hp = 0;
+    }
+
+    const ammo = engineFull.teams[team0].ammo;
+    ammo.sniper = 2;
+    ammo.bazooka = 0;
+    ammo.grenade = 0;
+    ammo.mortar = 0;
+    ammo.shotgun = 0;
+    ammo.smg = 0;
+    ammo.airstrike = 0;
+    ammo.homing = 0;
+    engineFull.wind = { x: 0, z: 0, strength: 0, angle: 0 };
+
+    const plannerFull = new CpuPlanner();
+    plannerFull.resetForTurn(engineFull);
+    for (let i = 0; i < 300 && engineFull.phase !== 'TURN_END' && engineFull.phase !== 'MATCH_OVER'; i++) {
+      if (engineFull.phase === 'ACTING') {
+        const cmd = plannerFull.tick(engineFull);
+        applyFortsCpuCommand(engineFull, cmd);
+      } else {
+        engineFull.step(IDLE_INPUT, FIXED_DT);
+        engineFull.drainEvents();
       }
+    }
+    expect(enemies[0].alive).toBe(false);
 
-      // Give ONLY Sniper so hitscan target choice directly compares ball kill vs Keep bonus
-      const ammo = engine.teams[team0].ammo;
-      ammo.sniper = 2;
-      ammo.bazooka = 0;
-      ammo.grenade = 0;
-      ammo.mortar = 0;
-      ammo.shotgun = 0;
-      ammo.smg = 0;
-      ammo.airstrike = 0;
-      ammo.homing = 0;
-      engine.wind = { x: 0, z: 0, strength: 0, angle: 0 };
-
-      const keepHpBefore = engine.forts!.buildings.find((b) => b.id === enemyKeep.id)!.hp;
-      const planner = new CpuPlanner();
-      planner.resetForTurn(engine);
-
-      for (let i = 0; i < 300 && engine.phase !== 'TURN_END' && engine.phase !== 'MATCH_OVER'; i++) {
-        if (engine.phase === 'ACTING') {
-          const cmd = planner.tick(engine);
-          applyFortsCpuCommand(engine, cmd);
-        } else {
-          engine.step(IDLE_INPUT, FIXED_DT);
-          engine.drainEvents();
-        }
-      }
-
-      return {
-        ballKilled: !enemies[0].alive,
-        keepDamaged: engine.forts!.buildings.find((b) => b.id === enemyKeep.id)!.hp < keepHpBefore,
-      };
-    };
-
-    // Full-HP Keep (score ~67.5) vs cliff-edge ball kill shot (score ~93) -> CPU takes the ball kill!
-    const fullKeepRes = setupScenario(false);
-    expect(fullKeepRes.ballKilled).toBe(true);
-
-    // Critical < 40% HP Keep (score ~92.5 + low HP vs sniper) -> CPU prioritizes finishing/damaging Keep or kill
-    // Let's verify Keep bonus jumped from +45 to +70 by putting ball on flat ground (no cliff bonus, score 75 < 92.5)!
+    // Part 2: Critical < 40% HP Keep (+70 bonus -> 92.5) beats flat-ground Sniper kill (75)
     const engineLow = new MatchEngine(
       makeFortsCpuConfig({ seed: 'cpu-forts-critical-keep', fogOfWar: false }),
     );
@@ -3291,5 +3274,346 @@ describe('CpuPlanner — Forts Mode', () => {
     // Critical < 40% HP Keep (+70 bonus -> 92.5) beats flat-ground Sniper kill (75)!
     expect(engineLow.forts!.buildings.find((b) => b.id === critKeep.id)!.hp).toBeLessThan(critHpBefore);
     expect(enemiesLow[0].alive).toBe(true);
+  });
+
+  it('suppresses building shots (ballistic, homing, and splash hitscan) that would harm allies, and protects own Keep from point-blank Dynamite', () => {
+    // Part A: Ally perched right against an enemy Turret (only visible enemy building) —
+    // CPU must NOT blast ally with Shotgun, Sniper, Homing, or Bazooka!
+    const engineFf = new MatchEngine(makeFortsCpuConfig({ seed: 'cpu-forts-ff-guard', fogOfWar: false }));
+    advanceToActing(engineFf);
+    const team0 = engineFf.activeTeamIndex;
+    const team1 = 1 - team0;
+
+    advanceTurnToTeam(engineFf, team1);
+    expect(engineFf.fortActionBuild(`t${team1}_s1`, 'turret')).toBe(true);
+    advanceTurnToTeam(engineFf, team0);
+    expect(engineFf.fortActionBuild(`t${team0}_s1`, 'depot')).toBe(true);
+    engineFf.drainEvents();
+
+    const enemyTurret = engineFf.forts!.buildings.find(
+      (b) => b.alive && b.teamIndex === team1 && b.kind === 'turret',
+    )!;
+    const enemyKeepFf = engineFf.forts!.buildings.find(
+      (b) => b.alive && b.teamIndex === team1 && b.kind === 'keep',
+    )!;
+    // Isolate the enemy Turret as the sole attackable building target
+    const ffFortSys = (engineFf as unknown as {
+      fortSystem: { buildingMap: Map<string, { state: { alive: boolean } }> };
+    }).fortSystem;
+    ffFortSys.buildingMap.get(enemyKeepFf.id)!.state.alive = false;
+
+    const active = engineFf.getActiveUnit()!;
+    const ally = engineFf.units.find((u) => u.alive && u.teamIndex === team0 && u.id !== active.id)!;
+
+    // Position active unit with direct sightline to the enemy Turret exterior face
+    const standX = Math.max(12, enemyTurret.bounds.minX - 20);
+    const standZ = enemyTurret.pos.z;
+    const perchY = Math.max(engineFf.waterLevel + 4, enemyTurret.bounds.minY + 1);
+    for (let dz = -2; dz <= 2; dz++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        for (let y = 1; y <= perchY; y++) {
+          engineFf.grid.set(Math.floor(standX) + dx, y, Math.floor(standZ) + dz, VoxelMaterial.ROCK);
+        }
+        for (let y = perchY + 1; y < engineFf.grid.sizeY; y++) {
+          engineFf.grid.set(Math.floor(standX) + dx, y, Math.floor(standZ) + dz, VoxelMaterial.AIR);
+        }
+      }
+    }
+    active.pos = { x: Math.floor(standX) + 0.5, y: perchY + 1 + UNIT_COLLISION_RADIUS, z: Math.floor(standZ) + 0.5 };
+    active.vel = { x: 0, y: 0, z: 0 };
+    active.grounded = true;
+
+    // Place ally directly on the Turret parapet (inside Shotgun, Sniper, Homing, and Bazooka splash!)
+    const turretAim = computeBuildingExteriorAimPoint(enemyTurret, active.pos, engineFf.grid);
+    ally.pos = { x: turretAim.x - 1.0, y: turretAim.y, z: turretAim.z };
+    ally.vel = { x: 0, y: 0, z: 0 };
+    ally.grounded = true;
+
+    // Freeze enemy units so Turret is the only attackable target
+    for (const eu of engineFf.units.filter((u) => u.teamIndex === team1)) {
+      eu.frozen = true;
+    }
+
+    const ffAmmo = engineFf.teams[team0].ammo;
+    for (const k of Object.keys(ffAmmo) as WeaponId[]) ffAmmo[k] = 0;
+    ffAmmo.shotgun = 2;
+    ffAmmo.sniper = 2;
+    ffAmmo.homing = 2;
+    engineFf.wind = { x: 0, z: 0, strength: 0, angle: 0 };
+
+    const allyHpBefore = ally.hp;
+    const plannerFf = new CpuPlanner();
+    plannerFf.resetForTurn(engineFf);
+    let skippedFf = false;
+    for (let i = 0; i < 240 && engineFf.phase === 'ACTING'; i++) {
+      const cmd = plannerFf.tick(engineFf);
+      if (cmd.triggerSkip) skippedFf = true;
+      applyFortsCpuCommand(engineFf, cmd);
+    }
+    expect(ally.hp).toBe(allyHpBefore);
+    expect(skippedFf).toBe(true);
+
+    // Sub-case A2: With explosive ballistic weapons (bazooka/mortar/grenade) and ally right on the Turret parapet,
+    // siege bonuses are suppressed whenever selfOrAllyPenalty > 0, so CPU never harms the ally!
+    advanceTurnToTeam(engineFf, team0);
+    expect(engineFf.fortActionBuild(`t${team0}_s2`, 'turret')).toBe(true);
+    engineFf.drainEvents();
+    const activeA2 = engineFf.getActiveUnit()!;
+    const allyA2 = engineFf.units.find((u) => u.alive && u.teamIndex === team0 && u.id !== activeA2.id)!;
+    activeA2.pos = { x: Math.floor(standX) + 0.5, y: perchY + 1 + UNIT_COLLISION_RADIUS, z: Math.floor(standZ) + 0.5 };
+    activeA2.vel = { x: 0, y: 0, z: 0 };
+    activeA2.grounded = true;
+    allyA2.pos = { x: turretAim.x - 1.0, y: turretAim.y, z: turretAim.z };
+    allyA2.vel = { x: 0, y: 0, z: 0 };
+    allyA2.grounded = true;
+    const a2Ammo = engineFf.teams[team0].ammo;
+    for (const k of Object.keys(a2Ammo) as WeaponId[]) a2Ammo[k] = 0;
+    a2Ammo.bazooka = Infinity;
+    a2Ammo.mortar = 2;
+    a2Ammo.grenade = Infinity;
+
+    const allyA2HpBefore = allyA2.hp;
+    const plannerA2 = new CpuPlanner();
+    plannerA2.resetForTurn(engineFf);
+    for (let i = 0; i < 360 && engineFf.phase !== 'TURN_END' && engineFf.phase !== 'MATCH_OVER'; i++) {
+      if (engineFf.phase === 'ACTING') {
+        const cmd = plannerA2.tick(engineFf);
+        applyFortsCpuCommand(engineFf, cmd);
+      } else {
+        engineFf.step(IDLE_INPUT, FIXED_DT);
+        engineFf.drainEvents();
+      }
+    }
+    expect(allyA2.hp).toBe(allyA2HpBefore);
+
+    // Part B: Own-Keep Dynamite protection — enemy invader stands right next to CPU's own Keep
+    const engineDyn = new MatchEngine(makeFortsCpuConfig({ seed: 'cpu-forts-own-keep-dyn', fogOfWar: false }));
+    advanceToActing(engineDyn);
+    const dTeam0 = engineDyn.activeTeamIndex;
+    const dTeam1 = 1 - dTeam0;
+    expect(engineDyn.fortActionBuild(`t${dTeam0}_s1`, 'depot')).toBe(true);
+    engineDyn.drainEvents();
+
+    const ownKeep = engineDyn.forts!.buildings.find(
+      (b) => b.alive && b.teamIndex === dTeam0 && b.kind === 'keep',
+    )!;
+    const dActive = engineDyn.getActiveUnit()!;
+    const invader = engineDyn.units.find((u) => u.alive && u.teamIndex === dTeam1)!;
+    // Place active unit and invader right outside own Keep's wall (within Dynamite blast reach of own Keep)
+    const wallX = ownKeep.bounds.maxX + 2;
+    const wallZ = Math.floor(ownKeep.pos.z);
+    const groundY = ownKeep.bounds.minY - 1;
+    for (let dz = -2; dz <= 2; dz++) {
+      for (let dx = 0; dx <= 10; dx++) {
+        for (let y = 1; y <= groundY; y++) {
+          engineDyn.grid.set(wallX + dx, y, wallZ + dz, VoxelMaterial.ROCK);
+        }
+        for (let y = groundY + 1; y < engineDyn.grid.sizeY; y++) {
+          engineDyn.grid.set(wallX + dx, y, wallZ + dz, VoxelMaterial.AIR);
+        }
+      }
+    }
+    dActive.pos = { x: wallX + 0.5, y: groundY + 1 + UNIT_COLLISION_RADIUS, z: wallZ + 0.5 };
+    dActive.vel = { x: 0, y: 0, z: 0 };
+    dActive.grounded = true;
+    invader.pos = { x: wallX + 2.5, y: groundY + 1 + UNIT_COLLISION_RADIUS, z: wallZ + 0.5 };
+    invader.vel = { x: 0, y: 0, z: 0 };
+    invader.grounded = true;
+
+    // Give ONLY Dynamite & Bat; Dynamite would hit own Keep (heavy penalty) so CPU must pick Bat instead!
+    const dAmmo = engineDyn.teams[dTeam0].ammo;
+    for (const k of Object.keys(dAmmo) as WeaponId[]) dAmmo[k] = 0;
+    dAmmo.dynamite = 2;
+    dAmmo.bat = Infinity;
+
+    const ownKeepHpBefore = ownKeep.hp;
+    const plannerDyn = new CpuPlanner();
+    plannerDyn.resetForTurn(engineDyn);
+    let firedWeapon: string | null = null;
+    for (let i = 0; i < 240 && engineDyn.phase === 'ACTING'; i++) {
+      const cmd = plannerDyn.tick(engineDyn);
+      const evs = applyFortsCpuCommand(engineDyn, cmd);
+      const fired = evs.find((e) => e.type === 'WEAPON_FIRED');
+      if (fired && fired.type === 'WEAPON_FIRED') {
+        firedWeapon = fired.weaponId;
+        break;
+      }
+    }
+    expect(firedWeapon).toBe('bat');
+    expect(engineDyn.forts!.buildings.find((b) => b.id === ownKeep.id)!.hp).toBe(ownKeepHpBefore);
+  });
+
+  it('builds a Fort Bridge even when at FORT_BUILDING_CAP = 5, and falls through from 7x7 depot to 5x5 turret when outer pad rims are cratered', () => {
+    // Part A: At FORT_BUILDING_CAP (5 normal buildings), CPU still builds a Fort Bridge on open bridgehead s5!
+    const engineCap = new MatchEngine(makeFortsCpuConfig({ seed: 'cpu-forts-bridge-at-cap', fogOfWar: false }));
+    advanceToActing(engineCap);
+    const teamIdx = engineCap.activeTeamIndex;
+
+    // Build 4 home normal buildings + bridge on s5 -> build 5th normal building on center_0 -> demolish s5 bridge
+    expect(engineCap.fortActionBuild(`t${teamIdx}_s1`, 'depot')).toBe(true);
+    advanceTurnToTeam(engineCap, teamIdx);
+    expect(engineCap.fortActionBuild(`t${teamIdx}_s2`, 'turret')).toBe(true);
+    advanceTurnToTeam(engineCap, teamIdx);
+    expect(engineCap.fortActionBuild(`t${teamIdx}_s3`, 'watchtower')).toBe(true);
+    advanceTurnToTeam(engineCap, teamIdx);
+    expect(engineCap.fortActionBuild(`t${teamIdx}_s4`, 'bunker')).toBe(true);
+    advanceTurnToTeam(engineCap, teamIdx);
+    expect(engineCap.fortActionBuild(`t${teamIdx}_s5`, 'bridge')).toBe(true);
+    advanceTurnToTeam(engineCap, teamIdx);
+    const centerSlot = engineCap.forts!.slots.find((s) => s.ownerTeamIndex === null)!;
+    expect(engineCap.fortActionBuild(centerSlot.id, 'watchtower')).toBe(true);
+
+    // Demolish the bridge on s5 and clear its ruinCooldown so s5 is open/connected while 5 normal buildings remain alive
+    const bridgeBld = engineCap.forts!.buildings.find(
+      (b) => b.alive && b.teamIndex === teamIdx && b.kind === 'bridge',
+    )!;
+    const fortSysCap = (engineCap as unknown as {
+      fortSystem: {
+        onExplosion: (c: { x: number; y: number; z: number }, r: number, d: number, s: string, g: VoxelGrid) => void;
+        slotMap: Map<string, { ruinCooldown: number }>;
+      };
+    }).fortSystem;
+    fortSysCap.onExplosion(bridgeBld.pos, 4, 200, 'dynamite', engineCap.grid);
+    fortSysCap.slotMap.get(`t${teamIdx}_s5`)!.ruinCooldown = 0;
+
+    advanceTurnToTeam(engineCap, teamIdx);
+    const aliveNormal = engineCap.forts!.buildings.filter(
+      (b) => b.alive && b.teamIndex === teamIdx && b.kind !== 'keep' && b.kind !== 'bridge',
+    );
+    expect(aliveNormal.length).toBe(5);
+    expect(engineCap.forts!.slots.find((s) => s.id === `t${teamIdx}_s5`)!.buildingId).toBeNull();
+
+    const plannerCap = new CpuPlanner();
+    const bridgeCmd = plannerCap.tick(engineCap);
+    expect(bridgeCmd.fortAction).toEqual({
+      action: 'build',
+      slotId: `t${teamIdx}_s5`,
+      building: 'bridge',
+    });
+
+    // Part B: Crater ONLY the outer 7x7 rim (|dx|===3) of s1 & s2 (>6v deep) so 7x7 depot fails support
+    // while 5x5 turret (halfXZ=2) remains buildable -> CPU falls through from depot to turret!
+    const engineFall = new MatchEngine(makeFortsCpuConfig({ seed: 'cpu-forts-pad-fallthrough', fogOfWar: false }));
+    advanceToActing(engineFall);
+    const fTeam = engineFall.activeTeamIndex;
+    for (const sid of [`t${fTeam}_s1`, `t${fTeam}_s2`]) {
+      const s = engineFall.forts!.slots.find((sl) => sl.id === sid)!;
+      const cx = Math.floor(s.x);
+      const cz = Math.floor(s.z);
+      const topY = Math.floor(s.y) - 1;
+      for (let y = Math.max(1, topY - 7); y <= topY; y++) {
+        engineFall.grid.set(cx + 3, y, cz, VoxelMaterial.AIR);
+      }
+    }
+
+    const plannerFall = new CpuPlanner();
+    const fallCmd = plannerFall.tick(engineFall);
+    expect(fallCmd.fortAction).toBeDefined();
+    expect(fallCmd.fortAction!.action).toBe('build');
+    if (fallCmd.fortAction!.action === 'build') {
+      expect(fallCmd.fortAction!.building).toBe('turret');
+    }
+  });
+
+  it('targets a visible enemy Keep with placement super strike (500KG) and respects horizontal column safety for Orbital Laser near friendly buildings', () => {
+    // Part A: 500KG Bomb strikes visible enemy Keep when enemy balls are frozen
+    const engineSuper = new MatchEngine(
+      makeFortsCpuConfig({ seed: 'cpu-forts-super-keep', fogOfWar: false, superWeapons: 'sandbox' }),
+    );
+    advanceToActing(engineSuper);
+    const team0 = engineSuper.activeTeamIndex;
+    const team1 = 1 - team0;
+    expect(engineSuper.fortActionBuild(`t${team0}_s1`, 'depot')).toBe(true);
+    engineSuper.drainEvents();
+
+    for (const eu of engineSuper.units.filter((u) => u.teamIndex === team1)) {
+      eu.frozen = true;
+    }
+    const enemyKeep = engineSuper.forts!.buildings.find(
+      (b) => b.alive && b.teamIndex === team1 && b.kind === 'keep',
+    )!;
+    const sAmmo = engineSuper.teams[team0].ammo;
+    for (const k of Object.keys(sAmmo) as WeaponId[]) sAmmo[k] = 0;
+    sAmmo.bomb_500kg = 1;
+
+    const plannerSuper = new CpuPlanner();
+    plannerSuper.resetForTurn(engineSuper);
+    let superTarget: { x: number; y: number; z: number } | null = null;
+    for (let i = 0; i < 120 && engineSuper.phase === 'ACTING'; i++) {
+      const cmd = plannerSuper.tick(engineSuper);
+      if (cmd.triggerSuperStrike?.weaponId === 'bomb_500kg') {
+        superTarget = cmd.triggerSuperStrike.target;
+        break;
+      }
+      applyFortsCpuCommand(engineSuper, cmd);
+    }
+    expect(superTarget).not.toBeNull();
+    expect(
+      Math.hypot(superTarget!.x - enemyKeep.pos.x, superTarget!.z - enemyKeep.pos.z),
+    ).toBeLessThan(12);
+
+    // Part B: Orbital Laser horizontal column safety rejects hitting enemy perched vertically above own Keep!
+    const engineLaser = new MatchEngine(
+      makeFortsCpuConfig({ seed: 'cpu-forts-laser-horiz-safety', fogOfWar: false, superWeapons: 'sandbox' }),
+    );
+    advanceToActing(engineLaser);
+    const lTeam0 = engineLaser.activeTeamIndex;
+    const lTeam1 = 1 - lTeam0;
+    expect(engineLaser.fortActionBuild(`t${lTeam0}_s1`, 'depot')).toBe(true);
+    engineLaser.drainEvents();
+
+    const ownKeep = engineLaser.forts!.buildings.find(
+      (b) => b.alive && b.teamIndex === lTeam0 && b.kind === 'keep',
+    )!;
+    const lActive = engineLaser.getActiveUnit()!;
+    // Move own units far from own Keep so unit safety wouldn't reject on its own — ONLY own Keep horizontal column safety rejects!
+    for (const ou of engineLaser.units.filter((u) => u.teamIndex === lTeam0)) {
+      ou.pos = { x: ownKeep.pos.x + 25, y: ownKeep.bounds.minY + 2, z: ownKeep.pos.z };
+      ou.vel = { x: 0, y: 0, z: 0 };
+      ou.grounded = true;
+    }
+    // Build a high rock ledge 20v ABOVE own Keep (3D dist > laser reach, XZ dist = 0!) and perch enemy units on it
+    const highY = Math.min(engineLaser.grid.sizeY - 6, ownKeep.bounds.maxY + 20);
+    const kx = Math.floor(ownKeep.pos.x);
+    const kz = Math.floor(ownKeep.pos.z);
+    for (let dz = -2; dz <= 2; dz++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        engineLaser.grid.set(kx + dx, highY, kz + dz, VoxelMaterial.ROCK);
+      }
+    }
+    const lEnemies = engineLaser.units.filter((u) => u.teamIndex === lTeam1);
+    lEnemies[0].pos = { x: kx + 0.5, y: highY + 1 + UNIT_COLLISION_RADIUS, z: kz + 0.5 };
+    lEnemies[0].vel = { x: 0, y: 0, z: 0 };
+    lEnemies[0].grounded = true;
+    if (lEnemies[1]) {
+      lEnemies[1].alive = false;
+      lEnemies[1].hp = 0;
+    }
+    // Hide enemy Keep so only the enemy above own Keep is a candidate for orbital_laser
+    const lEnemyKeep = engineLaser.forts!.buildings.find(
+      (b) => b.alive && b.teamIndex === lTeam1 && b.kind === 'keep',
+    )!;
+    const lFortSys = (engineLaser as unknown as {
+      fortSystem: { buildingMap: Map<string, { state: { alive: boolean } }> };
+    }).fortSystem;
+    lFortSys.buildingMap.get(lEnemyKeep.id)!.state.alive = false;
+
+    const lAmmo = engineLaser.teams[lTeam0].ammo;
+    for (const k of Object.keys(lAmmo) as WeaponId[]) lAmmo[k] = 0;
+    lAmmo.orbital_laser = 1;
+    void lActive;
+
+    const plannerLaser = new CpuPlanner();
+    plannerLaser.resetForTurn(engineLaser);
+    let firedLaser = false;
+    for (let i = 0; i < 120 && engineLaser.phase === 'ACTING'; i++) {
+      const cmd = plannerLaser.tick(engineLaser);
+      if (cmd.triggerSuperStrike?.weaponId === 'orbital_laser') {
+        firedLaser = true;
+        break;
+      }
+      applyFortsCpuCommand(engineLaser, cmd);
+    }
+    expect(firedLaser).toBe(false);
   });
 });

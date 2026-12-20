@@ -571,6 +571,12 @@ function distancePointToFortBounds(point: Vec3, bounds: FortBounds): number {
   return Math.hypot(point.x - qx, point.y - qy, point.z - qz);
 }
 
+function horizontalDistancePointToFortBounds(point: Vec3, bounds: FortBounds): number {
+  const qx = clamp(point.x, bounds.minX, bounds.maxX + 1);
+  const qz = clamp(point.z, bounds.minZ, bounds.maxZ + 1);
+  return Math.hypot(point.x - qx, point.z - qz);
+}
+
 function isVoxelInFortBounds(voxel: Vec3, bounds: FortBounds): boolean {
   return (
     voxel.x >= bounds.minX &&
@@ -853,6 +859,8 @@ function scoreExplosionImpact(
     const siegeMult =
       sourceWeaponId && FORT_SIEGE_SOURCES.has(sourceWeaponId) ? FORT_SIEGE_DAMAGE_MULT : 1.0;
 
+    const pendingBonuses: Array<{ id: string; scaledBonus: number; killBonus: number }> = [];
+
     for (const b of fortBuildings) {
       if (!b.alive) continue;
       const dist = distancePointToFortBounds(impactPos, b.bounds);
@@ -866,21 +874,31 @@ function scoreExplosionImpact(
         enemyScore += damage * FORT_BUILDING_DAMAGE_WEIGHT;
 
         const scaledBonus = getSiegeTargetBonus(b) * falloff;
-        if (seenBuildingBonus) {
-          const prevBonus = seenBuildingBonus.get(b.id) ?? 0;
-          if (scaledBonus > prevBonus) {
-            enemyScore += scaledBonus - prevBonus;
-            seenBuildingBonus.set(b.id, scaledBonus);
-          }
-        } else {
-          enemyScore += scaledBonus;
-          if (damage >= b.hp) {
-            enemyScore += b.kind === 'keep' || b.kind === 'wonder' ? 60 : 35;
-          }
-        }
+        const killBonus =
+          !seenBuildingBonus && damage >= b.hp
+            ? b.kind === 'keep' || b.kind === 'wonder'
+              ? 60
+              : 35
+            : 0;
+        pendingBonuses.push({ id: b.id, scaledBonus, killBonus });
       } else {
         const friendlyMult = b.kind === 'keep' || b.kind === 'wonder' ? 1.8 : 1.1;
         selfOrAllyPenalty += damage * friendlyMult;
+      }
+    }
+
+    // Never let flat siege bonuses override self/ally or friendly-building penalties
+    if (selfOrAllyPenalty === 0 && pendingBonuses.length > 0) {
+      for (const entry of pendingBonuses) {
+        if (seenBuildingBonus) {
+          const prevBonus = seenBuildingBonus.get(entry.id) ?? 0;
+          if (entry.scaledBonus > prevBonus) {
+            enemyScore += entry.scaledBonus - prevBonus;
+            seenBuildingBonus.set(entry.id, entry.scaledBonus);
+          }
+        } else {
+          enemyScore += entry.scaledBonus + entry.killBonus;
+        }
       }
     }
   }
@@ -1391,9 +1409,9 @@ export class CpuPlanner {
       !(engine.selectedWeapon === 'shotgun' && engine.shotgunShotsLeft < WEAPONS.shotgun.shotsPerTurn) &&
       this.attemptedFortActionTurnKey !== fortTurnKey
     ) {
+      this.attemptedFortActionTurnKey = fortTurnKey;
       const forts = engine.forts;
       if (forts !== null && !forts.fortActionUsedThisTurn) {
-        this.attemptedFortActionTurnKey = fortTurnKey;
         const fortAction = this.decideFortAction(engine, active.teamIndex, forts);
         if (fortAction) {
           if (this.stage !== 'IDLE') {
@@ -1589,91 +1607,93 @@ export class CpuPlanner {
       }
     }
 
-    // 4. Build Core Siege Infrastructure (below FORT_BUILDING_CAP)
+    // 4. Build Core Siege Infrastructure (sequential fallthrough; Fort Bridge has its own cap)
+    const depotCount = ownAliveBuildings.filter((b) => b.kind === 'depot').length;
+    const turretCount = ownAliveBuildings.filter((b) => b.kind === 'turret').length;
+    const bunkerCount = ownAliveBuildings.filter((b) => b.kind === 'bunker').length;
+
+    if (activeNormalCount < FORT_BUILDING_CAP && depotCount === 0) {
+      const depotSlots = getNormalBuildableSlots('depot', false);
+      const bestDepotSlot = pickSlot(
+        depotSlots,
+        (s) => -Math.hypot(s.x - ownKeep.pos.x, s.z - ownKeep.pos.z),
+      );
+      if (bestDepotSlot) {
+        return { action: 'build', slotId: bestDepotSlot.id, building: 'depot' };
+      }
+    }
+
+    if (activeNormalCount < FORT_BUILDING_CAP && turretCount === 0) {
+      const turretSlots = getNormalBuildableSlots('turret', false);
+      const bestTurretSlot = pickSlot(
+        turretSlots,
+        (s) => -Math.hypot(s.x - mapCenterX, s.z - mapCenterZ),
+      );
+      if (bestTurretSlot) {
+        return { action: 'build', slotId: bestTurretSlot.id, building: 'turret' };
+      }
+    }
+
+    // Fort Bridge cap (FORT_BRIDGE_CAP) is independent of FORT_BUILDING_CAP
+    if (activeBridgeCount < FORT_BRIDGE_CAP) {
+      const bridgeSlots = forts.slots.filter((s) => {
+        if (!s.bridgeTargetSlotId) return false;
+        const target = slotMap.get(s.bridgeTargetSlotId);
+        if (!target) return false;
+        if (target.connectedTeams.includes(teamIndex)) return false;
+        return isSlotOpenAndBuildable(s, 'bridge');
+      });
+      const bestBridgeSlot = pickSlot(
+        bridgeSlots,
+        (s) => -Math.hypot(s.x - mapCenterX, s.z - mapCenterZ),
+      );
+      if (bestBridgeSlot) {
+        return { action: 'build', slotId: bestBridgeSlot.id, building: 'bridge' };
+      }
+    }
+
     if (activeNormalCount < FORT_BUILDING_CAP) {
-      const depotCount = ownAliveBuildings.filter((b) => b.kind === 'depot').length;
-      const turretCount = ownAliveBuildings.filter((b) => b.kind === 'turret').length;
-      const bunkerCount = ownAliveBuildings.filter((b) => b.kind === 'bunker').length;
-
-      if (depotCount === 0) {
-        const depotSlots = getNormalBuildableSlots('depot', false);
-        const bestDepotSlot = pickSlot(
-          depotSlots,
-          (s) => -Math.hypot(s.x - ownKeep.pos.x, s.z - ownKeep.pos.z),
-        );
-        if (bestDepotSlot) {
-          return { action: 'build', slotId: bestDepotSlot.id, building: 'depot' };
-        }
-      } else if (turretCount === 0) {
-        const turretSlots = getNormalBuildableSlots('turret', false);
-        const bestTurretSlot = pickSlot(
-          turretSlots,
-          (s) => -Math.hypot(s.x - mapCenterX, s.z - mapCenterZ),
-        );
-        if (bestTurretSlot) {
-          return { action: 'build', slotId: bestTurretSlot.id, building: 'turret' };
-        }
-      } else {
-        // Check open connected bridgehead slot toward an unowned/unconnected target
-        if (activeBridgeCount < FORT_BRIDGE_CAP) {
-          const bridgeSlots = forts.slots.filter((s) => {
-            if (!s.bridgeTargetSlotId) return false;
-            const target = slotMap.get(s.bridgeTargetSlotId);
-            if (!target) return false;
-            if (target.connectedTeams.includes(teamIndex)) return false;
-            return isSlotOpenAndBuildable(s, 'bridge');
-          });
-          const bestBridgeSlot = pickSlot(
-            bridgeSlots,
-            (s) => -Math.hypot(s.x - mapCenterX, s.z - mapCenterZ),
-          );
-          if (bestBridgeSlot) {
-            return { action: 'build', slotId: bestBridgeSlot.id, building: 'bridge' };
+      if (bunkerCount === 0) {
+        const bunkerSlots = getNormalBuildableSlots('bunker', false);
+        const ownUnits = engine.units.filter((u) => u.alive && u.teamIndex === teamIndex);
+        const bestBunkerSlot = pickSlot(bunkerSlots, (s) => {
+          if (ownUnits.length === 0) {
+            return -Math.hypot(s.x - ownKeep.pos.x, s.z - ownKeep.pos.z);
           }
-        }
-
-        if (bunkerCount === 0) {
-          const bunkerSlots = getNormalBuildableSlots('bunker', false);
-          const ownUnits = engine.units.filter((u) => u.alive && u.teamIndex === teamIndex);
-          const bestBunkerSlot = pickSlot(bunkerSlots, (s) => {
-            if (ownUnits.length === 0) {
-              return -Math.hypot(s.x - ownKeep.pos.x, s.z - ownKeep.pos.z);
-            }
-            let sumDist = 0;
-            for (const u of ownUnits) {
-              sumDist += Math.hypot(s.x - u.pos.x, s.z - u.pos.z);
-            }
-            return -(sumDist / ownUnits.length);
-          });
-          if (bestBunkerSlot) {
-            return { action: 'build', slotId: bestBunkerSlot.id, building: 'bunker' };
+          let sumDist = 0;
+          for (const u of ownUnits) {
+            sumDist += Math.hypot(s.x - u.pos.x, s.z - u.pos.z);
           }
-        }
-
-        // Alternate turret / depot / watchtower on remaining open connected slots
-        const countByKind: Record<'turret' | 'depot' | 'watchtower', number> = {
-          turret: turretCount,
-          depot: depotCount,
-          watchtower: watchtowerCount,
-        };
-        const orderedKinds = [...FORT_ALTERNATE_KINDS].sort((a, b) => {
-          const ca = countByKind[a as 'turret' | 'depot' | 'watchtower'];
-          const cb = countByKind[b as 'turret' | 'depot' | 'watchtower'];
-          return ca - cb;
+          return -(sumDist / ownUnits.length);
         });
-        for (const kind of orderedKinds) {
-          const slots = getNormalBuildableSlots(
-            kind as Exclude<ConstructibleFortKind, 'bridge'>,
-            false,
-          );
-          const chosen = pickSlot(slots, (s) =>
-            kind === 'depot'
-              ? -Math.hypot(s.x - ownKeep.pos.x, s.z - ownKeep.pos.z)
-              : -Math.hypot(s.x - mapCenterX, s.z - mapCenterZ),
-          );
-          if (chosen) {
-            return { action: 'build', slotId: chosen.id, building: kind };
-          }
+        if (bestBunkerSlot) {
+          return { action: 'build', slotId: bestBunkerSlot.id, building: 'bunker' };
+        }
+      }
+
+      // Alternate turret / depot / watchtower on remaining open connected slots
+      const countByKind: Record<'turret' | 'depot' | 'watchtower', number> = {
+        turret: turretCount,
+        depot: depotCount,
+        watchtower: watchtowerCount,
+      };
+      const orderedKinds = [...FORT_ALTERNATE_KINDS].sort((a, b) => {
+        const ca = countByKind[a as 'turret' | 'depot' | 'watchtower'];
+        const cb = countByKind[b as 'turret' | 'depot' | 'watchtower'];
+        return ca - cb;
+      });
+      for (const kind of orderedKinds) {
+        const slots = getNormalBuildableSlots(
+          kind as Exclude<ConstructibleFortKind, 'bridge'>,
+          false,
+        );
+        const chosen = pickSlot(slots, (s) =>
+          kind === 'depot'
+            ? -Math.hypot(s.x - ownKeep.pos.x, s.z - ownKeep.pos.z)
+            : -Math.hypot(s.x - mapCenterX, s.z - mapCenterZ),
+        );
+        if (chosen) {
+          return { action: 'build', slotId: chosen.id, building: kind };
         }
       }
     }
@@ -1915,7 +1935,9 @@ export class CpuPlanner {
           (b) =>
             b.alive &&
             b.teamIndex === active.teamIndex &&
-            distancePointToFortBounds(target, b.bounds) <= buildingEffectiveRadius,
+            (spec.horizontalSafety
+              ? horizontalDistancePointToFortBounds(target, b.bounds)
+              : distancePointToFortBounds(target, b.bounds)) <= buildingEffectiveRadius,
         );
         if (hitsFriendlyBuilding) continue;
       }
@@ -2187,6 +2209,8 @@ export class CpuPlanner {
             WEAPONS.dynamite.blastRadius,
             WEAPONS.dynamite.maxDamage,
             true,
+            'dynamite',
+            this.cachedFortBuildings,
           );
           const dynScore = dynImpact.score - 4;
           if (dynScore > 0) {
@@ -2243,6 +2267,9 @@ export class CpuPlanner {
           enemy.pos,
           WEAPONS.homing.blastRadius,
           WEAPONS.homing.maxDamage,
+          false,
+          'homing',
+          this.cachedFortBuildings,
         );
         const homingScore = homingImpact.score - HOMING_AMMO_PENALTY;
         if (homingImpact.enemyDamage > 0 && homingScore > 0) {
@@ -2286,6 +2313,9 @@ export class CpuPlanner {
               enemy.pos,
               WEAPONS.falcon.blastRadius,
               WEAPONS.falcon.maxDamage,
+              false,
+              'falcon',
+              this.cachedFortBuildings,
             )
           : null;
         if (falconImpact && falconImpact.enemyDamage > 0 && falconImpact.selfOrAllyPenalty <= 0) {
@@ -2333,6 +2363,9 @@ export class CpuPlanner {
             enemy.pos,
             WEAPONS.hussar.blastRadius,
             WEAPONS.hussar.maxDamage,
+            false,
+            'hussar',
+            this.cachedFortBuildings,
           );
           if (hussarImpact.enemyDamage > 0 && hussarImpact.selfOrAllyPenalty <= 0) {
             let clusteredCount = 0;
@@ -2389,6 +2422,9 @@ export class CpuPlanner {
               enemy.pos,
               WEAPONS.ram.blastRadius,
               WEAPONS.ram.maxDamage,
+              false,
+              'ram',
+              this.cachedFortBuildings,
             );
             if (ramImpact.enemyDamage > 0 && ramImpact.selfOrAllyPenalty <= 0) {
               const distPenalty = Math.max(0, horizDist - 26) * 0.5;
@@ -2414,6 +2450,9 @@ export class CpuPlanner {
               enemy.pos,
               WEAPONS.babushka.blastRadius,
               WEAPONS.babushka.maxDamage,
+              false,
+              'babushka',
+              this.cachedFortBuildings,
             );
             if (babImpact.enemyDamage > 0 && babImpact.selfOrAllyPenalty <= 0) {
               const rangeBonus = horizDist <= 18 ? 3 : 0;
@@ -2445,6 +2484,9 @@ export class CpuPlanner {
               enemy.pos,
               WEAPONS.bison.blastRadius,
               WEAPONS.bison.maxDamage,
+              false,
+              'bison',
+              this.cachedFortBuildings,
             );
             if (bisonImpact.enemyDamage > 0 && bisonImpact.selfOrAllyPenalty <= 0) {
               const bisonScore = clamp(bisonImpact.score * 0.95 - 2, 0, 68);
@@ -2858,7 +2900,7 @@ export class CpuPlanner {
             this.cachedFortBuildings,
           );
           const homingScore = homingImpact.score - HOMING_AMMO_PENALTY;
-          if (homingImpact.enemyDamage > 0 && homingScore > 0) {
+          if (homingImpact.enemyDamage > 0 && homingImpact.selfOrAllyPenalty <= 0 && homingScore > 0) {
             tactical.push({
               weaponId: 'homing',
               targetUnitId: '',
@@ -3535,8 +3577,14 @@ export class CpuPlanner {
       const hitUnitFirst =
         unitHit !== null && (!voxelHit.hit || unitHit.distance <= voxelHit.distance);
 
-      // Never shoot through an ally unit
-      if (hitUnitFirst && unitHit && unitHit.unit.teamIndex === active.teamIndex) {
+      // Reject probe if an ally or Fog-visible enemy unit intercepts the ray ahead of the building
+      if (
+        hitUnitFirst &&
+        unitHit &&
+        (unitHit.unit.teamIndex === active.teamIndex ||
+          !engine.fog.enabled ||
+          engine.fog.isUnitVisibleToTeam(active.teamIndex, unitHit.unit))
+      ) {
         continue;
       }
 
@@ -3545,9 +3593,39 @@ export class CpuPlanner {
       }
 
       // Guard against point-blank self blast crater
-      const minSafeDist = getExplosionDamageRadius(def.blastRadius) + 0.5;
+      const splashRadius = getExplosionDamageRadius(def.blastRadius);
+      const minSafeDist = splashRadius + 0.5;
       if (voxelHit.distance < minSafeDist) {
         continue;
+      }
+
+      // For splash hitscan weapons (shotgun/sniper), reject if any ally unit or friendly building is inside splash reach
+      if (weaponId === 'shotgun' || weaponId === 'sniper') {
+        const hitsAllySplash = engine.units.some(
+          (u) =>
+            u.alive &&
+            u.teamIndex === active.teamIndex &&
+            distanceToUnitCapsule(voxelHit.point, u) <= splashRadius,
+        );
+        if (hitsAllySplash) {
+          continue;
+        }
+        const fortBuildings = this.cachedFortBuildings;
+        if (fortBuildings && fortBuildings.length > 0) {
+          const buildingSplashRadius = Math.max(
+            splashRadius,
+            def.blastRadius * FORT_EXPLOSION_REACH_MULT,
+          );
+          const hitsFriendlyBuilding = fortBuildings.some(
+            (fb) =>
+              fb.alive &&
+              fb.teamIndex === active.teamIndex &&
+              distancePointToFortBounds(voxelHit.point, fb.bounds) <= buildingSplashRadius,
+          );
+          if (hitsFriendlyBuilding) {
+            continue;
+          }
+        }
       }
 
       let expectedDamage: number;
@@ -4466,6 +4544,9 @@ export class CpuPlanner {
           impact,
           bazDef.blastRadius,
           bazDef.maxDamage,
+          false,
+          'bazooka',
+          this.cachedFortBuildings,
         );
         if (safety.selfOrAllyPenalty > 0) continue;
 
@@ -4853,6 +4934,7 @@ export class CpuPlanner {
     this.shotgunSecondShotPrepared = true;
     const enemies = this.scoreEnemies(engine, active);
     const fortSnapshot = engine.forts;
+    this.cachedFortBuildings = fortSnapshot ? fortSnapshot.buildings : undefined;
     const buildings = fortSnapshot
       ? this.collectVisibleEnemyBuildings(engine, active, fortSnapshot)
       : [];
@@ -4887,10 +4969,11 @@ export class CpuPlanner {
     }
 
     const fallbackPos: Vec3 = enemies[0]?.unit.pos ?? buildings[0].aimPoint;
-    const targetUnit =
-      chosen && chosen.targetUnitId
+    const targetUnit = chosen
+      ? chosen.targetUnitId
         ? engine.units.find((u) => u.id === chosen.targetUnitId) ?? null
-        : enemies[0]?.unit ?? null;
+        : null
+      : enemies[0]?.unit ?? null;
     const targetPos = targetUnit ? targetUnit.pos : fallbackPos;
 
     const originY = active.pos.y + 0.25;

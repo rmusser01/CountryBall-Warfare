@@ -1,15 +1,17 @@
 import { GAS_CLOUD_TURN_ENDS } from '../sim/game/HazardSystem';
-import { MAX_BALL_NAME_LEN, ROSTER } from '../sim/game/Roster';
+import { CUSTOM_NATION_RE, MAX_BALL_NAME_LEN, ROSTER } from '../sim/game/Roster';
 import { MAX_BALLS_PER_TEAM } from '../sim/game/TeamRules';
 import {
   GRAVE_STYLES,
   LOSER_SOUNDS,
   VICTORY_SOUNDS,
+  type CustomCountry,
   type GraveStyle,
   type LoserSoundId,
   type TeamMedia,
   type VictorySoundId,
 } from '../sim/game/Types';
+import { cleanCustomNations } from './CountryLibraryFormat';
 import { LIBRARY_ID_RE } from './LibraryApi';
 import { cleanMedia } from './TeamLibraryFormat';
 import type {
@@ -104,6 +106,7 @@ export interface RoomTeamSlotState {
   victorySound: VictorySoundId;
   loserSound: LoserSoundId;
   media: TeamMedia;
+  customNations: Record<string, CustomCountry>;
   playerId: string | null;
 }
 
@@ -249,6 +252,7 @@ export type ClientMessage =
   | { type: 'select_team'; teamIndex: number }
   | ({ type: 'update_team_roster' } & Partial<TeamIdentityPatch>)
   | { type: 'load_library_team'; teamId: string }
+  | { type: 'add_library_country'; countryId: string }
   | { type: 'set_ready'; ready: boolean }
   | { type: 'kick_player'; playerId: string }
   | { type: 'start_match' }
@@ -703,7 +707,7 @@ export function parseClientMessage(
           !Array.isArray(obj.nations) ||
           obj.nations.length < 1 ||
           obj.nations.length > MAX_BALLS_PER_TEAM ||
-          !obj.nations.every((id) => typeof id === 'string' && VALID_NATION_IDS.has(id))
+          !obj.nations.every((id) => typeof id === 'string' && (VALID_NATION_IDS.has(id) || CUSTOM_NATION_RE.test(id)))
         ) {
           return { ok: false, error: 'Invalid nations list' };
         }
@@ -745,6 +749,13 @@ export function parseClientMessage(
         return { ok: false, error: 'Invalid teamId' };
       }
       return { ok: true, msg: { type: 'load_library_team', teamId: obj.teamId } };
+    }
+
+    case 'add_library_country': {
+      if (typeof obj.countryId !== 'string' || !LIBRARY_ID_RE.test(obj.countryId)) {
+        return { ok: false, error: 'Invalid countryId' };
+      }
+      return { ok: true, msg: { type: 'add_library_country', countryId: obj.countryId } };
     }
 
     case 'set_ready': {
@@ -884,6 +895,7 @@ function validateRoomStatePayload(obj: Record<string, unknown>): obj is Record<s
     }
     // Older servers send no media; unchecked values are dropped.
     slot.media = cleanMedia(slot.media);
+    slot.customNations = cleanCustomNations(slot.customNations, slot.nations as string[]);
   }
 
   if (!Array.isArray(obj.players)) return false;
@@ -962,6 +974,8 @@ function validateMatchConfig(raw: unknown): raw is MatchConfig {
     // Lenient: bad media never refuses a match, it just falls back to the built-ins.
     team.media = cleanMedia(team.media);
   }
+  const used = (raw.teams as { nations: string[] }[]).flatMap((t) => t.nations);
+  raw.customNations = cleanCustomNations(raw.customNations, used);
   return true;
 }
 

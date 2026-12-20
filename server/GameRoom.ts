@@ -186,6 +186,7 @@ function createDefaultSlot(
     victorySound: 'fanfare',
     loserSound: 'trombone',
     media: {},
+    customNations: {},
     playerId: null,
   };
 }
@@ -729,6 +730,7 @@ export class GameRoom {
             teamIndex: i,
             kind: cfg.kind,
             media: cfg.kind === prev.kind ? prev.media : {},
+            customNations: cfg.kind === prev.kind ? prev.customNations : {},
             cpuDifficulty: cfg.cpuDifficulty ?? prev.cpuDifficulty,
           });
         } else {
@@ -1622,6 +1624,7 @@ export class GameRoom {
       teamSlots: this.teamSlots.map((slot) => ({
         ...slot,
         nations: slot.nations.slice(),
+        customNations: { ...slot.customNations },
       })),
       players,
     };

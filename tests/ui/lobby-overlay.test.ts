@@ -254,6 +254,7 @@ function makeRoomState(overrides: Partial<RoomStatePayload> = {}): RoomStatePayl
         victorySound: 'fanfare',
         loserSound: 'trombone',
         media: {},
+        customNations: {},
         playerId: 'p1',
       },
       {
@@ -268,6 +269,7 @@ function makeRoomState(overrides: Partial<RoomStatePayload> = {}): RoomStatePayl
         victorySound: 'fanfare',
         loserSound: 'trombone',
         media: {},
+        customNations: {},
         playerId: 'p2',
       },
     ],
@@ -554,6 +556,7 @@ describe('LobbyOverlay', () => {
           victorySound: 'fanfare',
           loserSound: 'trombone',
           media: {},
+          customNations: {},
           playerId: 'p1',
         },
         {
@@ -568,6 +571,7 @@ describe('LobbyOverlay', () => {
           victorySound: 'fanfare',
           loserSound: 'trombone',
           media: {},
+          customNations: {},
           playerId: 'p2',
         },
         {
@@ -582,6 +586,7 @@ describe('LobbyOverlay', () => {
           victorySound: 'fanfare',
           loserSound: 'trombone',
           media: {},
+          customNations: {},
           playerId: null,
         },
       ],
@@ -673,6 +678,7 @@ describe('LobbyOverlay', () => {
       victorySound: 'fanfare' as const,
       loserSound: 'trombone' as const,
       media: {},
+      customNations: {},
       playerId: `p${i + 1}`,
       ...over,
     });

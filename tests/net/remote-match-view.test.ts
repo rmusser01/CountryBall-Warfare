@@ -1134,6 +1134,7 @@ describe('NetworkClient', () => {
           victorySound: 'fanfare',
           loserSound: 'trombone',
           media: {},
+          customNations: {},
           playerId: 'p1',
         },
         {
@@ -1148,6 +1149,7 @@ describe('NetworkClient', () => {
           victorySound: 'fanfare',
           loserSound: 'trombone',
           media: {},
+          customNations: {},
           playerId: null,
         },
       ],

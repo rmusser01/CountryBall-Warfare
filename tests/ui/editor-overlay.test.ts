@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EditorSession } from '../../src/sim/editor/EditorSession';
 import { VoxelMaterial } from '../../src/sim/game/Types';
+import { editorControlsHint } from '../../src/ui/editorKeys';
 import { EditorOverlay, type EditorOverlayCallbacks } from '../../src/ui/EditorOverlay';
 
 // Minimal FakeElement harness matching tests/ui/ui-overlays.test.ts
@@ -324,6 +325,15 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     hotbarSlots[4].click(); // SNOW
     expect(onSelectMaterial).toHaveBeenCalledWith(VoxelMaterial.SNOW);
     expect(hotbarSlots[4].blurCount).toBeGreaterThan(0);
+    for (const slot of hotbarSlots) {
+      expect(slot.children.some((c) => c.className === 'editor-hotbar-key')).toBe(false);
+    }
+    expect(hotbarSlots[0].title).toBe('Grass (Q / E)');
+
+    const hintEl = findAll(root, (e) => e.className === 'editor-controls-hint')[0];
+    expect(hintEl.textContent).toBe(editorControlsHint(true));
+    overlay.sync(session, false, null, false);
+    expect(hintEl.textContent).toBe(editorControlsHint(false));
 
     overlay.dispose();
   });

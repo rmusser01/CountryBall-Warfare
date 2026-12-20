@@ -1,3 +1,4 @@
+import { editorControlsHint } from './editorKeys';
 import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../sim/editor/CustomMapFormat';
 import type { EditorSession, EditorStarterId, SpawnPinStatus } from '../sim/editor/EditorSession';
 import type { BrushShape, EditorToolId, TunnelMode } from '../sim/editor/VoxelBrush';
@@ -509,7 +510,7 @@ export class EditorOverlay {
     this.materialGroupEl.className = 'editor-rail-section';
     const matLabel = document.createElement('div');
     matLabel.className = 'editor-section-label';
-    matLabel.textContent = 'Material';
+    matLabel.textContent = 'Material [Q / E]';
     const matGrid = document.createElement('div');
     matGrid.className = 'editor-material-grid';
 
@@ -892,16 +893,12 @@ export class EditorOverlay {
     this.hotbarEl.className = 'editor-hotbar';
     this.hotbarEl.style.display = 'none';
 
-    MATERIALS.forEach((mat, idx) => {
+    MATERIALS.forEach((mat) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'editor-hotbar-slot';
       btn.dataset.hotbarMaterial = String(mat.id);
-      btn.title = `${idx + 1}. ${mat.label} (Scroll or key ${idx + 1})`;
-
-      const keyEl = document.createElement('span');
-      keyEl.className = 'editor-hotbar-key';
-      keyEl.textContent = String(idx + 1);
+      btn.title = `${mat.label} (Q / E)`;
 
       const swatch = document.createElement('span');
       swatch.className = 'editor-hotbar-swatch';
@@ -911,7 +908,6 @@ export class EditorOverlay {
       nameEl.className = 'editor-hotbar-label';
       nameEl.textContent = mat.label;
 
-      btn.appendChild(keyEl);
       btn.appendChild(swatch);
       btn.appendChild(nameEl);
       bindButtonClick(btn, () => this.callbacks.onSelectMaterial(mat.id));
@@ -962,8 +958,7 @@ export class EditorOverlay {
 
     this.controlsHintEl = document.createElement('span');
     this.controlsHintEl.className = 'editor-controls-hint';
-    this.controlsHintEl.textContent =
-      'LMB Sculpt · RMB Orbit · Shift+Drag/WASD Pan · Wheel Zoom · [V] Creative Fly · Ctrl+Z Undo';
+    this.controlsHintEl.textContent = editorControlsHint(false);
 
     bar.appendChild(leftMeta);
     bar.appendChild(this.toastEl);
@@ -1010,9 +1005,7 @@ export class EditorOverlay {
     this.flyPromptEl.style.display = creativeFly && !pointerLocked ? 'block' : 'none';
     this.hotbarEl.style.display = creativeFly ? 'flex' : 'none';
 
-    this.controlsHintEl.textContent = creativeFly
-      ? 'WASD Fly · Space/Shift Y · LMB Break · RMB Place · MMB/P Pick · 1-6/Wheel Block · [/] Size · Q Fast · Esc Cursor'
-      : 'LMB Sculpt · RMB Orbit · Shift+Drag/WASD Pan · Wheel Zoom · [V] Creative Fly · [/] Size · Ctrl+Z Undo';
+    this.controlsHintEl.textContent = editorControlsHint(creativeFly);
 
     this.undoBtn.disabled = !session.history.canUndo;
     this.undoBtn.textContent = `↶ Undo (${session.history.undoCount})`;

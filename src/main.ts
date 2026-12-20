@@ -23,7 +23,6 @@ import { HybridCamera, type OrbitView } from './render/HybridCamera';
 import { RenderInterpolator } from './render/RenderInterpolator';
 import { NameplateSprite } from './render/NameplateSprite';
 import { EditorSession } from './sim/editor/EditorSession';
-import type { EditorToolId } from './sim/editor/VoxelBrush';
 import { BRIDGE_SHAPE_ORDER, validateBridgePlacement } from './sim/game/BridgeBuilder';
 import { MatchEngine } from './sim/game/MatchEngine';
 import {
@@ -59,6 +58,7 @@ import { visibleMedia } from './ui/teamMedia';
 import { assetUrl } from './net/TeamLibraryFormat';
 import { EditorDraftStore, UNSAVED_DRAFT_ID } from './storage/EditorDraftStore';
 import { EditorOverlay, ISLAND_SHAPES } from './ui/EditorOverlay';
+import { editorKeyAction } from './ui/editorKeys';
 import { EndOverlay } from './ui/EndOverlay';
 import { LobbyOverlay } from './ui/LobbyOverlay';
 import { MatchHud, type MatchHudNetStatus } from './ui/MatchHud';
@@ -84,16 +84,6 @@ const AIRSTRIKE_ROTATE_STEP = Math.PI / 6;
 const SNIPER_RANGE_MAX_DIST = 105;
 const FPS_EYE_OFFSET_Y = 0.35;
 const NET_BANNER_AUTO_CLEAR_MS = 5000;
-
-const EDITOR_TOOL_HOTKEYS: readonly EditorToolId[] = [
-  'add',
-  'carve',
-  'tunnel',
-  'paint',
-  'raise',
-  'flatten',
-  'spawn',
-];
 
 const EDITOR_MATERIALS: readonly VoxelMaterial[] = [
   VoxelMaterial.GRASS,
@@ -1087,6 +1077,13 @@ function bootstrap(): void {
     }
 
     diorama.mesher.syncDirtyChunks(editorSession.grid);
+  };
+
+  const stepEditorMaterial = (step: 1 | -1): void => {
+    if (!editorSession) return;
+    const curIdx = Math.max(0, EDITOR_MATERIALS.indexOf(editorSession.material));
+    const nextIdx = (curIdx + step + EDITOR_MATERIALS.length) % EDITOR_MATERIALS.length;
+    editorSession.material = EDITOR_MATERIALS[nextIdx];
   };
 
   const pickEditorBlockUnderCrosshair = (): void => {
@@ -3119,18 +3116,20 @@ function bootstrap(): void {
       if (!canZoomMatch && !canZoomEditor) return;
       e.preventDefault();
 
+      const lineMult = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+      const rawDelta = e.deltaY * lineMult;
       if (appMode === 'editor' && editorSession && editorCreativeFly) {
-        if (Math.abs(e.deltaY) >= 1) {
-          const dir = e.deltaY > 0 ? 1 : -1;
-          const curIdx = Math.max(0, EDITOR_MATERIALS.indexOf(editorSession.material));
-          const nextIdx = (curIdx + dir + EDITOR_MATERIALS.length) % EDITOR_MATERIALS.length;
-          editorSession.material = EDITOR_MATERIALS[nextIdx];
+        if (rawDelta !== 0) {
+          hybridCamera.moveEditorFly(
+            -Math.sign(rawDelta),
+            0,
+            0,
+            false,
+            Math.min(0.1, Math.abs(rawDelta) * 0.001),
+          );
         }
         return;
       }
-
-      const lineMult = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
-      const rawDelta = e.deltaY * lineMult;
       // Trackpad pinch emits ctrlKey=true with finer deltas; mouse wheel & 2-finger scroll use standard scale
       const zoomScale = e.ctrlKey ? 0.28 : 0.06;
       const wheel = clamp(rawDelta * zoomScale, -16, 16);
@@ -3193,93 +3192,60 @@ function bootstrap(): void {
 
       heldKeys.add(e.code);
 
-      if (e.code === 'BracketLeft') {
-        const next = clamp(editorSession.radius - 1, 0, 10);
-        editorSession.radius = next;
-        return;
-      }
-      if (e.code === 'BracketRight') {
-        const next = clamp(editorSession.radius + 1, 0, 10);
-        editorSession.radius = next;
-        return;
-      }
-
-      if (e.repeat) {
-        return;
-      }
-
-      if (e.code === 'KeyV') {
-        setEditorCreativeMode(!editorCreativeFly);
-        return;
-      }
-
-      if (editorCreativeFly) {
-        if (e.code === 'KeyW') {
-          const now = performance.now();
-          if (now - lastWTapMs <= DOUBLE_TAP_W_MS) {
-            wSprintActive = true;
-          }
-          lastWTapMs = now;
-          return;
+      if (editorCreativeFly && !e.repeat && e.code === 'KeyW') {
+        const now = performance.now();
+        if (now - lastWTapMs <= DOUBLE_TAP_W_MS) {
+          wSprintActive = true;
         }
-        if (e.code === 'KeyQ') {
-          editorFastFly = !editorFastFly;
-          return;
-        }
-        if (e.code === 'KeyT') {
+        lastWTapMs = now;
+        return;
+      }
+
+      const action = editorKeyAction(e.code);
+      if (!action || (e.repeat && action.kind !== 'radius')) {
+        return;
+      }
+      switch (action.kind) {
+        case 'tool':
           commitActiveEditorStroke();
-          editorSession.tool = editorSession.tool === 'tunnel' ? 'add' : 'tunnel';
-          return;
-        }
-        if (e.code === 'KeyP') {
+          editorSession.tool = action.tool;
+          break;
+        case 'material':
+          stepEditorMaterial(action.step);
+          break;
+        case 'radius':
+          editorSession.radius = clamp(editorSession.radius + action.step, 0, 10);
+          break;
+        case 'pick':
           pickEditorBlockUnderCrosshair();
-          return;
-        }
-        if (e.code.startsWith('Digit')) {
-          const num = Number(e.code.slice(5));
-          if (num >= 1 && num <= EDITOR_MATERIALS.length) {
-            editorSession.material = EDITOR_MATERIALS[num - 1];
-          } else if (num === 7) {
-            commitActiveEditorStroke();
-            editorSession.tool = editorSession.tool === 'spawn' ? 'add' : 'spawn';
+          break;
+        case 'xray':
+          editorXrayEnabled = !editorXrayEnabled;
+          if (!editorXrayEnabled) {
+            diorama.fogTexture.setCutaway(false);
           }
-          return;
-        }
-      } else if (e.code.startsWith('Digit')) {
-        const idx = Number(e.code.slice(5)) - 1;
-        if (idx >= 0 && idx < EDITOR_TOOL_HOTKEYS.length) {
-          commitActiveEditorStroke();
-          editorSession.tool = EDITOR_TOOL_HOTKEYS[idx];
-        }
-        return;
-      }
-
-      if (e.code === 'KeyX') {
-        editorXrayEnabled = !editorXrayEnabled;
-        if (!editorXrayEnabled) {
-          diorama.fogTexture.setCutaway(false);
-        }
-        return;
-      }
-
-      if (e.code === 'Delete' || e.code === 'Backspace') {
-        if (editorHoverHit) {
-          const hovered = editorSession.findNearestSpawn(
-            editorHoverHit.point,
-            SPAWN_HOVER_RADIUS,
-          );
+          break;
+        case 'deletePin': {
+          const hovered = editorHoverHit
+            ? editorSession.findNearestSpawn(editorHoverHit.point, SPAWN_HOVER_RADIUS)
+            : null;
           if (hovered) {
             editorSession.removeSpawnById(hovered.id);
           }
+          break;
         }
-        return;
+        case 'home':
+          recenterEditorCamera(editorHomeTarget());
+          break;
+        case 'toggleFly':
+          setEditorCreativeMode(!editorCreativeFly);
+          break;
+        case 'fastFly':
+          if (editorCreativeFly) {
+            editorFastFly = !editorFastFly;
+          }
+          break;
       }
-
-      if (e.code === 'KeyH') {
-        recenterEditorCamera(editorHomeTarget());
-        return;
-      }
-
       return;
     }
 

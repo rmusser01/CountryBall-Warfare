@@ -2557,13 +2557,13 @@ function bootstrap(): void {
     onPlayMap: () => {
       if (!editorSession) return;
       editorSession.commitStroke();
-      editorCreativeFly = false;
-      hybridCamera.setEditorFlyMode(false);
-      editorReturnView = { session: editorSession, view: hybridCamera.getOrbitView() };
       if (!editorSession.hasPlayableDryLand(2)) {
         editorOverlay.showToast('Add dry terrain above water level before playing!', true);
         return;
       }
+
+      setEditorCreativeMode(false);
+      editorReturnView = { session: editorSession, view: hybridCamera.getOrbitView() };
 
       const mapName = editorSession.name.trim() || 'Untitled Island';
       activeCustomGridTemplate = editorSession.grid.clone();

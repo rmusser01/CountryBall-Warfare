@@ -1,4 +1,4 @@
-import { LIBRARY_API_BASE, type LibraryItem } from '../net/LibraryApi';
+import { COUNTRY_ID_RE, LIBRARY_API_BASE, type LibraryItem } from '../net/LibraryApi';
 import { parseCustomCountry } from '../net/CountryLibraryFormat';
 import { customNationId, registerCustomNations, registeredCustomNations } from '../sim/game/Roster';
 import type { CustomCountry } from '../sim/game/Types';
@@ -123,7 +123,7 @@ export class CountryLibrary {
 function cleanItem(it: unknown): LibraryItem<CustomCountry> | null {
   if (typeof it !== 'object' || it === null) return null;
   const o = it as Record<string, unknown>;
-  if (typeof o.id !== 'string') return null;
+  if (typeof o.id !== 'string' || !COUNTRY_ID_RE.test(o.id)) return null;
   const parsed = parseCustomCountry(o.data, { requireFlag: true });
   if (!parsed.ok) return null;
   return {

@@ -18,7 +18,7 @@ import { MAX_TEAM_NAME_LEN, sanitizeDisplayName } from './Protocol';
 
 export const ASSET_ID_RE = /^[0-9a-f]{64}\.(png|wav)$/;
 export const MAX_ASSET_BYTES = 320 * 1024;
-export const MAX_TEAM_BODY_BYTES = 16 * 1024;
+export const MAX_TEAM_BODY_BYTES = 48 * 1024;
 
 export function assetUrl(id: string): string {
   return `${LIBRARY_API_BASE}/assets/${id}`;

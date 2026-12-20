@@ -331,9 +331,9 @@ describe('teams and assets', () => {
     expect(fs.readdirSync(path.join(dir, 'trash', 'teams'))).toHaveLength(1);
   });
 
-  it('team body over 16 KB -> 413', async () => {
+  it('team body over 48 KB -> 413', async () => {
     const { base } = await start(tmp());
-    expect((await putTeam(base, 't1', { ...teamData(), pad: 'x'.repeat(17 * 1024) })).status).toBe(413);
+    expect((await putTeam(base, 't1', { ...teamData(), pad: 'x'.repeat(49 * 1024) })).status).toBe(413);
   });
 
   it('saving a team drops media ids whose file is missing', async () => {
@@ -425,14 +425,16 @@ describe('countries', () => {
     const { base } = await start(tmp());
     const { id: flag } = (await (await upload(base, png())).json()) as any;
     const c = { name: 'Okland', accessory: 'none', flag, quips: {} };
-    expect((await putCountry(base, 'c1', c)).status).toBe(200);
-    expect((await putCountry(base, 'c1', c)).status).toBe(409);
+    expect((await putCountry(base, 'country_c1', c)).status).toBe(200);
+    expect((await putCountry(base, 'country_c1', c)).status).toBe(409);
     const { items } = (await (await fetch(`${base}/api/library/countries`)).json()) as any;
-    expect(items[0]).toMatchObject({ id: 'c1', data: { name: 'Okland' } });
-    expect((await fetch(`${base}/api/library/countries/c1`, { method: 'DELETE' })).status).toBe(204);
-    expect((await putCountry(base, 'c1', c)).status).toBe(409);
-    expect((await putCountry(base, 'c2', { ...c, flag: `${'a'.repeat(64)}.png` })).status).toBe(400);
-    expect((await putCountry(base, 'c3', { ...c, pad: 'x'.repeat(5000) })).status).toBe(413);
+    expect(items[0]).toMatchObject({ id: 'country_c1', data: { name: 'Okland' } });
+    expect((await fetch(`${base}/api/library/countries/country_c1`, { method: 'DELETE' })).status).toBe(204);
+    expect((await putCountry(base, 'country_c1', c)).status).toBe(409);
+    expect((await putCountry(base, 'country_c2', { ...c, flag: `${'a'.repeat(64)}.png` })).status).toBe(400);
+    expect((await putCountry(base, 'hidden', c)).status).toBe(400);
+    expect((await putCountry(base, '_draft', c)).status).toBe(400);
+    expect((await putCountry(base, 'country_c3', { ...c, pad: 'x'.repeat(5000) })).status).toBe(413);
   });
 
   it('a team PUT drops a missing flag from embedded customNations', async () => {

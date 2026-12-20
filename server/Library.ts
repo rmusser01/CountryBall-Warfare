@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import type http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { LIBRARY_API_BASE, LIBRARY_ID_RE, type LibraryItem } from '../src/net/LibraryApi';
+import { COUNTRY_ID_RE, LIBRARY_API_BASE, LIBRARY_ID_RE, type LibraryItem } from '../src/net/LibraryApi';
 import { MAX_COUNTRY_BODY_BYTES, parseCustomCountry } from '../src/net/CountryLibraryFormat';
 import { sanitizeDisplayName } from '../src/net/Protocol';
 import {
@@ -389,7 +389,7 @@ async function route(
     req.resume();
     return sendJson(res, 405, { error: 'Method not allowed.' });
   }
-  if (!LIBRARY_ID_RE.test(id)) {
+  if (!LIBRARY_ID_RE.test(id) || (kind === 'countries' && method === 'PUT' && !COUNTRY_ID_RE.test(id))) {
     req.resume();
     return sendJson(res, 400, { error: 'Invalid id.' });
   }

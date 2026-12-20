@@ -435,7 +435,7 @@ export function resolveNation(
 ): NationDef {
   const nation = ROSTER_BY_ID.get(id);
   if (nation) return nation;
-  const def = custom?.[id];
+  const def = custom && Object.hasOwn(custom, id) ? custom[id] : undefined;
   if (def) return fromCustom(id, def);
   if (isCustomNationId(id)) return fromCustom(id, PLACEHOLDER);
   throw new Error(`Unknown nation ID: "${id}"`);
@@ -466,7 +466,7 @@ export function getCustomFlag(id: string): string | undefined {
 /** Registered definitions for the given ids (unregistered/built-in ids are skipped). */
 export function registeredCustomNations(ids: readonly string[]): Record<string, CustomCountry> {
   const out: Record<string, CustomCountry> = {};
-  for (const id of ids) if (registry[id]) out[id] = registry[id];
+  for (const id of ids) if (Object.hasOwn(registry, id)) out[id] = registry[id];
   return out;
 }
 

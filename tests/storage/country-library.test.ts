@@ -15,19 +15,20 @@ describe('CountryLibrary', () => {
     const fetchFn = (async () =>
       json({
         items: [
-          { id: 'old', savedBy: 'x', savedAt: 1, data: atl },
+          { id: 'country_old', savedBy: 'x', savedAt: 1, data: atl },
+          { id: 'hidden', savedBy: 'x', savedAt: 8, data: atl },
           { id: 'bad', savedBy: 'x', savedAt: 9, data: { name: '' } },
-          { id: 'new', savedBy: 'x', savedAt: 5, data: { ...atl, name: 'Newland' } },
+          { id: 'country_new', savedBy: 'x', savedAt: 5, data: { ...atl, name: 'Newland' } },
         ],
         trashedIds: [],
       })) as unknown as typeof fetch;
     const lib = new CountryLibrary({ savedBy: () => 'x', fetchFn });
     await lib.refresh();
     expect(lib.online).toBe(true);
-    expect(lib.list().map((c) => c.id)).toEqual(['new', 'old']);
-    expect(lib.list()[0].nationId).toBe('c_new');
-    expect(getNationDef('c_old').name).toBe('Atlantis');
-    expect(lib.customNationsFor(['c_old', 'poland', 'c_zzz'])).toEqual({ c_old: atl });
+    expect(lib.list().map((c) => c.id)).toEqual(['country_new', 'country_old']);
+    expect(lib.list()[0].nationId).toBe('c_country_new');
+    expect(getNationDef('c_country_old').name).toBe('Atlantis');
+    expect(lib.customNationsFor(['c_country_old', 'poland', 'c_zzz'])).toEqual({ c_country_old: atl });
   });
 
   it('save PUTs the cleaned country under a fresh id each time and registers it', async () => {
@@ -70,14 +71,14 @@ describe('CountryLibrary', () => {
     const fetchFn = (async (url: string, init: RequestInit = {}) => {
       calls.push(`${init.method ?? 'GET'} ${url}`);
       if (init.method === 'DELETE') return new Response(null, { status: 204 });
-      return json({ items: [{ id: 'k', savedBy: 'x', savedAt: 1, data: atl }], trashedIds: [] });
+      return json({ items: [{ id: 'country_k', savedBy: 'x', savedAt: 1, data: atl }], trashedIds: [] });
     }) as unknown as typeof fetch;
     const lib = new CountryLibrary({ savedBy: () => 'x', fetchFn });
     await lib.refresh();
-    expect((await lib.remove('k')).ok).toBe(true);
-    expect(calls).toContain('DELETE /api/library/countries/k');
+    expect((await lib.remove('country_k')).ok).toBe(true);
+    expect(calls).toContain('DELETE /api/library/countries/country_k');
     expect(lib.list()).toEqual([]);
-    expect(getNationDef('c_k').name).toBe('Atlantis');
+    expect(getNationDef('c_country_k').name).toBe('Atlantis');
   });
 
   it('offline: failed refresh leaves list empty and online false', async () => {

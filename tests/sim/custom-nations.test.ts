@@ -11,6 +11,7 @@ import {
   clearCustomNations,
   registerCustomNations,
   resolveNation,
+  registeredCustomNations,
 } from '../../src/sim/game/Roster';
 import type { CustomCountry, MatchConfig } from '../../src/sim/game/Types';
 
@@ -51,6 +52,9 @@ describe('custom nations', () => {
   it('resolves built-ins, placeholders and throws on unknown built-ins', () => {
     expect(resolveNation('poland')).toBe(ROSTER.find((n) => n.id === 'poland'));
     expect(resolveNation('c_missing', {})).toMatchObject({ name: 'Unknown', shape: 'sphere', accessory: 'none' });
+    expect(() => resolveNation('constructor')).toThrow('Unknown nation ID');
+    expect(resolveNation('c_constructor', {})).toMatchObject({ name: 'Unknown' });
+    expect(registeredCustomNations(['constructor', 'c_constructor'])).toEqual({});
     expect(resolveNation('c_missing', {}).quips).toEqual(GENERIC_QUIPS);
     expect(() => resolveNation('atlantis')).toThrow();
     expect(ROSTER).toHaveLength(26);

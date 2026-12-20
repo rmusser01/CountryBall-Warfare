@@ -262,6 +262,23 @@ describe('GraveField', () => {
       expect(spy).toHaveBeenCalledTimes(1);
     });
 
+    it('flag material is keyed by texture, not nation id', () => {
+      const a = new THREE.Texture();
+      const b = new THREE.Texture();
+      let cur = a;
+      const f = new GraveField({ flagTexture: () => cur });
+      const used = () =>
+        (f.root.children.at(-1)!.children as THREE.Mesh[]).map((m) => (m.material as THREE.MeshToonMaterial).map);
+      const look = { style: 'flag' as const, nationId: 'c_x' };
+      f.add('u1', { x: 40.5, y: 18, z: 40.5 }, flatGrid(16), 6, false, look);
+      expect(used()).toContain(a);
+      cur = b;
+      f.add('u2', { x: 50.5, y: 18, z: 40.5 }, flatGrid(16), 6, false, look);
+      expect(used()).toContain(b);
+      expect(used()).not.toContain(a);
+      f.dispose();
+    });
+
     it('planted flag uses the team flag url when set', () => {
       const { t } = tex();
       const flagTexture = vi.fn(() => null);

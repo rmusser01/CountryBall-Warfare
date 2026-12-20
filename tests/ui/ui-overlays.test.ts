@@ -648,6 +648,16 @@ describe('UI Overlays (Task 10)', () => {
         expect(after[0].nations).toHaveLength(before[0]);
       });
 
+      it('removing the team the editor is on moves it to the first team, keeping fields', () => {
+        const { parent } = mk();
+        parent.find((el) => el.tagName === 'BUTTON' && el.textContent.includes('+ Add Team'))!.click();
+        parent.find((el) => el.classList.contains('nation-pick-new'))!.click();
+        lab(parent, 'Country name')[0].value = 'Draft';
+        parent.findAll((el) => (el.attributes['aria-label'] ?? '').startsWith('Remove '))[2].click();
+        expect(lab(parent, 'Country name')).toHaveLength(1);
+        expect(lab(parent, 'Country name')[0].value).toBe('Draft');
+      });
+
       it('keeps editor fields across a setup re-render', () => {
         const { parent, setup } = mk();
         parent.find((el) => el.classList.contains('nation-pick-new'))!.click();

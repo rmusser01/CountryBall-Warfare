@@ -350,7 +350,7 @@ export class LobbyOverlay {
 
   setShowOthersMedia(show: boolean): void {
     this.showOthersMedia = show;
-    this.syncHiddenFlags();
+    if (this.room?.status === 'LOBBY') this.syncHiddenFlags();
     if (this.room !== null) this.render();
   }
 
@@ -374,7 +374,8 @@ export class LobbyOverlay {
     const prevRoom = this.room;
     this.room = room;
     this.localPlayerId = localPlayerId;
-    this.syncHiddenFlags();
+    // Outside the lobby, match_init owns the hidden set (a leaver's slot reset must not reveal flags).
+    if (room?.status === 'LOBBY') this.syncHiddenFlags();
 
     if (room === null) {
       this.openPickerTeamIndex = null;
@@ -1789,11 +1790,9 @@ export class LobbyOverlay {
             : `Add ${entry.country.name} to ${slot.name}`;
           // Hidden pictures stay hidden: placeholder instead of the uploaded flag.
           // (an unregistered custom id resolves to the grey "Unknown" placeholder)
-          const flagUrl = !entry.country.flag
-            ? safeMiniFlagUrl(entry.nationId)
-            : this.showOthersMedia
-              ? assetUrl(entry.country.flag)
-              : safeMiniFlagUrl('c_hidden');
+          const flagUrl = this.showOthersMedia
+            ? assetUrl(entry.country.flag!)
+            : safeMiniFlagUrl('c_hidden');
           if (flagUrl) {
             const img = document.createElement('img');
             img.className = 'nation-pick-flag';

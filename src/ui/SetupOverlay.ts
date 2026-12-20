@@ -906,12 +906,15 @@ export class SetupOverlay {
   private removeTeam(index: number): void {
     if (this.teams.length <= MIN_TEAMS) return;
     this.openNamesTeams.delete(this.teams[index]);
+    const moveEditor = this.countryEditor?.team === this.teams[index];
+    if (moveEditor) this.countryEditor!.team = this.teams[index === 0 ? 1 : 0];
     this.teams.splice(index, 1);
     if (this.openPickerTeamIndex === index) {
       this.openPickerTeamIndex = null;
     } else if (this.openPickerTeamIndex !== null && this.openPickerTeamIndex > index) {
       this.openPickerTeamIndex--;
     }
+    if (moveEditor) this.openPickerTeamIndex = 0; // the editor lives in team 0's open picker
     this.renderTeams();
   }
 

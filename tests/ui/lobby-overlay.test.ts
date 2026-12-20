@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RoomStatePayload } from '../../src/net/Protocol';
 import type { CustomMapMeta } from '../../src/storage/CustomMapStore';
-import { clearCustomNations, registerCustomNations, setHiddenCustomFlags } from '../../src/sim/game/Roster';
+import { clearCustomNations, getCustomFlag, registerCustomNations, setHiddenCustomFlags } from '../../src/sim/game/Roster';
 import { LobbyOverlay, type LobbyOverlayCallbacks } from '../../src/ui/LobbyOverlay';
 
 class FakeClassList {
@@ -889,12 +889,32 @@ describe('LobbyOverlay', () => {
           parent.find((el) => el.dataset.teamIndex === i)!.findAll((el) => el.classList.contains('roster-chip-flag')).map((e) => e.src);
         expect(srcs('1')[0]).toContain(FLAG);
         lobby.setShowOthersMedia(false);
+        expect(getCustomFlag('c_y')).toBeUndefined();
+        expect(getCustomFlag('c_x')).toBe(FLAG);
         expect(srcs('1')[0] ?? '').not.toContain(FLAG);
         expect(srcs('0')[0]).toContain(FLAG);
         openPicker(parent);
         expect(tile(parent)!.find((el) => el.tagName === 'IMG')?.src ?? '').not.toContain(FLAG);
         lobby.setShowOthersMedia(true);
         expect(tile(parent)!.find((el) => el.tagName === 'IMG')!.src).toContain(FLAG);
+        expect(getCustomFlag('c_y')).toBe(FLAG);
+      });
+
+      it('during a match the lobby leaves the hidden set to match_init', () => {
+        const r = room([
+          slot(0, { nations: ['c_x'], ballNames: [], customNations: { c_x: def('Xland', FLAG) } }),
+          slot(1, { nations: ['c_y'], ballNames: [], customNations: { c_y: def('Yland', FLAG) } }),
+        ]);
+        const { lobby } = mk(r);
+        lobby.setShowOthersMedia(false);
+        setHiddenCustomFlags(['c_y']); // as match_init does
+        const left = room([slot(0, { nations: ['c_x'], ballNames: [] }), slot(1)]); // c_y's owner left
+        for (const status of ['PLAYING', 'MATCH_OVER'] as const) {
+          lobby.syncRoomState({ ...left, status }, 'p1');
+          expect(getCustomFlag('c_y')).toBeUndefined();
+        }
+        lobby.setShowOthersMedia(true);
+        expect(getCustomFlag('c_y')).toBeUndefined();
       });
     });
 

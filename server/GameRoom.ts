@@ -920,6 +920,15 @@ export class GameRoom {
       return;
     }
 
+    // Custom nations only enter via add_library_country / load_library_team; a patch may keep, drop or reorder them.
+    if (patch.nations?.some((n) => isCustomNationId(n) && !slot.nations.includes(n))) {
+      sendJson(player.socket, {
+        type: 'error',
+        code: 'CUSTOM_NATION_NOT_ALLOWED',
+        message: 'Custom countries can only come from the library.',
+      });
+      return;
+    }
     // Custom media only enters via load_library_team; a patch may keep or remove, never add or swap.
     if (patch.media !== undefined) {
       for (const k of ['flag', 'grave', 'victory', 'loser'] as const) {
@@ -933,15 +942,6 @@ export class GameRoom {
         }
       }
       slot.media = { ...patch.media };
-    }
-    // Custom nations only enter via add_library_country / load_library_team; a patch may keep, drop or reorder them.
-    if (patch.nations?.some((n) => isCustomNationId(n) && !slot.nations.includes(n))) {
-      sendJson(player.socket, {
-        type: 'error',
-        code: 'CUSTOM_NATION_NOT_ALLOWED',
-        message: 'Custom countries can only come from the library.',
-      });
-      return;
     }
     if (patch.name !== undefined) slot.name = patch.name;
     if (patch.nations !== undefined) {

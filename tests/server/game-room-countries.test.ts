@@ -34,7 +34,7 @@ function setup(second: 'cpu' | 'human' = 'cpu', slots = 2) {
       graveStyle: 'headstone',
       victorySound: 'fanfare',
       loserSound: 'trombone',
-      media: {},
+      media: { flag: FLAG },
       customNations: { c_ok: known.ok },
     }),
   });
@@ -97,6 +97,15 @@ describe('GameRoom custom countries', () => {
     room.handleMessage(id, { type: 'update_team_roster', nations: [...before, 'c_new'] });
     expect(lastError()?.code).toBe('CUSTOM_NATION_NOT_ALLOWED');
     expect(state().teamSlots[0].nations).toEqual(before);
+    // A rejected patch must not touch anything, media included (rejection does not broadcast, so force one).
+    room.handleMessage(id, { type: 'load_library_team', teamId: 't' });
+    await flush();
+    const loaded = state().teamSlots[0].nations;
+    room.handleMessage(id, { type: 'update_team_roster', media: {}, nations: [...loaded, 'c_new'] });
+    room.handleMessage(id, { type: 'update_team_roster', name: 'Probe' });
+    expect(state().teamSlots[0]).toMatchObject({ media: { flag: FLAG }, nations: loaded });
+    room.handleMessage(id, { type: 'add_library_country', countryId: 'b' });
+    await flush();
     room.handleMessage(id, { type: 'update_team_roster', nations: [...before].reverse() });
     expect(state().teamSlots[0].customNations.c_ok).toBeDefined();
     room.handleMessage(id, { type: 'update_team_roster', nations: ['uk'] });

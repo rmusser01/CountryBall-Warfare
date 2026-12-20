@@ -131,6 +131,7 @@ function makeRoomStatePayload(overrides: Partial<RoomStatePayload> = {}): RoomSt
       crateIntervalTurns: 2,
       fogOfWar: true,
       fogVisionRadius: 34,
+      superWeapons: 'crates',
     },
     customMapSummary: null,
     teamSlots: [
@@ -1111,5 +1112,56 @@ describe('Wave 4 disaster & event protocol validation', () => {
         }),
       ).ok,
     ).toBe(false);
+  });
+
+  it('parses fire_super_strike action and validates superWeapons in room config & room_state', () => {
+    const okAction = parseClientMessage(
+      JSON.stringify({
+        type: 'action',
+        kind: 'fire_super_strike',
+        target: { x: 40, y: 16, z: 42 },
+      }),
+    );
+    expect(okAction).toEqual({
+      ok: true,
+      msg: { type: 'action', kind: 'fire_super_strike', target: { x: 40, y: 16, z: 42 } },
+    });
+
+    const badAction = parseClientMessage(
+      JSON.stringify({
+        type: 'action',
+        kind: 'fire_super_strike',
+        target: { x: 40, y: 'bad', z: 42 },
+      }),
+    );
+    expect(badAction.ok).toBe(false);
+
+    const okPatch = parseClientMessage(
+      JSON.stringify({ type: 'update_room_config', superWeapons: 'sandbox' }),
+    );
+    expect(okPatch).toEqual({
+      ok: true,
+      msg: { type: 'update_room_config', superWeapons: 'sandbox' },
+    });
+
+    const badPatch = parseClientMessage(
+      JSON.stringify({ type: 'update_room_config', superWeapons: 'chaos' }),
+    );
+    expect(badPatch.ok).toBe(false);
+
+    const validRoom = makeRoomStatePayload();
+    const okRoomState = parseServerMessage(
+      JSON.stringify({ type: 'room_state', ...validRoom }),
+    );
+    expect(okRoomState.ok).toBe(true);
+
+    const badRoomState = parseServerMessage(
+      JSON.stringify({
+        type: 'room_state',
+        ...validRoom,
+        configSummary: { ...validRoom.configSummary, superWeapons: 'invalid' },
+      }),
+    );
+    expect(badRoomState.ok).toBe(false);
   });
 });

@@ -220,6 +220,7 @@ export class MatchHud {
   private arsenalDetailName!: HTMLSpanElement;
   private arsenalDetailTip!: HTMLSpanElement;
   private arsenalDetailId: WeaponId | null = null;
+  private arsenalDetailCrateOnly = false;
   private hoveredWeapon: WeaponId | null = null;
   private arsenalOpen = false;
   private jetpackActiveNow = false;
@@ -512,8 +513,14 @@ export class MatchHud {
         const itemBtn = el('button', 'arsenal-item');
         itemBtn.type = 'button';
         itemBtn.dataset.weaponId = weaponId;
-        itemBtn.title = `${def.name} — ${def.tip}`;
+        itemBtn.title =
+          def.category === 'super' && def.initialAmmo <= 0
+            ? 'Crate only'
+            : `${def.name} — ${def.tip}`;
 
+        if (def.category === 'super') {
+          itemBtn.appendChild(el('span', 'aitem-super-tag', 'SUPER'));
+        }
         const ammoSpan = el('span', 'aitem-ammo', formatAmmo(def.initialAmmo));
         itemBtn.appendChild(el('span', 'aitem-icon', WEAPON_ICONS[weaponId]));
         itemBtn.appendChild(el('span', 'aitem-name', def.name));
@@ -526,7 +533,9 @@ export class MatchHud {
         });
         const hover = (): void => {
           this.hoveredWeapon = weaponId;
-          this.renderArsenalDetail(weaponId);
+          const isCrateOnly =
+            def.category === 'super' && itemBtn.classList.contains('empty');
+          this.renderArsenalDetail(weaponId, isCrateOnly);
         };
         itemBtn.addEventListener('mouseenter', hover);
         itemBtn.addEventListener('focus', hover);
@@ -680,13 +689,14 @@ export class MatchHud {
     return row;
   }
 
-  private renderArsenalDetail(weaponId: WeaponId): void {
-    if (this.arsenalDetailId === weaponId) return;
+  private renderArsenalDetail(weaponId: WeaponId, crateOnly = false): void {
+    if (this.arsenalDetailId === weaponId && this.arsenalDetailCrateOnly === crateOnly) return;
     this.arsenalDetailId = weaponId;
+    this.arsenalDetailCrateOnly = crateOnly;
     const def = WEAPONS[weaponId];
     this.arsenalDetailIcon.textContent = WEAPON_ICONS[weaponId];
     this.arsenalDetailName.textContent = def.name;
-    this.arsenalDetailTip.textContent = def.tip;
+    this.arsenalDetailTip.textContent = crateOnly ? `${def.tip} · Crate only` : def.tip;
   }
 
   /** Forget per-match HUD memory (last-seen enemy HP, expanded teams). */
@@ -953,6 +963,12 @@ export class MatchHud {
           promptText = `STEEL BRIDGE · Click to place · [R] rotate · [G] shape (${BRIDGE_SHAPE_LABELS[bridgeShape]})`;
         } else if (engine.selectedWeapon === 'parachute' && engine.parachuteArmed) {
           promptText = 'GLIDE CHUTE ARMED · Step/jump off a ledge to glide!';
+        } else if (engine.selectedWeapon === 'obelisk') {
+          promptText = 'MARBLE OBELISK · Click to drop';
+        } else if (engine.selectedWeapon === 'orbital_laser') {
+          promptText = 'ORBITAL LASER · Click to lock target';
+        } else if (engine.selectedWeapon === 'bomb_500kg') {
+          promptText = '500KG BOMB · Click to call in strike';
         }
       }
     }
@@ -997,7 +1013,12 @@ export class MatchHud {
       this.closeArsenalDrawer();
     }
     if (this.arsenalOpen) {
-      this.renderArsenalDetail(this.hoveredWeapon ?? weaponId);
+      const detailWeapon = this.hoveredWeapon ?? weaponId;
+      const detailItem = this.arsenalItems.get(detailWeapon);
+      const isCrateOnly =
+        WEAPONS[detailWeapon].category === 'super' &&
+        Boolean(detailItem?.button.classList.contains('empty'));
+      this.renderArsenalDetail(detailWeapon, isCrateOnly);
     }
 
     // Weapon hotbar & Arsenal drawer states (mutated in-place, never recreated)
@@ -1050,6 +1071,10 @@ export class MatchHud {
       );
       slot.button.disabled =
         !localControlsTurn || isEmpty || (isLockedOut && (!isActive || isFreeActionSpent));
+      const def = WEAPONS[id];
+      if (def.category === 'super') {
+        slot.button.title = isEmpty ? 'Crate only' : `${def.name} — ${def.tip}`;
+      }
     };
 
     for (const id of QUICK_BAR_WEAPONS) {
@@ -1108,7 +1133,10 @@ export class MatchHud {
       engine.selectedWeapon === 'airstrike' ||
       engine.selectedWeapon === 'napalm_strike' ||
       engine.selectedWeapon === 'teleport' ||
-      engine.selectedWeapon === 'girder';
+      engine.selectedWeapon === 'girder' ||
+      engine.selectedWeapon === 'obelisk' ||
+      engine.selectedWeapon === 'orbital_laser' ||
+      engine.selectedWeapon === 'bomb_500kg';
     this.skipBtn.disabled =
       !localControlsTurn || (engine.phase !== 'ACTING' && engine.phase !== 'TURN_INTRO');
     this.muteAction.icon.textContent = muted ? '🔇' : '🔊';

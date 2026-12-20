@@ -430,3 +430,89 @@ describe('GameRoom team library', () => {
     room.close();
   });
 });
+
+describe('GameRoom Wave 4 super weapons integration', () => {
+  it('propagates superWeapons config, handles fire_super_strike action, and dispatches CPU triggerSuperStrike', () => {
+    const room = new GameRoom({ roomCode: 'SUP42X' });
+    const hostWs = new FakeServerSocket();
+    const hostId = room.addHostPlayer(hostWs.asWs(), 'Host');
+
+    // Default configSummary.superWeapons is 'crates'
+    const initialState = hostWs.sent.find(
+      (m): m is Extract<ServerMessage, { type: 'room_state' }> => m.type === 'room_state',
+    )!;
+    expect(initialState.configSummary.superWeapons).toBe('crates');
+
+    // Update room config to sandbox + CPU opponent
+    room.handleMessage(hostId, {
+      type: 'update_room_config',
+      superWeapons: 'sandbox',
+      teamSlots: [{ kind: 'human' }, { kind: 'cpu', cpuDifficulty: 'normal' }],
+    });
+    const updatedStates = hostWs.sent.filter(
+      (m): m is Extract<ServerMessage, { type: 'room_state' }> => m.type === 'room_state',
+    );
+    expect(updatedStates[updatedStates.length - 1].configSummary.superWeapons).toBe('sandbox');
+
+    room.handleMessage(hostId, { type: 'start_match' });
+    const init = hostWs.sent.find(
+      (m): m is Extract<ServerMessage, { type: 'match_init' }> => m.type === 'match_init',
+    )!;
+    expect(init.config.superWeapons).toBe('sandbox');
+
+    const internal = room as unknown as {
+      engine: {
+        phase: string;
+        activeTeamIndex: number;
+        selectedWeapon: string;
+        teams: Array<{ isCpu: boolean; ammo: Record<string, number> }>;
+        activeDisasters: Array<{ kind: string }>;
+        selectWeapon: (w: string) => void;
+      };
+      cpuPlanner: { tick: () => unknown };
+      stepSimulationOnce: () => void;
+    };
+
+    // Advance into ACTING
+    for (let i = 0; i < 120 && internal.engine.phase !== 'ACTING'; i++) {
+      internal.stepSimulationOnce();
+    }
+    expect(internal.engine.phase).toBe('ACTING');
+    expect(internal.engine.teams[0].ammo.obelisk).toBe(1);
+
+    // Human selects obelisk and fires super strike via action message
+    room.handleMessage(hostId, { type: 'action', kind: 'select_weapon', weaponId: 'obelisk' });
+    room.handleMessage(hostId, {
+      type: 'action',
+      kind: 'fire_super_strike',
+      target: { x: 64, y: 18, z: 64 },
+    });
+    expect(internal.engine.phase).toBe('RESOLVING');
+    expect(internal.engine.activeDisasters.some((d) => d.kind === 'obelisk')).toBe(true);
+    expect(internal.engine.teams[0].ammo.obelisk).toBe(0);
+
+    // Now test CPU triggerSuperStrike dispatch on CPU team 1
+    internal.engine.activeDisasters.length = 0;
+    internal.engine.activeTeamIndex = 1;
+    internal.engine.phase = 'ACTING';
+    internal.cpuPlanner = {
+      tick: () => ({
+        moveX: 0,
+        moveZ: 0,
+        jump: false,
+        aimDeltaYaw: 0,
+        aimDeltaPitch: 0,
+        fireHeld: false,
+        triggerSuperStrike: {
+          weaponId: 'orbital_laser',
+          target: { x: 64, y: 18, z: 64 },
+        },
+      }),
+    };
+    internal.stepSimulationOnce();
+    expect(internal.engine.activeDisasters.some((d) => d.kind === 'orbital_laser')).toBe(true);
+    expect(internal.engine.teams[1].ammo.orbital_laser).toBe(0);
+
+    room.close();
+  });
+});

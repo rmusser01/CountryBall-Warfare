@@ -53,6 +53,7 @@ export interface ActiveMatchSession {
   executeTeleport(hitPoint: Vec3, hitNormal: Vec3): boolean;
   fireAirstrike(target: Vec3, sweepYaw: number): boolean;
   fireNapalmStrike(target: Vec3, sweepYaw: number): boolean;
+  fireSuperStrike(target: Vec3): boolean;
   setLocalAim?(yaw: number, pitch: number): void;
   isCpuThinking?(): boolean;
   drainEvents?(): SimEvent[];
@@ -112,6 +113,12 @@ export class LocalMatchSession implements ActiveMatchSession {
                   cmd.triggerAirstrike.target,
                   cmd.triggerAirstrike.sweepYaw,
                 );
+          if (!fired) {
+            this.engine.step(IDLE_INPUT, FIXED_DT);
+          }
+        } else if (cmd.triggerSuperStrike) {
+          this.engine.selectWeapon(cmd.triggerSuperStrike.weaponId);
+          const fired = this.engine.fireSuperStrike(cmd.triggerSuperStrike.target);
           if (!fired) {
             this.engine.step(IDLE_INPUT, FIXED_DT);
           }
@@ -205,6 +212,10 @@ export class LocalMatchSession implements ActiveMatchSession {
 
   fireNapalmStrike(target: Vec3, sweepYaw: number): boolean {
     return this.engine.fireNapalmStrike(target, sweepYaw);
+  }
+
+  fireSuperStrike(target: Vec3): boolean {
+    return this.engine.fireSuperStrike(target);
   }
 
   setLocalAim(yaw: number, pitch: number): void {
@@ -557,6 +568,25 @@ export class OnlineMatchSession implements ActiveMatchSession {
       kind: 'fire_napalm_strike',
       target: { x: target.x, y: target.y, z: target.z },
       sweepYaw,
+    });
+    return true;
+  }
+
+  fireSuperStrike(target: Vec3): boolean {
+    if (!this.remoteView.isLocalPlayerControllingTurn()) return false;
+    if (
+      this.remoteView.phase !== 'ACTING' ||
+      (this.remoteView.selectedWeapon !== 'obelisk' &&
+        this.remoteView.selectedWeapon !== 'orbital_laser' &&
+        this.remoteView.selectedWeapon !== 'bomb_500kg') ||
+      this.remoteView.activeTool !== null
+    ) {
+      return false;
+    }
+    this.client.send({
+      type: 'action',
+      kind: 'fire_super_strike',
+      target: { x: target.x, y: target.y, z: target.z },
     });
     return true;
   }

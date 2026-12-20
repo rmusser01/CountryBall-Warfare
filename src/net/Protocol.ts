@@ -30,6 +30,7 @@ import type {
   ProjectileState,
   RadarScan,
   SimEvent,
+  SuperWeaponMode,
   TurnPhase,
   UnitState,
   Vec3,
@@ -77,6 +78,7 @@ export interface RoomConfigPatch {
   crateIntervalTurns?: number;
   fogOfWar?: boolean;
   fogVisionRadius?: number;
+  superWeapons?: SuperWeaponMode;
   teamSlots?: RoomTeamSlotConfig[];
 }
 
@@ -91,6 +93,7 @@ export interface RoomConfigSummary {
   crateIntervalTurns: number;
   fogOfWar: boolean;
   fogVisionRadius: number;
+  superWeapons: SuperWeaponMode;
 }
 
 export interface RoomTeamSlotState {
@@ -240,7 +243,8 @@ export type ClientActionPayload =
   | { kind: 'place_bridge'; hitPoint: Vec3; yaw: number; shape: BridgeShape }
   | { kind: 'execute_teleport'; hitPoint: Vec3; hitNormal: Vec3 }
   | { kind: 'fire_airstrike'; target: Vec3; sweepYaw: number }
-  | { kind: 'fire_napalm_strike'; target: Vec3; sweepYaw: number };
+  | { kind: 'fire_napalm_strike'; target: Vec3; sweepYaw: number }
+  | { kind: 'fire_super_strike'; target: Vec3 };
 
 export type ClientMessage =
   | { type: 'create_room'; playerName: string }
@@ -294,6 +298,7 @@ const VALID_PRESETS = new Set<string>(['archipelago', 'twin_peaks', 'atoll', 'fo
 const VALID_BIOMES = new Set<string>(['temperate', 'alpine', 'desert', 'volcanic']);
 const VALID_MAP_SIZES = new Set<string>(['small', 'medium', 'large']);
 const VALID_DIFFICULTIES = new Set<string>(['easy', 'normal', 'hard']);
+const VALID_SUPER_WEAPON_MODES = new Set<string>(['off', 'crates', 'sandbox']);
 const VALID_ROOM_STATUSES = new Set<string>(['LOBBY', 'PLAYING', 'MATCH_OVER']);
 const VALID_PHASES = new Set<string>([
   'CRATE_DROP',
@@ -425,6 +430,10 @@ function isCpuDifficulty(v: unknown): v is CpuDifficulty {
   return typeof v === 'string' && VALID_DIFFICULTIES.has(v);
 }
 
+function isSuperWeaponMode(v: unknown): v is SuperWeaponMode {
+  return typeof v === 'string' && VALID_SUPER_WEAPON_MODES.has(v);
+}
+
 function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
 }
@@ -536,6 +545,12 @@ function parseRoomConfigPatch(
     }
     patch.fogVisionRadius = obj.fogVisionRadius;
   }
+  if (obj.superWeapons !== undefined) {
+    if (!isSuperWeaponMode(obj.superWeapons)) {
+      return { ok: false, error: 'Invalid superWeapons' };
+    }
+    patch.superWeapons = obj.superWeapons;
+  }
   if (obj.teamSlots !== undefined) {
     if (!Array.isArray(obj.teamSlots) || obj.teamSlots.length < 2 || obj.teamSlots.length > 4) {
       return { ok: false, error: 'Invalid teamSlots length' };
@@ -627,6 +642,14 @@ function parseClientAction(
       return {
         ok: true,
         action: { kind: 'fire_napalm_strike', target: obj.target, sweepYaw: obj.sweepYaw },
+      };
+    case 'fire_super_strike':
+      if (!isVec3(obj.target)) {
+        return { ok: false, error: 'Invalid super strike parameters' };
+      }
+      return {
+        ok: true,
+        action: { kind: 'fire_super_strike', target: obj.target },
       };
     default:
       return { ok: false, error: 'Unknown action kind' };
@@ -861,7 +884,8 @@ function validateRoomStatePayload(obj: Record<string, unknown>): obj is Record<s
     typeof cfg.suddenDeathOneHp !== 'boolean' ||
     !isFiniteNumber(cfg.crateIntervalTurns) ||
     typeof cfg.fogOfWar !== 'boolean' ||
-    !isFiniteNumber(cfg.fogVisionRadius)
+    !isFiniteNumber(cfg.fogVisionRadius) ||
+    !isSuperWeaponMode(cfg.superWeapons)
   ) {
     return false;
   }
@@ -948,6 +972,7 @@ function validateMatchConfig(raw: unknown): raw is MatchConfig {
   if (raw.customMapName !== undefined && typeof raw.customMapName !== 'string') return false;
   if (raw.fogOfWar !== undefined && typeof raw.fogOfWar !== 'boolean') return false;
   if (raw.fogVisionRadius !== undefined && !isFiniteNumber(raw.fogVisionRadius)) return false;
+  if (raw.superWeapons !== undefined && !isSuperWeaponMode(raw.superWeapons)) return false;
   if (raw.customSpawns !== undefined) {
     if (!Array.isArray(raw.customSpawns)) return false;
     for (const sp of raw.customSpawns) {

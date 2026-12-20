@@ -86,6 +86,10 @@ const IMMEDIATE_EVENT_TYPES = new Set<SimEvent['type']>([
   'SMG_TRACE',
   'MELEE_STRIKE',
   'BAT_SWING',
+  'DISASTER_WARNING',
+  'OBELISK_SLAM',
+  'BOMB_EMBEDDED',
+  'NUKE_DETONATED',
 ]);
 
 interface RoomPlayer {
@@ -220,6 +224,7 @@ export class GameRoom {
     crateIntervalTurns: 3,
     fogOfWar: false,
     fogVisionRadius: DEFAULT_FOG_VISION_RADIUS,
+    superWeapons: 'crates',
   };
 
   private customGrid: VoxelGrid | null = null;
@@ -758,6 +763,9 @@ export class GameRoom {
     if (patch.fogVisionRadius !== undefined) {
       this.configSummary.fogVisionRadius = patch.fogVisionRadius;
     }
+    if (patch.superWeapons !== undefined) {
+      this.configSummary.superWeapons = patch.superWeapons;
+    }
 
     this.resetNonHostReady();
     this.broadcastRoomState();
@@ -1089,6 +1097,7 @@ export class GameRoom {
       crateIntervalTurns: this.configSummary.crateIntervalTurns,
       fogOfWar: this.configSummary.fogOfWar,
       fogVisionRadius: this.configSummary.fogVisionRadius,
+      superWeapons: this.configSummary.superWeapons,
       teams: this.teamSlots.map((slot) =>
         capTeamRoster(
           {
@@ -1307,6 +1316,11 @@ export class GameRoom {
           this.forceImmediateBroadcast = true;
         }
         break;
+      case 'fire_super_strike':
+        if (this.engine.fireSuperStrike(action.target)) {
+          this.forceImmediateBroadcast = true;
+        }
+        break;
     }
   }
 
@@ -1367,6 +1381,12 @@ export class GameRoom {
           cmd.triggerAirstrike.weaponId === 'napalm_strike'
             ? engine.fireNapalmStrike(cmd.triggerAirstrike.target, cmd.triggerAirstrike.sweepYaw)
             : engine.fireAirstrike(cmd.triggerAirstrike.target, cmd.triggerAirstrike.sweepYaw);
+        if (!fired) {
+          engine.step(IDLE_INPUT, FIXED_DT);
+        }
+      } else if (cmd.triggerSuperStrike) {
+        engine.selectWeapon(cmd.triggerSuperStrike.weaponId);
+        const fired = engine.fireSuperStrike(cmd.triggerSuperStrike.target);
         if (!fired) {
           engine.step(IDLE_INPUT, FIXED_DT);
         }

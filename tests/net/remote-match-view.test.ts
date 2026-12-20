@@ -1121,6 +1121,7 @@ describe('NetworkClient', () => {
         crateIntervalTurns: 0,
         fogOfWar: true,
         fogVisionRadius: 30,
+        superWeapons: 'crates',
       },
       customMapSummary: null,
       teamSlots: [

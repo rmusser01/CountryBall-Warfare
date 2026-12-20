@@ -144,7 +144,14 @@ const GAME_PREVENT_DEFAULT_CODES = new Set<string>([
 ]);
 
 type AppMode = 'setup' | 'lobby' | 'editor' | 'match';
-type PlacementMode = 'airstrike' | 'napalm_strike' | 'homing' | 'teleport' | 'girder' | null;
+type PlacementMode =
+  | 'airstrike'
+  | 'napalm_strike'
+  | 'super_strike'
+  | 'homing'
+  | 'teleport'
+  | 'girder'
+  | null;
 
 interface PlacementRayHit {
   point: Vec3;
@@ -153,12 +160,23 @@ interface PlacementRayHit {
   fromSeaPlane?: boolean;
 }
 
+function isSuperStrikeWeapon(
+  weaponId: WeaponId,
+): weaponId is 'obelisk' | 'orbital_laser' | 'bomb_500kg' {
+  return (
+    weaponId === 'obelisk' ||
+    weaponId === 'orbital_laser' ||
+    weaponId === 'bomb_500kg'
+  );
+}
+
 function isTabletopForcedWeapon(weaponId: WeaponId): boolean {
   return (
     weaponId === 'airstrike' ||
     weaponId === 'napalm_strike' ||
     weaponId === 'teleport' ||
-    weaponId === 'girder'
+    weaponId === 'girder' ||
+    isSuperStrikeWeapon(weaponId)
   );
 }
 
@@ -208,6 +226,7 @@ function clamp(v: number, lo: number, hi: number): number {
 function cloneMatchConfig(config: MatchConfig): MatchConfig {
   return {
     ...config,
+    superWeapons: config.superWeapons,
     customSpawns: config.customSpawns
       ? config.customSpawns.map((pin) => ({ ...pin }))
       : undefined,
@@ -395,6 +414,7 @@ function bootstrap(): void {
     if (!isHumanActing() || !view || view.activeTool !== null) return null;
     if (view.selectedWeapon === 'airstrike') return 'airstrike';
     if (view.selectedWeapon === 'napalm_strike') return 'napalm_strike';
+    if (isSuperStrikeWeapon(view.selectedWeapon)) return 'super_strike';
     if (view.selectedWeapon === 'homing' || view.selectedWeapon === 'falcon') return 'homing';
     if (view.selectedWeapon === 'teleport') return 'teleport';
     if (view.selectedWeapon === 'girder' && !view.bridgeUsedThisTurn) return 'girder';
@@ -1273,6 +1293,15 @@ function bootstrap(): void {
         if (ev.teamIndex === viewerTeam) return true;
         return view.fog.isPointVisible(viewerTeam, ev.pos);
       }
+      case 'DISASTER_WARNING':
+        return ev.ownerTeamIndex === viewerTeam || view.fog.isPointVisible(viewerTeam, ev.pos);
+      case 'OBELISK_SLAM':
+      case 'LASER_TICK':
+      case 'BOMB_EMBEDDED':
+        return view.fog.isPointVisible(viewerTeam, ev.pos);
+      case 'EARTHQUAKE_TICK':
+      case 'NUKE_DETONATED':
+        return true;
       case 'SHOTGUN_TRACE':
       case 'SNIPER_TRACE':
       case 'SMG_TRACE':
@@ -1337,6 +1366,7 @@ function bootstrap(): void {
       if (ev.type === 'TURN_STARTED') {
         wasCpuThinking = false;
         placementHoverHit = null;
+        effects.setSuperStrikePreview(false, null, null);
         bridgeYaw = 0;
         bridgeShapeIdx = 0;
         pendingAimDeltaYaw = 0;
@@ -1351,9 +1381,25 @@ function bootstrap(): void {
       switch (ev.type) {
         case 'EXPLOSION': {
           hybridCamera.focusExplosion(ev.pos);
-          const shake = clamp(ev.radius * 0.16, 0.38, 1.25);
+          const shake = ev.radius >= 10 ? 1.6 : clamp(ev.radius * 0.16, 0.38, 1.25);
           hybridCamera.addShake(shake);
           graveField.knock(ev.pos, ev.radius);
+          break;
+        }
+        case 'EARTHQUAKE_TICK': {
+          hybridCamera.addShake(0.35);
+          break;
+        }
+        case 'OBELISK_SLAM': {
+          hybridCamera.addShake(0.8);
+          break;
+        }
+        case 'BOMB_EMBEDDED': {
+          hybridCamera.addShake(0.2);
+          break;
+        }
+        case 'NUKE_DETONATED': {
+          hybridCamera.addShake(1.2);
           break;
         }
         case 'UNIT_DAMAGED':
@@ -3030,6 +3076,7 @@ function bootstrap(): void {
         placementMode === null ||
         (placementMode !== 'airstrike' &&
           placementMode !== 'napalm_strike' &&
+          placementMode !== 'super_strike' &&
           dragState.totalDist > PLACEMENT_CLICK_DRAG_PX)
       ) {
         hybridCamera.orbit(dx, dy);
@@ -3089,6 +3136,16 @@ function bootstrap(): void {
               view.waterLevel,
               isNapalm,
             );
+            const drained = session.drainEvents?.() ?? [];
+            if (drained.length > 0) {
+              processSimEvents(drained);
+            }
+          }
+        } else if (placementMode === 'super_strike') {
+          const fired = session.fireSuperStrike(hit.point);
+          if (fired) {
+            placementHoverHit = null;
+            effects.setSuperStrikePreview(false, null, null);
             const drained = session.drainEvents?.() ?? [];
             if (drained.length > 0) {
               processSimEvents(drained);
@@ -3568,7 +3625,8 @@ function bootstrap(): void {
       view.selectedWeapon !== 'airstrike' &&
       view.selectedWeapon !== 'napalm_strike' &&
       view.selectedWeapon !== 'teleport' &&
-      view.selectedWeapon !== 'girder';
+      view.selectedWeapon !== 'girder' &&
+      !isSuperStrikeWeapon(view.selectedWeapon);
 
     return {
       moveX,
@@ -3771,6 +3829,20 @@ function bootstrap(): void {
         }
       } else {
         effects.setBridgePreview(false, [], false);
+      }
+
+      if (placementMode === 'super_strike' && isSuperStrikeWeapon(view.selectedWeapon)) {
+        placementHoverHit = lastPointerClient
+          ? raycastPlacementSurface(lastPointerClient.x, lastPointerClient.y, false)
+          : null;
+        effects.setSuperStrikePreview(
+          placementHoverHit !== null,
+          view.selectedWeapon,
+          placementHoverHit?.point ?? null,
+          view.grid,
+        );
+      } else {
+        effects.setSuperStrikePreview(false, null, null);
       }
 
       if (placementMode === null) {

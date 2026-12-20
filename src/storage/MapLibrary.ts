@@ -6,6 +6,28 @@ export const LIBRARY_UNREACHABLE_ERROR = "Couldn't reach the server library; try
 
 type Fail = { ok: false; error: string };
 
+export async function libraryRequest(
+  fetchFn: typeof fetch,
+  url: string,
+  init: RequestInit,
+): Promise<{ res: Response } | { error: string }> {
+  try {
+    return { res: await fetchFn(url, { ...init, signal: AbortSignal.timeout(20000) }) };
+  } catch {
+    return { error: LIBRARY_UNREACHABLE_ERROR };
+  }
+}
+
+export async function libraryHttpError(res: Response): Promise<string> {
+  try {
+    const body = await res.json();
+    if (body && typeof body.error === 'string') return body.error;
+  } catch {
+    // fall through
+  }
+  return `Server library error (${res.status}).`;
+}
+
 /**
  * Map library: the server's shared library when reachable, else the browser's CustomMapStore.
  * Reads are synchronous and served from a cache filled by refresh().
@@ -67,38 +89,17 @@ export class MapLibrary {
     }
   }
 
-  private async request(
-    url: string,
-    init: RequestInit,
-  ): Promise<{ res: Response } | { error: string }> {
-    try {
-      return { res: await this.fetchFn(url, { ...init, signal: AbortSignal.timeout(20000) }) };
-    } catch {
-      return { error: LIBRARY_UNREACHABLE_ERROR };
-    }
-  }
-
-  private async httpError(res: Response): Promise<string> {
-    try {
-      const body = await res.json();
-      if (body && typeof body.error === 'string') return body.error;
-    } catch {
-      // fall through
-    }
-    return `Server library error (${res.status}).`;
-  }
-
   private async put(
     id: string,
     data: CustomMapData,
   ): Promise<{ ok: true; item: LibraryItem<CustomMapData> } | Fail> {
-    const r = await this.request(`${LIBRARY_API_BASE}/maps/${id}`, {
+    const r = await libraryRequest(this.fetchFn, `${LIBRARY_API_BASE}/maps/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ savedBy: this.savedBy(), data }),
     });
     if ('error' in r) return { ok: false, error: r.error };
-    if (!r.res.ok) return { ok: false, error: await this.httpError(r.res) };
+    if (!r.res.ok) return { ok: false, error: await libraryHttpError(r.res) };
     try {
       const body = await r.res.json();
       if (body?.item) return { ok: true, item: body.item };
@@ -144,12 +145,12 @@ export class MapLibrary {
       this.local.deleteMap(id);
       return { ok: true };
     }
-    const r = await this.request(`${LIBRARY_API_BASE}/maps/${encodeURIComponent(id)}`, {
+    const r = await libraryRequest(this.fetchFn, `${LIBRARY_API_BASE}/maps/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
     if ('error' in r) return { ok: false, error: r.error };
     if (r.res.status !== 204 && r.res.status !== 404) {
-      return { ok: false, error: await this.httpError(r.res) };
+      return { ok: false, error: await libraryHttpError(r.res) };
     }
     this.cache.delete(id);
     return { ok: true };

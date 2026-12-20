@@ -962,5 +962,92 @@ describe('LobbyOverlay', () => {
 
       lobby.dispose();
     });
+
+    it('exposes Forts Mode & Fort Template controls for host (auto-bumping small->medium, hiding Island Presets, blurring buttons) and shows Game Mode / Fort Arena summary for guests', () => {
+      const parent = new FakeElement('div');
+      const cbs = makeCallbacks();
+      const lobby = new LobbyOverlay(parent as unknown as HTMLElement, cbs);
+      lobby.show();
+
+      // Host in Classic with mapSize: 'small'
+      const smallClassicRoom = makeRoomState({
+        configSummary: {
+          ...makeRoomState().configSummary,
+          gameMode: 'classic',
+          mapSize: 'small',
+        },
+      });
+      lobby.syncRoomState(smallClassicRoom, 'p1');
+
+      const classicBtn = parent.find((el) => el.dataset.gameMode === 'classic')!;
+      const fortsBtn = parent.find((el) => el.dataset.gameMode === 'forts')!;
+      expect(classicBtn).toBeDefined();
+      expect(fortsBtn).toBeDefined();
+      expect(classicBtn.classList.contains('active')).toBe(true);
+      expect(parent.find((el) => el.dataset.preset === 'archipelago')).toBeDefined();
+      expect(parent.find((el) => el.dataset.fortTemplate === 'twin_citadels')).toBeUndefined();
+
+      // Switching from Classic(small) -> Forts emits { gameMode: 'forts', mapSize: 'medium' } and blurs
+      fortsBtn.click();
+      expect(fortsBtn.blurCount).toBe(1);
+      expect(cbs.onUpdateConfig).toHaveBeenCalledWith({
+        gameMode: 'forts',
+        mapSize: 'medium',
+      });
+
+      // Host in Forts Siege sees Fort Template pills and hides Island Preset pills
+      const fortsRoom = makeRoomState({
+        configSummary: {
+          ...makeRoomState().configSummary,
+          gameMode: 'forts',
+          fortTemplate: 'twin_citadels',
+          mapSize: 'large',
+        },
+      });
+      lobby.syncRoomState(fortsRoom, 'p1');
+
+      expect(parent.find((el) => el.dataset.preset === 'archipelago')).toBeUndefined();
+      const twinBtn = parent.find((el) => el.dataset.fortTemplate === 'twin_citadels')!;
+      const causewayBtn = parent.find((el) => el.dataset.fortTemplate === 'siege_causeway')!;
+      const bastionBtn = parent.find((el) => el.dataset.fortTemplate === 'highland_bastion')!;
+      expect(twinBtn).toBeDefined();
+      expect(causewayBtn).toBeDefined();
+      expect(bastionBtn).toBeDefined();
+      expect(twinBtn.classList.contains('active')).toBe(true);
+      expect(parent.textContent).toContain('Custom maps support Classic Skirmish');
+
+      causewayBtn.click();
+      expect(causewayBtn.blurCount).toBe(1);
+      expect(cbs.onUpdateConfig).toHaveBeenCalledWith({ fortTemplate: 'siege_causeway' });
+
+      // Guest summary view in Forts Siege shows Game Mode: Forts Siege and Fort Arena: Siege Causeway (no Island Preset)
+      const guestFortsRoom = makeRoomState({
+        configSummary: {
+          ...makeRoomState().configSummary,
+          gameMode: 'forts',
+          fortTemplate: 'siege_causeway',
+        },
+      });
+      lobby.syncRoomState(guestFortsRoom, 'p2');
+      const rows = parent.findAll((el) => el.classList.contains('lobby-summary-row'));
+      const modeRow = rows.find((r) => r.textContent.includes('Game Mode'));
+      const arenaRow = rows.find((r) => r.textContent.includes('Fort Arena'));
+      const presetRow = rows.find((r) => r.textContent.includes('Island Preset'));
+      expect(modeRow).toBeDefined();
+      expect(modeRow!.textContent).toContain('Forts Siege');
+      expect(arenaRow).toBeDefined();
+      expect(arenaRow!.textContent).toContain('Siege Causeway');
+      expect(presetRow).toBeUndefined();
+
+      // Guest summary view in Classic Skirmish shows Game Mode: Classic Skirmish and Island Preset
+      lobby.syncRoomState(makeRoomState(), 'p2');
+      const classicRows = parent.findAll((el) => el.classList.contains('lobby-summary-row'));
+      expect(classicRows.find((r) => r.textContent.includes('Game Mode'))?.textContent).toContain(
+        'Classic Skirmish',
+      );
+      expect(classicRows.find((r) => r.textContent.includes('Island Preset'))).toBeDefined();
+
+      lobby.dispose();
+    });
   });
 });

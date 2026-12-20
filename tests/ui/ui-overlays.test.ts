@@ -4,6 +4,7 @@ import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import { TEAM_COLORS, type MatchConfig, type MatchView, type UnitState } from '../../src/sim/game/Types';
 import { QUICK_BAR_WEAPONS, WEAPON_ORDER } from '../../src/sim/game/Weapons';
 import { EndOverlay } from '../../src/ui/EndOverlay';
+import { pickFortTarget } from '../../src/ui/FortTargeting';
 import { MatchHud } from '../../src/ui/MatchHud';
 import { SetupOverlay } from '../../src/ui/SetupOverlay';
 import { RadarOverlay } from '../../src/ui/RadarOverlay';
@@ -271,6 +272,9 @@ describe('UI Overlays (Task 10)', () => {
         preset: 'archipelago',
         biome: 'temperate',
         mapSize: 'medium',
+        gameMode: 'classic',
+        fortTemplate: 'twin_citadels',
+        teamCount: 2,
       });
 
       // Preset & Biome fire immediately
@@ -282,6 +286,9 @@ describe('UI Overlays (Task 10)', () => {
         preset: 'atoll',
         biome: 'temperate',
         mapSize: 'medium',
+        gameMode: 'classic',
+        fortTemplate: 'twin_citadels',
+        teamCount: 2,
       });
 
       const volcanicBtn = parent.find((el) => el.dataset.biome === 'volcanic')!;
@@ -292,6 +299,9 @@ describe('UI Overlays (Task 10)', () => {
         preset: 'atoll',
         biome: 'volcanic',
         mapSize: 'medium',
+        gameMode: 'classic',
+        fortTemplate: 'twin_citadels',
+        teamCount: 2,
       });
 
       // Randomize cancels any pending seed debounce and fires immediately
@@ -679,8 +689,8 @@ describe('UI Overlays (Task 10)', () => {
       hud.update(engine, 'tabletop', false);
 
       const initialButtons = parent.findAll((el) => el.tagName === 'BUTTON');
-      // 8 quick-bar slots + 26 arsenal drawer items + Arsenal toggle + [?] + Cam + FPS + Skip + Mute + Menu
-      expect(initialButtons.length).toBe(QUICK_BAR_WEAPONS.length + WEAPON_ORDER.length + 7);
+      // 8 quick-bar slots + arsenal drawer items + Arsenal toggle + Build toggle + 6 Fort cards + Upgrade + Repair + [?] + Cam + FPS + Skip + Mute + Menu
+      expect(initialButtons.length).toBe(QUICK_BAR_WEAPONS.length + WEAPON_ORDER.length + 16);
 
       // Update again — exact same button instances must remain
       hud.update(engine, 'behind', true);
@@ -2414,6 +2424,487 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
     expect(setup.getCurrentConfig().superWeapons).toBe('off');
 
     setup.dispose();
+  });
+
+  describe('Forts Mode UI (SetupOverlay & MatchHud)', () => {
+    it('SetupOverlay toggles Forts Siege, swaps Island Preset for Fort Templates, auto-bumps small->medium while preserving large, clears custom map & reverts on custom map pick, updates preview on team count change, keeps Quick Play classic, and blurs buttons', () => {
+      const parent = new FakeElement('div');
+      const onPreviewChange = vi.fn();
+      const onStartMatch = vi.fn();
+      const onSelectCustomMap = vi.fn();
+
+      const setup = new SetupOverlay(parent as unknown as HTMLElement, {
+        onPreviewChange,
+        onStartMatch,
+        onSelectCustomMap,
+      });
+
+      const classicBtn = parent.find((el) => el.dataset.gameMode === 'classic')!;
+      const fortsBtn = parent.find((el) => el.dataset.gameMode === 'forts')!;
+      const twinCitadelsBtn = parent.find((el) => el.dataset.fortTemplate === 'twin_citadels')!;
+      const causewayBtn = parent.find((el) => el.dataset.fortTemplate === 'siege_causeway')!;
+      const bastionBtn = parent.find((el) => el.dataset.fortTemplate === 'highland_bastion')!;
+      const smallBtn = parent.find((el) => el.dataset.mapSize === 'small')!;
+      const largeBtn = parent.find((el) => el.dataset.mapSize === 'large')!;
+      const presetBtn = parent.find((el) => el.dataset.preset === 'archipelago')!;
+
+      expect(classicBtn).toBeDefined();
+      expect(fortsBtn).toBeDefined();
+      expect(twinCitadelsBtn).toBeDefined();
+      expect(causewayBtn).toBeDefined();
+      expect(bastionBtn).toBeDefined();
+
+      // Default is Classic Skirmish
+      expect(classicBtn.classList.contains('active')).toBe(true);
+      expect(fortsBtn.classList.contains('active')).toBe(false);
+      expect(setup.getCurrentConfig().gameMode).toBe('classic');
+      expect(setup.getCurrentConfig().fortTemplate).toBe('twin_citadels');
+      expect(setup.getPreviewParams()).toMatchObject({
+        gameMode: 'classic',
+        fortTemplate: 'twin_citadels',
+        teamCount: 2,
+      });
+
+      // Island Preset field visible in Classic; Fort Template field hidden
+      const presetField = presetBtn.parentNode!.parentNode!;
+      const fortTemplateField = twinCitadelsBtn.parentNode!.parentNode!;
+      expect(presetField.style.display).not.toBe('none');
+      expect(fortTemplateField.style.display).toBe('none');
+
+      // Small -> Forts auto-bumps mapSize small -> medium
+      smallBtn.click();
+      expect(setup.getCurrentConfig().mapSize).toBe('small');
+
+      fortsBtn.click();
+      expect(fortsBtn.blurCount).toBe(1);
+      expect(fortsBtn.classList.contains('active')).toBe(true);
+      expect(setup.getCurrentConfig().gameMode).toBe('forts');
+      expect(setup.getCurrentConfig().mapSize).toBe('medium');
+      expect(presetField.style.display).toBe('none');
+      expect(fortTemplateField.style.display).not.toBe('none');
+      expect(parent.textContent).toContain('Custom maps support Classic Skirmish');
+
+      // Explicit Large choice is preserved when toggling Classic -> Forts
+      classicBtn.click();
+      expect(classicBtn.blurCount).toBe(1);
+      largeBtn.click();
+      expect(setup.getCurrentConfig().mapSize).toBe('large');
+      fortsBtn.click();
+      expect(setup.getCurrentConfig().mapSize).toBe('large');
+
+      // Selecting Fort Template updates config, preview, and blurs
+      causewayBtn.click();
+      expect(causewayBtn.blurCount).toBe(1);
+      expect(causewayBtn.classList.contains('active')).toBe(true);
+      expect(setup.getCurrentConfig().fortTemplate).toBe('siege_causeway');
+      expect(onPreviewChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          gameMode: 'forts',
+          fortTemplate: 'siege_causeway',
+          mapSize: 'large',
+          teamCount: 2,
+        }),
+      );
+
+      // Adding a team in Forts emits immediate preview with teamCount: 3
+      const addTeamBtn = parent.find((el) => el.tagName === 'BUTTON' && el.textContent.includes('+ Add Team'))!;
+      addTeamBtn.click();
+      expect(onPreviewChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          gameMode: 'forts',
+          fortTemplate: 'siege_causeway',
+          teamCount: 3,
+        }),
+      );
+
+      // Quick Play ALWAYS launches Classic Skirmish even if Custom Match was set to Forts
+      const quickPlayBtn = parent.find((el) => el.classList.contains('setup-quickplay-btn'))!;
+      quickPlayBtn.click();
+      expect(onStartMatch).toHaveBeenLastCalledWith(
+        expect.objectContaining({ gameMode: 'classic' }),
+      );
+
+      // Custom map interaction: selecting a custom map switches back to Classic; toggling Forts clears custom map
+      setup.setCustomMaps(
+        [
+          {
+            id: 'map-1',
+            name: 'My Arena',
+            mapSize: 'medium',
+            biome: 'temperate',
+            waterLevel: 5,
+            spawnCount: 4,
+            updatedAt: 1,
+          },
+        ],
+        null,
+      );
+      const customMapBtn = parent.find((el) => el.dataset.customMapId === 'map-1')!;
+      customMapBtn.click();
+      expect(setup.getCurrentConfig().gameMode).toBe('classic');
+      expect(onSelectCustomMap).toHaveBeenLastCalledWith('map-1');
+
+      fortsBtn.click();
+      expect(setup.getCurrentConfig().gameMode).toBe('forts');
+      expect(setup.getCurrentConfig().customMapId).toBeUndefined();
+      expect(onSelectCustomMap).toHaveBeenLastCalledWith(null);
+
+      setup.dispose();
+    });
+
+    it('MatchHud hides Build button and Keep/Wonder badges in Classic Skirmish', () => {
+      const parent = new FakeElement('div');
+      const hud = new MatchHud(parent as unknown as HTMLElement, {
+        onSelectWeapon: vi.fn(),
+        onToggleCamera: vi.fn(),
+        onSkipTurn: vi.fn(),
+        onOpenPause: vi.fn(),
+        onToggleMute: vi.fn(),
+      });
+
+      const classicEngine = new MatchEngine(makeTestConfig({ gameMode: 'classic' }));
+      for (let i = 0; i < 120 && classicEngine.phase !== 'ACTING'; i++) {
+        classicEngine.step(
+          { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false },
+          1 / 60,
+        );
+      }
+
+      hud.show();
+      hud.update(classicEngine, 'tabletop', false);
+
+      const buildToggle = parent.find((el) => el.dataset.fortBuildToggle !== undefined)!;
+      expect(buildToggle).toBeDefined();
+      expect(buildToggle.style.display).toBe('none');
+
+      const keepBadges = findAll(parent, (el) => el.classList.contains('tp-keep-badge'));
+      for (const b of keepBadges) {
+        expect(b.style.display).toBe('none');
+      }
+      const wonderBadges = findAll(parent, (el) => el.classList.contains('tp-wonder-badge'));
+      for (const b of wonderBadges) {
+        expect(b.style.display).toBe('none');
+      }
+
+      hud.dispose();
+    });
+
+    it('MatchHud in Forts Siege shows inline Keep HP / Fog ? / Wonder badge, Fort Build Tray with 6 cards + Upgrade + Repair, disables states, invokes callbacks & blurs, shows placement banners and siege toasts', () => {
+      vi.useFakeTimers();
+      const parent = new FakeElement('div');
+      const onFortSelectBuild = vi.fn();
+      const onFortSelectUpgrade = vi.fn();
+      const onFortSelectRepair = vi.fn();
+      const onFortCancelPlacement = vi.fn();
+      const onFortTrayToggle = vi.fn();
+
+      const hud = new MatchHud(parent as unknown as HTMLElement, {
+        onSelectWeapon: vi.fn(),
+        onToggleCamera: vi.fn(),
+        onSkipTurn: vi.fn(),
+        onOpenPause: vi.fn(),
+        onToggleMute: vi.fn(),
+        onFortSelectBuild,
+        onFortSelectUpgrade,
+        onFortSelectRepair,
+        onFortCancelPlacement,
+        onFortTrayToggle,
+      });
+
+      const fortsEngine = new MatchEngine(
+        makeTestConfig({
+          gameMode: 'forts',
+          fortTemplate: 'twin_citadels',
+          mapSize: 'medium',
+          fogOfWar: true,
+          fogVisionRadius: 24,
+        }),
+      );
+      for (let i = 0; i < 120 && fortsEngine.phase !== 'ACTING'; i++) {
+        fortsEngine.step(
+          { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false },
+          1 / 60,
+        );
+      }
+
+      hud.show();
+      hud.update(fortsEngine, 'tabletop', false);
+
+      // 1. Inline Keep HP on TeamPanel headers: own team shows Keep HP, unspotted enemy shows 🏰 ?
+      const keepBadges = findAll(parent, (el) => el.classList.contains('tp-keep-badge'));
+      expect(keepBadges.length).toBe(2);
+      expect(keepBadges[0].style.display).not.toBe('none');
+      expect(keepBadges[0].textContent).toContain('🏰');
+      expect(keepBadges[0].textContent).toContain('350');
+      expect(keepBadges[1].style.display).not.toBe('none');
+      expect(keepBadges[1].textContent).toContain('🏰 ?');
+
+      // 2. Build toggle visible & enabled during human ACTING
+      const buildToggle = parent.find((el) => el.dataset.fortBuildToggle !== undefined)!;
+      expect(buildToggle.style.display).not.toBe('none');
+      expect(buildToggle.disabled).toBe(false);
+      expect(buildToggle.textContent).toContain('Build');
+
+      // Open Build Tray via click -> blurs, notifies toggle, auto-closes Arsenal if open
+      hud.toggleArsenalDrawer();
+      expect(hud.isArsenalDrawerOpen()).toBe(true);
+      buildToggle.click();
+      expect(buildToggle.blurCount).toBe(1);
+      expect(hud.isFortBuildTrayOpen()).toBe(true);
+      expect(hud.isArsenalDrawerOpen()).toBe(false);
+      expect(onFortTrayToggle).toHaveBeenCalledWith(true);
+
+      // 3. Single-row Fort Build Tray contains 6 building cards + Upgrade + Repair
+      const fortCards = findAll(parent, (el) => el.dataset.fortKind !== undefined);
+      expect(fortCards.map((c) => c.dataset.fortKind)).toEqual([
+        'watchtower',
+        'turret',
+        'depot',
+        'bunker',
+        'bridge',
+        'wonder',
+      ]);
+
+      // Watchtower card shows "1st: +unlock" pill initially and is enabled
+      const watchtowerCard = fortCards.find((c) => c.dataset.fortKind === 'watchtower')!;
+      expect(watchtowerCard.disabled).toBe(false);
+      expect(watchtowerCard.textContent).toContain('1st: +unlock');
+
+      // Wonder card is disabled initially ("Need 2 buildings")
+      const wonderCard = fortCards.find((c) => c.dataset.fortKind === 'wonder')!;
+      expect(wonderCard.disabled).toBe(true);
+      expect(wonderCard.title).toContain('Need 2 buildings');
+
+      // Upgrade & Repair buttons exist
+      const upgradeBtn = parent.find((el) => el.dataset.fortAction === 'upgrade')!;
+      const repairBtn = parent.find((el) => el.dataset.fortAction === 'repair')!;
+      expect(upgradeBtn).toBeDefined();
+      expect(repairBtn).toBeDefined();
+      expect(upgradeBtn.disabled).toBe(true); // No Lv.1 buildings built yet
+      expect(repairBtn.disabled).toBe(true); // Keep is at full HP
+
+      // Clicking Watchtower invokes callback, blurs, and sets placement banner
+      watchtowerCard.click();
+      expect(watchtowerCard.blurCount).toBe(1);
+      expect(onFortSelectBuild).toHaveBeenCalledWith('watchtower');
+      hud.update(fortsEngine, 'tabletop', false);
+      const promptEl = parent.find((el) => el.classList.contains('hud-airstrike-prompt'))!;
+      expect(promptEl.style.display).toBe('block');
+      expect(promptEl.textContent).toBe(
+        'FORT BUILD (WATCHTOWER) · Click a highlighted slot · [Esc] cancel',
+      );
+
+      // Placement banner for Upgrade & Repair
+      hud.setFortPlacementMode('upgrade');
+      hud.update(fortsEngine, 'tabletop', false);
+      expect(promptEl.textContent).toBe(
+        'FORT UPGRADE (LV.2) · Click a connected Lv.1 building · [Esc] cancel',
+      );
+      hud.setFortPlacementMode('repair');
+      hud.update(fortsEngine, 'tabletop', false);
+      expect(promptEl.textContent).toBe(
+        'FORT REPAIR (+30% HP) · Click a damaged building or Keep · [Esc] cancel',
+      );
+      hud.setFortPlacementMode(null);
+
+      // 4. Test mocked Forts state: Wonder countdown badge, Repair CD, Sudden Death lockout, fortActionUsedThisTurn
+      const baseForts = fortsEngine.forts!;
+      const wonderView = {
+        ...fortsEngine,
+        phase: 'ACTING',
+        suddenDeathActive: false,
+        isLocalPlayerControllingTurn: () => true,
+        getViewerTeamIndex: () => 0,
+        getLocalTeamIndex: () => 0,
+        getActiveUnit: () => fortsEngine.getActiveUnit(),
+        getControlledCritter: () => null,
+        forts: {
+          ...baseForts,
+          repairCooldownByTeam: [2, 0],
+          wonderTurnsLeftByTeam: [2, null],
+          unlockedTiersByTeam: [['watchtower:1'], []],
+        },
+      } as unknown as MatchView;
+      hud.update(wonderView, 'tabletop', false);
+
+      const wonderBadges = findAll(parent, (el) => el.classList.contains('tp-wonder-badge'));
+      expect(wonderBadges[0].style.display).not.toBe('none');
+      expect(wonderBadges[0].textContent).toContain('🏛️ 2T');
+      expect(wonderBadges[1].style.display).toBe('none');
+      expect(repairBtn.disabled).toBe(true);
+      expect(repairBtn.textContent).toContain('CD: 2r');
+      // Watchtower unlock pill hidden once unlocked
+      const wtUnlockPill = watchtowerCard.find((el) => el.classList.contains('fort-card-unlock'));
+      expect(wtUnlockPill?.style.display).toBe('none');
+
+      // Sudden Death disables Repair with clear label
+      const sdView = {
+        ...wonderView,
+        suddenDeathActive: true,
+        forts: { ...baseForts, repairCooldownByTeam: [0, 0] },
+      } as unknown as MatchView;
+      hud.update(sdView, 'tabletop', false);
+      expect(repairBtn.disabled).toBe(true);
+      expect(repairBtn.textContent).toContain('Off in Sudden Death');
+
+      // After fortActionUsedThisTurn, Build button disables, shows "Built ✓", and tray auto-closes
+      const spentView = {
+        ...wonderView,
+        forts: { ...baseForts, fortActionUsedThisTurn: true },
+      } as unknown as MatchView;
+      hud.update(spentView, 'tabletop', false);
+      expect(buildToggle.disabled).toBe(true);
+      expect(buildToggle.textContent).toContain('Built ✓');
+      expect(hud.isFortBuildTrayOpen()).toBe(false);
+
+      // 5. Siege Toasts show and auto-fade after 3s
+      hud.showSiegeToast('Axis KEEP DESTROYED!', 'danger');
+      const toastEl = parent.find((el) => el.classList.contains('hud-siege-toast'))!;
+      expect(toastEl).toBeDefined();
+      expect(toastEl.style.display).not.toBe('none');
+      expect(toastEl.textContent).toBe('Axis KEEP DESTROYED!');
+
+      vi.advanceTimersByTime(3100);
+      expect(toastEl.style.display).toBe('none');
+
+      hud.dispose();
+    });
+
+    it('pickFortTarget snaps Build to open connected slots within 6.5v (bridge requires bridgeTargetSlotId) and resolves Upgrade/Repair via padded 3D bounds (+1.5v) before horizontal 6.5v fallback', () => {
+      const fortsEngine = new MatchEngine(
+        makeTestConfig({
+          gameMode: 'forts',
+          fortTemplate: 'twin_citadels',
+          mapSize: 'medium',
+          fogOfWar: false,
+        }),
+      );
+      for (let i = 0; i < 120 && fortsEngine.phase !== 'ACTING'; i++) {
+        fortsEngine.step(
+          { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false },
+          1 / 60,
+        );
+      }
+      const fortState = fortsEngine.forts!;
+      const openHomeSlot = fortState.slots.find(
+        (s) => !s.isKeep && s.connectedTeams.includes(0) && s.buildingId === null && !s.bridgeTargetSlotId,
+      )!;
+      expect(openHomeSlot).toBeDefined();
+
+      // Within 6.5v snaps to slot
+      const nearPick = pickFortTarget(
+        { x: openHomeSlot.x + 4, y: openHomeSlot.y, z: openHomeSlot.z + 4 }, // ~5.66v <= 6.5v
+        { mode: 'build', kind: 'watchtower' },
+        fortState,
+        0,
+      );
+      expect(nearPick?.kind).toBe('slot');
+      if (nearPick?.kind === 'slot') {
+        expect(nearPick.slot.id).toBe(openHomeSlot.id);
+        expect(nearPick.bridgeTargetSlot).toBeNull();
+      }
+
+      // Far away (> 6.5v from all slots) returns null
+      const farPick = pickFortTarget(
+        { x: -100, y: 10, z: -100 },
+        { mode: 'build', kind: 'watchtower' },
+        fortState,
+        0,
+      );
+      expect(farPick).toBeNull();
+
+      // Bridge pick requires bridgeTargetSlotId and returns bridgeTargetSlot
+      const rawBridgeSlot = fortState.slots.find(
+        (s) => s.ownerTeamIndex === 0 && Boolean(s.bridgeTargetSlotId),
+      )!;
+      expect(rawBridgeSlot).toBeDefined();
+      const connectedBridgeState = {
+        ...fortState,
+        slots: fortState.slots.map((s) =>
+          s.id === rawBridgeSlot.id ? { ...s, connectedTeams: [0] } : s,
+        ),
+      };
+      const nonBridgePick = pickFortTarget(
+        { x: openHomeSlot.x, y: openHomeSlot.y, z: openHomeSlot.z },
+        { mode: 'build', kind: 'bridge' },
+        connectedBridgeState,
+        0,
+      );
+      if (nonBridgePick?.kind === 'slot') {
+        expect(nonBridgePick.slot.bridgeTargetSlotId).toBeTruthy();
+      }
+      const bridgePick = pickFortTarget(
+        { x: rawBridgeSlot.x + 1, y: rawBridgeSlot.y, z: rawBridgeSlot.z },
+        { mode: 'build', kind: 'bridge' },
+        connectedBridgeState,
+        0,
+      );
+      expect(bridgePick?.kind).toBe('slot');
+      if (bridgePick?.kind === 'slot') {
+        expect(bridgePick.slot.id).toBe(rawBridgeSlot.id);
+        expect(bridgePick.bridgeTargetSlot?.id).toBe(rawBridgeSlot.bridgeTargetSlotId);
+      }
+
+      // Build a Lv.1 Watchtower so we can test Upgrade & Repair picking
+      const built = fortsEngine.fortActionBuild(openHomeSlot.id, 'watchtower');
+      expect(built).toBe(true);
+      const afterBuildState = fortsEngine.forts!;
+      const tower = afterBuildState.buildings.find(
+        (b) => b.teamIndex === 0 && b.kind === 'watchtower',
+      )!;
+      expect(tower).toBeDefined();
+
+      // Upgrade: inside 3D bounds padded by +1.5v
+      const boundsPick = pickFortTarget(
+        { x: tower.bounds.maxX + 1.2, y: tower.bounds.maxY + 1.2, z: tower.pos.z },
+        { mode: 'upgrade' },
+        afterBuildState,
+        0,
+      );
+      expect(boundsPick?.kind).toBe('building');
+      if (boundsPick?.kind === 'building') {
+        expect(boundsPick.building.id).toBe(tower.id);
+      }
+
+      // Upgrade: horizontal fallback within 6.5v
+      const fallbackPick = pickFortTarget(
+        { x: tower.pos.x + 5.5, y: tower.pos.y + 30, z: tower.pos.z },
+        { mode: 'upgrade' },
+        afterBuildState,
+        0,
+      );
+      expect(fallbackPick?.kind).toBe('building');
+      if (fallbackPick?.kind === 'building') {
+        expect(fallbackPick.building.id).toBe(tower.id);
+      }
+
+      // Repair: full HP building is not eligible; damaged Keep IS eligible
+      const fullRepairPick = pickFortTarget(
+        { x: tower.pos.x, y: tower.pos.y, z: tower.pos.z },
+        { mode: 'repair' },
+        afterBuildState,
+        0,
+      );
+      expect(fullRepairPick).toBeNull();
+
+      const ownKeep = afterBuildState.buildings.find((b) => b.teamIndex === 0 && b.kind === 'keep')!;
+      const damagedState = {
+        ...afterBuildState,
+        buildings: afterBuildState.buildings.map((b) =>
+          b.id === ownKeep.id ? { ...b, hp: ownKeep.maxHp - 80 } : b,
+        ),
+      };
+      const repairKeepPick = pickFortTarget(
+        { x: ownKeep.bounds.maxX + 1.0, y: ownKeep.bounds.minY, z: ownKeep.pos.z },
+        { mode: 'repair' },
+        damagedState,
+        0,
+      );
+      expect(repairKeepPick?.kind).toBe('building');
+      if (repairKeepPick?.kind === 'building') {
+        expect(repairKeepPick.building.id).toBe(ownKeep.id);
+      }
+    });
   });
 
 });

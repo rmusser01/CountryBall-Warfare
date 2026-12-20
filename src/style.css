@@ -3435,3 +3435,285 @@ button.tp-head {
 .lobby-load-team-btn {
   margin-top: 6px;
 }
+
+/* ============================================================
+   Forts Siege Mode — Setup, TeamPanel Badges, Build Tray & Toasts
+   ============================================================ */
+
+.setup-forts-custom-note {
+  margin-top: 6px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--gold);
+  opacity: 0.92;
+}
+
+/* Inline Keep HP & Wonder Countdown on TeamPanel header rows */
+.tp-keep-badge,
+.tp-wonder-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 2px solid var(--ink);
+  font-size: 0.68rem;
+  font-weight: 900;
+  line-height: 1.15;
+  white-space: nowrap;
+  flex: none;
+}
+
+.tp-keep-badge {
+  background: rgba(15, 23, 42, 0.85);
+  color: #f8fafc;
+}
+
+.tp-keep-badge.fogged {
+  color: #cbd5e1;
+  background: rgba(30, 41, 59, 0.75);
+}
+
+.tp-keep-badge.destroyed {
+  background: rgba(127, 29, 29, 0.85);
+  color: #fca5a5;
+}
+
+@keyframes wonderPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.75);
+    transform: scale(1);
+  }
+  50% {
+    box-shadow: 0 0 8px 2px rgba(251, 191, 36, 0.95);
+    transform: scale(1.04);
+  }
+}
+
+.tp-wonder-badge {
+  background: linear-gradient(180deg, #fde047, #f59e0b);
+  color: var(--ink);
+  animation: wonderPulse 1.5s ease-in-out infinite;
+}
+
+/* Build (B) toggle button beside Arsenal */
+.fort-build-toggle-btn {
+  padding: 12px 15px;
+  font-size: 1.02rem;
+  border-radius: 16px;
+  background: linear-gradient(180deg, #2b3c58, #1e293b);
+}
+
+.fort-build-toggle-btn .hab-icon {
+  font-size: 1.35rem;
+}
+
+/* Single-row Fort Build Tray above weapon hotbar */
+.fort-build-tray {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(1020px, calc(100vw - 28px));
+  padding: 10px 12px 12px;
+  border: 3px solid var(--ink);
+  border-radius: 18px;
+  background: var(--panel-bg);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.1), var(--drop);
+}
+
+.fort-tray-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.fort-tray-title {
+  font-size: 1.02rem;
+  color: var(--gold);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.fort-tray-status {
+  font-family: var(--font-body);
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--text-dim);
+}
+
+.fort-tray-row {
+  display: flex;
+  align-items: stretch;
+  gap: 7px;
+  overflow-x: auto;
+}
+
+.fort-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 3px;
+  flex: 1 1 0;
+  min-width: 112px;
+  padding: 7px 8px;
+  border: 2.5px solid var(--ink);
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.72);
+  color: #ffffff;
+  font-family: var(--font-body);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 2px 0 var(--ink);
+  transition: transform 0.08s ease, filter 0.12s ease, border-color 0.12s ease;
+}
+
+.fort-card:hover:not(:disabled) {
+  filter: brightness(1.16);
+  transform: translateY(-1px);
+}
+
+.fort-card.active {
+  border-color: var(--gold);
+  background: rgba(245, 158, 11, 0.24);
+  box-shadow: 0 0 0 2px var(--gold), 0 2px 0 var(--ink);
+}
+
+.fort-card:disabled,
+.fort-card.disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.fort-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 4px;
+}
+
+.fort-card-icon {
+  font-size: 1.2rem;
+  line-height: 1;
+}
+
+.fort-card-hp {
+  font-size: 0.68rem;
+  font-weight: 900;
+  color: #93c5fd;
+}
+
+.fort-card-name {
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  line-height: 1.1;
+  color: #ffffff;
+}
+
+.fort-card-perk {
+  font-size: 0.66rem;
+  line-height: 1.15;
+  color: var(--text-dim);
+}
+
+.fort-card-unlock {
+  display: inline-block;
+  margin-top: 2px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1.5px solid var(--ink);
+  background: linear-gradient(180deg, #fde047, #f59e0b);
+  color: var(--ink);
+  font-size: 0.62rem;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+}
+
+.fort-tray-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 132px;
+  flex: 0 0 auto;
+}
+
+.fort-action-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  flex: 1 1 0;
+  padding: 6px 10px;
+  border: 2.5px solid var(--ink);
+  border-radius: 11px;
+  background: rgba(30, 41, 59, 0.85);
+  color: #ffffff;
+  font-family: var(--font-body);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 2px 0 var(--ink);
+  transition: transform 0.08s ease, filter 0.12s ease;
+}
+
+.fort-action-card:hover:not(:disabled) {
+  filter: brightness(1.16);
+}
+
+.fort-action-card.active {
+  border-color: var(--gold);
+  background: rgba(245, 158, 11, 0.25);
+  box-shadow: 0 0 0 2px var(--gold), 0 2px 0 var(--ink);
+}
+
+.fort-action-card:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.fort-action-title {
+  font-family: var(--font-display);
+  font-size: 0.76rem;
+  line-height: 1.1;
+  color: #ffffff;
+}
+
+.fort-action-sub {
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: #cbd5e1;
+}
+
+/* Siege announcement toast (Keep Destroyed, Wonder Tick, Depot Resupply) */
+.hud-siege-toast {
+  margin-top: 6px;
+  padding: 6px 16px;
+  border: 3px solid var(--ink);
+  border-radius: 999px;
+  box-shadow: 0 4px 0 var(--ink), 0 8px 20px rgba(0, 0, 0, 0.35);
+  font-family: var(--font-display);
+  font-size: 0.92rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  pointer-events: none;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.hud-siege-toast.accent-danger {
+  background: linear-gradient(180deg, #ef4444, #b91c1c);
+  color: #ffffff;
+}
+
+.hud-siege-toast.accent-gold {
+  background: linear-gradient(180deg, #fde047, #f59e0b);
+  color: var(--ink);
+}
+
+.hud-siege-toast.accent-info {
+  background: linear-gradient(180deg, #38bdf8, #0284c7);
+  color: #ffffff;
+}

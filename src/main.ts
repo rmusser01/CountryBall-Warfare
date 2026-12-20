@@ -18,6 +18,7 @@ import { DioramaScene } from './render/DioramaScene';
 import { EditorRenderer } from './render/EditorRenderer';
 import { EffectsRenderer } from './render/EffectsRenderer';
 import { getFlagPalette } from './render/FlagCanvas';
+import { FortRenderer } from './render/FortRenderer';
 import { DEATH_EYES_SECONDS, GraveField, type GraveLook } from './render/GraveField';
 import { HybridCamera } from './render/HybridCamera';
 import { RenderInterpolator } from './render/RenderInterpolator';
@@ -25,6 +26,7 @@ import { NameplateSprite } from './render/NameplateSprite';
 import { EditorSession } from './sim/editor/EditorSession';
 import type { EditorToolId } from './sim/editor/VoxelBrush';
 import { BRIDGE_SHAPE_ORDER, validateBridgePlacement } from './sim/game/BridgeBuilder';
+import { FortSystem } from './sim/game/FortSystem';
 import { MatchEngine } from './sim/game/MatchEngine';
 import {
   FIXED_DT,
@@ -44,8 +46,9 @@ import {
   type VictorySoundId,
   type WeaponId,
 } from './sim/game/Types';
-import { QUICK_BAR_WEAPONS } from './sim/game/Weapons';
+import { QUICK_BAR_WEAPONS, WEAPONS } from './sim/game/Weapons';
 import { raycastUnits, raycastVoxels } from './sim/physics/VoxelRaycast';
+import { generateFortArena } from './sim/voxel/FortMapGenerator';
 import { generateIsland } from './sim/voxel/IslandGenerator';
 import { hasRoofOverhead, VoxelGrid } from './sim/voxel/VoxelGrid';
 import { CustomMapStore, generateMapId, slugifyMapName } from './storage/CustomMapStore';
@@ -61,6 +64,7 @@ import { EditorDraftStore, UNSAVED_DRAFT_ID } from './storage/EditorDraftStore';
 import { EditorOverlay } from './ui/EditorOverlay';
 import { EndOverlay } from './ui/EndOverlay';
 import { LobbyOverlay } from './ui/LobbyOverlay';
+import { pickFortTarget, type FortPlacementMode } from './ui/FortTargeting';
 import { MatchHud, type MatchHudNetStatus } from './ui/MatchHud';
 import { SetupOverlay, type PreviewParams } from './ui/SetupOverlay';
 import { RadarOverlay, visibleRadarScan } from './ui/RadarOverlay';
@@ -226,6 +230,8 @@ function clamp(v: number, lo: number, hi: number): number {
 function cloneMatchConfig(config: MatchConfig): MatchConfig {
   return {
     ...config,
+    gameMode: config.gameMode,
+    fortTemplate: config.fortTemplate,
     superWeapons: config.superWeapons,
     customSpawns: config.customSpawns
       ? config.customSpawns.map((pin) => ({ ...pin }))
@@ -262,6 +268,8 @@ function bootstrap(): void {
   const diorama = new DioramaScene(appRoot);
   const effects = new EffectsRenderer();
   diorama.scene.add(effects.group);
+  const fortRenderer = new FortRenderer();
+  diorama.scene.add(fortRenderer.group);
   const graveField = new GraveField();
   diorama.scene.add(graveField.root);
 
@@ -297,6 +305,9 @@ function bootstrap(): void {
     preset: 'archipelago',
     biome: 'temperate',
     mapSize: 'medium',
+    gameMode: 'classic',
+    fortTemplate: 'twin_citadels',
+    teamCount: 2,
   };
   let previewGridDirty = false;
 
@@ -357,6 +368,8 @@ function bootstrap(): void {
   let bridgeShapeIdx = 0;
   const getCurrentBridgeShape = (): BridgeShape => BRIDGE_SHAPE_ORDER[bridgeShapeIdx];
   let placementHoverHit: PlacementRayHit | null = null;
+  let fortPlacement: FortPlacementMode | null = null;
+  let hoveredFortBuildingId: string | null = null;
   let lastPointerClient: { x: number; y: number } | null = null;
 
   const dragState: DragState = {
@@ -409,7 +422,33 @@ function bootstrap(): void {
     );
   };
 
+  const isTabletopForced = (view: MatchView): boolean => {
+    return (
+      fortPlacement !== null ||
+      matchHud.isFortBuildTrayOpen() ||
+      isTabletopForcedWeapon(view.selectedWeapon)
+    );
+  };
+
+  const clearFortPlacement = (): void => {
+    fortPlacement = null;
+    hoveredFortBuildingId = null;
+    fortRenderer.setBuildPreview(false, null, null, false, null);
+    matchHud.setFortPlacementMode(null);
+  };
+
+  const enterFortPlacement = (mode: FortPlacementMode): void => {
+    fortPlacement = mode;
+    hoveredFortBuildingId = null;
+    hybridCamera.setMode('tabletop');
+    matchHud.setFortPlacementMode(mode.mode, mode.mode === 'build' ? mode.kind : null);
+    if (lastPointerClient) {
+      placementHoverHit = raycastPlacementSurface(lastPointerClient.x, lastPointerClient.y, false);
+    }
+  };
+
   const getPlacementMode = (): PlacementMode => {
+    if (fortPlacement !== null) return null;
     const view = session?.view ?? null;
     if (!isHumanActing() || !view || view.activeTool !== null) return null;
     if (view.selectedWeapon === 'airstrike') return 'airstrike';
@@ -499,6 +538,7 @@ function bootstrap(): void {
     pendingAimDeltaYaw = 0;
     pendingAimDeltaPitch = 0;
     placementHoverHit = null;
+    clearFortPlacement();
     dragState.active = false;
     dragState.pointerId = -1;
     dragState.button = -1;
@@ -633,16 +673,32 @@ function bootstrap(): void {
   const buildPreviewIsland = (params: PreviewParams): void => {
     const preset = ensureBoardSize(params.mapSize);
     previewParams = { ...params };
-    previewGrid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ);
     diorama.mesher.setBiome(params.biome);
-    generateIsland(previewGrid, {
-      seed: params.seed,
-      preset: params.preset,
-      biome: params.biome,
-      waterLevel: preset.initialWaterLevel,
-    });
+    let waterLevel = preset.initialWaterLevel;
+    if (params.gameMode === 'forts') {
+      const teamCount = clamp(Math.round(params.teamCount || 2), 2, 4);
+      const arena = generateFortArena(
+        params.seed,
+        params.fortTemplate,
+        params.biome,
+        params.mapSize,
+        teamCount,
+      );
+      const fortPreviewSystem = new FortSystem(arena.slots, teamCount);
+      fortPreviewSystem.initializeKeeps(arena.grid, arena.waterLevel);
+      previewGrid = arena.grid;
+      waterLevel = arena.waterLevel;
+    } else {
+      previewGrid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ);
+      generateIsland(previewGrid, {
+        seed: params.seed,
+        preset: params.preset,
+        biome: params.biome,
+        waterLevel: preset.initialWaterLevel,
+      });
+    }
     diorama.mesher.syncDirtyChunks(previewGrid);
-    diorama.setWaterLevel(preset.initialWaterLevel, true);
+    diorama.setWaterLevel(waterLevel, true);
     diorama.fogTexture.setEnabled(false);
     diorama.fogTexture.setCutaway(false);
     diorama.fogTexture.resetImmediate(null);
@@ -1249,11 +1305,16 @@ function bootstrap(): void {
     e.preventDefault();
     e.returnValue = '';
   });
+  window.addEventListener('pagehide', () => {
+    fortRenderer.dispose();
+  });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') saveEditorDraft();
   });
 
   const applyPostWeaponSelect = (weaponId?: WeaponId): void => {
+    clearFortPlacement();
+    matchHud.closeFortBuildTray();
     const view = session?.view ?? null;
     if (!view) return;
     const targetWeapon = weaponId ?? view.selectedWeapon;
@@ -1301,7 +1362,22 @@ function bootstrap(): void {
         return view.fog.isPointVisible(viewerTeam, ev.pos);
       case 'EARTHQUAKE_TICK':
       case 'NUKE_DETONATED':
+      case 'FORT_KEEP_DESTROYED':
+      case 'FORT_WONDER_TICK':
         return true;
+      case 'FORT_DEPOT_RESUPPLY':
+        return ev.teamIndex === viewerTeam;
+      case 'FORT_BUILDING_BUILT':
+      case 'FORT_BUILDING_REPAIRED':
+      case 'FORT_BUILDING_DAMAGED':
+      case 'FORT_BUILDING_COLLAPSED':
+        return ev.teamIndex === viewerTeam || view.fog.isPointVisible(viewerTeam, ev.pos);
+      case 'FORT_TURRET_FIRE':
+        return (
+          ev.teamIndex === viewerTeam ||
+          view.fog.isPointVisible(viewerTeam, ev.from) ||
+          view.fog.isPointVisible(viewerTeam, ev.targetPos)
+        );
       case 'SHOTGUN_TRACE':
       case 'SNIPER_TRACE':
       case 'SMG_TRACE':
@@ -1360,12 +1436,25 @@ function bootstrap(): void {
         : events.filter((ev) => isSimEventVisuallyRevealed(ev, viewerTeam));
 
     effects.handleEvents(visibleEvents);
+    fortRenderer.handleEvents(visibleEvents);
     sound.handleEvents(visibleEvents, view?.config.teams);
 
+    let fortTerrainDirty = false;
     for (const ev of events) {
+      if (
+        ev.type === 'FORT_BUILDING_BUILT' ||
+        ev.type === 'FORT_BUILDING_REPAIRED' ||
+        ev.type === 'FORT_BUILDING_COLLAPSED' ||
+        ev.type === 'FORT_KEEP_DESTROYED'
+      ) {
+        fortTerrainDirty = true;
+      }
+
       if (ev.type === 'TURN_STARTED') {
         wasCpuThinking = false;
         placementHoverHit = null;
+        clearFortPlacement();
+        matchHud.closeFortBuildTray();
         effects.setSuperStrikePreview(false, null, null);
         bridgeYaw = 0;
         bridgeShapeIdx = 0;
@@ -1402,6 +1491,34 @@ function bootstrap(): void {
           hybridCamera.addShake(1.2);
           break;
         }
+        case 'FORT_BUILDING_COLLAPSED': {
+          if (ev.kind !== 'keep') {
+            hybridCamera.addShake(0.9);
+          }
+          break;
+        }
+        case 'FORT_KEEP_DESTROYED': {
+          hybridCamera.addShake(1.5);
+          const teamName = view?.teams[ev.teamIndex]?.name ?? `Team ${ev.teamIndex + 1}`;
+          matchHud.showSiegeToast(`${teamName} KEEP DESTROYED!`, 'danger');
+          break;
+        }
+        case 'FORT_WONDER_TICK': {
+          const teamName = view?.teams[ev.teamIndex]?.name ?? `Team ${ev.teamIndex + 1}`;
+          const msg =
+            ev.turnsLeft > 0
+              ? `${teamName} WONDER · ${ev.turnsLeft} TURNS TO VICTORY!`
+              : `${teamName} WONDER VICTORY!`;
+          matchHud.showSiegeToast(msg, 'gold');
+          break;
+        }
+        case 'FORT_DEPOT_RESUPPLY': {
+          const names = ev.weaponIds.map((id) => WEAPONS[id]?.shortName ?? WEAPONS[id]?.name ?? id);
+          if (names.length > 0) {
+            matchHud.showSiegeToast(`Supply Depot: +${names.join(', ')}`, 'info');
+          }
+          break;
+        }
         case 'UNIT_DAMAGED':
         case 'UNIT_DROWNED': {
           if ((ev.type === 'UNIT_DROWNED' || ev.killed) && !deathAnims.has(ev.unitId)) {
@@ -1421,6 +1538,10 @@ function bootstrap(): void {
         default:
           break;
       }
+    }
+
+    if (fortTerrainDirty && view) {
+      diorama.mesher.syncDirtyChunks(view.grid);
     }
   };
 
@@ -1476,6 +1597,8 @@ function bootstrap(): void {
     const view = session?.view ?? null;
     if (!session || !view || view.phase === 'MATCH_OVER' || endOverlay.isOpen()) return;
     paused = true;
+    clearFortPlacement();
+    matchHud.closeFortBuildTray();
     matchHud.closeArsenalDrawer();
     resetInputState();
     sound.updateChargeHum(false, 0);
@@ -1502,7 +1625,8 @@ function bootstrap(): void {
     if (room.customMapSummary === null) {
       lobbyCustomMapPreviewId = null;
       const cfg = room.configSummary;
-      const key = `proc:${cfg.preset}|${cfg.biome}|${cfg.mapSize}|${cfg.seed}`;
+      const teamCount = room.teamSlots.length;
+      const key = `proc:${cfg.gameMode}|${cfg.fortTemplate}|${teamCount}|${cfg.preset}|${cfg.biome}|${cfg.mapSize}|${cfg.seed}`;
       if (key === lastLobbyPreviewKey) return;
       lastLobbyPreviewKey = key;
       buildPreviewIsland({
@@ -1510,6 +1634,9 @@ function bootstrap(): void {
         biome: cfg.biome,
         mapSize: cfg.mapSize,
         seed: cfg.seed,
+        gameMode: cfg.gameMode,
+        fortTemplate: cfg.fortTemplate,
+        teamCount,
       });
       return;
     }
@@ -1546,6 +1673,9 @@ function bootstrap(): void {
       biome: custom.biome,
       mapSize: custom.mapSize,
       seed: room.configSummary.seed,
+      gameMode: 'classic',
+      fortTemplate: room.configSummary.fortTemplate,
+      teamCount: room.teamSlots.length,
     });
   };
 
@@ -1579,6 +1709,7 @@ function bootstrap(): void {
     sound.updateChargeHum(false, 0);
     disposeUnitVisuals();
     effects.clear();
+    fortRenderer.clear();
     speechBubbles.clear();
     radarOverlay.clear();
     endOverlay.hide();
@@ -1617,6 +1748,7 @@ function bootstrap(): void {
     sound.updateChargeHum(false, 0);
     disposeUnitVisuals();
     effects.clear();
+    fortRenderer.clear();
     speechBubbles.clear();
     radarOverlay.clear();
     endOverlay.hide();
@@ -1679,6 +1811,7 @@ function bootstrap(): void {
     sound.updateChargeHum(false, 0);
     disposeUnitVisuals();
     effects.clear();
+    fortRenderer.clear();
     speechBubbles.clear();
     radarOverlay.clear();
     matchHud.hide();
@@ -1804,6 +1937,7 @@ function bootstrap(): void {
     sound.updateChargeHum(false, 0);
     disposeUnitVisuals();
     effects.clear();
+    fortRenderer.clear();
     speechBubbles.clear();
     radarOverlay.clear();
     endOverlay.hide();
@@ -1822,6 +1956,7 @@ function bootstrap(): void {
 
     diorama.fogTexture.setCutaway(false);
     matchHud.closeArsenalDrawer();
+    matchHud.closeFortBuildTray();
     matchHud.resetForNewMatch();
 
     // Drain initial turn-start event cleanly
@@ -1855,6 +1990,7 @@ function bootstrap(): void {
     diorama.setWaterLevel(view.waterLevel, true);
     syncAllUnitVisuals(elapsedTime, 1.0, false, viewerTeam);
     effects.syncEntities(view, elapsedTime, false, viewerTeam);
+    fortRenderer.sync(view, elapsedTime, viewerTeam, null);
 
     matchHud.show();
     matchHud.update(
@@ -1890,8 +2026,30 @@ function bootstrap(): void {
     lastMatchConfig = safeConfig;
     preloadTeamClips(safeConfig.teams);
 
-    // Board & voxel grid handoff (custom map clone vs zero-stutter Setup preview reuse)
+    // Board & voxel grid handoff (custom map clone vs Forts arena vs zero-stutter Setup preview reuse)
     const preset = ensureBoardSize(safeConfig.mapSize, safeConfig.customWaterLevel);
+
+    if (safeConfig.gameMode === 'forts' && !customGrid) {
+      const localEngine = new MatchEngine(safeConfig);
+      diorama.mesher.setBiome(safeConfig.biome);
+      localEngine.grid.markAllDirty();
+      diorama.mesher.syncDirtyChunks(localEngine.grid);
+      previewGrid = localEngine.grid;
+      previewParams = {
+        seed: safeConfig.seed,
+        preset: safeConfig.preset,
+        biome: safeConfig.biome,
+        mapSize: preset.id,
+        gameMode: 'forts',
+        fortTemplate: safeConfig.fortTemplate ?? 'twin_citadels',
+        teamCount: safeConfig.teams.length,
+      };
+      previewGridDirty = true;
+      session = new LocalMatchSession(localEngine);
+      initMatchPresentation(session);
+      return;
+    }
+
     let matchGrid: VoxelGrid;
 
     if (customGrid) {
@@ -1903,6 +2061,7 @@ function bootstrap(): void {
     } else {
       const canReusePreview =
         !previewGridDirty &&
+        previewParams.gameMode === 'classic' &&
         previewParams.seed === safeConfig.seed &&
         previewParams.preset === safeConfig.preset &&
         previewParams.biome === safeConfig.biome &&
@@ -1927,6 +2086,9 @@ function bootstrap(): void {
           preset: safeConfig.preset,
           biome: safeConfig.biome,
           mapSize: preset.id,
+          gameMode: 'classic',
+          fortTemplate: safeConfig.fortTemplate ?? 'twin_citadels',
+          teamCount: safeConfig.teams.length,
         };
         previewGridDirty = true;
       }
@@ -2007,6 +2169,7 @@ function bootstrap(): void {
     sound.updateChargeHum(false, 0);
     disposeUnitVisuals();
     effects.clear();
+    fortRenderer.clear();
     speechBubbles.clear();
     radarOverlay.clear();
     endOverlay.hide();
@@ -2102,7 +2265,7 @@ function bootstrap(): void {
       }
       if (
         onlineRemoteView.isLocalPlayerControllingTurn() &&
-        isTabletopForcedWeapon(onlineRemoteView.selectedWeapon) &&
+        isTabletopForced(onlineRemoteView) &&
         hybridCamera.mode !== 'tabletop'
       ) {
         hybridCamera.setMode('tabletop');
@@ -2642,6 +2805,7 @@ function bootstrap(): void {
       const baseConfig = setupOverlay.getCurrentConfig();
       const matchConfig: MatchConfig = {
         ...baseConfig,
+        gameMode: 'classic',
         biome: editorSession.biome,
         mapSize: editorSession.mapSize,
         customWaterLevel: editorSession.waterLevel,
@@ -2666,7 +2830,7 @@ function bootstrap(): void {
       sound.unlock();
       const view = session?.view ?? null;
       if (!view || paused || endOverlay.isOpen()) return;
-      if (isTabletopForcedWeapon(view.selectedWeapon)) {
+      if (isTabletopForced(view)) {
         hybridCamera.setMode('tabletop');
         return;
       }
@@ -2676,7 +2840,7 @@ function bootstrap(): void {
       sound.unlock();
       const view = session?.view ?? null;
       if (!view || paused || endOverlay.isOpen()) return;
-      if (isTabletopForcedWeapon(view.selectedWeapon)) {
+      if (isTabletopForced(view)) {
         hybridCamera.setMode('tabletop');
         return;
       }
@@ -2715,6 +2879,64 @@ function bootstrap(): void {
         if (heldKeys.has('KeyF')) {
           fireReleaseSuppressed = true;
         }
+      }
+    },
+    onFortSelectBuild: (kind) => {
+      sound.unlock();
+      const view = session?.view ?? null;
+      if (
+        !session ||
+        !view ||
+        !isHumanActing() ||
+        !view.forts ||
+        view.forts.fortActionUsedThisTurn ||
+        view.activeTool !== null ||
+        view.isCharging
+      ) {
+        return;
+      }
+      enterFortPlacement({ mode: 'build', kind });
+    },
+    onFortSelectUpgrade: () => {
+      sound.unlock();
+      const view = session?.view ?? null;
+      if (
+        !session ||
+        !view ||
+        !isHumanActing() ||
+        !view.forts ||
+        view.forts.fortActionUsedThisTurn ||
+        view.activeTool !== null ||
+        view.isCharging
+      ) {
+        return;
+      }
+      enterFortPlacement({ mode: 'upgrade' });
+    },
+    onFortSelectRepair: () => {
+      sound.unlock();
+      const view = session?.view ?? null;
+      if (
+        !session ||
+        !view ||
+        !isHumanActing() ||
+        !view.forts ||
+        view.forts.fortActionUsedThisTurn ||
+        view.activeTool !== null ||
+        view.isCharging
+      ) {
+        return;
+      }
+      enterFortPlacement({ mode: 'repair' });
+    },
+    onFortCancelPlacement: () => {
+      clearFortPlacement();
+    },
+    onFortTrayToggle: (open) => {
+      if (open) {
+        hybridCamera.setMode('tabletop');
+      } else {
+        clearFortPlacement();
       }
     },
   });
@@ -2953,7 +3175,9 @@ function bootstrap(): void {
     }
 
     const placementMode = getPlacementMode();
-    if (placementMode) {
+    if (fortPlacement !== null && isHumanActing()) {
+      placementHoverHit = raycastPlacementSurface(e.clientX, e.clientY, false);
+    } else if (placementMode) {
       placementHoverHit = raycastPlacementSurface(
         e.clientX,
         e.clientY,
@@ -3017,7 +3241,9 @@ function bootstrap(): void {
     if (!session || !view || paused || endOverlay.isOpen()) return;
 
     const placementMode = getPlacementMode();
-    if (placementMode) {
+    if (fortPlacement !== null && isHumanActing()) {
+      placementHoverHit = raycastPlacementSurface(e.clientX, e.clientY, false);
+    } else if (placementMode) {
       placementHoverHit = raycastPlacementSurface(
         e.clientX,
         e.clientY,
@@ -3073,7 +3299,7 @@ function bootstrap(): void {
       hybridCamera.orbit(dx, dy);
     } else if (dragState.button === 0) {
       if (
-        placementMode === null ||
+        (placementMode === null && fortPlacement === null) ||
         (placementMode !== 'airstrike' &&
           placementMode !== 'napalm_strike' &&
           placementMode !== 'super_strike' &&
@@ -3115,6 +3341,41 @@ function bootstrap(): void {
     dragState.button = -1;
 
     const view = session?.view ?? null;
+    if (
+      wasShortLeftClick &&
+      fortPlacement !== null &&
+      isHumanActing() &&
+      session &&
+      view &&
+      view.forts &&
+      !view.forts.fortActionUsedThisTurn
+    ) {
+      const hit = raycastPlacementSurface(e.clientX, e.clientY, false) ?? placementHoverHit;
+      const teamIndex = view.getLocalTeamIndex() ?? view.activeTeamIndex;
+      const pick = pickFortTarget(hit?.point ?? null, fortPlacement, view.forts, teamIndex);
+      let ok = false;
+      if (fortPlacement.mode === 'build' && pick?.kind === 'slot') {
+        ok = session.fortBuild(pick.slot.id, fortPlacement.kind);
+      } else if (fortPlacement.mode === 'upgrade' && pick?.kind === 'building') {
+        ok = session.fortUpgrade(pick.building.id);
+      } else if (fortPlacement.mode === 'repair' && pick?.kind === 'building') {
+        ok = session.fortRepair(pick.building.id);
+      }
+      if (ok) {
+        if (session.mode === 'local') {
+          diorama.mesher.syncDirtyChunks(session.view.grid);
+        }
+        placementHoverHit = null;
+        clearFortPlacement();
+        matchHud.closeFortBuildTray();
+        const drained = session.drainEvents?.() ?? [];
+        if (drained.length > 0) {
+          processSimEvents(drained);
+        }
+      }
+      return;
+    }
+
     const placementMode = getPlacementMode();
     if (wasShortLeftClick && placementMode && session && view) {
       const hit =
@@ -3378,9 +3639,13 @@ function bootstrap(): void {
       e.preventDefault();
     }
 
-    // Handle Escape: close Arsenal drawer -> cancel active charge -> toggle pause menu (NEVER detaches Jetpack)
+    // Handle Escape: cancel Fort placement -> close Fort Build Tray -> close Arsenal drawer -> cancel active charge -> toggle pause menu (NEVER detaches Jetpack)
     if (e.code === 'Escape' && !e.repeat) {
-      if (matchHud.isArsenalDrawerOpen()) {
+      if (fortPlacement !== null) {
+        clearFortPlacement();
+      } else if (matchHud.isFortBuildTrayOpen()) {
+        matchHud.closeFortBuildTray();
+      } else if (matchHud.isArsenalDrawerOpen()) {
         matchHud.closeArsenalDrawer();
       } else if (view.isCharging && isHumanControlling()) {
         cancelActiveCharge();
@@ -3408,7 +3673,7 @@ function bootstrap(): void {
 
     // Camera controls
     if (e.code === 'KeyC') {
-      if (isTabletopForcedWeapon(view.selectedWeapon)) {
+      if (isTabletopForced(view)) {
         hybridCamera.setMode('tabletop');
       } else {
         hybridCamera.toggleMode();
@@ -3416,7 +3681,7 @@ function bootstrap(): void {
       return;
     }
     if (e.code === 'KeyV') {
-      if (isTabletopForcedWeapon(view.selectedWeapon)) {
+      if (isTabletopForced(view)) {
         hybridCamera.setMode('tabletop');
       } else {
         hybridCamera.toggleFps();
@@ -3442,7 +3707,26 @@ function bootstrap(): void {
       return;
     }
 
+    if (e.code === 'KeyB') {
+      if (
+        isHumanActing() &&
+        view.forts !== null &&
+        !view.forts.fortActionUsedThisTurn &&
+        !view.isCharging &&
+        view.activeTool === null
+      ) {
+        const opened = matchHud.toggleFortBuildTray();
+        if (opened) {
+          hybridCamera.setMode('tabletop');
+        } else {
+          clearFortPlacement();
+        }
+      }
+      return;
+    }
     if (e.code === 'Tab') {
+      clearFortPlacement();
+      matchHud.closeFortBuildTray();
       matchHud.toggleArsenalDrawer();
       return;
     }
@@ -3505,7 +3789,13 @@ function bootstrap(): void {
       session.skipTurn();
       return;
     }
-    if (e.code === 'Space' && isHumanControlling() && !matchHud.isArsenalDrawerOpen()) {
+    if (
+      e.code === 'Space' &&
+      isHumanControlling() &&
+      !matchHud.isArsenalDrawerOpen() &&
+      !matchHud.isFortBuildTrayOpen() &&
+      fortPlacement === null
+    ) {
       pendingJump = true;
     }
   });
@@ -3519,7 +3809,14 @@ function bootstrap(): void {
       fireReleaseSuppressed = false;
     }
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
-      if (wasHeld && !shiftDragged && isHumanControlling() && !matchHud.isArsenalDrawerOpen()) {
+      if (
+        wasHeld &&
+        !shiftDragged &&
+        isHumanControlling() &&
+        !matchHud.isArsenalDrawerOpen() &&
+        !matchHud.isFortBuildTrayOpen() &&
+        fortPlacement === null
+      ) {
         pendingJump = true;
       }
       shiftDragged = false;
@@ -3541,7 +3838,7 @@ function bootstrap(): void {
   // Build PlayerInput for a locally human-controlled turn
   const buildHumanInput = (activeSession: ActiveMatchSession, stepDt: number): PlayerInput => {
     const view = activeSession.view;
-    if (matchHud.isArsenalDrawerOpen()) {
+    if (matchHud.isArsenalDrawerOpen() || matchHud.isFortBuildTrayOpen()) {
       pendingJump = false;
       pendingAimDeltaYaw = 0;
       pendingAimDeltaPitch = 0;
@@ -3619,6 +3916,7 @@ function bootstrap(): void {
     pendingJump = false;
 
     const fireHeld =
+      fortPlacement === null &&
       heldKeys.has('KeyF') &&
       !fireReleaseSuppressed &&
       view.phase === 'ACTING' &&
@@ -3758,6 +4056,52 @@ function bootstrap(): void {
       syncAllUnitVisuals(elapsedTime, activeUnitOpacity, hideActiveIndicators, viewerTeam);
       effects.syncEntities(view, elapsedTime, fpsActive, viewerTeam);
 
+      // Forts placement preview & hovered building badge illumination
+      if (
+        fortPlacement !== null &&
+        (!isHumanActing() ||
+          view.forts === null ||
+          view.forts.fortActionUsedThisTurn ||
+          view.activeTool !== null ||
+          view.isCharging)
+      ) {
+        clearFortPlacement();
+      }
+      if (fortPlacement !== null && view.forts !== null) {
+        placementHoverHit = lastPointerClient
+          ? raycastPlacementSurface(lastPointerClient.x, lastPointerClient.y, false)
+          : null;
+        const fortTeam = view.getLocalTeamIndex() ?? view.activeTeamIndex;
+        const pick = pickFortTarget(
+          placementHoverHit?.point ?? null,
+          fortPlacement,
+          view.forts,
+          fortTeam,
+        );
+        if (fortPlacement.mode === 'build') {
+          hoveredFortBuildingId = null;
+          if (pick?.kind === 'slot') {
+            fortRenderer.setBuildPreview(
+              true,
+              pick.slot,
+              fortPlacement.kind,
+              true,
+              pick.bridgeTargetSlot,
+            );
+          } else {
+            fortRenderer.setBuildPreview(false, null, null, false, null);
+          }
+        } else {
+          fortRenderer.setBuildPreview(false, null, null, false, null);
+          hoveredFortBuildingId = pick?.kind === 'building' ? pick.building.id : null;
+        }
+      } else {
+        hoveredFortBuildingId = null;
+        fortRenderer.setBuildPreview(false, null, null, false, null);
+      }
+
+      fortRenderer.sync(view, elapsedTime, viewerTeam, hoveredFortBuildingId);
+
       // Unified placement previews (Airstrike / Homing Beacon / Teleport Beam)
       const placementMode = getPlacementMode();
       if (placementMode === 'airstrike' || placementMode === 'napalm_strike') {
@@ -3845,12 +4189,13 @@ function bootstrap(): void {
         effects.setSuperStrikePreview(false, null, null);
       }
 
-      if (placementMode === null) {
+      if (placementMode === null && fortPlacement === null) {
         placementHoverHit = null;
       }
 
       let homingBeaconPos: Vec3 | null = null;
       if (
+        fortPlacement === null &&
         isHumanActing() &&
         view.activeTool === null &&
         (view.selectedWeapon === 'homing' || view.selectedWeapon === 'falcon') &&
@@ -3883,6 +4228,7 @@ function bootstrap(): void {
 
       const freezeVisuals = paused && activeSession.mode === 'local';
       effects.update(freezeVisuals ? 0 : frameDt);
+      fortRenderer.update(freezeVisuals ? 0 : frameDt);
       updateDeathsAndGraves(view, freezeVisuals ? 0 : frameDt);
 
       // Live FPS Sniper target distance raycast (up to 105 voxels)

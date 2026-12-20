@@ -12,6 +12,12 @@ export interface BallRow {
   isActive: boolean;
 }
 
+export interface TeamKeepStatus {
+  hp: number;
+  alive: boolean;
+  known: boolean;
+}
+
 export interface TeamRow {
   teamIndex: number;
   name: string;
@@ -24,6 +30,8 @@ export interface TeamRow {
   balls: BallRow[];
   eliminated: boolean;
   expanded: boolean;
+  keep: TeamKeepStatus | null;
+  wonderTurnsLeft: number | null;
 }
 
 /** Last-seen ball state, keyed `${viewerTeam ?? 'all'}|${unitId}`. */
@@ -77,6 +85,35 @@ export function buildTeamPanelModel(
     }
 
     const living = balls.filter((b) => b.alive);
+    let keep: TeamKeepStatus | null = null;
+    let wonderTurnsLeft: number | null = null;
+
+    if (view.forts !== null) {
+      const keepBuilding =
+        view.forts.buildings.find((b) => b.kind === 'keep' && b.teamIndex === t) ?? null;
+      if (keepBuilding !== null) {
+        const keepVisible =
+          viewer === null ||
+          t === viewer ||
+          !keepBuilding.alive ||
+          view.fog.isPointVisible(viewer, keepBuilding.pos);
+        keep = keepVisible
+          ? {
+              hp: keepBuilding.alive ? Math.max(0, Math.ceil(keepBuilding.hp)) : 0,
+              alive: keepBuilding.alive,
+              known: true,
+            }
+          : { hp: 0, alive: true, known: false };
+      } else {
+        keep =
+          living.length === 0
+            ? { hp: 0, alive: false, known: true }
+            : { hp: 0, alive: true, known: false };
+      }
+      const rawWonder = view.forts.wonderTurnsLeftByTeam[t];
+      wonderTurnsLeft = typeof rawWonder === 'number' ? rawWonder : null;
+    }
+
     return {
       teamIndex: t,
       name: team.name,
@@ -89,6 +126,8 @@ export function buildTeamPanelModel(
       balls,
       eliminated: living.length === 0,
       expanded: !many || (expandOverrides.get(t) ?? (t === focusTeam || t === view.activeTeamIndex)),
+      keep,
+      wonderTurnsLeft,
     };
   });
 }
@@ -117,6 +156,8 @@ interface BallNodes {
 interface TeamNodes {
   block: HTMLDivElement;
   who: HTMLSpanElement;
+  keepBadge: HTMLSpanElement;
+  wonderBadge: HTMLSpanElement;
   total: HTMLSpanElement;
   caret: HTMLSpanElement | null;
   balls: BallNodes[];
@@ -151,6 +192,32 @@ export class TeamPanel {
       n.block.classList.toggle('collapsed', !row.expanded);
       if (n.caret) n.caret.textContent = row.expanded ? '▾' : '▸';
       n.who.textContent = row.controller ? `· ${row.controller}` : '';
+      if (row.keep !== null) {
+        n.keepBadge.style.display = 'inline-flex';
+        n.keepBadge.textContent = row.keep.known
+          ? row.keep.alive
+            ? `🏰 ${row.keep.hp}`
+            : '🏰 0'
+          : '🏰 ?';
+        n.keepBadge.classList.toggle('destroyed', row.keep.known && !row.keep.alive);
+        n.keepBadge.classList.toggle('fogged', !row.keep.known);
+        n.keepBadge.title = row.keep.known
+          ? row.keep.alive
+            ? `Citadel Keep: ${row.keep.hp} HP`
+            : 'Citadel Keep Destroyed'
+          : 'Enemy Keep hidden in Fog of War';
+      } else {
+        n.keepBadge.style.display = 'none';
+        n.keepBadge.textContent = '';
+      }
+      if (row.wonderTurnsLeft !== null) {
+        n.wonderBadge.style.display = 'inline-flex';
+        n.wonderBadge.textContent = `🏛️ ${row.wonderTurnsLeft}T`;
+        n.wonderBadge.title = `Grand Wonder: ${row.wonderTurnsLeft} turns to victory`;
+      } else {
+        n.wonderBadge.style.display = 'none';
+        n.wonderBadge.textContent = '';
+      }
       n.total.textContent = row.totalKnown ? `${row.total}` : `${row.total}+?`;
       row.balls.forEach((ball, j) => {
         const b = n.balls[j];
@@ -193,12 +260,16 @@ export class TeamPanel {
       const stripe = el('span', 'tp-stripe');
       stripe.style.backgroundColor = row.color;
       const who = el('span', 'tp-who');
+      const keepBadge = el('span', 'tp-keep-badge');
+      keepBadge.style.display = 'none';
+      const wonderBadge = el('span', 'tp-wonder-badge');
+      wonderBadge.style.display = 'none';
       const teamFlag = flagImg(row.flagAsset, row.flagNationId, 'tp-team-flag');
       const total = el('span', 'tp-total');
       const caret = many ? el('span', 'tp-caret') : null;
       add(head, stripe);
       if (teamFlag) head.appendChild(teamFlag);
-      add(head, el('span', 'tp-name', row.name), who, total);
+      add(head, el('span', 'tp-name', row.name), who, keepBadge, wonderBadge, total);
       if (caret) head.appendChild(caret);
 
       const roster = el('div', 'tp-roster');
@@ -221,7 +292,7 @@ export class TeamPanel {
 
       add(block, head, roster);
       this.root.appendChild(block);
-      return { block, who, total, caret, balls };
+      return { block, who, keepBadge, wonderBadge, total, caret, balls };
     });
   }
 }

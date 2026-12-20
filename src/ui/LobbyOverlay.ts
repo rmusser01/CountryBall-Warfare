@@ -21,6 +21,8 @@ import {
   MAP_SIZE_PRESETS,
   type BiomeId,
   type CpuDifficulty,
+  type FortTemplateId,
+  type GameMode,
   type IslandPreset,
   type MapSizeId,
   type NationShape,
@@ -63,6 +65,17 @@ const MAX_TEAMS = 4;
 const MIN_BALLS_PER_TEAM = 1;
 const SEED_DEBOUNCE_MS = 250;
 const COPY_RESET_MS = 1500;
+
+const GAME_MODES: ReadonlyArray<{ id: GameMode; label: string }> = [
+  { id: 'classic', label: 'Classic Skirmish' },
+  { id: 'forts', label: 'Forts Siege' },
+];
+
+const FORT_TEMPLATES: ReadonlyArray<{ id: FortTemplateId; label: string }> = [
+  { id: 'twin_citadels', label: 'Twin Citadels' },
+  { id: 'siege_causeway', label: 'Siege Causeway' },
+  { id: 'highland_bastion', label: 'Highland Bastion' },
+];
 
 const PRESETS: ReadonlyArray<{ id: IslandPreset; label: string }> = [
   { id: 'archipelago', label: 'Archipelago' },
@@ -190,6 +203,10 @@ function readFileText(
 
 function formatPresetLabel(id: IslandPreset): string {
   return PRESETS.find((p) => p.id === id)?.label ?? id;
+}
+
+function formatFortTemplateLabel(id: FortTemplateId): string {
+  return FORT_TEMPLATES.find((t) => t.id === id)?.label ?? id;
 }
 
 function formatBiomeLabel(id: BiomeId): string {
@@ -910,6 +927,37 @@ export class LobbyOverlay {
 
     const cfg = room.configSummary;
     const isCustom = room.customMapSummary !== null;
+    const isForts = cfg.gameMode === 'forts';
+
+    // Game Mode selector (Classic Skirmish vs Forts Siege)
+    const modeField = document.createElement('div');
+    modeField.className = 'setup-field';
+    const modeLabel = document.createElement('span');
+    modeLabel.className = 'setup-label';
+    modeLabel.textContent = 'Game Mode';
+    const modeGroup = document.createElement('div');
+    modeGroup.className = 'pill-group';
+    for (const item of GAME_MODES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.textContent = item.label;
+      btn.dataset.gameMode = item.id;
+      btn.classList.toggle('active', cfg.gameMode === item.id);
+      btn.addEventListener('click', (e) => {
+        blurTarget(e);
+        if (cfg.gameMode === item.id) return;
+        if (item.id === 'forts' && cfg.mapSize === 'small') {
+          this.callbacks.onUpdateConfig({ gameMode: 'forts', mapSize: 'medium' });
+        } else {
+          this.callbacks.onUpdateConfig({ gameMode: item.id });
+        }
+      });
+      modeGroup.appendChild(btn);
+    }
+    modeField.appendChild(modeLabel);
+    modeField.appendChild(modeGroup);
+    section.appendChild(modeField);
 
     // Custom Maps selector + Import .cbmap
     const customField = document.createElement('div');
@@ -1014,6 +1062,14 @@ export class LobbyOverlay {
 
     customField.appendChild(mapsList);
 
+    if (isForts) {
+      const fortsNote = document.createElement('div');
+      fortsNote.className = 'setup-forts-custom-note';
+      fortsNote.textContent =
+        'Custom maps support Classic Skirmish (Forts Editor support coming in Part 2)';
+      customField.appendChild(fortsNote);
+    }
+
     if (room.customMapSummary !== null) {
       const badge = document.createElement('div');
       badge.className = 'lobby-custom-map-badge';
@@ -1029,32 +1085,60 @@ export class LobbyOverlay {
     procFields.className = 'setup-procedural-fields';
     procFields.classList.toggle('procedural-disabled', isCustom);
 
-    // Island Preset
-    const presetField = document.createElement('div');
-    presetField.className = 'setup-field';
-    const presetLabel = document.createElement('span');
-    presetLabel.className = 'setup-label';
-    presetLabel.textContent = 'Island Preset';
-    const presetGroup = document.createElement('div');
-    presetGroup.className = 'pill-group';
-    for (const item of PRESETS) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'pill-btn';
-      btn.textContent = item.label;
-      btn.dataset.preset = item.id;
-      btn.classList.toggle('active', cfg.preset === item.id);
-      btn.disabled = isCustom;
-      btn.addEventListener('click', (e) => {
-        blurTarget(e);
-        if (isCustom || cfg.preset === item.id) return;
-        this.callbacks.onUpdateConfig({ preset: item.id });
-      });
-      presetGroup.appendChild(btn);
+    // Island Preset (Classic) or Fort Template (Forts Siege)
+    if (isForts) {
+      const fortField = document.createElement('div');
+      fortField.className = 'setup-field';
+      const fortLabel = document.createElement('span');
+      fortLabel.className = 'setup-label';
+      fortLabel.textContent = 'Fort Template';
+      const fortGroup = document.createElement('div');
+      fortGroup.className = 'pill-group';
+      for (const item of FORT_TEMPLATES) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pill-btn';
+        btn.textContent = item.label;
+        btn.dataset.fortTemplate = item.id;
+        btn.classList.toggle('active', cfg.fortTemplate === item.id);
+        btn.disabled = isCustom;
+        btn.addEventListener('click', (e) => {
+          blurTarget(e);
+          if (isCustom || cfg.fortTemplate === item.id) return;
+          this.callbacks.onUpdateConfig({ fortTemplate: item.id });
+        });
+        fortGroup.appendChild(btn);
+      }
+      fortField.appendChild(fortLabel);
+      fortField.appendChild(fortGroup);
+      procFields.appendChild(fortField);
+    } else {
+      const presetField = document.createElement('div');
+      presetField.className = 'setup-field';
+      const presetLabel = document.createElement('span');
+      presetLabel.className = 'setup-label';
+      presetLabel.textContent = 'Island Preset';
+      const presetGroup = document.createElement('div');
+      presetGroup.className = 'pill-group';
+      for (const item of PRESETS) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pill-btn';
+        btn.textContent = item.label;
+        btn.dataset.preset = item.id;
+        btn.classList.toggle('active', cfg.preset === item.id);
+        btn.disabled = isCustom;
+        btn.addEventListener('click', (e) => {
+          blurTarget(e);
+          if (isCustom || cfg.preset === item.id) return;
+          this.callbacks.onUpdateConfig({ preset: item.id });
+        });
+        presetGroup.appendChild(btn);
+      }
+      presetField.appendChild(presetLabel);
+      presetField.appendChild(presetGroup);
+      procFields.appendChild(presetField);
     }
-    presetField.appendChild(presetLabel);
-    presetField.appendChild(presetGroup);
-    procFields.appendChild(presetField);
 
     // Map Size
     const mapSizeField = document.createElement('div');
@@ -1383,17 +1467,26 @@ export class LobbyOverlay {
     const summary = document.createElement('div');
     summary.className = 'lobby-summary-list';
 
-    const rows: Array<[string, string]> = room.customMapSummary
-      ? [
-          ['Map Size', MAP_SIZE_PRESETS[room.customMapSummary.mapSize].label],
-          ['Biome', formatBiomeLabel(room.customMapSummary.biome)],
-        ]
-      : [
-          ['Island Preset', formatPresetLabel(cfg.preset)],
-          ['Map Size', MAP_SIZE_PRESETS[cfg.mapSize].label],
-          ['Biome', formatBiomeLabel(cfg.biome)],
-          ['Island Seed', cfg.seed],
-        ];
+    const isForts = cfg.gameMode === 'forts';
+    const rows: Array<[string, string]> = [
+      ['Game Mode', isForts ? 'Forts Siege' : 'Classic Skirmish'],
+    ];
+
+    if (room.customMapSummary) {
+      rows.push(
+        ['Map Size', MAP_SIZE_PRESETS[room.customMapSummary.mapSize].label],
+        ['Biome', formatBiomeLabel(room.customMapSummary.biome)],
+      );
+    } else {
+      rows.push(
+        isForts
+          ? ['Fort Arena', formatFortTemplateLabel(cfg.fortTemplate)]
+          : ['Island Preset', formatPresetLabel(cfg.preset)],
+        ['Map Size', MAP_SIZE_PRESETS[cfg.mapSize].label],
+        ['Biome', formatBiomeLabel(cfg.biome)],
+        ['Island Seed', cfg.seed],
+      );
+    }
 
     rows.push(
       ['Turn Timer', `${cfg.turnSeconds}s`],

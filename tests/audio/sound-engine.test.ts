@@ -580,3 +580,92 @@ describe('SoundEngine team sounds', () => {
     expect(state.oscillators.slice(n).filter((o) => o.type === 'triangle').length).toBe(3);
   });
 });
+
+describe('SoundEngine team clips', () => {
+  const origCtx = (globalThis as Record<string, unknown>).AudioContext;
+  const origFetch = globalThis.fetch;
+  afterEach(() => {
+    if (origCtx === undefined) delete (globalThis as Record<string, unknown>).AudioContext;
+    else (globalThis as Record<string, unknown>).AudioContext = origCtx;
+    globalThis.fetch = origFetch;
+  });
+
+  const durations: Record<string, number> = { win: 3, lose: 1 };
+  const setup = (failIds: string[] = []) => {
+    const { MockAudioContext, state } = createMockAudioContextClass();
+    (MockAudioContext.prototype as unknown as Record<string, unknown>).decodeAudioData = async (ab: ArrayBuffer) => ({
+      duration: durations[new TextDecoder().decode(ab)] ?? 1,
+    });
+    (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
+    const fetchMock = vi.fn(async (url: string) => {
+      const id = url.split('/').pop()!;
+      if (failIds.includes(id)) return { ok: false, arrayBuffer: async () => new ArrayBuffer(0) };
+      return { ok: true, arrayBuffer: async () => new TextEncoder().encode(id).buffer };
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    return { state, fetchMock, sound: new SoundEngine() };
+  };
+  const url = (id: string) => `/api/library/assets/${id}`;
+  const clipTeam = (victory?: string, loser?: string) =>
+    ({
+      nations: ['poland'],
+      victorySound: 'fanfare',
+      loserSound: 'trombone',
+      media: { victory, loser },
+    }) as unknown as TeamConfig;
+  const ended = (w: number | null): SimEvent[] => [{ type: 'MATCH_ENDED', winnerTeamIndex: w, isDraw: false }];
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  it('a clip that is not decoded yet falls back to the built-in sound', () => {
+    const { sound } = setup();
+    const v = vi.spyOn(sound, 'playVictorySound').mockImplementation(() => {});
+    vi.spyOn(sound, 'playLoserSound').mockImplementation(() => {});
+    sound.handleEvents(ended(0), [clipTeam('win', 'lose'), clipTeam()]);
+    expect(v).toHaveBeenCalledTimes(1);
+  });
+
+  it('decoded clips play instead of built-ins, deduped by url', async () => {
+    const { sound, state } = setup();
+    const v = vi.spyOn(sound, 'playVictorySound').mockImplementation(() => {});
+    const l = vi.spyOn(sound, 'playLoserSound').mockImplementation(() => {});
+    sound.preloadClips([url('win'), url('lose'), url('lose')]);
+    await flush();
+    sound.handleEvents(ended(0), [clipTeam('win'), clipTeam(undefined, 'lose'), clipTeam(undefined, 'lose')]);
+    expect(v).not.toHaveBeenCalled();
+    expect(l).not.toHaveBeenCalled();
+    expect(state.bufferSources.length).toBe(2);
+    expect(state.bufferSources[0].start.mock.calls[0][0]).toBeCloseTo(1.0);
+  });
+
+  it('losers wait for a long winner clip', async () => {
+    const { sound, state } = setup();
+    sound.preloadClips([url('win'), url('lose')]);
+    await flush();
+    sound.handleEvents(ended(0), [clipTeam('win'), clipTeam(undefined, 'lose')]);
+    expect(state.bufferSources[1].start.mock.calls[0][0]).toBeCloseTo(1.0 + 3.2);
+
+    const b = setup();
+    const l = vi.spyOn(b.sound, 'playLoserSound').mockImplementation(() => {});
+    b.sound.handleEvents(ended(0), [clipTeam(), clipTeam()]);
+    expect(l.mock.calls[0][1]).toBeCloseTo(1.6);
+  });
+
+  it('a failed clip fetch is remembered and never retried in that session', async () => {
+    const { sound, fetchMock } = setup(['bad']);
+    sound.preloadClips([url('bad')]);
+    await flush();
+    sound.preloadClips([url('bad')]);
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(sound.playClip(url('bad'))).toBe(false);
+    expect(sound.clipDuration(url('bad'))).toBeNull();
+  });
+
+  it('previewClip plays once the clip is ready', async () => {
+    const { sound, state } = setup();
+    sound.previewClip(url('win'));
+    await flush();
+    expect(state.bufferSources.length).toBe(1);
+    expect(sound.clipDuration(url('win'))).toBe(3);
+  });
+});

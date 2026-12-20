@@ -8,6 +8,7 @@ import {
   type ServerMessage,
 } from '../src/net/Protocol';
 import { GameRoom } from './GameRoom';
+import type { SavedTeam } from '../src/net/TeamLibraryFormat';
 
 const DEFAULT_MAX_ROOMS = 32;
 const DEFAULT_GRACE_MS = 60_000;
@@ -26,6 +27,7 @@ export interface RoomManagerOptions {
   heartbeatMs?: number;
   idleLobbyMs?: number;
   finishedRoomMs?: number;
+  loadLibraryTeam?: (id: string) => Promise<SavedTeam | null>;
 }
 
 interface SocketSession {
@@ -79,6 +81,7 @@ export class RoomManager {
   private readonly heartbeatMs: number;
   private readonly idleLobbyMs: number;
   private readonly finishedRoomMs: number;
+  private readonly loadLibraryTeam?: (id: string) => Promise<SavedTeam | null>;
 
   private readonly rooms = new Map<string, GameRoom>();
   private readonly sessions = new Map<WebSocket, SocketSession>();
@@ -91,6 +94,7 @@ export class RoomManager {
     this.heartbeatMs = options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
     this.idleLobbyMs = options.idleLobbyMs ?? DEFAULT_IDLE_LOBBY_MS;
     this.finishedRoomMs = options.finishedRoomMs ?? DEFAULT_FINISHED_ROOM_MS;
+    this.loadLibraryTeam = options.loadLibraryTeam;
 
     this.heartbeatInterval = setInterval(() => {
       this.runHeartbeat();
@@ -294,6 +298,7 @@ export class RoomManager {
       graceMs: this.graceMs,
       idleLobbyMs: this.idleLobbyMs,
       finishedRoomMs: this.finishedRoomMs,
+      loadLibraryTeam: this.loadLibraryTeam,
       onClose: (code) => {
         this.rooms.delete(code);
       },

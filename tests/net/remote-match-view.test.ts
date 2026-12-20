@@ -1133,6 +1133,7 @@ describe('NetworkClient', () => {
           graveStyle: 'headstone',
           victorySound: 'fanfare',
           loserSound: 'trombone',
+          media: {},
           playerId: 'p1',
         },
         {
@@ -1146,6 +1147,7 @@ describe('NetworkClient', () => {
           graveStyle: 'headstone',
           victorySound: 'fanfare',
           loserSound: 'trombone',
+          media: {},
           playerId: null,
         },
       ],

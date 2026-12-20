@@ -1,4 +1,4 @@
-import { getMiniFlagDataUrl } from '../render/FlagCanvas';
+import { safeMiniFlagUrl, teamFlagImg } from './teamMedia';
 import { getNationDef } from '../sim/game/Roster';
 import type { MatchView } from '../sim/game/Types';
 
@@ -26,14 +26,6 @@ function blurTarget(e: Event): void {
   const el = e.currentTarget as HTMLElement | null;
   if (el && typeof el.blur === 'function') {
     el.blur();
-  }
-}
-
-function safeMiniFlagUrl(nationId: string): string {
-  try {
-    return getMiniFlagDataUrl(nationId);
-  } catch {
-    return '';
   }
 }
 
@@ -223,15 +215,9 @@ export class EndOverlay {
     const banner = document.createElement('h2');
     banner.className = 'victory-banner hud-outline';
     if (winnerTeam) {
-      const flagNation = engine.config.teams[winnerTeam.index]?.nations[0];
-      const flagUrl = flagNation ? safeMiniFlagUrl(flagNation) : '';
-      if (flagUrl) {
-        const flag = document.createElement('img');
-        flag.className = 'victory-team-flag';
-        flag.src = flagUrl;
-        flag.alt = '';
-        banner.appendChild(flag);
-      }
+      const winnerCfg = engine.config.teams[winnerTeam.index];
+      const flag = winnerCfg && teamFlagImg(winnerCfg, 'victory-team-flag');
+      if (flag) banner.appendChild(flag);
       const text = document.createElement('span');
       text.textContent = `🏆 ${winnerTeam.name} WINS!`;
       banner.appendChild(text);

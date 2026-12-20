@@ -355,6 +355,182 @@ describe('UI Overlays (Task 10)', () => {
       setup.dispose();
     });
 
+    describe('team library', () => {
+      const ASSET = 'a'.repeat(64) + '.png';
+      const CLIP = 'b'.repeat(64) + '.wav';
+      const saved = (n: number) => ({
+        id: 'team_x',
+        savedBy: 'Zed',
+        savedAt: 1,
+        data: {
+          name: 'Saved <b>Crew',
+          nations: Array.from({ length: n }, () => 'poland'),
+          ballNames: ['Bolek'],
+          graveStyle: 'obelisk' as const,
+          victorySound: 'airhorn' as const,
+          loserSound: 'raspberry' as const,
+          media: { grave: ASSET, victory: CLIP },
+        },
+      });
+      const mk = (online: boolean, cb: Record<string, unknown> = {}) => {
+        const parent = new FakeElement('div');
+        const items = [saved(8)];
+        const teamLibrary = {
+          online: () => online,
+          list: () => items,
+          save: vi.fn(async () => ({ ok: true as const, id: 'team_new' })),
+          remove: vi.fn(async () => {
+            items.length = 0;
+            return { ok: true as const };
+          }),
+        };
+        const media = {
+          canRecord: true,
+          uploadPicture: vi.fn(async () => ASSET),
+          uploadClip: vi.fn(async () => CLIP),
+          record: vi.fn(async () => null),
+        };
+        const setup = new SetupOverlay(parent as unknown as HTMLElement, {
+          onPreviewChange: vi.fn(),
+          onStartMatch: vi.fn(),
+          teamLibrary,
+          media,
+          ...cb,
+        });
+        return { parent, setup, teamLibrary, media };
+      };
+      const lab = (p: FakeElement, prefix: string) =>
+        p.findAll((el) => (el.attributes['aria-label'] ?? '').startsWith(prefix));
+      const flush = () => new Promise((r) => setTimeout(r, 0));
+      const loadFirst = (p: FakeElement) => {
+        lab(p, 'Load a saved team into')[0].click();
+        p.find((el) => (el.attributes['aria-label'] ?? '').startsWith('Load team '))!.click();
+      };
+
+      it('library controls are hidden when the library is offline', () => {
+        const { parent } = mk(false);
+        expect(lab(parent, 'Load a saved team into')).toHaveLength(0);
+        expect(lab(parent, 'Save team')).toHaveLength(0);
+        expect(lab(parent, 'Upload flag picture')).toHaveLength(0);
+      });
+
+      it('saving a new card creates a team', async () => {
+        const { parent, teamLibrary } = mk(true);
+        lab(parent, 'Save team')[0].click();
+        await flush();
+        expect(teamLibrary.save).toHaveBeenCalledTimes(1);
+        const [team, id] = teamLibrary.save.mock.calls[0] as unknown as [{ graveStyle: string; media: object }, unknown];
+        expect(id).toBeUndefined();
+        expect(team.graveStyle).toBe('headstone');
+        expect(team.media).toEqual({});
+        expect(parent.find((el) => el.textContent === 'Saved ✓')).toBeDefined();
+        lab(parent, 'Save team')[0].click();
+        await flush();
+        expect((teamLibrary.save.mock.calls as unknown[][])[1][1]).toBe('team_new');
+      });
+
+      it('loading a saved team fills the card, and Save overwrites that id', async () => {
+        const { parent, setup, teamLibrary } = mk(true);
+        const before = setup.getCurrentConfig().teams[0];
+        loadFirst(parent);
+        const t = setup.getCurrentConfig().teams[0];
+        expect(t.name).toBe('Saved <b>Crew');
+        expect(t.nations).toHaveLength(8);
+        expect(t.ballNames).toEqual(['Bolek']);
+        expect([t.graveStyle, t.victorySound, t.loserSound]).toEqual(['obelisk', 'airhorn', 'raspberry']);
+        expect(t.media).toEqual({ grave: ASSET, victory: CLIP });
+        expect([t.color, t.isCpu]).toEqual([before.color, before.isCpu]);
+        lab(parent, 'Save team')[0].click();
+        await flush();
+        expect((teamLibrary.save.mock.calls as unknown[][])[0][1]).toBe('team_x');
+      });
+
+      it('loading an 8-ball team with 4 teams shows the cap note', () => {
+        const { parent } = mk(true);
+        const add = () => parent.find((el) => el.tagName === 'BUTTON' && el.textContent.includes('+ Add Team'))!.click();
+        add();
+        add();
+        loadFirst(parent);
+        expect(parent.find((el) => el.classList.contains('team-over-cap-note'))!.textContent).toBe(
+          'Only the first 6 play with 4 teams.',
+        );
+      });
+
+      it('uploading a grave picture sets media.grave and selects "Uploaded picture"; a built-in clears it', async () => {
+        const { parent, setup, media } = mk(true);
+        // first image input is the flag row, second the grave row
+        const graveInput = parent.findAll((el) => el.type === 'file' && el.accept === 'image/*')[1];
+        graveInput.files = [{ text: async () => '' }];
+        graveInput.dispatch('change');
+        await flush();
+        expect(media.uploadPicture).toHaveBeenCalledTimes(1);
+        expect(setup.getCurrentConfig().teams[0].media).toEqual({ grave: ASSET });
+        const sel = lab(parent, 'Grave style for')[0];
+        expect(sel.value).toBe('uploaded');
+        expect(sel.children.find((o) => o.value === 'uploaded')!.textContent).toBe('Uploaded picture');
+        sel.value = 'cross';
+        sel.dispatch('change');
+        expect(setup.getCurrentConfig().teams[0].media).toBeUndefined();
+        expect(sel.children.find((o) => o.value === 'uploaded')).toBeUndefined();
+      });
+
+      it('shows an upload error in the status line and previews an uploaded clip by url', async () => {
+        const onPreviewTeamSound = vi.fn();
+        const { parent, media } = mk(true, { onPreviewTeamSound });
+        media.uploadClip.mockRejectedValueOnce(new Error('That file is too big.'));
+        const clipInput = parent.findAll((el) => el.type === 'file' && el.accept === 'audio/*')[0];
+        clipInput.files = [{ text: async () => '' }];
+        clipInput.dispatch('change');
+        await flush();
+        expect(parent.find((el) => el.textContent === 'That file is too big.')).toBeDefined();
+        loadFirst(parent);
+        lab(parent, 'Preview victory sound')[0].click();
+        expect(onPreviewTeamSound).toHaveBeenCalledWith('victory', 'airhorn', `/api/library/assets/${CLIP}`);
+      });
+
+      it('a re-render during a pending upload keeps controls disabled and the status, and a Load cannot clobber it', async () => {
+        const { parent, setup, media } = mk(true);
+        let done!: (id: string) => void;
+        media.uploadPicture.mockImplementationOnce(() => new Promise<string>((r) => (done = r)));
+        const graveInput = parent.findAll((el) => el.type === 'file' && el.accept === 'image/*')[1];
+        graveInput.files = [{ text: async () => '' }];
+        graveInput.dispatch('change');
+        await flush();
+        setup.refreshTeamLibrary();
+        const upload = lab(parent, 'Upload grave picture')[0];
+        expect(upload.disabled).toBe(true);
+        expect(lab(parent, 'Load a saved team into')[0].disabled).toBe(true);
+        expect(parent.find((el) => el.textContent === 'Uploading\u2026')).toBeDefined();
+        lab(parent, 'Load a saved team into')[0].click();
+        done(ASSET);
+        await flush();
+        expect(setup.getCurrentConfig().teams[0].media).toEqual({ grave: ASSET });
+        expect(setup.getCurrentConfig().teams[0].name).not.toBe('Saved <b>Crew');
+        expect(lab(parent, 'Upload grave picture')[0].disabled).toBe(false);
+      });
+
+      it('config carries media', () => {
+        const { parent, setup } = mk(true);
+        expect(setup.getCurrentConfig().teams[0].media).toBeUndefined();
+        loadFirst(parent);
+        expect(setup.getCurrentConfig().teams[0].media).toEqual({ grave: ASSET, victory: CLIP });
+      });
+
+      it('two-click delete in the library menu', async () => {
+        const { parent, teamLibrary } = mk(true);
+        lab(parent, 'Load a saved team into')[0].click();
+        const del = lab(parent, 'Delete saved team')[0];
+        del.click();
+        expect(teamLibrary.remove).not.toHaveBeenCalled();
+        expect(del.textContent).toBe('Delete?');
+        expect(del.getAttribute('aria-label')).toBe('Confirm delete saved team Saved <b>Crew');
+        del.click();
+        await flush();
+        expect(teamLibrary.remove).toHaveBeenCalledWith('team_x');
+        expect(lab(parent, 'Load team ')).toHaveLength(0);
+      });
+    });
+
     describe('team identity', () => {
       const mk = (cb: Record<string, unknown> = {}) => {
         const parent = new FakeElement('div');
@@ -725,6 +901,14 @@ describe('UI Overlays (Task 10)', () => {
       expect(banner.textContent).toMatch(/^🏆 Allies WINS!$/);
       expect(parent.textContent).toContain('185 dmg');
       expect(parent.textContent).toContain('70 dmg (Reichtangle)');
+
+      // Uploaded flag replaces the country flag in the banner
+      const flagId = 'd'.repeat(64) + '.png';
+      engine.config.teams[0].media = { flag: flagId };
+      overlay.showMatchOver(engine);
+      expect(
+        parent.find((el) => el.classList.contains('victory-team-flag'))!.src.endsWith(`/api/library/assets/${flagId}`),
+      ).toBe(true);
 
       // Match over draw state
       engine.winnerTeamIndex = null;

@@ -44,9 +44,19 @@ interface Grave {
 export interface GraveLook {
   style: GraveStyle;
   nationId: string;
+  /** Uploaded flag picture; replaces the country flag on flag graves. */
+  flagUrl?: string;
+  /** Uploaded grave picture; overrides `style`. */
+  pictureUrl?: string;
 }
 
 const HALF = Math.PI / 2;
+
+function defaultPictureTexture(url: string, onError: () => void): THREE.Texture {
+  const tex = new THREE.TextureLoader().load(url, undefined, undefined, onError);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 
 function defaultFlagTexture(nationId: string): THREE.Texture | null {
   try {
@@ -62,6 +72,10 @@ export class GraveField {
   private readonly geos = new Map<string, THREE.BufferGeometry>();
   private readonly flagMats = new Map<string, THREE.MeshToonMaterial>();
   private readonly flagTexture: (nationId: string) => THREE.Texture | null;
+  private readonly pictureTexture: (url: string, onError: () => void) => THREE.Texture;
+  /** Textures made from asset URLs: owned here, disposed once in dispose(). */
+  private readonly urlTextures = new Map<string, THREE.Texture>();
+  private readonly urlMats = new Map<string, THREE.MeshToonMaterial[]>();
   private readonly graves = new Map<string, Grave>();
   private readonly slabGeo = this.geo('slab', () =>
     new THREE.BoxGeometry(1.1, 0.9, 0.28).translate(0, 0.45, 0),
@@ -77,9 +91,43 @@ export class GraveField {
   private readonly oliveMat = this.toon('#5a6b3a');
   private readonly plainMats = [this.mat, this.woodMat, this.moundMat, this.oliveMat];
 
-  constructor(opts: { flagTexture?: (nationId: string) => THREE.Texture | null } = {}) {
+  constructor(
+    opts: {
+      flagTexture?: (nationId: string) => THREE.Texture | null;
+      pictureTexture?: (url: string, onError: () => void) => THREE.Texture;
+    } = {},
+  ) {
     this.root.name = 'graves-root';
     this.flagTexture = opts.flagTexture ?? defaultFlagTexture;
+    this.pictureTexture = opts.pictureTexture ?? defaultPictureTexture;
+  }
+
+  /** Material showing the picture at `url`; texture and material are created once per url. */
+  private pictureMat(url: string): THREE.MeshToonMaterial {
+    const key = `url:${url}`;
+    let m = this.flagMats.get(key);
+    if (m) return m;
+    let tex = this.urlTextures.get(url);
+    if (!tex) {
+      const mats: THREE.MeshToonMaterial[] = [];
+      tex = this.pictureTexture(url, () => {
+        // Broken or missing picture: plain colour, the grave still stands
+        for (const mat of mats) {
+          mat.map = null;
+          mat.needsUpdate = true;
+        }
+      });
+      this.urlTextures.set(url, tex);
+      this.urlMats.set(url, mats);
+    }
+    m = new THREE.MeshToonMaterial({
+      map: tex,
+      side: THREE.DoubleSide,
+      gradientMap: getToonGradientMap(),
+    });
+    this.urlMats.get(url)!.push(m);
+    this.flagMats.set(key, m);
+    return m;
   }
 
   /** Shared geometry, built once on first use and disposed only in dispose(). */
@@ -110,7 +158,7 @@ export class GraveField {
   }
 
   /** Fill `obj` with the style's meshes; returns the style actually built. */
-  private build(obj: THREE.Group, look: GraveLook): GraveStyle {
+  private build(obj: THREE.Group, look: GraveLook): GraveStyle | 'picture' {
     const part = (g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0): void => {
       const mesh = new THREE.Mesh(g, m);
       mesh.position.set(x, y, z);
@@ -120,14 +168,24 @@ export class GraveField {
     };
     const box = (w: number, h: number, d: number) =>
       this.geo(`box${w}x${h}x${d}`, () => new THREE.BoxGeometry(w, h, d));
+    if (look.pictureUrl) {
+      part(box(0.12, 1.2, 0.12), this.woodMat, 0, 0.6);
+      part(box(0.8, 0.8, 0.05), this.pictureMat(look.pictureUrl), 0, 1.0);
+      return 'picture';
+    }
     switch (look.style) {
       case 'cross':
         part(box(0.18, 1.3, 0.14), this.woodMat, 0, 0.65);
         part(box(0.8, 0.16, 0.14), this.woodMat, 0, 0.9);
         return 'cross';
       case 'flag': {
-        const tex = this.flagTexture(look.nationId);
-        if (!tex) break;
+        const cloth = look.flagUrl
+          ? this.pictureMat(look.flagUrl)
+          : (() => {
+              const tex = this.flagTexture(look.nationId);
+              return tex && this.flagMat(look.nationId, tex);
+            })();
+        if (!cloth) break;
         part(
           this.geo('pole', () => new THREE.CylinderGeometry(0.04, 0.04, 1.6, 8)),
           this.mat,
@@ -136,7 +194,7 @@ export class GraveField {
         );
         part(
           this.geo('flag', () => new THREE.PlaneGeometry(0.75, 0.75)),
-          this.flagMat(look.nationId, tex),
+          cloth,
           0.4,
           1.6 - 0.375,
         );
@@ -313,6 +371,7 @@ export class GraveField {
     this.clear();
     for (const g of this.geos.values()) g.dispose();
     for (const m of [...this.plainMats, ...this.flagMats.values()]) m.dispose();
+    for (const t of this.urlTextures.values()) t.dispose();
   }
 
   private remove(unitId: string, g: Grave): void {

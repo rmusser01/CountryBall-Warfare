@@ -19,6 +19,10 @@ import {
   type VictorySoundId,
 } from '../sim/game/Types';
 import type { CustomMapMeta } from '../storage/CustomMapStore';
+import type { LibraryItem } from '../net/LibraryApi';
+import { assetUrl, type SavedTeam } from '../net/TeamLibraryFormat';
+import { buildTeamLibraryMenu } from './TeamLibraryMenu';
+import { buildTeamMediaControls, type TeamMediaDeps } from './TeamMediaControls';
 
 export interface PreviewParams {
   seed: string;
@@ -37,7 +41,24 @@ export interface SetupOverlayCallbacks {
   onEditCustomMap?: (mapId: string) => void;
   onDeleteCustomMap?: (mapId: string) => void;
   onImportCustomMapFile?: (rawJson: string) => void;
-  onPreviewTeamSound?: (kind: 'victory' | 'loser', id: VictorySoundId | LoserSoundId) => void;
+  onPreviewTeamSound?: (
+    kind: 'victory' | 'loser',
+    id: VictorySoundId | LoserSoundId,
+    clipUrl?: string,
+  ) => void;
+  teamLibrary?: {
+    online(): boolean;
+    list(): LibraryItem<SavedTeam>[];
+    save(team: SavedTeam, id?: string): Promise<{ ok: true; id: string } | { ok: false; error: string }>;
+    remove(id: string): Promise<{ ok: true } | { ok: false; error: string }>;
+  };
+  media?: Omit<TeamMediaDeps, 'onChange' | 'jobs'>;
+}
+
+function cleanBallNames(t: TeamConfig): string[] {
+  const names = (t.ballNames ?? []).map((n) => n.trim().slice(0, MAX_BALL_NAME_LEN));
+  while (names.length > 0 && names[names.length - 1] === '') names.pop();
+  return names;
 }
 
 const SEED_DEBOUNCE_MS = 250;
@@ -220,6 +241,9 @@ export class SetupOverlay {
   private selectedCustomMapId: string | null = null;
   private openPickerTeamIndex: number | null = null;
   private readonly openNamesTeams = new Set<TeamConfig>();
+  private readonly mediaJobs = new WeakMap<TeamConfig, { busy: boolean; msg: string }>();
+  private readonly openLibraryMenus = new Set<TeamConfig>();
+  private readonly libraryIds = new WeakMap<TeamConfig, string>();
   private crowdingEl!: HTMLDivElement;
   private seedDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private customMapNoticeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1265,6 +1289,14 @@ export class SetupOverlay {
       }
 
       card.appendChild(this.buildIdentityRow(team));
+      if (this.callbacks.teamLibrary?.online()) {
+        card.appendChild(this.buildLibraryRow(team));
+        if (this.callbacks.media) {
+          card.appendChild(
+            buildTeamMediaControls(team, { ...this.callbacks.media, jobs: this.mediaJobs, onChange: () => this.renderTeams() }),
+          );
+        }
+      }
 
       // Expandable nation picker grid
       if (isPickerOpen) {
@@ -1333,7 +1365,8 @@ export class SetupOverlay {
       labels: Record<T, string>,
       current: T,
       set: (v: T) => void,
-      preview?: { aria: string; fire: (v: T) => void },
+      preview?: { aria: string; fire: (v: string) => void },
+      uploaded?: { label: string; media: 'grave' | 'victory' | 'loser' },
     ): void => {
       const wrap = document.createElement('label');
       wrap.className = 'team-identity-field';
@@ -1348,8 +1381,23 @@ export class SetupOverlay {
         opt.textContent = labels[id];
         select.appendChild(opt);
       }
-      select.value = current;
-      select.addEventListener('change', () => set(select.value as T));
+      const hasUploaded = !!uploaded && !!team.media?.[uploaded.media];
+      if (uploaded && hasUploaded) {
+        const opt = document.createElement('option');
+        opt.value = 'uploaded';
+        opt.textContent = uploaded.label;
+        select.appendChild(opt);
+      }
+      select.value = hasUploaded ? 'uploaded' : current;
+      select.addEventListener('change', () => {
+        if (select.value === 'uploaded') return;
+        if (uploaded && team.media?.[uploaded.media]) {
+          delete team.media[uploaded.media];
+          const opt = Array.from(select.children).find((o) => (o as HTMLOptionElement).value === 'uploaded');
+          if (opt) select.removeChild(opt);
+        }
+        set(select.value as T);
+      });
       wrap.appendChild(text);
       wrap.appendChild(select);
       if (preview) {
@@ -1360,7 +1408,7 @@ export class SetupOverlay {
         btn.setAttribute('aria-label', preview.aria);
         btn.addEventListener('click', (e) => {
           blurTarget(e);
-          preview.fire(select.value as T);
+          preview.fire(select.value);
         });
         wrap.appendChild(btn);
       }
@@ -1368,14 +1416,109 @@ export class SetupOverlay {
     };
     field('Grave', 'Grave style', GRAVE_STYLES, GRAVE_LABELS, team.graveStyle ?? 'headstone', (v) => {
       team.graveStyle = v;
-    });
+    }, undefined, { label: 'Uploaded picture', media: 'grave' });
     field('Win', 'Victory sound', VICTORY_SOUNDS, VICTORY_LABELS, team.victorySound ?? 'fanfare', (v) => {
       team.victorySound = v;
-    }, { aria: 'Preview victory sound', fire: (v) => this.callbacks.onPreviewTeamSound?.('victory', v) });
+    }, { aria: 'Preview victory sound', fire: (v) => this.previewClipOrBuiltIn('victory', v, team) },
+    { label: 'Uploaded clip', media: 'victory' });
     field('Lose', 'Loser sound', LOSER_SOUNDS, LOSER_LABELS, team.loserSound ?? 'trombone', (v) => {
       team.loserSound = v;
-    }, { aria: 'Preview loser sound', fire: (v) => this.callbacks.onPreviewTeamSound?.('loser', v) });
+    }, { aria: 'Preview loser sound', fire: (v) => this.previewClipOrBuiltIn('loser', v, team) },
+    { label: 'Uploaded clip', media: 'loser' });
     return row;
+  }
+
+  private previewClipOrBuiltIn(kind: 'victory' | 'loser', v: string, team: TeamConfig): void {
+    if (v !== 'uploaded') {
+      this.callbacks.onPreviewTeamSound?.(kind, v as VictorySoundId | LoserSoundId);
+      return;
+    }
+    const clip = team.media?.[kind];
+    const builtIn = kind === 'victory' ? team.victorySound ?? 'fanfare' : team.loserSound ?? 'trombone';
+    if (clip) this.callbacks.onPreviewTeamSound?.(kind, builtIn, assetUrl(clip));
+  }
+
+  /** Re-render the team cards (call after the team library has refreshed). */
+  refreshTeamLibrary(): void {
+    this.renderTeams();
+  }
+
+  private buildLibraryRow(team: TeamConfig): HTMLElement {
+    const lib = this.callbacks.teamLibrary!;
+    const wrap = document.createElement('div');
+    wrap.className = 'team-library-actions';
+    const status = document.createElement('span');
+    status.className = 'team-library-status';
+    const mk = (label: string, aria: string, onClick: () => void): HTMLButtonElement => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn btn-sm';
+      b.textContent = label;
+      b.setAttribute('aria-label', `${aria} ${team.name}`);
+      b.addEventListener('click', (e) => {
+        blurTarget(e);
+        onClick();
+      });
+      wrap.appendChild(b);
+      return b;
+    };
+    const load = mk('\uD83D\uDCDA Load', 'Load a saved team into', () => {
+      if (this.openLibraryMenus.has(team)) this.openLibraryMenus.delete(team);
+      else this.openLibraryMenus.add(team);
+      this.renderTeams();
+    });
+    load.disabled = !!this.mediaJobs.get(team)?.busy;
+    const save = mk('\uD83D\uDCBE Save', 'Save team', () => {
+      save.disabled = true;
+      status.textContent = 'Saving\u2026';
+      const saved: SavedTeam = {
+        name: team.name.trim() || 'Team',
+        nations: [...team.nations],
+        ballNames: cleanBallNames(team),
+        graveStyle: team.graveStyle ?? 'headstone',
+        victorySound: team.victorySound ?? 'fanfare',
+        loserSound: team.loserSound ?? 'trombone',
+        media: { ...(team.media ?? {}) },
+      };
+      void lib
+        .save(saved, this.libraryIds.get(team))
+        .then((r) => {
+          if (r.ok) this.libraryIds.set(team, r.id);
+          status.textContent = r.ok ? 'Saved \u2713' : r.error;
+        })
+        .catch((e: unknown) => {
+          status.textContent = e instanceof Error ? e.message : 'Save failed.';
+        })
+        .finally(() => {
+          save.disabled = false;
+        });
+    });
+    wrap.appendChild(status);
+    if (this.openLibraryMenus.has(team)) {
+      wrap.appendChild(
+        buildTeamLibraryMenu({
+          items: lib.list(),
+          onPick: (id) => {
+            const d = lib.list().find((i) => i.id === id)?.data;
+            if (!d) return;
+            team.name = d.name;
+            team.nations = [...d.nations];
+            team.ballNames = [...d.ballNames];
+            team.graveStyle = d.graveStyle;
+            team.victorySound = d.victorySound;
+            team.loserSound = d.loserSound;
+            team.media = { ...d.media };
+            this.libraryIds.set(team, id);
+            this.openLibraryMenus.delete(team);
+            this.renderTeams();
+          },
+          onDelete: (id) => {
+            void lib.remove(id).finally(() => this.renderTeams());
+          },
+        }),
+      );
+    }
+    return wrap;
   }
 
   private updateCrowding(): void {
@@ -1447,8 +1590,7 @@ export class SetupOverlay {
       fogOfWar: this.fogOfWar,
       fogVisionRadius: this.fogVisionRadius,
       teams: this.teams.map((t, idx) => {
-        const names = (t.ballNames ?? []).map((n) => n.trim().slice(0, MAX_BALL_NAME_LEN));
-        while (names.length > 0 && names[names.length - 1] === '') names.pop();
+        const names = cleanBallNames(t);
         return capTeamRoster(
           {
             name: t.name.trim() || `Team ${idx + 1}`,
@@ -1460,6 +1602,7 @@ export class SetupOverlay {
             graveStyle: t.graveStyle ?? 'headstone',
             victorySound: t.victorySound ?? 'fanfare',
             loserSound: t.loserSound ?? 'trombone',
+            ...(t.media && Object.keys(t.media).length > 0 ? { media: { ...t.media } } : {}),
           },
           this.teams.length,
         );

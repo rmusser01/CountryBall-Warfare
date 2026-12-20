@@ -7,8 +7,11 @@ import {
   VICTORY_SOUNDS,
   type GraveStyle,
   type LoserSoundId,
+  type TeamMedia,
   type VictorySoundId,
 } from '../sim/game/Types';
+import { LIBRARY_ID_RE } from './LibraryApi';
+import { cleanMedia } from './TeamLibraryFormat';
 import type {
   ActiveToolState,
   BiomeId,
@@ -100,6 +103,7 @@ export interface RoomTeamSlotState {
   graveStyle: GraveStyle;
   victorySound: VictorySoundId;
   loserSound: LoserSoundId;
+  media: TeamMedia;
   playerId: string | null;
 }
 
@@ -110,6 +114,7 @@ export interface TeamIdentityPatch {
   graveStyle: GraveStyle;
   victorySound: VictorySoundId;
   loserSound: LoserSoundId;
+  media: TeamMedia;
 }
 
 export interface RoomPlayerPublicState {
@@ -243,6 +248,7 @@ export type ClientMessage =
   | { type: 'set_custom_map'; mapJson: string | null }
   | { type: 'select_team'; teamIndex: number }
   | ({ type: 'update_team_roster' } & Partial<TeamIdentityPatch>)
+  | { type: 'load_library_team'; teamId: string }
   | { type: 'set_ready'; ready: boolean }
   | { type: 'kick_player'; playerId: string }
   | { type: 'start_match' }
@@ -727,7 +733,18 @@ export function parseClientMessage(
         if (!isLoserSound(obj.loserSound)) return { ok: false, error: 'Invalid loser sound' };
         msg.loserSound = obj.loserSound;
       }
+      if (obj.media !== undefined) {
+        if (!isRecord(obj.media)) return { ok: false, error: 'Invalid media' };
+        msg.media = cleanMedia(obj.media);
+      }
       return { ok: true, msg };
+    }
+
+    case 'load_library_team': {
+      if (typeof obj.teamId !== 'string' || !LIBRARY_ID_RE.test(obj.teamId)) {
+        return { ok: false, error: 'Invalid teamId' };
+      }
+      return { ok: true, msg: { type: 'load_library_team', teamId: obj.teamId } };
     }
 
     case 'set_ready': {
@@ -865,6 +882,8 @@ function validateRoomStatePayload(obj: Record<string, unknown>): obj is Record<s
     ) {
       return false;
     }
+    // Older servers send no media; unchecked values are dropped.
+    slot.media = cleanMedia(slot.media);
   }
 
   if (!Array.isArray(obj.players)) return false;
@@ -940,6 +959,8 @@ function validateMatchConfig(raw: unknown): raw is MatchConfig {
     ) {
       return false;
     }
+    // Lenient: bad media never refuses a match, it just falls back to the built-ins.
+    team.media = cleanMedia(team.media);
   }
   return true;
 }

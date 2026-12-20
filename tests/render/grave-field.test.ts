@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   DEATH_EYES_SECONDS,
   GHOST_SECONDS,
@@ -231,6 +231,52 @@ describe('GraveField', () => {
       });
       f.dispose();
       expect(n).toBe(0);
+    });
+  });
+
+  describe('uploaded pictures', () => {
+    const tex = () => {
+      const t = new THREE.Texture();
+      const spy = vi.spyOn(t, 'dispose');
+      return { t, spy };
+    };
+
+    it('picture grave builds a post and board with the picture texture, disposed with the field', () => {
+      const { t, spy } = tex();
+      const f = new GraveField({ pictureTexture: () => t });
+      f.add('u', { x: 40.5, y: 18, z: 40.5 }, flatGrid(16), 6, false, {
+        style: 'cross',
+        nationId: 'poland',
+        pictureUrl: '/api/library/assets/x.png',
+      });
+      const obj = f.root.children[0];
+      expect(obj.userData.style).toBe('picture');
+      const mats = (obj.children as THREE.Mesh[]).map((m) => m.material as THREE.MeshToonMaterial);
+      expect(mats.some((m) => m.map === t && m.side === THREE.DoubleSide)).toBe(true);
+      f.add('v', { x: 50.5, y: 18, z: 40.5 }, flatGrid(16), 6, false, {
+        style: 'cross',
+        nationId: 'poland',
+        pictureUrl: '/api/library/assets/x.png',
+      });
+      f.dispose();
+      expect(spy).toHaveBeenCalledTimes(1);
+    });
+
+    it('planted flag uses the team flag url when set', () => {
+      const { t } = tex();
+      const flagTexture = vi.fn(() => null);
+      const f = new GraveField({ flagTexture, pictureTexture: () => t });
+      f.add('u', { x: 40.5, y: 18, z: 40.5 }, flatGrid(16), 6, false, {
+        style: 'flag',
+        nationId: 'poland',
+        flagUrl: '/api/library/assets/f.png',
+      });
+      const obj = f.root.children[0];
+      expect(obj.userData.style).toBe('flag');
+      const mats = (obj.children as THREE.Mesh[]).map((m) => m.material as THREE.MeshToonMaterial);
+      expect(mats.some((m) => m.map === t)).toBe(true);
+      expect(flagTexture).not.toHaveBeenCalled();
+      f.dispose();
     });
   });
 });

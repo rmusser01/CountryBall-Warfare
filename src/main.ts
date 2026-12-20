@@ -18,7 +18,7 @@ import { DioramaScene } from './render/DioramaScene';
 import { EditorRenderer } from './render/EditorRenderer';
 import { EffectsRenderer } from './render/EffectsRenderer';
 import { getFlagPalette } from './render/FlagCanvas';
-import { DEATH_EYES_SECONDS, GraveField } from './render/GraveField';
+import { DEATH_EYES_SECONDS, GraveField, type GraveLook } from './render/GraveField';
 import { HybridCamera } from './render/HybridCamera';
 import { RenderInterpolator } from './render/RenderInterpolator';
 import { NameplateSprite } from './render/NameplateSprite';
@@ -38,6 +38,7 @@ import {
   type MatchView,
   type PlayerInput,
   type SimEvent,
+  type TeamConfig,
   type LoserSoundId,
   type Vec3,
   type VictorySoundId,
@@ -49,7 +50,13 @@ import { generateIsland } from './sim/voxel/IslandGenerator';
 import { hasRoofOverhead, VoxelGrid } from './sim/voxel/VoxelGrid';
 import { CustomMapStore, generateMapId, slugifyMapName } from './storage/CustomMapStore';
 import { MapLibrary } from './storage/MapLibrary';
+import { TeamLibrary } from './storage/TeamLibrary';
+import { prepareClip, recordClip, canRecord } from './audio/ClipPrep';
+import { preparePicture } from './ui/PicturePrep';
 import { loadPlayerName } from './storage/PlayerName';
+import { loadShowOthersMedia, saveShowOthersMedia } from './storage/MediaPrefs';
+import { visibleMedia } from './ui/teamMedia';
+import { assetUrl } from './net/TeamLibraryFormat';
 import { EditorDraftStore, UNSAVED_DRAFT_ID } from './storage/EditorDraftStore';
 import { EditorOverlay } from './ui/EditorOverlay';
 import { EndOverlay } from './ui/EndOverlay';
@@ -185,6 +192,15 @@ interface DragState {
   shift: boolean;
 }
 
+function graveLook(team: TeamConfig | undefined, nationId: string): GraveLook {
+  return {
+    style: team?.graveStyle ?? 'headstone',
+    nationId,
+    ...(team?.media?.grave && { pictureUrl: assetUrl(team.media.grave) }),
+    ...(team?.media?.flag && { flagUrl: assetUrl(team.media.flag) }),
+  };
+}
+
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
@@ -246,6 +262,12 @@ function bootstrap(): void {
     local: customMapStore,
     savedBy: () => loadPlayerName() ?? 'Commander',
   });
+  const teamLibrary = new TeamLibrary({ savedBy: () => loadPlayerName() ?? 'Commander' });
+  const uploadAsset = async (blob: Blob, type: 'image/png' | 'audio/wav'): Promise<string> => {
+    const r = await teamLibrary.uploadAsset(blob, type);
+    if (!r.ok) throw new Error(r.error);
+    return r.id;
+  };
   const draftStore = new EditorDraftStore();
 
   // Mode & world/editor/match state
@@ -654,6 +676,10 @@ function bootstrap(): void {
   const refreshLibraryFor = (mode: AppMode): void => {
     const selectedBefore = selectedSetupCustomMapId;
     const updatedBefore = mapLibrary.listMaps().find((m) => m.id === selectedBefore)?.updatedAt;
+    void teamLibrary.refresh().then(() => {
+      if (mode === 'setup' && appMode === 'setup') setupOverlay.refreshTeamLibrary();
+      if (mode === 'lobby' && appMode === 'lobby') lobbyOverlay.refreshTeamLibrary();
+    });
     void mapLibrary.refresh().then(() => {
       if (appMode !== mode) return;
       if (mode === 'lobby') {
@@ -1373,7 +1399,7 @@ function bootstrap(): void {
       const teamColor = (unit && view.teams[unit.teamIndex]?.color) || '#ffffff';
       effects.spawnDeathPoofVfx(anim.pos, palette.length > 0 ? palette : [teamColor, '#ffffff']);
       sound.playDeathPoof();
-      if (!graveField.add(unitId, anim.pos, view.grid, view.waterLevel, true, unit && { style: view.config.teams[unit.teamIndex]?.graveStyle ?? 'headstone', nationId: unit.nationId })) {
+      if (!graveField.add(unitId, anim.pos, view.grid, view.waterLevel, true, unit && graveLook(view.config.teams[unit.teamIndex], unit.nationId))) {
         effects.spawnGhostVfx(surfacePos(anim.pos, view.waterLevel));
       }
     }
@@ -1387,7 +1413,7 @@ function bootstrap(): void {
         !graveField.has(unit.id) &&
         (viewer === null || view.fog.isPointVisible(viewer, unit.pos))
       ) {
-        graveField.add(unit.id, unit.pos, view.grid, view.waterLevel, false, { style: view.config.teams[unit.teamIndex]?.graveStyle ?? 'headstone', nationId: unit.nationId });
+        graveField.add(unit.id, unit.pos, view.grid, view.waterLevel, false, graveLook(view.config.teams[unit.teamIndex], unit.nationId));
         // Handled once, so a grave knocked away and sunk does not pop back at the death spot
         deathAnims.set(unit.id, { t: DEATH_EYES_SECONDS, drowned: false, poofed: true, pos: { ...unit.pos } });
       }
@@ -1796,6 +1822,15 @@ function bootstrap(): void {
     );
   };
 
+  const preloadTeamClips = (teams: readonly TeamConfig[]): void => {
+    const urls: string[] = [];
+    for (const t of teams) {
+      if (t.media?.victory) urls.push(assetUrl(t.media.victory));
+      if (t.media?.loser) urls.push(assetUrl(t.media.loser));
+    }
+    sound.preloadClips(urls);
+  };
+
   const startMatch = (config: MatchConfig, customGrid?: VoxelGrid): void => {
     cancelSilentAutoRejoin();
     sound.unlock();
@@ -1807,6 +1842,7 @@ function bootstrap(): void {
 
     const safeConfig = cloneMatchConfig(config);
     lastMatchConfig = safeConfig;
+    preloadTeamClips(safeConfig.teams);
 
     // Board & voxel grid handoff (custom map clone vs zero-stutter Setup preview reuse)
     const preset = ensureBoardSize(safeConfig.mapSize, safeConfig.customWaterLevel);
@@ -1864,7 +1900,12 @@ function bootstrap(): void {
     previewGridDirty = true;
 
     const remoteView = new RemoteMatchView();
-    remoteView.applyMatchInit(init);
+    const shownTeams = visibleMedia(init.config.teams, init.localTeamIndex, loadShowOthersMedia());
+    preloadTeamClips(shownTeams);
+    remoteView.applyMatchInit({
+      ...init,
+      config: { ...init.config, teams: shownTeams },
+    });
     onlineRemoteView = remoteView;
     session = new OnlineMatchSession(networkClient, remoteView);
 
@@ -2100,9 +2141,25 @@ function bootstrap(): void {
 
   // UI Overlays
   const setupOverlay = new SetupOverlay(appRoot, {
-    onPreviewTeamSound: (kind, id) => {
+    teamLibrary: {
+      online: () => teamLibrary.online,
+      list: () => teamLibrary.list(),
+      save: (t, id) => teamLibrary.save(t, id),
+      remove: (id) => teamLibrary.remove(id),
+    },
+    media: {
+      canRecord: canRecord(),
+      uploadPicture: async (f) => uploadAsset(await preparePicture(f), 'image/png'),
+      uploadClip: async (b) => uploadAsset(await prepareClip(b), 'audio/wav'),
+      record: async () => {
+        const b = await recordClip();
+        return b.size ? b : null;
+      },
+    },
+    onPreviewTeamSound: (kind, id, clipUrl) => {
       sound.unlock();
-      if (kind === 'victory') sound.playVictorySound(id as VictorySoundId);
+      if (clipUrl) sound.previewClip(clipUrl);
+      else if (kind === 'victory') sound.playVictorySound(id as VictorySoundId);
       else sound.playLoserSound(id as LoserSoundId);
     },
     onPreviewChange: (params) => {
@@ -2313,9 +2370,18 @@ function bootstrap(): void {
     onUpdateTeamRoster: (patch) => {
       networkClient.send({ type: 'update_team_roster', ...patch });
     },
-    onPreviewTeamSound: (kind, id) => {
+    onLoadLibraryTeam: (teamId) => {
+      networkClient.send({ type: 'load_library_team', teamId });
+    },
+    teamLibraryItems: () => teamLibrary.list(),
+    onShowOthersMediaChange: (show) => {
+      saveShowOthersMedia(show);
+      lobbyOverlay.setShowOthersMedia(show);
+    },
+    onPreviewTeamSound: (kind, id, clipUrl) => {
       sound.unlock();
-      if (kind === 'victory') sound.playVictorySound(id as VictorySoundId);
+      if (clipUrl) sound.previewClip(clipUrl);
+      else if (kind === 'victory') sound.playVictorySound(id as VictorySoundId);
       else sound.playLoserSound(id as LoserSoundId);
     },
     onSetReady: (ready) => {
@@ -2346,6 +2412,7 @@ function bootstrap(): void {
       returnToSetup();
     },
   });
+  lobbyOverlay.setShowOthersMedia(loadShowOthersMedia());
 
   const editorOverlay = new EditorOverlay(appRoot, {
     onNameChange: (name) => {

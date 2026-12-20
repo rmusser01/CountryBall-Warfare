@@ -32,6 +32,10 @@ import {
 } from '../sim/game/Types';
 import type { CustomMapMeta } from '../storage/CustomMapStore';
 import { loadPlayerName, savePlayerName } from '../storage/PlayerName';
+import type { LibraryItem } from '../net/LibraryApi';
+import { assetUrl, type SavedTeam } from '../net/TeamLibraryFormat';
+import { buildTeamLibraryMenu } from './TeamLibraryMenu';
+import { flagImg } from './teamMedia';
 
 export interface LobbyOverlayCallbacks {
   onCreateRoom: (playerName: string, serverUrl?: string) => void;
@@ -42,7 +46,11 @@ export interface LobbyOverlayCallbacks {
   onImportCustomMapFile: (rawJson: string) => void;
   onSelectTeam: (teamIndex: number) => void;
   onUpdateTeamRoster: (patch: TeamIdentityPatch) => void;
-  onPreviewTeamSound?: (kind: 'victory' | 'loser', id: VictorySoundId | LoserSoundId) => void;
+  onPreviewTeamSound?: (kind: 'victory' | 'loser', id: VictorySoundId | LoserSoundId, clipUrl?: string) => void;
+  /** Ask the server to copy a saved team into our own slot. */
+  onLoadLibraryTeam?: (teamId: string) => void;
+  teamLibraryItems?: () => LibraryItem<SavedTeam>[];
+  onShowOthersMediaChange?: (show: boolean) => void;
   onSetReady: (ready: boolean) => void;
   onKickPlayer: (playerId: string) => void;
   onStartMatch: () => void;
@@ -274,6 +282,8 @@ export class LobbyOverlay {
   /** Pending ball-name edits keyed `${teamIndex}:${ballIndex}`; dropped when the server's roster changes. */
   private ballNameDrafts = new Map<string, string>();
   private openNamesTeams = new Set<number>();
+  private showOthersMedia = true;
+  private openLibraryMenuTeam: number | null = null;
 
   private statusEl: HTMLDivElement | null = null;
   private joinCodeInput: HTMLInputElement | null = null;
@@ -333,6 +343,16 @@ export class LobbyOverlay {
     if (this.room !== null) {
       this.render();
     }
+  }
+
+  setShowOthersMedia(show: boolean): void {
+    this.showOthersMedia = show;
+    if (this.room !== null) this.render();
+  }
+
+  /** Saved teams arrived: redraw so the Load button appears. */
+  refreshTeamLibrary(): void {
+    if (this.room !== null) this.render();
   }
 
   syncRoomState(room: RoomStatePayload | null, localPlayerId: string | null): void {
@@ -487,6 +507,7 @@ export class LobbyOverlay {
       nations,
       ballNames: nations.map((_, i) => (raw[i] ?? '').trim().slice(0, MAX_BALL_NAME_LEN)),
       graveStyle: overrides.graveStyle ?? slot.graveStyle,
+      media: overrides.media ?? slot.media,
       victorySound: overrides.victorySound ?? slot.victorySound,
       loserSound: overrides.loserSound ?? slot.loserSound,
     };
@@ -767,6 +788,21 @@ export class LobbyOverlay {
     roomBarLeft.appendChild(copyCodeBtn);
     roomBarLeft.appendChild(copyLinkBtn);
     roomBarLeft.appendChild(statusPill);
+
+    const showOthersLabel = document.createElement('label');
+    showOthersLabel.className = 'lobby-show-others';
+    const showOthersBox = document.createElement('input');
+    showOthersBox.type = 'checkbox';
+    showOthersBox.checked = this.showOthersMedia;
+    showOthersBox.setAttribute('aria-label', "Show other players' pictures and sounds");
+    showOthersBox.addEventListener('change', () => {
+      this.callbacks.onShowOthersMediaChange?.(showOthersBox.checked);
+    });
+    const showOthersText = document.createElement('span');
+    showOthersText.textContent = "Show other players' pictures and sounds";
+    showOthersLabel.appendChild(showOthersBox);
+    showOthersLabel.appendChild(showOthersText);
+    roomBarLeft.appendChild(showOthersLabel);
 
     const leaveBtn = document.createElement('button');
     leaveBtn.type = 'button';
@@ -1409,14 +1445,8 @@ export class LobbyOverlay {
       colorDot.style.backgroundColor = slot.color;
       cardHead.appendChild(colorDot);
 
-      const headFlag = slot.nations[0] ? safeMiniFlagUrl(slot.nations[0]) : '';
-      if (headFlag) {
-        const img = document.createElement('img');
-        img.className = 'tp-team-flag';
-        img.src = headFlag;
-        img.alt = '';
-        cardHead.appendChild(img);
-      }
+      const headFlag = flagImg(this.shownMedia(slot, isOwnSlot).flag, slot.nations[0], 'tp-team-flag');
+      if (headFlag) cardHead.appendChild(headFlag);
 
       let teamNameInput: HTMLInputElement | null = null;
       if (isOwnSlot) {
@@ -1680,6 +1710,7 @@ export class LobbyOverlay {
       }
 
       card.appendChild(isOwnSlot ? this.buildIdentityRow(slot) : this.buildIdentityLine(slot));
+      if (isOwnSlot && slot.kind === 'human') this.appendLibraryLoader(card, slot);
 
       // Expandable nation picker grid (own slot only)
       if (isOwnSlot && this.openPickerTeamIndex === slot.teamIndex) {
@@ -1755,8 +1786,47 @@ export class LobbyOverlay {
   private buildIdentityLine(slot: RoomTeamSlotState): HTMLDivElement {
     const line = document.createElement('div');
     line.className = 'lobby-team-identity';
-    line.textContent = `${GRAVE_LABELS[slot.graveStyle]} \u00B7 ${VICTORY_LABELS[slot.victorySound]} / ${LOSER_LABELS[slot.loserSound]}`;
+    const m = this.shownMedia(slot, false);
+    const grave = m.grave ? 'Uploaded picture' : GRAVE_LABELS[slot.graveStyle];
+    const win = m.victory ? 'Uploaded clip' : VICTORY_LABELS[slot.victorySound];
+    const lose = m.loser ? 'Uploaded clip' : LOSER_LABELS[slot.loserSound];
+    line.textContent = `${grave} \u00B7 ${win} / ${lose}`;
     return line;
+  }
+
+  /** Display only: other players' media is blanked when hidden; room state is never touched. */
+  private shownMedia(slot: RoomTeamSlotState, isOwnSlot: boolean): RoomTeamSlotState['media'] {
+    return isOwnSlot || this.showOthersMedia ? slot.media : {};
+  }
+
+  private appendLibraryLoader(card: HTMLElement, slot: RoomTeamSlotState): void {
+    const items = this.callbacks.teamLibraryItems?.() ?? [];
+    if (items.length === 0 || !this.callbacks.onLoadLibraryTeam) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-sm lobby-load-team-btn';
+    btn.textContent = '\u{1F4DA} Load saved team';
+    btn.addEventListener('click', (e) => {
+      blurTarget(e);
+      this.openLibraryMenuTeam = this.openLibraryMenuTeam === slot.teamIndex ? null : slot.teamIndex;
+      this.render();
+    });
+    card.appendChild(btn);
+    if (this.openLibraryMenuTeam === slot.teamIndex) {
+      card.appendChild(
+        buildTeamLibraryMenu({
+          // Hidden pictures stay hidden here too: show the country flag, leave the library's own items alone.
+          items: this.showOthersMedia
+            ? items
+            : items.map((it) => ({ ...it, data: { ...it.data, media: { ...it.data.media, flag: undefined } } })),
+          onPick: (id) => {
+            this.openLibraryMenuTeam = null;
+            this.callbacks.onLoadLibraryTeam?.(id);
+            this.render();
+          },
+        }),
+      );
+    }
   }
 
   private buildIdentityRow(slot: RoomTeamSlotState): HTMLDivElement {
@@ -1771,6 +1841,7 @@ export class LobbyOverlay {
       key: 'graveStyle' | 'victorySound' | 'loserSound',
       previewAria?: string,
       kind?: 'victory' | 'loser',
+      uploaded?: { label: string; media: 'grave' | 'victory' | 'loser' },
     ): void => {
       const wrap = document.createElement('label');
       wrap.className = 'team-identity-field';
@@ -1786,9 +1857,19 @@ export class LobbyOverlay {
         opt.textContent = labels[id];
         select.appendChild(opt);
       }
-      select.value = current;
+      const hasUploaded = !!uploaded && !!slot.media[uploaded.media];
+      if (uploaded && hasUploaded) {
+        const opt = document.createElement('option');
+        opt.value = 'uploaded';
+        opt.textContent = uploaded.label;
+        select.appendChild(opt);
+      }
+      select.value = hasUploaded ? 'uploaded' : current;
       select.addEventListener('change', () => {
-        this.callbacks.onUpdateTeamRoster(this.buildPatch(slot, { [key]: select.value }));
+        if (select.value === 'uploaded') return;
+        const media = { ...slot.media };
+        if (uploaded) delete media[uploaded.media];
+        this.callbacks.onUpdateTeamRoster(this.buildPatch(slot, { [key]: select.value, media }));
       });
       wrap.appendChild(text);
       wrap.appendChild(select);
@@ -1800,15 +1881,21 @@ export class LobbyOverlay {
         btn.setAttribute('aria-label', previewAria);
         btn.addEventListener('click', (e) => {
           blurTarget(e);
+          if (select.value === 'uploaded') {
+            const clip = slot.media[kind];
+            const builtIn = kind === 'victory' ? slot.victorySound : slot.loserSound;
+            if (clip) this.callbacks.onPreviewTeamSound?.(kind, builtIn, assetUrl(clip));
+            return;
+          }
           this.callbacks.onPreviewTeamSound?.(kind, select.value as VictorySoundId | LoserSoundId);
         });
         wrap.appendChild(btn);
       }
       row.appendChild(wrap);
     };
-    field('Grave', 'Grave style', GRAVE_STYLES, GRAVE_LABELS, slot.graveStyle, 'graveStyle');
-    field('Win', 'Victory sound', VICTORY_SOUNDS, VICTORY_LABELS, slot.victorySound, 'victorySound', 'Preview victory sound', 'victory');
-    field('Lose', 'Loser sound', LOSER_SOUNDS, LOSER_LABELS, slot.loserSound, 'loserSound', 'Preview loser sound', 'loser');
+    field('Grave', 'Grave style', GRAVE_STYLES, GRAVE_LABELS, slot.graveStyle, 'graveStyle', undefined, undefined, { label: 'Uploaded picture', media: 'grave' });
+    field('Win', 'Victory sound', VICTORY_SOUNDS, VICTORY_LABELS, slot.victorySound, 'victorySound', 'Preview victory sound', 'victory', { label: 'Uploaded clip', media: 'victory' });
+    field('Lose', 'Loser sound', LOSER_SOUNDS, LOSER_LABELS, slot.loserSound, 'loserSound', 'Preview loser sound', 'loser', { label: 'Uploaded clip', media: 'loser' });
     return row;
   }
 }

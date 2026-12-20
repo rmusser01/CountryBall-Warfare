@@ -1,3 +1,4 @@
+import type { SavedTeam } from '../src/net/TeamLibraryFormat';
 import crypto from 'node:crypto';
 import WebSocket from 'ws';
 import {
@@ -125,6 +126,8 @@ export interface GameRoomOptions {
   idleLobbyMs?: number;
   finishedRoomMs?: number;
   onClose?: (roomCode: string) => void;
+  /** Resolves a saved team from the server's own library; null = not found. */
+  loadLibraryTeam?: (id: string) => Promise<SavedTeam | null>;
 }
 
 export type JoinRoomResult =
@@ -182,6 +185,7 @@ function createDefaultSlot(
     graveStyle: 'headstone',
     victorySound: 'fanfare',
     loserSound: 'trombone',
+    media: {},
     playerId: null,
   };
 }
@@ -197,6 +201,7 @@ export class GameRoom {
   private readonly graceMs: number;
   private readonly idleLobbyMs: number;
   private readonly finishedRoomMs: number;
+  private readonly loadLibraryTeam?: (id: string) => Promise<SavedTeam | null>;
   private readonly onCloseCallback?: (roomCode: string) => void;
 
   private status: RoomStatus = 'LOBBY';
@@ -250,6 +255,7 @@ export class GameRoom {
     this.graceMs = options.graceMs ?? DEFAULT_GRACE_MS;
     this.idleLobbyMs = options.idleLobbyMs ?? DEFAULT_IDLE_LOBBY_MS;
     this.finishedRoomMs = options.finishedRoomMs ?? DEFAULT_FINISHED_ROOM_MS;
+    this.loadLibraryTeam = options.loadLibraryTeam;
     this.onCloseCallback = options.onClose;
   }
 
@@ -478,6 +484,11 @@ export class GameRoom {
         break;
       case 'update_team_roster':
         this.handleUpdateTeamRoster(player, msg);
+        break;
+      case 'load_library_team':
+        this.handleLoadLibraryTeam(player, msg.teamId).catch((err) => {
+          console.error('load_library_team failed', err);
+        });
         break;
       case 'set_ready':
         this.handleSetReady(player, msg.ready);
@@ -717,6 +728,7 @@ export class GameRoom {
             ...prev,
             teamIndex: i,
             kind: cfg.kind,
+            media: cfg.kind === prev.kind ? prev.media : {},
             cpuDifficulty: cfg.cpuDifficulty ?? prev.cpuDifficulty,
           });
         } else {
@@ -838,12 +850,14 @@ export class GameRoom {
       const prevSlot = this.teamSlots[player.teamIndex];
       if (prevSlot && prevSlot.playerId === player.playerId) {
         prevSlot.playerId = null;
+        prevSlot.media = {};
       }
       if (player.playerId !== this.hostPlayerId) {
         player.ready = false;
       }
     }
 
+    if (targetSlot.playerId === null) targetSlot.media = {};
     targetSlot.playerId = player.playerId;
     player.teamIndex = teamIndex;
     this.broadcastRoomState();
@@ -873,6 +887,20 @@ export class GameRoom {
       return;
     }
 
+    // Custom media only enters via load_library_team; a patch may keep or remove, never add or swap.
+    if (patch.media !== undefined) {
+      for (const k of ['flag', 'grave', 'victory', 'loser'] as const) {
+        if (patch.media[k] !== undefined && patch.media[k] !== slot.media[k]) {
+          sendJson(player.socket, {
+            type: 'error',
+            code: 'MEDIA_NOT_ALLOWED',
+            message: 'Custom pictures and sounds can only come from a saved team.',
+          });
+          return;
+        }
+      }
+      slot.media = { ...patch.media };
+    }
     if (patch.name !== undefined) slot.name = patch.name;
     if (patch.nations !== undefined) {
       slot.nations = patch.nations.slice();
@@ -883,6 +911,45 @@ export class GameRoom {
     if (patch.graveStyle !== undefined) slot.graveStyle = patch.graveStyle;
     if (patch.victorySound !== undefined) slot.victorySound = patch.victorySound;
     if (patch.loserSound !== undefined) slot.loserSound = patch.loserSound;
+    this.broadcastRoomState();
+  }
+
+  /** The player's own claimed human LOBBY slot, or null. */
+  private ownLobbySlot(player: RoomPlayer): RoomTeamSlotState | null {
+    if (this.closed || this.status !== 'LOBBY' || player.teamIndex === null) return null;
+    const slot = this.teamSlots[player.teamIndex];
+    return slot && slot.playerId === player.playerId && slot.kind === 'human' ? slot : null;
+  }
+
+  private async handleLoadLibraryTeam(player: RoomPlayer, teamId: string): Promise<void> {
+    if (!this.requireStatus(player, 'LOBBY')) return;
+    const before = this.ownLobbySlot(player);
+    if (!before) {
+      sendJson(player.socket, {
+        type: 'error',
+        code: 'FORBIDDEN',
+        message: 'Claim a human team slot before loading a saved team.',
+      });
+      return;
+    }
+    const saved = this.loadLibraryTeam ? await this.loadLibraryTeam(teamId) : null;
+    const slot = this.ownLobbySlot(player);
+    if (!slot || slot !== before) return;
+    if (!saved) {
+      sendJson(player.socket, {
+        type: 'error',
+        code: 'TEAM_NOT_FOUND',
+        message: 'That saved team was not found.',
+      });
+      return;
+    }
+    slot.name = saved.name;
+    slot.nations = saved.nations.slice();
+    slot.ballNames = saved.ballNames.slice();
+    slot.graveStyle = saved.graveStyle;
+    slot.victorySound = saved.victorySound;
+    slot.loserSound = saved.loserSound;
+    slot.media = { ...saved.media };
     this.broadcastRoomState();
   }
 
@@ -1034,6 +1101,7 @@ export class GameRoom {
             graveStyle: slot.graveStyle,
             victorySound: slot.victorySound,
             loserSound: slot.loserSound,
+            media: { ...slot.media },
           },
           this.teamSlots.length,
         ),
@@ -1614,6 +1682,7 @@ export class GameRoom {
       const slot = this.teamSlots[player.teamIndex];
       if (slot && slot.playerId === player.playerId) {
         slot.playerId = null;
+        slot.media = {};
       }
     }
     this.players.delete(player.playerId);

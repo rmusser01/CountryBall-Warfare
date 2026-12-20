@@ -879,6 +879,15 @@ describe('HybridCamera', () => {
       expect(three.position.distanceTo(new THREE.Vector3(t2.x, t2.y, t2.z))).toBeCloseTo(22, 3);
     });
 
+    it('zoomToward clamps the pivot height like setOrbitView', () => {
+      const { cam, grid } = setup();
+      cam.recenter({ x: 64, y: 15, z: 64 });
+      cam.zoomToward(0.5, { x: 64, y: 500, z: 64 });
+      expect(cam.getTarget().y).toBeLessThanOrEqual(Math.max(8, grid.sizeY - 8));
+      cam.zoomToward(0.5, { x: 64, y: -100, z: 64 });
+      expect(cam.getTarget().y).toBeGreaterThanOrEqual(2);
+    });
+
     it('panByInput moves max(8, 0.65*distance) units per second along the heading', () => {
       const { cam, three, grid } = setup();
       const moved = (fn: () => void) => {

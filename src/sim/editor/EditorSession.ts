@@ -153,13 +153,13 @@ function computeNextSpawnSeq(spawns: readonly CustomSpawnPin[]): number {
   return maxId + 1;
 }
 
+/** Seconds between Raise steps while the button is held. */
+export const RAISE_STEP_SECONDS = 0.125;
+
 /**
  * Pure-TypeScript authoring session coordinating voxel sculpting brushes, drag spacing,
  * sparse/RLE undo-redo history, starter templates, center-copy resizing, and Spawn Pin rules.
  */
-/** Seconds between Raise steps while the button is held. */
-export const RAISE_STEP_SECONDS = 0.125;
-
 export class EditorSession {
   grid: VoxelGrid;
   mapId: string | null;

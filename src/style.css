@@ -2928,15 +2928,6 @@ button.tp-head {
   transform: translateY(-2px);
 }
 
-.editor-hotbar-key {
-  position: absolute;
-  top: 2px;
-  left: 4px;
-  font-size: 0.62rem;
-  font-weight: 800;
-  color: #94a3b8;
-}
-
 .editor-hotbar-swatch {
   width: 22px;
   height: 22px;

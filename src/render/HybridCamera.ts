@@ -72,6 +72,13 @@ function wrapAngle(a: number): number {
   return r;
 }
 
+export interface OrbitView {
+  target: Vec3;
+  yaw: number;
+  pitch: number;
+  distance: number;
+}
+
 /**
  * Hybrid camera rig supporting:
  * 1. Setup Preview turntable orbit around (64, 14, 64)
@@ -81,13 +88,6 @@ function wrapAngle(a: number): number {
  *
  * Strictly avoids Pointer Lock.
  */
-export interface OrbitView {
-  target: Vec3;
-  yaw: number;
-  pitch: number;
-  distance: number;
-}
-
 export class HybridCamera {
   mode: CameraMode = 'tabletop';
 
@@ -405,7 +405,7 @@ export class HybridCamera {
     this.distance = next;
     if (!focus) return;
     this.target.x = clamp(focus.x + (this.target.x - focus.x) * s, 0, this.boardSizeX);
-    this.target.y = focus.y + (this.target.y - focus.y) * s;
+    this.target.y = clamp(focus.y + (this.target.y - focus.y) * s, 2, Math.max(8, this.boardSizeY - 8));
     this.target.z = clamp(focus.z + (this.target.z - focus.z) * s, 0, this.boardSizeZ);
   }
 

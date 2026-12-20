@@ -3861,7 +3861,7 @@ function bootstrap(): void {
           hybridCamera.followGround(editorSession.grid, editorSession.waterLevel, frameDt);
         }
         diorama.mesher.syncDirtyChunks(editorSession.grid);
-        hybridCamera.update(diorama.camera, null, editorSession.grid, frameDt);
+        hybridCamera.update(diorama.camera, null, editorSculpting ? editorSession.aimGrid : editorSession.grid, frameDt);
 
         if (lastPointerClient && (pointerOverCanvas || editorSculpting)) {
           editorHoverHit = raycastEditorCursor(lastPointerClient.x, lastPointerClient.y);

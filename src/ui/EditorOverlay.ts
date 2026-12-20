@@ -959,6 +959,7 @@ export class EditorOverlay {
     this.controlsHintEl = document.createElement('span');
     this.controlsHintEl.className = 'editor-controls-hint';
     this.controlsHintEl.textContent = editorControlsHint(false);
+    this.controlsHintEl.title = editorControlsHint(false);
 
     bar.appendChild(leftMeta);
     bar.appendChild(this.toastEl);
@@ -1006,6 +1007,7 @@ export class EditorOverlay {
     this.hotbarEl.style.display = creativeFly ? 'flex' : 'none';
 
     this.controlsHintEl.textContent = editorControlsHint(creativeFly);
+    this.controlsHintEl.title = editorControlsHint(creativeFly);
 
     this.undoBtn.disabled = !session.history.canUndo;
     this.undoBtn.textContent = `↶ Undo (${session.history.undoCount})`;

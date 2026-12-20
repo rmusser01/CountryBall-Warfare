@@ -332,8 +332,10 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
 
     const hintEl = findAll(root, (e) => e.className === 'editor-controls-hint')[0];
     expect(hintEl.textContent).toBe(editorControlsHint(true));
+    expect(hintEl.title).toBe(editorControlsHint(true));
     overlay.sync(session, false, null, false);
     expect(hintEl.textContent).toBe(editorControlsHint(false));
+    expect(hintEl.title).toBe(editorControlsHint(false));
 
     overlay.dispose();
   });

@@ -85,20 +85,19 @@ function applySnapshot(
   target: EditorSnapshot,
 ): HistoryApplyResult {
   const sizeChanged = target.mapSize !== state.mapSize;
-  if (sizeChanged) {
-    const p = getMapSizePreset(target.mapSize);
-    state.grid = new VoxelGrid(p.sizeX, p.sizeY, p.sizeZ);
-    state.mapSize = target.mapSize;
-  }
-  const raw = state.grid.rawData();
+  const p = sizeChanged ? getMapSizePreset(target.mapSize) : null;
+  const nextGrid = p ? new VoxelGrid(p.sizeX, p.sizeY, p.sizeZ) : state.grid;
+  const raw = nextGrid.rawData();
   const decoded = decodeVoxelsRle(target.voxelsRle, raw.length);
   if (decoded === null) {
     return emptyResult();
   }
 
   raw.set(decoded);
-  raw.fill(VoxelMaterial.BEDROCK, 0, state.grid.sizeX * state.grid.sizeZ);
-  state.grid.markAllDirty();
+  raw.fill(VoxelMaterial.BEDROCK, 0, nextGrid.sizeX * nextGrid.sizeZ);
+  nextGrid.markAllDirty();
+  state.grid = nextGrid;
+  state.mapSize = target.mapSize;
 
   const waterChanged = state.waterLevel !== target.waterLevel;
   const biomeChanged = state.biome !== target.biome;

@@ -30,7 +30,10 @@
 2. **A CPU turn where the ball walks after you pan:** the camera holds, so a spectator can look elsewhere. Pinned by Task 1 test `holds a pan on a turn you do not control even when the ball moves`.
 3. **Rotating, then walking across the screen:** the ball stays centred after the ease. Before the fix it ends about 0.35 of the half-screen off centre. Pinned by Task 1 test `keeps following your ball after you rotate the view`.
 4. **Walking right after a pan:** the view comes back to the ball, so the ball can't walk off screen. Pinned by Task 1 test `walking after a pan brings the camera back to your ball`.
-5. **Switching Behind → Tabletop mid-turn after walking:** the stale last position counts as movement and turns following on, which is harmless because Behind already syncs the target. No test, by ruling: there's no user-visible difference.
+5. **Resting jitter and online play (checked while reviewing the plan):**
+   - A probe on all four island presets found that a resting ball moves exactly 0 per tick in ACTING, so `FOLLOW_MOVE_EPSILON` never fires at rest.
+   - Online, `RemoteMatchView` holds a resting ball steady between server updates (from = to) and interpolates a walking ball every frame, so the same rule works online.
+6. **Switching Behind → Tabletop mid-turn after walking:** the stale last position counts as movement and turns following on, which is harmless because Behind already syncs the target. No test, by ruling: there's no user-visible difference.
 
 ---
 
@@ -148,13 +151,13 @@
 
 The controller runs this itself; it is not dispatched. Run `npm run build`, then start `PORT=8791 HOST=127.0.0.1 DATA_DIR=<scratch> node dist-server/index.js`.
 
-- [ ] **Step 1:** With headless Playwright at 1280×720, start a local match against a CPU. On your turn:
+- [ ] **Step 1:** With headless Playwright at 1280×720, start a local match against a CPU. If the CPU moves first, wait for your team's turn. On your turn:
   1. left-drag about 300 px sideways to rotate the view;
-  2. hold the move key for 2 s;
+  2. hold W for 2 s (Tabletop walking is relative to the camera);
   3. take a screenshot.
 
   Expected: your ball (the one with the active marker) is near the centre of the screen.
 - [ ] **Step 2:** Shift-drag to pan away, wait 1 s and take a screenshot. Expected: the view stays panned.
 
-  Then hold the move key for 2 s and take a screenshot. Expected: the view is back on the ball.
+  Then hold W for 2 s and take a screenshot. Expected: the view is back on the ball.
 - [ ] **Step 3:** Expected: no page errors. Stop the check server by its id.

@@ -27,6 +27,7 @@ import type { EditorToolId } from './sim/editor/VoxelBrush';
 import { BRIDGE_SHAPE_ORDER, validateBridgePlacement } from './sim/game/BridgeBuilder';
 import { MatchEngine } from './sim/game/MatchEngine';
 import {
+  DEFAULT_ISLAND_PRESET,
   FIXED_DT,
   UNIT_COLLISION_RADIUS,
   VoxelMaterial,
@@ -46,6 +47,7 @@ import {
 } from './sim/game/Types';
 import { QUICK_BAR_WEAPONS } from './sim/game/Weapons';
 import { raycastUnits, raycastVoxels } from './sim/physics/VoxelRaycast';
+import { countryMapKey, resolveCountryMap } from './sim/voxel/CountryShapes';
 import { generateIsland } from './sim/voxel/IslandGenerator';
 import { hasRoofOverhead, VoxelGrid } from './sim/voxel/VoxelGrid';
 import { CustomMapStore, generateMapId, slugifyMapName } from './storage/CustomMapStore';
@@ -61,6 +63,7 @@ import { EditorDraftStore, UNSAVED_DRAFT_ID } from './storage/EditorDraftStore';
 import { EditorOverlay } from './ui/EditorOverlay';
 import { EndOverlay } from './ui/EndOverlay';
 import { LobbyOverlay } from './ui/LobbyOverlay';
+import { formatMapSummary } from './ui/MapSelectorControl';
 import { MatchHud, type MatchHudNetStatus } from './ui/MatchHud';
 import { SetupOverlay, type PreviewParams } from './ui/SetupOverlay';
 import { RadarOverlay, visibleRadarScan } from './ui/RadarOverlay';
@@ -187,7 +190,7 @@ const RANDOM_SEED_WORDS = [
   'voxel',
   'bork',
   'fjord',
-  'atoll',
+  'ridge',
   'mesa',
   'kurwa',
   'potassium',
@@ -227,6 +230,12 @@ function cloneMatchConfig(config: MatchConfig): MatchConfig {
   return {
     ...config,
     superWeapons: config.superWeapons,
+    countryMap: config.countryMap
+      ? {
+          ...config.countryMap,
+          countries: [...config.countryMap.countries],
+        }
+      : undefined,
     customSpawns: config.customSpawns
       ? config.customSpawns.map((pin) => ({ ...pin }))
       : undefined,
@@ -292,9 +301,10 @@ function bootstrap(): void {
   // Mode & world/editor/match state
   let appMode: AppMode = 'setup';
   let previewGrid = new VoxelGrid();
+  let previewCountryOwnerMask: Int8Array | null = null;
   let previewParams: PreviewParams = {
     seed: 'clay-1914',
-    preset: 'archipelago',
+    preset: DEFAULT_ISLAND_PRESET,
     biome: 'temperate',
     mapSize: 'medium',
   };
@@ -632,15 +642,42 @@ function bootstrap(): void {
 
   const buildPreviewIsland = (params: PreviewParams): void => {
     const preset = ensureBoardSize(params.mapSize);
-    previewParams = { ...params };
+    const resolvedCountryMap =
+      params.preset === 'country'
+        ? (params.resolvedCountryMap ?? resolveCountryMap(params.countryMap, [], params.seed))
+        : undefined;
+    previewParams = {
+      seed: params.seed,
+      preset: params.preset,
+      biome: params.biome,
+      mapSize: params.mapSize,
+      ...(params.countryMap
+        ? {
+            countryMap: {
+              ...params.countryMap,
+              countries: [...params.countryMap.countries],
+            },
+          }
+        : {}),
+      ...(resolvedCountryMap
+        ? {
+            resolvedCountryMap: {
+              layout: resolvedCountryMap.layout,
+              countries: [...resolvedCountryMap.countries],
+            },
+          }
+        : {}),
+    };
     previewGrid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ);
     diorama.mesher.setBiome(params.biome);
-    generateIsland(previewGrid, {
+    const genRes = generateIsland(previewGrid, {
       seed: params.seed,
       preset: params.preset,
       biome: params.biome,
       waterLevel: preset.initialWaterLevel,
+      countryMap: resolvedCountryMap,
     });
+    previewCountryOwnerMask = genRes.countryOwnerMask;
     diorama.mesher.syncDirtyChunks(previewGrid);
     diorama.setWaterLevel(preset.initialWaterLevel, true);
     diorama.fogTexture.setEnabled(false);
@@ -675,6 +712,7 @@ function bootstrap(): void {
     activeCustomMapName = loaded.map.name;
 
     previewGrid = loaded.grid;
+    previewCountryOwnerMask = null;
     previewGridDirty = true;
 
     ensureBoardSize(loaded.map.mapSize, loaded.map.waterLevel);
@@ -1502,7 +1540,11 @@ function bootstrap(): void {
     if (room.customMapSummary === null) {
       lobbyCustomMapPreviewId = null;
       const cfg = room.configSummary;
-      const key = `proc:${cfg.preset}|${cfg.biome}|${cfg.mapSize}|${cfg.seed}`;
+      const resolvedCountryMap =
+        cfg.preset === 'country'
+          ? resolveCountryMap(cfg.countryMap, room.teamSlots, cfg.seed)
+          : undefined;
+      const key = `proc:${cfg.preset}|${cfg.biome}|${cfg.mapSize}|${cfg.seed}|${countryMapKey(resolvedCountryMap)}`;
       if (key === lastLobbyPreviewKey) return;
       lastLobbyPreviewKey = key;
       buildPreviewIsland({
@@ -1510,6 +1552,8 @@ function bootstrap(): void {
         biome: cfg.biome,
         mapSize: cfg.mapSize,
         seed: cfg.seed,
+        ...(cfg.countryMap ? { countryMap: cfg.countryMap } : {}),
+        ...(resolvedCountryMap ? { resolvedCountryMap } : {}),
       });
       return;
     }
@@ -1541,11 +1585,17 @@ function bootstrap(): void {
       }
     }
 
+    const fallbackResolved =
+      room.configSummary.preset === 'country'
+        ? resolveCountryMap(room.configSummary.countryMap, room.teamSlots, room.configSummary.seed)
+        : undefined;
     buildPreviewIsland({
       preset: room.configSummary.preset,
       biome: custom.biome,
       mapSize: custom.mapSize,
       seed: room.configSummary.seed,
+      ...(room.configSummary.countryMap ? { countryMap: room.configSummary.countryMap } : {}),
+      ...(fallbackResolved ? { resolvedCountryMap: fallbackResolved } : {}),
     });
   };
 
@@ -1695,6 +1745,7 @@ function bootstrap(): void {
     wasCpuThinking = false;
     simAccumulator = 0;
 
+    const editorCountryMap = previewParams.resolvedCountryMap ?? previewParams.countryMap;
     let toast = initialToast;
 
     if (fromCustomMapId === undefined && editorSession !== null) {
@@ -1712,6 +1763,7 @@ function bootstrap(): void {
             mapSize: previewParams.mapSize,
             biome: previewParams.biome,
             preset: previewParams.preset,
+            countryMap: editorCountryMap,
             seed: previewParams.seed,
             starter: 'procedural',
             waterLevel: fallbackPreset.initialWaterLevel,
@@ -1731,6 +1783,7 @@ function bootstrap(): void {
         mapSize: previewParams.mapSize,
         biome: previewParams.biome,
         preset: previewParams.preset,
+        countryMap: editorCountryMap,
         seed: previewParams.seed,
         starter: 'procedural',
         waterLevel: preset.initialWaterLevel,
@@ -1791,6 +1844,7 @@ function bootstrap(): void {
       elapsedTime,
     );
 
+    editorOverlay.setTerrainSelection(previewParams.preset, editorCountryMap);
     editorOverlay.show();
     editorOverlay.sync(activeEditor, editorXrayEnabled, null, false, false, false);
     if (toast) {
@@ -1893,6 +1947,7 @@ function bootstrap(): void {
     // Board & voxel grid handoff (custom map clone vs zero-stutter Setup preview reuse)
     const preset = ensureBoardSize(safeConfig.mapSize, safeConfig.customWaterLevel);
     let matchGrid: VoxelGrid;
+    let matchOwnerMask: Int8Array | null = null;
 
     if (customGrid) {
       matchGrid = customGrid;
@@ -1900,39 +1955,71 @@ function bootstrap(): void {
       matchGrid.markAllDirty();
       diorama.mesher.syncDirtyChunks(matchGrid);
       previewGridDirty = true;
+      previewCountryOwnerMask = null;
     } else {
+      const targetResolvedCountry =
+        safeConfig.preset === 'country'
+          ? resolveCountryMap(safeConfig.countryMap, safeConfig.teams, safeConfig.seed)
+          : null;
+      const previewResolvedCountry =
+        previewParams.preset === 'country'
+          ? (previewParams.resolvedCountryMap ??
+            resolveCountryMap(previewParams.countryMap, [], previewParams.seed))
+          : null;
+
       const canReusePreview =
         !previewGridDirty &&
         previewParams.seed === safeConfig.seed &&
         previewParams.preset === safeConfig.preset &&
         previewParams.biome === safeConfig.biome &&
-        previewParams.mapSize === preset.id;
+        previewParams.mapSize === preset.id &&
+        countryMapKey(previewResolvedCountry) === countryMapKey(targetResolvedCountry);
 
       if (canReusePreview) {
         matchGrid = previewGrid;
+        matchOwnerMask = previewCountryOwnerMask;
         previewGridDirty = true;
       } else {
         matchGrid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ);
         diorama.mesher.setBiome(safeConfig.biome);
-        generateIsland(matchGrid, {
+        const genRes = generateIsland(matchGrid, {
           seed: safeConfig.seed,
           preset: safeConfig.preset,
           biome: safeConfig.biome,
           waterLevel: preset.initialWaterLevel,
+          countryMap: targetResolvedCountry ?? undefined,
         });
+        matchOwnerMask = genRes.countryOwnerMask;
         diorama.mesher.syncDirtyChunks(matchGrid);
         previewGrid = matchGrid;
+        previewCountryOwnerMask = matchOwnerMask;
         previewParams = {
           seed: safeConfig.seed,
           preset: safeConfig.preset,
           biome: safeConfig.biome,
           mapSize: preset.id,
+          ...(safeConfig.countryMap
+            ? {
+                countryMap: {
+                  ...safeConfig.countryMap,
+                  countries: [...safeConfig.countryMap.countries],
+                },
+              }
+            : {}),
+          ...(targetResolvedCountry
+            ? {
+                resolvedCountryMap: {
+                  layout: targetResolvedCountry.layout,
+                  countries: [...targetResolvedCountry.countries],
+                },
+              }
+            : {}),
         };
         previewGridDirty = true;
       }
     }
 
-    const localEngine = new MatchEngine(safeConfig, matchGrid);
+    const localEngine = new MatchEngine(safeConfig, matchGrid, matchOwnerMask);
     session = new LocalMatchSession(localEngine);
     initMatchPresentation(session);
   };
@@ -2550,6 +2637,16 @@ function bootstrap(): void {
       diorama.setBaseWaterLevel(editorSession.waterLevel);
       diorama.setWaterLevel(editorSession.waterLevel, true);
     },
+    onGenerateTerrain: ({ preset, countryMap }) => {
+      if (!editorSession) return;
+      const seed = generateRandomSeed();
+      editorSession.applyProceduralTemplate(preset, editorSession.biome, seed, countryMap);
+      diorama.mesher.setBiome(editorSession.biome);
+      editorSession.grid.markAllDirty();
+      diorama.mesher.syncDirtyChunks(editorSession.grid);
+      const summary = formatMapSummary(preset, countryMap);
+      editorOverlay.showToast(`Generated ${summary} (Ctrl+Z to undo)`);
+    },
     onApplyTemplate: (template) => {
       if (!editorSession) return;
       if (template === 'procedural') {
@@ -2557,6 +2654,7 @@ function bootstrap(): void {
           previewParams.preset,
           editorSession.biome,
           generateRandomSeed(),
+          previewParams.countryMap,
         );
       } else if (template === 'flat') {
         editorSession.applyFlatIslandTemplate();
@@ -2571,7 +2669,7 @@ function bootstrap(): void {
           ? 'Applied Blank Ocean (Ctrl+Z to undo)'
           : template === 'flat'
             ? 'Applied Flat Island (Ctrl+Z to undo)'
-            : 'Generated Procedural Island (Ctrl+Z to undo)',
+            : `Generated ${formatMapSummary(previewParams.preset, previewParams.countryMap)} (Ctrl+Z to undo)`,
       );
     },
     onRemoveSpawn: (spawnId) => {

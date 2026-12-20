@@ -718,7 +718,7 @@ export class MapSelectorControl {
     if (this.mixCountries.length < 4) {
       const addBtn = document.createElement('button');
       addBtn.type = 'button';
-      addBtn.className = 'roster-add-toggle country-mix-add';
+      addBtn.className = 'country-mix-add';
       addBtn.dataset.mapAction = 'add-country';
       addBtn.textContent = this.mixPickerOpen ? 'Done' : '+ Add';
       addBtn.disabled = this.disabled;

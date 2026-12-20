@@ -21,7 +21,6 @@ import {
   MAP_SIZE_PRESETS,
   type BiomeId,
   type CpuDifficulty,
-  type IslandPreset,
   type MapSizeId,
   type NationShape,
   type SuperWeaponMode,
@@ -31,10 +30,20 @@ import {
   type LoserSoundId,
   type VictorySoundId,
 } from '../sim/game/Types';
+import {
+  getCountryShapeDef,
+  isCountryMapId,
+  resolveCountryMap,
+} from '../sim/voxel/CountryShapes';
 import type { CustomMapMeta } from '../storage/CustomMapStore';
 import { loadPlayerName, savePlayerName } from '../storage/PlayerName';
 import type { LibraryItem } from '../net/LibraryApi';
 import { assetUrl, type SavedTeam } from '../net/TeamLibraryFormat';
+import {
+  formatMapSummary,
+  MapSelectorControl,
+  type MapSelectionChange,
+} from './MapSelectorControl';
 import { buildTeamLibraryMenu } from './TeamLibraryMenu';
 import { flagImg } from './teamMedia';
 
@@ -63,13 +72,6 @@ const MAX_TEAMS = 4;
 const MIN_BALLS_PER_TEAM = 1;
 const SEED_DEBOUNCE_MS = 250;
 const COPY_RESET_MS = 1500;
-
-const PRESETS: ReadonlyArray<{ id: IslandPreset; label: string }> = [
-  { id: 'archipelago', label: 'Archipelago' },
-  { id: 'twin_peaks', label: 'Twin Peaks' },
-  { id: 'atoll', label: 'Atoll' },
-  { id: 'fortress_mesa', label: 'Fortress Mesa' },
-];
 
 const MAP_SIZE_ORDER: readonly MapSizeId[] = ['small', 'medium', 'large'];
 
@@ -131,7 +133,7 @@ const SEED_WORDS = [
   'voxel',
   'bork',
   'fjord',
-  'atoll',
+  'ridge',
   'mesa',
   'kurwa',
   'potassium',
@@ -186,10 +188,6 @@ function readFileText(
     };
     reader.readAsText(file);
   }
-}
-
-function formatPresetLabel(id: IslandPreset): string {
-  return PRESETS.find((p) => p.id === id)?.label ?? id;
 }
 
 function formatBiomeLabel(id: BiomeId): string {
@@ -286,6 +284,7 @@ export class LobbyOverlay {
   private readonly callbacks: LobbyOverlayCallbacks;
   private readonly root: HTMLDivElement;
   private readonly container: HTMLDivElement;
+  private readonly mapSelector: MapSelectorControl;
 
   private open = false;
   private room: RoomStatePayload | null = null;
@@ -327,6 +326,12 @@ export class LobbyOverlay {
     this.container = document.createElement('div');
     this.container.className = 'panel-card lobby-container';
     this.root.appendChild(this.container);
+
+    this.mapSelector = new MapSelectorControl({
+      allowTeamCountries: true,
+      getTeamCount: () => this.room?.teamSlots.length ?? MIN_TEAMS,
+      onChange: (change) => this.handleHostMapChange(change),
+    });
 
     this.parent.appendChild(this.root);
     this.render();
@@ -393,6 +398,16 @@ export class LobbyOverlay {
       }
       return;
     }
+
+    const cfg = room.configSummary;
+    const resolvedTeamCountries = resolveCountryMap(
+      { layout: 'islands', countries: [], useTeamCountries: true },
+      room.teamSlots,
+      cfg.seed,
+    ).countries;
+    const isHost = localPlayerId !== null && localPlayerId === room.hostPlayerId;
+    this.mapSelector.setState(cfg.preset, cfg.countryMap, resolvedTeamCountries);
+    this.mapSelector.setDisabled(room.customMapSummary !== null || !isHost);
 
     if (this.teamNameDraft !== null) {
       const draftedSlot = room.teamSlots[this.teamNameDraft.teamIndex];
@@ -1029,31 +1044,14 @@ export class LobbyOverlay {
     procFields.className = 'setup-procedural-fields';
     procFields.classList.toggle('procedural-disabled', isCustom);
 
-    // Island Preset
+    // Terrain & Country Map Selector
     const presetField = document.createElement('div');
     presetField.className = 'setup-field';
     const presetLabel = document.createElement('span');
     presetLabel.className = 'setup-label';
-    presetLabel.textContent = 'Island Preset';
-    const presetGroup = document.createElement('div');
-    presetGroup.className = 'pill-group';
-    for (const item of PRESETS) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'pill-btn';
-      btn.textContent = item.label;
-      btn.dataset.preset = item.id;
-      btn.classList.toggle('active', cfg.preset === item.id);
-      btn.disabled = isCustom;
-      btn.addEventListener('click', (e) => {
-        blurTarget(e);
-        if (isCustom || cfg.preset === item.id) return;
-        this.callbacks.onUpdateConfig({ preset: item.id });
-      });
-      presetGroup.appendChild(btn);
-    }
+    presetLabel.textContent = 'Terrain & Countries';
     presetField.appendChild(presetLabel);
-    presetField.appendChild(presetGroup);
+    presetField.appendChild(this.mapSelector.root);
     procFields.appendChild(presetField);
 
     // Map Size
@@ -1354,6 +1352,44 @@ export class LobbyOverlay {
     return section;
   }
 
+  private handleHostMapChange(change: MapSelectionChange): void {
+    const room = this.room;
+    if (!room || room.customMapSummary !== null) return;
+    if (this.localPlayerId === null || this.localPlayerId !== room.hostPlayerId) return;
+
+    const cfg = room.configSummary;
+    const wasSingleCountry =
+      cfg.preset === 'country' && cfg.countryMap?.layout === 'single';
+    const isNextSingleCountry =
+      change.preset === 'country' && change.countryMap?.layout === 'single';
+
+    const patch: RoomConfigPatch = {
+      preset: change.preset,
+    };
+
+    if (change.countryMap) {
+      patch.countryMap = {
+        ...change.countryMap,
+        countries: [...change.countryMap.countries],
+      };
+    }
+
+    const prevCountry = wasSingleCountry ? cfg.countryMap?.countries[0] : undefined;
+    const prevDefaultBiome =
+      prevCountry && isCountryMapId(prevCountry)
+        ? getCountryShapeDef(prevCountry).defaultBiome
+        : null;
+
+    if (isNextSingleCountry && change.suggestedBiome) {
+      const shouldSuggest = !wasSingleCountry || cfg.biome === prevDefaultBiome;
+      if (shouldSuggest && change.suggestedBiome !== cfg.biome) {
+        patch.biome = change.suggestedBiome;
+      }
+    }
+
+    this.callbacks.onUpdateConfig(patch);
+  }
+
   private buildGuestMapRulesSection(room: RoomStatePayload): HTMLElement {
     const section = document.createElement('section');
     section.className = 'setup-section';
@@ -1383,13 +1419,65 @@ export class LobbyOverlay {
     const summary = document.createElement('div');
     summary.className = 'lobby-summary-list';
 
+    if (room.customMapSummary === null) {
+      const resolved =
+        cfg.preset === 'country'
+          ? resolveCountryMap(cfg.countryMap, room.teamSlots, cfg.seed)
+          : null;
+      const mapRow = document.createElement('div');
+      mapRow.className = 'lobby-summary-row lobby-summary-row-map';
+
+      const k = document.createElement('span');
+      k.className = 'lobby-summary-key';
+      k.textContent = 'Map';
+
+      const valWrap = document.createElement('div');
+      valWrap.className = 'lobby-summary-val lobby-summary-map-val';
+
+      const summaryText = document.createElement('span');
+      summaryText.textContent = formatMapSummary(
+        cfg.preset,
+        cfg.countryMap,
+        resolved?.countries,
+      );
+      valWrap.appendChild(summaryText);
+
+      if (resolved && resolved.countries.length > 0) {
+        const flagsWrap = document.createElement('div');
+        flagsWrap.className = 'lobby-map-flags';
+        for (const countryId of resolved.countries) {
+          const def = getCountryShapeDef(countryId);
+          const chip = document.createElement('span');
+          chip.className = 'country-mix-chip readonly';
+          chip.dataset.lobbyMapCountry = countryId;
+
+          const flag = document.createElement('img');
+          flag.className = 'country-chip-flag';
+          flag.src = safeMiniFlagUrl(countryId);
+          flag.alt = def.name;
+
+          const name = document.createElement('span');
+          name.className = 'country-mix-name';
+          name.textContent = def.name;
+
+          chip.appendChild(flag);
+          chip.appendChild(name);
+          flagsWrap.appendChild(chip);
+        }
+        valWrap.appendChild(flagsWrap);
+      }
+
+      mapRow.appendChild(k);
+      mapRow.appendChild(valWrap);
+      summary.appendChild(mapRow);
+    }
+
     const rows: Array<[string, string]> = room.customMapSummary
       ? [
           ['Map Size', MAP_SIZE_PRESETS[room.customMapSummary.mapSize].label],
           ['Biome', formatBiomeLabel(room.customMapSummary.biome)],
         ]
       : [
-          ['Island Preset', formatPresetLabel(cfg.preset)],
           ['Map Size', MAP_SIZE_PRESETS[cfg.mapSize].label],
           ['Biome', formatBiomeLabel(cfg.biome)],
           ['Island Seed', cfg.seed],

@@ -6,9 +6,12 @@ import {
   TEAM_COLORS,
   VoxelMaterial,
   type BiomeId,
+  type CountryMapConfig,
+  type IslandPreset,
   type MapSizeId,
   type Vec3,
 } from '../sim/game/Types';
+import { MapSelectorControl } from './MapSelectorControl';
 
 export interface EditorOverlayCallbacks {
   onNameChange: (name: string) => void;
@@ -26,6 +29,7 @@ export interface EditorOverlayCallbacks {
   onWaterPreview: (waterLevel: number) => void;
   onWaterCommit: (beforeY: number, afterY: number) => void;
   onApplyTemplate: (template: EditorStarterId) => void;
+  onGenerateTerrain?: (params: { preset: IslandPreset; countryMap?: CountryMapConfig }) => void;
   onRemoveSpawn: (spawnId: string) => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -109,8 +113,7 @@ const BIOMES: ReadonlyArray<{ id: BiomeId; label: string }> = [
   { id: 'volcanic', label: 'Volcanic' },
 ];
 
-const TEMPLATES: ReadonlyArray<{ id: EditorStarterId; label: string }> = [
-  { id: 'procedural', label: 'Procedural' },
+const QUICK_TEMPLATES: ReadonlyArray<{ id: Extract<EditorStarterId, 'flat' | 'ocean'>; label: string }> = [
   { id: 'flat', label: 'Flat Island' },
   { id: 'ocean', label: 'Blank Ocean' },
 ];
@@ -229,6 +232,7 @@ export class EditorOverlay {
   private readonly biomeButtons = new Map<BiomeId, HTMLButtonElement>();
   private waterSlider!: HTMLInputElement;
   private waterReadoutEl!: HTMLSpanElement;
+  private mapSelector!: MapSelectorControl;
   private spawnListHeadingEl!: HTMLSpanElement;
   private spawnListEl!: HTMLDivElement;
 
@@ -770,16 +774,40 @@ export class EditorOverlay {
     waterSec.appendChild(this.waterSlider);
     this.rightBodyEl.appendChild(waterSec);
 
-    // Starter Templates
+    // Starter Templates: Compact Map Selector + Generate Terrain + Quick Templates
     const tmplSec = document.createElement('div');
     tmplSec.className = 'editor-rail-section';
     const tmplLabel = document.createElement('div');
     tmplLabel.className = 'editor-section-label';
     tmplLabel.textContent = 'Starter Templates';
-    const tmplRow = document.createElement('div');
-    tmplRow.className = 'pill-group editor-pill-row';
 
-    for (const item of TEMPLATES) {
+    this.mapSelector = new MapSelectorControl({
+      compact: true,
+      allowTeamCountries: false,
+      onChange: () => {
+        // Explicit Generate button triggers terrain replacement to prevent accidental overwrites
+      },
+    });
+
+    const generateBtn = document.createElement('button');
+    generateBtn.type = 'button';
+    generateBtn.className = 'btn btn-sm btn-primary editor-generate-btn';
+    generateBtn.dataset.editorGenerate = 'true';
+    generateBtn.textContent = 'Generate Terrain';
+    generateBtn.title = 'Generate selected landform or country map (Ctrl+Z to undo)';
+    bindButtonClick(generateBtn, () => {
+      const state = this.mapSelector.getState();
+      if (this.callbacks.onGenerateTerrain) {
+        this.callbacks.onGenerateTerrain(state);
+      } else {
+        this.callbacks.onApplyTemplate('procedural');
+      }
+    });
+
+    const tmplRow = document.createElement('div');
+    tmplRow.className = 'pill-group editor-pill-row editor-quick-templates';
+
+    for (const item of QUICK_TEMPLATES) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'pill-btn editor-pill-sm';
@@ -790,6 +818,8 @@ export class EditorOverlay {
     }
 
     tmplSec.appendChild(tmplLabel);
+    tmplSec.appendChild(this.mapSelector.root);
+    tmplSec.appendChild(generateBtn);
     tmplSec.appendChild(tmplRow);
     this.rightBodyEl.appendChild(tmplSec);
 
@@ -929,6 +959,11 @@ export class EditorOverlay {
 
   isOpen(): boolean {
     return this.open;
+  }
+
+  /** Syncs the compact terrain selector to an external preset/country choice (e.g. from Setup). */
+  setTerrainSelection(preset: IslandPreset, countryMap?: CountryMapConfig): void {
+    this.mapSelector.setState(preset, countryMap);
   }
 
   sync(

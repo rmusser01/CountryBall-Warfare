@@ -609,7 +609,8 @@ body {
   font-size: 0.85rem;
 }
 
-.roster-add-toggle {
+.roster-add-toggle,
+.country-mix-add {
   padding: 5px 12px;
   border-radius: 999px;
   border: 2px dashed rgba(255, 200, 61, 0.7);
@@ -620,11 +621,13 @@ body {
   cursor: pointer;
 }
 
-.roster-add-toggle:hover:not(:disabled) {
+.roster-add-toggle:hover:not(:disabled),
+.country-mix-add:hover:not(:disabled) {
   background: rgba(255, 200, 61, 0.22);
 }
 
-.roster-add-toggle:disabled {
+.roster-add-toggle:disabled,
+.country-mix-add:disabled {
   opacity: 0.4;
   cursor: not-allowed;
 }
@@ -3670,11 +3673,33 @@ button.tp-head {
   color: var(--text-dim);
 }
 
+.lobby-summary-row-map {
+  align-items: flex-start;
+}
+
+.lobby-summary-map-val {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+  text-align: right;
+}
+
 .lobby-map-flags {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 4px;
+}
+
+.editor-generate-btn {
+  width: 100%;
+  margin-top: 6px;
+}
+
+.editor-quick-templates {
+  margin-top: 6px;
 }
 
 /* Compact mode for 234px Level Editor right rail */

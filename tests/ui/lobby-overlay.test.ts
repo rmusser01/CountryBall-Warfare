@@ -229,7 +229,7 @@ function makeRoomState(overrides: Partial<RoomStatePayload> = {}): RoomStatePayl
     status: 'LOBBY',
     hostPlayerId: 'p1',
     configSummary: {
-      preset: 'archipelago',
+      preset: 'shattered_archipelago',
       biome: 'temperate',
       mapSize: 'medium',
       seed: 'clay-1914',
@@ -471,9 +471,9 @@ describe('LobbyOverlay', () => {
     expect(cbs.onStartMatch).toHaveBeenCalledTimes(1);
 
     // Host controls: update config (Preset, Turn Timer, Team Count)
-    const atollBtn = parent.find((el) => el.dataset.preset === 'atoll')!;
-    atollBtn.click();
-    expect(cbs.onUpdateConfig).toHaveBeenCalledWith({ preset: 'atoll' });
+    const fjordBtn = parent.find((el) => el.dataset.preset === 'fjord_strait')!;
+    fjordBtn.click();
+    expect(cbs.onUpdateConfig).toHaveBeenCalledWith({ preset: 'fjord_strait' });
 
     const timer60Btn = parent.find((el) => el.dataset.turnSeconds === '60')!;
     timer60Btn.click();
@@ -592,7 +592,7 @@ describe('LobbyOverlay', () => {
     // Read-only custom map summary & no Host Start button
     expect(parent.textContent).toContain('Custom Map: Fortress');
     expect(parent.find((el) => el.getAttribute('data-testid') === 'lobby-start-btn')).toBeUndefined();
-    expect(parent.find((el) => el.dataset.preset === 'atoll')).toBeUndefined();
+    expect(parent.find((el) => el.dataset.preset === 'fjord_strait')).toBeUndefined();
 
     // Claim open human slot 2
     const claimBtn = parent.find((el) => el.getAttribute('data-testid') === 'lobby-claim-slot-2')!;
@@ -957,6 +957,222 @@ describe('LobbyOverlay', () => {
       const superRow = rows.find((r) => r.textContent.includes('Super Weapons'));
       expect(superRow).toBeDefined();
       expect(superRow!.textContent).toContain('Sandbox');
+
+      lobby.dispose();
+    });
+
+    it('emits one atomic patch for Host Single Country + suggested biome and preserves manual biome overrides', () => {
+      const parent = new FakeElement('div');
+      const cbs = makeCallbacks();
+      const lobby = new LobbyOverlay(parent as unknown as HTMLElement, cbs);
+      lobby.show();
+
+      const baseRoom = makeRoomState({
+        configSummary: {
+          ...makeRoomState().configSummary,
+          preset: 'shattered_archipelago',
+          biome: 'alpine',
+        },
+      });
+      lobby.syncRoomState(baseRoom, 'p1');
+
+      // Entering Single Country from Procedural auto-suggests Italy's temperate biome in ONE atomic patch
+      parent.find((el) => el.dataset.mapMode === 'single')!.click();
+      expect(cbs.onUpdateConfig).toHaveBeenCalledTimes(1);
+      expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({
+        preset: 'country',
+        countryMap: { layout: 'single', countries: ['italy'] },
+        biome: 'temperate',
+      });
+
+      // Server echoes Single Country (Italy, temperate)
+      lobby.syncRoomState(
+        makeRoomState({
+          configSummary: {
+            ...baseRoom.configSummary,
+            preset: 'country',
+            countryMap: { layout: 'single', countries: ['italy'] },
+            biome: 'temperate',
+          },
+        }),
+        'p1',
+      );
+
+      // Clicking Egypt sends ONE atomic patch updating countryMap + suggested desert biome
+      parent.find((el) => el.dataset.countryId === 'egypt')!.click();
+      expect(cbs.onUpdateConfig).toHaveBeenCalledTimes(2);
+      expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({
+        preset: 'country',
+        countryMap: { layout: 'single', countries: ['egypt'] },
+        biome: 'desert',
+      });
+
+      // Host manually overrides biome to Volcanic and server echoes it
+      lobby.syncRoomState(
+        makeRoomState({
+          configSummary: {
+            ...baseRoom.configSummary,
+            preset: 'country',
+            countryMap: { layout: 'single', countries: ['egypt'] },
+            biome: 'desert',
+          },
+        }),
+        'p1',
+      );
+      parent.find((el) => el.dataset.biome === 'volcanic')!.click();
+      expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({ biome: 'volcanic' });
+      lobby.syncRoomState(
+        makeRoomState({
+          configSummary: {
+            ...baseRoom.configSummary,
+            preset: 'country',
+            countryMap: { layout: 'single', countries: ['egypt'] },
+            biome: 'volcanic',
+          },
+        }),
+        'p1',
+      );
+
+      // Switching to Switzerland preserves manual Volcanic biome (no biome key in patch)
+      parent.find((el) => el.dataset.countryId === 'switzerland')!.click();
+      expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({
+        preset: 'country',
+        countryMap: { layout: 'single', countries: ['switzerland'] },
+      });
+
+      lobby.dispose();
+    });
+
+    it('derives Single Country biome suggestions statelessly across rapid pre-echo clicks and host migration', () => {
+      const parent = new FakeElement('div');
+      const cbs = makeCallbacks();
+      const lobby = new LobbyOverlay(parent as unknown as HTMLElement, cbs);
+      lobby.show();
+
+      // 1. Rapid back-to-back Single Country clicks before server echo:
+      // Room is on Italy (defaultBiome: temperate) with biome: temperate.
+      const italyRoom = makeRoomState({
+        configSummary: {
+          ...makeRoomState().configSummary,
+          preset: 'country',
+          countryMap: { layout: 'single', countries: ['italy'] },
+          biome: 'temperate',
+        },
+      });
+      lobby.syncRoomState(italyRoom, 'p1');
+
+      // First click: Egypt -> suggests desert
+      parent.find((el) => el.dataset.countryId === 'egypt')!.click();
+      expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({
+        preset: 'country',
+        countryMap: { layout: 'single', countries: ['egypt'] },
+        biome: 'desert',
+      });
+
+      // Second click BEFORE server echo: room is still Italy/temperate, so Japan still suggests volcanic!
+      parent.find((el) => el.dataset.countryId === 'japan')!.click();
+      expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({
+        preset: 'country',
+        countryMap: { layout: 'single', countries: ['japan'] },
+        biome: 'volcanic',
+      });
+
+      // 2. Guest-to-Host migration: p2 inherits a room on Egypt (defaultBiome: desert)
+      // with manual Alpine biome -> switching to Japan preserves Alpine without overwriting biome.
+      const migratedRoom = makeRoomState({
+        hostPlayerId: 'p2',
+        configSummary: {
+          ...makeRoomState().configSummary,
+          preset: 'country',
+          countryMap: { layout: 'single', countries: ['egypt'] },
+          biome: 'alpine',
+        },
+      });
+      lobby.syncRoomState(migratedRoom, 'p2');
+      parent.find((el) => el.dataset.countryId === 'japan')!.click();
+      expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({
+        preset: 'country',
+        countryMap: { layout: 'single', countries: ['japan'] },
+      });
+
+      lobby.dispose();
+    });
+
+    it('supports Host Country Mix, disables MapSelectorControl under custom maps, and syncs live team-country chips for Guests', () => {
+      const parent = new FakeElement('div');
+      const cbs = makeCallbacks();
+      const lobby = new LobbyOverlay(parent as unknown as HTMLElement, cbs);
+      lobby.show();
+
+      const hostRoom = makeRoomState();
+      lobby.syncRoomState(hostRoom, 'p1');
+
+      // Host switches to Country Mix and enables Match Team Countries
+      parent.find((el) => el.dataset.mapMode === 'mix')!.click();
+      expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({
+        preset: 'country',
+        countryMap: { layout: 'islands', countries: ['poland', 'germany'] },
+      });
+
+      const teamCb = parent.find((el) => el.dataset.mapAction === 'team-countries')!;
+      teamCb.checked = true;
+      teamCb.dispatch('change');
+      expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({
+        preset: 'country',
+        countryMap: {
+          layout: 'islands',
+          countries: ['poland', 'germany'],
+          useTeamCountries: true,
+        },
+      });
+
+      // Custom map disables MapSelectorControl in Host view
+      lobby.syncRoomState(
+        makeRoomState({
+          customMapSummary: {
+            name: 'Bunker',
+            mapSize: 'small',
+            biome: 'alpine',
+            waterLevel: 6,
+            spawnCount: 4,
+            byteSize: 512,
+          },
+        }),
+        'p1',
+      );
+      expect(parent.find((el) => el.dataset.mapMode === 'single')!.disabled).toBe(true);
+      expect(parent.find((el) => el.dataset.preset === 'fjord_strait')!.disabled).toBe(true);
+
+      // Guest read-only view displays formatted summary + live resolved team-country flag chips
+      const mixRoom = makeRoomState({
+        configSummary: {
+          ...makeRoomState().configSummary,
+          preset: 'country',
+          countryMap: {
+            layout: 'islands',
+            countries: [],
+            useTeamCountries: true,
+          },
+        },
+      });
+      lobby.syncRoomState(mixRoom, 'p2');
+      const mapRow = parent.find((el) => el.classList.contains('lobby-summary-row-map'))!;
+      expect(mapRow.textContent).toContain('Team Countries (Islands): Poland + Germany');
+      let flagChips = parent.findAll((el) => Boolean(el.dataset.lobbyMapCountry));
+      expect(flagChips.map((el) => el.dataset.lobbyMapCountry)).toEqual(['poland', 'germany']);
+
+      // When a teammate updates their roster to Japan, Guest flag chips & summary refresh immediately
+      const updatedMixRoom = makeRoomState({
+        ...mixRoom,
+        teamSlots: mixRoom.teamSlots.map((slot, idx) =>
+          idx === 1 ? { ...slot, nations: ['japan', 'italy'] } : slot,
+        ),
+      });
+      lobby.syncRoomState(updatedMixRoom, 'p2');
+      const updatedMapRow = parent.find((el) => el.classList.contains('lobby-summary-row-map'))!;
+      expect(updatedMapRow.textContent).toContain('Team Countries (Islands): Poland + Japan');
+      flagChips = parent.findAll((el) => Boolean(el.dataset.lobbyMapCountry));
+      expect(flagChips.map((el) => el.dataset.lobbyMapCountry)).toEqual(['poland', 'japan']);
 
       lobby.dispose();
     });

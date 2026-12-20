@@ -36,7 +36,7 @@ function makeEngine(opts: { fogOfWar: boolean; nations?: string[][]; ballNames?:
   ];
   const config: MatchConfig = {
     seed: 'team-panel-test',
-    preset: 'archipelago',
+    preset: 'shattered_archipelago',
     biome: 'temperate',
     turnSeconds: 45,
     suddenDeathRound: 0,

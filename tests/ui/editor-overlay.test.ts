@@ -345,4 +345,54 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     expect(onChoice).toHaveBeenCalledWith('discard');
     for (const l of ['Save', 'Discard', 'Cancel']) expect(labels()).not.toContain(l);
   });
+
+  it('embeds compact MapSelectorControl with Generate Terrain button and preserves Flat Island & Blank Ocean templates', () => {
+    const root = new FakeEl('DIV');
+    const onGenerateTerrain = vi.fn();
+    const onApplyTemplate = vi.fn();
+    const overlay = new EditorOverlay(
+      root as unknown as HTMLElement,
+      makeCallbacks({ onGenerateTerrain, onApplyTemplate }),
+    );
+    overlay.show();
+
+    // Compact mode: no Match Team Countries checkbox; Flat & Ocean quick templates remain
+    expect(findAll(root, (e) => e.dataset.mapAction === 'team-countries')).toHaveLength(0);
+    const flatBtn = findAll(root, (e) => e.dataset.editorTemplate === 'flat')[0];
+    const oceanBtn = findAll(root, (e) => e.dataset.editorTemplate === 'ocean')[0];
+    expect(flatBtn).toBeDefined();
+    expect(oceanBtn).toBeDefined();
+    flatBtn.click();
+    expect(onApplyTemplate).toHaveBeenCalledWith('flat');
+
+    // Select a procedural landform & click Generate Terrain
+    const canyonBtn = findAll(root, (e) => e.dataset.preset === 'canyon_mesa')[0];
+    canyonBtn.click();
+    const generateBtn = findAll(root, (e) => e.dataset.editorGenerate === 'true')[0];
+    expect(generateBtn).toBeDefined();
+    generateBtn.click();
+    expect(generateBtn.blurCount).toBe(1);
+    expect(onGenerateTerrain).toHaveBeenLastCalledWith({ preset: 'canyon_mesa' });
+
+    // Switch to Single Country, open compact tray, pick Japan, and click Generate Terrain
+    findAll(root, (e) => e.dataset.mapMode === 'single')[0].click();
+    findAll(root, (e) => e.dataset.mapAction === 'toggle-country-tray')[0].click();
+    findAll(root, (e) => e.dataset.countryId === 'japan')[0].click();
+    generateBtn.click();
+    expect(onGenerateTerrain).toHaveBeenLastCalledWith({
+      preset: 'country',
+      countryMap: { layout: 'single', countries: ['japan'] },
+    });
+
+    // Switch to Country Mix Joined and click Generate Terrain
+    findAll(root, (e) => e.dataset.mapMode === 'mix')[0].click();
+    findAll(root, (e) => e.dataset.countryLayout === 'joined')[0].click();
+    generateBtn.click();
+    expect(onGenerateTerrain).toHaveBeenLastCalledWith({
+      preset: 'country',
+      countryMap: { layout: 'joined', countries: ['poland', 'germany'] },
+    });
+
+    overlay.dispose();
+  });
 });

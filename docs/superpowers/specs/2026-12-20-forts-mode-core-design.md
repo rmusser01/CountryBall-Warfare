@@ -64,8 +64,8 @@ export interface GeneratedFortArena {
 ### 3.2 Keeps (Citadels) & Territory Slot Graph
 - **Keep (Citadel):** Stamped on each team's home Keep slot (`isKeep: true`) at match start:
   - **Max HP:** `350`
-  - **Footprint:** Wide `11×11` base with reinforced stone/steel plinth, crenellated outer walls, central tower, and team flag banner.
-  - **Keep Collapse Rule (anti-one-shot protection):** Collapses ONLY when **`hp <= 0`** OR **`(foundationRemaining / foundationTotal < 0.20 && hp <= maxHp * 0.50)`**. A single 500KG Bomb or Obelisk chunks ~45–55% HP and blows off battlements without cheesing a Turn-1 Keep kill from full HP, while sustained siege or tunneling + Dynamite collapses it cleanly.
+  - **Footprint:** Wide `13×13` base with crenellated outer walls, central tower, team flag banner, and an inner `7×7×2` reinforced core plinth (`ROCK`/`CHARRED`) that resists explosion carving while `keep.hp > keep.maxHp * 0.50` (Blowtorch/Drill still excavate normally).
+  - **Keep Collapse Rule (anti-one-shot & anti-floating protection):** Collapses when **`hp <= 0`** OR **`(foundationRemaining / foundationTotal < 0.20 && hp <= maxHp * 0.50)`**. Because the inner core plinth resists single-blast carving above `50%` HP, a Turn-1 500KG Bomb blows off battlements and drops the Keep to `225/350` HP without leaving it floating or cheesing a 1-shot kill; once below `50%` HP, the plinth cracks and collapses cleanly.
 - **Territory Slots (`FortSlotDef`):**
   - Each team starts with `5` connected home slots radiating outward from its Keep (`neighbors: string[]` undirected graph), plus `1–2` contested center/flank slots reachable via bridgehead links.
   - **Connectivity (BFS):** A slot is **connected** to Team `T` if there is a path from Team `T`'s alive Keep through Team `T`'s alive buildings (direct Keep neighbors are always connected while the Keep stands).
@@ -91,7 +91,7 @@ export interface GeneratedFortArena {
 
 | `FortBuildingKind` | Name | HP (Lv.1 / Lv.2) | Voxel Blueprint | Live Bonus & One-Time Tier Unlock Ammo |
 |---|---|---|---|---|
-| `watchtower` | **Watchtower** | `120` / `180` | Slender `5×5` stone tower (`h=10/13`) with parapet & ramp | **Fog Vision Source:** `26v` (Lv.1) / `36v` (Lv.2) radius from top perch. **1st Lv.1:** `+2 Sniper`, `+1 Homing`, `+1 Radar` (if Fog on). **1st Lv.2:** `+2 Sniper`, `+1 Homing`, `+1 Falcon`. |
+| `watchtower` | **Watchtower** | `120` / `180` | Slender `5×5` stone tower (`h=10/13`, walls ≥ 2v thick) with parapet & ramp | **Fog Vision Source:** `max(26, round(baseVisionRadius * 1.15))` (Lv.1) / `max(36, round(baseVisionRadius * 1.45))` (Lv.2) + tower-top elevation bonus. **1st Lv.1:** `+2 Sniper`, `+1 Homing`, `+1 Radar` (if Fog on). **1st Lv.2:** `+2 Sniper`, `+1 Homing`, `+1 Falcon`. |
 | `turret` | **Artillery Turret** | `150` / `225` | Reinforced `5×5` bastion + 3D rotating gun barrel | **Overwatch Fire:** Up to 1 connected turret per enemy turn fires a counter-shell (`20` dmg `R 2.6` at `32v` Lv.1; `30` dmg `R 3.2` at `42v` Lv.2) at the active Fog-visible enemy if unobstructed & FF-safe. **1st Lv.1:** `+2 Mortar`, `+1 Airstrike`. **1st Lv.2:** `+1 Airstrike`, `+1 Napalm Strike`, `+1 Mortar`. |
 | `depot` | **Supply Depot** | `130` / `195` | `6×6` fortified supply house with crate stacks | **Round Resupply:** On owner `onTurnStart` while connected, grants `+1` (Lv.1) or `+2` (Lv.2) deterministic seeded siege ammo (`Cluster`, `Dynamite`, `Molotov`, `Mustard Gas`, `Ram`, `Bison`; Lv.2 adds `Potassium Cluster`, `Sacred Choir Orb`, `Hussar`). **1st Lv.1:** `+2 Cluster`, `+1 Dynamite`. **1st Lv.2:** `+1 Potassium Cluster`, `+1 Sacred Choir Orb`. |
 | `bunker` | **Fortified Bunker** | `200` / `300` | `6×6` steel-capped stone dome with walk-in front doorway | **Roof-Required Shelter:** Units inside interior AABB **with ≥ 1 solid Bunker roof voxel overhead** take **-35%** (Lv.1) / **-50%** (Lv.2) incoming blast & direct damage. **1st Lv.1:** `+2 Mine`, `+2 Sticky Clay`, `+1 Permafrost Shell`. **1st Lv.2:** `+1 Babushka`, `+1 Overcharge`, `+1 Lunar Boots`. |
@@ -140,7 +140,7 @@ When constructing on a slot:
 - `export type FortBuildingKind = 'keep' | 'watchtower' | 'turret' | 'depot' | 'bunker' | 'bridge' | 'wonder';`
 - `MatchConfig`: optional `gameMode?: GameMode` (default `'classic'`), `fortTemplate?: FortTemplateId` (default `'twin_citadels'`).
 - `MatchView`: `readonly forts: FortStateView | null; getFortFocusPoint(): Vec3 | null;`
-- `ProjectileState`: optional `isTurretShell?: boolean`.
+- `ProjectileState`: optional `isTurretShell?: boolean`, optional `ownerTeamIndex?: number` (checked ahead of `units.find(u => u.id === p.ownerId)` in `FogFilter`, `HybridCamera`, and `MatchEngine` damage stats so turret shells attribute cleanly without unit lookup).
 - `SimEvent` (+8):
   - `{ type: 'FORT_BUILDING_BUILT'; buildingId: string; slotId: string; kind: FortBuildingKind; teamIndex: number; level: 1 | 2; pos: Vec3 }`
   - `{ type: 'FORT_BUILDING_REPAIRED'; buildingId: string; teamIndex: number; hpRestored: number; pos: Vec3 }`
@@ -159,7 +159,7 @@ When constructing on a slot:
   - Skips (`'done'`) if the turn was skipped, the active unit died, or the match ended.
   - Otherwise finds the closest connected enemy Turret whose range (`32v`/`42v`) covers the alive active unit, whose team has Fog visibility of that unit, and whose ballistic arc has clear LOS + no friendly unit/building within `blastRadius + 2` of target.
   - Enters `'telegraphing'` for `0.35s`, emits `FORT_TURRET_FIRE`, exposes turret/target focus to `HybridCamera.resolveActionFocus`, then fires a real `ProjectileState` (`isTurretShell: true`), sets `overwatchState = 'done'`, and lets normal `RESOLVING` settle.
-- **`onTurnStart` Ordering:** (1) On round increment: tick `onRoundStart()` (`ruinCooldown--`) and if Sudden Death active, run `onSuddenDeathRound(grid)` (degrade `-15%` + collapse checks). (2) On team turn start: tick `repairCooldownByTeam[team]`, run connected Depot resupply, then tick connected Wonder countdown (`3 → 2 → 1 → 0`) only if Wonder & Keep remain alive and connected.
+- **`onTurnStart` Ordering:** (1) On round increment: tick `onRoundStart()` (`ruinCooldown--`) and if Sudden Death active, run `onSuddenDeathRound(grid)` (degrade `-15%` + collapse checks). (2) On team turn start: tick `repairCooldownByTeam[team]`, run connected Depot resupply, then tick connected Wonder countdown (`3 → 2 → 1 → 0`) only if Wonder & Keep remain alive and connected. If Wonder reaches `0`, immediately emit `FORT_WONDER_TICK (0)` + `MATCH_ENDED`, set `winnerTeamIndex = team`, and transition directly to `MATCH_OVER` (short-circuiting `TURN_INTRO` / `ACTING`).
 
 ### 5.3 Forts-Aware `CpuPlanner` (`src/sim/ai/CpuPlanner.ts`)
 - **`CpuCommand.fortAction`:**
@@ -203,7 +203,7 @@ When constructing on a slot:
 ### 6.3 HUD, Build Tray, Setup & Hotkeys (`MatchHud.ts`, `SetupOverlay.ts`, `LobbyOverlay.ts`, `main.ts`, `style.css`)
 - **Setup & Online Lobby:**
   - **Game Mode** pill selector (`Classic Skirmish` / `Forts Siege`, `data-game-mode="classic|forts"`).
-  - In `Forts Siege`, Island Preset pills swap to the 3 **Fort Templates** (`Twin Citadels`, `Siege Causeway`, `Highland Bastion`, `data-fort-template`), Map Size defaults to `Medium` (user-overridable), custom maps clear with an inline Part-2 note, and `PreviewParams` (`gameMode`, `fortTemplate`, `teamCount`) updates the live 3D Setup Preview turntable (debounced 250ms on seed edits).
+  - In `Forts Siege`, Island Preset pills swap to the 3 **Fort Templates** (`Twin Citadels`, `Siege Causeway`, `Highland Bastion`, `data-fort-template`), Map Size auto-bumps `Small → Medium` (preserving an explicit `Medium` or `Large` choice), custom maps clear with an inline Part-2 note, and `PreviewParams` (`gameMode`, `fortTemplate`, `teamCount`) updates the live 3D Setup Preview turntable (debounced 250ms on seed edits).
 - **Match HUD (`Forts Siege` only):**
   - Inline Keep HP (`🏰 350` or `🏰 ?` in Fog) and pulsing gold Wonder countdown (`🏛️ 2T`) right on each team's compact header row in `TeamPanel` (zero 4-team overflow at `1280×800`).
   - **"Build (`B`)"** toggle button beside **Arsenal (`Tab`)** during human `ACTING` (`"Built ✓"` once spent), opening a single-row **Fort Build Tray** (6 building cards + `Upgrade Lv.2` + `Repair +30%` with cooldown/lockout tooltips; forces Tabletop camera).
@@ -227,3 +227,15 @@ When constructing on a slot:
 3. **Full Gate & Live Browser Playtest:**
    - `npm test`, `tsc --noEmit`, `tsc -p tsconfig.server.json --noEmit`, and `npm run build` all green with 0 failures.
    - Live browser playtest in `Forts Siege` (`Twin Citadels`): verify 3D preview & voxel Keeps, build a Watchtower + fire on the same turn via `[B]`, damage/collapse a structure, verify 0 JS/WebGL console errors, and confirm `Classic Skirmish` remains unaffected.
+
+---
+
+## 8. Review Refinements (Binding)
+
+1. **Existing `VoxelMaterial` Palette Only (`0..7`):** All Fort blueprints stamp strictly with existing `VoxelMaterial` values — `ROCK` (fort stone masonry), `CHARRED` (iron/steel trim on Bunkers, Turrets, Keep plinths, and Bridges), and `SAND` / `SNOW` (monument/parapet accents). No new enum values are added, keeping `VoxelMesher`, `Protocol.ts` voxel validation, and `.cbmap` serialization unchanged.
+2. **Speck-Prune-Safe Wall Thickness:** All structural blueprint walls, piers, and Fort Bridge decks are **≥ 2 voxels thick** so `VoxelGrid.carveCrater`'s `SPECK_PRUNE_PASSES` cannot disintegrate thin structures on grazing hits. Decorative 1-voxel parapet merlons are excluded from `foundationVoxels`.
+3. **Keep Reinforced Core Plinth (`13×13` Keep, `7×7×2` Core):** `VoxelGrid.carveCrater` accepts an optional `isProtectedVoxel?: (x: number, y: number, z: number) => boolean` predicate. While an alive Keep has `hp > maxHp * 0.50`, its inner `7×7×2` core plinth voxels are protected from explosion carving (Blowtorch/Drill still excavate normally). Once `hp <= maxHp * 0.50`, protection drops so the Keep can collapse cleanly without ever floating over a single-shot 500KG crater.
+4. **Scaled Watchtower Fog Vision:** Watchtower vision scales with `fog.baseVisionRadius` (`max(26, round(base * 1.15))` Lv.1; `max(36, round(base * 1.45))` Lv.2) plus elevation bonus from the tower parapet so Watchtowers always out-see ground balls on Small, Medium, and Large maps.
+5. **Projectile Team Ownership for Turret Overwatch:** `ProjectileState.ownerTeamIndex?: number` is set on turret overwatch shells and checked before `units.find(u => u.id === p.ownerId)` in `FogFilter.ts`, `HybridCamera.ts`, and `MatchEngine.ts` damage stats.
+6. **Wonder Victory Short-Circuit:** When `onTurnStart` ticks a connected Wonder to `0` (after Sudden Death degradation), `MatchEngine` immediately emits `FORT_WONDER_TICK (0)` + `MATCH_ENDED` and transitions to `MATCH_OVER` without entering `TURN_INTRO` or `ACTING`.
+7. **Setup Map Size Preservation:** Toggling into `Forts Siege` bumps `Small → Medium` only; an explicit `Medium` or `Large` choice is preserved.

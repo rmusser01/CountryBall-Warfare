@@ -656,6 +656,7 @@ export interface MatchView {
   readonly gasClouds: readonly GasCloudState[];
   readonly activeCritters: readonly CritterState[];
   readonly activeDisasters: readonly DisasterState[];
+  readonly forts: FortStateView | null;
   readonly activeTeamIndex: number;
   readonly activeUnitId: string | null;
   readonly turnTimer: number;
@@ -686,6 +687,7 @@ export interface MatchView {
   getControlledCritter(): CritterState | null;
   getCritterFocusPoint(): Vec3 | null;
   getDisasterFocusPoint(): Vec3 | null;
+  getFortFocusPoint(): Vec3 | null;
   validateTeleportTarget(
     hitPoint: Vec3,
     hitNormal: Vec3,

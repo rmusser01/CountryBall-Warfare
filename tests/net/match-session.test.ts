@@ -170,3 +170,165 @@ describe('MatchSession Wave 4 super strikes', () => {
     session.dispose();
   });
 });
+
+describe('MatchSession Forts Mode actions & CPU fortAction dispatch', () => {
+  it('LocalMatchSession delegates fortBuild, fortUpgrade, and fortRepair to MatchEngine', () => {
+    const engine = new MatchEngine(
+      makeConfig({
+        gameMode: 'forts',
+        fortTemplate: 'twin_citadels',
+        mapSize: 'small',
+      }),
+    );
+    advanceToActing(engine);
+    const session = new LocalMatchSession(engine);
+
+    const openSlot = engine.forts!.slots.find(
+      (s) => s.ownerTeamIndex === 0 && !s.isKeep && s.buildingId === null && s.connectedTeams.includes(0),
+    )!;
+    expect(openSlot).toBeDefined();
+
+    // Free action builds a watchtower and stays in ACTING
+    expect(session.fortBuild(openSlot.id, 'watchtower')).toBe(true);
+    expect(engine.phase).toBe('ACTING');
+    expect(engine.forts!.fortActionUsedThisTurn).toBe(true);
+    const built = engine.forts!.buildings.find((b) => b.slotId === openSlot.id)!;
+    expect(built.kind).toBe('watchtower');
+
+    // Second fort action same turn is rejected
+    expect(session.fortUpgrade(built.id)).toBe(false);
+    expect(session.fortRepair(built.id)).toBe(false);
+
+    session.dispose();
+  });
+
+  it('LocalMatchSession.step dispatches CPU cmd.fortAction before weapon commands', () => {
+    const engine = new MatchEngine(
+      makeConfig({
+        gameMode: 'forts',
+        fortTemplate: 'twin_citadels',
+        mapSize: 'small',
+        teams: [
+          {
+            name: 'CPU Alpha',
+            color: TEAM_COLORS[0],
+            isCpu: true,
+            cpuDifficulty: 'normal',
+            nations: ['poland'],
+          },
+          {
+            name: 'Human Beta',
+            color: TEAM_COLORS[1],
+            isCpu: false,
+            cpuDifficulty: 'normal',
+            nations: ['uk'],
+          },
+        ],
+      }),
+    );
+    advanceToActing(engine);
+
+    const openSlot = engine.forts!.slots.find(
+      (s) => s.ownerTeamIndex === 0 && !s.isKeep && s.buildingId === null && s.connectedTeams.includes(0),
+    )!;
+
+    const fortCmd: CpuCommand = {
+      moveX: 0,
+      moveZ: 0,
+      jump: false,
+      aimDeltaYaw: 0,
+      aimDeltaPitch: 0,
+      fireHeld: false,
+      fortAction: { action: 'build', slotId: openSlot.id, building: 'depot' },
+      triggerSkip: true, // fortAction must run BEFORE triggerSkip!
+    };
+    const stubPlanner = {
+      tick: vi.fn(() => fortCmd),
+      isThinking: () => false,
+    } as unknown as CpuPlanner;
+
+    const session = new LocalMatchSession(engine, stubPlanner);
+    const events = session.step(FIXED_DT, null);
+
+    expect(engine.forts!.buildings.some((b) => b.slotId === openSlot.id && b.kind === 'depot')).toBe(
+      true,
+    );
+    expect(events.some((ev) => ev.type === 'FORT_BUILDING_BUILT')).toBe(true);
+    expect(engine.phase).toBe('ACTING');
+
+    session.dispose();
+  });
+
+  it('OnlineMatchSession sends fort_build/upgrade/repair without local voxel mutation and enforces guards', () => {
+    const sent: ClientMessage[] = [];
+    const mockClient = { send: vi.fn((msg: ClientMessage) => sent.push(msg)) };
+    const mockView = {
+      phase: 'ACTING',
+      activeTool: null,
+      isCharging: false,
+      selectedWeapon: 'bazooka',
+      shotgunShotsLeft: 2,
+      forts: {
+        slots: [],
+        buildings: [],
+        fortActionUsedThisTurn: false,
+        repairCooldownByTeam: [0, -1],
+        wonderTurnsLeftByTeam: [null, null],
+        unlockedTiersByTeam: [[], []],
+      },
+      isLocalPlayerControllingTurn: vi.fn(() => true),
+      advanceInterpolation: vi.fn(),
+      drainEvents: vi.fn(() => []),
+    } as unknown as RemoteMatchView;
+
+    const session = new OnlineMatchSession(mockClient, mockView);
+
+    expect(session.fortBuild('t0_s1', 'watchtower')).toBe(true);
+    expect(session.fortUpgrade('b_1')).toBe(true);
+    expect(session.fortRepair('b_keep_0')).toBe(true);
+    expect(sent).toEqual([
+      { type: 'action', kind: 'fort_build', slotId: 't0_s1', building: 'watchtower' },
+      { type: 'action', kind: 'fort_upgrade', buildingId: 'b_1' },
+      { type: 'action', kind: 'fort_repair', buildingId: 'b_keep_0' },
+    ]);
+    // No optimistic mutation of fortActionUsedThisTurn
+    expect(mockView.forts!.fortActionUsedThisTurn).toBe(false);
+
+    // Rejects when fortActionUsedThisTurn === true
+    (mockView.forts as { fortActionUsedThisTurn: boolean }).fortActionUsedThisTurn = true;
+    expect(session.fortBuild('t0_s1', 'turret')).toBe(false);
+    expect(session.fortUpgrade('b_1')).toBe(false);
+    expect(session.fortRepair('b_keep_0')).toBe(false);
+
+    // Rejects when forts === null (Classic mode)
+    (mockView as unknown as { forts: unknown }).forts = null;
+    expect(session.fortBuild('t0_s1', 'turret')).toBe(false);
+
+    // Rejects when charging, activeTool !== null, phase !== ACTING, or not controlling
+    (mockView as unknown as { forts: unknown }).forts = {
+      slots: [],
+      buildings: [],
+      fortActionUsedThisTurn: false,
+      repairCooldownByTeam: [0, 0],
+      wonderTurnsLeftByTeam: [null, null],
+      unlockedTiersByTeam: [[], []],
+    };
+    (mockView as unknown as { isCharging: boolean }).isCharging = true;
+    expect(session.fortBuild('t0_s1', 'turret')).toBe(false);
+    (mockView as unknown as { isCharging: boolean }).isCharging = false;
+
+    (mockView as unknown as { activeTool: unknown }).activeTool = { kind: 'jetpack' };
+    expect(session.fortUpgrade('b_1')).toBe(false);
+    (mockView as unknown as { activeTool: unknown }).activeTool = null;
+
+    (mockView as unknown as { phase: string }).phase = 'RESOLVING';
+    expect(session.fortRepair('b_keep_0')).toBe(false);
+    (mockView as unknown as { phase: string }).phase = 'ACTING';
+
+    (mockView.isLocalPlayerControllingTurn as ReturnType<typeof vi.fn>).mockReturnValue(false);
+    expect(session.fortBuild('t0_s1', 'turret')).toBe(false);
+
+    expect(sent).toHaveLength(3);
+    session.dispose();
+  });
+});

@@ -229,6 +229,8 @@ function makeRoomState(overrides: Partial<RoomStatePayload> = {}): RoomStatePayl
     status: 'LOBBY',
     hostPlayerId: 'p1',
     configSummary: {
+      gameMode: 'classic',
+      fortTemplate: 'twin_citadels',
       preset: 'archipelago',
       biome: 'temperate',
       mapSize: 'medium',

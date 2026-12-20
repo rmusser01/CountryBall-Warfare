@@ -11,6 +11,9 @@ import {
   type CritterState,
   type DisasterState,
   type FireEmberState,
+  type FortBuildingState,
+  type FortSlotState,
+  type FortStateView,
   type GasCloudState,
   type MatchConfig,
   type MatchStats,
@@ -35,6 +38,7 @@ import type { FilteredMatchSnapshot, ServerMessage, TeamSnapshot, WindState } fr
 const INTERP_DURATION_SECONDS = 0.055;
 const SNAP_DISTANCE_VOXELS = 6.0;
 const BLOWTORCH_MAX_PITCH = (32 * Math.PI) / 180;
+const FORT_TURRET_FOCUS_SECONDS = 0.45;
 
 interface InterpTrack {
   from: Vec3;
@@ -151,6 +155,34 @@ function cloneActiveTool(tool: ActiveToolState | null): ActiveToolState | null {
   return { ...tool };
 }
 
+function cloneFortSlot(s: FortSlotState): FortSlotState {
+  return {
+    ...s,
+    neighbors: s.neighbors.slice(),
+    connectedTeams: s.connectedTeams.slice(),
+  };
+}
+
+function cloneFortBuilding(b: FortBuildingState): FortBuildingState {
+  return {
+    ...b,
+    pos: cloneVec3(b.pos),
+    bounds: { ...b.bounds },
+  };
+}
+
+function cloneFortState(forts: FortStateView | null): FortStateView | null {
+  if (!forts) return null;
+  return {
+    slots: forts.slots.map(cloneFortSlot),
+    buildings: forts.buildings.map(cloneFortBuilding),
+    fortActionUsedThisTurn: forts.fortActionUsedThisTurn,
+    repairCooldownByTeam: forts.repairCooldownByTeam.slice(),
+    wonderTurnsLeftByTeam: forts.wonderTurnsLeftByTeam.slice(),
+    unlockedTiersByTeam: forts.unlockedTiersByTeam.map((arr) => arr.slice()),
+  };
+}
+
 function expandTeamAmmo(partial: Partial<Record<WeaponId, number>>): Record<WeaponId, number> {
   const ammo = {} as Record<WeaponId, number>;
   for (const weaponId of WEAPON_ORDER) {
@@ -239,6 +271,7 @@ export class RemoteMatchView implements MatchView {
   gasClouds: GasCloudState[] = [];
   activeCritters: CritterState[] = [];
   activeDisasters: DisasterState[] = [];
+  forts: FortStateView | null = null;
 
   activeTeamIndex = 0;
   activeUnitId: string | null = null;
@@ -284,6 +317,8 @@ export class RemoteMatchView implements MatchView {
   private critterTracks = new Map<string, InterpTrack>();
   private disasterTracks = new Map<string, InterpTrack>();
   private localAimOverride: LocalAimOverride | null = null;
+  private fortFocusPoint: Vec3 | null = null;
+  private fortFocusTimer = 0;
 
   constructor(init?: Extract<ServerMessage, { type: 'match_init' }>) {
     if (init) {
@@ -300,6 +335,9 @@ export class RemoteMatchView implements MatchView {
     this.lastAppliedTick = init.snapshotTick;
     this.pendingEvents.length = 0;
     this.localAimOverride = null;
+    this.forts = null;
+    this.fortFocusPoint = null;
+    this.fortFocusTimer = 0;
 
     if (init.terrain.kind === 'procedural') {
       const preset = getMapSizePreset(init.terrain.mapSize);
@@ -371,6 +409,12 @@ export class RemoteMatchView implements MatchView {
 
     if (msg.events.length > 0) {
       this.pendingEvents.push(...msg.events);
+      for (const ev of msg.events) {
+        if (ev.type === 'FORT_TURRET_FIRE') {
+          this.fortFocusPoint = cloneVec3(ev.targetPos);
+          this.fortFocusTimer = FORT_TURRET_FOCUS_SECONDS;
+        }
+      }
     }
 
     this.applySnapshot(msg.snapshot, true);
@@ -383,6 +427,12 @@ export class RemoteMatchView implements MatchView {
   advanceInterpolation(frameDt: number): void {
     if (frameDt > 0) {
       this.interpElapsed = Math.min(INTERP_DURATION_SECONDS, this.interpElapsed + frameDt);
+      if (this.fortFocusTimer > 0) {
+        this.fortFocusTimer = Math.max(0, this.fortFocusTimer - frameDt);
+        if (this.fortFocusTimer === 0) {
+          this.fortFocusPoint = null;
+        }
+      }
     }
     const alpha =
       INTERP_DURATION_SECONDS > 0 ? Math.min(1, this.interpElapsed / INTERP_DURATION_SECONDS) : 1;
@@ -535,6 +585,13 @@ export class RemoteMatchView implements MatchView {
     return null;
   }
 
+  getFortFocusPoint(): Vec3 | null {
+    if (this.phase !== 'RESOLVING' || !this.fortFocusPoint) {
+      return null;
+    }
+    return cloneVec3(this.fortFocusPoint);
+  }
+
   getLocalTeamIndex(): number | null {
     return this.localTeamIndex;
   }
@@ -587,6 +644,11 @@ export class RemoteMatchView implements MatchView {
     this.gasClouds = snapshot.gasClouds.map(cloneGasCloud);
     this.activeCritters = snapshot.critters.map(cloneCritter);
     this.activeDisasters = snapshot.disasters.map(cloneDisaster);
+    this.forts = cloneFortState(snapshot.forts);
+    if (this.phase !== 'RESOLVING' || this.projectiles.some((p) => p.isTurretShell)) {
+      this.fortFocusPoint = null;
+      this.fortFocusTimer = 0;
+    }
 
     this.activeTeamIndex = snapshot.activeTeamIndex;
     this.activeUnitId = snapshot.activeUnitId;

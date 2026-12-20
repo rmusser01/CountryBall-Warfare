@@ -1882,6 +1882,7 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
       get gasClouds() {
         return engine.gasClouds;
       },
+      forts: null,
       get activeTeamIndex() {
         return engine.activeTeamIndex;
       },
@@ -1977,6 +1978,9 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
       },
       getDisasterFocusPoint() {
         return engine.getDisasterFocusPoint();
+      },
+      getFortFocusPoint() {
+        return null;
       },
       validateTeleportTarget(hitPoint, hitNormal, viewerTeam) {
         return engine.validateTeleportTarget(hitPoint, hitNormal, viewerTeam);

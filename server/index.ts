@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { MAX_WS_PAYLOAD_BYTES } from '../src/net/Protocol';
-import { handleLibraryRequest, LibraryStore } from './Library';
+import { handleLibraryRequest, LibraryStore, resolveDataDir } from './Library';
 import { RoomManager, type RoomManagerOptions } from './RoomManager';
 
 const DEFAULT_PORT = 8787;
@@ -51,7 +51,7 @@ function createStaticRequestHandler(distDir: string, library: LibraryStore): htt
   return (req: http.IncomingMessage, res: http.ServerResponse) => {
     const pathname = (req.url ?? '/').split('?')[0] ?? '/';
     if (pathname.startsWith('/api/')) {
-      void handleLibraryRequest(req, res, library, pathname);
+      handleLibraryRequest(req, res, library, pathname).catch(() => {});
       return;
     }
     void serveStatic(req, res, distRoot);
@@ -149,9 +149,7 @@ export function createGameServer(options: GameServerOptions = {}): Promise<GameS
   const host = options.host ?? process.env.HOST ?? DEFAULT_HOST;
 
   const library = new LibraryStore({
-    dataDir: path.resolve(
-      options.dataDir ?? process.env.DATA_DIR ?? path.resolve(currentDir, '..', 'data'),
-    ),
+    dataDir: path.resolve(options.dataDir ?? resolveDataDir()),
     maxTotalBytes: options.maxLibraryBytes,
   });
 
@@ -218,9 +216,7 @@ if (isDirectCliEntry()) {
     .then((handle) => {
       const host = process.env.HOST ?? DEFAULT_HOST;
       console.log(`CountryBall Warfare server listening on http://${host}:${handle.port} (/ws)`);
-      console.log(
-        `Library data: ${path.resolve(process.env.DATA_DIR ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'data'))}`,
-      );
+      console.log(`Library data: ${path.resolve(resolveDataDir())}`);
 
       const shutdown = () => {
         void handle.close().finally(() => {

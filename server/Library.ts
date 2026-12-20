@@ -1,6 +1,15 @@
+/*
+ * Shared map library storage. Live maps: <data dir>/maps/<id>.json. The default data dir is
+ * ~/.countryball-warfare/data (outside any checkout); override it with DATA_DIR.
+ * Replaced/deleted versions go to <data dir>/trash/maps/<id>.<stamp>-<hex>.json. To restore one,
+ * move it back to maps/<id>.json (the id is the text before the first dot).
+ * Emptying trash by hand (or cap eviction) lets a browser's old copy of a deleted map upload again.
+ */
+
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import type http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { LIBRARY_API_BASE, LIBRARY_ID_RE, type LibraryItem } from '../src/net/LibraryApi';
 import { sanitizeDisplayName } from '../src/net/Protocol';
@@ -8,6 +17,10 @@ import { MAX_CBMAP_BYTES, parseCustomMapJson } from '../src/sim/editor/CustomMap
 
 export const MAX_LIBRARY_BODY_BYTES = MAX_CBMAP_BYTES + 16 * 1024;
 export const DEFAULT_MAX_LIBRARY_BYTES = 256 * 1024 * 1024;
+
+export function resolveDataDir(): string {
+  return process.env.DATA_DIR ?? path.join(os.homedir(), '.countryball-warfare', 'data');
+}
 
 export type LibraryKind = 'maps';
 const KINDS: readonly string[] = ['maps'];
@@ -91,7 +104,8 @@ export class LibraryStore {
       await fs.promises.mkdir(this.trashDir(kind), { recursive: true });
 
       let total = (await dirSize(this.dataDir)) + Buffer.byteLength(text);
-      if (total > this.maxTotalBytes) {
+      const trashBytes = await dirSize(this.trashDir(kind));
+      if (total - trashBytes <= this.maxTotalBytes && total > this.maxTotalBytes) {
         for (const f of await oldestFirst(this.trashDir(kind))) {
           if (total <= this.maxTotalBytes) break;
           const size = (await fs.promises.stat(f)).size;

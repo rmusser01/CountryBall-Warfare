@@ -1393,6 +1393,7 @@ describe('SetupOverlay Custom Maps & EndOverlay Edit Map controls', () => {
     btn.click();
     expect(onDeleteCustomMap).not.toHaveBeenCalled();
     expect(btn.textContent).toBe('Delete?');
+    expect(btn.getAttribute('aria-label')).toBe('Confirm delete A');
     btn.click();
     expect(onDeleteCustomMap).toHaveBeenCalledTimes(1);
     expect(onDeleteCustomMap).toHaveBeenCalledWith('map_a');

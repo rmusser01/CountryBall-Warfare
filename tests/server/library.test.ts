@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createGameServer, type GameServerHandle } from '../../server/index';
-import { LibraryStore, MAX_LIBRARY_BODY_BYTES } from '../../server/Library';
+import { LibraryStore, MAX_LIBRARY_BODY_BYTES, resolveDataDir } from '../../server/Library';
 import { serializeCustomMap } from '../../src/sim/editor/CustomMapFormat';
 import { VoxelMaterial } from '../../src/sim/game/Types';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
@@ -165,6 +165,34 @@ describe('server library', () => {
     expect(d).toMatchObject({ ok: false, status: 507 });
     expect((d as { error: string }).error).toMatch(/Library is full/);
     expect(fs.existsSync(path.join(dir, 'maps', 'd.json'))).toBe(false);
+  });
+
+  it('a refused save leaves the trash alone', async () => {
+    const dir = tmp();
+    const opts = { dataDir: dir, now: () => 5000 };
+    const big = new LibraryStore(opts);
+    await big.put('maps', 'a', mapBody('a'));
+    const S = fs.statSync(path.join(dir, 'maps', 'a.json')).size;
+    await big.put('maps', 'b', mapBody('b'));
+    await big.put('maps', 'a', mapBody('a'));
+    const trash = fs.readdirSync(path.join(dir, 'trash', 'maps'));
+    expect(trash).toHaveLength(1);
+    const small = new LibraryStore({ ...opts, maxTotalBytes: Math.floor(2.5 * S) });
+    expect(await small.put('maps', 'c', mapBody('c'))).toMatchObject({ ok: false, status: 507 });
+    expect(fs.readdirSync(path.join(dir, 'trash', 'maps'))).toEqual(trash);
+  });
+
+  it('resolveDataDir honours DATA_DIR, else uses the home folder', () => {
+    const prev = process.env.DATA_DIR;
+    try {
+      process.env.DATA_DIR = '/x/y';
+      expect(resolveDataDir()).toBe('/x/y');
+      delete process.env.DATA_DIR;
+      expect(resolveDataDir()).toBe(path.join(os.homedir(), '.countryball-warfare', 'data'));
+    } finally {
+      if (prev === undefined) delete process.env.DATA_DIR;
+      else process.env.DATA_DIR = prev;
+    }
   });
 
   it('evicts trash by trash time, not by last-saved time', async () => {

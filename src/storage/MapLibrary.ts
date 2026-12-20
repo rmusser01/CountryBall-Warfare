@@ -40,7 +40,7 @@ export class MapLibrary {
     let items: LibraryItem<CustomMapData>[];
     let trashed: Set<string>;
     try {
-      const res = await this.fetchFn(`${LIBRARY_API_BASE}/maps`, { signal: AbortSignal.timeout(4000) });
+      const res = await this.fetchFn(`${LIBRARY_API_BASE}/maps`, { signal: AbortSignal.timeout(15000) });
       if (!res.ok || !(res.headers.get('content-type') ?? '').includes('application/json')) return;
       const body = await res.json();
       if (!body || !Array.isArray(body.items)) return;
@@ -54,11 +54,12 @@ export class MapLibrary {
     await this.uploadBrowserMaps(trashed);
   }
 
-  /** Copies browser maps the server lacks (and never trashed) up; browser copies are kept. */
+  /** Copies browser maps the server lacks (and never trashed), or has older, up; browser copies are kept. */
   private async uploadBrowserMaps(trashed: Set<string>): Promise<void> {
     for (const meta of this.local.listMaps()) {
       const sid = toLibraryId(meta.id);
-      if (!sid || this.cache.has(sid) || trashed.has(sid)) continue;
+      const live = sid ? this.cache.get(sid) : undefined;
+      if (!sid || (live ? live.data.updatedAt >= meta.updatedAt : trashed.has(sid))) continue;
       const loaded = this.local.loadMap(meta.id);
       if (!loaded.ok) continue;
       const res = await this.put(sid, loaded.map);

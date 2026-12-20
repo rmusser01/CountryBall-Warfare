@@ -1003,6 +1003,7 @@ export class SetupOverlay {
           deleteBtn.classList.add('confirming');
           deleteBtn.textContent = 'Delete?';
           deleteBtn.title = 'Click again to delete for everyone';
+          deleteBtn.setAttribute('aria-label', `Confirm delete ${map.name}`);
           this.clearDeleteConfirmTimer();
           this.deleteConfirmTimer = setTimeout(() => this.renderCustomMaps(), 3000);
           return;

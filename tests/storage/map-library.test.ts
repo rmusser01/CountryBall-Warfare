@@ -190,6 +190,24 @@ describe('MapLibrary', () => {
     expect(server.putCount.get('map_b')).toBe(1);
   });
 
+  it('a newer browser copy of a live map is re-uploaded once', async () => {
+    const server = fakeServer();
+    server.items.set('map_a', { id: 'map_a', savedBy: 'Ann', savedAt: 1, data: makeMap('map_a', 'A', 1000) });
+    server.items.set('map_b', { id: 'map_b', savedBy: 'Ann', savedAt: 1, data: makeMap('map_b', 'B', 2000) });
+    server.items.set('map_c', { id: 'map_c', savedBy: 'Ann', savedAt: 1, data: makeMap('map_c', 'C', 3000) });
+    const { local, lib } = setup(server);
+    local.saveMap(makeMap('map_a', 'A new', 1500));
+    local.saveMap(makeMap('map_b', 'B same', 2000));
+    local.saveMap(makeMap('map_c', 'C old', 2500));
+    await lib.refresh();
+    expect(server.putCount.get('map_a')).toBe(1);
+    expect(server.putCount.get('map_b')).toBeUndefined();
+    expect(server.putCount.get('map_c')).toBeUndefined();
+    expect(lib.loadMap('map_a')).toMatchObject({ ok: true, map: { name: 'A new' } });
+    await lib.refresh();
+    expect(server.putCount.get('map_a')).toBe(1);
+  });
+
   it('a map deleted on the server is not re-uploaded', async () => {
     const { server, mem, lib } = await withBrowserMaps();
     await lib.deleteMap('map_a');

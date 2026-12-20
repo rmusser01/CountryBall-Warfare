@@ -32,8 +32,10 @@ import { DEFAULT_FOG_VISION_RADIUS } from '../src/sim/game/FogOfWar';
 import { MatchEngine } from '../src/sim/game/MatchEngine';
 import { capTeamRoster } from '../src/sim/game/TeamRules';
 import {
+  DEFAULT_ISLAND_PRESET,
   FIXED_DT,
   TEAM_COLORS,
+  type CountryMapConfig,
   type MatchConfig,
   type PlayerInput,
   type SimEvent,
@@ -173,6 +175,14 @@ function sendJson(ws: WebSocket | null, msg: ServerMessage): void {
   }
 }
 
+function cloneCountryMapConfig(cfg: CountryMapConfig): CountryMapConfig {
+  return {
+    layout: cfg.layout,
+    countries: cfg.countries.slice(),
+    ...(cfg.useTeamCountries ? { useTeamCountries: true } : {}),
+  };
+}
+
 function createDefaultSlot(
   teamIndex: number,
   kind: 'human' | 'cpu',
@@ -214,7 +224,7 @@ export class GameRoom {
   private closed = false;
 
   private configSummary: RoomConfigSummary = {
-    preset: 'archipelago',
+    preset: DEFAULT_ISLAND_PRESET,
     biome: 'temperate',
     mapSize: 'small',
     seed: crypto.randomBytes(4).toString('hex'),
@@ -747,6 +757,12 @@ export class GameRoom {
       if (patch.preset !== undefined) this.configSummary.preset = patch.preset;
       if (patch.biome !== undefined) this.configSummary.biome = patch.biome;
       if (patch.mapSize !== undefined) this.configSummary.mapSize = patch.mapSize;
+      if (patch.countryMap !== undefined) {
+        this.configSummary.countryMap = cloneCountryMapConfig(patch.countryMap);
+      }
+      if (this.configSummary.preset === 'country' && this.configSummary.countryMap === undefined) {
+        this.configSummary.countryMap = { layout: 'single', countries: ['italy'] };
+      }
     }
     if (patch.seed !== undefined) this.configSummary.seed = patch.seed;
     if (patch.turnSeconds !== undefined) this.configSummary.turnSeconds = patch.turnSeconds;
@@ -1090,7 +1106,9 @@ export class GameRoom {
             customMapId: this.customMapData!.id,
             customMapName: this.customMapData!.name,
           }
-        : {}),
+        : this.configSummary.countryMap
+          ? { countryMap: cloneCountryMapConfig(this.configSummary.countryMap) }
+          : {}),
       turnSeconds: this.configSummary.turnSeconds,
       suddenDeathRound: this.configSummary.suddenDeathRound,
       suddenDeathOneHp: this.configSummary.suddenDeathOneHp,
@@ -1148,6 +1166,14 @@ export class GameRoom {
           biome: matchConfig.biome,
           mapSize: matchConfig.mapSize ?? 'small',
           waterLevel: this.engine.waterLevel,
+          ...(this.engine.resolvedCountryMap
+            ? {
+                countryMap: {
+                  layout: this.engine.resolvedCountryMap.layout,
+                  countries: this.engine.resolvedCountryMap.countries.slice(),
+                },
+              }
+            : {}),
         };
 
     for (const p of this.players.values()) {
@@ -1649,7 +1675,12 @@ export class GameRoom {
       roomCode: this.roomCode,
       status: this.status,
       hostPlayerId: this.hostPlayerId,
-      configSummary: { ...this.configSummary },
+      configSummary: {
+        ...this.configSummary,
+        ...(this.configSummary.countryMap
+          ? { countryMap: cloneCountryMapConfig(this.configSummary.countryMap) }
+          : {}),
+      },
       customMapSummary: this.customMapSummary ? { ...this.customMapSummary } : null,
       teamSlots: this.teamSlots.map((slot) => ({
         ...slot,

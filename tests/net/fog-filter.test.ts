@@ -40,7 +40,7 @@ function makeFogEngine(fogOfWar = true): MatchEngine {
   const grid = makeFlatIslandGrid(16);
   const config: MatchConfig = {
     seed: 'fog-filter-test',
-    preset: 'archipelago',
+    preset: 'shattered_archipelago',
     biome: 'temperate',
     turnSeconds: 45,
     suddenDeathRound: 0,

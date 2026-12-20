@@ -14,7 +14,15 @@ import {
   type RoomStatePayload,
   type ServerMessage,
 } from '../../src/net/Protocol';
-import type { DisasterState, MatchConfig, SimEvent, UnitState } from '../../src/sim/game/Types';
+import {
+  COUNTRY_MAP_IDS,
+  DEFAULT_ISLAND_PRESET,
+  PROCEDURAL_PRESETS,
+  type DisasterState,
+  type MatchConfig,
+  type SimEvent,
+  type UnitState,
+} from '../../src/sim/game/Types';
 
 function makeUnit(overrides: Partial<UnitState> = {}): UnitState {
   return {
@@ -121,7 +129,7 @@ function makeRoomStatePayload(overrides: Partial<RoomStatePayload> = {}): RoomSt
     status: 'LOBBY',
     hostPlayerId: 'p1',
     configSummary: {
-      preset: 'archipelago',
+      preset: 'shattered_archipelago',
       biome: 'temperate',
       mapSize: 'small',
       seed: 'seed-1',
@@ -184,7 +192,7 @@ function makeRoomStatePayload(overrides: Partial<RoomStatePayload> = {}): RoomSt
 function makeMatchConfig(): MatchConfig {
   return {
     seed: 'seed-1',
-    preset: 'archipelago',
+    preset: 'shattered_archipelago',
     biome: 'temperate',
     mapSize: 'small',
     turnSeconds: 45,
@@ -330,7 +338,7 @@ describe('parseClientMessage — valid messages', () => {
     const cfgRes = parseClientMessage(
       JSON.stringify({
         type: 'update_room_config',
-        preset: 'atoll',
+        preset: 'fjord_strait',
         biome: 'volcanic',
         mapSize: 'medium',
         seed: 'new-seed',
@@ -599,7 +607,7 @@ describe('parseClientMessage — rejections', () => {
           snapshotTick: 0,
           localTeamIndex: 0,
           config,
-          terrain: { kind: 'procedural', seed: 's', preset: 'archipelago', biome: 'temperate', mapSize: 'small', waterLevel: 6 },
+          terrain: { kind: 'procedural', seed: 's', preset: 'shattered_archipelago', biome: 'temperate', mapSize: 'small', waterLevel: 6 },
           snapshot: makeSnapshot(),
           fogRle: null,
         }),
@@ -637,7 +645,7 @@ describe('parseClientMessage — rejections', () => {
         snapshotTick: 0,
         localTeamIndex: 0,
         config,
-        terrain: { kind: 'procedural', seed: 's', preset: 'archipelago', biome: 'temperate', mapSize: 'small', waterLevel: 6 },
+        terrain: { kind: 'procedural', seed: 's', preset: 'shattered_archipelago', biome: 'temperate', mapSize: 'small', waterLevel: 6 },
         snapshot: makeSnapshot(),
         fogRle: null,
       }),
@@ -839,7 +847,7 @@ describe('parseServerMessage', () => {
         terrain: {
           kind: 'procedural',
           seed: 'seed-1',
-          preset: 'archipelago',
+          preset: 'shattered_archipelago',
           biome: 'temperate',
           mapSize: 'small',
           waterLevel: 6,
@@ -1163,5 +1171,258 @@ describe('Wave 4 disaster & event protocol validation', () => {
       }),
     );
     expect(badRoomState.ok).toBe(false);
+  });
+});
+
+describe('organic presets & countryMap protocol validation', () => {
+  it('accepts all 5 procedural presets plus country and rejects legacy circular preset names', () => {
+    for (const preset of [...PROCEDURAL_PRESETS, 'country'] as const) {
+      expect(
+        parseClientMessage(JSON.stringify({ type: 'update_room_config', preset })).ok,
+      ).toBe(true);
+
+      const roomState = makeRoomStatePayload();
+      roomState.configSummary.preset = preset;
+      expect(
+        parseServerMessage(JSON.stringify({ type: 'room_state', ...roomState })).ok,
+      ).toBe(true);
+    }
+
+    for (const legacy of ['archipelago', 'twin_peaks', 'atoll', 'fortress_mesa']) {
+      expect(
+        parseClientMessage(JSON.stringify({ type: 'update_room_config', preset: legacy })).ok,
+      ).toBe(false);
+
+      const roomState = makeRoomStatePayload();
+      roomState.configSummary.preset = legacy as never;
+      expect(
+        parseServerMessage(JSON.stringify({ type: 'room_state', ...roomState })).ok,
+      ).toBe(false);
+
+      const config = makeMatchConfig();
+      config.preset = legacy as never;
+      expect(
+        parseServerMessage(
+          JSON.stringify({
+            type: 'match_init',
+            snapshotTick: 0,
+            localTeamIndex: 0,
+            config,
+            terrain: {
+              kind: 'procedural',
+              seed: 's',
+              preset: legacy,
+              biome: 'temperate',
+              mapSize: 'small',
+              waterLevel: 6,
+            },
+            snapshot: makeSnapshot(),
+            fogRle: null,
+          }),
+        ).ok,
+      ).toBe(false);
+    }
+  });
+
+  it('validates update_room_config countryMap shapes strictly', () => {
+    const parsePatch = (countryMap: unknown) =>
+      parseClientMessage(JSON.stringify({ type: 'update_room_config', preset: 'country', countryMap }));
+
+    // Valid single country (normalizes omitting useTeamCountries: false)
+    expect(parsePatch({ layout: 'single', countries: ['italy'] })).toEqual({
+      ok: true,
+      msg: {
+        type: 'update_room_config',
+        preset: 'country',
+        countryMap: { layout: 'single', countries: ['italy'] },
+      },
+    });
+    expect(parsePatch({ layout: 'single', countries: ['japan'], useTeamCountries: false })).toEqual({
+      ok: true,
+      msg: {
+        type: 'update_room_config',
+        preset: 'country',
+        countryMap: { layout: 'single', countries: ['japan'] },
+      },
+    });
+
+    // Valid every real CountryMapId
+    for (const id of COUNTRY_MAP_IDS) {
+      expect(parsePatch({ layout: 'single', countries: [id] }).ok).toBe(true);
+    }
+
+    // Valid islands & joined with 2..4 countries including duplicates
+    expect(parsePatch({ layout: 'islands', countries: ['poland', 'poland'] })).toEqual({
+      ok: true,
+      msg: {
+        type: 'update_room_config',
+        preset: 'country',
+        countryMap: { layout: 'islands', countries: ['poland', 'poland'] },
+      },
+    });
+    expect(
+      parsePatch({ layout: 'joined', countries: ['italy', 'japan', 'uk', 'france'] }).ok,
+    ).toBe(true);
+
+    // Valid islands & joined with useTeamCountries: true (0..4 countries)
+    expect(parsePatch({ layout: 'islands', countries: [], useTeamCountries: true })).toEqual({
+      ok: true,
+      msg: {
+        type: 'update_room_config',
+        preset: 'country',
+        countryMap: { layout: 'islands', countries: [], useTeamCountries: true },
+      },
+    });
+    expect(
+      parsePatch({ layout: 'joined', countries: ['poland', 'germany'], useTeamCountries: true }).ok,
+    ).toBe(true);
+    expect(
+      parsePatch({
+        layout: 'islands',
+        countries: ['poland', 'germany', 'usa', 'uk'],
+        useTeamCountries: true,
+      }).ok,
+    ).toBe(true);
+
+    // Rejections
+    expect(parsePatch(null).ok).toBe(false);
+    expect(parsePatch('italy').ok).toBe(false);
+    expect(parsePatch({ layout: 'grid', countries: ['italy'] }).ok).toBe(false);
+    expect(parsePatch({ layout: 'single', countries: [] }).ok).toBe(false);
+    expect(parsePatch({ layout: 'single', countries: ['italy', 'japan'] }).ok).toBe(false);
+    expect(
+      parsePatch({ layout: 'single', countries: ['italy'], useTeamCountries: true }).ok,
+    ).toBe(false);
+    expect(parsePatch({ layout: 'single', countries: ['reichtangle'] }).ok).toBe(false);
+    expect(parsePatch({ layout: 'single', countries: ['atlantis'] }).ok).toBe(false);
+    expect(parsePatch({ layout: 'islands', countries: [] }).ok).toBe(false);
+    expect(parsePatch({ layout: 'islands', countries: ['poland'] }).ok).toBe(false);
+    expect(
+      parsePatch({ layout: 'joined', countries: ['poland', 'usa', 'uk', 'france', 'italy'] }).ok,
+    ).toBe(false);
+    expect(
+      parsePatch({
+        layout: 'islands',
+        countries: ['poland', 'usa', 'uk', 'france', 'italy'],
+        useTeamCountries: true,
+      }).ok,
+    ).toBe(false);
+    expect(
+      parsePatch({ layout: 'islands', countries: ['poland', 'reichtangle'] }).ok,
+    ).toBe(false);
+    expect(
+      parsePatch({ layout: 'islands', countries: ['poland', 'usa'], useTeamCountries: 'yes' }).ok,
+    ).toBe(false);
+    expect(parsePatch({ layout: 'islands', countries: 'poland' }).ok).toBe(false);
+  });
+
+  it('validates room_state configSummary.countryMap and match_init config/terrain countryMap', () => {
+    const validRoom = makeRoomStatePayload();
+    validRoom.configSummary.preset = 'country';
+    validRoom.configSummary.countryMap = { layout: 'joined', countries: ['italy', 'japan'] };
+    expect(parseServerMessage(JSON.stringify({ type: 'room_state', ...validRoom })).ok).toBe(true);
+
+    const invalidRoom = makeRoomStatePayload();
+    invalidRoom.configSummary.preset = 'country';
+    invalidRoom.configSummary.countryMap = {
+      layout: 'single',
+      countries: ['italy'],
+      useTeamCountries: true,
+    };
+    expect(parseServerMessage(JSON.stringify({ type: 'room_state', ...invalidRoom })).ok).toBe(
+      false,
+    );
+
+    const makeCountryMatchInit = (
+      configCountryMap: unknown,
+      terrainCountryMap: unknown,
+      preset: string = 'country',
+    ) => {
+      const config = {
+        ...makeMatchConfig(),
+        preset,
+        ...(configCountryMap !== undefined ? { countryMap: configCountryMap } : {}),
+      };
+      const terrain = {
+        kind: 'procedural' as const,
+        seed: 'country-seed',
+        preset,
+        biome: 'temperate' as const,
+        mapSize: 'small' as const,
+        waterLevel: 6,
+        ...(terrainCountryMap !== undefined ? { countryMap: terrainCountryMap } : {}),
+      };
+      return parseServerMessage(
+        JSON.stringify({
+          type: 'match_init',
+          snapshotTick: 0,
+          localTeamIndex: 0,
+          config,
+          terrain,
+          snapshot: makeSnapshot(),
+          fogRle: null,
+        }),
+      );
+    };
+
+    // Valid single, islands (with duplicates), and joined resolved terrain.countryMap
+    expect(
+      makeCountryMatchInit(
+        { layout: 'single', countries: ['italy'] },
+        { layout: 'single', countries: ['italy'] },
+      ).ok,
+    ).toBe(true);
+    expect(
+      makeCountryMatchInit(
+        { layout: 'islands', countries: [], useTeamCountries: true },
+        { layout: 'islands', countries: ['poland', 'poland'] },
+      ).ok,
+    ).toBe(true);
+    expect(
+      makeCountryMatchInit(
+        { layout: 'joined', countries: ['italy', 'japan', 'uk'] },
+        { layout: 'joined', countries: ['italy', 'japan', 'uk'] },
+      ).ok,
+    ).toBe(true);
+
+    // Procedural non-country preset without countryMap is valid
+    expect(makeCountryMatchInit(undefined, undefined, DEFAULT_ISLAND_PRESET).ok).toBe(true);
+
+    // Country preset REQUIRES a valid concrete ResolvedCountryMap in terrain.countryMap
+    expect(makeCountryMatchInit({ layout: 'single', countries: ['italy'] }, undefined).ok).toBe(
+      false,
+    );
+    expect(
+      makeCountryMatchInit(
+        { layout: 'islands', countries: [], useTeamCountries: true },
+        { layout: 'islands', countries: [] },
+      ).ok,
+    ).toBe(false);
+    expect(
+      makeCountryMatchInit(
+        { layout: 'islands', countries: ['poland', 'germany'] },
+        { layout: 'islands', countries: ['poland'] },
+      ).ok,
+    ).toBe(false);
+    expect(
+      makeCountryMatchInit(
+        { layout: 'single', countries: ['italy'] },
+        { layout: 'single', countries: ['italy', 'japan'] },
+      ).ok,
+    ).toBe(false);
+    expect(
+      makeCountryMatchInit(
+        { layout: 'single', countries: ['italy'] },
+        { layout: 'single', countries: ['reichtangle'] },
+      ).ok,
+    ).toBe(false);
+
+    // Invalid config.countryMap rejected even when terrain.countryMap is valid
+    expect(
+      makeCountryMatchInit(
+        { layout: 'single', countries: ['italy'], useTeamCountries: true },
+        { layout: 'single', countries: ['italy'] },
+      ).ok,
+    ).toBe(false);
   });
 });

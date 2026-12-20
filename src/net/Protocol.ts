@@ -2,11 +2,17 @@ import { GAS_CLOUD_TURN_ENDS } from '../sim/game/HazardSystem';
 import { MAX_BALL_NAME_LEN, ROSTER } from '../sim/game/Roster';
 import { MAX_BALLS_PER_TEAM } from '../sim/game/TeamRules';
 import {
+  COUNTRY_MAP_IDS,
   GRAVE_STYLES,
   LOSER_SOUNDS,
+  PROCEDURAL_PRESETS,
   VICTORY_SOUNDS,
+  type CountryMapConfig,
+  type CountryMapId,
+  type CountryMapLayout,
   type GraveStyle,
   type LoserSoundId,
+  type ResolvedCountryMap,
   type TeamMedia,
   type VictorySoundId,
 } from '../sim/game/Types';
@@ -69,6 +75,7 @@ export interface RoomTeamSlotConfig {
 
 export interface RoomConfigPatch {
   preset?: IslandPreset;
+  countryMap?: CountryMapConfig;
   biome?: BiomeId;
   mapSize?: MapSizeId;
   seed?: string;
@@ -84,6 +91,7 @@ export interface RoomConfigPatch {
 
 export interface RoomConfigSummary {
   preset: IslandPreset;
+  countryMap?: CountryMapConfig;
   biome: BiomeId;
   mapSize: MapSizeId;
   seed: string;
@@ -206,6 +214,7 @@ export type MatchTerrainInit =
       biome: BiomeId;
       mapSize: MapSizeId;
       waterLevel: number;
+      countryMap?: ResolvedCountryMap;
     }
   | {
       kind: 'rle';
@@ -294,7 +303,9 @@ export type ServerMessage =
   | { type: 'pong'; clientTime: number };
 
 const ROOM_CODE_CHARS = new Set(ROOM_CODE_ALPHABET);
-const VALID_PRESETS = new Set<string>(['archipelago', 'twin_peaks', 'atoll', 'fortress_mesa']);
+const VALID_PRESETS = new Set<string>([...PROCEDURAL_PRESETS, 'country']);
+const VALID_COUNTRY_MAP_IDS = new Set<string>(COUNTRY_MAP_IDS);
+const VALID_COUNTRY_LAYOUTS = new Set<string>(['single', 'islands', 'joined']);
 const VALID_BIOMES = new Set<string>(['temperate', 'alpine', 'desert', 'volcanic']);
 const VALID_MAP_SIZES = new Set<string>(['small', 'medium', 'large']);
 const VALID_DIFFICULTIES = new Set<string>(['easy', 'normal', 'hard']);
@@ -418,6 +429,83 @@ function isPreset(v: unknown): v is IslandPreset {
   return typeof v === 'string' && VALID_PRESETS.has(v);
 }
 
+function isCountryMapId(v: unknown): v is CountryMapId {
+  return typeof v === 'string' && VALID_COUNTRY_MAP_IDS.has(v);
+}
+
+function isCountryMapLayout(v: unknown): v is CountryMapLayout {
+  return typeof v === 'string' && VALID_COUNTRY_LAYOUTS.has(v);
+}
+
+export function parseCountryMapConfig(
+  raw: unknown,
+): { ok: true; value: CountryMapConfig } | { ok: false; error: string } {
+  if (!isRecord(raw)) {
+    return { ok: false, error: 'countryMap must be an object' };
+  }
+  if (!isCountryMapLayout(raw.layout)) {
+    return { ok: false, error: 'Invalid countryMap layout' };
+  }
+  if (!Array.isArray(raw.countries) || !raw.countries.every(isCountryMapId)) {
+    return { ok: false, error: 'Invalid countryMap countries' };
+  }
+  if (raw.useTeamCountries !== undefined && typeof raw.useTeamCountries !== 'boolean') {
+    return { ok: false, error: 'Invalid countryMap useTeamCountries' };
+  }
+
+  const layout = raw.layout;
+  const countries = raw.countries.slice();
+  const useTeamCountries = raw.useTeamCountries === true;
+
+  if (layout === 'single') {
+    if (useTeamCountries) {
+      return { ok: false, error: 'single countryMap layout cannot use team countries' };
+    }
+    if (countries.length !== 1) {
+      return { ok: false, error: 'single countryMap layout requires exactly 1 country' };
+    }
+    return { ok: true, value: { layout, countries } };
+  }
+
+  if (useTeamCountries) {
+    if (countries.length > 4) {
+      return { ok: false, error: 'countryMap cannot have more than 4 countries' };
+    }
+    return { ok: true, value: { layout, countries, useTeamCountries: true } };
+  }
+
+  if (countries.length < 2 || countries.length > 4) {
+    return { ok: false, error: `${layout} countryMap layout requires 2 to 4 countries` };
+  }
+  return { ok: true, value: { layout, countries } };
+}
+
+export function parseResolvedCountryMap(
+  raw: unknown,
+): { ok: true; value: ResolvedCountryMap } | { ok: false; error: string } {
+  if (!isRecord(raw)) {
+    return { ok: false, error: 'Resolved countryMap must be an object' };
+  }
+  if (!isCountryMapLayout(raw.layout)) {
+    return { ok: false, error: 'Invalid resolved countryMap layout' };
+  }
+  if (!Array.isArray(raw.countries) || !raw.countries.every(isCountryMapId)) {
+    return { ok: false, error: 'Invalid resolved countryMap countries' };
+  }
+
+  const layout = raw.layout;
+  const countries = raw.countries.slice();
+  if (layout === 'single') {
+    if (countries.length !== 1) {
+      return { ok: false, error: 'Resolved single countryMap requires exactly 1 country' };
+    }
+  } else if (countries.length < 2 || countries.length > 4) {
+    return { ok: false, error: `Resolved ${layout} countryMap requires 2 to 4 countries` };
+  }
+
+  return { ok: true, value: { layout, countries } };
+}
+
 function isBiome(v: unknown): v is BiomeId {
   return typeof v === 'string' && VALID_BIOMES.has(v);
 }
@@ -494,6 +582,11 @@ function parseRoomConfigPatch(
   if (obj.preset !== undefined) {
     if (!isPreset(obj.preset)) return { ok: false, error: 'Invalid preset' };
     patch.preset = obj.preset;
+  }
+  if (obj.countryMap !== undefined) {
+    const res = parseCountryMapConfig(obj.countryMap);
+    if (!res.ok) return res;
+    patch.countryMap = res.value;
   }
   if (obj.biome !== undefined) {
     if (!isBiome(obj.biome)) return { ok: false, error: 'Invalid biome' };
@@ -889,6 +982,11 @@ function validateRoomStatePayload(obj: Record<string, unknown>): obj is Record<s
   ) {
     return false;
   }
+  if (cfg.countryMap !== undefined) {
+    const res = parseCountryMapConfig(cfg.countryMap);
+    if (!res.ok) return false;
+    cfg.countryMap = res.value;
+  }
 
   if (obj.customMapSummary !== null) {
     const map = obj.customMapSummary;
@@ -966,6 +1064,11 @@ function validateMatchConfig(raw: unknown): raw is MatchConfig {
   ) {
     return false;
   }
+  if (raw.countryMap !== undefined) {
+    const res = parseCountryMapConfig(raw.countryMap);
+    if (!res.ok) return false;
+    raw.countryMap = res.value;
+  }
   if (raw.mapSize !== undefined && !isMapSize(raw.mapSize)) return false;
   if (raw.customWaterLevel !== undefined && !isFiniteNumber(raw.customWaterLevel)) return false;
   if (raw.customMapId !== undefined && typeof raw.customMapId !== 'string') return false;
@@ -1012,13 +1115,25 @@ function validateMatchConfig(raw: unknown): raw is MatchConfig {
 function validateTerrainInit(raw: unknown): raw is MatchTerrainInit {
   if (!isRecord(raw) || typeof raw.kind !== 'string') return false;
   if (raw.kind === 'procedural') {
-    return (
-      typeof raw.seed === 'string' &&
-      isPreset(raw.preset) &&
-      isBiome(raw.biome) &&
-      isMapSize(raw.mapSize) &&
-      isFiniteNumber(raw.waterLevel)
-    );
+    if (
+      typeof raw.seed !== 'string' ||
+      !isPreset(raw.preset) ||
+      !isBiome(raw.biome) ||
+      !isMapSize(raw.mapSize) ||
+      !isFiniteNumber(raw.waterLevel)
+    ) {
+      return false;
+    }
+    if (raw.preset === 'country') {
+      const res = parseResolvedCountryMap(raw.countryMap);
+      if (!res.ok) return false;
+      raw.countryMap = res.value;
+    } else if (raw.countryMap !== undefined) {
+      const res = parseResolvedCountryMap(raw.countryMap);
+      if (!res.ok) return false;
+      raw.countryMap = res.value;
+    }
+    return true;
   }
   if (raw.kind === 'rle') {
     return (

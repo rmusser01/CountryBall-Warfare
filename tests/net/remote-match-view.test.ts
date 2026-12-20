@@ -20,6 +20,7 @@ import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
   AIM_PITCH_MAX,
   AIM_PITCH_MIN,
+  DEFAULT_ISLAND_PRESET,
   FIXED_DT,
   VoxelMaterial,
   type CrateState,
@@ -53,7 +54,7 @@ function makeFlatGrid(sizeX = 64, sizeY = 32, sizeZ = 64, surfaceY = 12): VoxelG
 function makeTestConfig(overrides: Partial<MatchConfig> = {}): MatchConfig {
   return {
     seed: 'net-view-test',
-    preset: 'archipelago',
+    preset: 'shattered_archipelago',
     biome: 'temperate',
     mapSize: 'small',
     turnSeconds: 45,
@@ -251,6 +252,84 @@ describe('RemoteMatchView', () => {
     expect(view.grid.sizeZ).toBe(128);
     expect(Buffer.compare(Buffer.from(view.grid.rawData()), Buffer.from(expectedGrid.rawData()))).toBe(0);
     expect(view.getLastAppliedTick()).toBe(0);
+  });
+
+  it('defaults config.preset to DEFAULT_ISLAND_PRESET and reproduces country maps bit-for-bit vs MatchEngine', () => {
+    const emptyView = new RemoteMatchView();
+    expect(emptyView.config.preset).toBe(DEFAULT_ISLAND_PRESET);
+
+    const cases: Array<{
+      label: string;
+      countryMap: NonNullable<MatchConfig['countryMap']>;
+    }> = [
+      { label: 'single', countryMap: { layout: 'single', countries: ['italy'] } },
+      { label: 'islands-manual', countryMap: { layout: 'islands', countries: ['poland', 'germany'] } },
+      {
+        label: 'islands-team',
+        countryMap: { layout: 'islands', countries: [], useTeamCountries: true },
+      },
+      { label: 'joined', countryMap: { layout: 'joined', countries: ['italy', 'japan', 'uk'] } },
+    ];
+
+    for (const tc of cases) {
+      const config: MatchConfig = {
+        seed: `country-parity-${tc.label}`,
+        preset: 'country',
+        countryMap: tc.countryMap,
+        biome: 'temperate',
+        mapSize: 'small',
+        turnSeconds: 45,
+        suddenDeathRound: 0,
+        suddenDeathOneHp: false,
+        crateIntervalTurns: 0,
+        fogOfWar: false,
+        teams: [
+          {
+            name: 'Red',
+            color: '#e63946',
+            isCpu: false,
+            cpuDifficulty: 'normal',
+            nations: ['poland', 'usa'],
+          },
+          {
+            name: 'Blue',
+            color: '#3a86ff',
+            isCpu: false,
+            cpuDifficulty: 'normal',
+            nations: ['germany', 'uk'],
+          },
+        ],
+      };
+
+      const engine = new MatchEngine(config);
+      expect(engine.resolvedCountryMap).not.toBeNull();
+
+      const view = new RemoteMatchView();
+      view.applyMatchInit({
+        type: 'match_init',
+        snapshotTick: 0,
+        localTeamIndex: 0,
+        config,
+        terrain: {
+          kind: 'procedural',
+          seed: config.seed,
+          preset: 'country',
+          biome: config.biome,
+          mapSize: 'small',
+          waterLevel: engine.waterLevel,
+          countryMap: {
+            layout: engine.resolvedCountryMap!.layout,
+            countries: engine.resolvedCountryMap!.countries.slice(),
+          },
+        },
+        snapshot: buildTeamSnapshot(engine, 0),
+        fogRle: null,
+      });
+
+      expect(
+        Buffer.compare(Buffer.from(view.grid.rawData()), Buffer.from(engine.grid.rawData())),
+      ).toBe(0);
+    }
   });
 
   it('decodes RLE terrain and initial Fog grid on match_init', () => {
@@ -1111,7 +1190,7 @@ describe('NetworkClient', () => {
       status: 'PLAYING',
       hostPlayerId: 'p1',
       configSummary: {
-        preset: 'archipelago',
+        preset: 'shattered_archipelago',
         biome: 'temperate',
         mapSize: 'small',
         seed: 'seed',

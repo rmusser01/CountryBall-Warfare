@@ -1,6 +1,7 @@
 import { MAX_QUIP_LEN, MAX_QUIPS_PER_CATEGORY, ACCESSORY_IDS } from '../net/CountryLibraryFormat';
 import { assetUrl } from '../net/TeamLibraryFormat';
 import { GENERIC_QUIPS, MAX_BALL_NAME_LEN } from '../sim/game/Roster';
+import type { CountryPreview } from '../render/CountryPreview';
 import type { AccessoryId, CustomCountry, QuipCategory } from '../sim/game/Types';
 
 export const ACCESSORY_LABELS: Record<AccessoryId, string> = {
@@ -40,6 +41,8 @@ export interface CountryEditorDeps {
   uploadPicture(file: File): Promise<string | null>;
   save(c: CustomCountry): Promise<{ ok: true; id: string } | { ok: false; error: string }>;
   onDone(savedId: string | null): void;
+  /** Optional turning 3D ball; null (or absent) falls back to the flag thumbnail alone. */
+  createPreview?: () => CountryPreview | null;
 }
 
 /** Inline form for making a custom country. Fields live in the DOM, so a kept element keeps its state. */
@@ -72,6 +75,22 @@ export function buildCountryEditor(deps: CountryEditorDeps): HTMLElement {
   name.maxLength = MAX_BALL_NAME_LEN;
   field('Country name', name);
 
+  const preview = deps.createPreview?.() ?? null;
+  if (preview) {
+    const box = document.createElement('div');
+    box.className = 'country-preview';
+    box.appendChild(preview.element);
+    root.appendChild(box);
+  }
+  let previewDisposed = false;
+  const finish = (): void => {
+    closed = true;
+    if (preview && !previewDisposed) {
+      previewDisposed = true;
+      preview.dispose();
+    }
+  };
+
   const thumb = document.createElement('img');
   thumb.className = 'country-flag-thumb';
   thumb.alt = 'Flag preview';
@@ -98,6 +117,7 @@ export function buildCountryEditor(deps: CountryEditorDeps): HTMLElement {
       if (closed) return;
       if (id) {
         flag = id;
+        preview?.update({ flag, accessory: prop.value as AccessoryId });
         thumb.src = assetUrl(id);
         thumb.hidden = false;
         status.textContent = '';
@@ -118,7 +138,11 @@ export function buildCountryEditor(deps: CountryEditorDeps): HTMLElement {
     o.textContent = ACCESSORY_LABELS[id];
     prop.appendChild(o);
   }
+  prop.value = ACCESSORY_IDS[0];
   field('Prop', prop);
+  const refreshPreview = (): void => preview?.update({ ...(flag ? { flag } : {}), accessory: prop.value as AccessoryId });
+  prop.addEventListener('change', refreshPreview);
+  refreshPreview();
 
   const quipBoxes = QUIP_FIELDS.map(({ cat, label }) => {
     const ta = document.createElement('textarea');
@@ -176,7 +200,7 @@ export function buildCountryEditor(deps: CountryEditorDeps): HTMLElement {
       saving = false;
       if (closed) return; // cancelled while saving
       if (r.ok) {
-        closed = true;
+        finish();
         deps.onDone(r.id);
         return;
       }
@@ -185,7 +209,7 @@ export function buildCountryEditor(deps: CountryEditorDeps): HTMLElement {
     })();
   });
   cancel.addEventListener('click', () => {
-    closed = true;
+    finish();
     deps.onDone(null);
   });
   return root;

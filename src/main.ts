@@ -14,6 +14,7 @@ import {
 } from './net/Protocol';
 import { RemoteMatchView } from './net/RemoteMatchView';
 import { CountryballMesh } from './render/CountryballMesh';
+import { createCountryPreview } from './render/CountryPreview';
 import { DioramaScene } from './render/DioramaScene';
 import { EditorRenderer } from './render/EditorRenderer';
 import { EffectsRenderer } from './render/EffectsRenderer';
@@ -2172,6 +2173,7 @@ function bootstrap(): void {
       },
       remove: (id) => teamLibrary.remove(id),
     },
+    createCountryPreview,
     countryLibrary: {
       online: () => countryLibrary.online,
       list: () => countryLibrary.list(),

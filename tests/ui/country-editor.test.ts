@@ -148,4 +148,43 @@ describe('country editor', () => {
     expect(deps.onDone).toHaveBeenCalledTimes(1);
     expect(deps.onDone).toHaveBeenCalledWith(null);
   });
+
+  describe('3D preview', () => {
+    const fake = () => ({ element: new El('canvas'), update: vi.fn(), dispose: vi.fn() });
+
+    it('mounts in .country-preview and updates on open, upload and prop change', async () => {
+      const p = fake();
+      const { by, upload, cls } = mk({ createPreview: () => p });
+      expect(cls('country-preview').children).toContain(p.element);
+      expect(p.update).toHaveBeenLastCalledWith({ accessory: 'none' });
+      await upload();
+      expect(p.update).toHaveBeenLastCalledWith({ flag: FLAG, accessory: 'none' });
+      by('Prop').value = 'beret';
+      by('Prop').fire('change');
+      expect(p.update).toHaveBeenLastCalledWith({ flag: FLAG, accessory: 'beret' });
+    });
+
+    it('Save and Cancel each dispose exactly once', async () => {
+      const a = fake();
+      const m = mk({ createPreview: () => a });
+      await m.upload();
+      m.by('Country name').value = 'X';
+      m.by('Country name').fire('input');
+      m.by('Save country').click();
+      await flush();
+      expect(a.dispose).toHaveBeenCalledTimes(1);
+      const b = fake();
+      mk({ createPreview: () => b }).by('Cancel new country').click();
+      expect(b.dispose).toHaveBeenCalledTimes(1);
+    });
+
+    it('without a preview there is no .country-preview and the thumbnail still works', async () => {
+      for (const createPreview of [undefined, () => null]) {
+        const { root, upload, cls } = mk({ createPreview });
+        expect(root.all().some((e) => e.className === 'country-preview')).toBe(false);
+        await upload();
+        expect(cls('country-flag-thumb').src).toBe(assetUrl(FLAG));
+      }
+    });
+  });
 });

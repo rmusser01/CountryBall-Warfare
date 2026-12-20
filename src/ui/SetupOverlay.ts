@@ -23,6 +23,7 @@ import type { CustomMapMeta } from '../storage/CustomMapStore';
 import type { LibraryItem } from '../net/LibraryApi';
 import { assetUrl, type SavedTeam } from '../net/TeamLibraryFormat';
 import type { CountryEntry } from '../storage/CountryLibrary';
+import type { CountryPreview } from '../render/CountryPreview';
 import { buildCountryEditor } from './CountryEditor';
 import { buildTeamLibraryMenu } from './TeamLibraryMenu';
 import { buildTeamMediaControls, type TeamMediaDeps } from './TeamMediaControls';
@@ -56,6 +57,8 @@ export interface SetupOverlayCallbacks {
     remove(id: string): Promise<{ ok: true } | { ok: false; error: string }>;
   };
   media?: Omit<TeamMediaDeps, 'onChange' | 'jobs'>;
+  /** Makes the editor's 3D preview; null when WebGL is unavailable. */
+  createCountryPreview?: () => CountryPreview | null;
   countryLibrary?: {
     online(): boolean;
     list(): CountryEntry[];
@@ -1444,6 +1447,7 @@ export class SetupOverlay {
           team,
           el: buildCountryEditor({
             uploadPicture: this.callbacks.media!.uploadPicture,
+            createPreview: this.callbacks.createCountryPreview,
             save: (c) => lib.save(c),
             onDone: (savedId) => {
               if (this.countryEditor !== ed) return;

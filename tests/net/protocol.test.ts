@@ -14,7 +14,8 @@ import {
   type RoomStatePayload,
   type ServerMessage,
 } from '../../src/net/Protocol';
-import type { DisasterState, MatchConfig, SimEvent, UnitState } from '../../src/sim/game/Types';
+import { MAX_CUSTOM_FORT_SLOTS } from '../../src/sim/editor/FortSlotGraph';
+import type { DisasterState, FortSlotDef, MatchConfig, SimEvent, UnitState } from '../../src/sim/game/Types';
 
 function makeUnit(overrides: Partial<UnitState> = {}): UnitState {
   return {
@@ -1600,5 +1601,130 @@ describe('Forts Mode protocol validation', () => {
         }),
       ).ok,
     ).toBe(false);
+  });
+
+  it('validates CustomMapSummary.fortTeamCount (undefined & 0..4 pass; -1, 5, 1.5, non-numbers rejected)', () => {
+    const baseSummary = {
+      name: 'Twin Fort',
+      mapSize: 'small' as const,
+      biome: 'alpine' as const,
+      waterLevel: 6,
+      spawnCount: 4,
+      byteSize: 2048,
+    };
+
+    const parseWithSummary = (summary: Record<string, unknown>) =>
+      parseServerMessage(
+        JSON.stringify({
+          type: 'room_state',
+          ...makeRoomStatePayload(),
+          customMapSummary: summary,
+        }),
+      );
+
+    // Omitted fortTeamCount (backward compatibility)
+    expect(parseWithSummary(baseSummary).ok).toBe(true);
+
+    // Integers 0..4 pass
+    for (const count of [0, 1, 2, 3, 4]) {
+      const res = parseWithSummary({ ...baseSummary, fortTeamCount: count });
+      expect(res.ok).toBe(true);
+      if (res.ok && res.msg.type === 'room_state') {
+        expect(res.msg.customMapSummary?.fortTeamCount).toBe(count);
+      }
+    }
+
+    // Invalid values rejected
+    for (const bad of [-1, 5, 1.5, '2', null, NaN, Infinity]) {
+      expect(parseWithSummary({ ...baseSummary, fortTeamCount: bad }).ok).toBe(false);
+    }
+  });
+
+  it('validates optional MatchConfig.customFortSlots cleanly while allowing undefined', () => {
+    const validSlots: FortSlotDef[] = [
+      {
+        id: 't0_keep',
+        x: 28,
+        y: 15,
+        z: 32,
+        ownerTeamIndex: 0,
+        isKeep: true,
+        neighbors: ['t0_s1'],
+      },
+      {
+        id: 't0_s1',
+        x: 44,
+        y: 15,
+        z: 32,
+        ownerTeamIndex: 0,
+        isKeep: false,
+        neighbors: ['t0_keep', 'mid_0'],
+        bridgeTargetSlotId: 'mid_0',
+      },
+      {
+        id: 'mid_0',
+        x: 64,
+        y: 15,
+        z: 32,
+        ownerTeamIndex: null,
+        isKeep: false,
+        neighbors: ['t0_s1'],
+      },
+    ];
+
+    const parseWithCustomFortSlots = (customFortSlots: unknown) => {
+      const cfg = {
+        ...makeMatchConfig(),
+        gameMode: 'forts' as const,
+        ...(customFortSlots !== undefined ? { customFortSlots } : {}),
+      };
+      return parseServerMessage(
+        JSON.stringify({
+          type: 'match_init',
+          snapshotTick: 0,
+          localTeamIndex: 0,
+          config: cfg,
+          terrain: { kind: 'rle', sizeX: 128, sizeY: 64, sizeZ: 128, voxelsRle: 'AAAA' },
+          snapshot: makeSnapshot(),
+          fogRle: null,
+        }),
+      );
+    };
+
+    // Omitted (standard zero-spoiler match_init) passes
+    expect(parseWithCustomFortSlots(undefined).ok).toBe(true);
+    // Valid customFortSlots array passes
+    expect(parseWithCustomFortSlots(validSlots).ok).toBe(true);
+    expect(parseWithCustomFortSlots([]).ok).toBe(true);
+
+    // Non-array and > MAX_CUSTOM_FORT_SLOTS rejected
+    expect(parseWithCustomFortSlots('not-an-array').ok).toBe(false);
+    expect(
+      parseWithCustomFortSlots(
+        Array.from({ length: MAX_CUSTOM_FORT_SLOTS + 1 }, (_, i) => ({
+          ...validSlots[2],
+          id: `s_${i}`,
+        })),
+      ).ok,
+    ).toBe(false);
+
+    // Malformed individual slot fields rejected
+    expect(parseWithCustomFortSlots([{ ...validSlots[0], id: '' }]).ok).toBe(false);
+    expect(parseWithCustomFortSlots([{ ...validSlots[0], id: '   ' }]).ok).toBe(false);
+    expect(parseWithCustomFortSlots([{ ...validSlots[0], id: 'x'.repeat(65) }]).ok).toBe(false);
+    expect(parseWithCustomFortSlots([{ ...validSlots[0], x: NaN }]).ok).toBe(false);
+    expect(parseWithCustomFortSlots([{ ...validSlots[0], y: Infinity }]).ok).toBe(false);
+    expect(parseWithCustomFortSlots([{ ...validSlots[0], z: '32' }]).ok).toBe(false);
+    expect(parseWithCustomFortSlots([{ ...validSlots[0], isKeep: 'yes' }]).ok).toBe(false);
+    expect(parseWithCustomFortSlots([{ ...validSlots[0], ownerTeamIndex: -1 }]).ok).toBe(false);
+    expect(parseWithCustomFortSlots([{ ...validSlots[0], ownerTeamIndex: 4 }]).ok).toBe(false);
+    expect(parseWithCustomFortSlots([{ ...validSlots[0], ownerTeamIndex: 1.5 }]).ok).toBe(false);
+    expect(parseWithCustomFortSlots([{ ...validSlots[0], neighbors: 't0_s1' }]).ok).toBe(false);
+    expect(parseWithCustomFortSlots([{ ...validSlots[0], neighbors: [123] }]).ok).toBe(false);
+    expect(parseWithCustomFortSlots([{ ...validSlots[1], bridgeTargetSlotId: '' }]).ok).toBe(false);
+    expect(
+      parseWithCustomFortSlots([{ ...validSlots[1], bridgeTargetSlotId: 'b'.repeat(65) }]).ok,
+    ).toBe(false);
+    expect(parseWithCustomFortSlots([{ ...validSlots[1], bridgeTargetSlotId: 99 }]).ok).toBe(false);
   });
 });

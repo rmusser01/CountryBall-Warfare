@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { GameRoom } from '../../server/GameRoom';
-import type { ServerMessage } from '../../src/net/Protocol';
+import { parseServerMessage, type ServerMessage } from '../../src/net/Protocol';
 import { serializeCustomMap } from '../../src/sim/editor/CustomMapFormat';
-import { VoxelMaterial } from '../../src/sim/game/Types';
+import { VoxelMaterial, type FortSlotDef } from '../../src/sim/game/Types';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 
 class FakeServerSocket {
@@ -46,6 +46,86 @@ function makeValidCustomMapJson(): string {
         { id: 's1', x: 85, y: 15, z: 85, teamIndex: 1 },
       ],
       updatedAt: 1,
+      grid,
+    }),
+  );
+}
+
+function makeFortReadyCustomMapJson(teamCount: 2 | 3 | 4 = 2): string {
+  const grid = new VoxelGrid(128, 64, 128);
+  for (let z = 10; z <= 118; z++) {
+    for (let x = 10; x <= 118; x++) {
+      grid.set(x, 0, z, VoxelMaterial.BEDROCK);
+      for (let y = 1; y < 14; y++) {
+        grid.set(x, y, z, VoxelMaterial.DIRT);
+      }
+      grid.set(x, 14, z, VoxelMaterial.GRASS);
+    }
+  }
+
+  const keepCoords: Array<[number, number]> = [
+    [24, 28],
+    [104, 28],
+    [24, 100],
+    [104, 100],
+  ];
+  const fortSlots: FortSlotDef[] = [];
+  for (let t = 0; t < teamCount; t++) {
+    const [kx, kz] = keepCoords[t];
+    fortSlots.push({
+      id: `t${t}_keep`,
+      x: kx,
+      y: 15,
+      z: kz,
+      ownerTeamIndex: t,
+      isKeep: true,
+      neighbors: [],
+    });
+  }
+  fortSlots.push(
+    {
+      id: 't0_s1',
+      x: 40,
+      y: 15,
+      z: 28,
+      ownerTeamIndex: 0,
+      isKeep: false,
+      neighbors: [],
+      bridgeTargetSlotId: 'mid_0',
+    },
+    {
+      id: 't1_s1',
+      x: 88,
+      y: 15,
+      z: 28,
+      ownerTeamIndex: 1,
+      isKeep: false,
+      neighbors: [],
+    },
+    {
+      id: 'mid_0',
+      x: 64,
+      y: 15,
+      z: 28,
+      ownerTeamIndex: null,
+      isKeep: false,
+      neighbors: [],
+    },
+  );
+
+  return JSON.stringify(
+    serializeCustomMap({
+      id: `custom_fort_${teamCount}t`,
+      name: `Custom ${teamCount}T Fort`,
+      mapSize: 'small',
+      biome: 'temperate',
+      waterLevel: 6,
+      spawns: [
+        { id: 's0', x: 24, y: 15, z: 42, teamIndex: 0 },
+        { id: 's1', x: 104, y: 15, z: 42, teamIndex: 1 },
+      ],
+      fortSlots,
+      updatedAt: 2,
       grid,
     }),
   );
@@ -775,6 +855,212 @@ describe('GameRoom Forts Mode integration & authoritative guards', () => {
       true,
     );
     expect(hostWs.sent.filter((m) => m.type === 'match_tick').length).toBeGreaterThan(ticksBeforeCpu);
+
+    room.close();
+  });
+
+  it('sets customMapSummary.fortTeamCount, preserves Forts mode in both orders for Fort-ready .cbmap, and still reverts/clears Classic-only maps', () => {
+    const room = new GameRoom({ roomCode: 'FRT88C' });
+    const hostWs = new FakeServerSocket();
+    const hostId = room.addHostPlayer(hostWs.asWs(), 'Host');
+
+    const latestRoomState = () =>
+      hostWs.sent
+        .filter((m): m is Extract<ServerMessage, { type: 'room_state' }> => m.type === 'room_state')
+        .pop()!;
+
+    // 1. Classic-only custom map has fortTeamCount === 0, clears when switching to forts, reverts forts -> classic
+    room.handleMessage(hostId, { type: 'set_custom_map', mapJson: makeValidCustomMapJson() });
+    expect(latestRoomState().customMapSummary?.fortTeamCount).toBe(0);
+
+    room.handleMessage(hostId, { type: 'update_room_config', gameMode: 'forts' });
+    expect(latestRoomState().configSummary.gameMode).toBe('forts');
+    expect(latestRoomState().customMapSummary).toBeNull();
+
+    // 2. Order A (forts -> set_custom_map): Fort-ready 2-Keep .cbmap preserves gameMode: 'forts'!
+    room.handleMessage(hostId, {
+      type: 'set_custom_map',
+      mapJson: makeFortReadyCustomMapJson(2),
+    });
+    expect(latestRoomState().configSummary.gameMode).toBe('forts');
+    expect(latestRoomState().customMapSummary?.name).toBe('Custom 2T Fort');
+    expect(latestRoomState().customMapSummary?.fortTeamCount).toBe(2);
+
+    // 3. Order B (set_custom_map -> forts): uploading in classic then switching to forts keeps the Fort-ready map!
+    room.handleMessage(hostId, { type: 'set_custom_map', mapJson: null });
+    room.handleMessage(hostId, { type: 'update_room_config', gameMode: 'classic' });
+    room.handleMessage(hostId, {
+      type: 'set_custom_map',
+      mapJson: makeFortReadyCustomMapJson(2),
+    });
+    expect(latestRoomState().configSummary.gameMode).toBe('classic');
+    expect(latestRoomState().customMapSummary?.fortTeamCount).toBe(2);
+
+    room.handleMessage(hostId, { type: 'update_room_config', gameMode: 'forts' });
+    expect(latestRoomState().configSummary.gameMode).toBe('forts');
+    expect(latestRoomState().customMapSummary?.name).toBe('Custom 2T Fort');
+    expect(latestRoomState().customMapSummary?.fortTeamCount).toBe(2);
+
+    // 4. Uploading a Classic-only map while in Forts still reverts back to 'classic'
+    room.handleMessage(hostId, { type: 'set_custom_map', mapJson: makeValidCustomMapJson() });
+    expect(latestRoomState().configSummary.gameMode).toBe('classic');
+    expect(latestRoomState().customMapSummary?.fortTeamCount).toBe(0);
+
+    // 5. Tampered map JSON claiming fortTeamCount: 4 without valid fortSlots gets authoritative fortTeamCount === 0
+    room.handleMessage(hostId, { type: 'update_room_config', gameMode: 'forts' });
+    const tampered = JSON.parse(makeValidCustomMapJson()) as Record<string, unknown>;
+    tampered.fortTeamCount = 4;
+    room.handleMessage(hostId, { type: 'set_custom_map', mapJson: JSON.stringify(tampered) });
+    expect(latestRoomState().customMapSummary?.fortTeamCount).toBe(0);
+    expect(latestRoomState().configSummary.gameMode).toBe('classic');
+
+    room.close();
+  });
+
+  it('non-destructively refuses start_match when teamSlots.length > fortTeamCount on a custom Fort map', () => {
+    const room = new GameRoom({ roomCode: 'FRT99D' });
+    const hostWs = new FakeServerSocket();
+    const hostId = room.addHostPlayer(hostWs.asWs(), 'Host');
+
+    const latestRoomState = () =>
+      hostWs.sent
+        .filter((m): m is Extract<ServerMessage, { type: 'room_state' }> => m.type === 'room_state')
+        .pop()!;
+    const lastError = () =>
+      hostWs.sent
+        .filter((m): m is Extract<ServerMessage, { type: 'error' }> => m.type === 'error')
+        .pop();
+
+    // Configure 3 teams and Forts mode, then upload a 2-Keep Fort map
+    room.handleMessage(hostId, {
+      type: 'update_room_config',
+      gameMode: 'forts',
+      teamSlots: [
+        { kind: 'human' },
+        { kind: 'cpu', cpuDifficulty: 'normal' },
+        { kind: 'cpu', cpuDifficulty: 'normal' },
+      ],
+    });
+    room.handleMessage(hostId, {
+      type: 'set_custom_map',
+      mapJson: makeFortReadyCustomMapJson(2),
+    });
+
+    // Team slots must NOT be silently deleted
+    expect(latestRoomState().teamSlots).toHaveLength(3);
+    expect(latestRoomState().configSummary.gameMode).toBe('forts');
+    expect(latestRoomState().customMapSummary?.fortTeamCount).toBe(2);
+
+    // start_match must be refused with clear actionable error
+    room.handleMessage(hostId, { type: 'start_match' });
+    expect(room.getStatus()).toBe('LOBBY');
+    expect(hostWs.sent.some((m) => m.type === 'match_init')).toBe(false);
+    expect(lastError()?.message).toBe(
+      'This custom Fort map supports up to 2 teams — remove extra teams or switch to Classic',
+    );
+    expect(latestRoomState().teamSlots).toHaveLength(3);
+
+    // Removing the 3rd team allows start_match to proceed cleanly
+    room.handleMessage(hostId, {
+      type: 'update_room_config',
+      teamSlots: [{ kind: 'human' }, { kind: 'cpu', cpuDifficulty: 'normal' }],
+    });
+    room.handleMessage(hostId, { type: 'start_match' });
+    expect(room.getStatus()).toBe('PLAYING');
+    expect(hostWs.sent.some((m) => m.type === 'match_init')).toBe(true);
+
+    room.close();
+  });
+
+  it('starts authoritative online Forts match on custom Fort .cbmap with zero-spoiler match_init (customFortSlots stripped) and Fog-redacted snapshot.forts', () => {
+    const room = new GameRoom({ roomCode: 'FRT77E', graceMs: 5000 });
+    const hostWs = new FakeServerSocket();
+    const guestWs = new FakeServerSocket();
+    const hostId = room.addHostPlayer(hostWs.asWs(), 'Host');
+    const joinRes = room.joinPlayer(guestWs.asWs(), 'Guest');
+    expect(joinRes.ok).toBe(true);
+    if (!joinRes.ok) return;
+
+    const guestAssigned = guestWs.sent.find(
+      (m): m is Extract<ServerMessage, { type: 'session_assigned' }> =>
+        m.type === 'session_assigned',
+    )!;
+
+    room.handleMessage(hostId, {
+      type: 'update_room_config',
+      gameMode: 'forts',
+      fogOfWar: true,
+      fogVisionRadius: 24,
+    });
+    room.handleMessage(hostId, {
+      type: 'set_custom_map',
+      mapJson: makeFortReadyCustomMapJson(2),
+    });
+    room.handleMessage(joinRes.playerId, { type: 'set_ready', ready: true });
+    room.handleMessage(hostId, { type: 'start_match' });
+
+    expect(room.getStatus()).toBe('PLAYING');
+
+    // Verify server-side engine booted fresh Keeps on the custom Fort slots
+    const internal = room as unknown as {
+      engine: {
+        config: { customFortSlots?: FortSlotDef[] };
+        forts: {
+          slots: Array<{ id: string; x: number; z: number; isKeep: boolean; ownerTeamIndex: number | null }>;
+          buildings: Array<{ id: string; slotId: string; kind: string; teamIndex: number; alive: boolean }>;
+        } | null;
+      };
+    };
+    expect(internal.engine.config.customFortSlots?.length).toBeGreaterThanOrEqual(2);
+    expect(internal.engine.forts).not.toBeNull();
+    const serverKeeps = internal.engine.forts!.buildings.filter((b) => b.kind === 'keep' && b.alive);
+    expect(serverKeeps).toHaveLength(2);
+    expect(serverKeeps.map((k) => k.slotId).sort()).toEqual(['t0_keep', 't1_keep']);
+
+    // Verify BOTH clients' match_init messages pass Protocol validation and STRIP customFortSlots
+    const hostInit = hostWs.sent.find(
+      (m): m is Extract<ServerMessage, { type: 'match_init' }> => m.type === 'match_init',
+    )!;
+    const guestInit = guestWs.sent.find(
+      (m): m is Extract<ServerMessage, { type: 'match_init' }> => m.type === 'match_init',
+    )!;
+    expect(hostInit).toBeDefined();
+    expect(guestInit).toBeDefined();
+    expect(parseServerMessage(JSON.stringify(hostInit)).ok).toBe(true);
+    expect(parseServerMessage(JSON.stringify(guestInit)).ok).toBe(true);
+
+    // Zero-spoiler Spec §6.1: customFortSlots MUST be omitted/undefined on the wire
+    expect(hostInit.config.customFortSlots).toBeUndefined();
+    expect('customFortSlots' in hostInit.config).toBe(false);
+    expect(guestInit.config.customFortSlots).toBeUndefined();
+    expect('customFortSlots' in guestInit.config).toBe(false);
+    expect(hostInit.config.gameMode).toBe('forts');
+    expect(hostInit.config.customMapName).toBe('Custom 2T Fort');
+    expect(hostInit.terrain.kind).toBe('rle');
+
+    // Fog-redacted snapshot.forts delivers own Keep while hiding distant enemy Keep
+    expect(hostInit.snapshot.forts).not.toBeNull();
+    expect(hostInit.snapshot.forts!.buildings.some((b) => b.slotId === 't0_keep')).toBe(true);
+    expect(hostInit.snapshot.forts!.buildings.some((b) => b.slotId === 't1_keep')).toBe(false);
+    expect(hostInit.snapshot.forts!.slots.some((s) => s.id === 't1_keep')).toBe(false);
+
+    expect(guestInit.snapshot.forts).not.toBeNull();
+    expect(guestInit.snapshot.forts!.buildings.some((b) => b.slotId === 't1_keep')).toBe(true);
+    expect(guestInit.snapshot.forts!.buildings.some((b) => b.slotId === 't0_keep')).toBe(false);
+    expect(guestInit.snapshot.forts!.slots.some((s) => s.id === 't0_keep')).toBe(false);
+
+    // Reconnect match_init MUST ALSO strip customFortSlots (zero-spoiler on reconnect too!)
+    room.handleSocketClose(joinRes.playerId, guestWs.asWs());
+    const guestWs2 = new FakeServerSocket();
+    const reconn = room.joinPlayer(guestWs2.asWs(), 'Guest', guestAssigned.reconnectToken);
+    expect(reconn.ok).toBe(true);
+    const reconnInit = guestWs2.sent.find(
+      (m): m is Extract<ServerMessage, { type: 'match_init' }> => m.type === 'match_init',
+    )!;
+    expect(reconnInit).toBeDefined();
+    expect(reconnInit.config.customFortSlots).toBeUndefined();
+    expect('customFortSlots' in reconnInit.config).toBe(false);
+    expect(reconnInit.snapshot.forts!.buildings.some((b) => b.slotId === 't0_keep')).toBe(false);
 
     room.close();
   });

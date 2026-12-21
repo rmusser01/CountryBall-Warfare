@@ -6,7 +6,7 @@ import { flagImg } from './teamMedia';
 export function buildTeamLibraryMenu(opts: {
   items: LibraryItem<SavedTeam>[];
   onPick(id: string): void;
-  onDelete?(id: string): void;
+  onDelete?(id: string): Promise<unknown>;
 }): HTMLElement {
   const menu = document.createElement('div');
   menu.className = 'team-library-menu';
@@ -41,19 +41,24 @@ export function buildTeamLibraryMenu(opts: {
       del.textContent = '×';
       del.setAttribute('aria-label', `Delete saved team ${t.name}`);
       let armTimer: ReturnType<typeof setTimeout> | null = null;
+      const reset = (): void => {
+        armTimer = null;
+        del.textContent = '×';
+        del.setAttribute('aria-label', `Delete saved team ${t.name}`);
+        del.disabled = false;
+      };
       del.addEventListener('click', () => {
         if (armTimer === null) {
           del.textContent = 'Delete?';
           del.setAttribute('aria-label', `Confirm delete saved team ${t.name}`);
-          armTimer = setTimeout(() => {
-            armTimer = null;
-            del.textContent = '×';
-            del.setAttribute('aria-label', `Delete saved team ${t.name}`);
-          }, 3000);
+          armTimer = setTimeout(reset, 3000);
           return;
         }
         clearTimeout(armTimer);
-        onDelete(it.id);
+        del.disabled = true;
+        void onDelete(it.id)
+          .catch(() => undefined)
+          .finally(reset);
       });
       row.appendChild(del);
     }

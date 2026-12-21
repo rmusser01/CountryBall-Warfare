@@ -26,6 +26,25 @@ describe('TeamLibrary', () => {
     expect((await lib.save(team)).ok).toBe(false);
   });
 
+  it('a failed refresh after a good one goes offline', async () => {
+    const good = async () => json({ items: [], trashedIds: [] });
+    const bad = [
+      async () => json({ error: 'boom' }, 500),
+      async () => json({ nope: 1 }),
+      async (): Promise<Response> => { throw new Error('down'); },
+    ];
+    let next: () => Promise<Response> = good;
+    const lib = new TeamLibrary({ savedBy: () => 'x', fetchFn: () => next() });
+    for (const fail of bad) {
+      next = good;
+      await lib.refresh();
+      expect(lib.online).toBe(true);
+      next = fail;
+      await lib.refresh();
+      expect(lib.online).toBe(false);
+    }
+  });
+
   it('save sends savedBy and data, and lists it', async () => {
     const calls: { url: string; init: RequestInit }[] = [];
     const fetchFn = (async (url: string, init: RequestInit = {}) => {

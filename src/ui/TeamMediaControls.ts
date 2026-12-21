@@ -17,6 +17,7 @@ export function buildTeamMediaControls(team: TeamConfig, deps: TeamMediaDeps): H
   root.className = 'team-media-controls';
   const status = document.createElement('div');
   status.className = 'team-media-status';
+  status.setAttribute('role', 'status');
   const buttons: HTMLButtonElement[] = [];
 
   const setBusy = (busy: boolean, msg = ''): void => {

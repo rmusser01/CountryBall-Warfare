@@ -38,12 +38,19 @@ export class TeamLibrary {
     let readOnly = false;
     try {
       const res = await this.fetchFn(`${clientLibraryApiBase()}/teams`, { signal: AbortSignal.timeout(15000) });
-      if (!res.ok || !(res.headers.get('content-type') ?? '').includes('application/json')) return;
+      if (!res.ok || !(res.headers.get('content-type') ?? '').includes('application/json')) {
+        this.isOnline = false;
+        return;
+      }
       const body = await res.json();
-      if (!body || !Array.isArray(body.items)) return;
+      if (!body || !Array.isArray(body.items)) {
+        this.isOnline = false;
+        return;
+      }
       raw = body.items;
       readOnly = body.readOnly === true;
     } catch {
+      this.isOnline = false;
       return;
     }
     this.isOnline = true;
@@ -60,7 +67,7 @@ export class TeamLibrary {
   }
 
   async save(team: SavedTeam, id?: string): Promise<{ ok: true; id: string } | Fail> {
-    const tid = id ?? `team_${Date.now().toString(36)}_${randomSuffix()}`;
+    const tid = id ?? newTeamId();
     const r = await libraryRequest(this.fetchFn, `${clientLibraryApiBase()}/teams/${encodeURIComponent(tid)}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -121,6 +128,10 @@ function cleanItem(it: unknown): LibraryItem<SavedTeam> | null {
     savedAt: typeof o.savedAt === 'number' ? o.savedAt : 0,
     data: parsed.team,
   };
+}
+
+export function newTeamId(): string {
+  return `team_${Date.now().toString(36)}_${randomSuffix()}`;
 }
 
 function randomSuffix(): string {

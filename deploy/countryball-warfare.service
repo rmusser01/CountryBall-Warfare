@@ -1,0 +1,22 @@
+[Unit]
+Description=CountryBall Warfare 3D multiplayer and map library server
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/countryball-warfare
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=8787
+Environment=BASE_PATH=/game/polandball/
+Environment=DATA_DIR=/opt/countryball-warfare/data
+Environment=LIBRARY_READ_ONLY=1
+EnvironmentFile=-/opt/countryball-warfare/.env
+ExecStart=/opt/node-v22/bin/node /opt/countryball-warfare/dist-server/index.js
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

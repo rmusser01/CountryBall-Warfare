@@ -11,6 +11,7 @@ import {
   type MatchView,
 } from '../../src/sim/game/Types';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
+import { raycastVoxels } from '../../src/sim/physics/VoxelRaycast';
 
 function createFlatGrid(surfaceY = 14): VoxelGrid {
   const grid = new VoxelGrid();
@@ -783,6 +784,30 @@ describe('HybridCamera', () => {
       for (let i = 0; i < 60; i++) hybrid.update(cam, engine, grid, 1 / 60);
       return { grid, engine, active, cam, hybrid };
     }
+
+    it('raises its pitch until terrain no longer hides your ball, keeps the zoom, holds still at rest', () => {
+      const { grid, engine, cam, hybrid } = setup();
+      const ridge = (m: VoxelMaterial) => { for (let x = 20; x < 108; x++) for (let z = 70; z <= 73; z++) for (let y = 15; y <= 24; y++) grid.set(x, y, z, m); };
+      ridge(VoxelMaterial.ROCK); // blocks pitch 0.58; 0.88 clears
+      for (let i = 0; i < 120; i++) hybrid.update(cam, engine, grid, 1 / 60);
+      const top = { x: 64, y: 17, z: 64 };
+      const d = cam.position.clone().sub(new THREE.Vector3(64, 17, 64));
+      expect(raycastVoxels(grid, top, { x: d.x, y: d.y, z: d.z }, d.length()).hit).toBe(false);
+      expect(cam.position.distanceTo(new THREE.Vector3(64, 16, 64))).toBeCloseTo(72, 1);
+      const rest = cam.position.clone();
+      for (let i = 0; i < 60; i++) hybrid.update(cam, engine, grid, 1 / 60);
+      expect(cam.position.distanceTo(rest)).toBeLessThan(1e-3);
+      ridge(VoxelMaterial.AIR);
+      for (let i = 0; i < 180; i++) hybrid.update(cam, engine, grid, 1 / 60);
+      expect(Math.asin((cam.position.y - 16) / 72)).toBeCloseTo(0.58, 2);
+    });
+
+    it('does not raise for a ball under a roof', () => {
+      const { grid, engine, cam, hybrid } = setup();
+      for (let x = 54; x <= 74; x++) for (let z = 54; z <= 74; z++) grid.set(x, 22, z, VoxelMaterial.ROCK);
+      for (let i = 0; i < 120; i++) hybrid.update(cam, engine, grid, 1 / 60);
+      expect(Math.asin((cam.position.y - 16) / 72)).toBeCloseTo(0.58, 2);
+    });
 
     it('keeps following your ball after you rotate the view', () => {
       const { grid, engine, active, cam, hybrid } = setup();

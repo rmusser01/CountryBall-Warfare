@@ -29,6 +29,34 @@ const MIN_DISTANCE = 22;
 const DEFAULT_MAX_DISTANCE = 135;
 const MIN_PITCH = 0.18;
 const MAX_PITCH = 1.38;
+const SIGHT_PITCH_STEP = 0.1;
+const SIGHT_BALL_TOP = 1.0;
+
+/**
+ * Smallest extra pitch (steps of SIGHT_PITCH_STEP, up to MAX_PITCH) at which the ball's own orbit eye
+ * sees the ball top through the voxels; 0 when none does (roofs are left to the cutaway).
+ */
+function sightPitch(
+  grid: VoxelGrid,
+  ball: Vec3,
+  yaw: number,
+  pitch: number,
+  distance: number,
+): number {
+  const from = { x: ball.x, y: ball.y + SIGHT_BALL_TOP, z: ball.z };
+  for (let k = 0; pitch + k * SIGHT_PITCH_STEP <= MAX_PITCH + 1e-9; k++) {
+    const p = pitch + k * SIGHT_PITCH_STEP;
+    const dir = {
+      x: Math.sin(yaw) * Math.cos(p) * distance,
+      y: Math.sin(p) * distance - SIGHT_BALL_TOP,
+      z: Math.cos(yaw) * Math.cos(p) * distance,
+    };
+    if (!raycastVoxels(grid, from, dir, Math.hypot(dir.x, dir.y, dir.z)).hit) {
+      return k * SIGHT_PITCH_STEP;
+    }
+  }
+  return 0;
+}
 
 const ORBIT_SENSITIVITY = 0.006;
 const PAN_SENSITIVITY = 0.0016;
@@ -133,6 +161,7 @@ export class HybridCamera {
   private flyPitch = -0.35;
 
   private orbitLift = 0;
+  private sightLift = 0;
 
   private readonly tmpLookDir = new THREE.Vector3();
 
@@ -328,6 +357,7 @@ export class HybridCamera {
     this.pitch = DEFAULT_PITCH;
     this.distance = clamp(DEFAULT_DISTANCE, this.minDistance, this.maxDistance);
     this.orbitLift = 0;
+    this.sightLift = 0;
     this.preBarrageDistance = null;
     this.userControlledThisTurn = false;
   }
@@ -389,6 +419,7 @@ export class HybridCamera {
     this.pitch = view.pitch;
     this.distance = clamp(view.distance, this.minDistance, this.maxDistance);
     this.orbitLift = 0;
+    this.sightLift = 0;
     this.userControlledThisTurn = false;
   }
 
@@ -822,6 +853,14 @@ export class HybridCamera {
       this.target.z += (active.pos.z - this.target.z) * blend;
     }
 
+    // ponytail: a ball hidden at every pitch (deep shaft under no roof column) still shows only its marker; enable the shader cutaway on a blocked sight line if playtests hit it
+    const want =
+      activeVisibleToViewer && active && !this.userControlledThisTurn
+        ? sightPitch(grid, active.pos, this.yaw, this.pitch, this.distance)
+        : 0;
+    const sightRate = want > this.sightLift ? 12 : 4;
+    this.sightLift += (want - this.sightLift) * (1 - Math.exp(-sightRate * safeDt));
+
     this.applyOrbitTransform(camera, grid, shakeOffsetX, shakeOffsetY, shakeOffsetZ, safeDt);
     return { activeUnitOpacity: 1.0, hideActiveIndicators: false, fpsActive: false };
   }
@@ -985,9 +1024,10 @@ export class HybridCamera {
     shakeZ: number,
     dt: number,
   ): void {
-    const cosP = Math.cos(this.pitch);
+    const pitch = Math.min(MAX_PITCH, this.pitch + this.sightLift);
+    const cosP = Math.cos(pitch);
     const camX = this.target.x + Math.sin(this.yaw) * cosP * this.distance + shakeX;
-    const rawY = this.target.y + Math.sin(this.pitch) * this.distance + shakeY;
+    const rawY = this.target.y + Math.sin(pitch) * this.distance + shakeY;
     const camZ = this.target.z + Math.cos(this.yaw) * cosP * this.distance + shakeZ;
 
     // Eased lift: rise early ahead of hills, settle slowly after them

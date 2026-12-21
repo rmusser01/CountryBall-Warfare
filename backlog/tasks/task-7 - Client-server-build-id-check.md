@@ -1,7 +1,7 @@
 ---
 id: TASK-7
 title: 'Client/server build-id check'
-status: To Do
+status: Done
 created_date: 2026-12-20 10:22
 labels:
 - piece-8
@@ -17,8 +17,8 @@ A browser tab left open from an older build errors on newer protocol messages (n
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Client and server exchange a build id on connect
-- [ ] #2 A mismatched client gets a clear 'new version, reload' prompt instead of errors
+- [x] #1 Client and server exchange a build id on connect
+- [x] #2 A mismatched client gets a clear 'new version, reload' prompt instead of errors
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -30,6 +30,7 @@ A browser tab left open from an older build errors on newer protocol messages (n
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Piece 8b. Each build writes dist/build-id.txt; the server refuses a different id with a 'new version' message and a Reload button. Not checked: tabs opened before this shipped, clients on a custom server URL, and dev clients. Restart a running server after every build.
 
 <!-- SECTION:FINAL_SUMMARY:END -->
 

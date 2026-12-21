@@ -439,7 +439,21 @@ describe('UI Overlays (Task 10)', () => {
         expect(parent.find((el) => el.textContent === 'Saved ✓')).toBeDefined();
         lab(parent, 'Save team')[0].click();
         await flush();
-        expect((teamLibrary.save.mock.calls as unknown[][])[1][1]).toBe('team_new');
+        expect((teamLibrary.save.mock.calls as unknown[][])[1][1]).toBe(id);
+      });
+
+      it('a save answering after a Load leaves the loaded team\u2019s id on the card', async () => {
+        const { parent, teamLibrary } = mk(true);
+        let answer!: (r: { ok: true; id: string }) => void;
+        teamLibrary.save.mockImplementationOnce(() => new Promise((r) => (answer = r)));
+        lab(parent, 'Save team')[0].click();
+        const first = (teamLibrary.save.mock.calls as unknown[][])[0][1] as string;
+        loadFirst(parent);
+        answer({ ok: true, id: first });
+        await flush();
+        lab(parent, 'Save team')[0].click();
+        await flush();
+        expect((teamLibrary.save.mock.calls as unknown[][])[1][1]).toBe('team_x');
       });
 
       it('loading a saved team fills the card, and Save overwrites that id', async () => {

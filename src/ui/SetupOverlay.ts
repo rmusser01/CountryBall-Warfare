@@ -1869,7 +1869,6 @@ export class SetupOverlay {
       void lib
         .save(saved, id)
         .then((r) => {
-          if (r.ok) this.libraryIds.set(team, r.id);
           status.textContent = r.ok ? 'Saved \u2713' : r.error;
         })
         .catch((e: unknown) => {

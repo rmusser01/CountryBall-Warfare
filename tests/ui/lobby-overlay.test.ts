@@ -755,7 +755,6 @@ describe('LobbyOverlay', () => {
         graveStyle: 'cross',
         victorySound: 'fanfare',
         loserSound: 'trombone',
-        media: {},
       });
     });
 
@@ -1039,6 +1038,16 @@ describe('LobbyOverlay', () => {
         sel.value = 'cross';
         sel.dispatch('change');
         expect('media' in vi.mocked(cbs.onUpdateTeamRoster).mock.lastCall![0]).toBe(true);
+      });
+
+      it('a built-in pick on a field with no upload sends no media', () => {
+        const { parent, cbs } = withCbs(room([slot(0, { media: { victory: CLIP } }), slot(1)]));
+        const sel = byAria(parent, 'Grave style for T0');
+        sel.value = 'cross';
+        sel.dispatch('change');
+        const patch = vi.mocked(cbs.onUpdateTeamRoster).mock.lastCall![0];
+        expect(patch.graveStyle).toBe('cross');
+        expect('media' in patch).toBe(false);
       });
 
       it('the show-others checkbox keeps focus across re-render', () => {

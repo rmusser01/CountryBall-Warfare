@@ -14,7 +14,7 @@
 
 **Tech Stack:** Vite 6, TypeScript, three.js 0.174, vitest 3 (node env, `FakeElement` DOM fakes), Node `ws` server.
 
-**Spec:** backlog TASK-7, TASK-11 and TASK-13 (acceptance criteria quoted in each task), plus the owner's standing rule "the server should be the authoritative source". Three UX choices are proposed below as R2, R5 and R6, and await the owner's confirmation.
+**Spec:** backlog TASK-7, TASK-11 and TASK-13 (acceptance criteria quoted in each task), plus the owner's standing rule "the server should be the authoritative source", and the owner's plan answers of 2026-12-21: **1B** (the message plus a Reload button), **2B** (stay with a toast) and **3B** (a plain light board while the picture loads). They are recorded as R2, R5 and R6.
 
 **Base:** main `77e1c2c` (Piece 8a #18, Forts Mode #17/#19, VPS deploy with subpath hosting and a read-only public library). Line numbers are approximate; find the named code.
 
@@ -25,7 +25,7 @@
 - **Authority:** the server decides who may join, and which library files are listed.
 - **User text:**
   - user-facing text is set with `textContent` only;
-  - the exact copy is fixed in the tasks (`VERSION_MISMATCH_MESSAGE`, `'Delete failed.'`).
+  - the exact copy is fixed in the tasks (`VERSION_MISMATCH_MESSAGE`, the `'Reload'` button, `KEPT_EDITING_TOAST`, `'Delete failed.'`).
 - **Additions:**
   - no new dependencies;
   - new source files only where named: `src/ui/editorSaveFlow.ts`, `src/net/DisplayName.ts` and `tests/ui/editor-save-flow.test.ts`.
@@ -40,6 +40,7 @@
   - `src/main.ts`: Tasks 1 and 3.
   - `src/net/Protocol.ts`: Tasks 1 and 7.
   - `server/Library.ts` and `tests/server/library.test.ts`: Tasks 2 and 7.
+  - `src/ui/LobbyOverlay.ts` and `tests/ui/lobby-overlay.test.ts`: Tasks 1 and 5.
   - `src/ui/SetupOverlay.ts`: Task 6.
 
 ## Review Focus
@@ -50,7 +51,7 @@
 2. **A deploy restarts the server mid-match.** The open tab's auto-reconnect gets `VERSION_MISMATCH`, stops retrying, and shows the message. Pinned by the Task 1 test `VERSION_MISMATCH stops auto-reconnect`.
 3. **A save races a refresh.** A map saved while a list refresh is in flight must not vanish when the older response lands. Pinned by the Task 2 test `a save during a refresh survives it`.
 4. **A hand-edited file has a valid `id` and `savedAt` but broken `data`, or an `id` that doesn't match its file name.** It is skipped, and every other map still lists. Pinned by the Task 2 test `hand-edited files with bad data or a mismatched id are skipped`.
-5. **A grave starts sinking before its picture loads.** It is not rebuilt mid-sink, so there is no crash and no stray meshes. Pinned by the Task 4 test `a sinking grave is not rebuilt when its picture loads`.
+5. **A grave starts sinking before its picture fails.** It is not rebuilt mid-sink, so there is no crash and no stray meshes. Pinned by the Task 4 test `a sinking grave is not rebuilt when its picture fails`.
 
 ## Rulings
 
@@ -64,11 +65,13 @@
 - **Ceiling (`ponytail:`):** a client that sends no build id is let in. That covers tabs from before this change, test clients and `deploy.sh`'s smoke test. So a tab opened before 8b shipped isn't caught, once.
 - **Restart needed:** rebuilding `dist/` under a running server shows the message to new tabs until the server restarts. That is correct, because the server's code is the old build.
 
-**R2 — What the player sees (owner to confirm; recommended A).**
-- **A:** the message in the lobby's connection status line, where connection errors already show. A player who is mid-match is taken back to the lobby first.
-- **B:** A plus a Reload button.
-- **The plan builds A.**
-- **Copy:** `VERSION_MISMATCH_MESSAGE = 'A new version of CountryBall Warfare is available. Reload the page to play online.'`
+**R2 — What the player sees (owner: 1B).**
+- **The message:** it shows in the lobby's connection status line, where connection errors already show. A player who is mid-match is taken back to the lobby first.
+- **The button:** a `Reload` button follows the message in that status line and reloads the page.
+- **How long it lasts:** it is part of the status state, so it survives re-renders. The next `setConnectionStatus` call without the flag, such as `'Connecting...'`, clears it.
+- **Copy:**
+  - `VERSION_MISMATCH_MESSAGE = 'A new version of CountryBall Warfare is available. Reload the page to play online.'`
+  - the button text is `'Reload'`, and its aria-label is `'Reload the page'`.
 
 **R3 — Writes made during a refresh win.**
 - While a map refresh is in flight, `MapLibrary` records each save and delete it completes.
@@ -82,17 +85,18 @@
 - **Scope:** one helper covers all three kinds.
 - **Ceiling (`ponytail:`):** every list re-parses every file. Cache by mtime if libraries grow large.
 
-**R5 — Save on leave, then edit during the save (owner to confirm; recommended A).**
-- **A:** if edits landed during the save, the same "You have unsaved changes." prompt shows again, and you stay in the editor.
-- **B:** stay, with a toast instead.
-- **The plan builds A.**
+**R5 — Save on leave, then edit during the save (owner: 2B).**
+- If edits landed during the save, you stay in the editor and see a toast.
+- The copy is `KEPT_EDITING_TOAST = 'Saved, but you edited during the save, so you are still in the editor.'`
+- The unsaved edits stay marked dirty, so the next leave asks again as usual.
 
-**R6 — Picture graves (owner to confirm; recommended A).**
-- **A:**
-  - A picture grave (or an uploaded-flag grave) shows the team's built-in style until its picture loads, then swaps to the picture.
-  - A broken picture simply stays built-in. That covers both "no dark board while loading" and "falls back to the built-in style".
-- **B:** a plain light board until the picture loads.
-- **The plan builds A.**
+**R6 — Picture graves (owner: 3B).**
+- **While loading:** the picture board, or the cloth of an uploaded-flag grave, shows a plain light colour, `PICTURE_LOADING_COLOR = '#d9d4c7'`, until the picture loads.
+- **On load:** the material shared by that url turns white and gets its map, so every grave using it updates at once.
+- **On a broken picture:**
+  - every grave using that url is rebuilt in the team's built-in style;
+  - an uploaded-flag grave falls back to the country flag;
+  - later graves with that url build the fallback straight away.
 - **Cropping:** pictures are centre-cropped to the square board.
 - **Sinking graves:** a grave that is already sinking is not rebuilt.
 
@@ -129,8 +133,14 @@ AC #1: client and server exchange a build id on connect. AC #2: a mismatched cli
 - Modify: `server/RoomManager.ts`: the `RoomManagerOptions` option and the check in `handleRawMessage` (~218).
 - Modify: `server/index.ts`: add `readBuildId`, and pass it into `new RoomManager` (~227).
 - Modify: `src/net/NetworkClient.ts`: `CLIENT_BUILD_ID`, stamping in `send()` (~200), and `TERMINAL_RECONNECT_ERROR_CODES` (~18).
-- Modify: `src/main.ts`: `isTerminalExitError` in `onError` (~2598).
-- Test: `tests/net/protocol.test.ts`, `tests/server/multiplayer-integration.test.ts`, `tests/net/remote-match-view.test.ts` (the `NetworkClient` block).
+- Modify: `src/main.ts`:
+  - `isTerminalExitError` in `onError` (~2598), and its `setConnectionStatus` call (~2617);
+  - the `LobbyOverlay` callbacks, which gain `onReload: () => location.reload()`.
+- Modify: `src/ui/LobbyOverlay.ts`:
+  - `setConnectionStatus` (~389), which gains a third parameter;
+  - `syncStatusElement` (~519);
+  - the callbacks interface (~61).
+- Test: `tests/net/protocol.test.ts`, `tests/server/multiplayer-integration.test.ts`, `tests/net/remote-match-view.test.ts` (the `NetworkClient` block), `tests/ui/lobby-overlay.test.ts`.
 
 **Interfaces:**
 - Produces, in `Protocol.ts`:
@@ -140,6 +150,10 @@ AC #1: client and server exchange a build id on connect. AC #2: a mismatched cli
 - Produces, in `server/index.ts`: `export function readBuildId(distDir: string): string`.
 - Produces: the option `RoomManagerOptions.buildId?: string`, default `'dev'`. `GameServerOptions` inherits it, and `createGameServer` passes `options.buildId ?? readBuildId(distDir)`.
 - Produces, in `NetworkClient.ts`: `export const CLIENT_BUILD_ID: string`. It is `__BUILD_ID__` when that is a string, else `'dev'`, and comes with `declare const __BUILD_ID__: string | undefined;`.
+- Produces, in `LobbyOverlay.ts`:
+  - `setConnectionStatus(text: string, isError = false, reload = false): void`;
+  - the callback `onReload?: () => void`.
+  - When `reload` is set, `syncStatusElement` appends, after the text, a `<button type="button" class="btn btn-sm lobby-status-reload">` with text `'Reload'` and aria-label `'Reload the page'`, which calls `onReload`.
 
 - [ ] **Step 1: Write the failing protocol tests** in `tests/net/protocol.test.ts`:
   - `isBuildMismatch only flags two real, different ids`:
@@ -166,8 +180,15 @@ AC #1: client and server exchange a build id on connect. AC #2: a mismatched cli
   - `create_room and join_room carry the client build id`: after `send({type:'create_room',playerName:'A'})` and `send({type:'join_room',roomCode:'ABCDEF',playerName:'A'})`, both sent frames parse with `buildId === CLIENT_BUILD_ID`, and a sent `ping` has no `buildId`.
   - `VERSION_MISMATCH stops auto-reconnect`: mirror the existing terminal-code test (~1462). After the error frame, the saved session is cleared, no reconnect timer fires, and `onError` gets `('VERSION_MISMATCH', VERSION_MISMATCH_MESSAGE)`.
 
+- [ ] **Step 3b: Write the failing lobby tests** in `tests/ui/lobby-overlay.test.ts`:
+  - `a reload status shows a Reload button that survives re-render`:
+    - `setConnectionStatus(VERSION_MISMATCH_MESSAGE, true, true)` shows the text and a `.lobby-status-reload` button with text `'Reload'`;
+    - clicking it calls `onReload` once;
+    - after a re-render (for example `syncRoomState(null, null)`), the button is still there.
+  - `a later status clears the Reload button`: after `setConnectionStatus('Connecting...')`, there is no `.lobby-status-reload`.
+
 - [ ] **Step 4: Run them and watch them fail**
-  - Run: `npx vitest run tests/net/protocol.test.ts tests/server/multiplayer-integration.test.ts tests/net/remote-match-view.test.ts --testTimeout=60000`
+  - Run: `npx vitest run tests/net/protocol.test.ts tests/server/multiplayer-integration.test.ts tests/net/remote-match-view.test.ts tests/ui/lobby-overlay.test.ts --testTimeout=60000`
   - Expected: the new tests FAIL (missing exports, or the field is dropped).
 
 - [ ] **Step 5: Implement.**
@@ -175,7 +196,11 @@ AC #1: client and server exchange a build id on connect. AC #2: a mismatched cli
   - **RoomManager.ts.** Add `private readonly buildId`. In `handleRawMessage`, right after the `ping` branch and before the `create_room` and `join_room` branches: if the message is one of those two and `isBuildMismatch(msg.buildId, this.buildId)`, send the `VERSION_MISMATCH` error and return. Doing it before any room lookup is what makes a reconnect after a deploy see this error rather than `ROOM_NOT_FOUND`.
   - **server/index.ts.** Add `readBuildId` (sync read in a try; it runs once at startup) and wire it in.
   - **NetworkClient.ts.** Add `CLIENT_BUILD_ID`. In `send()`, stamp `buildId: CLIENT_BUILD_ID` on `create_room` and `join_room` only, so all five call sites, including the reconnect at ~466, are covered. Add `'VERSION_MISMATCH'` to `TERMINAL_RECONNECT_ERROR_CODES`.
-  - **main.ts.** Add `code === 'VERSION_MISMATCH' ||` to `isTerminalExitError`. Its existing branch moves a match back to the lobby and shows `message` with `setConnectionStatus(message, true)`.
+  - **main.ts.**
+    - Add `code === 'VERSION_MISMATCH' ||` to `isTerminalExitError`. Its existing branch moves a match back to the lobby.
+    - That branch's `setConnectionStatus(message, true)` becomes `setConnectionStatus(message, true, code === 'VERSION_MISMATCH')`.
+    - Pass `onReload: () => location.reload()`.
+  - **LobbyOverlay.ts.** Store the flag next to `statusText`. In `syncStatusElement`, after setting the text, append the button when the flag is set.
   - **vite.config.ts.**
     - Switch to `defineConfig(({ command }) => ({ ... }))`.
     - Add `define: { __BUILD_ID__: JSON.stringify(command === 'build' ? buildId : 'dev') }`.
@@ -190,7 +215,7 @@ AC #1: client and server exchange a build id on connect. AC #2: a mismatched cli
   - Run: `npm run build && cat dist/build-id.txt && grep -l "$(cat dist/build-id.txt)" dist/assets/*.js`
   - Expected: a non-empty id, and at least one JS file that contains it.
 
-- [ ] **Step 8: Commit.** `feat(net,server): client/server build-id check with a 'new version, reload' message (TASK-7)`
+- [ ] **Step 8: Commit.** `feat(net,server): client/server build-id check with a 'new version' message and Reload button (TASK-7)`
 
 ### Task 2: Map list — writes during a refresh, malformed files (TASK-11 #1, #2)
 
@@ -270,7 +295,10 @@ export function createEditorSaveFlow(deps: EditorSaveFlowDeps): { save(): Promis
   - `clearDraft: () => draftStore.clear()`
   - `toast` and `askChoice`: bound from `editorOverlay`
   - `onSaved: () => { if (appMode === 'setup') refreshSetupCustomMaps(selectedSetupCustomMapId); }`
-- **Behaviour:** identical to today's closures, with one change. In the leave prompt's Save branch, after a successful save, if `deps.session()?.dirty` is true, call `confirmLeave(proceed)` again; otherwise call `proceed()` (R5).
+- Produces: `export const KEPT_EDITING_TOAST = 'Saved, but you edited during the save, so you are still in the editor.'`
+- **Behaviour:** identical to today's closures, with one change. In the leave prompt's Save branch, after a successful save:
+  - if `deps.session()?.dirty` is true, call `deps.toast(KEPT_EDITING_TOAST)` and do not proceed;
+  - otherwise call `proceed()` (R5).
 
 - [ ] **Step 1: Write the failing tests** in `tests/ui/editor-save-flow.test.ts`.
   - **The fake session:** a small class whose `dirty` setter bumps `editCount` on `true`, matching `EditorSession`. `toCustomMapData(id)` returns `{ id, name }`.
@@ -286,7 +314,11 @@ export function createEditorSaveFlow(deps: EditorSaveFlowDeps): { save(): Promis
     - `the draft is kept when the session changed during the save`: `deps.session()` returns another object by the time the save resolves, so `clearDraft` is not called.
     - `leaving a clean editor proceeds without asking`
     - `Save then leave proceeds after the save`
-    - `Save then leave asks again when you edited during the save`: `askChoice` is called twice, and `proceed` is not called.
+    - `Save then leave stays, with a toast, when you edited during the save`:
+      - the last toast is `KEPT_EDITING_TOAST` (not an error);
+      - `proceed` is not called;
+      - `askChoice` is called once;
+      - `dirty` is still true.
     - `a failed Save does not leave`
     - `Discard clears the draft, marks clean, and leaves`
     - `Cancel does nothing`
@@ -301,7 +333,7 @@ export function createEditorSaveFlow(deps: EditorSaveFlowDeps): { save(): Promis
 
 - [ ] **Step 5: Commit.** `fix(editor): Save on leave stays when you edited during the save; save flow moves to a tested module (TASK-11)`
 
-### Task 4: Picture graves — built-in until loaded, broken stays built-in, centre crop (TASK-13 #1, part of #7)
+### Task 4: Picture graves — light board while loading, broken falls back to built-in, centre crop (TASK-13 #1, part of #7)
 
 AC #1: a broken picture falls back to the built-in grave style, not a plain board. There is no dark board while loading. Non-square pictures crop instead of stretching.
 
@@ -316,19 +348,22 @@ AC #1: a broken picture falls back to the built-in grave style, not a plain boar
   - `squareCrop(100,200)` gives repeat `[1,0.5]` and offset `[0,0.25]`;
   - `squareCrop(64,64)` gives repeat `[1,1]` and offset `[0,0]`.
 - Produces: `Grave.look: GraveLook`, stored by `add`.
+- Produces: `export const PICTURE_LOADING_COLOR = '#d9d4c7'`.
 
 - [ ] **Step 1: Write the failing tests.** The injected fake captures `onLoad` and `onError` per url, and returns a `THREE.Texture` whose `image` is `{ width, height }`.
-  - `a picture grave shows its built-in style until the picture loads`:
-    - with style `'cross'`, `userData.style === 'cross'` before `onLoad`;
-    - after `onLoad`, `'picture'`, and the board's material has `map === t`.
-  - `a broken picture keeps the built-in style and is not fetched again`:
-    - after `onError`, the style is still `'cross'`;
-    - a second grave with the same url builds `'cross'`, and the fake was called once.
-  - `an uploaded flag shows the country flag until it loads`: a `'flag'` grave with `flagUrl` uses the country-flag material before `onLoad`, and the uploaded texture after.
+  - `a picture grave shows a light board until its picture loads`:
+    - before `onLoad`: `userData.style === 'picture'`, and the board material has `map === null` and colour `PICTURE_LOADING_COLOR`;
+    - after `onLoad`: the same material has `map === t` and colour `#ffffff`.
+  - `a broken picture falls back to the team's built-in style and is not fetched again`:
+    - for a grave with style `'cross'`, after `onError` its `userData.style === 'cross'` and it no longer uses the picture material;
+    - a second grave with the same url builds `'cross'` straight away, and the fake was called once.
+  - `a broken uploaded flag falls back to the country flag`:
+    - a `'flag'` grave with `flagUrl` shows the light cloth before `onLoad`;
+    - after `onError` it uses the country-flag material.
   - `a non-square picture is centre-cropped`:
     - with image 200×100, after `onLoad` `t.repeat.x === 0.5` and `t.offset.x === 0.25`;
     - plus the three `squareCrop` cases above.
-  - `a sinking grave is not rebuilt when its picture loads`: start the sink by calling `update` where the grave has nothing to rest on (void or water; the path at ~355 sets `sinkT = 0`), then call `onLoad`. The grave keeps its children and nothing throws.
+  - `a sinking grave is not rebuilt when its picture fails`: start the sink by calling `update` where the grave has nothing to rest on (void or water; the path at ~355 sets `sinkT = 0`), then call `onError`. The grave keeps its children and nothing throws.
   - The updated test at ~244 still asserts one `dispose` call for two graves sharing a url.
 
 - [ ] **Step 2: Run them and watch them fail**
@@ -336,17 +371,20 @@ AC #1: a broken picture falls back to the built-in grave style, not a plain boar
   - Expected: the new tests FAIL.
 
 - [ ] **Step 3: Implement.**
-  - **Load state.** Keep `private readonly urlState = new Map<string, 'loading' | 'ready' | 'failed'>()`. `pictureReady(url)` starts the load the first time and returns `state === 'ready'`.
-  - **On load:** apply `squareCrop` to the texture's `repeat` and `offset`, mark it ready, and rebuild every live, non-sinking grave whose `look.pictureUrl` or `look.flagUrl` is `url`. A rebuild is `obj.clear()` then `obj.userData.style = this.build(obj, grave.look)`. Meshes share geometry and materials, so clearing disposes nothing.
-  - **On error:** mark it failed and do nothing else.
+  - **Material.** `pictureMat` creates its material with `map: null` and `color: PICTURE_LOADING_COLOR`.
+  - **On load:** apply `squareCrop` to the texture's `repeat` and `offset`. Then, for every material of that url (`urlMats`), set `color` to `#ffffff` and `map` to the texture, and mark it `needsUpdate`. A material created after the load starts out white with the map.
+  - **On error:**
+    - Add the url to `private readonly failedUrls = new Set<string>()`.
+    - Rebuild every live, non-sinking grave whose `look.pictureUrl` or `look.flagUrl` is that url. A rebuild is `obj.clear()` then `obj.userData.style = this.build(obj, grave.look)`.
+    - Meshes share geometry and materials, so clearing disposes nothing.
   - **`build`:**
-    - use the picture only when `look.pictureUrl && this.pictureReady(look.pictureUrl)`;
-    - on flag graves, use the uploaded flag only when `look.flagUrl && this.pictureReady(look.flagUrl)`; otherwise use the country flag.
-  - **`pictureMat`:** create the material with the loaded texture, as today. Remove its `onError` map-clearing.
+    - use the picture only when `look.pictureUrl && !this.failedUrls.has(look.pictureUrl)`;
+    - on flag graves, use the uploaded flag only when `look.flagUrl && !this.failedUrls.has(look.flagUrl)`; otherwise use the country flag.
+  - **Remove** `pictureMat`'s old `onError` map-clearing.
 
 - [ ] **Step 4: Run the tests and watch them pass.** Run Step 2's command plus `npm run typecheck`. Expected: PASS.
 
-- [ ] **Step 5: Commit.** `fix(render): picture graves show their built-in style until the picture loads, stay built-in if it's broken, and centre-crop (TASK-13)`
+- [ ] **Step 5: Commit.** `fix(render): picture graves show a light board while loading, fall back to the built-in style if broken, and centre-crop (TASK-13)`
 
 ### Task 5: Lobby — media only in media edits; show-others focus; hide path test (TASK-13 #2, part of #6, part of #7)
 
@@ -508,8 +546,9 @@ The controller runs this, not a subagent. Use the built server on port 8791 with
   - Open the page.
   - Stop the server, write a different id into `dist/build-id.txt`, and restart it.
   - In the still-open page, go online and create a room.
-  - Expected: the lobby status shows `VERSION_MISMATCH_MESSAGE`, with no page errors.
-  - Reload the page and create a room. Expected: it is refused again, because the reloaded page carries the real build id. Then put the real id back and restart. Expected: a reloaded page now creates a room.
+  - Expected: the lobby status shows `VERSION_MISMATCH_MESSAGE` and a `Reload` button, with no page errors.
+  - Click `Reload`. Expected: the page reloads.
+  - Create a room from the reloaded page. Expected: it is refused again, because the reloaded page carries the real build id. Then put the real id back and restart. Expected: a reloaded page now creates a room.
 
 - [ ] **Step 3: A malformed library file.**
   - Write `DATA_DIR/maps/m_bad.json` (bad data) and `DATA_DIR/maps/m_junk.json` (`{`) next to one valid saved map.

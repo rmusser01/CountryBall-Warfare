@@ -95,6 +95,13 @@ const IMMEDIATE_EVENT_TYPES = new Set<SimEvent['type']>([
   'OBELISK_SLAM',
   'BOMB_EMBEDDED',
   'NUKE_DETONATED',
+  'FORT_BUILDING_BUILT',
+  'FORT_BUILDING_REPAIRED',
+  'FORT_BUILDING_COLLAPSED',
+  'FORT_KEEP_DESTROYED',
+  'FORT_TURRET_FIRE',
+  'FORT_DEPOT_RESUPPLY',
+  'FORT_WONDER_TICK',
 ]);
 
 interface RoomPlayer {
@@ -245,6 +252,8 @@ export class GameRoom {
   private closed = false;
 
   private configSummary: RoomConfigSummary = {
+    gameMode: 'classic',
+    fortTemplate: 'twin_citadels',
     preset: DEFAULT_ISLAND_PRESET,
     biome: 'temperate',
     mapSize: 'small',
@@ -782,6 +791,18 @@ export class GameRoom {
       this.teamSlots = nextSlots;
     }
 
+    if (patch.gameMode !== undefined) {
+      this.configSummary.gameMode = patch.gameMode;
+      if (patch.gameMode === 'forts' && this.customMapSummary !== null) {
+        this.customGrid = null;
+        this.customMapData = null;
+        this.customMapSummary = null;
+      }
+    }
+    if (patch.fortTemplate !== undefined) {
+      this.configSummary.fortTemplate = patch.fortTemplate;
+    }
+
     if (this.customMapSummary === null) {
       if (patch.preset !== undefined) this.configSummary.preset = patch.preset;
       if (patch.biome !== undefined) this.configSummary.biome = patch.biome;
@@ -864,6 +885,7 @@ export class GameRoom {
       spawnCount: parsed.map.spawns.length,
       byteSize: Buffer.byteLength(mapJson, 'utf8'),
     };
+    this.configSummary.gameMode = 'classic';
     this.configSummary.biome = parsed.map.biome;
     this.configSummary.mapSize = parsed.map.mapSize;
 
@@ -1161,6 +1183,8 @@ export class GameRoom {
       seed: this.configSummary.seed,
       preset: this.configSummary.preset,
       biome: isCustom ? this.customMapData!.biome : this.configSummary.biome,
+      gameMode: isCustom ? 'classic' : this.configSummary.gameMode,
+      fortTemplate: this.configSummary.fortTemplate,
       mapSize: isCustom ? this.customMapData!.mapSize : this.configSummary.mapSize,
       ...(isCustom
         ? {
@@ -1226,24 +1250,25 @@ export class GameRoom {
     this.status = 'PLAYING';
     this.broadcastRoomState();
 
-    const terrainInit: MatchTerrainInit = isCustom
-      ? this.buildRleTerrainInit(this.engine.grid)
-      : {
-          kind: 'procedural',
-          seed: matchConfig.seed,
-          preset: matchConfig.preset,
-          biome: matchConfig.biome,
-          mapSize: matchConfig.mapSize ?? 'small',
-          waterLevel: this.engine.waterLevel,
-          ...(this.engine.resolvedCountryMap
-            ? {
-                countryMap: {
-                  layout: this.engine.resolvedCountryMap.layout,
-                  countries: this.engine.resolvedCountryMap.countries.slice(),
-                },
-              }
-            : {}),
-        };
+    const terrainInit: MatchTerrainInit =
+      isCustom || matchConfig.gameMode === 'forts'
+        ? this.buildRleTerrainInit(this.engine.grid)
+        : {
+            kind: 'procedural',
+            seed: matchConfig.seed,
+            preset: matchConfig.preset,
+            biome: matchConfig.biome,
+            mapSize: matchConfig.mapSize ?? 'small',
+            waterLevel: this.engine.waterLevel,
+            ...(this.engine.resolvedCountryMap
+              ? {
+                  countryMap: {
+                    layout: this.engine.resolvedCountryMap.layout,
+                    countries: this.engine.resolvedCountryMap.countries.slice(),
+                  },
+                }
+              : {}),
+          };
 
     for (const p of this.players.values()) {
       if (p.connected && p.teamIndex !== null) {
@@ -1426,6 +1451,21 @@ export class GameRoom {
         }
         break;
       }
+      case 'fort_build':
+        if (this.engine.fortActionBuild(action.slotId, action.building)) {
+          this.forceImmediateBroadcast = true;
+        }
+        break;
+      case 'fort_upgrade':
+        if (this.engine.fortActionUpgrade(action.buildingId)) {
+          this.forceImmediateBroadcast = true;
+        }
+        break;
+      case 'fort_repair':
+        if (this.engine.fortActionRepair(action.buildingId)) {
+          this.forceImmediateBroadcast = true;
+        }
+        break;
     }
   }
 
@@ -1479,7 +1519,20 @@ export class GameRoom {
 
     if (isCpu && (engine.phase === 'ACTING' || engine.phase === 'RETREAT')) {
       const cmd = this.cpuPlanner.tick(engine);
-      if (cmd.triggerSkip) {
+      if (cmd.fortAction) {
+        let executed = false;
+        if (cmd.fortAction.action === 'build') {
+          executed = engine.fortActionBuild(cmd.fortAction.slotId, cmd.fortAction.building);
+        } else if (cmd.fortAction.action === 'upgrade') {
+          executed = engine.fortActionUpgrade(cmd.fortAction.buildingId);
+        } else if (cmd.fortAction.action === 'repair') {
+          executed = engine.fortActionRepair(cmd.fortAction.buildingId);
+        }
+        if (executed) {
+          this.forceImmediateBroadcast = true;
+        }
+        engine.step(IDLE_INPUT, FIXED_DT);
+      } else if (cmd.triggerSkip) {
         engine.skipTurn();
       } else if (cmd.triggerAirstrike) {
         const fired =

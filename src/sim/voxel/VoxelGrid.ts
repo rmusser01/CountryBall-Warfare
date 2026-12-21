@@ -170,8 +170,14 @@ export class VoxelGrid {
    * Carves a spherical crater around `center` with `radius`, chars a `radius + 1.15` rim,
    * prunes isolated 1–2 voxel fragments over 2 passes, and marks affected chunks dirty
    * with `+1` voxel border padding around the charred rim.
+   * When `isProtectedVoxel` returns `true` for `(x, y, z)`, that voxel is skipped from
+   * carving, charring, and speck-pruning.
    */
-  carveCrater(center: Vec3, radius: number): { carvedCount: number; rubble: Vec3[] } {
+  carveCrater(
+    center: Vec3,
+    radius: number,
+    isProtectedVoxel?: (x: number, y: number, z: number) => boolean,
+  ): { carvedCount: number; rubble: Vec3[] } {
     const minX = Math.max(0, Math.floor(center.x - radius - 2));
     const maxX = Math.min(this.sizeX - 1, Math.ceil(center.x + radius + 2));
     const minY = Math.max(1, Math.floor(center.y - radius - 2));
@@ -189,6 +195,9 @@ export class VoxelGrid {
           const idx = this.index(x, y, z);
           const mat = this.data[idx] as VoxelMaterial;
           if (mat === VoxelMaterial.AIR || mat === VoxelMaterial.BEDROCK) {
+            continue;
+          }
+          if (isProtectedVoxel && isProtectedVoxel(x, y, z)) {
             continue;
           }
 
@@ -235,6 +244,9 @@ export class VoxelGrid {
             const idx = this.index(x, y, z);
             const mat = this.data[idx] as VoxelMaterial;
             if (mat === VoxelMaterial.AIR || mat === VoxelMaterial.BEDROCK) {
+              continue;
+            }
+            if (isProtectedVoxel && isProtectedVoxel(x, y, z)) {
               continue;
             }
             if (this.countSolidNeighbors(x, y, z) <= 1) {

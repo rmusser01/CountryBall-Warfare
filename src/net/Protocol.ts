@@ -24,11 +24,19 @@ import type {
   ActiveToolState,
   BiomeId,
   BridgeShape,
+  ConstructibleFortKind,
   CpuDifficulty,
   CrateState,
   CritterState,
   DisasterState,
   FireEmberState,
+  FortBounds,
+  FortBuildingKind,
+  FortBuildingState,
+  FortSlotState,
+  FortStateView,
+  FortTemplateId,
+  GameMode,
   GasCloudState,
   IslandPreset,
   MapSizeId,
@@ -76,6 +84,8 @@ export interface RoomTeamSlotConfig {
 }
 
 export interface RoomConfigPatch {
+  gameMode?: GameMode;
+  fortTemplate?: FortTemplateId;
   preset?: IslandPreset;
   countryMap?: CountryMapConfig;
   biome?: BiomeId;
@@ -92,6 +102,8 @@ export interface RoomConfigPatch {
 }
 
 export interface RoomConfigSummary {
+  gameMode: GameMode;
+  fortTemplate: FortTemplateId;
   preset: IslandPreset;
   countryMap?: CountryMapConfig;
   biome: BiomeId;
@@ -183,6 +195,7 @@ export interface FilteredMatchSnapshot {
   gasClouds: GasCloudState[];
   critters: CritterState[];
   disasters: DisasterState[];
+  forts: FortStateView | null;
   activeTeamIndex: number;
   activeUnitId: string | null;
   turnTimer: number;
@@ -256,7 +269,10 @@ export type ClientActionPayload =
   | { kind: 'execute_teleport'; hitPoint: Vec3; hitNormal: Vec3 }
   | { kind: 'fire_airstrike'; target: Vec3; sweepYaw: number }
   | { kind: 'fire_napalm_strike'; target: Vec3; sweepYaw: number }
-  | { kind: 'fire_super_strike'; target: Vec3 };
+  | { kind: 'fire_super_strike'; target: Vec3 }
+  | { kind: 'fort_build'; slotId: string; building: ConstructibleFortKind }
+  | { kind: 'fort_upgrade'; buildingId: string }
+  | { kind: 'fort_repair'; buildingId: string };
 
 export type ClientMessage =
   | { type: 'create_room'; playerName: string }
@@ -307,6 +323,29 @@ export type ServerMessage =
   | { type: 'pong'; clientTime: number };
 
 const ROOM_CODE_CHARS = new Set(ROOM_CODE_ALPHABET);
+const VALID_GAME_MODES = new Set<string>(['classic', 'forts']);
+const VALID_FORT_TEMPLATES = new Set<string>([
+  'twin_citadels',
+  'siege_causeway',
+  'highland_bastion',
+]);
+const VALID_FORT_BUILDING_KINDS = new Set<string>([
+  'keep',
+  'watchtower',
+  'turret',
+  'depot',
+  'bunker',
+  'bridge',
+  'wonder',
+]);
+const VALID_CONSTRUCTIBLE_FORT_KINDS = new Set<string>([
+  'watchtower',
+  'turret',
+  'depot',
+  'bunker',
+  'bridge',
+  'wonder',
+]);
 const VALID_PRESETS = new Set<string>([...PROCEDURAL_PRESETS, 'country']);
 const VALID_COUNTRY_MAP_IDS = new Set<string>(COUNTRY_MAP_IDS);
 const VALID_COUNTRY_LAYOUTS = new Set<string>(['single', 'islands', 'joined']);
@@ -368,6 +407,14 @@ const VALID_SIM_EVENT_TYPES = new Set<string>([
   'NUKE_DETONATED',
   'LASER_TICK',
   'BOMB_EMBEDDED',
+  'FORT_BUILDING_BUILT',
+  'FORT_BUILDING_REPAIRED',
+  'FORT_BUILDING_DAMAGED',
+  'FORT_BUILDING_COLLAPSED',
+  'FORT_KEEP_DESTROYED',
+  'FORT_TURRET_FIRE',
+  'FORT_DEPOT_RESUPPLY',
+  'FORT_WONDER_TICK',
 ]);
 const VALID_CRITTER_KINDS = new Set<string>(['ram', 'hussar', 'babushka', 'bison', 'falcon']);
 const VALID_DISASTER_KINDS = new Set<string>([
@@ -526,6 +573,26 @@ function isSuperWeaponMode(v: unknown): v is SuperWeaponMode {
   return typeof v === 'string' && VALID_SUPER_WEAPON_MODES.has(v);
 }
 
+function isGameMode(v: unknown): v is GameMode {
+  return typeof v === 'string' && VALID_GAME_MODES.has(v);
+}
+
+function isFortTemplate(v: unknown): v is FortTemplateId {
+  return typeof v === 'string' && VALID_FORT_TEMPLATES.has(v);
+}
+
+function isFortBuildingKind(v: unknown): v is FortBuildingKind {
+  return typeof v === 'string' && VALID_FORT_BUILDING_KINDS.has(v);
+}
+
+function isConstructibleFortKind(v: unknown): v is ConstructibleFortKind {
+  return typeof v === 'string' && VALID_CONSTRUCTIBLE_FORT_KINDS.has(v);
+}
+
+function isNonEmptyBoundedId(v: unknown, maxLen = 64): v is string {
+  return typeof v === 'string' && v.length <= maxLen && v.trim().length > 0;
+}
+
 function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
 }
@@ -583,6 +650,14 @@ function parseRoomConfigPatch(
 ): { ok: true; patch: RoomConfigPatch } | { ok: false; error: string } {
   const patch: RoomConfigPatch = {};
 
+  if (obj.gameMode !== undefined) {
+    if (!isGameMode(obj.gameMode)) return { ok: false, error: 'Invalid gameMode' };
+    patch.gameMode = obj.gameMode;
+  }
+  if (obj.fortTemplate !== undefined) {
+    if (!isFortTemplate(obj.fortTemplate)) return { ok: false, error: 'Invalid fortTemplate' };
+    patch.fortTemplate = obj.fortTemplate;
+  }
   if (obj.preset !== undefined) {
     if (!isPreset(obj.preset)) return { ok: false, error: 'Invalid preset' };
     patch.preset = obj.preset;
@@ -747,6 +822,30 @@ function parseClientAction(
       return {
         ok: true,
         action: { kind: 'fire_super_strike', target: obj.target },
+      };
+    case 'fort_build':
+      if (!isNonEmptyBoundedId(obj.slotId, 64) || !isConstructibleFortKind(obj.building)) {
+        return { ok: false, error: 'Invalid fort_build parameters' };
+      }
+      return {
+        ok: true,
+        action: { kind: 'fort_build', slotId: obj.slotId, building: obj.building },
+      };
+    case 'fort_upgrade':
+      if (!isNonEmptyBoundedId(obj.buildingId, 64)) {
+        return { ok: false, error: 'Invalid fort_upgrade parameters' };
+      }
+      return {
+        ok: true,
+        action: { kind: 'fort_upgrade', buildingId: obj.buildingId },
+      };
+    case 'fort_repair':
+      if (!isNonEmptyBoundedId(obj.buildingId, 64)) {
+        return { ok: false, error: 'Invalid fort_repair parameters' };
+      }
+      return {
+        ok: true,
+        action: { kind: 'fort_repair', buildingId: obj.buildingId },
       };
     default:
       return { ok: false, error: 'Unknown action kind' };
@@ -979,6 +1078,8 @@ function validateRoomStatePayload(obj: Record<string, unknown>): obj is Record<s
   const cfg = obj.configSummary;
   if (
     !isRecord(cfg) ||
+    !isGameMode(cfg.gameMode) ||
+    !isFortTemplate(cfg.fortTemplate) ||
     !isPreset(cfg.preset) ||
     !isBiome(cfg.biome) ||
     !isMapSize(cfg.mapSize) ||
@@ -1076,6 +1177,8 @@ function validateMatchConfig(raw: unknown): raw is MatchConfig {
   ) {
     return false;
   }
+  if (raw.gameMode !== undefined && !isGameMode(raw.gameMode)) return false;
+  if (raw.fortTemplate !== undefined && !isFortTemplate(raw.fortTemplate)) return false;
   if (raw.countryMap !== undefined) {
     const res = parseCountryMapConfig(raw.countryMap);
     if (!res.ok) return false;
@@ -1185,6 +1288,7 @@ function validateUnitState(raw: unknown): raw is UnitState {
     typeof raw.nationId === 'string' &&
     typeof raw.name === 'string' &&
     isFiniteNumber(raw.hp) &&
+    raw.hp >= 0 &&
     isFiniteNumber(raw.maxHp) &&
     typeof raw.alive === 'boolean' &&
     typeof raw.poisoned === 'boolean' &&
@@ -1226,6 +1330,8 @@ function validateProjectileState(raw: unknown): raw is ProjectileState {
   if (raw.homingTarget !== undefined && !isVec3(raw.homingTarget)) return false;
   if (raw.polandTarget !== undefined && !isVec3(raw.polandTarget)) return false;
   if (raw.stuckVoxel !== undefined && !isVec3(raw.stuckVoxel)) return false;
+  if (raw.isTurretShell !== undefined && typeof raw.isTurretShell !== 'boolean') return false;
+  if (raw.ownerTeamIndex !== undefined && !isIntInRange(raw.ownerTeamIndex, 0, 3)) return false;
   return true;
 }
 
@@ -1402,6 +1508,86 @@ function validateRadarScan(raw: unknown): boolean {
   );
 }
 
+function validateFortBounds(raw: unknown): raw is FortBounds {
+  return (
+    isRecord(raw) &&
+    isFiniteNumber(raw.minX) &&
+    isFiniteNumber(raw.minY) &&
+    isFiniteNumber(raw.minZ) &&
+    isFiniteNumber(raw.maxX) &&
+    isFiniteNumber(raw.maxY) &&
+    isFiniteNumber(raw.maxZ)
+  );
+}
+
+function validateFortSlotState(raw: unknown): raw is FortSlotState {
+  return (
+    isRecord(raw) &&
+    isNonEmptyBoundedId(raw.id, 64) &&
+    isFiniteNumber(raw.x) &&
+    isFiniteNumber(raw.y) &&
+    isFiniteNumber(raw.z) &&
+    (raw.ownerTeamIndex === null || isIntInRange(raw.ownerTeamIndex, 0, 3)) &&
+    typeof raw.isKeep === 'boolean' &&
+    isStringArray(raw.neighbors) &&
+    (raw.bridgeTargetSlotId === undefined || isNonEmptyBoundedId(raw.bridgeTargetSlotId, 64)) &&
+    isIntInRange(raw.ruinCooldown, 0, 100) &&
+    typeof raw.destroyed === 'boolean' &&
+    (raw.buildingId === null || isNonEmptyBoundedId(raw.buildingId, 64)) &&
+    Array.isArray(raw.connectedTeams) &&
+    raw.connectedTeams.length <= 4 &&
+    raw.connectedTeams.every((t) => isIntInRange(t, 0, 3))
+  );
+}
+
+function validateFortBuildingState(raw: unknown): raw is FortBuildingState {
+  return (
+    isRecord(raw) &&
+    isNonEmptyBoundedId(raw.id, 64) &&
+    isNonEmptyBoundedId(raw.slotId, 64) &&
+    isFortBuildingKind(raw.kind) &&
+    isIntInRange(raw.teamIndex, 0, 3) &&
+    (raw.level === 1 || raw.level === 2) &&
+    isFiniteNumber(raw.hp) &&
+    raw.hp >= 0 &&
+    isFiniteNumber(raw.maxHp) &&
+    raw.maxHp > 0 &&
+    isVec3(raw.pos) &&
+    validateFortBounds(raw.bounds) &&
+    isFiniteInRange(raw.foundationRatio, 0, 1) &&
+    isFiniteInRange(raw.structureRatio, 0, 1) &&
+    typeof raw.isolated === 'boolean' &&
+    typeof raw.alive === 'boolean'
+  );
+}
+
+function validateFortStateView(raw: unknown): raw is FortStateView {
+  return (
+    isRecord(raw) &&
+    Array.isArray(raw.slots) &&
+    raw.slots.length <= 128 &&
+    raw.slots.every(validateFortSlotState) &&
+    Array.isArray(raw.buildings) &&
+    raw.buildings.length <= 512 &&
+    raw.buildings.every(validateFortBuildingState) &&
+    typeof raw.fortActionUsedThisTurn === 'boolean' &&
+    Array.isArray(raw.repairCooldownByTeam) &&
+    raw.repairCooldownByTeam.length <= 4 &&
+    raw.repairCooldownByTeam.every((n) => isIntInRange(n, -1, 100)) &&
+    Array.isArray(raw.wonderTurnsLeftByTeam) &&
+    raw.wonderTurnsLeftByTeam.length <= 4 &&
+    raw.wonderTurnsLeftByTeam.every((n) => n === null || isIntInRange(n, 0, 100)) &&
+    Array.isArray(raw.unlockedTiersByTeam) &&
+    raw.unlockedTiersByTeam.length <= 4 &&
+    raw.unlockedTiersByTeam.every(
+      (arr) =>
+        Array.isArray(arr) &&
+        arr.length <= 32 &&
+        arr.every((s) => typeof s === 'string' && s.length <= 64),
+    )
+  );
+}
+
 function validateSnapshot(raw: unknown): raw is FilteredMatchSnapshot {
   if (
     !isRecord(raw) ||
@@ -1425,6 +1611,7 @@ function validateSnapshot(raw: unknown): raw is FilteredMatchSnapshot {
     !Array.isArray(raw.gasClouds) ||
     !Array.isArray(raw.critters) ||
     !Array.isArray(raw.disasters) ||
+    (raw.forts !== null && !validateFortStateView(raw.forts)) ||
     !isIntInRange(raw.activeTeamIndex, 0, 3) ||
     (raw.activeUnitId !== null && typeof raw.activeUnitId !== 'string') ||
     !isFiniteNumber(raw.turnTimer) ||
@@ -1528,6 +1715,64 @@ function validateSimEvent(raw: unknown): raw is SimEvent {
       return isFiniteNumber(raw.waterLevel) && isIntInRange(raw.teamIndex, 0, 3);
     case 'LASER_TICK':
       return isVec3(raw.pos) && isFiniteNumber(raw.topY);
+    case 'FORT_BUILDING_BUILT':
+      return (
+        isNonEmptyBoundedId(raw.buildingId, 64) &&
+        isNonEmptyBoundedId(raw.slotId, 64) &&
+        isFortBuildingKind(raw.kind) &&
+        isIntInRange(raw.teamIndex, 0, 3) &&
+        (raw.level === 1 || raw.level === 2) &&
+        isVec3(raw.pos)
+      );
+    case 'FORT_BUILDING_REPAIRED':
+      return (
+        isNonEmptyBoundedId(raw.buildingId, 64) &&
+        isIntInRange(raw.teamIndex, 0, 3) &&
+        isFiniteNumber(raw.hpRestored) &&
+        raw.hpRestored >= 0 &&
+        isVec3(raw.pos)
+      );
+    case 'FORT_BUILDING_DAMAGED':
+      return (
+        isNonEmptyBoundedId(raw.buildingId, 64) &&
+        isIntInRange(raw.teamIndex, 0, 3) &&
+        isFiniteNumber(raw.damage) &&
+        raw.damage >= 0 &&
+        isFiniteNumber(raw.hp) &&
+        isFiniteNumber(raw.maxHp) &&
+        raw.maxHp > 0 &&
+        isVec3(raw.pos)
+      );
+    case 'FORT_BUILDING_COLLAPSED':
+      return (
+        isNonEmptyBoundedId(raw.buildingId, 64) &&
+        isNonEmptyBoundedId(raw.slotId, 64) &&
+        isFortBuildingKind(raw.kind) &&
+        isIntInRange(raw.teamIndex, 0, 3) &&
+        isVec3(raw.pos)
+      );
+    case 'FORT_KEEP_DESTROYED':
+      return isIntInRange(raw.teamIndex, 0, 3) && isVec3(raw.pos);
+    case 'FORT_TURRET_FIRE':
+      return (
+        isNonEmptyBoundedId(raw.buildingId, 64) &&
+        isIntInRange(raw.teamIndex, 0, 3) &&
+        isVec3(raw.from) &&
+        isVec3(raw.targetPos)
+      );
+    case 'FORT_DEPOT_RESUPPLY':
+      return (
+        isIntInRange(raw.teamIndex, 0, 3) &&
+        Array.isArray(raw.weaponIds) &&
+        raw.weaponIds.every(isWeaponId) &&
+        isVec3(raw.pos)
+      );
+    case 'FORT_WONDER_TICK':
+      return (
+        isIntInRange(raw.teamIndex, 0, 3) &&
+        isIntInRange(raw.turnsLeft, 0, 100) &&
+        isVec3(raw.pos)
+      );
     default:
       return true;
   }

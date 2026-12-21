@@ -551,6 +551,239 @@ describe('GameRoom Wave 4 super weapons integration', () => {
   });
 });
 
+describe('GameRoom Forts Mode integration & authoritative guards', () => {
+  it('defaults to classic/twin_citadels, clears custom map when switching to forts, and starts Forts matches with RLE terrain', () => {
+    const room = new GameRoom({ roomCode: 'FRT23A' });
+    const hostWs = new FakeServerSocket();
+    const hostId = room.addHostPlayer(hostWs.asWs(), 'Host');
+
+    const latestRoomState = () =>
+      hostWs.sent
+        .filter((m): m is Extract<ServerMessage, { type: 'room_state' }> => m.type === 'room_state')
+        .pop()!;
+
+    expect(latestRoomState().configSummary.gameMode).toBe('classic');
+    expect(latestRoomState().configSummary.fortTemplate).toBe('twin_citadels');
+
+    // Load a custom map, then switch to Forts -> custom map must be cleared!
+    room.handleMessage(hostId, { type: 'set_custom_map', mapJson: makeValidCustomMapJson() });
+    expect(latestRoomState().customMapSummary).not.toBeNull();
+
+    room.handleMessage(hostId, {
+      type: 'update_room_config',
+      gameMode: 'forts',
+      fortTemplate: 'siege_causeway',
+      mapSize: 'small',
+      teamSlots: [{ kind: 'human' }, { kind: 'cpu', cpuDifficulty: 'normal' }],
+    });
+    expect(latestRoomState().configSummary.gameMode).toBe('forts');
+    expect(latestRoomState().configSummary.fortTemplate).toBe('siege_causeway');
+    expect(latestRoomState().customMapSummary).toBeNull();
+
+    // Reverse guard: uploading a custom map while in Forts mode reverts gameMode back to 'classic'
+    room.handleMessage(hostId, { type: 'set_custom_map', mapJson: makeValidCustomMapJson() });
+    expect(latestRoomState().configSummary.gameMode).toBe('classic');
+    expect(latestRoomState().customMapSummary).not.toBeNull();
+
+    // Switch back to Forts mode for match start verification
+    room.handleMessage(hostId, {
+      type: 'update_room_config',
+      gameMode: 'forts',
+      fortTemplate: 'siege_causeway',
+      mapSize: 'small',
+    });
+    expect(latestRoomState().configSummary.gameMode).toBe('forts');
+    expect(latestRoomState().customMapSummary).toBeNull();
+
+    room.handleMessage(hostId, { type: 'start_match' });
+    const init = hostWs.sent.find(
+      (m): m is Extract<ServerMessage, { type: 'match_init' }> => m.type === 'match_init',
+    )!;
+    expect(init.config.gameMode).toBe('forts');
+    expect(init.config.fortTemplate).toBe('siege_causeway');
+    expect(init.terrain.kind).toBe('rle');
+    expect(init.snapshot.forts).not.toBeNull();
+    expect(init.snapshot.forts!.buildings.some((b) => b.kind === 'keep')).toBe(true);
+
+    room.close();
+  });
+
+  it('authoritatively executes valid fort_build/upgrade/repair, rejects out-of-turn/duplicate actions, and dispatches CPU fortAction', () => {
+    const room = new GameRoom({ roomCode: 'FRT45B' });
+    const hostWs = new FakeServerSocket();
+    const guestWs = new FakeServerSocket();
+    const hostId = room.addHostPlayer(hostWs.asWs(), 'Host');
+    const joinRes = room.joinPlayer(guestWs.asWs(), 'Guest');
+    expect(joinRes.ok).toBe(true);
+    if (!joinRes.ok) return;
+
+    room.handleMessage(hostId, {
+      type: 'update_room_config',
+      gameMode: 'forts',
+      fortTemplate: 'twin_citadels',
+      mapSize: 'small',
+    });
+    room.handleMessage(joinRes.playerId, { type: 'set_ready', ready: true });
+    room.handleMessage(hostId, { type: 'start_match' });
+
+    const internal = room as unknown as {
+      engine: {
+        phase: string;
+        activeTeamIndex: number;
+        forts: {
+          fortActionUsedThisTurn: boolean;
+          slots: Array<{
+            id: string;
+            ownerTeamIndex: number | null;
+            isKeep: boolean;
+            buildingId: string | null;
+            connectedTeams: number[];
+          }>;
+          buildings: Array<{ id: string; slotId: string; kind: string; teamIndex: number; level: number; hp: number }>;
+        } | null;
+        teams: Array<{ isCpu: boolean }>;
+      };
+      cpuPlanner: { tick: () => unknown };
+      stepSimulationOnce: () => void;
+    };
+
+    for (let i = 0; i < 120 && internal.engine.phase !== 'ACTING'; i++) {
+      internal.stepSimulationOnce();
+    }
+    expect(internal.engine.phase).toBe('ACTING');
+    expect(internal.engine.activeTeamIndex).toBe(0);
+
+    const t0OpenSlot = internal.engine.forts!.slots.find(
+      (s) => s.ownerTeamIndex === 0 && !s.isKeep && s.buildingId === null && s.connectedTeams.includes(0),
+    )!;
+    const t1OpenSlot = internal.engine.forts!.slots.find(
+      (s) => s.ownerTeamIndex === 1 && !s.isKeep && s.buildingId === null && s.connectedTeams.includes(1),
+    )!;
+
+    // Out-of-turn Guest fort_build must be rejected
+    room.handleMessage(joinRes.playerId, {
+      type: 'action',
+      kind: 'fort_build',
+      slotId: t1OpenSlot.id,
+      building: 'watchtower',
+    });
+    expect(internal.engine.forts!.buildings.some((b) => b.slotId === t1OpenSlot.id)).toBe(false);
+
+    // Host builds watchtower on own connected slot -> succeeds & triggers immediate broadcast with voxelDeltas!
+    const ticksBefore = hostWs.sent.filter((m) => m.type === 'match_tick').length;
+    room.handleMessage(hostId, {
+      type: 'action',
+      kind: 'fort_build',
+      slotId: t0OpenSlot.id,
+      building: 'watchtower',
+    });
+    internal.stepSimulationOnce();
+    expect(internal.engine.forts!.buildings.some((b) => b.slotId === t0OpenSlot.id && b.kind === 'watchtower')).toBe(
+      true,
+    );
+    expect(internal.engine.forts!.fortActionUsedThisTurn).toBe(true);
+
+    const ticksAfter = hostWs.sent.filter(
+      (m): m is Extract<ServerMessage, { type: 'match_tick' }> => m.type === 'match_tick',
+    );
+    expect(ticksAfter.length).toBeGreaterThan(ticksBefore);
+    const latestTick = ticksAfter[ticksAfter.length - 1];
+    expect(latestTick.events.some((e) => e.type === 'FORT_BUILDING_BUILT')).toBe(true);
+    expect((latestTick.voxelDeltas?.length ?? 0)).toBeGreaterThan(0);
+
+    // Duplicate fort action on same turn must be rejected
+    const builtId = internal.engine.forts!.buildings.find((b) => b.slotId === t0OpenSlot.id)!.id;
+    room.handleMessage(hostId, {
+      type: 'action',
+      kind: 'fort_upgrade',
+      buildingId: builtId,
+    });
+    expect(internal.engine.forts!.buildings.find((b) => b.id === builtId)!.level).toBe(1);
+
+    // Positive fort_upgrade on Team 0's next turn -> upgrades Lv.1 -> Lv.2 + immediate broadcast
+    const fortSys = internal.engine as unknown as {
+      fortSystem: {
+        onTurnStart: (t: number, r: () => number, a: Record<string, number>) => void;
+        buildingMap: Map<string, { state: { hp: number } }>;
+      };
+      teams: Array<{ ammo: Record<string, number> }>;
+    };
+    fortSys.fortSystem.onTurnStart(0, () => 0.5, fortSys.teams[0].ammo);
+    const ticksBeforeUpgrade = hostWs.sent.filter((m) => m.type === 'match_tick').length;
+    room.handleMessage(hostId, {
+      type: 'action',
+      kind: 'fort_upgrade',
+      buildingId: builtId,
+    });
+    internal.stepSimulationOnce();
+    expect(internal.engine.forts!.buildings.find((b) => b.id === builtId)!.level).toBe(2);
+    const ticksAfterUpgrade = hostWs.sent.filter(
+      (m): m is Extract<ServerMessage, { type: 'match_tick' }> => m.type === 'match_tick',
+    );
+    expect(ticksAfterUpgrade.length).toBeGreaterThan(ticksBeforeUpgrade);
+    expect(
+      ticksAfterUpgrade[ticksAfterUpgrade.length - 1].events.some(
+        (e) => e.type === 'FORT_BUILDING_BUILT' && e.level === 2,
+      ),
+    ).toBe(true);
+
+    // Positive fort_repair on Team 0's next turn -> restores HP, sets repair cooldown, broadcasts immediately
+    const t0Keep = internal.engine.forts!.buildings.find(
+      (b) => b.teamIndex === 0 && b.kind === 'keep',
+    )!;
+    fortSys.fortSystem.buildingMap.get(t0Keep.id)!.state.hp = 200;
+    fortSys.fortSystem.onTurnStart(0, () => 0.5, fortSys.teams[0].ammo);
+    const ticksBeforeRepair = hostWs.sent.filter((m) => m.type === 'match_tick').length;
+    room.handleMessage(hostId, {
+      type: 'action',
+      kind: 'fort_repair',
+      buildingId: t0Keep.id,
+    });
+    internal.stepSimulationOnce();
+    expect(internal.engine.forts!.buildings.find((b) => b.id === t0Keep.id)!.hp).toBeGreaterThan(
+      200,
+    );
+    expect(
+      (internal.engine.forts as unknown as { repairCooldownByTeam: number[] })
+        .repairCooldownByTeam[0],
+    ).toBeGreaterThan(0);
+    const ticksAfterRepair = hostWs.sent.filter(
+      (m): m is Extract<ServerMessage, { type: 'match_tick' }> => m.type === 'match_tick',
+    );
+    expect(ticksAfterRepair.length).toBeGreaterThan(ticksBeforeRepair);
+    expect(
+      ticksAfterRepair[ticksAfterRepair.length - 1].events.some(
+        (e) => e.type === 'FORT_BUILDING_REPAIRED',
+      ),
+    ).toBe(true);
+
+    // CPU fortAction dispatch on server loop (take over Team 1 as CPU)
+    internal.engine.teams[1].isCpu = true;
+    internal.engine.activeTeamIndex = 1;
+    fortSys.fortSystem.onTurnStart(1, () => 0.5, fortSys.teams[1].ammo);
+
+    internal.cpuPlanner = {
+      tick: () => ({
+        moveX: 0,
+        moveZ: 0,
+        jump: false,
+        aimDeltaYaw: 0,
+        aimDeltaPitch: 0,
+        fireHeld: false,
+        fortAction: { action: 'build', slotId: t1OpenSlot.id, building: 'turret' },
+      }),
+    };
+    const ticksBeforeCpu = hostWs.sent.filter((m) => m.type === 'match_tick').length;
+    internal.stepSimulationOnce();
+    expect(internal.engine.forts!.buildings.some((b) => b.slotId === t1OpenSlot.id && b.kind === 'turret')).toBe(
+      true,
+    );
+    expect(hostWs.sent.filter((m) => m.type === 'match_tick').length).toBeGreaterThan(ticksBeforeCpu);
+
+    room.close();
+  });
+});
+
 describe('GameRoom organic & country map config lifecycle', () => {
   const lastRoomState = (ws: FakeServerSocket) =>
     ws.sent

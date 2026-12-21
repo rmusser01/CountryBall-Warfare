@@ -13,6 +13,7 @@ const EXPLOSION_CAP_WINDOW_SEC = 0.25;
 const TOOL_TICK_COOLDOWN_SEC = 0.12;
 const EARTHQUAKE_TICK_COOLDOWN_SEC = 0.18;
 const LASER_TICK_COOLDOWN_SEC = 0.18;
+const FORT_DAMAGE_COOLDOWN_SEC = 0.14;
 const CHARGE_HUM_MIN_HZ = 180;
 const CHARGE_HUM_MAX_HZ = 520;
 const NOISE_BUFFER_SECONDS = 1.5;
@@ -56,6 +57,7 @@ export class SoundEngine {
   private lastToolTickTime = -Infinity;
   private lastEarthquakeTickTime = -Infinity;
   private lastLaserTickTime = -Infinity;
+  private lastFortDamageTime = -Infinity;
 
   unlock(): void {
     if (this.disposed) return;
@@ -287,6 +289,32 @@ export class SoundEngine {
         case 'BOMB_EMBEDDED':
           this.playBombEmbedded();
           break;
+        case 'FORT_BUILDING_BUILT':
+          this.playFortBuilt();
+          break;
+        case 'FORT_BUILDING_REPAIRED':
+          this.playFortRepaired();
+          break;
+        case 'FORT_BUILDING_DAMAGED':
+          this.playFortDamaged();
+          break;
+        case 'FORT_BUILDING_COLLAPSED':
+          if (event.kind !== 'keep') {
+            this.playFortCollapsed();
+          }
+          break;
+        case 'FORT_KEEP_DESTROYED':
+          this.playFortKeepDestroyed();
+          break;
+        case 'FORT_TURRET_FIRE':
+          this.playFortTurretFire();
+          break;
+        case 'FORT_DEPOT_RESUPPLY':
+          this.playFortDepotResupply();
+          break;
+        case 'FORT_WONDER_TICK':
+          this.playFortWonderTick(event.turnsLeft);
+          break;
         default:
           break;
       }
@@ -392,6 +420,7 @@ export class SoundEngine {
     this.lastToolTickTime = -Infinity;
     this.lastEarthquakeTickTime = -Infinity;
     this.lastLaserTickTime = -Infinity;
+    this.lastFortDamageTime = -Infinity;
   }
 
   private ensureContext(): AudioContext | null {
@@ -2449,5 +2478,324 @@ export class SoundEngine {
     bGain.connect(this.masterGain);
     beep.start(now + 0.06);
     beep.stop(now + 0.24);
+  }
+
+  private playFortBuilt(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const pitch = this.jitterPitch();
+
+    // Layered low stone thud
+    const thud = this.ctx.createOscillator();
+    const thudGain = this.ctx.createGain();
+    thud.type = 'sine';
+    thud.frequency.setValueAtTime(125 * pitch, now);
+    thud.frequency.exponentialRampToValueAtTime(48 * pitch, now + 0.16);
+    thudGain.gain.setValueAtTime(0.38, now);
+    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    thud.connect(thudGain);
+    thudGain.connect(this.masterGain);
+    thud.start(now);
+    thud.stop(now + 0.2);
+
+    // Crisp metallic hammer chime
+    const chimeNotes = [1046.5, 1567.98];
+    for (let i = 0; i < chimeNotes.length; i++) {
+      const start = now + 0.04 + i * 0.06;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(chimeNotes[i] * pitch, start);
+      gain.gain.setValueAtTime(0.2, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.22);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 0.24);
+    }
+  }
+
+  private playFortRepaired(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const pitch = this.jitterPitch();
+
+    // Ascending wrench/anvil twin chime
+    const notes = [659.25, 987.77];
+    for (let i = 0; i < notes.length; i++) {
+      const start = now + i * 0.09;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(notes[i] * pitch, start);
+      osc.frequency.exponentialRampToValueAtTime(notes[i] * 1.03 * pitch, start + 0.18);
+      gain.gain.setValueAtTime(0.22, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.22);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 0.24);
+    }
+  }
+
+  private playFortDamaged(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastFortDamageTime < FORT_DAMAGE_COOLDOWN_SEC) return;
+    this.lastFortDamageTime = now;
+
+    const pitch = this.jitterPitch();
+
+    // Short stone knock
+    const knock = this.ctx.createOscillator();
+    const kGain = this.ctx.createGain();
+    knock.type = 'triangle';
+    knock.frequency.setValueAtTime(175 * pitch, now);
+    knock.frequency.exponentialRampToValueAtTime(72 * pitch, now + 0.09);
+    kGain.gain.setValueAtTime(0.24, now);
+    kGain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    knock.connect(kGain);
+    kGain.connect(this.masterGain);
+    knock.start(now);
+    knock.stop(now + 0.12);
+
+    // Brittle masonry crunch noise
+    if (this.noiseBuffer) {
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = this.noiseBuffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1650 * pitch, now);
+      filter.frequency.exponentialRampToValueAtTime(520 * pitch, now + 0.12);
+      filter.Q.setValueAtTime(1.8, now);
+      const nGain = this.ctx.createGain();
+      nGain.gain.setValueAtTime(0.26, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+      noise.connect(filter);
+      filter.connect(nGain);
+      nGain.connect(this.masterGain);
+      noise.start(now);
+      noise.stop(now + 0.15);
+    }
+  }
+
+  private playFortCollapsed(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const pitch = this.jitterPitch();
+
+    // Deep sub-bass collapse thump
+    const sub = this.ctx.createOscillator();
+    const subGain = this.ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(92 * pitch, now);
+    sub.frequency.exponentialRampToValueAtTime(24 * pitch, now + 0.58);
+    subGain.gain.setValueAtTime(0.46, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
+    sub.connect(subGain);
+    subGain.connect(this.masterGain);
+    sub.start(now);
+    sub.stop(now + 0.65);
+
+    // Cascading rubble crumble bursts
+    if (this.noiseBuffer) {
+      const offsets = [0, 0.14];
+      for (let i = 0; i < offsets.length; i++) {
+        const start = now + offsets[i];
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = this.noiseBuffer;
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime((1150 - i * 320) * pitch, start);
+        filter.frequency.exponentialRampToValueAtTime(140, start + 0.48);
+        const nGain = this.ctx.createGain();
+        nGain.gain.setValueAtTime(0.36 - i * 0.08, start);
+        nGain.gain.exponentialRampToValueAtTime(0.001, start + 0.52);
+        noise.connect(filter);
+        filter.connect(nGain);
+        nGain.connect(this.masterGain);
+        noise.start(start);
+        noise.stop(start + 0.55);
+      }
+    }
+  }
+
+  private playFortKeepDestroyed(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const pitch = this.jitterPitch();
+
+    // Dramatic low fortress collapse boom
+    const boom = this.ctx.createOscillator();
+    const boomGain = this.ctx.createGain();
+    boom.type = 'sine';
+    boom.frequency.setValueAtTime(72 * pitch, now);
+    boom.frequency.exponentialRampToValueAtTime(19 * pitch, now + 1.05);
+    boomGain.gain.setValueAtTime(0.58, now);
+    boomGain.gain.exponentialRampToValueAtTime(0.001, now + 1.12);
+    boom.connect(boomGain);
+    boomGain.connect(this.masterGain);
+    boom.start(now);
+    boom.stop(now + 1.15);
+
+    if (this.noiseBuffer) {
+      const rumble = this.ctx.createBufferSource();
+      rumble.buffer = this.noiseBuffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(620 * pitch, now);
+      filter.frequency.exponentialRampToValueAtTime(68, now + 1.05);
+      const rGain = this.ctx.createGain();
+      rGain.gain.setValueAtTime(0.46, now);
+      rGain.gain.exponentialRampToValueAtTime(0.001, now + 1.1);
+      rumble.connect(filter);
+      filter.connect(rGain);
+      rGain.connect(this.masterGain);
+      rumble.start(now);
+      rumble.stop(now + 1.12);
+    }
+
+    // Somber brass defeat horn sting
+    const hornNotes = [220, 164.81];
+    for (let i = 0; i < hornNotes.length; i++) {
+      const start = now + 0.16 + i * 0.28;
+      const horn = this.ctx.createOscillator();
+      const hFilter = this.ctx.createBiquadFilter();
+      const hGain = this.ctx.createGain();
+      horn.type = 'sawtooth';
+      horn.frequency.setValueAtTime(hornNotes[i] * pitch, start);
+      horn.frequency.linearRampToValueAtTime(hornNotes[i] * 0.94 * pitch, start + 0.34);
+      hFilter.type = 'lowpass';
+      hFilter.frequency.setValueAtTime(680, start);
+      hGain.gain.setValueAtTime(0.001, start);
+      hGain.gain.linearRampToValueAtTime(0.24, start + 0.04);
+      hGain.gain.exponentialRampToValueAtTime(0.001, start + 0.42);
+      horn.connect(hFilter);
+      hFilter.connect(hGain);
+      hGain.connect(this.masterGain);
+      horn.start(start);
+      horn.stop(start + 0.45);
+    }
+  }
+
+  private playFortTurretFire(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const pitch = this.jitterPitch();
+
+    // Sharp mechanical lock-on chirp
+    const chirp = this.ctx.createOscillator();
+    const cGain = this.ctx.createGain();
+    chirp.type = 'square';
+    chirp.frequency.setValueAtTime(980 * pitch, now);
+    chirp.frequency.exponentialRampToValueAtTime(1680 * pitch, now + 0.08);
+    cGain.gain.setValueAtTime(0.14, now);
+    cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    chirp.connect(cGain);
+    cGain.connect(this.masterGain);
+    chirp.start(now);
+    chirp.stop(now + 0.11);
+
+    // Punchy artillery cannon thump
+    const shotStart = now + 0.07;
+    const cannon = this.ctx.createOscillator();
+    const canGain = this.ctx.createGain();
+    cannon.type = 'sine';
+    cannon.frequency.setValueAtTime(155 * pitch, shotStart);
+    cannon.frequency.exponentialRampToValueAtTime(38 * pitch, shotStart + 0.22);
+    canGain.gain.setValueAtTime(0.42, shotStart);
+    canGain.gain.exponentialRampToValueAtTime(0.001, shotStart + 0.24);
+    cannon.connect(canGain);
+    canGain.connect(this.masterGain);
+    cannon.start(shotStart);
+    cannon.stop(shotStart + 0.26);
+
+    if (this.noiseBuffer) {
+      const blast = this.ctx.createBufferSource();
+      blast.buffer = this.noiseBuffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1250 * pitch, shotStart);
+      filter.Q.setValueAtTime(1.2, shotStart);
+      const bGain = this.ctx.createGain();
+      bGain.gain.setValueAtTime(0.32, shotStart);
+      bGain.gain.exponentialRampToValueAtTime(0.001, shotStart + 0.18);
+      blast.connect(filter);
+      filter.connect(bGain);
+      bGain.connect(this.masterGain);
+      blast.start(shotStart);
+      blast.stop(shotStart + 0.2);
+    }
+  }
+
+  private playFortDepotResupply(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const pitch = this.jitterPitch();
+
+    // Crisp wooden crate rattle
+    if (this.noiseBuffer) {
+      for (const offset of [0, 0.055]) {
+        const start = now + offset;
+        const rattle = this.ctx.createBufferSource();
+        rattle.buffer = this.noiseBuffer;
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(1350 * pitch, start);
+        filter.Q.setValueAtTime(2.4, start);
+        const rGain = this.ctx.createGain();
+        rGain.gain.setValueAtTime(0.18, start);
+        rGain.gain.exponentialRampToValueAtTime(0.001, start + 0.045);
+        rattle.connect(filter);
+        filter.connect(rGain);
+        rGain.connect(this.masterGain);
+        rattle.start(start);
+        rattle.stop(start + 0.055);
+      }
+    }
+
+    // Bright pickup chime
+    const notes = [739.99, 1108.73];
+    for (let i = 0; i < notes.length; i++) {
+      const start = now + 0.07 + i * 0.08;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(notes[i] * pitch, start);
+      gain.gain.setValueAtTime(0.2, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.2);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 0.22);
+    }
+  }
+
+  private playFortWonderTick(turnsLeft: number): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const pitch = this.jitterPitch();
+
+    // Higher urgency & pitch as turnsLeft drops 3 -> 2 -> 1 -> 0
+    const clampedTurns = clamp(Number.isFinite(turnsLeft) ? turnsLeft : 3, 0, 3);
+    const urgencyStep = 3 - clampedTurns;
+    const baseHz = 293.66 * (1 + urgencyStep * 0.14) * pitch; // D4 rising toward ~F#4/G4
+    const partials = clampedTurns <= 1 ? [1, 2.0, 3.02] : [1, 2.0];
+
+    for (let i = 0; i < partials.length; i++) {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = i === 0 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(baseHz * partials[i], now);
+      const amp = i === 0 ? 0.34 : 0.14 / i;
+      const dur = i === 0 ? 0.92 : 0.55;
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(amp, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + dur + 0.03);
+    }
   }
 }

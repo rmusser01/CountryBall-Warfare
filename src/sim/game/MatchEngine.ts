@@ -3,6 +3,7 @@ import { applyExplosion } from '../physics/Explosion';
 import { stepFallingObject, stepProjectile, stepUnitMovement } from '../physics/PhysicsStepper';
 import { raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import { resolveCountryMap } from '../voxel/CountryShapes';
+import { generateFortArena } from '../voxel/FortMapGenerator';
 import { generateIsland } from '../voxel/IslandGenerator';
 import { createRng } from '../voxel/Prng';
 import { findSpawnPoints } from '../voxel/SpawnValidator';
@@ -11,6 +12,7 @@ import { stampBridgeVoxels, validateBridgePlacement } from './BridgeBuilder';
 import { CritterSystem, type CritterStepCallbacks } from './CritterSystem';
 import { DisasterSystem, type DisasterCallbacks } from './DisasterSystem';
 import { DEFAULT_FOG_VISION_RADIUS, FogOfWar } from './FogOfWar';
+import { FORT_MAX_COLLAPSE_QUEUE, FortSystem, type FortDamageResult } from './FortSystem';
 import { GAS_CLOUD_RADIUS, HazardSystem, type HazardStepCallbacks } from './HazardSystem';
 import { scanRadar } from './Radar';
 import { ballNames, pickQuip, resolveNation } from './Roster';
@@ -27,13 +29,16 @@ import {
   VoxelMaterial,
   type ActiveToolState,
   type BridgeShape,
+  type ConstructibleFortKind,
   type CrateState,
   type CritterState,
   type CustomSpawnPin,
   type DisasterKind,
   type DisasterState,
   type FireEmberState,
+  type FortStateView,
   type GasCloudState,
+  type MapSizeId,
   type MatchConfig,
   type MatchStats,
   type MatchView,
@@ -50,7 +55,7 @@ import {
   type Vec3,
   type WeaponId,
 } from './Types';
-import { createInitialTeamAmmo, SUPER_WEAPONS, WEAPON_ORDER, WEAPONS } from './Weapons';
+import { createFortsTeamAmmo, createInitialTeamAmmo, SUPER_WEAPONS, WEAPON_ORDER, WEAPONS } from './Weapons';
 
 const TURN_INTRO_DURATION = 1.2;
 const TURN_END_DURATION = 1.2;
@@ -102,6 +107,7 @@ const DRILL_DURATION = 2.6;
 const DRILL_SPEED = 5.5;
 const DRILL_RADIUS = 2.2;
 const DRILL_CARVE_STEP = 0.75;
+const FORT_DIG_TOOL_VOXEL_DAMAGE = 6;
 
 const JETPACK_MAX_FUEL = 4.5;
 const JETPACK_THRUST_ACCEL = 48; // offsets GRAVITY=32 for crisp +16 upward climb
@@ -421,12 +427,24 @@ export class MatchEngine implements MatchView {
       this.resolveIdleTimer = 0;
       this.events.push(ev);
     },
+    isProtectedVoxel: (x, y, z) =>
+      this.fortSystem ? this.fortSystem.isProtectedKeepVoxel(x, y, z) : false,
+    onLaserCarve: (pos, radius, damage, ownerTeamIndex) => {
+      if (!this.fortSystem) return;
+      const effectiveDamage = Math.round(damage * this.damageMultiplier);
+      const res = this.fortSystem.onExplosion(pos, radius, effectiveDamage, 'orbital_laser', this.grid);
+      this.processFortDamageResult(res, ownerTeamIndex);
+    },
   };
+  private readonly fortSystem: FortSystem | null = null;
   private nextEntitySeq = 1;
   private prevFireHeld = false;
   private chargeSuppressed = false;
   private shotgunPendingSecondShot = false;
   private activeUnitDamagedThisTurn = false;
+  private turnSkippedThisTurn = false;
+  private turnActingUnitId: string | null = null;
+  private fortCollapseDepth = 0;
   private resolveIdleTimer = 0;
 
   constructor(
@@ -437,37 +455,66 @@ export class MatchEngine implements MatchView {
     this.config = config;
     this.turnTimer = config.turnSeconds;
     this.rng = createRng(`${config.seed}:match`);
+    const isFortsMode = config.gameMode === 'forts';
     this.resolvedCountryMap =
-      config.preset === 'country'
+      !isFortsMode && config.preset === 'country'
         ? resolveCountryMap(config.countryMap, config.teams, config.seed)
         : null;
 
-    const mapPreset = getMapSizePreset(config.mapSize);
-    this.waterLevel =
-      config.customWaterLevel !== undefined && Number.isFinite(config.customWaterLevel)
-        ? clamp(config.customWaterLevel, CUSTOM_WATER_MIN, CUSTOM_WATER_MAX)
-        : existingGrid
-          ? config.mapSize
-            ? mapPreset.initialWaterLevel
-            : INITIAL_WATER_LEVEL
-          : mapPreset.initialWaterLevel;
+    const effectiveMapSize: MapSizeId | undefined = isFortsMode
+      ? (config.mapSize ?? 'medium')
+      : config.mapSize;
+    const mapPreset = getMapSizePreset(effectiveMapSize);
 
-    if (existingGrid) {
-      this.grid = existingGrid;
-      this.countryOwnerMask =
-        existingOwnerMask && existingOwnerMask.length === existingGrid.sizeX * existingGrid.sizeZ
-          ? existingOwnerMask
-          : null;
+    let fortTeamSpawnAnchors: readonly Vec3[][] | undefined;
+
+    if (isFortsMode && !existingGrid) {
+      const arena = generateFortArena(
+        config.seed,
+        config.fortTemplate ?? 'twin_citadels',
+        config.biome,
+        mapPreset.id,
+        config.teams.length,
+      );
+      this.grid = arena.grid;
+      this.countryOwnerMask = null;
+      this.waterLevel =
+        config.customWaterLevel !== undefined && Number.isFinite(config.customWaterLevel)
+          ? clamp(config.customWaterLevel, CUSTOM_WATER_MIN, CUSTOM_WATER_MAX)
+          : arena.waterLevel;
+      this.fortSystem = new FortSystem(arena.slots, config.teams.length);
+      this.fortSystem.initializeKeeps(this.grid, this.waterLevel);
+      fortTeamSpawnAnchors = arena.teamSpawnAnchors;
     } else {
-      this.grid = new VoxelGrid(mapPreset.sizeX, mapPreset.sizeY, mapPreset.sizeZ);
-      const genResult = generateIsland(this.grid, {
-        seed: config.seed,
-        preset: config.preset,
-        biome: config.biome,
-        waterLevel: this.waterLevel,
-        countryMap: this.resolvedCountryMap ?? undefined,
-      });
-      this.countryOwnerMask = genResult.countryOwnerMask;
+      this.waterLevel =
+        config.customWaterLevel !== undefined && Number.isFinite(config.customWaterLevel)
+          ? clamp(config.customWaterLevel, CUSTOM_WATER_MIN, CUSTOM_WATER_MAX)
+          : existingGrid
+            ? config.mapSize
+              ? mapPreset.initialWaterLevel
+              : INITIAL_WATER_LEVEL
+            : mapPreset.initialWaterLevel;
+
+      if (existingGrid) {
+        this.grid = existingGrid;
+        this.countryOwnerMask =
+          existingOwnerMask && existingOwnerMask.length === existingGrid.sizeX * existingGrid.sizeZ
+            ? existingOwnerMask
+            : null;
+        if (isFortsMode) {
+          this.fortSystem = new FortSystem([], config.teams.length);
+        }
+      } else {
+        this.grid = new VoxelGrid(mapPreset.sizeX, mapPreset.sizeY, mapPreset.sizeZ);
+        const genResult = generateIsland(this.grid, {
+          seed: config.seed,
+          preset: config.preset,
+          biome: config.biome,
+          waterLevel: this.waterLevel,
+          countryMap: this.resolvedCountryMap ?? undefined,
+        });
+        this.countryOwnerMask = genResult.countryOwnerMask;
+      }
     }
 
     this.teams = config.teams.map((tc, index) => ({
@@ -476,7 +523,9 @@ export class MatchEngine implements MatchView {
       color: tc.color,
       isCpu: tc.isCpu,
       cpuDifficulty: tc.cpuDifficulty,
-      ammo: createInitialTeamAmmo(this.config.superWeapons ?? 'crates'),
+      ammo: isFortsMode
+        ? createFortsTeamAmmo(this.config.superWeapons ?? 'crates')
+        : createInitialTeamAmmo(this.config.superWeapons ?? 'crates'),
       nextUnitCursor: 0,
     }));
 
@@ -492,7 +541,7 @@ export class MatchEngine implements MatchView {
       cratesCollected: 0,
     };
 
-    this.spawnInitialUnits();
+    this.spawnInitialUnits(fortTeamSpawnAnchors);
     this.fog = new FogOfWar(
       this.teams.length,
       Boolean(config.fogOfWar),
@@ -500,7 +549,7 @@ export class MatchEngine implements MatchView {
       this.grid.sizeX,
       this.grid.sizeZ,
     );
-    this.fog.update(this.units, this.projectiles, this.waterLevel, 0, this.critters.critters);
+    this.updateFog(0);
     this.rollWind();
 
     const aliveTeams = this.getAliveTeamIndices();
@@ -545,7 +594,7 @@ export class MatchEngine implements MatchView {
     return { x: gx + 0.5, y: gy, z: gz + 0.5 };
   }
 
-  private spawnInitialUnits(): void {
+  private spawnInitialUnits(fortTeamSpawnAnchors?: readonly Vec3[][]): void {
     const interleavedSlots: Array<{ teamIndex: number; nationId: string; slot: number }> = [];
     let maxTeamSize = 0;
     for (const tc of this.config.teams) {
@@ -564,6 +613,18 @@ export class MatchEngine implements MatchView {
     const totalUnits = interleavedSlots.length;
     const assignedPoints: Array<Vec3 | null> = new Array(totalUnits).fill(null);
     const assignedCustomPoints: Vec3[] = [];
+
+    if (fortTeamSpawnAnchors && fortTeamSpawnAnchors.length > 0) {
+      for (let i = 0; i < totalUnits; i++) {
+        const entry = interleavedSlots[i];
+        const anchors = fortTeamSpawnAnchors[entry.teamIndex];
+        if (anchors && entry.slot < anchors.length) {
+          const anchor = { ...anchors[entry.slot] };
+          assignedPoints[i] = anchor;
+          assignedCustomPoints.push(anchor);
+        }
+      }
+    }
 
     const rawCustomSpawns = this.config.customSpawns;
     if (rawCustomSpawns && rawCustomSpawns.length > 0) {
@@ -770,6 +831,8 @@ export class MatchEngine implements MatchView {
     this.chargeRatio = 0;
     this.shotgunPendingSecondShot = false;
     this.activeUnitDamagedThisTurn = false;
+    this.turnSkippedThisTurn = false;
+    this.turnActingUnitId = this.activeUnitId;
     this.chargeSuppressed = false;
     this.activeTool = null;
     this.jetpackUsedThisTurn = false;
@@ -976,6 +1039,7 @@ export class MatchEngine implements MatchView {
     ) {
       return;
     }
+    this.turnSkippedThisTurn = true;
     this.cancelCharge();
     this.activeTool = null;
     this.shotgunPendingSecondShot = false;
@@ -1371,6 +1435,178 @@ export class MatchEngine implements MatchView {
     }
   }
 
+  get forts(): FortStateView | null {
+    return this.fortSystem ? this.fortSystem.getSnapshot() : null;
+  }
+
+  getFortFocusPoint(): Vec3 | null {
+    return this.fortSystem ? this.fortSystem.getFocusPoint() : null;
+  }
+
+  fortActionBuild(slotId: string, kind: ConstructibleFortKind): boolean {
+    const ctx = this.canExecuteFortAction();
+    if (!ctx || !this.fortSystem) return false;
+    const res = this.fortSystem.buildOnSlot(
+      slotId,
+      kind,
+      this.activeTeamIndex,
+      this.grid,
+      this.units,
+      this.waterLevel,
+      this.rng,
+      ctx.team.ammo,
+      this.config.superWeapons ?? 'crates',
+      this.fog.enabled,
+    );
+    if (!res.ok) return false;
+    if (res.events.length > 0) {
+      this.events.push(...res.events);
+    }
+    this.updateFog(0);
+    return true;
+  }
+
+  fortActionUpgrade(buildingId: string): boolean {
+    const ctx = this.canExecuteFortAction();
+    if (!ctx || !this.fortSystem) return false;
+    const res = this.fortSystem.upgradeBuilding(
+      buildingId,
+      this.activeTeamIndex,
+      this.grid,
+      this.units,
+      this.waterLevel,
+      ctx.team.ammo,
+      this.fog.enabled,
+    );
+    if (!res.ok) return false;
+    if (res.events.length > 0) {
+      this.events.push(...res.events);
+    }
+    this.updateFog(0);
+    return true;
+  }
+
+  fortActionRepair(buildingId: string): boolean {
+    const ctx = this.canExecuteFortAction();
+    if (!ctx || !this.fortSystem) return false;
+    const res = this.fortSystem.repairBuilding(
+      buildingId,
+      this.activeTeamIndex,
+      this.grid,
+      this.suddenDeathActive,
+    );
+    if (!res.ok) return false;
+    if (res.events.length > 0) {
+      this.events.push(...res.events);
+    }
+    this.updateFog(0);
+    return true;
+  }
+
+  private canExecuteFortAction(): { active: UnitState; team: TeamState } | null {
+    if (!this.fortSystem) return null;
+    if (this.phase !== 'ACTING') return null;
+    if (this.isCharging || this.activeTool !== null) return null;
+    if (
+      this.selectedWeapon === 'shotgun' &&
+      this.shotgunShotsLeft < WEAPONS.shotgun.shotsPerTurn
+    ) {
+      return null;
+    }
+    const active = this.getActiveUnit();
+    const team = this.teams[this.activeTeamIndex];
+    if (!active || !active.alive || !team) return null;
+    return { active, team };
+  }
+
+  private updateFog(dt: number): void {
+    const extraSources = this.fortSystem
+      ? this.fortSystem.getExtraVisionSources(this.fog.getBaseVisionRadius(), this.waterLevel)
+      : [];
+    this.fog.update(
+      this.units,
+      this.projectiles,
+      this.waterLevel,
+      dt,
+      this.critters.critters,
+      extraSources,
+    );
+  }
+
+  private getProtectedKeepVoxelPredicate():
+    | ((x: number, y: number, z: number) => boolean)
+    | undefined {
+    return this.fortSystem
+      ? (x: number, y: number, z: number) => this.fortSystem!.isProtectedKeepVoxel(x, y, z)
+      : undefined;
+  }
+
+  private processFortDamageResult(
+    res: FortDamageResult,
+    ownerTeamIndex: number | null,
+  ): void {
+    if (res.events.length > 0) {
+      this.events.push(...res.events);
+    }
+
+    for (const defeatedTeam of res.destroyedKeepTeams) {
+      this.eliminateTeamUnitsFromKeepCollapse(defeatedTeam);
+    }
+
+    if (res.collapses.length > 0 && this.fortCollapseDepth < FORT_MAX_COLLAPSE_QUEUE) {
+      this.fortCollapseDepth++;
+      try {
+        for (const collapse of res.collapses) {
+          this.triggerExplosion(
+            collapse.pos,
+            collapse.radius,
+            collapse.maxDamage,
+            collapse.knockback,
+            ownerTeamIndex,
+            'fort_collapse',
+          );
+        }
+      } finally {
+        this.fortCollapseDepth--;
+      }
+    }
+
+    if (res.collapses.length > 0 || res.destroyedKeepTeams.length > 0) {
+      this.updateFog(0);
+    }
+  }
+
+  private eliminateTeamUnitsFromKeepCollapse(teamIndex: number): void {
+    for (const unit of this.units) {
+      if (!unit.alive || unit.teamIndex !== teamIndex) continue;
+      const dmg = unit.hp;
+      unit.hp = 0;
+      unit.alive = false;
+      unit.frozen = false;
+      unit.settled = true;
+      unit.vel = { x: 0, y: 0, z: 0 };
+      unit.eyeState = 'dead';
+      this.deathHoldTimer = DEATH_ANIM_SECONDS;
+      if (unit.id === this.activeUnitId) {
+        this.activeUnitDamagedThisTurn = true;
+      }
+      this.events.push({
+        type: 'UNIT_DAMAGED',
+        unitId: unit.id,
+        pos: { ...unit.pos },
+        damage: dmg,
+        killed: true,
+        source: 'fort_keep_collapse',
+      });
+    }
+  }
+
+  private reconcileFortTerrain(ownerTeamIndex: number | null): void {
+    if (!this.fortSystem) return;
+    const res = this.fortSystem.reconcileTerrain(this.grid);
+    this.processFortDamageResult(res, ownerTeamIndex);
+  }
+
   get activeDisasters(): readonly DisasterState[] {
     return this.disasters.disasters;
   }
@@ -1504,7 +1740,7 @@ export class MatchEngine implements MatchView {
     this.hazards.stepGasClouds(dt, this.units, this.wind, this.hazardCallbacks());
 
     this.updateUnitEyes(dt);
-    this.fog.update(this.units, this.projectiles, this.waterLevel, dt, this.critters.critters);
+    this.updateFog(dt);
     this.prevFireHeld = input.fireHeld;
   }
 
@@ -1719,7 +1955,11 @@ export class MatchEngine implements MatchView {
 
     const weaponId = this.selectedWeapon;
     const def = WEAPONS[weaponId];
-    if (team.ammo[weaponId] <= 0) return;
+    const shotgunPaidBurstContinuation =
+      weaponId === 'shotgun' &&
+      this.shotgunShotsLeft < WEAPONS.shotgun.shotsPerTurn &&
+      this.shotgunShotsLeft > 0;
+    if (team.ammo[weaponId] <= 0 && !shotgunPaidBurstContinuation) return;
 
     const firePressed = input.fireHeld && !this.prevFireHeld;
 
@@ -1737,7 +1977,7 @@ export class MatchEngine implements MatchView {
 
     switch (weaponId) {
       case 'shotgun':
-        this.fireShotgun(active);
+        this.fireShotgun(active, team);
         break;
       case 'dynamite':
         this.dropDynamite(active, team);
@@ -1749,7 +1989,7 @@ export class MatchEngine implements MatchView {
         this.swingBat(active);
         break;
       case 'uppercut':
-        this.performUppercut(active);
+        this.performUppercut(active, team);
         break;
       case 'poke':
         this.performPoke(active);
@@ -1992,7 +2232,7 @@ export class MatchEngine implements MatchView {
           pos: { ...critter.pos },
         });
         this.emitQuip(active, 'fire');
-        this.fog.update(this.units, this.projectiles, this.waterLevel, 0, this.critters.critters);
+        this.updateFog(0);
         break;
       }
       case 'babushka':
@@ -2324,7 +2564,16 @@ export class MatchEngine implements MatchView {
         }
         this.triggerChainReactions(unitHit.point, def.blastRadius, active.teamIndex);
       } else if (voxelHit.hit) {
-        this.grid.carveCrater(voxelHit.point, def.blastRadius);
+        this.grid.carveCrater(
+          voxelHit.point,
+          def.blastRadius,
+          this.getProtectedKeepVoxelPredicate(),
+        );
+        if (this.fortSystem) {
+          const dmg = Math.round(def.maxDamage * this.damageMultiplier);
+          const fortRes = this.fortSystem.onVoxelDamage(voxelHit.voxel, dmg, 'smg', this.grid);
+          this.processFortDamageResult(fortRes, active.teamIndex);
+        }
         this.revealExplosionToTeams(voxelHit.point, def.blastRadius, active.teamIndex);
         this.triggerChainReactions(voxelHit.point, def.blastRadius, active.teamIndex);
       }
@@ -2392,6 +2641,8 @@ export class MatchEngine implements MatchView {
     active.settled = false;
     active.sleepTimer = 0;
 
+    const activeHpBefore = active.hp;
+
     // Carve R=2.0 every 0.75 voxels ahead of the nozzle
     tool.distSinceCarve += stepDist;
     while (tool.distSinceCarve >= BLOWTORCH_CARVE_STEP) {
@@ -2402,6 +2653,18 @@ export class MatchEngine implements MatchView {
         z: active.pos.z + dir.z * BLOWTORCH_NOZZLE_OFFSET,
       };
       const { carvedCount } = this.grid.carveCrater(nozzleCenter, BLOWTORCH_RADIUS);
+
+      if (this.fortSystem && carvedCount > 0) {
+        const dmg = Math.max(1, Math.round(FORT_DIG_TOOL_VOXEL_DAMAGE * this.damageMultiplier));
+        const fortRes = this.fortSystem.onVoxelDamage(nozzleCenter, dmg, 'blowtorch', this.grid);
+        this.processFortDamageResult(fortRes, active.teamIndex);
+        if (!active.alive || active.hp < activeHpBefore) {
+          this.activeUnitDamagedThisTurn = true;
+          this.activeTool = null;
+          this.enterResolving();
+          return;
+        }
+      }
 
       // Open-air cliff breakout check
       if (carvedCount === 0) {
@@ -2467,7 +2730,6 @@ export class MatchEngine implements MatchView {
       active: true,
     });
 
-    const activeHpBefore = active.hp;
     this.stepAllUnits({ x: 0, z: 0 }, false, dt, true);
     this.stepCrates(dt);
     this.checkCratePickups();
@@ -2537,6 +2799,8 @@ export class MatchEngine implements MatchView {
       return;
     }
 
+    const activeHpBefore = active.hp;
+
     tool.distSinceCarve += stepDist;
     while (tool.distSinceCarve >= DRILL_CARVE_STEP) {
       tool.distSinceCarve -= DRILL_CARVE_STEP;
@@ -2548,6 +2812,18 @@ export class MatchEngine implements MatchView {
         z: active.pos.z,
       };
       const { carvedCount } = this.grid.carveCrater(carveCenter, DRILL_RADIUS);
+
+      if (this.fortSystem && carvedCount > 0) {
+        const dmg = Math.max(1, Math.round(FORT_DIG_TOOL_VOXEL_DAMAGE * this.damageMultiplier));
+        const fortRes = this.fortSystem.onVoxelDamage(carveCenter, dmg, 'drill', this.grid);
+        this.processFortDamageResult(fortRes, active.teamIndex);
+        if (!active.alive || active.hp < activeHpBefore) {
+          this.activeUnitDamagedThisTurn = true;
+          this.activeTool = null;
+          this.enterResolving();
+          return;
+        }
+      }
 
       // Open-air arch breakout check
       if (carvedCount === 0) {
@@ -2574,7 +2850,6 @@ export class MatchEngine implements MatchView {
       active: true,
     });
 
-    const activeHpBefore = active.hp;
     this.stepAllUnits({ x: 0, z: 0 }, false, dt, true);
     this.stepCrates(dt);
     this.checkCratePickups();
@@ -2888,7 +3163,12 @@ export class MatchEngine implements MatchView {
         unitHit.unit.fallStartY = unitHit.unit.pos.y;
       }
 
-      const { rubble } = this.grid.carveCrater(unitHit.point, def.blastRadius);
+      const { rubble } = this.grid.carveCrater(
+        unitHit.point,
+        def.blastRadius,
+        this.getProtectedKeepVoxelPredicate(),
+      );
+      this.reconcileFortTerrain(active.teamIndex);
       this.revealExplosionToTeams(unitHit.point, def.blastRadius, active.teamIndex);
       this.events.push({
         type: 'EXPLOSION',
@@ -2912,8 +3192,14 @@ export class MatchEngine implements MatchView {
     this.enterResolving();
   }
 
-  private fireShotgun(active: UnitState): void {
+  private fireShotgun(active: UnitState, team: TeamState): void {
     const def = WEAPONS.shotgun;
+    if (
+      this.shotgunShotsLeft === WEAPONS.shotgun.shotsPerTurn &&
+      Number.isFinite(team.ammo.shotgun)
+    ) {
+      team.ammo.shotgun--;
+    }
     const origin: Vec3 = {
       x: active.pos.x,
       y: active.pos.y + 0.35,
@@ -2958,7 +3244,12 @@ export class MatchEngine implements MatchView {
         unitHit.unit.fallStartY = unitHit.unit.pos.y;
       }
 
-      const { rubble } = this.grid.carveCrater(unitHit.point, def.blastRadius);
+      const { rubble } = this.grid.carveCrater(
+        unitHit.point,
+        def.blastRadius,
+        this.getProtectedKeepVoxelPredicate(),
+      );
+      this.reconcileFortTerrain(active.teamIndex);
       this.revealExplosionToTeams(unitHit.point, def.blastRadius, active.teamIndex);
       this.events.push({
         type: 'EXPLOSION',
@@ -3099,6 +3390,16 @@ export class MatchEngine implements MatchView {
       }
     }
 
+    if (this.fortSystem) {
+      const origin: Vec3 = { x: active.pos.x, y: active.pos.y + 0.35, z: active.pos.z };
+      const voxelHit = raycastVoxels(this.grid, origin, aimDir, BAT_RANGE);
+      if (voxelHit.hit) {
+        const dmg = Math.round(def.maxDamage * this.damageMultiplier);
+        const fortRes = this.fortSystem.onVoxelDamage(voxelHit.voxel, dmg, 'bat', this.grid);
+        this.processFortDamageResult(fortRes, active.teamIndex);
+      }
+    }
+
     this.stats.shotsFired++;
     this.events.push({
       type: 'WEAPON_FIRED',
@@ -3115,8 +3416,11 @@ export class MatchEngine implements MatchView {
     this.enterResolving();
   }
 
-  private performUppercut(active: UnitState): void {
+  private performUppercut(active: UnitState, team: TeamState): void {
     const def = WEAPONS.uppercut;
+    if (Number.isFinite(team.ammo.uppercut)) {
+      team.ammo.uppercut--;
+    }
     const fwd: Vec3 = {
       x: Math.sin(active.aimYaw),
       y: 0,
@@ -3128,7 +3432,22 @@ export class MatchEngine implements MatchView {
       y: active.pos.y + 2.0,
       z: active.pos.z + fwd.z * 0.6,
     };
-    this.grid.carveCrater(carvePos, UPPERCUT_CARVE_RADIUS);
+    this.grid.carveCrater(
+      carvePos,
+      UPPERCUT_CARVE_RADIUS,
+      this.getProtectedKeepVoxelPredicate(),
+    );
+    if (this.fortSystem) {
+      const dmg = Math.round(def.maxDamage * this.damageMultiplier);
+      const fortRes = this.fortSystem.onExplosion(
+        carvePos,
+        UPPERCUT_CARVE_RADIUS,
+        dmg,
+        'uppercut',
+        this.grid,
+      );
+      this.processFortDamageResult(fortRes, active.teamIndex);
+    }
     this.revealExplosionToTeams(carvePos, UPPERCUT_CARVE_RADIUS, active.teamIndex);
 
     active.vel.x += fwd.x * UPPERCUT_SELF_FWD;
@@ -3287,6 +3606,16 @@ export class MatchEngine implements MatchView {
       }
     }
 
+    if (this.fortSystem) {
+      const origin: Vec3 = { x: active.pos.x, y: active.pos.y + 0.35, z: active.pos.z };
+      const voxelHit = raycastVoxels(this.grid, origin, fwd, AXE_RANGE);
+      if (voxelHit.hit) {
+        const dmg = Math.round(def.maxDamage * this.damageMultiplier);
+        const fortRes = this.fortSystem.onVoxelDamage(voxelHit.voxel, dmg, 'battle_axe', this.grid);
+        this.processFortDamageResult(fortRes, active.teamIndex);
+      }
+    }
+
     this.stats.shotsFired++;
     this.events.push({
       type: 'WEAPON_FIRED',
@@ -3354,6 +3683,63 @@ export class MatchEngine implements MatchView {
       return;
     }
 
+    let overwatchActive = false;
+    if (
+      this.fortSystem &&
+      this.projectiles.length === 0 &&
+      !this.disasters.hasActiveDisasters() &&
+      !this.critters.hasActiveCritters() &&
+      this.getAliveTeamIndices().length > 1
+    ) {
+      const actingUnit = this.turnActingUnitId
+        ? (this.units.find((u) => u.id === this.turnActingUnitId) ?? null)
+        : this.getActiveUnit();
+      const pendingSecondShotgunShot =
+        this.shotgunPendingSecondShot &&
+        Boolean(actingUnit?.alive) &&
+        !this.activeUnitDamagedThisTurn &&
+        this.turnTimer > 0;
+      if (!pendingSecondShotgunShot) {
+        const ow = this.fortSystem.stepOverwatch(
+          dt,
+          this.activeTeamIndex,
+          actingUnit,
+          this.turnSkippedThisTurn,
+          this.grid,
+          this.units,
+          this.fog,
+        );
+        if (ow.events.length > 0) {
+          this.events.push(...ow.events);
+        }
+        if (ow.active) {
+          overwatchActive = true;
+          this.resolveIdleTimer = 0;
+        }
+        if (ow.firedShell) {
+          const shell = ow.firedShell;
+          this.projectiles.push({
+            id: this.nextId('turret'),
+            weaponId: 'mortar',
+            ownerId: '',
+            ownerTeamIndex: shell.ownerTeamIndex,
+            isTurretShell: true,
+            pos: { ...shell.origin },
+            vel: { ...shell.vel },
+            fuse: DEFAULT_SAFETY_FUSE,
+            age: 0,
+            bounces: false,
+            bounceRestitution: 0,
+            windFactor: 0,
+            blastRadius: shell.blastRadius,
+            maxDamage: shell.maxDamage,
+            knockbackStrength: shell.knockback,
+          });
+          this.resolveIdleTimer = 0;
+        }
+      }
+    }
+
     const noProjectiles = this.projectiles.length === 0;
     const noActiveDisasters = !this.disasters.hasActiveDisasters();
     const noActiveCritters = !this.critters.hasActiveCritters();
@@ -3364,6 +3750,7 @@ export class MatchEngine implements MatchView {
     const allCratesGrounded = this.crates.every((c) => !c.parachuting && c.grounded);
 
     if (
+      !overwatchActive &&
       noProjectiles &&
       noActiveDisasters &&
       noActiveCritters &&
@@ -3451,6 +3838,7 @@ export class MatchEngine implements MatchView {
     this.disasters.clear();
     this.critters.clear();
     this.hazards.settleForTimeout();
+    this.fortSystem?.resetTurnOverwatch();
     for (let i = this.mines.length - 1; i >= 0; i--) {
       if (this.mines[i].triggered) {
         this.mines.splice(i, 1);
@@ -3521,12 +3909,50 @@ export class MatchEngine implements MatchView {
       ) {
         this.applySuddenDeathStep();
         if (this.checkMatchOver()) return;
+      }
 
-        // If the chosen next team drowned during Sudden Death, advance to next surviving team
-        const remainingTeams = this.getAliveTeamIndices();
-        if (!remainingTeams.includes(this.activeTeamIndex)) {
-          const fallback = remainingTeams.find((idx) => idx > prevTeamIndex);
-          this.activeTeamIndex = fallback !== undefined ? fallback : remainingTeams[0];
+      if (this.fortSystem) {
+        const roundFortRes = this.fortSystem.onRoundStart(this.grid, this.suddenDeathActive);
+        this.processFortDamageResult(roundFortRes, null);
+        if (this.checkMatchOver()) return;
+      }
+
+      // If the chosen next team drowned during Sudden Death or lost its Keep, advance to next surviving team
+      const remainingTeams = this.getAliveTeamIndices();
+      if (!remainingTeams.includes(this.activeTeamIndex)) {
+        const fallback = remainingTeams.find((idx) => idx > prevTeamIndex);
+        this.activeTeamIndex = fallback !== undefined ? fallback : remainingTeams[0];
+      }
+    }
+
+    if (this.fortSystem) {
+      const nextTeam = this.teams[this.activeTeamIndex];
+      if (nextTeam) {
+        const turnFortRes = this.fortSystem.onTurnStart(
+          this.activeTeamIndex,
+          this.rng,
+          nextTeam.ammo,
+        );
+        if (turnFortRes.events.length > 0) {
+          this.events.push(...turnFortRes.events);
+        }
+        if (turnFortRes.wonderWinnerTeamIndex !== null) {
+          this.activeTool = null;
+          this.winnerTeamIndex = turnFortRes.wonderWinnerTeamIndex;
+          this.isDraw = false;
+          this.phase = 'MATCH_OVER';
+          this.events.push({
+            type: 'MATCH_ENDED',
+            winnerTeamIndex: this.winnerTeamIndex,
+            isDraw: false,
+          });
+          const victor = this.units.find(
+            (u) => u.alive && u.teamIndex === this.winnerTeamIndex,
+          );
+          if (victor) {
+            this.emitQuip(victor, 'victory');
+          }
+          return;
         }
       }
     }
@@ -3948,7 +4374,8 @@ export class MatchEngine implements MatchView {
 
   private detonateProjectile(proj: ProjectileState, newlySpawned: ProjectileState[]): void {
     const owner = this.units.find((u) => u.id === proj.ownerId);
-    const attackerTeam = owner ? owner.teamIndex : null;
+    const attackerTeam =
+      proj.ownerTeamIndex !== undefined ? proj.ownerTeamIndex : owner ? owner.teamIndex : null;
     const ownerTeamIndex = attackerTeam ?? -1;
 
     if (proj.isMolotov) {
@@ -4006,7 +4433,7 @@ export class MatchEngine implements MatchView {
       proj.maxDamage,
       knockback,
       attackerTeam,
-      proj.weaponId,
+      proj.isTurretShell ? 'fort_turret' : proj.weaponId,
     );
 
     if (proj.isClusterParent) {
@@ -4268,8 +4695,10 @@ export class MatchEngine implements MatchView {
       const current = queue.shift()!;
       this.resolveIdleTimer = 0;
 
-      const effectiveMaxDamage =
-        current.maxDamage > 0 ? Math.round(current.maxDamage * this.damageMultiplier) : 0;
+      const applyActiveMult =
+        current.source !== 'fort_collapse' && current.source !== 'fort_turret';
+      const mult = applyActiveMult ? this.damageMultiplier : 1;
+      const effectiveMaxDamage = current.maxDamage > 0 ? Math.round(current.maxDamage * mult) : 0;
 
       const { rubble, hits } = applyExplosion(
         this.grid,
@@ -4279,6 +4708,12 @@ export class MatchEngine implements MatchView {
         effectiveMaxDamage,
         current.knockback,
         caps,
+        this.fortSystem
+          ? {
+              isProtectedVoxel: (x, y, z) => this.fortSystem!.isProtectedKeepVoxel(x, y, z),
+              getDamageMultiplier: (u) => this.fortSystem!.getBunkerDamageMultiplier(u, this.grid),
+            }
+          : undefined,
       );
       caps = undefined;
 
@@ -4296,6 +4731,17 @@ export class MatchEngine implements MatchView {
         const unit = this.units.find((u) => u.id === hit.unitId);
         if (!unit || (hit.damage <= 0 && !hit.killed)) continue;
         this.recordDamageOutcome(unit, hit.damage, hit.killed, current.attackerTeamIndex, current.source);
+      }
+
+      if (this.fortSystem) {
+        const fortRes = this.fortSystem.onExplosion(
+          current.pos,
+          current.radius,
+          effectiveMaxDamage,
+          current.source,
+          this.grid,
+        );
+        this.processFortDamageResult(fortRes, current.attackerTeamIndex);
       }
 
       this.collectChainReactions(current.pos, current.radius, current.attackerTeamIndex, queue);
@@ -4385,10 +4831,16 @@ export class MatchEngine implements MatchView {
     source: string,
   ): void {
     if (!unit.alive || unit.frozen || damage <= 0) return;
-    const scaledDamage =
+    let scaledDamage =
       source !== 'fall' && source !== 'poison'
         ? Math.round(damage * this.damageMultiplier)
         : damage;
+    if (this.fortSystem && source !== 'poison' && source !== 'fall') {
+      const bunkerMult = this.fortSystem.getBunkerDamageMultiplier(unit, this.grid);
+      if (bunkerMult !== 1) {
+        scaledDamage = Math.max(1, Math.round(scaledDamage * bunkerMult));
+      }
+    }
     if (scaledDamage <= 0) return;
     unit.hp = Math.max(0, unit.hp - scaledDamage);
     const killed = unit.hp === 0;

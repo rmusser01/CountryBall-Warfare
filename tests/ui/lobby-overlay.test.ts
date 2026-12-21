@@ -230,6 +230,8 @@ function makeRoomState(overrides: Partial<RoomStatePayload> = {}): RoomStatePayl
     status: 'LOBBY',
     hostPlayerId: 'p1',
     configSummary: {
+      gameMode: 'classic',
+      fortTemplate: 'twin_citadels',
       preset: 'shattered_archipelago',
       biome: 'temperate',
       mapSize: 'medium',
@@ -1048,6 +1050,107 @@ describe('LobbyOverlay', () => {
       const superRow = rows.find((r) => r.textContent.includes('Super Weapons'));
       expect(superRow).toBeDefined();
       expect(superRow!.textContent).toContain('Sandbox');
+
+      lobby.dispose();
+    });
+
+    it('exposes Forts Mode & Fort Template controls for host (auto-bumping small->medium, hiding Terrain & Countries, blurring buttons) and shows Game Mode / Fort Arena summary for guests', () => {
+      const parent = new FakeElement('div');
+      const cbs = makeCallbacks();
+      const lobby = new LobbyOverlay(parent as unknown as HTMLElement, cbs);
+      lobby.show();
+
+      // Host in Classic with mapSize: 'small'
+      const smallClassicRoom = makeRoomState({
+        configSummary: {
+          ...makeRoomState().configSummary,
+          gameMode: 'classic',
+          mapSize: 'small',
+        },
+      });
+      lobby.syncRoomState(smallClassicRoom, 'p1');
+
+      const classicBtn = parent.find((el) => el.dataset.gameMode === 'classic')!;
+      const fortsBtn = parent.find((el) => el.dataset.gameMode === 'forts')!;
+      expect(classicBtn).toBeDefined();
+      expect(fortsBtn).toBeDefined();
+      expect(classicBtn.classList.contains('active')).toBe(true);
+      expect(parent.find((el) => el.dataset.preset === 'shattered_archipelago')).toBeDefined();
+      expect(parent.find((el) => el.dataset.fortTemplate === 'twin_citadels')).toBeUndefined();
+
+      // Switching from Classic(small) -> Forts emits { gameMode: 'forts', mapSize: 'medium' } and blurs
+      fortsBtn.click();
+      expect(fortsBtn.blurCount).toBe(1);
+      expect(cbs.onUpdateConfig).toHaveBeenCalledWith({
+        gameMode: 'forts',
+        mapSize: 'medium',
+      });
+
+      // Switching from Classic(large) -> Forts preserves mapSize: 'large' (only sends { gameMode: 'forts' })
+      const largeClassicRoom = makeRoomState({
+        configSummary: {
+          ...makeRoomState().configSummary,
+          gameMode: 'classic',
+          mapSize: 'large',
+        },
+      });
+      lobby.syncRoomState(largeClassicRoom, 'p1');
+      const fortsFromLargeBtn = parent.find((el) => el.dataset.gameMode === 'forts')!;
+      fortsFromLargeBtn.click();
+      expect(fortsFromLargeBtn.blurCount).toBe(1);
+      expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({ gameMode: 'forts' });
+
+      // Host in Forts Siege sees Fort Template pills and hides Terrain & Countries selector
+      const fortsRoom = makeRoomState({
+        configSummary: {
+          ...makeRoomState().configSummary,
+          gameMode: 'forts',
+          fortTemplate: 'twin_citadels',
+          mapSize: 'large',
+        },
+      });
+      lobby.syncRoomState(fortsRoom, 'p1');
+
+      expect(parent.find((el) => el.dataset.preset === 'shattered_archipelago')).toBeUndefined();
+      const twinBtn = parent.find((el) => el.dataset.fortTemplate === 'twin_citadels')!;
+      const causewayBtn = parent.find((el) => el.dataset.fortTemplate === 'siege_causeway')!;
+      const bastionBtn = parent.find((el) => el.dataset.fortTemplate === 'highland_bastion')!;
+      expect(twinBtn).toBeDefined();
+      expect(causewayBtn).toBeDefined();
+      expect(bastionBtn).toBeDefined();
+      expect(twinBtn.classList.contains('active')).toBe(true);
+      expect(parent.textContent).toContain('Custom maps support Classic Skirmish');
+
+      causewayBtn.click();
+      expect(causewayBtn.blurCount).toBe(1);
+      expect(cbs.onUpdateConfig).toHaveBeenCalledWith({ fortTemplate: 'siege_causeway' });
+
+      // Guest summary view in Forts Siege shows Game Mode: Forts Siege and Fort Arena: Siege Causeway (no Map row)
+      const guestFortsRoom = makeRoomState({
+        configSummary: {
+          ...makeRoomState().configSummary,
+          gameMode: 'forts',
+          fortTemplate: 'siege_causeway',
+        },
+      });
+      lobby.syncRoomState(guestFortsRoom, 'p2');
+      const rows = parent.findAll((el) => el.classList.contains('lobby-summary-row'));
+      const modeRow = rows.find((r) => r.textContent.includes('Game Mode'));
+      const arenaRow = rows.find((r) => r.textContent.includes('Fort Arena'));
+      const mapRowForts = parent.find((el) => el.classList.contains('lobby-summary-row-map'));
+      expect(modeRow).toBeDefined();
+      expect(modeRow!.textContent).toContain('Forts Siege');
+      expect(arenaRow).toBeDefined();
+      expect(arenaRow!.textContent).toContain('Siege Causeway');
+      expect(mapRowForts).toBeUndefined();
+
+      // Guest summary view in Classic Skirmish shows Game Mode: Classic Skirmish and Map row
+      lobby.syncRoomState(makeRoomState(), 'p2');
+      const classicRows = parent.findAll((el) => el.classList.contains('lobby-summary-row'));
+      expect(classicRows.find((r) => r.textContent.includes('Game Mode'))?.textContent).toContain(
+        'Classic Skirmish',
+      );
+      expect(parent.find((el) => el.classList.contains('lobby-summary-row-map'))).toBeDefined();
 
       lobby.dispose();
     });

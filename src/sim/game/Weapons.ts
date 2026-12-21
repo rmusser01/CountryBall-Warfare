@@ -962,3 +962,45 @@ export function createInitialTeamAmmo(superWeapons: SuperWeaponMode = 'crates'):
   }
   return ammo;
 }
+
+const FORTS_UNLIMITED_WEAPONS: ReadonlySet<WeaponId> = new Set([
+  'bazooka',
+  'grenade',
+  'bat',
+  'poke',
+  'blowtorch',
+  'drill',
+]);
+
+const FORTS_STARTER_KIT: Readonly<Partial<Record<WeaponId, number>>> = {
+  shotgun: 3,
+  smg: 2,
+  uppercut: 2,
+  battle_axe: 1,
+  girder: 3,
+  jetpack: 2,
+  parachute: 3,
+  teleport: 1,
+  mortar: 1,
+};
+
+/**
+ * Create a fresh per-team ammo inventory for Forts Siege mode:
+ * unlimited (`Infinity`) core breach weapons + starter tactical kit, with building-unlocked
+ * heavy/super weapons starting at 0 (or 1 each for super weapons in `'sandbox'` mode).
+ */
+export function createFortsTeamAmmo(superWeapons: SuperWeaponMode = 'crates'): Record<WeaponId, number> {
+  const ammo = {} as Record<WeaponId, number>;
+  for (const id of WEAPON_ORDER) {
+    if (FORTS_UNLIMITED_WEAPONS.has(id)) {
+      ammo[id] = Infinity;
+    } else if (FORTS_STARTER_KIT[id] !== undefined) {
+      ammo[id] = FORTS_STARTER_KIT[id]!;
+    } else if (WEAPONS[id].category === 'super' && superWeapons === 'sandbox') {
+      ammo[id] = 1;
+    } else {
+      ammo[id] = 0;
+    }
+  }
+  return ammo;
+}

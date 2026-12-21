@@ -1,4 +1,12 @@
 import { FOG_UNEXPLORED } from '../game/FogOfWar';
+import { FORT_BUILDING_DEFS, measurePadSupport } from '../game/FortBlueprints';
+import {
+  FORT_BRIDGE_CAP,
+  FORT_BUILDING_CAP,
+  FORT_SIEGE_DAMAGE_MULT,
+  FORT_SIEGE_SOURCES,
+  FORT_WONDER_MIN_BUILDINGS,
+} from '../game/FortSystem';
 import { GAS_CLOUD_RADIUS } from '../game/HazardSystem';
 import { MatchEngine } from '../game/MatchEngine';
 import {
@@ -6,7 +14,14 @@ import {
   AIM_PITCH_MIN,
   FIXED_DT,
   UNIT_COLLISION_RADIUS,
+  type ConstructibleFortKind,
   type CpuDifficulty,
+  type FortActionCommand,
+  type FortBounds,
+  type FortBuildingKind,
+  type FortBuildingState,
+  type FortSlotState,
+  type FortStateView,
   type PlayerInput,
   type ProjectileState,
   type UnitState,
@@ -18,11 +33,12 @@ import { getExplosionDamageRadius } from '../physics/Explosion';
 import { stepProjectile } from '../physics/PhysicsStepper';
 import { distanceToUnitCapsule, raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import { createRng } from '../voxel/Prng';
-import { hasRoofOverhead } from '../voxel/VoxelGrid';
+import { hasRoofOverhead, type VoxelGrid } from '../voxel/VoxelGrid';
 
 type SuperStrikeWeaponId = 'obelisk' | 'orbital_laser' | 'bomb_500kg';
 
 export interface CpuCommand extends PlayerInput {
+  fortAction?: FortActionCommand;
   triggerAirstrike?: {
     target: Vec3;
     sweepYaw: number;
@@ -70,6 +86,38 @@ interface ScoredEnemy {
   unit: UnitState;
   priority: number;
 }
+
+interface ScoredBuilding {
+  building: FortBuildingState;
+  aimPoint: Vec3;
+  priority: number;
+  bonus: number;
+}
+
+const FORT_KEEP_REPAIR_THRESHOLD = 0.65;
+const FORT_BUILDING_REPAIR_THRESHOLD = 0.55;
+const FORT_KEEP_LOW_HP_THRESHOLD = 0.4;
+const FORT_SIEGE_WONDER_BONUS = 65;
+const FORT_SIEGE_KEEP_BONUS = 45;
+const FORT_SIEGE_KEEP_LOW_HP_BONUS = 70;
+const FORT_SIEGE_OTHER_BONUS = 25;
+const FORT_BUILDING_DAMAGE_WEIGHT = 0.5;
+const FORT_EXPLOSION_REACH_MULT = 1.45;
+const FORT_UPGRADE_PRIORITY: readonly FortBuildingKind[] = [
+  'turret',
+  'depot',
+  'watchtower',
+  'bunker',
+];
+const FORT_REPAIR_PRIORITY: readonly FortBuildingKind[] = [
+  'wonder',
+  'turret',
+  'depot',
+  'watchtower',
+  'bunker',
+  'bridge',
+];
+const FORT_ALTERNATE_KINDS: readonly ConstructibleFortKind[] = ['turret', 'depot', 'watchtower'];
 
 const DEG_TO_RAD = Math.PI / 180;
 const ROLLOUTS_PER_TICK = 8;
@@ -516,6 +564,241 @@ function hasSafeRetreatPath(engine: MatchEngine, origin: Vec3): boolean {
   return false;
 }
 
+function distancePointToFortBounds(point: Vec3, bounds: FortBounds): number {
+  const qx = clamp(point.x, bounds.minX, bounds.maxX + 1);
+  const qy = clamp(point.y, bounds.minY, bounds.maxY + 1);
+  const qz = clamp(point.z, bounds.minZ, bounds.maxZ + 1);
+  return Math.hypot(point.x - qx, point.y - qy, point.z - qz);
+}
+
+function horizontalDistancePointToFortBounds(point: Vec3, bounds: FortBounds): number {
+  const qx = clamp(point.x, bounds.minX, bounds.maxX + 1);
+  const qz = clamp(point.z, bounds.minZ, bounds.maxZ + 1);
+  return Math.hypot(point.x - qx, point.z - qz);
+}
+
+function isVoxelInFortBounds(voxel: Vec3, bounds: FortBounds): boolean {
+  return (
+    voxel.x >= bounds.minX &&
+    voxel.x <= bounds.maxX &&
+    voxel.y >= bounds.minY &&
+    voxel.y <= bounds.maxY &&
+    voxel.z >= bounds.minZ &&
+    voxel.z <= bounds.maxZ
+  );
+}
+
+function isEnemyBuildingVisibleToTeam(
+  engine: MatchEngine,
+  teamIndex: number,
+  b: FortBuildingState,
+): boolean {
+  if (!b.alive || b.teamIndex === teamIndex) return false;
+  if (!engine.fog.enabled) return true;
+  if (b.kind === 'wonder' && !b.isolated) return true;
+  return engine.fog.isPointVisible(teamIndex, b.pos);
+}
+
+function getSiegeTargetBonus(b: FortBuildingState): number {
+  if (b.kind === 'wonder') return FORT_SIEGE_WONDER_BONUS;
+  if (b.kind === 'keep') {
+    return b.maxHp > 0 && b.hp / b.maxHp < FORT_KEEP_LOW_HP_THRESHOLD
+      ? FORT_SIEGE_KEEP_LOW_HP_BONUS
+      : FORT_SIEGE_KEEP_BONUS;
+  }
+  return FORT_SIEGE_OTHER_BONUS;
+}
+
+/**
+ * Computes an exposed exterior parapet/masonry aim point on the building's face oriented
+ * toward `fromPos` (never the buried interior floor center `building.pos`).
+ */
+export function computeBuildingExteriorAimPoint(
+  building: FortBuildingState,
+  fromPos: Vec3,
+  grid: VoxelGrid,
+): Vec3 {
+  const bounds = building.bounds;
+  const cx = (bounds.minX + bounds.maxX + 1) * 0.5;
+  const cz = (bounds.minZ + bounds.maxZ + 1) * 0.5;
+  const dx = fromPos.x - cx;
+  const dz = fromPos.z - cz;
+
+  const halfX = Math.max(0.5, (bounds.maxX - bounds.minX) * 0.5);
+  const halfZ = Math.max(0.5, (bounds.maxZ - bounds.minZ) * 0.5);
+
+  let faceX: number;
+  let faceZ: number;
+  if (Math.abs(dx) >= Math.abs(dz)) {
+    faceX = dx >= 0 ? bounds.maxX + 0.5 : bounds.minX + 0.5;
+    const t = Math.abs(dx) > 1e-6 ? halfX / Math.abs(dx) : 0;
+    faceZ = clamp(cz + dz * t, bounds.minZ + 0.5, bounds.maxZ + 0.5);
+  } else {
+    faceZ = dz >= 0 ? bounds.maxZ + 0.5 : bounds.minZ + 0.5;
+    const t = Math.abs(dz) > 1e-6 ? halfZ / Math.abs(dz) : 0;
+    faceX = clamp(cx + dx * t, bounds.minX + 0.5, bounds.maxX + 0.5);
+  }
+
+  const upperY = Math.min(bounds.maxY, Math.max(bounds.minY + 2, bounds.maxY - 1));
+  const minParapetY = Math.min(upperY, bounds.minY + 2);
+
+  // 1. Direct outer XZ face at upper parapet height
+  if (grid.isSolid(faceX, upperY, faceZ)) {
+    return { x: faceX, y: upperY + 0.5, z: faceZ };
+  }
+
+  // 2. Scan downward along the outer XZ face down to minY + 2 (e.g. Keep outer curtain wall)
+  for (let y = Math.floor(upperY) - 1; y >= minParapetY; y--) {
+    if (grid.isSolid(faceX, y, faceZ)) {
+      return { x: faceX, y: y + 0.5, z: faceZ };
+    }
+  }
+
+  // 3. For stepped/tapered monuments (Wonder, Depot), step inward from the outer face toward
+  //    center to find the outermost solid exterior masonry at >= minY + 2
+  const toCenterX = cx - faceX;
+  const toCenterZ = cz - faceZ;
+  const inwardDist = Math.hypot(toCenterX, toCenterZ);
+  const maxStep = Math.max(1, Math.ceil(inwardDist));
+  if (inwardDist > 1e-4) {
+    const ux = toCenterX / inwardDist;
+    const uz = toCenterZ / inwardDist;
+    for (let step = 1; step <= maxStep; step++) {
+      const d = Math.min(inwardDist, step);
+      const px = clamp(faceX + ux * d, bounds.minX + 0.5, bounds.maxX + 0.5);
+      const pz = clamp(faceZ + uz * d, bounds.minZ + 0.5, bounds.maxZ + 0.5);
+      for (let y = Math.floor(upperY); y >= minParapetY; y--) {
+        if (grid.isSolid(px, y, pz)) {
+          return { x: px, y: y + 0.5, z: pz };
+        }
+      }
+    }
+  }
+
+  // 4. Heavily damaged fallback: lower masonry on outer face, else geometric face at upperY
+  for (let y = minParapetY - 1; y >= bounds.minY; y--) {
+    if (grid.isSolid(faceX, y, faceZ)) {
+      return { x: faceX, y: y + 0.5, z: faceZ };
+    }
+  }
+
+  return { x: faceX, y: upperY + 0.5, z: faceZ };
+}
+
+function isSlotClearForFortAction(
+  engine: MatchEngine,
+  slot: FortSlotState,
+  kind: FortBuildingKind,
+  level: 1 | 2,
+  teamIndex: number,
+  bridgeTargetSlot: FortSlotState | null,
+): boolean {
+  const cx = Math.floor(slot.x);
+  const baseY = Math.floor(slot.y);
+  const cz = Math.floor(slot.z);
+  const def = FORT_BUILDING_DEFS[kind];
+
+  let minX: number;
+  let maxX: number;
+  let minZ: number;
+  let maxZ: number;
+  let boxBaseY: number;
+  let topVoxelY: number;
+  let bridgeCorridor:
+    | { originX: number; originZ: number; dirX: number; dirZ: number; spanDist: number }
+    | undefined;
+
+  if (kind === 'bridge' && bridgeTargetSlot) {
+    const tx = Math.floor(bridgeTargetSlot.x);
+    const ty = Math.floor(bridgeTargetSlot.y);
+    const tz = Math.floor(bridgeTargetSlot.z);
+    const fullDist = Math.max(1, Math.hypot(tx - cx, tz - cz));
+    const targetStopTrim = fullDist > 6 ? 4 : 0;
+    const spanDist = Math.max(2, fullDist - targetStopTrim);
+    const dirX = (tx - cx) / fullDist;
+    const dirZ = (tz - cz) / fullDist;
+    const endX = Math.round(cx + dirX * spanDist);
+    const endZ = Math.round(cz + dirZ * spanDist);
+    const startDeckY = Math.max(2, baseY - 1);
+    const endDeckY = Math.max(2, ty - 1);
+    const archLift = Math.min(3, Math.max(1, Math.floor(spanDist / 10)));
+
+    minX = Math.min(cx, endX) - 2;
+    maxX = Math.max(cx, endX) + 3;
+    minZ = Math.min(cz, endZ) - 2;
+    maxZ = Math.max(cz, endZ) + 3;
+    boxBaseY = Math.min(baseY, ty);
+    topVoxelY = Math.min(engine.grid.sizeY - 3, Math.max(startDeckY, endDeckY) + archLift);
+    bridgeCorridor = { originX: cx + 0.5, originZ: cz + 0.5, dirX, dirZ, spanDist };
+  } else {
+    const half = def.footprintHalfXZ;
+    const height = def.heightByLevel[level];
+    minX = cx - half;
+    maxX = cx + half + 1;
+    minZ = cz - half;
+    maxZ = cz + half + 1;
+    boxBaseY = baseY;
+    topVoxelY = Math.min(engine.grid.sizeY - 2, baseY + height - 1);
+  }
+
+  const roofSurfaceY = topVoxelY + 1;
+  const exemptBunkerInterior = level === 2 && kind === 'bunker';
+
+  for (const unit of engine.units) {
+    if (!unit.alive) continue;
+    if (unit.pos.y < boxBaseY - 1 || unit.pos.y > topVoxelY + 2.2) continue;
+
+    let intersectsXZ: boolean;
+    if (bridgeCorridor) {
+      const relX = unit.pos.x - bridgeCorridor.originX;
+      const relZ = unit.pos.z - bridgeCorridor.originZ;
+      const proj = relX * bridgeCorridor.dirX + relZ * bridgeCorridor.dirZ;
+      const perp = Math.abs(-relX * bridgeCorridor.dirZ + relZ * bridgeCorridor.dirX);
+      intersectsXZ = proj >= -2.5 && proj <= bridgeCorridor.spanDist + 2.5 && perp <= 3.0;
+    } else {
+      intersectsXZ =
+        unit.pos.x >= minX - 0.5 &&
+        unit.pos.x <= maxX + 0.5 &&
+        unit.pos.z >= minZ - 0.5 &&
+        unit.pos.z <= maxZ + 0.5;
+    }
+    if (!intersectsXZ) continue;
+
+    if (unit.teamIndex !== teamIndex) {
+      // Strictly obey Fog: never peek at unspotted enemy units
+      if (!engine.fog.enabled || engine.fog.isUnitVisibleToTeam(teamIndex, unit)) {
+        return false;
+      }
+      continue;
+    }
+
+    if (
+      exemptBunkerInterior &&
+      unit.pos.x >= cx - 1 &&
+      unit.pos.x <= cx + 2 &&
+      unit.pos.y >= baseY &&
+      unit.pos.y <= baseY + 3 &&
+      unit.pos.z >= cz - 1 &&
+      unit.pos.z <= cz + 2
+    ) {
+      continue;
+    }
+
+    const ux = Math.floor(unit.pos.x);
+    const uz = Math.floor(unit.pos.z);
+    if (
+      roofSurfaceY + 2 >= engine.grid.sizeY ||
+      engine.grid.isSolid(ux, roofSurfaceY, uz) ||
+      engine.grid.isSolid(ux, roofSurfaceY + 1, uz) ||
+      engine.grid.isSolid(ux, roofSurfaceY + 2, uz)
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 function scoreExplosionImpact(
   engine: MatchEngine,
   active: UnitState,
@@ -523,6 +806,9 @@ function scoreExplosionImpact(
   radius: number,
   maxDamage: number,
   ignoreSelf = false,
+  sourceWeaponId?: WeaponId,
+  fortBuildings?: readonly FortBuildingState[],
+  seenBuildingBonus?: Map<string, number>,
 ): { score: number; enemyDamage: number; selfOrAllyPenalty: number } {
   let enemyScore = 0;
   let selfOrAllyPenalty = 0;
@@ -564,6 +850,55 @@ function scoreExplosionImpact(
       selfOrAllyPenalty += damage * mult;
       if (damage >= unit.hp) {
         selfOrAllyPenalty += 50;
+      }
+    }
+  }
+
+  if (fortBuildings && fortBuildings.length > 0 && maxDamage > 0 && radius > 0) {
+    const effectiveRadius = Math.max(0.01, radius * FORT_EXPLOSION_REACH_MULT);
+    const siegeMult =
+      sourceWeaponId && FORT_SIEGE_SOURCES.has(sourceWeaponId) ? FORT_SIEGE_DAMAGE_MULT : 1.0;
+
+    const pendingBonuses: Array<{ id: string; scaledBonus: number; killBonus: number }> = [];
+
+    for (const b of fortBuildings) {
+      if (!b.alive) continue;
+      const dist = distancePointToFortBounds(impactPos, b.bounds);
+      if (dist >= effectiveRadius) continue;
+
+      const falloff = 1 - dist / effectiveRadius;
+      const damage = Math.max(1, Math.round(maxDamage * falloff * siegeMult));
+
+      if (b.teamIndex !== active.teamIndex) {
+        if (!isEnemyBuildingVisibleToTeam(engine, active.teamIndex, b)) continue;
+        enemyScore += damage * FORT_BUILDING_DAMAGE_WEIGHT;
+
+        const scaledBonus = getSiegeTargetBonus(b) * falloff;
+        const killBonus =
+          !seenBuildingBonus && damage >= b.hp
+            ? b.kind === 'keep' || b.kind === 'wonder'
+              ? 60
+              : 35
+            : 0;
+        pendingBonuses.push({ id: b.id, scaledBonus, killBonus });
+      } else {
+        const friendlyMult = b.kind === 'keep' || b.kind === 'wonder' ? 1.8 : 1.1;
+        selfOrAllyPenalty += damage * friendlyMult;
+      }
+    }
+
+    // Never let flat siege bonuses override self/ally or friendly-building penalties
+    if (selfOrAllyPenalty === 0 && pendingBonuses.length > 0) {
+      for (const entry of pendingBonuses) {
+        if (seenBuildingBonus) {
+          const prevBonus = seenBuildingBonus.get(entry.id) ?? 0;
+          if (entry.scaledBonus > prevBonus) {
+            enemyScore += entry.scaledBonus - prevBonus;
+            seenBuildingBonus.set(entry.id, entry.scaledBonus);
+          }
+        } else {
+          enemyScore += entry.scaledBonus + entry.killBonus;
+        }
       }
     }
   }
@@ -814,7 +1149,11 @@ function hasAllyOnCritterCorridor(
 export class CpuPlanner {
   private stage: PlannerStage = 'IDLE';
   private plannedTurnKey = '';
+  private attemptedFortActionTurnKey: string | null = null;
+  private needsReplanAfterFortAction = false;
+  private cachedFortBuildings: readonly FortBuildingState[] | undefined = undefined;
   private topTargets: ScoredEnemy[] = [];
+  private topBuildings: ScoredBuilding[] = [];
   private candidateQueue: Candidate[] = [];
   private queueCursor = 0;
   private thinkTicks = 0;
@@ -853,6 +1192,9 @@ export class CpuPlanner {
 
   resetForTurn(engine: MatchEngine): void {
     this.topTargets = [];
+    this.topBuildings = [];
+    this.cachedFortBuildings = undefined;
+    this.needsReplanAfterFortAction = false;
     this.candidateQueue = [];
     this.queueCursor = 0;
     this.thinkTicks = 0;
@@ -924,7 +1266,12 @@ export class CpuPlanner {
   }
 
   private startThinking(engine: MatchEngine, active: UnitState): void {
+    const fortSnapshot = engine.forts;
+    this.cachedFortBuildings = fortSnapshot ? fortSnapshot.buildings : undefined;
     this.topTargets = this.scoreEnemies(engine, active);
+    this.topBuildings = fortSnapshot
+      ? this.collectVisibleEnemyBuildings(engine, active, fortSnapshot)
+      : [];
     this.candidateQueue = [];
     this.queueCursor = 0;
     this.thinkTicks = 0;
@@ -934,7 +1281,7 @@ export class CpuPlanner {
     this.bestOffensiveScore = -Infinity;
     this.chosenPlan = null;
 
-    if (this.topTargets.length === 0) {
+    if (this.topTargets.length === 0 && this.topBuildings.length === 0) {
       if (this.canUseDefensiveFreeze(engine, active)) {
         this.candidateQueue = [
           {
@@ -996,7 +1343,12 @@ export class CpuPlanner {
       return;
     }
 
-    this.candidateQueue = this.buildCandidateQueue(engine, active, this.topTargets);
+    this.candidateQueue = this.buildCandidateQueue(
+      engine,
+      active,
+      this.topTargets,
+      this.topBuildings,
+    );
     this.stage = 'THINKING';
   }
 
@@ -1049,10 +1401,34 @@ export class CpuPlanner {
       this.prepareShotgunSecondShot(engine, active);
     }
 
+    // Forts Mode pre-attack free action (single-attempt per turn, zero wasted think delay)
+    const fortTurnKey = `${engine.turnCount}:${engine.activeTeamIndex}:${engine.activeUnitId ?? ''}`;
+    if (
+      engine.activeTool === null &&
+      !engine.isCharging &&
+      !(engine.selectedWeapon === 'shotgun' && engine.shotgunShotsLeft < WEAPONS.shotgun.shotsPerTurn) &&
+      this.attemptedFortActionTurnKey !== fortTurnKey
+    ) {
+      this.attemptedFortActionTurnKey = fortTurnKey;
+      const forts = engine.forts;
+      if (forts !== null && !forts.fortActionUsedThisTurn) {
+        const fortAction = this.decideFortAction(engine, active.teamIndex, forts);
+        if (fortAction) {
+          if (this.stage !== 'IDLE') {
+            this.needsReplanAfterFortAction = true;
+          }
+          return { ...makeIdleCommand(), fortAction };
+        }
+      }
+    }
+
     // Auto-initialize if a new turn started without explicit resetForTurn
     const turnKey = `${engine.turnCount}:${engine.activeUnitId ?? ''}`;
     if (this.stage === 'IDLE' || this.plannedTurnKey !== turnKey) {
       this.resetForTurn(engine);
+    } else if (this.needsReplanAfterFortAction) {
+      this.needsReplanAfterFortAction = false;
+      this.startThinking(engine, active);
     }
 
     // Detect completed free-action buff (Overcharge / Lunar Boots) and re-plan attack in the same turn
@@ -1103,8 +1479,301 @@ export class CpuPlanner {
   }
 
   /**
+   * Forts Mode pre-attack builder/upgrade/repair heuristic (deterministic, Fog-compliant).
+   */
+  private decideFortAction(
+    engine: MatchEngine,
+    teamIndex: number,
+    forts: FortStateView,
+  ): FortActionCommand | null {
+    const slotMap = new Map<string, FortSlotState>();
+    for (const s of forts.slots) {
+      slotMap.set(s.id, s);
+    }
+
+    const ownAliveBuildings = forts.buildings.filter((b) => b.alive && b.teamIndex === teamIndex);
+    const ownKeep = ownAliveBuildings.find((b) => b.kind === 'keep') ?? null;
+    if (!ownKeep) return null;
+
+    const repairCooldown = forts.repairCooldownByTeam[teamIndex] ?? 0;
+    const canRepair = !engine.suddenDeathActive && repairCooldown === 0;
+
+    // 1. Repair Keep if alive, hp / maxHp < 0.65, pre-Sudden Death, and off cooldown
+    if (
+      canRepair &&
+      ownKeep.maxHp > 0 &&
+      ownKeep.hp / ownKeep.maxHp < FORT_KEEP_REPAIR_THRESHOLD
+    ) {
+      return { action: 'repair', buildingId: ownKeep.id };
+    }
+
+    const activeNormalCount = ownAliveBuildings.filter(
+      (b) => b.kind !== 'keep' && b.kind !== 'bridge',
+    ).length;
+    const activeBridgeCount = ownAliveBuildings.filter((b) => b.kind === 'bridge').length;
+    const connectedNonKeepCount = ownAliveBuildings.filter(
+      (b) => b.kind !== 'keep' && !b.isolated,
+    ).length;
+    const hasWonder = ownAliveBuildings.some((b) => b.kind === 'wonder');
+
+    const mapCenterX = engine.grid.sizeX * 0.5;
+    const mapCenterZ = engine.grid.sizeZ * 0.5;
+
+    const isSlotOpenAndBuildable = (
+      slot: FortSlotState,
+      kind: ConstructibleFortKind,
+    ): boolean => {
+      if (
+        slot.isKeep ||
+        slot.destroyed ||
+        slot.buildingId !== null ||
+        slot.ruinCooldown > 0 ||
+        !slot.connectedTeams.includes(teamIndex)
+      ) {
+        return false;
+      }
+      const bridgeTargetSlot =
+        kind === 'bridge' && slot.bridgeTargetSlotId
+          ? (slotMap.get(slot.bridgeTargetSlotId) ?? null)
+          : null;
+      if (kind === 'bridge' && !bridgeTargetSlot) return false;
+      const def = FORT_BUILDING_DEFS[kind];
+      if (!measurePadSupport(engine.grid, slot, engine.waterLevel, def.footprintHalfXZ).buildable) {
+        return false;
+      }
+      return isSlotClearForFortAction(engine, slot, kind, 1, teamIndex, bridgeTargetSlot);
+    };
+
+    const pickSlot = (
+      candidates: FortSlotState[],
+      scoreFn: (s: FortSlotState) => number,
+    ): FortSlotState | null => {
+      if (candidates.length === 0) return null;
+      let best = candidates[0];
+      let bestVal = scoreFn(best);
+      for (let i = 1; i < candidates.length; i++) {
+        const s = candidates[i];
+        const val = scoreFn(s);
+        if (val > bestVal || (val === bestVal && s.id < best.id)) {
+          best = s;
+          bestVal = val;
+        }
+      }
+      return best;
+    };
+
+    const getNormalBuildableSlots = (
+      kind: Exclude<ConstructibleFortKind, 'bridge'>,
+      excludeBridgehead: boolean,
+    ): FortSlotState[] => {
+      const nonBridge = forts.slots.filter(
+        (s) => !s.bridgeTargetSlotId && isSlotOpenAndBuildable(s, kind),
+      );
+      if (excludeBridgehead || nonBridge.length > 0) {
+        return nonBridge;
+      }
+      return forts.slots.filter((s) => isSlotOpenAndBuildable(s, kind));
+    };
+
+    // 2. Build Wonder: no alive Wonder, >= 2 connected non-Keep buildings, closest inner non-bridgehead slot to Keep
+    if (
+      !hasWonder &&
+      activeNormalCount < FORT_BUILDING_CAP &&
+      connectedNonKeepCount >= FORT_WONDER_MIN_BUILDINGS
+    ) {
+      const wonderSlots = getNormalBuildableSlots('wonder', true);
+      const bestWonderSlot = pickSlot(
+        wonderSlots,
+        (s) => -Math.hypot(s.x - ownKeep.pos.x, s.z - ownKeep.pos.z),
+      );
+      if (bestWonderSlot) {
+        return { action: 'build', slotId: bestWonderSlot.id, building: 'wonder' };
+      }
+    }
+
+    // 3. Build Watchtower early when Fog enabled and 0 Watchtowers
+    const watchtowerCount = ownAliveBuildings.filter((b) => b.kind === 'watchtower').length;
+    if (engine.fog.enabled && watchtowerCount === 0 && activeNormalCount < FORT_BUILDING_CAP) {
+      const allWatchSlots = getNormalBuildableSlots('watchtower', false);
+      const homeSlots = allWatchSlots.filter((s) => s.ownerTeamIndex === teamIndex);
+      const pool = homeSlots.length > 0 ? homeSlots : allWatchSlots;
+      // Prefer flank/front slot closer to map center for broader forward Fog sightline
+      const bestTowerSlot = pickSlot(
+        pool,
+        (s) => -Math.hypot(s.x - mapCenterX, s.z - mapCenterZ),
+      );
+      if (bestTowerSlot) {
+        return { action: 'build', slotId: bestTowerSlot.id, building: 'watchtower' };
+      }
+    }
+
+    // 4. Build Core Siege Infrastructure (sequential fallthrough; Fort Bridge has its own cap)
+    const depotCount = ownAliveBuildings.filter((b) => b.kind === 'depot').length;
+    const turretCount = ownAliveBuildings.filter((b) => b.kind === 'turret').length;
+    const bunkerCount = ownAliveBuildings.filter((b) => b.kind === 'bunker').length;
+
+    if (activeNormalCount < FORT_BUILDING_CAP && depotCount === 0) {
+      const depotSlots = getNormalBuildableSlots('depot', false);
+      const bestDepotSlot = pickSlot(
+        depotSlots,
+        (s) => -Math.hypot(s.x - ownKeep.pos.x, s.z - ownKeep.pos.z),
+      );
+      if (bestDepotSlot) {
+        return { action: 'build', slotId: bestDepotSlot.id, building: 'depot' };
+      }
+    }
+
+    if (activeNormalCount < FORT_BUILDING_CAP && turretCount === 0) {
+      const turretSlots = getNormalBuildableSlots('turret', false);
+      const bestTurretSlot = pickSlot(
+        turretSlots,
+        (s) => -Math.hypot(s.x - mapCenterX, s.z - mapCenterZ),
+      );
+      if (bestTurretSlot) {
+        return { action: 'build', slotId: bestTurretSlot.id, building: 'turret' };
+      }
+    }
+
+    // Fort Bridge cap (FORT_BRIDGE_CAP) is independent of FORT_BUILDING_CAP
+    if (activeBridgeCount < FORT_BRIDGE_CAP) {
+      const bridgeSlots = forts.slots.filter((s) => {
+        if (!s.bridgeTargetSlotId) return false;
+        const target = slotMap.get(s.bridgeTargetSlotId);
+        if (!target) return false;
+        if (target.connectedTeams.includes(teamIndex)) return false;
+        return isSlotOpenAndBuildable(s, 'bridge');
+      });
+      const bestBridgeSlot = pickSlot(
+        bridgeSlots,
+        (s) => -Math.hypot(s.x - mapCenterX, s.z - mapCenterZ),
+      );
+      if (bestBridgeSlot) {
+        return { action: 'build', slotId: bestBridgeSlot.id, building: 'bridge' };
+      }
+    }
+
+    if (activeNormalCount < FORT_BUILDING_CAP) {
+      if (bunkerCount === 0) {
+        const bunkerSlots = getNormalBuildableSlots('bunker', false);
+        const ownUnits = engine.units.filter((u) => u.alive && u.teamIndex === teamIndex);
+        const bestBunkerSlot = pickSlot(bunkerSlots, (s) => {
+          if (ownUnits.length === 0) {
+            return -Math.hypot(s.x - ownKeep.pos.x, s.z - ownKeep.pos.z);
+          }
+          let sumDist = 0;
+          for (const u of ownUnits) {
+            sumDist += Math.hypot(s.x - u.pos.x, s.z - u.pos.z);
+          }
+          return -(sumDist / ownUnits.length);
+        });
+        if (bestBunkerSlot) {
+          return { action: 'build', slotId: bestBunkerSlot.id, building: 'bunker' };
+        }
+      }
+
+      // Alternate turret / depot / watchtower on remaining open connected slots
+      const countByKind: Record<'turret' | 'depot' | 'watchtower', number> = {
+        turret: turretCount,
+        depot: depotCount,
+        watchtower: watchtowerCount,
+      };
+      const orderedKinds = [...FORT_ALTERNATE_KINDS].sort((a, b) => {
+        const ca = countByKind[a as 'turret' | 'depot' | 'watchtower'];
+        const cb = countByKind[b as 'turret' | 'depot' | 'watchtower'];
+        return ca - cb;
+      });
+      for (const kind of orderedKinds) {
+        const slots = getNormalBuildableSlots(
+          kind as Exclude<ConstructibleFortKind, 'bridge'>,
+          false,
+        );
+        const chosen = pickSlot(slots, (s) =>
+          kind === 'depot'
+            ? -Math.hypot(s.x - ownKeep.pos.x, s.z - ownKeep.pos.z)
+            : -Math.hypot(s.x - mapCenterX, s.z - mapCenterZ),
+        );
+        if (chosen) {
+          return { action: 'build', slotId: chosen.id, building: kind };
+        }
+      }
+    }
+
+    // 5. Upgrade Lv.1 -> Lv.2: highest-value alive connected Lv.1 upgradable building
+    //    (priority: turret -> depot -> watchtower -> bunker)
+    const upgradable = ownAliveBuildings.filter((b) => {
+      if (b.isolated || b.level !== 1) return false;
+      const def = FORT_BUILDING_DEFS[b.kind];
+      if (!def || def.maxLevel !== 2) return false;
+      const slot = slotMap.get(b.slotId);
+      if (!slot) return false;
+      return isSlotClearForFortAction(engine, slot, b.kind, 2, teamIndex, null);
+    });
+    if (upgradable.length > 0) {
+      upgradable.sort((a, b) => {
+        const pa = FORT_UPGRADE_PRIORITY.indexOf(a.kind);
+        const pb = FORT_UPGRADE_PRIORITY.indexOf(b.kind);
+        const ra = pa === -1 ? 99 : pa;
+        const rb = pb === -1 ? 99 : pb;
+        if (ra !== rb) return ra - rb;
+        const hpRatioDiff = b.hp / Math.max(1, b.maxHp) - a.hp / Math.max(1, a.maxHp);
+        if (Math.abs(hpRatioDiff) > 1e-6) return hpRatioDiff;
+        return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+      });
+      return { action: 'upgrade', buildingId: upgradable[0].id };
+    }
+
+    // 6. Fallback Repair: any damaged connected non-Keep building < 55% HP
+    if (canRepair) {
+      const damaged = ownAliveBuildings.filter(
+        (b) =>
+          b.kind !== 'keep' &&
+          !b.isolated &&
+          b.maxHp > 0 &&
+          b.hp / b.maxHp < FORT_BUILDING_REPAIR_THRESHOLD &&
+          (b.hp < b.maxHp || b.structureRatio < 0.99),
+      );
+      if (damaged.length > 0) {
+        damaged.sort((a, b) => {
+          const ratioDiff = a.hp / a.maxHp - b.hp / b.maxHp;
+          if (Math.abs(ratioDiff) > 1e-6) return ratioDiff;
+          const pa = FORT_REPAIR_PRIORITY.indexOf(a.kind);
+          const pb = FORT_REPAIR_PRIORITY.indexOf(b.kind);
+          if (pa !== pb) return (pa === -1 ? 99 : pa) - (pb === -1 ? 99 : pb);
+          return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+        });
+        return { action: 'repair', buildingId: damaged[0].id };
+      }
+    }
+
+    return null;
+  }
+
+  private collectVisibleEnemyBuildings(
+    engine: MatchEngine,
+    active: UnitState,
+    forts: FortStateView,
+  ): ScoredBuilding[] {
+    const scored: ScoredBuilding[] = [];
+    for (const b of forts.buildings) {
+      if (!isEnemyBuildingVisibleToTeam(engine, active.teamIndex, b)) continue;
+      const aimPoint = computeBuildingExteriorAimPoint(b, active.pos, engine.grid);
+      const bonus = getSiegeTargetBonus(b);
+      const dmgFrac = b.maxHp > 0 ? 1 - b.hp / b.maxHp : 0;
+      const dist = distance3(active.pos, aimPoint);
+      const priority = bonus + dmgFrac * 20 - dist * 0.15;
+      scored.push({ building: b, aimPoint, priority, bonus });
+    }
+    scored.sort((a, b) => {
+      if (b.priority !== a.priority) return b.priority - a.priority;
+      return a.building.id < b.building.id ? -1 : a.building.id > b.building.id ? 1 : 0;
+    });
+    return scored.slice(0, 3);
+  }
+
+  /**
    * Wave 4 super weapon candidates (pre-scored). Strictly ammo-gated, throttled to one super per
-   * team every 2 rounds, scored only against unfrozen enemies visible to the CPU team.
+   * team every 2 rounds, scored only against unfrozen enemies (and visible enemy Fort structures)
+   * visible to the CPU team.
    */
   private buildSuperCandidates(engine: MatchEngine, active: UnitState): Candidate[] {
     const team = engine.teams[active.teamIndex];
@@ -1119,13 +1788,14 @@ export class CpuPlanner {
         u.teamIndex !== active.teamIndex &&
         (!engine.fog.enabled || engine.fog.isUnitVisibleToTeam(active.teamIndex, u)),
     );
-    if (enemies.length === 0) return [];
+    const enemyBuildings = this.topBuildings;
+    if (enemies.length === 0 && enemyBuildings.length === 0) return [];
     const allies = engine.units.filter((u) => u.alive && u.teamIndex === active.teamIndex);
 
     const candidates: Candidate[] = [];
     const makeCandidate = (weaponId: WeaponId, preScored: number, superTarget?: Vec3): Candidate => ({
       weaponId,
-      targetUnitId: enemies[0].id,
+      targetUnitId: enemies[0]?.id ?? '',
       aimYaw: active.aimYaw,
       aimPitch: active.aimPitch,
       power: 0,
@@ -1137,12 +1807,19 @@ export class CpuPlanner {
     // Placement supers: Obelisk, Orbital Laser, 500KG Bomb
     for (const spec of PLACEMENT_SUPERS) {
       if (team.ammo[spec.id] <= 0) continue;
-      const best = this.findBestPlacementTarget(engine, active, spec, enemies, allies);
+      const best = this.findBestPlacementTarget(
+        engine,
+        active,
+        spec,
+        enemies,
+        allies,
+        enemyBuildings,
+      );
       if (best) candidates.push(makeCandidate(spec.id, best.score, best.target));
     }
 
     // Fallout Surge: every ally safely above the new waterline
-    if (team.ammo.nuke > 0) {
+    if (team.ammo.nuke > 0 && enemies.length > 0) {
       const surgeLine = engine.waterLevel + NUKE_WATER_RISE;
       const alliesSafe = allies.every((u) => u.pos.y >= surgeLine + NUKE_ALLY_SAFE_MARGIN);
       let drowned = 0;
@@ -1165,7 +1842,7 @@ export class CpuPlanner {
     }
 
     // Tectonic Tremor: enemies stand much closer to ledges / water than allies
-    if (team.ammo.earthquake > 0 && this.passesSuperValueGate(0, enemies.length)) {
+    if (team.ammo.earthquake > 0 && enemies.length > 0 && this.passesSuperValueGate(0, enemies.length)) {
       const unfrozenAllies = allies.filter((u) => !u.frozen);
       const mean = (units: UnitState[]): number =>
         units.length === 0
@@ -1188,13 +1865,14 @@ export class CpuPlanner {
     return expectedDamage >= SUPER_MIN_EXPECTED_DAMAGE || targetsHit >= SUPER_MIN_TARGETS_HIT;
   }
 
-  /** Best safe target (a visible enemy, pairwise midpoint, or enemy-cluster centroid) for a placement super. */
+  /** Best safe target (a visible enemy, pairwise midpoint, cluster centroid, or visible Fort building) for a placement super. */
   private findBestPlacementTarget(
     engine: MatchEngine,
     active: UnitState,
     spec: PlacementSuperSpec,
     enemies: UnitState[],
     allies: UnitState[],
+    enemyBuildings: readonly ScoredBuilding[] = [],
   ): { target: Vec3; score: number } | null {
     const distTo = (target: Vec3, unit: UnitState): number =>
       spec.horizontal ? horizontalDistance(target, unit.pos) : distanceToUnitCapsule(target, unit);
@@ -1231,6 +1909,13 @@ export class CpuPlanner {
       }
     }
 
+    for (const sb of enemyBuildings) {
+      rawTargets.push({ ...sb.aimPoint });
+    }
+
+    const fortBuildings = this.cachedFortBuildings;
+    const buildingEffectiveRadius = Math.max(0.01, WEAPONS[spec.id].blastRadius * FORT_EXPLOSION_REACH_MULT);
+
     let best: { target: Vec3; score: number; expected: number } | null = null;
     for (const raw of rawTargets) {
       // Reject water/void columns and snap Y to the real impact surface before safety and damage checks.
@@ -1244,18 +1929,46 @@ export class CpuPlanner {
       if (selfDist <= spec.selfMinDist) continue;
       if (allies.some((ally) => safetyDistTo(target, ally) <= spec.damageRadius)) continue;
 
+      // Avoid blasting own Keep/Wonder/buildings with friendly super strikes
+      if (fortBuildings && fortBuildings.length > 0) {
+        const hitsFriendlyBuilding = fortBuildings.some(
+          (b) =>
+            b.alive &&
+            b.teamIndex === active.teamIndex &&
+            (spec.horizontalSafety
+              ? horizontalDistancePointToFortBounds(target, b.bounds)
+              : distancePointToFortBounds(target, b.bounds)) <= buildingEffectiveRadius,
+        );
+        if (hitsFriendlyBuilding) continue;
+      }
+
       let hits = 0;
       let expected = 0;
+      let siegeBonus = 0;
       for (const enemy of enemies) {
         const d = distTo(target, enemy);
         if (d > spec.damageRadius) continue;
         hits++;
         expected += spec.expectedDamage(Math.max(0, d), spec.damageRadius);
       }
-      if (hits === 0 || !this.passesSuperValueGate(expected, hits)) continue;
+      for (const sb of enemyBuildings) {
+        const d = distancePointToFortBounds(target, sb.building.bounds);
+        if (d >= buildingEffectiveRadius) continue;
+        const falloff = 1 - d / buildingEffectiveRadius;
+        hits++;
+        expected +=
+          spec.expectedDamage(Math.max(0, d), buildingEffectiveRadius) *
+          FORT_SIEGE_DAMAGE_MULT *
+          FORT_BUILDING_DAMAGE_WEIGHT;
+        siegeBonus = Math.max(siegeBonus, sb.bonus * falloff);
+      }
+
+      if (hits === 0 || !this.passesSuperValueGate(expected + siegeBonus * 0.5, hits)) continue;
 
       const score =
-        spec.baseScore + Math.min(SUPER_EXTRA_ENEMY_BONUS_CAP, SUPER_EXTRA_ENEMY_BONUS * (hits - 1));
+        spec.baseScore +
+        Math.min(SUPER_EXTRA_ENEMY_BONUS_CAP, SUPER_EXTRA_ENEMY_BONUS * (hits - 1)) +
+        siegeBonus * 0.4;
       if (!best || score > best.score || (score === best.score && expected > best.expected)) {
         best = { target, score, expected };
       }
@@ -1304,10 +2017,12 @@ export class CpuPlanner {
     engine: MatchEngine,
     active: UnitState,
     targets: ScoredEnemy[],
+    buildings: readonly ScoredBuilding[] = [],
   ): Candidate[] {
     const team = engine.teams[active.teamIndex];
     const tactical: Candidate[] = [];
     const specialBallistic: Candidate[] = [];
+    const siegeBallistic: Candidate[] = [];
     const ballistic: Candidate[] = [];
 
     // 0. Wave 3 tactical utilities & free-action buffs (Overcharge, Lunar Boots, defensive Permafrost Shell)
@@ -1330,12 +2045,24 @@ export class CpuPlanner {
         }
       }
 
+      const hasHighValueSiegeTarget = buildings.some(
+        (sb) => sb.building.kind === 'wonder' || sb.building.kind === 'keep',
+      );
+      if (buildings.length > 0) {
+        for (const sb of buildings) {
+          const d = distance3(active.pos, sb.aimPoint);
+          if (d < nearestUnfrozenDist) {
+            nearestUnfrozenDist = d;
+          }
+        }
+      }
+
       if (
         !engine.doubleDamageUsedThisTurn &&
         team.ammo.double_damage > 0 &&
         engine.damageMultiplier <= 1 &&
-        unfrozenVisibleCount > 0 &&
-        (anyEnemyHighHp || unfrozenVisibleCount >= 2) &&
+        (unfrozenVisibleCount > 0 || hasHighValueSiegeTarget) &&
+        (anyEnemyHighHp || unfrozenVisibleCount >= 2 || hasHighValueSiegeTarget) &&
         hasUsableOffensiveWeapon(team.ammo)
       ) {
         tactical.push({
@@ -1353,7 +2080,7 @@ export class CpuPlanner {
         !engine.lowGravityUsedThisTurn &&
         team.ammo.low_gravity > 0 &&
         !engine.lowGravityActive &&
-        unfrozenVisibleCount > 0 &&
+        (unfrozenVisibleCount > 0 || buildings.length > 0) &&
         nearestUnfrozenDist >= LOW_GRAVITY_MIN_TARGET_DIST &&
         (team.ammo.bazooka > 0 || team.ammo.grenade > 0) &&
         team.ammo.sniper === 0 &&
@@ -1482,6 +2209,8 @@ export class CpuPlanner {
             WEAPONS.dynamite.blastRadius,
             WEAPONS.dynamite.maxDamage,
             true,
+            'dynamite',
+            this.cachedFortBuildings,
           );
           const dynScore = dynImpact.score - 4;
           if (dynScore > 0) {
@@ -1538,6 +2267,9 @@ export class CpuPlanner {
           enemy.pos,
           WEAPONS.homing.blastRadius,
           WEAPONS.homing.maxDamage,
+          false,
+          'homing',
+          this.cachedFortBuildings,
         );
         const homingScore = homingImpact.score - HOMING_AMMO_PENALTY;
         if (homingImpact.enemyDamage > 0 && homingScore > 0) {
@@ -1581,6 +2313,9 @@ export class CpuPlanner {
               enemy.pos,
               WEAPONS.falcon.blastRadius,
               WEAPONS.falcon.maxDamage,
+              false,
+              'falcon',
+              this.cachedFortBuildings,
             )
           : null;
         if (falconImpact && falconImpact.enemyDamage > 0 && falconImpact.selfOrAllyPenalty <= 0) {
@@ -1628,6 +2363,9 @@ export class CpuPlanner {
             enemy.pos,
             WEAPONS.hussar.blastRadius,
             WEAPONS.hussar.maxDamage,
+            false,
+            'hussar',
+            this.cachedFortBuildings,
           );
           if (hussarImpact.enemyDamage > 0 && hussarImpact.selfOrAllyPenalty <= 0) {
             let clusteredCount = 0;
@@ -1684,6 +2422,9 @@ export class CpuPlanner {
               enemy.pos,
               WEAPONS.ram.blastRadius,
               WEAPONS.ram.maxDamage,
+              false,
+              'ram',
+              this.cachedFortBuildings,
             );
             if (ramImpact.enemyDamage > 0 && ramImpact.selfOrAllyPenalty <= 0) {
               const distPenalty = Math.max(0, horizDist - 26) * 0.5;
@@ -1709,6 +2450,9 @@ export class CpuPlanner {
               enemy.pos,
               WEAPONS.babushka.blastRadius,
               WEAPONS.babushka.maxDamage,
+              false,
+              'babushka',
+              this.cachedFortBuildings,
             );
             if (babImpact.enemyDamage > 0 && babImpact.selfOrAllyPenalty <= 0) {
               const rangeBonus = horizDist <= 18 ? 3 : 0;
@@ -1740,6 +2484,9 @@ export class CpuPlanner {
               enemy.pos,
               WEAPONS.bison.blastRadius,
               WEAPONS.bison.maxDamage,
+              false,
+              'bison',
+              this.cachedFortBuildings,
             );
             if (bisonImpact.enemyDamage > 0 && bisonImpact.selfOrAllyPenalty <= 0) {
               const bisonScore = clamp(bisonImpact.score * 0.95 - 2, 0, 68);
@@ -2095,7 +2842,322 @@ export class CpuPlanner {
       }
     }
 
-    return tactical.concat(specialBallistic, ballistic).slice(0, MAX_CANDIDATES);
+    // 10. Forts Mode siege targets (Fog-compliant exterior parapet aim points)
+    if (team && buildings.length > 0) {
+      const attackerOpenSky = !hasRoofOverhead(engine.grid, active.pos);
+      const maxSiegeTargets = Math.min(2, buildings.length);
+
+      for (let bi = 0; bi < maxSiegeTargets; bi++) {
+        const sb = buildings[bi];
+        const b = sb.building;
+        const aimPos = sb.aimPoint;
+        const dx = aimPos.x - active.pos.x;
+        const dy = aimPos.y - active.pos.y;
+        const dz = aimPos.z - active.pos.z;
+        const dist = Math.hypot(dx, dy, dz);
+        const horizDist = Math.hypot(dx, dz);
+        const directYaw = Math.atan2(dx, dz);
+
+        // 10a. Hitscan LOS against exposed exterior masonry (Shotgun, SMG, Sniper)
+        let hasClearBuildingLos = false;
+        if (team.ammo.shotgun > 0 && dist < SHOTGUN_LOS_DIST && dist > 0.5) {
+          const shotCand = this.evaluateBuildingHitscanCandidate(engine, active, sb, 'shotgun');
+          if (shotCand) {
+            hasClearBuildingLos = true;
+            tactical.push(shotCand);
+          }
+        }
+        if (team.ammo.smg > 0 && dist <= SMG_LOS_DIST && dist > 0.5) {
+          const smgCand = this.evaluateBuildingHitscanCandidate(engine, active, sb, 'smg');
+          if (smgCand) {
+            hasClearBuildingLos = true;
+            tactical.push(smgCand);
+          }
+        }
+        if (team.ammo.sniper > 0 && dist >= 12 && dist <= SNIPER_MAX_DIST) {
+          const sniperCand = this.evaluateBuildingHitscanCandidate(engine, active, sb, 'sniper');
+          if (sniperCand) {
+            hasClearBuildingLos = true;
+            tactical.push(sniperCand);
+          }
+        }
+
+        // 10b. Homing Missile & Carrier Falcon onto exposed building parapet
+        const homingPos: Vec3 = {
+          x: aimPos.x,
+          y: Math.max(aimPos.y, b.bounds.maxY + 0.5),
+          z: aimPos.z,
+        };
+        if (team.ammo.homing > 0 && !hasClearBuildingLos && attackerOpenSky) {
+          const homingImpact = scoreExplosionImpact(
+            engine,
+            active,
+            homingPos,
+            WEAPONS.homing.blastRadius,
+            WEAPONS.homing.maxDamage,
+            false,
+            'homing',
+            this.cachedFortBuildings,
+          );
+          const homingScore = homingImpact.score - HOMING_AMMO_PENALTY;
+          if (homingImpact.enemyDamage > 0 && homingImpact.selfOrAllyPenalty <= 0 && homingScore > 0) {
+            tactical.push({
+              weaponId: 'homing',
+              targetUnitId: '',
+              aimYaw: directYaw,
+              aimPitch: HOMING_LAUNCH_PITCH_RAD,
+              power: HOMING_LAUNCH_POWER,
+              fuseSeconds: 0,
+              homingTarget: homingPos,
+              preScored: homingScore,
+            });
+          }
+        }
+
+        if (team.ammo.falcon > 0 && dist >= FALCON_MIN_DIST && attackerOpenSky) {
+          const launchOrigin: Vec3 = {
+            x: active.pos.x,
+            y: active.pos.y + 0.35,
+            z: active.pos.z,
+          };
+          const climbDir = getAimDirection(directYaw, FALCON_CLIMB_PITCH_RAD);
+          const horizDir: Vec3 = { x: Math.sin(directYaw), y: 0, z: Math.cos(directYaw) };
+          const falconLaunchClear =
+            !raycastVoxels(engine.grid, launchOrigin, horizDir, 2.2).hit &&
+            !raycastVoxels(engine.grid, launchOrigin, climbDir, FALCON_CLIMB_CLEARANCE).hit;
+          if (falconLaunchClear) {
+            const falconImpact = scoreExplosionImpact(
+              engine,
+              active,
+              homingPos,
+              WEAPONS.falcon.blastRadius,
+              WEAPONS.falcon.maxDamage,
+              false,
+              'falcon',
+              this.cachedFortBuildings,
+            );
+            if (falconImpact.enemyDamage > 0 && falconImpact.selfOrAllyPenalty <= 0) {
+              const falconScore = Math.max(0, falconImpact.score - FALCON_AMMO_PENALTY);
+              if (falconScore > 0) {
+                tactical.push({
+                  weaponId: 'falcon',
+                  targetUnitId: '',
+                  aimYaw: directYaw,
+                  aimPitch: 0,
+                  power: 0,
+                  fuseSeconds: 0,
+                  homingTarget: homingPos,
+                  preScored: falconScore,
+                });
+              }
+            }
+          }
+        }
+
+        // 10c. Airstrike & Napalm Strike across building roof
+        const roofCenter: Vec3 = {
+          x: (b.bounds.minX + b.bounds.maxX + 1) * 0.5,
+          y: b.bounds.maxY + 1,
+          z: (b.bounds.minZ + b.bounds.maxZ + 1) * 0.5,
+        };
+        if (team.ammo.airstrike > 0) {
+          const driftT = 1.9;
+          const compTarget: Vec3 = {
+            x: clamp(
+              roofCenter.x - 0.5 * engine.wind.x * WEAPONS.airstrike.windFactor * driftT * driftT,
+              4,
+              engine.grid.sizeX - 4,
+            ),
+            y: roofCenter.y,
+            z: clamp(
+              roofCenter.z - 0.5 * engine.wind.z * WEAPONS.airstrike.windFactor * driftT * driftT,
+              4,
+              engine.grid.sizeZ - 4,
+            ),
+          };
+          tactical.push({
+            weaponId: 'airstrike',
+            targetUnitId: '',
+            aimYaw: directYaw,
+            aimPitch: 0.2,
+            power: 0,
+            fuseSeconds: 0,
+            airstrikeTarget: compTarget,
+            airstrikeSweepYaw: directYaw,
+          });
+        }
+
+        if (team.ammo.napalm_strike > 0 && attackerOpenSky) {
+          const dropH = Math.max(4, engine.grid.sizeY - 2 - roofCenter.y);
+          const driftT = (-6 + Math.sqrt(36 + 64 * dropH)) / 32;
+          const wf = WEAPONS.napalm_strike.windFactor;
+          const compTarget: Vec3 = {
+            x: clamp(
+              roofCenter.x - 0.5 * engine.wind.x * wf * driftT * driftT,
+              4,
+              engine.grid.sizeX - 4,
+            ),
+            y: roofCenter.y,
+            z: clamp(
+              roofCenter.z - 0.5 * engine.wind.z * wf * driftT * driftT,
+              4,
+              engine.grid.sizeZ - 4,
+            ),
+          };
+          tactical.push({
+            weaponId: 'napalm_strike',
+            targetUnitId: '',
+            aimYaw: directYaw,
+            aimPitch: 0.2,
+            power: 0,
+            fuseSeconds: 0,
+            airstrikeTarget: compTarget,
+            airstrikeSweepYaw: directYaw,
+          });
+        }
+
+        // 10d. Mortar onto exterior parapet
+        if (team.ammo.mortar > 0) {
+          const mrtDef = WEAPONS.mortar;
+          for (const pitchDeg of MORTAR_SAMPLE_PITCHES_DEG) {
+            const pitchRad = pitchDeg * DEG_TO_RAD;
+            const cosP = Math.max(0.2, Math.cos(pitchRad));
+            for (const power of MORTAR_SAMPLE_POWERS) {
+              const speed = mrtDef.minSpeed + (mrtDef.maxSpeed - mrtDef.minSpeed) * power;
+              const estFlight = clamp(horizDist / (speed * cosP), 0.3, 5.2);
+              const compX = aimPos.x - 0.5 * engine.wind.x * mrtDef.windFactor * estFlight * estFlight;
+              const compZ = aimPos.z - 0.5 * engine.wind.z * mrtDef.windFactor * estFlight * estFlight;
+              const yaw = Math.atan2(compX - active.pos.x, compZ - active.pos.z);
+              specialBallistic.push({
+                weaponId: 'mortar',
+                targetUnitId: '',
+                aimYaw: yaw,
+                aimPitch: pitchRad,
+                power,
+                fuseSeconds: 0,
+              });
+            }
+          }
+        }
+
+        // 10e. Holy Grenade / Banana Bomb for high-priority Wonders & Keeps within throw range
+        if (
+          bi === 0 &&
+          horizDist <= THROWABLE_MAX_HORIZ_DIST &&
+          (b.kind === 'wonder' || b.kind === 'keep')
+        ) {
+          if (team.ammo.holy_grenade > 0) {
+            for (const pitchDeg of SUPER_GRENADE_PITCHES_DEG) {
+              const pitchRad = pitchDeg * DEG_TO_RAD;
+              for (const power of SUPER_GRENADE_POWERS) {
+                specialBallistic.push({
+                  weaponId: 'holy_grenade',
+                  targetUnitId: '',
+                  aimYaw: directYaw,
+                  aimPitch: pitchRad,
+                  power,
+                  fuseSeconds: WEAPONS.holy_grenade.defaultFuse,
+                });
+              }
+            }
+          }
+          if (team.ammo.banana > 0) {
+            for (const pitchDeg of SUPER_GRENADE_PITCHES_DEG) {
+              const pitchRad = pitchDeg * DEG_TO_RAD;
+              for (const power of SUPER_GRENADE_POWERS) {
+                specialBallistic.push({
+                  weaponId: 'banana',
+                  targetUnitId: '',
+                  aimYaw: directYaw,
+                  aimPitch: pitchRad,
+                  power,
+                  fuseSeconds: WEAPONS.banana.defaultFuse,
+                });
+              }
+            }
+          }
+        }
+
+        // 10f. Bazooka sweep onto exterior parapet (wind-compensated)
+        if (team.ammo.bazooka > 0) {
+          const bazDef = WEAPONS.bazooka;
+          const pitches = bi === 0 ? SAMPLE_PITCHES_DEG : ([30, 45, 60] as const);
+          const powers = bi === 0 ? SAMPLE_POWERS : ([0.45, 0.7, 0.95] as const);
+          for (const pitchDeg of pitches) {
+            const pitchRad = pitchDeg * DEG_TO_RAD;
+            const cosP = Math.max(0.2, Math.cos(pitchRad));
+            for (const power of powers) {
+              const speed = bazDef.minSpeed + (bazDef.maxSpeed - bazDef.minSpeed) * power;
+              const estFlight = clamp(
+                horizDist / (speed * cosP),
+                0.15,
+                engine.lowGravityActive ? 6.5 : 3.8,
+              );
+              const compX = aimPos.x - 0.5 * engine.wind.x * bazDef.windFactor * estFlight * estFlight;
+              const compZ = aimPos.z - 0.5 * engine.wind.z * bazDef.windFactor * estFlight * estFlight;
+              const yaw = Math.atan2(compX - active.pos.x, compZ - active.pos.z);
+              siegeBallistic.push({
+                weaponId: 'bazooka',
+                targetUnitId: '',
+                aimYaw: yaw,
+                aimPitch: pitchRad,
+                power,
+                fuseSeconds: 0,
+              });
+            }
+          }
+        }
+
+        // 10g. Grenade & Cluster onto exterior parapet (when in throw range)
+        if (bi === 0 && horizDist <= THROWABLE_MAX_HORIZ_DIST) {
+          if (team.ammo.grenade > 0) {
+            const grnDef = WEAPONS.grenade;
+            for (const pitchDeg of [30, 45, 60] as const) {
+              const pitchRad = pitchDeg * DEG_TO_RAD;
+              const cosP = Math.max(0.2, Math.cos(pitchRad));
+              for (const power of [0.45, 0.7, 0.95] as const) {
+                const speed = grnDef.minSpeed + (grnDef.maxSpeed - grnDef.minSpeed) * power;
+                const estFlight = clamp(horizDist / (speed * cosP), 1.5, 4.5);
+                const [fuse] = pickNearestFuses(estFlight, 1);
+                siegeBallistic.push({
+                  weaponId: 'grenade',
+                  targetUnitId: '',
+                  aimYaw: directYaw,
+                  aimPitch: pitchRad,
+                  power,
+                  fuseSeconds: fuse,
+                });
+              }
+            }
+          }
+          if (team.ammo.cluster > 0) {
+            const clsDef = WEAPONS.cluster;
+            for (const pitchDeg of [30, 45, 60] as const) {
+              const pitchRad = pitchDeg * DEG_TO_RAD;
+              const cosP = Math.max(0.2, Math.cos(pitchRad));
+              for (const power of [0.45, 0.7, 0.95] as const) {
+                const speed = clsDef.minSpeed + (clsDef.maxSpeed - clsDef.minSpeed) * power;
+                const estFlight = clamp(horizDist / (speed * cosP), 1.5, 4.5);
+                const [fuse] = pickNearestFuses(estFlight, 1);
+                siegeBallistic.push({
+                  weaponId: 'cluster',
+                  targetUnitId: '',
+                  aimYaw: directYaw,
+                  aimPitch: pitchRad,
+                  power,
+                  fuseSeconds: fuse,
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (siegeBallistic.length === 0) {
+      return tactical.concat(specialBallistic, ballistic).slice(0, MAX_CANDIDATES);
+    }
+    return tactical.concat(specialBallistic, siegeBallistic, ballistic).slice(0, MAX_CANDIDATES);
   }
 
   private scoreBattleAxeCandidate(
@@ -2467,6 +3529,142 @@ export class CpuPlanner {
     };
   }
 
+  private evaluateBuildingHitscanCandidate(
+    engine: MatchEngine,
+    active: UnitState,
+    sb: ScoredBuilding,
+    weaponId: 'shotgun' | 'smg' | 'sniper',
+  ): Candidate | null {
+    const b = sb.building;
+    const origin: Vec3 = {
+      x: active.pos.x,
+      y: active.pos.y + 0.35,
+      z: active.pos.z,
+    };
+    const maxRange =
+      weaponId === 'sniper'
+        ? SNIPER_RANGE
+        : weaponId === 'smg'
+          ? SMG_LOS_DIST
+          : SHOTGUN_LOS_DIST;
+    const def = WEAPONS[weaponId];
+
+    // Primary exposed exterior face point, plus upper crown fallback for stepped towers/Wonders
+    const probePoints: Vec3[] = [sb.aimPoint];
+    if (b.bounds.maxY - sb.aimPoint.y >= 2.5) {
+      const cx = (b.bounds.minX + b.bounds.maxX + 1) * 0.5;
+      const cz = (b.bounds.minZ + b.bounds.maxZ + 1) * 0.5;
+      const crownY = b.bounds.maxY - 0.5;
+      if (engine.grid.isSolid(cx, Math.floor(crownY), cz)) {
+        probePoints.push({ x: cx, y: crownY, z: cz });
+      }
+    }
+
+    for (const targetPt of probePoints) {
+      const dx = targetPt.x - origin.x;
+      const dy = targetPt.y - origin.y;
+      const dz = targetPt.z - origin.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist <= 0.5 || dist >= maxRange) continue;
+
+      const dir: Vec3 = { x: dx / dist, y: dy / dist, z: dz / dist };
+      const aimYaw = Math.atan2(dir.x, dir.z);
+      const aimPitch = Math.asin(clamp(dir.y, -1, 1));
+      if (aimPitch < AIM_PITCH_MIN || aimPitch > AIM_PITCH_MAX) continue;
+
+      const voxelHit = raycastVoxels(engine.grid, origin, dir, maxRange);
+      const unitHit = raycastUnits(engine.units, origin, dir, maxRange, active.id);
+      const hitUnitFirst =
+        unitHit !== null && (!voxelHit.hit || unitHit.distance <= voxelHit.distance);
+
+      // Reject probe if an ally or Fog-visible enemy unit intercepts the ray ahead of the building
+      if (
+        hitUnitFirst &&
+        unitHit &&
+        (unitHit.unit.teamIndex === active.teamIndex ||
+          !engine.fog.enabled ||
+          engine.fog.isUnitVisibleToTeam(active.teamIndex, unitHit.unit))
+      ) {
+        continue;
+      }
+
+      if (!voxelHit.hit || !isVoxelInFortBounds(voxelHit.voxel, b.bounds)) {
+        continue;
+      }
+
+      // Guard against point-blank self blast crater
+      const splashRadius = getExplosionDamageRadius(def.blastRadius);
+      const minSafeDist = splashRadius + 0.5;
+      if (voxelHit.distance < minSafeDist) {
+        continue;
+      }
+
+      // For splash hitscan weapons (shotgun/sniper), reject if any ally unit or friendly building is inside splash reach
+      if (weaponId === 'shotgun' || weaponId === 'sniper') {
+        const hitsAllySplash = engine.units.some(
+          (u) =>
+            u.alive &&
+            u.teamIndex === active.teamIndex &&
+            distanceToUnitCapsule(voxelHit.point, u) <= splashRadius,
+        );
+        if (hitsAllySplash) {
+          continue;
+        }
+        const fortBuildings = this.cachedFortBuildings;
+        if (fortBuildings && fortBuildings.length > 0) {
+          const buildingSplashRadius = Math.max(
+            splashRadius,
+            def.blastRadius * FORT_EXPLOSION_REACH_MULT,
+          );
+          const hitsFriendlyBuilding = fortBuildings.some(
+            (fb) =>
+              fb.alive &&
+              fb.teamIndex === active.teamIndex &&
+              distancePointToFortBounds(voxelHit.point, fb.bounds) <= buildingSplashRadius,
+          );
+          if (hitsFriendlyBuilding) {
+            continue;
+          }
+        }
+      }
+
+      let expectedDamage: number;
+      let score: number;
+      if (weaponId === 'shotgun') {
+        expectedDamage = def.maxDamage * 1.85;
+        score = expectedDamage * FORT_BUILDING_DAMAGE_WEIGHT + sb.bonus;
+        if (def.maxDamage * 2 >= b.hp) {
+          score += b.kind === 'keep' || b.kind === 'wonder' ? 60 : 35;
+        }
+      } else if (weaponId === 'sniper') {
+        expectedDamage = def.maxDamage;
+        score = expectedDamage * FORT_BUILDING_DAMAGE_WEIGHT + sb.bonus;
+        if (def.maxDamage >= b.hp) {
+          score += b.kind === 'keep' || b.kind === 'wonder' ? 60 : 35;
+        }
+      } else {
+        const expectedHits = clamp(8 - Math.max(0, dist - 15) * 0.08, 6, 8);
+        expectedDamage = expectedHits * def.maxDamage;
+        score = expectedDamage * FORT_BUILDING_DAMAGE_WEIGHT + sb.bonus - 4;
+        if (expectedDamage >= b.hp) {
+          score += b.kind === 'keep' || b.kind === 'wonder' ? 60 : 35;
+        }
+      }
+
+      return {
+        weaponId,
+        targetUnitId: '',
+        aimYaw,
+        aimPitch,
+        power: 0,
+        fuseSeconds: 0,
+        preScored: score,
+      };
+    }
+
+    return null;
+  }
+
   private evaluateCandidate(engine: MatchEngine, active: UnitState, cand: Candidate): number {
     if (cand.preScored !== undefined) {
       return cand.preScored;
@@ -2507,6 +3705,7 @@ export class CpuPlanner {
 
     let totalEnemyScore = 0;
     let totalPenalty = 0;
+    const seenBuildingBonus = this.cachedFortBuildings ? new Map<string, number>() : undefined;
 
     for (let i = 0; i < AIRSTRIKE_BOMB_COUNT; i++) {
       const offset = (i - half) * AIRSTRIKE_SPACING;
@@ -2541,7 +3740,17 @@ export class CpuPlanner {
       }
 
       if (impactPos) {
-        const impact = scoreExplosionImpact(engine, active, impactPos, def.blastRadius, def.maxDamage);
+        const impact = scoreExplosionImpact(
+          engine,
+          active,
+          impactPos,
+          def.blastRadius,
+          def.maxDamage,
+          false,
+          'airstrike',
+          this.cachedFortBuildings,
+          seenBuildingBonus,
+        );
         totalEnemyScore += impact.enemyDamage;
         totalPenalty += impact.selfOrAllyPenalty;
       }
@@ -2567,6 +3776,7 @@ export class CpuPlanner {
     let totalImpactEnemy = 0;
     let totalPenalty = 0;
     const enemyBurnHeat = new Map<string, number>();
+    const seenBuildingBonus = this.cachedFortBuildings ? new Map<string, number>() : undefined;
 
     for (let i = 0; i < AIRSTRIKE_BOMB_COUNT; i++) {
       const offset = (i - half) * AIRSTRIKE_SPACING;
@@ -2602,7 +3812,17 @@ export class CpuPlanner {
 
       if (!impactPos) continue;
 
-      const impact = scoreExplosionImpact(engine, active, impactPos, def.blastRadius, def.maxDamage);
+      const impact = scoreExplosionImpact(
+        engine,
+        active,
+        impactPos,
+        def.blastRadius,
+        def.maxDamage,
+        false,
+        'napalm_strike',
+        this.cachedFortBuildings,
+        seenBuildingBonus,
+      );
       totalImpactEnemy += impact.enemyDamage;
       totalPenalty += impact.selfOrAllyPenalty;
 
@@ -2637,7 +3857,10 @@ export class CpuPlanner {
     }
 
     const clusterBonus = enemiesHit >= 2 ? 22 * (enemiesHit - 1) : 0;
-    const cappedImpact = Math.min(totalImpactEnemy, Math.max(1, enemiesHit) * 22) * 0.7;
+    const cappedImpact =
+      seenBuildingBonus && seenBuildingBonus.size > 0
+        ? totalImpactEnemy * 0.7
+        : Math.min(totalImpactEnemy, Math.max(1, enemiesHit) * 22) * 0.7;
     const net = cappedImpact + burnTotal + clusterBonus - totalPenalty * 1.3 - 14;
     return net >= 20 ? net : -Infinity;
   }
@@ -2649,10 +3872,29 @@ export class CpuPlanner {
   ): number {
     const impact = this.rolloutProjectileImpact(engine, active, cand);
     if (!impact) return -Infinity;
+    const fortBuildings = this.cachedFortBuildings;
 
     if (cand.weaponId === 'cluster') {
-      const spread = scoreExplosionImpact(engine, active, impact, 5.5, 44);
-      const selfDanger = scoreExplosionImpact(engine, active, impact, 6.5, 35);
+      const spread = scoreExplosionImpact(
+        engine,
+        active,
+        impact,
+        5.5,
+        44,
+        false,
+        'cluster',
+        fortBuildings,
+      );
+      const selfDanger = scoreExplosionImpact(
+        engine,
+        active,
+        impact,
+        6.5,
+        35,
+        false,
+        'cluster',
+        fortBuildings,
+      );
       const penalty = Math.max(spread.selfOrAllyPenalty, selfDanger.selfOrAllyPenalty);
       const net = spread.enemyDamage - penalty - 4;
       return spread.enemyDamage > 0 ? net : -Infinity;
@@ -2660,8 +3902,26 @@ export class CpuPlanner {
 
     if (cand.weaponId === 'mortar') {
       const def = WEAPONS.mortar;
-      const scored = scoreExplosionImpact(engine, active, impact, def.blastRadius, def.maxDamage);
-      const shrapnelDanger = scoreExplosionImpact(engine, active, impact, 6.0, 28);
+      const scored = scoreExplosionImpact(
+        engine,
+        active,
+        impact,
+        def.blastRadius,
+        def.maxDamage,
+        false,
+        'mortar',
+        fortBuildings,
+      );
+      const shrapnelDanger = scoreExplosionImpact(
+        engine,
+        active,
+        impact,
+        6.0,
+        28,
+        false,
+        'mortar',
+        fortBuildings,
+      );
       const penalty = Math.max(scored.selfOrAllyPenalty, shrapnelDanger.selfOrAllyPenalty);
       if (scored.enemyDamage <= 0) {
         if (shrapnelDanger.enemyDamage <= 0) return -Infinity;
@@ -2672,8 +3932,26 @@ export class CpuPlanner {
     }
 
     if (cand.weaponId === 'banana') {
-      const spread = scoreExplosionImpact(engine, active, impact, 6.5, 75);
-      const selfDanger = scoreExplosionImpact(engine, active, impact, 8.0, 50);
+      const spread = scoreExplosionImpact(
+        engine,
+        active,
+        impact,
+        6.5,
+        75,
+        false,
+        'banana',
+        fortBuildings,
+      );
+      const selfDanger = scoreExplosionImpact(
+        engine,
+        active,
+        impact,
+        8.0,
+        50,
+        false,
+        'banana',
+        fortBuildings,
+      );
       const penalty = Math.max(spread.selfOrAllyPenalty, selfDanger.selfOrAllyPenalty);
       const net = spread.enemyDamage - penalty - 6;
       return spread.enemyDamage > 0 ? net : -Infinity;
@@ -2681,7 +3959,16 @@ export class CpuPlanner {
 
     if (cand.weaponId === 'holy_grenade') {
       const def = WEAPONS.holy_grenade;
-      const scored = scoreExplosionImpact(engine, active, impact, def.blastRadius, def.maxDamage);
+      const scored = scoreExplosionImpact(
+        engine,
+        active,
+        impact,
+        def.blastRadius,
+        def.maxDamage,
+        false,
+        'holy_grenade',
+        fortBuildings,
+      );
       return scored.enemyDamage > 0 ? scored.score - 6 : -Infinity;
     }
 
@@ -2690,7 +3977,16 @@ export class CpuPlanner {
         return -Infinity;
       }
       const def = WEAPONS.molotov;
-      const direct = scoreExplosionImpact(engine, active, impact, def.blastRadius, def.maxDamage);
+      const direct = scoreExplosionImpact(
+        engine,
+        active,
+        impact,
+        def.blastRadius,
+        def.maxDamage,
+        false,
+        'molotov',
+        fortBuildings,
+      );
       let burnScore = 0;
       let enemiesInFire = 0;
       let allySoftPenalty = 0;
@@ -2762,7 +4058,16 @@ export class CpuPlanner {
 
     if (cand.weaponId === 'sticky_clay') {
       const def = WEAPONS.sticky_clay;
-      const scored = scoreExplosionImpact(engine, active, impact, def.blastRadius, def.maxDamage);
+      const scored = scoreExplosionImpact(
+        engine,
+        active,
+        impact,
+        def.blastRadius,
+        def.maxDamage,
+        false,
+        'sticky_clay',
+        fortBuildings,
+      );
       if (scored.enemyDamage <= 0) return -Infinity;
       const steepBonus = isSteepTerrainAt(engine, impact) ? 10 : 0;
       const net = scored.score + steepBonus - 11;
@@ -2770,7 +4075,16 @@ export class CpuPlanner {
     }
 
     const def = WEAPONS[cand.weaponId];
-    const scored = scoreExplosionImpact(engine, active, impact, def.blastRadius, def.maxDamage);
+    const scored = scoreExplosionImpact(
+      engine,
+      active,
+      impact,
+      def.blastRadius,
+      def.maxDamage,
+      false,
+      cand.weaponId,
+      fortBuildings,
+    );
     return scored.enemyDamage > 0 ? scored.score : -Infinity;
   }
 
@@ -3062,10 +4376,18 @@ export class CpuPlanner {
     const team = engine.teams[active.teamIndex];
     if (!team || team.ammo.bazooka <= 0) return null;
     const topEnemy = this.topTargets[0]?.unit;
-    if (!topEnemy || !topEnemy.alive) return null;
+    const topBuilding = this.topBuildings[0];
+    const fallbackTargetPos: Vec3 | null =
+      topEnemy && topEnemy.alive
+        ? topEnemy.pos
+        : topBuilding
+          ? topBuilding.aimPoint
+          : null;
+    if (!fallbackTargetPos) return null;
+    const fallbackTargetId = topEnemy && topEnemy.alive ? topEnemy.id : '';
 
-    const dx = topEnemy.pos.x - active.pos.x;
-    const dz = topEnemy.pos.z - active.pos.z;
+    const dx = fallbackTargetPos.x - active.pos.x;
+    const dz = fallbackTargetPos.z - active.pos.z;
     const horizDist = Math.hypot(dx, dz);
     const bazDef = WEAPONS.bazooka;
 
@@ -3082,13 +4404,13 @@ export class CpuPlanner {
           0.2,
           engine.lowGravityActive ? 6.5 : 3.8,
         );
-        const compX = topEnemy.pos.x - 0.5 * engine.wind.x * estFlight * estFlight;
-        const compZ = topEnemy.pos.z - 0.5 * engine.wind.z * estFlight * estFlight;
+        const compX = fallbackTargetPos.x - 0.5 * engine.wind.x * estFlight * estFlight;
+        const compZ = fallbackTargetPos.z - 0.5 * engine.wind.z * estFlight * estFlight;
         const yaw = Math.atan2(compX - active.pos.x, compZ - active.pos.z);
 
         const cand: Candidate = {
           weaponId: 'bazooka',
-          targetUnitId: topEnemy.id,
+          targetUnitId: fallbackTargetId,
           aimYaw: yaw,
           aimPitch: pitchRad,
           power,
@@ -3111,12 +4433,15 @@ export class CpuPlanner {
           impact,
           bazDef.blastRadius,
           bazDef.maxDamage,
+          false,
+          'bazooka',
+          this.cachedFortBuildings,
         );
         if (evalImpact.selfOrAllyPenalty > 0) {
           continue;
         }
 
-        const distToTarget = distance3(impact, topEnemy.pos);
+        const distToTarget = distance3(impact, fallbackTargetPos);
         if (distToTarget < bestDistToEnemy) {
           bestDistToEnemy = distToTarget;
           bestFallback = cand;
@@ -3219,6 +4544,9 @@ export class CpuPlanner {
           impact,
           bazDef.blastRadius,
           bazDef.maxDamage,
+          false,
+          'bazooka',
+          this.cachedFortBuildings,
         );
         if (safety.selfOrAllyPenalty > 0) continue;
 
@@ -3605,7 +4933,13 @@ export class CpuPlanner {
   private prepareShotgunSecondShot(engine: MatchEngine, active: UnitState): void {
     this.shotgunSecondShotPrepared = true;
     const enemies = this.scoreEnemies(engine, active);
-    if (enemies.length === 0) {
+    const fortSnapshot = engine.forts;
+    this.cachedFortBuildings = fortSnapshot ? fortSnapshot.buildings : undefined;
+    const buildings = fortSnapshot
+      ? this.collectVisibleEnemyBuildings(engine, active, fortSnapshot)
+      : [];
+
+    if (enemies.length === 0 && buildings.length === 0) {
       this.chosenPlan = {
         weaponId: 'shotgun',
         targetUnitId: null,
@@ -3619,24 +4953,33 @@ export class CpuPlanner {
       return;
     }
 
-    // Prefer an enemy with clear shotgun LOS, otherwise aim at top priority alive enemy
+    // Prefer highest-scored clear shotgun LOS target across enemy units and visible Fort buildings
     let chosen: Candidate | null = null;
     for (const entry of enemies) {
       const cand = this.evaluateShotgunCandidate(engine, active, entry.unit);
-      if (cand) {
+      if (cand && (!chosen || (cand.preScored ?? 0) > (chosen.preScored ?? 0))) {
         chosen = cand;
-        break;
+      }
+    }
+    for (const sb of buildings) {
+      const cand = this.evaluateBuildingHitscanCandidate(engine, active, sb, 'shotgun');
+      if (cand && (!chosen || (cand.preScored ?? 0) > (chosen.preScored ?? 0))) {
+        chosen = cand;
       }
     }
 
-    const target = chosen
-      ? engine.units.find((u) => u.id === chosen.targetUnitId) ?? enemies[0].unit
-      : enemies[0].unit;
+    const fallbackPos: Vec3 = enemies[0]?.unit.pos ?? buildings[0].aimPoint;
+    const targetUnit = chosen
+      ? chosen.targetUnitId
+        ? engine.units.find((u) => u.id === chosen.targetUnitId) ?? null
+        : null
+      : enemies[0]?.unit ?? null;
+    const targetPos = targetUnit ? targetUnit.pos : fallbackPos;
 
     const originY = active.pos.y + 0.25;
-    const dx = target.pos.x - active.pos.x;
-    const dy = target.pos.y - originY;
-    const dz = target.pos.z - active.pos.z;
+    const dx = targetPos.x - active.pos.x;
+    const dy = targetPos.y - originY;
+    const dz = targetPos.z - active.pos.z;
     const horiz = Math.hypot(dx, dz);
 
     const baseYaw = chosen ? chosen.aimYaw : Math.atan2(dx, dz);
@@ -3650,7 +4993,7 @@ export class CpuPlanner {
 
     this.chosenPlan = {
       weaponId: 'shotgun',
-      targetUnitId: target.id,
+      targetUnitId: targetUnit ? targetUnit.id : null,
       aimYaw: wrapAngle(baseYaw + (this.rng() * 2 - 1) * jitter.angleRad),
       aimPitch: clamp(
         basePitch + (this.rng() * 2 - 1) * jitter.angleRad,

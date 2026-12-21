@@ -729,6 +729,7 @@ describe('HybridCamera', () => {
       gasClouds: engine.gasClouds,
       activeCritters: engine.activeCritters,
       activeDisasters: engine.activeDisasters,
+      forts: null,
       activeTeamIndex: engine.activeTeamIndex,
       activeUnitId: engine.activeUnitId,
       turnTimer: engine.turnTimer,
@@ -759,6 +760,7 @@ describe('HybridCamera', () => {
       getControlledCritter: () => engine.getControlledCritter(),
       getCritterFocusPoint: () => engine.getCritterFocusPoint(),
       getDisasterFocusPoint: () => engine.getDisasterFocusPoint(),
+      getFortFocusPoint: () => null,
       validateTeleportTarget: (hp, hn, vt) => engine.validateTeleportTarget(hp, hn, vt),
       getLocalTeamIndex: () => 1,
       isLocalPlayerControllingTurn: () => false,
@@ -1150,6 +1152,215 @@ describe('HybridCamera', () => {
         fogHybrid.update(fogCam, fogEngine, grid, 1 / 60);
       }
       expect(fogCam.position.distanceTo(fogStart)).toBeLessThan(1.0);
+    });
+  });
+
+  describe('Forts turret overwatch & ownerTeamIndex projectile camera focus', () => {
+    it('follows friendly Turret overwatch shell via ownerTeamIndex even in Fog, while hiding unspotted enemy turret shells', () => {
+      const grid = createFlatGrid(14);
+      const fogConfig = createTestConfig();
+      fogConfig.fogOfWar = true;
+      fogConfig.fogVisionRadius = 15;
+      fogConfig.teams[1].isCpu = true;
+
+      const engine = new MatchEngine(fogConfig, grid);
+      engine.units[0].pos = { x: 30, y: 16, z: 30 };
+      engine.units[1].pos = { x: 96, y: 16, z: 96 };
+      engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
+      engine.phase = 'RESOLVING';
+
+      // Friendly turret shell far inside fog, with non-unit ownerId but ownerTeamIndex = 0
+      engine.projectiles.push({
+        id: 'proj_turret_friendly',
+        weaponId: 'mortar',
+        ownerId: 'fort_turret_0',
+        ownerTeamIndex: 0,
+        isTurretShell: true,
+        pos: { x: 92, y: 24, z: 92 },
+        vel: { x: 8, y: 4, z: 8 },
+        fuse: 4,
+        age: 0.1,
+        bounces: false,
+        windFactor: 0,
+        blastRadius: 2.6,
+        maxDamage: 20,
+      });
+
+      const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+      const hybrid = new HybridCamera();
+      hybrid.recenter({ x: 30, y: 16, z: 30 });
+      hybrid.update(cam, null, grid, 0.016);
+      const startPos = cam.position.clone();
+
+      for (let i = 0; i < 60; i++) {
+        hybrid.update(cam, engine, grid, 1 / 60);
+      }
+      expect(cam.position.distanceTo(startPos)).toBeGreaterThan(25);
+
+      // Enemy turret shell (ownerTeamIndex = 1) outside viewerTeam 0 Fog vision must NOT pull camera
+      engine.projectiles.length = 0;
+      engine.projectiles.push({
+        id: 'proj_turret_enemy',
+        weaponId: 'mortar',
+        ownerId: 'fort_turret_1',
+        ownerTeamIndex: 1,
+        isTurretShell: true,
+        pos: { x: 96, y: 24, z: 96 },
+        vel: { x: -8, y: 4, z: -8 },
+        fuse: 4,
+        age: 0.1,
+        bounces: false,
+        windFactor: 0,
+        blastRadius: 2.6,
+        maxDamage: 20,
+      });
+
+      const enemyCam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+      const enemyHybrid = new HybridCamera();
+      enemyHybrid.recenter({ x: 30, y: 16, z: 30 });
+      enemyHybrid.update(enemyCam, null, grid, 0.016);
+      const enemyStart = enemyCam.position.clone();
+
+      for (let i = 0; i < 45; i++) {
+        enemyHybrid.update(enemyCam, engine, grid, 1 / 60);
+      }
+      expect(enemyCam.position.distanceTo(enemyStart)).toBeLessThan(1.0);
+    });
+
+    it('tracks getFortFocusPoint() during RESOLVING when visible and respects Fog gating on unspotted enemy turrets', () => {
+      const grid = createFlatGrid(14);
+      const fogConfig = createTestConfig();
+      fogConfig.fogOfWar = true;
+      fogConfig.fogVisionRadius = 15;
+      fogConfig.teams[1].isCpu = true;
+
+      const engine = new MatchEngine(fogConfig, grid);
+      engine.units[0].pos = { x: 30, y: 16, z: 30 };
+      engine.units[1].pos = { x: 96, y: 16, z: 96 };
+      engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
+      engine.phase = 'RESOLVING';
+
+      const makeView = (
+        focusPoint: { x: number; y: number; z: number } | null,
+        viewerTeam: number | null,
+        forts: MatchView['forts'] = null,
+      ): MatchView => ({
+        config: engine.config,
+        grid: engine.grid,
+        fog: engine.fog,
+        phase: engine.phase,
+        roundNumber: engine.roundNumber,
+        turnCount: engine.turnCount,
+        waterLevel: engine.waterLevel,
+        suddenDeathActive: engine.suddenDeathActive,
+        wind: engine.wind,
+        teams: engine.teams,
+        units: engine.units,
+        projectiles: engine.projectiles,
+        mines: engine.mines,
+        crates: engine.crates,
+        fireEmbers: engine.fireEmbers,
+        gasClouds: engine.gasClouds,
+        activeCritters: engine.activeCritters,
+        activeDisasters: engine.activeDisasters,
+        forts,
+        activeTeamIndex: engine.activeTeamIndex,
+        activeUnitId: engine.activeUnitId,
+        turnTimer: engine.turnTimer,
+        retreatTimer: engine.retreatTimer,
+        selectedWeapon: engine.selectedWeapon,
+        fuseSeconds: engine.fuseSeconds,
+        isCharging: engine.isCharging,
+        chargeRatio: engine.chargeRatio,
+        shotgunShotsLeft: engine.shotgunShotsLeft,
+        activeTool: engine.activeTool,
+        jetpackUsedThisTurn: engine.jetpackUsedThisTurn,
+        bridgeUsedThisTurn: engine.bridgeUsedThisTurn,
+        parachuteUsedThisTurn: engine.parachuteUsedThisTurn,
+        parachuteArmed: engine.parachuteArmed,
+        lowGravityActive: engine.lowGravityActive,
+        lowGravityUsedThisTurn: engine.lowGravityUsedThisTurn,
+        damageMultiplier: engine.damageMultiplier,
+        doubleDamageUsedThisTurn: engine.doubleDamageUsedThisTurn,
+        radarScan: engine.radarScan,
+        homingTarget: engine.homingTarget,
+        winnerTeamIndex: engine.winnerTeamIndex,
+        isDraw: engine.isDraw,
+        stats: engine.stats,
+        getActiveUnit: () => engine.getActiveUnit(),
+        getTeamTotalHp: (idx) => engine.getTeamTotalHp(idx),
+        getViewerTeamIndex: () => viewerTeam,
+        getHazardFocusPoint: () => null,
+        getControlledCritter: () => null,
+        getCritterFocusPoint: () => null,
+        getDisasterFocusPoint: () => null,
+        getFortFocusPoint: () => focusPoint,
+        validateTeleportTarget: (hp, hn, vt) => engine.validateTeleportTarget(hp, hn, vt),
+        getLocalTeamIndex: () => viewerTeam,
+        isLocalPlayerControllingTurn: () => false,
+      });
+
+      // 1. Visible (viewerTeam === null) fort focus pulls camera smoothly to (92, 22, 92)
+      const camVis = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+      const hybridVis = new HybridCamera();
+      hybridVis.recenter({ x: 30, y: 16, z: 30 });
+      hybridVis.update(camVis, null, grid, 0.016);
+      const startVis = camVis.position.clone();
+      const visView = makeView({ x: 92, y: 22, z: 92 }, null);
+
+      for (let i = 0; i < 60; i++) {
+        hybridVis.update(camVis, visView, grid, 1 / 60);
+      }
+      expect(camVis.position.distanceTo(startVis)).toBeGreaterThan(25);
+
+      // 2. Unspotted enemy turret focus outside viewerTeam 0 Fog vision must NOT pull camera
+      const camFog = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+      const hybridFog = new HybridCamera();
+      hybridFog.recenter({ x: 30, y: 16, z: 30 });
+      hybridFog.update(camFog, null, grid, 0.016);
+      const startFog = camFog.position.clone();
+      const hiddenView = makeView({ x: 96, y: 22, z: 96 }, 0);
+
+      for (let i = 0; i < 45; i++) {
+        hybridFog.update(camFog, hiddenView, grid, 1 / 60);
+      }
+      expect(camFog.position.distanceTo(startFog)).toBeLessThan(1.0);
+
+      // 3. Active friendly turret focus IS tracked by viewerTeam 0 even if fog hasn't marked its muzzle
+      const camFriendly = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+      const hybridFriendly = new HybridCamera();
+      hybridFriendly.recenter({ x: 30, y: 16, z: 30 });
+      hybridFriendly.update(camFriendly, null, grid, 0.016);
+      const startFriendly = camFriendly.position.clone();
+      const friendlyTurretView = makeView({ x: 88, y: 22, z: 88 }, 0, {
+        slots: [],
+        buildings: [
+          {
+            id: 'b_t0_turret',
+            slotId: 's_t0_turret',
+            kind: 'turret',
+            teamIndex: 0,
+            level: 1,
+            hp: 150,
+            maxHp: 150,
+            pos: { x: 88, y: 15, z: 88 },
+            bounds: { minX: 86, minY: 15, minZ: 86, maxX: 90, maxY: 19, maxZ: 90 },
+            foundationRatio: 1,
+            structureRatio: 1,
+            isolated: false,
+            alive: true,
+          },
+        ],
+        fortActionUsedThisTurn: false,
+        repairCooldownByTeam: [0, 0],
+        wonderTurnsLeftByTeam: [null, null],
+        unlockedTiersByTeam: [[], []],
+      });
+
+      for (let i = 0; i < 60; i++) {
+        hybridFriendly.update(camFriendly, friendlyTurretView, grid, 1 / 60);
+      }
+      expect(camFriendly.position.distanceTo(startFriendly)).toBeGreaterThan(25);
     });
   });
 });

@@ -310,6 +310,9 @@ export class EditorSession {
   private strokeFlattenY: number | undefined = undefined;
   private spawnSeq = 1;
   private fortSlotSeq = 1;
+  private cachedFortValidation: FortValidationReport | null = null;
+  private cachedFortValidationVersion = -1;
+  private cachedFortValidationWater = Number.NaN;
 
   constructor(options?: EditorSessionOptions) {
     this.mapSize = options?.mapSize ?? 'small';
@@ -460,6 +463,9 @@ export class EditorSession {
       (idx, before, after) => this.recordStrokeDelta(idx, before, after),
     );
 
+    if (changed > 0) {
+      this.cachedFortValidation = null;
+    }
     if (changed > 0 || isInitialClick) {
       this.lastDabCenter = { x: hitPoint.x, y: hitPoint.y, z: hitPoint.z };
     }
@@ -547,6 +553,9 @@ export class EditorSession {
       changed = true;
     }
 
+    if (changed) {
+      this.cachedFortValidation = null;
+    }
     return changed;
   }
 
@@ -573,6 +582,7 @@ export class EditorSession {
     this.grid.set(ix, iy, iz, VoxelMaterial.AIR);
     const idx = (iy * this.grid.sizeZ + iz) * this.grid.sizeX + ix;
     this.recordStrokeDelta(idx, before, VoxelMaterial.AIR);
+    this.cachedFortValidation = null;
     return true;
   }
 
@@ -862,9 +872,20 @@ export class EditorSession {
     this.fortSlotsVersion++;
   }
 
-  /** Evaluates full terrain-aware Fort readiness and per-slot status flags. */
+  /** Evaluates full terrain-aware Fort readiness and per-slot status flags (cached by version & water level). */
   getFortValidation(): FortValidationReport {
-    return validateCustomFortSlots(this.fortSlots, this.grid, this.waterLevel);
+    if (
+      this.cachedFortValidation !== null &&
+      this.cachedFortValidationVersion === this.fortSlotsVersion &&
+      this.cachedFortValidationWater === this.waterLevel
+    ) {
+      return this.cachedFortValidation;
+    }
+    const report = validateCustomFortSlots(this.fortSlots, this.grid, this.waterLevel);
+    this.cachedFortValidation = report;
+    this.cachedFortValidationVersion = this.fortSlotsVersion;
+    this.cachedFortValidationWater = this.waterLevel;
+    return report;
   }
 
   private getSelectedKeepTeam(): number {

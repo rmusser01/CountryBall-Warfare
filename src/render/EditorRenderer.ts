@@ -460,8 +460,15 @@ export class EditorRenderer {
     material: VoxelMaterial,
     tunnelDir?: Vec3 | null,
   ): void {
+    if (this.disposed) {
+      this.brushGroup.visible = false;
+      this.blockCursorGroup.visible = false;
+      return;
+    }
+
+    this.blockCursorGroup.visible = false;
+
     if (
-      this.disposed ||
       !visible ||
       !pos ||
       tool === 'fort_keep' ||
@@ -472,7 +479,6 @@ export class EditorRenderer {
       return;
     }
 
-    this.blockCursorGroup.visible = false;
     const r = Math.max(0.25, Number.isFinite(radius) ? radius : 1);
     this.brushGroup.visible = true;
 

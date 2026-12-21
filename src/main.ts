@@ -756,6 +756,7 @@ function bootstrap(): void {
       editorCreativeFly = false;
       exitPointerLockSafe();
       hybridCamera.setEditorFlyMode(false, diorama.camera);
+      editorRenderer.updateBlockCursor(false, null, null, editorSession.material);
     }
     editorHoverHit = null;
   };
@@ -3601,11 +3602,14 @@ function bootstrap(): void {
         }
         return;
       }
+      const wasSculpting = editorSculpting;
       const wasShortLeftClick =
+        !wasSculpting &&
         dragState.active &&
         (dragState.pointerId === -1 || e.pointerId === dragState.pointerId) &&
         dragState.button === 0 &&
         !dragState.shift &&
+        !e.shiftKey &&
         dragState.totalDist <= PLACEMENT_CLICK_DRAG_PX;
       commitActiveEditorStroke();
       if (dragState.active && (dragState.pointerId === -1 || e.pointerId === dragState.pointerId)) {
@@ -4729,6 +4733,7 @@ function bootstrap(): void {
           editorSession.material,
         );
       } else {
+        editorRenderer.updateBlockCursor(false, null, null, editorSession.material);
         const brushPos = editorHoverHit
           ? computeEditorBrushCenter(editorSession, editorHoverHit)
           : null;

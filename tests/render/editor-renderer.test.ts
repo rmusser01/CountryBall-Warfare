@@ -447,4 +447,33 @@ describe('EditorRenderer 3D Fort markers, version-gated links, hover ghosts & GP
     }
     expect(() => renderer.dispose()).not.toThrow();
   });
+
+  it('hides blockCursorGroup when switching from 1x1 block cursor to Fort tools', () => {
+    const renderer = new EditorRenderer();
+    renderer.setVisible(true);
+
+    const blockCursorGroup = renderer.group.getObjectByName('editor-block-cursor') as THREE.Group;
+    expect(blockCursorGroup).toBeDefined();
+
+    renderer.updateBlockCursor(
+      true,
+      { x: 10, y: 12, z: 10 },
+      { x: 10, y: 13, z: 10 },
+      VoxelMaterial.GRASS,
+    );
+    expect(blockCursorGroup.visible).toBe(true);
+
+    renderer.updateBrushCursor(
+      true,
+      { x: 10, y: 12, z: 10 },
+      'sphere',
+      3,
+      'fort_keep',
+      VoxelMaterial.GRASS,
+      null,
+    );
+    expect(blockCursorGroup.visible).toBe(false);
+
+    renderer.dispose();
+  });
 });

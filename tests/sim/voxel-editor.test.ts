@@ -1049,4 +1049,56 @@ describe('EditorSession Fort authoring tools, Mirror-X, Undo/Redo, starters & te
     session.loadFortTemplate('twin_citadels', 2, 'clear-guard-seed');
     expect(session.fortBridgeSourceId).toBeNull();
   });
+
+  it('caches getFortValidation() across idle frames and invalidates on fort edits, water-level changes, terrain edits, and undo/redo', () => {
+    const grid = createFlatFortGrid(128, 64, 128, 14);
+    const session = new EditorSession({
+      mapSize: 'small',
+      biome: 'temperate',
+      waterLevel: 6,
+      grid,
+    });
+    session.loadFortTemplate('twin_citadels', 2, 'cache-test');
+
+    // Repeated calls without edits return the exact cached report object
+    const repA = session.getFortValidation();
+    const repB = session.getFortValidation();
+    expect(repA).toBe(repB);
+    expect(repA.ready).toBe(true);
+
+    // Raising water level invalidates cache
+    session.setWaterLevelPreview(14);
+    const repWater = session.getFortValidation();
+    expect(repWater).not.toBe(repA);
+    expect(session.getFortValidation()).toBe(repWater);
+
+    session.setWaterLevelPreview(6);
+    const repRestored = session.getFortValidation();
+    expect(repRestored).not.toBe(repWater);
+    expect(repRestored.ready).toBe(true);
+
+    // Mid-stroke terrain mutation invalidates cache immediately
+    const keep = session.fortSlots.find((s) => s.isKeep)!;
+    session.setTool('carve');
+    session.radius = 5;
+    session.beginStroke();
+    session.applyDab(
+      { x: keep.x + 0.5, y: keep.y - 1, z: keep.z + 0.5 },
+      { x: 0, y: 1, z: 0 },
+      { x: 0, y: -1, z: 0 },
+      true,
+    );
+    const repMidStroke = session.getFortValidation();
+    expect(repMidStroke).not.toBe(repRestored);
+
+    session.commitStroke();
+    const repAfterCommit = session.getFortValidation();
+    expect(repAfterCommit).not.toBe(repMidStroke);
+
+    // Undo restores validity and invalidates cache
+    session.undo();
+    const repAfterUndo = session.getFortValidation();
+    expect(repAfterUndo).not.toBe(repAfterCommit);
+    expect(repAfterUndo.ready).toBe(true);
+  });
 });

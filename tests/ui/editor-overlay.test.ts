@@ -444,10 +444,21 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     // 3. Switch session to fort_slot -> Neutral owner pill becomes visible and fires null
     session.tool = 'fort_slot';
     overlay.sync(session, false, { x: 64, y: 12, z: 64 });
+    const fortOwnerSection = team2OwnerBtn.parentNode!.parentNode!;
+    expect(fortOwnerSection.style.display).not.toBe('none');
     expect(neutralOwnerBtn.style.display).not.toBe('none');
     neutralOwnerBtn.click();
     expect(onSelectFortOwner).toHaveBeenCalledWith(null);
     expect(neutralOwnerBtn.blurCount).toBe(1);
+
+    // 3b. Switch session to fort_bridge -> Fort Owner section hidden while Mirror X & Clear remain visible
+    session.tool = 'fort_bridge';
+    overlay.sync(session, false, { x: 64, y: 12, z: 64 });
+    expect(fortOwnerSection.style.display).toBe('none');
+
+    // Play button defaults to '▶ Play Map' when not Forts-ready
+    const playBtn = findAll(root, (e) => e.className.includes('editor-play-btn'))[0];
+    expect(playBtn.textContent).toBe('▶ Play Map');
 
     // 4. Hover status hint
     overlay.setFortHoverHint('Overlaps Keep');
@@ -475,10 +486,11 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     expect(loadStarterBtn.blurCount).toBe(1);
     expect(onLoadFortTemplate).toHaveBeenCalledWith('siege_causeway', 3);
 
-    // 6. Load a valid 2-team Fort template -> Readiness turns green, Clear enables, Playtest Forts shows & fires
+    // 6. Load a valid 2-team Fort template -> Readiness turns green, Clear enables, Playtest Forts shows & Play button switches to '▶ Playtest Classic'
     session.loadFortTemplate('twin_citadels', 2);
     overlay.sync(session, false, { x: 64, y: 12, z: 64 });
 
+    expect(playBtn.textContent).toBe('▶ Playtest Classic');
     expect(clearFortBtn.disabled).toBe(false);
     clearFortBtn.click();
     expect(onClearFortMarkers).toHaveBeenCalledTimes(1);
@@ -491,6 +503,12 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     playtestFortsBtn.click();
     expect(onPlaytestForts).toHaveBeenCalledTimes(1);
     expect(playtestFortsBtn.blurCount).toBe(1);
+
+    // Clearing fort slots toggles Play button back to '▶ Play Map' and hides Playtest Forts
+    session.clearFortSlots();
+    overlay.sync(session, false, { x: 64, y: 12, z: 64 });
+    expect(playBtn.textContent).toBe('▶ Play Map');
+    expect(playtestFortsBtn.style.display).toBe('none');
 
     overlay.dispose();
   });

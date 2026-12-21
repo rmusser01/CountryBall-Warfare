@@ -1355,7 +1355,9 @@ export class EditorSession {
       };
     }
 
-    const isUnlink = source.bridgeTargetSlotId === hitSlot.id;
+    const isUnlink =
+      source.bridgeTargetSlotId === hitSlot.id ||
+      (!hitSlot.isKeep && hitSlot.bridgeTargetSlotId === source.id);
     const dist = Math.hypot(source.x - hitSlot.x, source.z - hitSlot.z);
     const maxSpan = getFortMaxBridgeSpan(this.grid.sizeX);
     if (!isUnlink && dist > maxSpan) {
@@ -1373,11 +1375,17 @@ export class EditorSession {
       const mSource = this.findMirroredFortSlot(
         source,
         BRIDGE_MIRROR_SNAP_RADIUS,
-        false,
+        isUnlink,
         (s) => !s.isKeep,
       );
       const mTarget = this.findMirroredFortSlot(hitSlot, BRIDGE_MIRROR_SNAP_RADIUS, true);
-      if (mSource && mTarget && mSource.id !== mTarget.id) {
+      const isDistinctMirrorPair =
+        mSource !== null &&
+        mTarget !== null &&
+        mSource.id !== mTarget.id &&
+        !(mSource.id === source.id && mTarget.id === hitSlot.id) &&
+        !(mSource.id === hitSlot.id && mTarget.id === source.id);
+      if (isDistinctMirrorPair) {
         const mDist = Math.hypot(mSource.x - mTarget.x, mSource.z - mTarget.z);
         if (isUnlink || mDist <= maxSpan) {
           mirroredTarget = cloneFortSlot(mTarget);
@@ -1582,7 +1590,9 @@ export class EditorSession {
       return { action: 'cancelled', primary: cloneFortSlot(source) };
     }
 
-    const isUnlink = source.bridgeTargetSlotId === hitSlot.id;
+    const isUnlink =
+      source.bridgeTargetSlotId === hitSlot.id ||
+      (!hitSlot.isKeep && hitSlot.bridgeTargetSlotId === source.id);
     const dist = Math.hypot(source.x - hitSlot.x, source.z - hitSlot.z);
     const maxSpan = getFortMaxBridgeSpan(this.grid.sizeX);
     if (!isUnlink && dist > maxSpan) {
@@ -1600,15 +1610,29 @@ export class EditorSession {
       const mSource = this.findMirroredFortSlot(
         source,
         BRIDGE_MIRROR_SNAP_RADIUS,
-        false,
+        isUnlink,
         (s) => !s.isKeep,
       );
       const mTarget = this.findMirroredFortSlot(hitSlot, BRIDGE_MIRROR_SNAP_RADIUS, true);
-      if (mSource && mTarget && mSource.id !== mTarget.id) {
+      const isDistinctMirrorPair =
+        mSource !== null &&
+        mTarget !== null &&
+        mSource.id !== mTarget.id &&
+        !(mSource.id === source.id && mTarget.id === hitSlot.id) &&
+        !(mSource.id === hitSlot.id && mTarget.id === source.id);
+      if (isDistinctMirrorPair) {
         const mDist = Math.hypot(mSource.x - mTarget.x, mSource.z - mTarget.z);
         if (isUnlink) {
+          let mirrorCleared = false;
           if (mSource.bridgeTargetSlotId === mTarget.id) {
             delete mSource.bridgeTargetSlotId;
+            mirrorCleared = true;
+          }
+          if (!mTarget.isKeep && mTarget.bridgeTargetSlotId === mSource.id) {
+            delete mTarget.bridgeTargetSlotId;
+            mirrorCleared = true;
+          }
+          if (mirrorCleared) {
             mirroredSource = mSource;
           }
         } else if (mDist <= maxSpan) {
@@ -1619,7 +1643,12 @@ export class EditorSession {
     }
 
     if (isUnlink) {
-      delete source.bridgeTargetSlotId;
+      if (source.bridgeTargetSlotId === hitSlot.id) {
+        delete source.bridgeTargetSlotId;
+      }
+      if (!hitSlot.isKeep && hitSlot.bridgeTargetSlotId === source.id) {
+        delete hitSlot.bridgeTargetSlotId;
+      }
     } else {
       source.bridgeTargetSlotId = hitSlot.id;
     }

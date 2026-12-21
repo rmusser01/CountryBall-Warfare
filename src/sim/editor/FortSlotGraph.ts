@@ -209,7 +209,13 @@ export function countStructuralFortTeams(fortSlots?: readonly FortSlotDef[]): nu
   const keepCountByTeam = [0, 0, 0, 0];
 
   for (const s of fortSlots) {
-    if (!Number.isFinite(s.x) || !Number.isFinite(s.y) || !Number.isFinite(s.z)) {
+    if (
+      !s ||
+      typeof s !== 'object' ||
+      !Number.isFinite(s.x) ||
+      !Number.isFinite(s.y) ||
+      !Number.isFinite(s.z)
+    ) {
       return 0;
     }
     if (s.isKeep) {

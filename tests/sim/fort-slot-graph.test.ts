@@ -310,4 +310,14 @@ describe('FortSlotGraph — pure-TS territory graph, validation & Mirror-X helpe
     expect(keepBridgeReport.ready).toBe(false);
     expect(keepBridgeReport.slotStatuses.get('k0_b')).toBe('bad_bridge');
   });
+
+  it('guards null and non-object elements in countStructuralFortTeams without throwing', () => {
+    expect(countStructuralFortTeams([null as unknown as FortSlotDef])).toBe(0);
+    expect(
+      countStructuralFortTeams([undefined as unknown as FortSlotDef, 42 as unknown as FortSlotDef]),
+    ).toBe(0);
+    expect(
+      countStructuralFortTeams(['bad' as unknown as FortSlotDef, {} as unknown as FortSlotDef]),
+    ).toBe(0);
+  });
 });

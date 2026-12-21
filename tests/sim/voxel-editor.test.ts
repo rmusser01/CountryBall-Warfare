@@ -731,6 +731,19 @@ describe('EditorSession Fort authoring tools, Mirror-X, Undo/Redo, starters & te
     expect(session.fortSlots.find((s) => s.id === sA.id)!.bridgeTargetSlotId).toBeUndefined();
     expect(session.fortSlots.find((s) => s.id === sA.id)!.neighbors).not.toContain(sB.id);
 
+    // Re-link A -> B, then click reverse B -> A to verify bidirectional preview & unlink
+    session.clickFortBridge({ x: 44.5, y: 15, z: 64.5 });
+    expect(session.clickFortBridge({ x: 64.5, y: 15, z: 64.5 }).action).toBe('linked');
+    expect(session.clickFortBridge({ x: 64.5, y: 15, z: 64.5 }).action).toBe('selected_source');
+    const reversePreview = session.previewFortPlacement({ x: 44.5, y: 15, z: 64.5 });
+    expect(reversePreview.valid).toBe(true);
+    expect(reversePreview.action).toBe('unlink');
+    const reverseUnlink = session.clickFortBridge({ x: 44.5, y: 15, z: 64.5 });
+    expect(reverseUnlink.action).toBe('unlinked');
+    expect(session.fortSlots.find((s) => s.id === sA.id)!.bridgeTargetSlotId).toBeUndefined();
+    expect(session.fortSlots.find((s) => s.id === sB.id)!.bridgeTargetSlotId).toBeUndefined();
+    expect(session.fortSlots.find((s) => s.id === sA.id)!.neighbors).not.toContain(sB.id);
+
     // Re-link and then delete target sB -> dangling bridgeTargetSlotId on sA must be cleared
     session.clickFortBridge({ x: 44.5, y: 15, z: 64.5 });
     session.clickFortBridge({ x: 64.5, y: 15, z: 64.5 });
@@ -821,6 +834,39 @@ describe('EditorSession Fort authoring tools, Mirror-X, Undo/Redo, starters & te
     expect(mirrorUnlink.action).toBe('unlinked');
     expect(session.fortSlots.find((s) => s.id === slotA.id)!.bridgeTargetSlotId).toBeUndefined();
     expect(session.fortSlots.find((s) => s.id === slotAPrime.id)!.bridgeTargetSlotId).toBeUndefined();
+
+    // Reverse bidirectional mirrored unlink: link A -> center_0 (and A' -> center_0), then unlink via center_0 -> A
+    session.clickFortBridge({ x: slotA.x, y: 15, z: slotA.z });
+    expect(session.clickFortBridge({ x: centerSlot.x, y: 15, z: centerSlot.z }).action).toBe('linked');
+    session.clickFortBridge({ x: centerSlot.x, y: 15, z: centerSlot.z });
+    expect(session.previewFortPlacement({ x: slotA.x, y: 15, z: slotA.z }).action).toBe('unlink');
+    const reverseCenterUnlink = session.clickFortBridge({ x: slotA.x, y: 15, z: slotA.z });
+    expect(reverseCenterUnlink.action).toBe('unlinked');
+    expect(session.fortSlots.find((s) => s.id === slotA.id)!.bridgeTargetSlotId).toBeUndefined();
+    expect(session.fortSlots.find((s) => s.id === slotAPrime.id)!.bridgeTargetSlotId).toBeUndefined();
+
+    // Reverse bidirectional mirrored unlink on non-centered mirrored pair (A -> B + A' -> B', unlinked via B -> A)
+    session.setTool('fort_slot');
+    session.fortOwnerTeam = 0;
+    const slotBPair = session.toggleFortSlot({ x: 44.5, y: 15, z: 48.5 });
+    const slotB = slotBPair.primary!;
+    const slotBPrime = slotBPair.mirrored!;
+    session.setTool('fort_bridge');
+    session.clickFortBridge({ x: slotA.x, y: 15, z: slotA.z });
+    expect(session.clickFortBridge({ x: slotB.x, y: 15, z: slotB.z }).action).toBe('linked');
+    expect(session.fortSlots.find((s) => s.id === slotA.id)!.bridgeTargetSlotId).toBe(slotB.id);
+    expect(session.fortSlots.find((s) => s.id === slotAPrime.id)!.bridgeTargetSlotId).toBe(slotBPrime.id);
+
+    session.clickFortBridge({ x: slotB.x, y: 15, z: slotB.z });
+    expect(session.previewFortPlacement({ x: slotA.x, y: 15, z: slotA.z }).action).toBe('unlink');
+    const reverseMirroredUnlink = session.clickFortBridge({ x: slotA.x, y: 15, z: slotA.z });
+    expect(reverseMirroredUnlink.action).toBe('unlinked');
+    expect(session.fortSlots.find((s) => s.id === slotA.id)!.bridgeTargetSlotId).toBeUndefined();
+    expect(session.fortSlots.find((s) => s.id === slotAPrime.id)!.bridgeTargetSlotId).toBeUndefined();
+
+    // Remove the temporary slotB pair so the remainder of the test sees the original 5 slots
+    session.setTool('fort_slot');
+    session.toggleFortSlot({ x: slotB.x, y: 15, z: slotB.z });
 
     // 5. Mirror-X atomic removal removes BOTH Team slots at once, and single Undo restores both
     session.setTool('fort_slot');

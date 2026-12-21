@@ -1372,7 +1372,6 @@ describe('NetworkClient', () => {
       roomCode: 'ABC234',
       playerName: 'Alice',
       reconnectToken: 'tok_secret_123',
-      buildId: CLIENT_BUILD_ID,
     });
 
     // Explicit leave_room clears session and suppresses reconnect
@@ -1399,7 +1398,7 @@ describe('NetworkClient', () => {
         storage: createMemoryStorage(),
       },
     );
-    const p = client.connect('ws://localhost:8787/ws');
+    const p = client.connect();
     sockets[0].triggerOpen();
     await p;
     sockets[0].sent.length = 0;
@@ -1411,6 +1410,32 @@ describe('NetworkClient', () => {
     const frames = sockets[0].sent.map((raw) => JSON.parse(raw));
     expect(CLIENT_BUILD_ID).toBe('dev');
     expect(frames.map((f) => f.buildId)).toEqual([CLIENT_BUILD_ID, CLIENT_BUILD_ID, undefined]);
+    client.dispose();
+  });
+
+  it('a custom server URL gets no client build id', async () => {
+    const sockets: FakeWebSocket[] = [];
+    const client = new NetworkClient(
+      {},
+      {
+        webSocketFactory: (url) => {
+          const ws = new FakeWebSocket(url);
+          sockets.push(ws);
+          return ws;
+        },
+        storage: createMemoryStorage(),
+      },
+    );
+    const p = client.connect('192.168.1.20:8787');
+    sockets[0].triggerOpen();
+    await p;
+    sockets[0].sent.length = 0;
+
+    client.send({ type: 'create_room', playerName: 'A' });
+    client.send({ type: 'join_room', roomCode: 'ABCDEF', playerName: 'A' });
+
+    const frames = sockets[0].sent.map((raw) => JSON.parse(raw));
+    expect(frames.map((f) => 'buildId' in f)).toEqual([false, false]);
     client.dispose();
   });
 

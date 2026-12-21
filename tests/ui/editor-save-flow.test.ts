@@ -18,8 +18,12 @@ class FakeSession {
     this.dirtyFlag = v;
     if (v) this.editCount++;
   }
+  pendingStroke = false;
   commitStroke(): number {
-    return 0;
+    if (!this.pendingStroke) return 0;
+    this.pendingStroke = false;
+    this.dirty = true;
+    return 1;
   }
   toCustomMapData(id?: string): CustomMapData {
     return { id, name: this.name } as CustomMapData;
@@ -165,6 +169,20 @@ describe('editor save flow', () => {
     expect(t.deps.toast.mock.lastCall).toEqual([KEPT_EDITING_TOAST]);
     expect(proceed).not.toHaveBeenCalled();
     expect(t.deps.askChoice).toHaveBeenCalledTimes(1);
+    expect(t.session.dirty).toBe(true);
+  });
+
+  it('Save then leave stays when a brush stroke is still held as the save finishes', async () => {
+    const t = setup(dirtySession());
+    const proceed = vi.fn();
+
+    t.flow.confirmLeave(proceed);
+    t.choose('save');
+    t.session.pendingStroke = true;
+    await t.finishSave();
+
+    expect(t.deps.toast.mock.lastCall).toEqual([KEPT_EDITING_TOAST]);
+    expect(proceed).not.toHaveBeenCalled();
     expect(t.session.dirty).toBe(true);
   });
 

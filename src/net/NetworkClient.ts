@@ -217,8 +217,9 @@ export class NetworkClient {
     }
 
     try {
+      // A custom server is built separately, so "reload the page" could never fix a mismatch there.
       const frame =
-        msg.type === 'create_room' || msg.type === 'join_room'
+        (msg.type === 'create_room' || msg.type === 'join_room') && this.currentServerUrl === undefined
           ? { ...msg, buildId: CLIENT_BUILD_ID }
           : msg;
       this.ws.send(JSON.stringify(frame));

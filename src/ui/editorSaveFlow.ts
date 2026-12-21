@@ -82,6 +82,8 @@ export function createEditorSaveFlow(deps: EditorSaveFlowDeps): {
         if (id === 'save') {
           void save().then((ok) => {
             if (!ok) return;
+            // A brush stroke still held only marks the session dirty once committed.
+            deps.session()?.commitStroke();
             // Edits landed during the save: stay, so the next leave asks again.
             if (deps.session()?.dirty) deps.toast(KEPT_EDITING_TOAST);
             else proceed();

@@ -110,7 +110,7 @@ export class MapLibrary {
       const loaded = this.local.loadMap(meta.id);
       if (!loaded.ok) continue;
       const res = await this.put(sid, loaded.map);
-      if (res.ok) this.cache.set(sid, res.item);
+      if (res.ok && this.pendingWrites?.get(sid) !== null) this.cache.set(sid, res.item);
     }
   }
 

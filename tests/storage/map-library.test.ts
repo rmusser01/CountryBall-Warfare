@@ -316,6 +316,27 @@ describe('MapLibrary', () => {
     expect(lib.listMaps().map((m) => m.id)).toEqual([]);
   });
 
+  it('a delete while the browser copy is mid-upload stays deleted', async () => {
+    const server = fakeServer();
+    const inner = server.fetchFn;
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    server.fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const res = await inner(input, init);
+      if (init?.method === 'PUT') await held;
+      return res;
+    }) as typeof fetch;
+    const { local, lib } = setup(server);
+    local.saveMap(makeMap('map_a'));
+    const refreshing = lib.refresh();
+    await new Promise((done) => setTimeout(done, 0));
+    expect(server.putCount.get('map_a')).toBe(1);
+    expect((await lib.deleteMap('map_a')).ok).toBe(true);
+    release();
+    await refreshing;
+    expect(lib.listMaps().map((m) => m.id)).toEqual([]);
+  });
+
   it('a save during a refresh survives it', async () => {
     const { lib, release, refreshing } = await refreshHeld();
     expect((await lib.saveMap(makeMap('map_new'))).ok).toBe(true);

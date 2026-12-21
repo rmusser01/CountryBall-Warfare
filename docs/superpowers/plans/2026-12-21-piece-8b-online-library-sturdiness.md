@@ -588,3 +588,5 @@ The controller runs this, not a subagent. Use the built server on port 8791 with
 - **Old tabs and the HTTP library API:** an old tab's library calls are not version-checked. The shared format validators already make them fail cleanly.
 - **Map library refresh failure:** a failed `MapLibrary` refresh still leaves it online (R13).
 - **Other stale lobby fields:** other fields in a full lobby patch can still revert a just-loaded team's name or nations. That is TASK-12 #1, in Piece 8c.
+- **Custom server URL:** a player using a custom server URL is not version-checked.
+- **Mid-match refresh after a rebuild:** after a rebuild under a running server, a mid-match page refresh loses the seat silently (the silent rejoin swallows the mismatch message). Restart the server after every build.

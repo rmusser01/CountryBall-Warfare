@@ -57,6 +57,13 @@ function fakeServer() {
     putStatus: 0,
     getCount: 0,
     putCount: new Map<string, number>(),
+    gate: null as Promise<void> | null,
+    /** Holds GETs: each body is snapshotted on arrival and sent when the returned function is called. */
+    holdGet(): () => void {
+      let release!: () => void;
+      s.gate = new Promise<void>((r) => (release = r));
+      return release;
+    },
     reset() {
       items.clear();
       trashed.clear();
@@ -76,11 +83,13 @@ function fakeServer() {
           return new Response('<html></html>', { status: 200, headers: { 'content-type': 'text/html' } });
         }
         if (s.mode === '500') return json({ error: 'boom' }, 500);
-        return json({
+        const res = json({
           items: [...items.values()],
           trashedIds: [...trashed],
           ...(s.readOnly ? { readOnly: true } : {}),
         });
+        await s.gate;
+        return res;
       }
       const id = url.slice(url.lastIndexOf('/') + 1);
       if (method === 'PUT') {
@@ -279,6 +288,52 @@ describe('MapLibrary', () => {
     expect(server.getCount).toBe(1);
     expect(server.putCount.get('map_a')).toBe(1);
     expect(server.putCount.get('map_b')).toBe(1);
+  });
+
+  async function refreshHeld(ctx = setup()) {
+    ctx.server.items.set('map_a', { id: 'map_a', savedBy: 'Ann', savedAt: 1, data: makeMap('map_a') });
+    await ctx.lib.refresh();
+    const release = ctx.server.holdGet();
+    return { ...ctx, release, refreshing: ctx.lib.refresh() };
+  }
+
+  it('a delete during a refresh stays deleted', async () => {
+    const { lib, release, refreshing } = await refreshHeld();
+    expect((await lib.deleteMap('map_a')).ok).toBe(true);
+    release();
+    await refreshing;
+    expect(lib.listMaps().map((m) => m.id)).toEqual([]);
+  });
+
+  it('a delete during a refresh is not undone by the browser copy upload', async () => {
+    const ctx = setup();
+    ctx.local.saveMap(makeMap('map_a'));
+    const { server, lib, release, refreshing } = await refreshHeld(ctx);
+    expect((await lib.deleteMap('map_a')).ok).toBe(true);
+    release();
+    await refreshing;
+    expect(server.items.has('map_a')).toBe(false);
+    expect(lib.listMaps().map((m) => m.id)).toEqual([]);
+  });
+
+  it('a save during a refresh survives it', async () => {
+    const { lib, release, refreshing } = await refreshHeld();
+    expect((await lib.saveMap(makeMap('map_new'))).ok).toBe(true);
+    release();
+    await refreshing;
+    expect(lib.listMaps().map((m) => m.id)).toContain('map_new');
+  });
+
+  it('a newer copy in the refresh beats an older pending save', async () => {
+    const { server, lib } = setup();
+    await lib.refresh();
+    server.items.set('map_a', { id: 'map_a', savedBy: 'Ann', savedAt: Date.now() + 60_000, data: makeMap('map_a', 'Theirs') });
+    const release = server.holdGet();
+    const refreshing = lib.refresh();
+    expect((await lib.saveMap(makeMap('map_a', 'Mine'))).ok).toBe(true);
+    release();
+    await refreshing;
+    expect(lib.listMaps().map((m) => m.name)).toEqual(['Theirs']);
   });
 
   it('exposes fortTeamCount on online listMaps() from cached value or structural fortSlots fallback', async () => {

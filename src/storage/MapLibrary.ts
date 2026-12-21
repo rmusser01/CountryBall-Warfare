@@ -45,6 +45,8 @@ export class MapLibrary {
   private isReadOnly = false;
   private cache = new Map<string, LibraryItem<CustomMapData>>();
   private inflight: Promise<void> | null = null;
+  /** Saves (item) and deletes (null) completed while a refresh is in flight; they win over its older list. */
+  private pendingWrites: Map<string, LibraryItem<CustomMapData> | null> | null = null;
 
   constructor(opts: { local: CustomMapStore; savedBy: () => string; fetchFn?: typeof fetch }) {
     this.local = opts.local;
@@ -64,11 +66,13 @@ export class MapLibrary {
   refresh(): Promise<void> {
     this.inflight ??= this.doRefresh().finally(() => {
       this.inflight = null;
+      this.pendingWrites = null;
     });
     return this.inflight;
   }
 
   private async doRefresh(): Promise<void> {
+    this.pendingWrites = new Map();
     let items: LibraryItem<CustomMapData>[];
     let trashed: Set<string>;
     let readOnly = false;
@@ -86,6 +90,10 @@ export class MapLibrary {
     this.isOnline = true;
     this.isReadOnly = readOnly;
     this.cache = new Map(items.map((it) => [it.id, it]));
+    for (const [id, item] of this.pendingWrites) {
+      if (!item) this.cache.delete(id);
+      else if (!((this.cache.get(id)?.savedAt ?? 0) > item.savedAt)) this.cache.set(id, item);
+    }
     if (!readOnly) {
       await this.uploadBrowserMaps(trashed);
     }
@@ -96,7 +104,9 @@ export class MapLibrary {
     for (const meta of this.local.listMaps()) {
       const sid = toLibraryId(meta.id);
       const live = sid ? this.cache.get(sid) : undefined;
-      if (!sid || (live ? live.data.updatedAt >= meta.updatedAt : trashed.has(sid))) continue;
+      // The fetched trashedIds predate a delete made during this refresh.
+      if (!sid || this.pendingWrites?.get(sid) === null) continue;
+      if (live ? live.data.updatedAt >= meta.updatedAt : trashed.has(sid)) continue;
       const loaded = this.local.loadMap(meta.id);
       if (!loaded.ok) continue;
       const res = await this.put(sid, loaded.map);
@@ -162,6 +172,7 @@ export class MapLibrary {
     const res = await this.put(id, map);
     if (!res.ok) return res;
     this.cache.set(id, res.item);
+    this.pendingWrites?.set(id, res.item);
     const meta = this.listMaps().find((m) => m.id === id);
     return meta ? { ok: true, meta } : { ok: false, error: 'Server library error.' };
   }
@@ -190,6 +201,7 @@ export class MapLibrary {
       return { ok: false, error: await libraryHttpError(r.res) };
     }
     this.cache.delete(id);
+    this.pendingWrites?.set(id, null);
     return { ok: true };
   }
 

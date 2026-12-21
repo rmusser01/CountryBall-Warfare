@@ -246,6 +246,24 @@ describe('server library', () => {
     expect(got.items.map((i: any) => i.id)).toEqual(['good']);
   });
 
+  it('hand-edited files with bad data or a mismatched id are skipped', async () => {
+    const dir = tmp();
+    const { base, put, list } = await start(dir);
+    await put('m_good', mapBody('m_good'));
+    const maps = path.join(dir, 'maps');
+    fs.writeFileSync(path.join(maps, 'm_bad.json'), JSON.stringify({ id: 'm_bad', savedAt: 1, savedBy: 'x', data: { name: 'x' } }));
+    fs.copyFileSync(path.join(maps, 'm_good.json'), path.join(maps, 'm_twin.json'));
+    fs.mkdirSync(path.join(dir, 'teams'));
+    fs.writeFileSync(
+      path.join(dir, 'teams', 'team_bad.json'),
+      JSON.stringify({ id: 'team_bad', savedAt: 1, savedBy: 'x', data: { name: 'Reds' } }),
+    );
+    expect((await list()).items.map((i: any) => i.id)).toEqual(['m_good']);
+    const teams = await fetch(`${base}/api/library/teams`);
+    expect(teams.status).toBe(200);
+    expect(((await teams.json()) as any).items).toEqual([]);
+  });
+
   it('disk errors answer 500 and the server keeps running', async () => {
     const dir = tmp();
     const file = path.join(dir, 'afile');

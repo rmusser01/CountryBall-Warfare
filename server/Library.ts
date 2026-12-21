@@ -85,6 +85,21 @@ export function sniffAsset(b: Buffer): { ok: true; ext: 'png' | 'wav' } | { ok: 
   return { ok: false, error: 'Only PNG pictures and WAV sounds are accepted.' };
 }
 
+/** True when a stored file's data is usable by the clients that list it. */
+function validLibraryData(kind: LibraryKind, data: unknown): boolean {
+  if (kind === 'teams') return parseSavedTeam(data).ok;
+  if (kind === 'countries') return parseCustomCountry(data).ok;
+  // ponytail: checks only what MapLibrary.listMaps reads, not the voxels (decoding every grid per list is slow).
+  // A map with broken voxels still lists, and opening it shows the parse error.
+  const m = (data ?? {}) as Record<string, unknown>;
+  return (
+    [m.name, m.mapSize, m.biome].every((v) => typeof v === 'string') &&
+    [m.waterLevel, m.updatedAt].every((v) => typeof v === 'number') &&
+    Array.isArray(m.spawns) &&
+    (m.fortSlots === undefined || Array.isArray(m.fortSlots))
+  );
+}
+
 export class LibraryStore {
   private readonly dataDir: string;
   private readonly maxTotalBytes: number;
@@ -135,6 +150,9 @@ export class LibraryStore {
         ) as LibraryItem;
         if (typeof item?.id !== 'string' || typeof item.savedAt !== 'number') {
           throw new Error('bad shape');
+        }
+        if (item.id !== name.slice(0, -5) || !validLibraryData(kind, item.data)) {
+          throw new Error('bad data');
         }
         items.push(item);
       } catch {

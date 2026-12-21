@@ -296,4 +296,22 @@ describe('GraveField', () => {
       f.dispose();
     });
   });
+
+it('a grave shows only to teams that have seen its spot', () => { // Review Focus 2
+  const f = new GraveField(); const grid = flatGrid(16);
+  f.add('t1_u0', { x: 40.5, y: 18, z: 40.5 }, grid, 6, false);
+  const g = () => f.root.children[0]; const seen: Array<{ x: number; y: number; z: number }> = [];
+  f.syncVisibility(0, (p) => (seen.push({ x: p.x, y: p.y, z: p.z }), true)); expect(g().visible).toBe(true);
+  expect(seen[0]).toEqual({ x: 40.5, y: 17, z: 40.5 });
+  f.syncVisibility(1, () => false); expect(g().visible).toBe(false);
+  f.syncVisibility(2, () => false); expect(g().visible).toBe(false);
+  f.syncVisibility(0, () => false); expect(g().visible).toBe(true);
+  f.syncVisibility(1, () => true); expect(g().visible).toBe(true);
+  f.syncVisibility(null, () => false); expect(g().visible).toBe(true);
+  // the team that watched its own ball die keeps the grave even though dead balls give no vision
+  f.add('t1_u1', { x: 60.5, y: 18, z: 60.5 }, grid, 6, false, undefined, 1);
+  f.syncVisibility(1, () => false); expect(f.root.children[1].visible).toBe(true);
+  f.syncVisibility(0, () => false); expect(f.root.children[1].visible).toBe(false);
+  f.dispose();
+});
 });

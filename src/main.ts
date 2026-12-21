@@ -1479,6 +1479,7 @@ function bootstrap(): void {
   });
 
   const updateDeathsAndGraves = (view: MatchView, dt: number): void => {
+    const viewer = view.getViewerTeamIndex();
     for (const [unitId, anim] of deathAnims) {
       anim.t += dt;
       if (anim.poofed || anim.t < DEATH_EYES_SECONDS) continue;
@@ -1492,13 +1493,12 @@ function bootstrap(): void {
       const teamColor = (unit && view.teams[unit.teamIndex]?.color) || '#ffffff';
       effects.spawnDeathPoofVfx(anim.pos, palette.length > 0 ? palette : [teamColor, '#ffffff']);
       sound.playDeathPoof();
-      if (!graveField.add(unitId, anim.pos, view.grid, view.waterLevel, true, unit && graveLook(view.config.teams[unit.teamIndex], unit.nationId))) {
+      if (!graveField.add(unitId, anim.pos, view.grid, view.waterLevel, true, unit && graveLook(view.config.teams[unit.teamIndex], unit.nationId), viewer)) {
         effects.spawnGhostVfx(surfacePos(anim.pos, view.waterLevel));
       }
     }
 
     // Deaths the viewer never saw (e.g. in fog) get a quiet grave once their spot is visible
-    const viewer = view.getViewerTeamIndex();
     for (const unit of view.units) {
       if (
         !unit.alive &&
@@ -1506,11 +1506,13 @@ function bootstrap(): void {
         !graveField.has(unit.id) &&
         (viewer === null || view.fog.isPointVisible(viewer, unit.pos))
       ) {
-        graveField.add(unit.id, unit.pos, view.grid, view.waterLevel, false, graveLook(view.config.teams[unit.teamIndex], unit.nationId));
+        graveField.add(unit.id, unit.pos, view.grid, view.waterLevel, false, graveLook(view.config.teams[unit.teamIndex], unit.nationId), viewer);
         // Handled once, so a grave knocked away and sunk does not pop back at the death spot
         deathAnims.set(unit.id, { t: DEATH_EYES_SECONDS, drowned: false, poofed: true, pos: { ...unit.pos } });
       }
     }
+
+    graveField.syncVisibility(viewer, (p) => view.fog.isPointVisible(viewer, p));
 
     for (const { pos } of graveField.update(dt, view.grid, view.waterLevel).landed) {
       effects.spawnGhostVfx(pos);

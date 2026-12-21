@@ -39,6 +39,7 @@ interface Grave {
   vy: number;
   sinkT: number | null; // non-null while sinking away
   sinkMats: THREE.Material[]; // per-mesh fading clones, filled when sinking starts
+  seenBy: Set<number>; // hot-seat teams that have seen this grave's spot
 }
 
 export interface GraveLook {
@@ -269,6 +270,7 @@ export class GraveField {
     waterLevel: number,
     animate: boolean,
     look?: GraveLook,
+    viewer: number | null = null,
   ): boolean {
     if (this.graves.has(unitId)) return true;
     const restY = findGraveRestY(grid, pos.x, pos.y, pos.z, waterLevel);
@@ -286,8 +288,17 @@ export class GraveField {
       vy: 0,
       sinkT: null,
       sinkMats: [],
+      seenBy: new Set(viewer === null ? [] : [viewer]),
     });
     return true;
+  }
+
+  /** Shows each grave only to viewers who have seen its spot (a null viewer sees all). */
+  syncVisibility(viewer: number | null, canSee: (pos: Vec3) => boolean): void {
+    for (const g of this.graves.values()) {
+      if (viewer !== null && canSee(g.obj.position)) g.seenBy.add(viewer);
+      g.obj.visible = viewer === null || g.seenBy.has(viewer);
+    }
   }
 
   knock(center: Vec3, radius: number): void {

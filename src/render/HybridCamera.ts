@@ -29,6 +29,34 @@ const MIN_DISTANCE = 22;
 const DEFAULT_MAX_DISTANCE = 135;
 const MIN_PITCH = 0.18;
 const MAX_PITCH = 1.38;
+const SIGHT_PITCH_STEP = 0.1;
+const SIGHT_BALL_TOP = 1.0;
+
+/**
+ * Smallest extra pitch (steps of SIGHT_PITCH_STEP, up to MAX_PITCH) at which the ball's own orbit eye
+ * sees the ball top through the voxels; 0 when none does (roofs are left to the cutaway).
+ */
+function sightPitch(
+  grid: VoxelGrid,
+  ball: Vec3,
+  yaw: number,
+  pitch: number,
+  distance: number,
+): number {
+  const from = { x: ball.x, y: ball.y + SIGHT_BALL_TOP, z: ball.z };
+  for (let k = 0; pitch + k * SIGHT_PITCH_STEP <= MAX_PITCH + 1e-9; k++) {
+    const p = pitch + k * SIGHT_PITCH_STEP;
+    const dir = {
+      x: Math.sin(yaw) * Math.cos(p) * distance,
+      y: Math.sin(p) * distance - SIGHT_BALL_TOP,
+      z: Math.cos(yaw) * Math.cos(p) * distance,
+    };
+    if (!raycastVoxels(grid, from, dir, Math.hypot(dir.x, dir.y, dir.z)).hit) {
+      return k * SIGHT_PITCH_STEP;
+    }
+  }
+  return 0;
+}
 
 const ORBIT_SENSITIVITY = 0.006;
 const PAN_SENSITIVITY = 0.0016;
@@ -57,8 +85,8 @@ const EDITOR_FLY_SPEED = 26;
 const EDITOR_FLY_FAST_MULT = 2.2;
 const EDITOR_FLY_MARGIN = 16;
 
-// world units a ball must move between frames to re-engage Tabletop follow after a pan
-const FOLLOW_MOVE_EPSILON = 0.01;
+// world units the ball must move from where it stood at the pan to re-engage follow
+const FOLLOW_REENGAGE_DIST = 0.25;
 const EXPLOSION_HOLD_DURATION = 0.8;
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -111,7 +139,7 @@ export class HybridCamera {
   private lastActiveUnitId: string | null = null;
   private lastPhase: TurnPhase | null = null;
   private userControlledThisTurn = false;
-  private lastFollowPos: Vec3 | null = null;
+  private panAnchor: Vec3 | null = null;
 
   private behindDist = BEHIND_ARM_DIST;
   private wasBehindMode = false;
@@ -133,6 +161,7 @@ export class HybridCamera {
   private flyPitch = -0.35;
 
   private orbitLift = 0;
+  private sightLift = 0;
 
   private readonly tmpLookDir = new THREE.Vector3();
 
@@ -328,6 +357,7 @@ export class HybridCamera {
     this.pitch = DEFAULT_PITCH;
     this.distance = clamp(DEFAULT_DISTANCE, this.minDistance, this.maxDistance);
     this.orbitLift = 0;
+    this.sightLift = 0;
     this.preBarrageDistance = null;
     this.userControlledThisTurn = false;
   }
@@ -337,7 +367,11 @@ export class HybridCamera {
    */
   orbit(dx: number, dy: number): void {
     this.yaw = wrapAngle(this.yaw - dx * ORBIT_SENSITIVITY);
-    this.pitch = clamp(this.pitch + dy * ORBIT_SENSITIVITY, MIN_PITCH, MAX_PITCH);
+    if (dy !== 0) {
+      // fold the sight lift in so a vertical drag moves the view you see, not the hidden base pitch
+      this.pitch = clamp(Math.min(MAX_PITCH, this.pitch + this.sightLift) + dy * ORBIT_SENSITIVITY, MIN_PITCH, MAX_PITCH);
+      this.sightLift = 0;
+    }
   }
 
   /**
@@ -361,6 +395,7 @@ export class HybridCamera {
       this.boardSizeZ,
     );
     this.userControlledThisTurn = true;
+    this.panAnchor = null;
   }
 
   /**
@@ -371,6 +406,7 @@ export class HybridCamera {
     this.target.x = clamp(this.target.x + dx, 0, this.boardSizeX);
     this.target.z = clamp(this.target.z + dz, 0, this.boardSizeZ);
     this.userControlledThisTurn = true;
+    this.panAnchor = null;
   }
 
   getOrbitView(): OrbitView {
@@ -387,6 +423,7 @@ export class HybridCamera {
     this.pitch = view.pitch;
     this.distance = clamp(view.distance, this.minDistance, this.maxDistance);
     this.orbitLift = 0;
+    this.sightLift = 0;
     this.userControlledThisTurn = false;
   }
 
@@ -527,10 +564,31 @@ export class HybridCamera {
       const activeUnitChanged = engine.activeUnitId !== this.lastActiveUnitId;
       if (enteredTurnIntro || activeUnitChanged) {
         this.userControlledThisTurn = false;
-        this.lastFollowPos = null;
         this.lastActiveUnitId = engine.activeUnitId;
       }
       this.lastPhase = engine.phase;
+
+      // Re-follow once the ball is FOLLOW_REENGAGE_DIST from where it stood at the pan (any mode).
+      const tracked = engine.getActiveUnit();
+      if (
+        this.userControlledThisTurn &&
+        engine.isLocalPlayerControllingTurn() &&
+        (engine.phase === 'ACTING' || engine.phase === 'RETREAT') &&
+        tracked?.alive
+      ) {
+        const a = this.panAnchor;
+        if (!a) {
+          this.panAnchor = { ...tracked.pos };
+        } else if (
+          Math.hypot(tracked.pos.x - a.x, tracked.pos.y - a.y, tracked.pos.z - a.z) >
+          FOLLOW_REENGAGE_DIST
+        ) {
+          this.userControlledThisTurn = false;
+          this.panAnchor = null;
+        }
+      } else {
+        this.panAnchor = null;
+      }
     }
 
     // Decay screen shake trauma
@@ -792,25 +850,24 @@ export class HybridCamera {
       active.alive &&
       engine.fog.isUnitVisibleToTeam(viewerTeam, active);
 
-    const prev = this.lastFollowPos;
-    if (
-      isHumanActingOrRetreat &&
-      active &&
-      active.alive &&
-      prev &&
-      Math.hypot(active.pos.x - prev.x, active.pos.y - prev.y, active.pos.z - prev.z) >
-        FOLLOW_MOVE_EPSILON
-    ) {
-      this.userControlledThisTurn = false;
-    }
-    this.lastFollowPos = active ? { ...active.pos } : null;
-
     if (activeVisibleToViewer && active && !this.userControlledThisTurn) {
       const blend = 1 - Math.exp(-5.5 * safeDt);
       this.target.x += (active.pos.x - this.target.x) * blend;
       this.target.y += (active.pos.y - this.target.y) * blend;
       this.target.z += (active.pos.z - this.target.z) * blend;
     }
+
+    // ponytail: a ball hidden at every pitch (deep shaft under no roof column) still shows only its marker; enable the shader cutaway on a blocked sight line if playtests hit it
+    // while panned, hold the lift (only for a ball the viewer can see: holding a hidden ball's lift would leak it)
+    const want =
+      activeVisibleToViewer && active
+        ? this.userControlledThisTurn
+          ? this.sightLift
+          : sightPitch(grid, active.pos, this.yaw, this.pitch, this.distance)
+        : 0;
+    if (engine === null) this.sightLift = 0; // editor: no match, so no sight lift to ease out
+    const sightRate = want > this.sightLift ? 12 : 4;
+    this.sightLift += (want - this.sightLift) * (1 - Math.exp(-sightRate * safeDt));
 
     this.applyOrbitTransform(camera, grid, shakeOffsetX, shakeOffsetY, shakeOffsetZ, safeDt);
     return { activeUnitOpacity: 1.0, hideActiveIndicators: false, fpsActive: false };
@@ -1002,9 +1059,10 @@ export class HybridCamera {
     shakeZ: number,
     dt: number,
   ): void {
-    const cosP = Math.cos(this.pitch);
+    const pitch = Math.min(MAX_PITCH, this.pitch + this.sightLift);
+    const cosP = Math.cos(pitch);
     const camX = this.target.x + Math.sin(this.yaw) * cosP * this.distance + shakeX;
-    const rawY = this.target.y + Math.sin(this.pitch) * this.distance + shakeY;
+    const rawY = this.target.y + Math.sin(pitch) * this.distance + shakeY;
     const camZ = this.target.z + Math.cos(this.yaw) * cosP * this.distance + shakeZ;
 
     // Eased lift: rise early ahead of hills, settle slowly after them

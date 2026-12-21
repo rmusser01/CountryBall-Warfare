@@ -275,6 +275,7 @@ export class CountryballMesh {
   private readonly groundRingMat: THREE.MeshBasicMaterial;
   private readonly activeIndicator: THREE.Group;
   private readonly indicatorBaseY: number;
+  private indicatorLift = 0;
   private readonly poisonIndicator: THREE.Group;
   private readonly poisonIndicatorBaseY: number;
   private readonly iceShell: THREE.Group;
@@ -1562,6 +1563,11 @@ export class CountryballMesh {
     }
   }
 
+  /** Raises the active diamond so a scaled-up nameplate doesn't cover it. */
+  setIndicatorLift(lift: number): void {
+    this.indicatorLift = lift;
+  }
+
   /**
    * Synchronize 3D mesh transforms, squash-and-stretch locomotion, eye states,
    * active indicator, and crater-camera opacity fade with authoritative UnitState.
@@ -1665,7 +1671,7 @@ export class CountryballMesh {
     const showIndicator = isActive && !hideActiveIndicator && !fullyHiddenForFps;
     this.activeIndicator.visible = showIndicator;
     if (showIndicator) {
-      this.activeIndicator.position.y = this.indicatorBaseY + Math.sin(time * 4.8) * 0.22;
+      this.activeIndicator.position.y = this.indicatorBaseY + this.indicatorLift + Math.sin(time * 4.8) * 0.22;
       this.activeIndicator.rotation.y = time * 2.2;
     }
 

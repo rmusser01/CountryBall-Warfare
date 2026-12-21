@@ -78,6 +78,9 @@ class ParticlePool {
   private readonly life: Float32Array;
   private readonly scale: Float32Array;
   private readonly fade: Float32Array;
+  private readonly drift: Float32Array; // seconds of undamped wind drift left
+  driftX = 0;
+  driftZ = 0;
   private readonly kind: Uint8Array;
   private next = 0;
   private live = 0;
@@ -100,6 +103,7 @@ class ParticlePool {
     this.life = new Float32Array(cap);
     this.scale = new Float32Array(cap);
     this.fade = new Float32Array(cap);
+    this.drift = new Float32Array(cap);
     this.kind = new Uint8Array(cap);
     const dyn = (arr: Float32Array, n: number) =>
       new THREE.BufferAttribute(arr, n).setUsage(THREE.DynamicDrawUsage);
@@ -135,6 +139,7 @@ class ParticlePool {
     scale: number,
     fade = 1,
     age = 0,
+    drift = 0,
   ): void {
     const i = this.next;
     this.next = (i + 1) % this.cap;
@@ -150,6 +155,7 @@ class ParticlePool {
     this.life[i] = life;
     this.scale[i] = scale;
     this.fade[i] = fade;
+    this.drift[i] = drift;
   }
 
   update(dt: number): void {
@@ -204,6 +210,12 @@ class ParticlePool {
       this.pos[p] += vx * dt;
       this.pos[p + 1] += vy * dt;
       this.pos[p + 2] += vz * dt;
+      const d = Math.min(dt, this.drift[i]);
+      if (d > 0) {
+        this.pos[p] += this.driftX * d;
+        this.pos[p + 2] += this.driftZ * d;
+        this.drift[i] -= d;
+      }
       this.look(i, k, t);
     }
     this.live = live;
@@ -278,13 +290,16 @@ class ParticlePool {
 
 const TAU = Math.PI * 2;
 const scratch: Vec3 = { x: 0, y: 0, z: 0 };
+const lip: Vec3 = { x: 0, y: 0, z: 0 };
 
 /**
  * Where a ball dropped at (x, z) comes to rest (centre y), mirroring the sim's resting rule: every
  * column whose footprint is within the ball radius holds it up at y + 1 + sqrt(R^2 - h^2).
- * Returns -Infinity when no column has a solid block in [topBlockY - 3, topBlockY].
+ * Scans [topBlockY - 3, topBlockY + 1] (so a wall's second block counts); returns -Infinity when no
+ * column has a solid block there. `support`, when given, gets the nearest point of the winning
+ * column's top face.
  */
-export function ballRestY(grid: VoxelGrid, x: number, z: number, topBlockY: number): number {
+export function ballRestY(grid: VoxelGrid, x: number, z: number, topBlockY: number, support?: Vec3): number {
   const r = UNIT_COLLISION_RADIUS;
   let best = -Infinity;
   for (let ix = Math.floor(x - r); ix <= Math.floor(x + r); ix++) {
@@ -293,9 +308,17 @@ export function ballRestY(grid: VoxelGrid, x: number, z: number, topBlockY: numb
       const hz = z - Math.min(iz + 1, Math.max(iz, z));
       const h2 = hx * hx + hz * hz;
       if (h2 >= r * r) continue;
-      for (let y = topBlockY; y >= topBlockY - 3; y--) {
+      for (let y = topBlockY + 1; y >= topBlockY - 3; y--) {
         if (grid.isSolid(ix, y, iz)) {
-          best = Math.max(best, y + 1 + Math.sqrt(r * r - h2));
+          const rest = y + 1 + Math.sqrt(r * r - h2);
+          if (rest > best) {
+            best = rest;
+            if (support) {
+              support.x = Math.min(ix + 1, Math.max(ix, x));
+              support.y = y + 1;
+              support.z = Math.min(iz + 1, Math.max(iz, z));
+            }
+          }
           break;
         }
       }
@@ -328,10 +351,16 @@ export function sampleBurnSpot(
       break;
     }
   }
-  if (Number.isNaN(sy)) return false;
-  const restY = ballRestY(grid, x, z, fy);
+  const restY = ballRestY(grid, x, z, fy, lip);
   if (!(restY > waterLevel)) return false;
   if (Math.hypot(x - center.x, z - center.z, restY - center.y) > FIRE_EMBER_BURN_RADIUS) return false;
+  if (Number.isNaN(sy)) {
+    // no ground under the spot within 3 blocks: draw on the lip the ball would perch on
+    out.x = lip.x;
+    out.y = Math.max(lip.y, waterLevel);
+    out.z = lip.z;
+    return true;
+  }
   out.x = x;
   out.y = Math.max(sy, waterLevel);
   out.z = z;
@@ -434,7 +463,9 @@ export class HazardParticles {
     prewarm = false,
   ): void {
     const n = prewarm ? Math.round(GAS_RATE * 2.4 * PARTICLE_DENSITY) : rate(GAS_RATE, dt);
-    const drift = cloud.life > 0 ? GAS_WIND_DRIFT_FACTOR : 0;
+    // ponytail: one wind for every cloud, as in the sim (global wind, fixed during a turn)
+    this.gas.driftX = wind.x * GAS_WIND_DRIFT_FACTOR;
+    this.gas.driftZ = wind.z * GAS_WIND_DRIFT_FACTOR;
     for (let i = 0; i < n; i++) {
       sampleGasPoint(cloud, Math.random(), Math.random(), Math.random(), scratch);
       if (scratch.y < waterLevel || grid.isSolid(scratch.x, scratch.y, scratch.z)) continue;
@@ -444,13 +475,14 @@ export class HazardParticles {
         scratch.x,
         scratch.y,
         scratch.z,
-        rand(-0.12, 0.12) + wind.x * drift,
+        rand(-0.12, 0.12),
         rand(-0.04, 0.12),
-        rand(-0.12, 0.12) + wind.z * drift,
+        rand(-0.12, 0.12),
         life,
         rand(2.2, 3.2),
         fade,
         prewarm ? Math.random() * life : 0,
+        Math.max(0, cloud.life),
       );
     }
   }

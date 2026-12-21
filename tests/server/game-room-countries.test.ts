@@ -52,6 +52,14 @@ function setup(second: 'cpu' | 'human' = 'cpu', slots = 2) {
 }
 
 describe('GameRoom custom countries', () => {
+  it('lobby teams 3 and 4 default to the new-country presets (owner 2A)', () => {
+    const { room, state } = setup('cpu', 4);
+    expect(state().teamSlots[2].nations).toEqual(['spain', 'netherlands', 'switzerland', 'greece', 'turkey']);
+    expect(state().teamSlots[3].nations).toEqual(['mexico', 'egypt', 'india', 'australia', 'south_korea']);
+    expect(state().teamSlots[0].nations).toEqual(['poland', 'usa', 'uk']);
+    room.close();
+  });
+
   it('add_library_country appends the nation and stores the definition', async () => {
     const { room, id, state } = setup();
     room.handleMessage(id, { type: 'add_library_country', countryId: 'ok' });

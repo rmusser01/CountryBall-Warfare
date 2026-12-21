@@ -74,7 +74,7 @@ describe('burn spots', () => {
     const solidAt = (g: VoxelGrid, ys: number, x0: number, x1: number) => {
       for (let x = x0; x <= x1; x++) for (let z = x0; z <= x1; z++) g.set(x, ys, z, VoxelMaterial.ROCK);
     };
-    const cases: Array<{ name: string; g: VoxelGrid; ex: number; h: number }> = [
+    const cases: Array<{ name: string; g: VoxelGrid; ex: number; h: number; drop?: number }> = [
       { name: 'flat', g: flat(), ex: 40.5, h: 15 },
       { name: '1-drop', g: oneDrop(), ex: 40.5, h: 15 },
       { name: '2-drop', g: heights((x) => (x >= 41 ? 13 : 15)), ex: 40.5, h: 15 },
@@ -84,10 +84,13 @@ describe('burn spots', () => {
       { name: 'pillar 1', g: heights((x, z) => (x === 40 && z === 40 ? 16 : 15)), ex: 40.5, h: 16 },
       { name: 'pillar 2', g: heights((x, z) => (x === 40 && z === 40 ? 16 : 14)), ex: 40.5, h: 16 },
       { name: 'cave roof', g: flat(), ex: 40.5, h: 15 },
+      { name: '3-drop', g: heights((x) => (x >= 41 ? 12 : 15)), ex: 40.5, h: 15 },
+      { name: '4-drop', g: heights((x) => (x >= 41 ? 11 : 15)), ex: 40.5, h: 15 },
+      { name: '2-high wall', g: heights((x) => (x <= 39 ? 17 : 15)), ex: 40.5, h: 15, drop: 3.5 }, // 2.5 would start inside the wall top
     ];
     solidAt(cases[8].g, 19, 37, 44);
 
-    for (const { name, g, ex, h } of cases) {
+    for (const { name, g, ex, h, drop } of cases) {
       const ez = 40.5;
       const ey = h + 0.1;
       const center: Vec3 = { x: ex, y: ey, z: ez };
@@ -99,7 +102,7 @@ describe('burn spots', () => {
         const [u1, u2] = toU(dx, dz);
         const drawn = sampleBurnSpot(g, center, 0, u1, u2, out);
         if (drawn && name === 'flat' && out.y !== 15) badY++;
-        const pos = { x: ex + dx, y: ey + 2.5, z: ez + dz };
+        const pos = { x: ex + dx, y: ey + (drop ?? 2.5), z: ez + dz };
         const vel = { x: 0, y: 0, z: 0 };
         for (let s = 0; s < 400; s++) {
           const res = stepFallingObject(g, pos, vel, R, -100, 1 / 60);
@@ -111,6 +114,30 @@ describe('burn spots', () => {
       }
       expect({ name, over, miss, badY }).toEqual({ name, over: 0, miss: 0, badY: 0 });
     }
+  });
+
+  it('a drop of 4+ blocks draws its flames on the lip', () => {
+    const g = heights((x) => (x >= 41 ? 11 : 15)); const c = { x: 40.5, y: 15.1, z: 40.5 }; const out = { x: 0, y: 0, z: 0 };
+    let lip = 0;
+    for (const [dx, dz] of lattice()) { const [u1, u2] = toU(dx, dz);
+      if (sampleBurnSpot(g, c, 0, u1, u2, out) && 40.5 + dx >= 41) { lip++; expect(out.x).toBeLessThanOrEqual(41); expect(out.y).toBe(15); } }
+    expect(lip).toBeGreaterThan(0);
+  });
+  it('lip flames respect the water', () => { // Review Focus 5
+    const g = heights((x) => (x >= 41 ? 11 : 15)); const c = { x: 40.5, y: 15.1, z: 40.5 }; const out = { x: 0, y: 0, z: 0 };
+    let wet = 0;
+    for (const [dx, dz] of lattice()) { const [u1, u2] = toU(dx, dz);
+      if (sampleBurnSpot(g, c, 14.5, u1, u2, out) && 40.5 + dx >= 41) { wet++; expect(out.y).toBe(15); }
+      expect(sampleBurnSpot(g, c, 16.5, u1, u2, out)).toBe(false); }
+    expect(wet).toBeGreaterThan(0);
+  });
+  it('flames keep 1.2 from a wall 2+ blocks high', () => {
+    const g = heights((x) => (x <= 39 ? 17 : 15)); const c = { x: 40.5, y: 15.1, z: 40.5 }; const out = { x: 0, y: 0, z: 0 };
+    let nearest = Infinity;
+    for (const [dx, dz] of lattice()) { const [u1, u2] = toU(dx, dz);
+      if (sampleBurnSpot(g, c, 0, u1, u2, out)) nearest = Math.min(nearest, out.x - 40); }
+    expect(nearest).toBeGreaterThanOrEqual(1.2 - 1e-9);
+    expect(nearest).toBeLessThan(1.4);
   });
 
   it('shoreline: shallow underwater ground burns on the water surface, drowning ground does not', () => {
@@ -131,6 +158,20 @@ describe('burn spots', () => {
 });
 
 describe('gas', () => {
+  it('haze stops with its cloud when the drift ends', () => {
+    seeded(7);
+    const g = new HazardParticles();
+    g.emitGasCloud({ pos: { x: 40, y: 15, z: 40 }, radius: 5.5, life: 0.5 }, 1, { x: 10, z: 0 }, new VoxelGrid(), 0, 0.5);
+    const n = g.liveCounts().gas; const before = Float32Array.from(attr(g, 'gas-particles', 'position'));
+    for (let i = 0; i < 60; i++) g.update(1 / 60);
+    const after = attr(g, 'gas-particles', 'position'); let max = -Infinity;
+    let min = Infinity;
+    for (let i = 0; i < n; i++) { const dx = after[i * 3] - before[i * 3]; max = Math.max(max, dx); min = Math.min(min, dx); }
+    expect(max).toBeLessThanOrEqual(0.6 + 0.12); // cloud moves 10·0.12·0.5 = 0.6; jitter adds ≤ 0.104
+    expect(min).toBeGreaterThanOrEqual(0.6 - 0.12); // puffs never drift back once the timer runs out
+    g.dispose();
+  });
+
   it('points stay inside the inset haze volume', () => {
     const cloud = { pos: { x: 40, y: 15, z: 40 }, radius: 5.5 };
     const ry = cloud.radius * GAS_CLOUD_VERTICAL_SCALE - 1.5;

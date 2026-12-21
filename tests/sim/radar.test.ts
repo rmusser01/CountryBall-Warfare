@@ -179,6 +179,22 @@ describe('radar in the engine', () => {
     expect(events.some((e) => e.type === 'BUFF_ACTIVATED' && e.kind === 'radar')).toBe(true);
   });
 
+  it('with no hidden enemy: empty scan, charge kept, once per turn (owner 2A)', () => {
+    const { engine } = fogArena();
+    const active = engine.getActiveUnit()!;
+    const enemy = engine.units.find((u) => u.teamIndex !== active.teamIndex)!;
+    enemy.pos = { ...enemy.pos, x: 40.5 }; // 10 away, inside fogVisionRadius 16
+    engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0, engine.activeCritters);
+    const events = useRadar(engine);
+    expect(engine.radarScan!.pings).toEqual([]);
+    expect(engine.teams[active.teamIndex].ammo.radar).toBe(2);
+    expect(engine.phase).toBe('ACTING');
+    expect(events.some((e) => e.type === 'BUFF_ACTIVATED' && e.kind === 'radar')).toBe(true);
+    stepTicks(engine, 1);
+    engine.selectWeapon('radar');
+    expect(engine.selectedWeapon).not.toBe('radar');
+  });
+
   it('second use in the same turn does nothing and the item is skipped', () => {
     const { engine } = fogArena();
     const active = engine.getActiveUnit()!;

@@ -23,7 +23,7 @@ import { FortRenderer } from './render/FortRenderer';
 import { DEATH_EYES_SECONDS, GraveField, type GraveLook } from './render/GraveField';
 import { HybridCamera, type OrbitView } from './render/HybridCamera';
 import { RenderInterpolator } from './render/RenderInterpolator';
-import { NameplateSprite } from './render/NameplateSprite';
+import { NameplateSprite, nameplateScale } from './render/NameplateSprite';
 import { EditorSession } from './sim/editor/EditorSession';
 import {
   recomputeFortSlotNeighbors,
@@ -456,7 +456,7 @@ function bootstrap(): void {
 
   const unitVisuals = new Map<string, UnitVisual>();
   // Deaths handled this match (render-only): X eyes -> poof + grave drop -> thud + ghost
-  const deathAnims = new Map<string, { t: number; drowned: boolean; poofed: boolean; pos: Vec3 }>();
+  const deathAnims = new Map<string, { t: number; drowned: boolean; poofed: boolean; pos: Vec3; viewer: number | null }>();
 
   // Input controller state
   const heldKeys = new Set<string>();
@@ -975,6 +975,7 @@ function bootstrap(): void {
       lowGravity: view.lowGravityActive,
     };
 
+    const viewH = diorama.canvas.clientHeight || window.innerHeight || 1;
     const presentIds = new Set<string>();
     for (const unit of view.units) {
       presentIds.add(unit.id);
@@ -1023,9 +1024,17 @@ function bootstrap(): void {
         visual.nameplate.update(unit.hp, isActive, time);
         visual.nameplate.sprite.position.set(
           unit.pos.x,
-          unit.pos.y + unit.capsuleHeight - UNIT_COLLISION_RADIUS + 1.15,
+          unit.pos.y + unit.capsuleHeight - UNIT_COLLISION_RADIUS + 0.25,
           unit.pos.z,
         );
+        const plate = visual.nameplate;
+        const plateK = nameplateScale(
+          diorama.camera.position.distanceTo(plate.sprite.position),
+          diorama.camera.fov,
+          viewH,
+        );
+        plate.setScale(plateK);
+        visual.mesh.setIndicatorLift(1.8 * (plateK - 1));
       }
     }
 
@@ -1726,6 +1735,7 @@ function bootstrap(): void {
               drowned: ev.type === 'UNIT_DROWNED',
               poofed: false,
               pos: { ...ev.pos },
+              viewer: viewerTeam, // the viewer who saw the kill; the poof lands 0.3 s later, possibly after the turn switched
             });
           }
           break;
@@ -1752,6 +1762,7 @@ function bootstrap(): void {
   });
 
   const updateDeathsAndGraves = (view: MatchView, dt: number): void => {
+    const viewer = view.getViewerTeamIndex();
     for (const [unitId, anim] of deathAnims) {
       anim.t += dt;
       if (anim.poofed || anim.t < DEATH_EYES_SECONDS) continue;
@@ -1765,13 +1776,12 @@ function bootstrap(): void {
       const teamColor = (unit && view.teams[unit.teamIndex]?.color) || '#ffffff';
       effects.spawnDeathPoofVfx(anim.pos, palette.length > 0 ? palette : [teamColor, '#ffffff']);
       sound.playDeathPoof();
-      if (!graveField.add(unitId, anim.pos, view.grid, view.waterLevel, true, unit && graveLook(view.config.teams[unit.teamIndex], unit.nationId))) {
+      if (!graveField.add(unitId, anim.pos, view.grid, view.waterLevel, true, unit && graveLook(view.config.teams[unit.teamIndex], unit.nationId), anim.viewer)) {
         effects.spawnGhostVfx(surfacePos(anim.pos, view.waterLevel));
       }
     }
 
     // Deaths the viewer never saw (e.g. in fog) get a quiet grave once their spot is visible
-    const viewer = view.getViewerTeamIndex();
     for (const unit of view.units) {
       if (
         !unit.alive &&
@@ -1779,11 +1789,13 @@ function bootstrap(): void {
         !graveField.has(unit.id) &&
         (viewer === null || view.fog.isPointVisible(viewer, unit.pos))
       ) {
-        graveField.add(unit.id, unit.pos, view.grid, view.waterLevel, false, graveLook(view.config.teams[unit.teamIndex], unit.nationId));
+        graveField.add(unit.id, unit.pos, view.grid, view.waterLevel, false, graveLook(view.config.teams[unit.teamIndex], unit.nationId), viewer);
         // Handled once, so a grave knocked away and sunk does not pop back at the death spot
-        deathAnims.set(unit.id, { t: DEATH_EYES_SECONDS, drowned: false, poofed: true, pos: { ...unit.pos } });
+        deathAnims.set(unit.id, { t: DEATH_EYES_SECONDS, drowned: false, poofed: true, pos: { ...unit.pos }, viewer });
       }
     }
+
+    graveField.syncVisibility(viewer, (p) => view.fog.isPointVisible(viewer, p));
 
     for (const { pos } of graveField.update(dt, view.grid, view.waterLevel).landed) {
       effects.spawnGhostVfx(pos);
@@ -4705,7 +4717,14 @@ function bootstrap(): void {
       );
       const viewW = diorama.canvas.clientWidth || window.innerWidth || 1;
       const viewH = diorama.canvas.clientHeight || window.innerHeight || 1;
-      radarOverlay.update(visibleRadarScan(view, viewerTeam), diorama.camera, viewW, viewH);
+      const radarScan = visibleRadarScan(view, viewerTeam);
+      radarOverlay.update(
+        radarScan,
+        diorama.camera,
+        viewW,
+        viewH,
+        radarScan && radarScan.pings.length > 0 ? matchHud.panelRects() : [],
+      );
       speechBubbles.update(
         freezeVisuals ? 0 : frameDt,
         view.units,

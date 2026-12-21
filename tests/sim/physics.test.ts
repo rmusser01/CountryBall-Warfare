@@ -437,6 +437,22 @@ describe('PhysicsStepper', () => {
     }
     expect(maxFallDmg).toBe(35);
     expect(skydiver.hp).toBe(65);
+
+    // Fall damage counts only the HP actually lost
+    const frail = makeUnit({
+      pos: { x: 30.5, y: 41.2, z: 40.5 },
+      grounded: false,
+      fallStartY: 41.2,
+      hp: 10,
+    });
+    let frailDmg = 0;
+    for (let i = 0; i < 180; i++) {
+      const r = stepUnitMovement(grid, frail, { x: 0, z: 0 }, false, 4, FIXED_DT);
+      if (r.fallDamage > frailDmg) frailDmg = r.fallDamage;
+    }
+    expect(frailDmg).toBe(10);
+    expect(frail.hp).toBe(0);
+    expect(frail.alive).toBe(false);
   });
 
   it('handles projectile owner grace period, direct unit hits, wind, and drowning', () => {

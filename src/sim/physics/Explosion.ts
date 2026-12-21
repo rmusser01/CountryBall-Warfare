@@ -19,6 +19,7 @@ export function getExplosionDamageRadius(carveRadius: number): number {
 
 export interface ExplosionHit {
   unitId: string;
+  /** HP actually removed (capped at the unit's remaining HP). */
   damage: number;
   killed: boolean;
 }
@@ -87,7 +88,9 @@ export function applyExplosion(
       remainingDamage[unit.id] -= damage;
     }
 
-    unit.hp = Math.max(0, unit.hp - damage);
+    // Report only the HP actually removed (the budget above keeps the requested amount).
+    damage = Math.min(damage, unit.hp);
+    unit.hp -= damage;
     const killed = unit.hp === 0;
     if (killed) {
       unit.alive = false;

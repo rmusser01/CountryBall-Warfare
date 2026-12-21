@@ -6,6 +6,15 @@ const PLATE_HEIGHT = 96;
 const SPRITE_WORLD_WIDTH = 4.8;
 const SPRITE_WORLD_HEIGHT = 1.8;
 
+/** Plates are never shorter than this many CSS px on screen. */
+export const NAMEPLATE_MIN_PX = 40;
+
+/** Scale factor (>= 1) that keeps a plate at least NAMEPLATE_MIN_PX tall at `distance`. */
+export function nameplateScale(distance: number, fovDeg: number, viewportPx: number): number {
+  const worldPerPx = (2 * distance * Math.tan((fovDeg * Math.PI) / 360)) / Math.max(1, viewportPx);
+  return Math.max(1, (NAMEPLATE_MIN_PX * worldPerPx) / SPRITE_WORLD_HEIGHT);
+}
+
 function drawRoundedRectPath(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -95,7 +104,12 @@ export class NameplateSprite {
 
     this.sprite = new THREE.Sprite(this.material);
     this.sprite.name = `nameplate-${name}`;
-    this.sprite.scale.set(SPRITE_WORLD_WIDTH, SPRITE_WORLD_HEIGHT, 1);
+    this.sprite.center.set(0.5, 0);
+    this.setScale(1);
+  }
+
+  setScale(k: number): void {
+    this.sprite.scale.set(SPRITE_WORLD_WIDTH * k, SPRITE_WORLD_HEIGHT * k, 1);
   }
 
   private bakeTexture(

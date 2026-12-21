@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { edgeArrow, spreadAlongEdge, visibleRadarScan } from '../../src/ui/RadarOverlay';
+import { avoidPanels, edgeArrow, spreadAlongEdge, visibleRadarScan } from '../../src/ui/RadarOverlay';
 
 const W = 1600;
 const H = 1000;
@@ -78,4 +78,21 @@ describe('spreadAlongEdge', () => {
     expect(out[1].x).toBeCloseTo(a[1].x);
     expect(out[1].y).toBeCloseTo(a[1].y);
   });
+});
+
+describe('avoidPanels', () => {
+  const team = { left: 14, top: 400, right: 254, bottom: 986 };
+  it('left arrow clears the team panel', () =>
+    expect(avoidPanels({ x: M, y: 600 }, [team], W, H, M)).toEqual({ x: 282, y: 600 }));
+  it('top arrow clears the timer', () =>
+    expect(avoidPanels({ x: 800, y: M }, [{ left: 700, top: 12, right: 900, bottom: 110 }], W, H, M)).toEqual({ x: 800, y: 144 }));
+  it('clears stacked panels', () =>
+    expect(
+      avoidPanels({ x: W - M, y: 300 }, [{ left: 1400, top: 14, right: 1586, bottom: 330 }, { left: 1300, top: 250, right: 1586, bottom: 420 }], W, H, M),
+    ).toEqual({ x: 1272, y: 300 }));
+  it('leaves a clear arrow alone', () => expect(avoidPanels({ x: M, y: 200 }, [team], W, H, M)).toEqual({ x: M, y: 200 }));
+  it('a bottom sheet shorter than half the screen still lifts a bottom arrow above it', () =>
+    expect(avoidPanels({ x: 800, y: H - M }, [{ left: 0, top: 700, right: 1600, bottom: 1000 }], W, H, M)).toEqual({ x: 800, y: 666 }));
+  it('a full-screen modal does not push an arrow across the screen', () =>
+    expect(avoidPanels({ x: 800, y: M }, [{ left: 160, top: 36, right: 1440, bottom: 986 }], W, H, M)).toEqual({ x: 800, y: M }));
 });

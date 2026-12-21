@@ -22,7 +22,7 @@ import { getFlagPalette } from './render/FlagCanvas';
 import { DEATH_EYES_SECONDS, GraveField, type GraveLook } from './render/GraveField';
 import { HybridCamera, type OrbitView } from './render/HybridCamera';
 import { RenderInterpolator } from './render/RenderInterpolator';
-import { NameplateSprite } from './render/NameplateSprite';
+import { NameplateSprite, nameplateScale } from './render/NameplateSprite';
 import { EditorSession } from './sim/editor/EditorSession';
 import { BRIDGE_SHAPE_ORDER, validateBridgePlacement } from './sim/game/BridgeBuilder';
 import { MatchEngine } from './sim/game/MatchEngine';
@@ -768,6 +768,7 @@ function bootstrap(): void {
       lowGravity: view.lowGravityActive,
     };
 
+    const viewH = diorama.canvas.clientHeight || window.innerHeight || 1;
     const presentIds = new Set<string>();
     for (const unit of view.units) {
       presentIds.add(unit.id);
@@ -816,8 +817,12 @@ function bootstrap(): void {
         visual.nameplate.update(unit.hp, isActive, time);
         visual.nameplate.sprite.position.set(
           unit.pos.x,
-          unit.pos.y + unit.capsuleHeight - UNIT_COLLISION_RADIUS + 1.15,
+          unit.pos.y + unit.capsuleHeight - UNIT_COLLISION_RADIUS + 0.25,
           unit.pos.z,
+        );
+        const plate = visual.nameplate;
+        plate.setScale(
+          nameplateScale(diorama.camera.position.distanceTo(plate.sprite.position), diorama.camera.fov, viewH),
         );
       }
     }

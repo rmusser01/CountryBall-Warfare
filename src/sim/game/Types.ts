@@ -558,6 +558,7 @@ export interface MatchConfig {
   mapSize?: MapSizeId;
   customWaterLevel?: number;
   customSpawns?: CustomSpawnPin[];
+  customFortSlots?: FortSlotDef[];
   customMapId?: string;
   customMapName?: string;
   turnSeconds: number;

@@ -17,7 +17,7 @@ export interface GeneratedFortArena {
   teamSpawnAnchors: Vec3[][];
 }
 
-interface StrongholdSpec {
+export interface StrongholdSpec {
   teamIndex: number;
   centerX: number;
   centerZ: number;
@@ -267,7 +267,7 @@ function stampPlateauBattlement(
   }
 }
 
-function collectTeamSpawnAnchors(
+export function collectTeamSpawnAnchors(
   grid: VoxelGrid,
   sh: StrongholdSpec,
   keepSlot: FortSlotDef,

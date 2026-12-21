@@ -4,14 +4,17 @@ import {
   CUSTOM_WATER_MAX,
   CUSTOM_WATER_MIN,
   MAX_CBMAP_BYTES,
+  MAX_CUSTOM_FORT_SLOTS,
   MAX_CUSTOM_SPAWNS,
   decodeBase64,
   decodeVoxelsRle,
+  deserializeCustomMap,
   encodeBase64,
   encodeVoxelsRle,
   parseCustomMapJson,
   serializeCustomMap,
 } from '../../src/sim/editor/CustomMapFormat';
+import { validateCustomFortSlots } from '../../src/sim/editor/FortSlotGraph';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
   MAP_SIZE_PRESETS,
@@ -19,8 +22,11 @@ import {
   UNIT_COLLISION_RADIUS,
   VoxelMaterial,
   type CustomSpawnPin,
+  type FortSlotDef,
+  type FortTemplateId,
   type MatchConfig,
 } from '../../src/sim/game/Types';
+import { generateFortArena } from '../../src/sim/voxel/FortMapGenerator';
 import { generateIsland } from '../../src/sim/voxel/IslandGenerator';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 
@@ -243,5 +249,191 @@ describe('CustomMapFormat hybrid RLE, pure-TS Base64 & VoxelGrid.clone', () => {
     expect(t0u1.pos).toEqual({ x: 55.5, y: 15 + UNIT_COLLISION_RADIUS, z: 55.5 });
     const t1u1 = engine.units.find((u) => u.id === 't1_u1')!;
     expect(Math.hypot(t1u1.pos.x - 55.5, t1u1.pos.z - 55.5)).toBeGreaterThanOrEqual(4);
+  });
+
+  it('keeps v1 Classic .cbmap output byte-identical (omits empty fortSlots/fortTeamCount) and loads legacy v1 JSON cleanly', () => {
+    const grid = new VoxelGrid(128, 64, 128);
+    grid.set(64, 0, 64, VoxelMaterial.BEDROCK);
+    grid.set(64, 12, 64, VoxelMaterial.GRASS);
+
+    const classicNoFortArg = serializeCustomMap({
+      id: 'classic_1',
+      name: 'Classic Island',
+      mapSize: 'small',
+      biome: 'temperate',
+      waterLevel: 6.0,
+      spawns: [],
+      grid,
+      updatedAt: 1700000000100,
+    });
+    const classicEmptyFortArg = serializeCustomMap({
+      id: 'classic_1',
+      name: 'Classic Island',
+      mapSize: 'small',
+      biome: 'temperate',
+      waterLevel: 6.0,
+      spawns: [],
+      grid,
+      fortSlots: [],
+      updatedAt: 1700000000100,
+    });
+
+    expect(classicNoFortArg.version).toBe(CUSTOM_MAP_VERSION);
+    expect('fortSlots' in classicNoFortArg).toBe(false);
+    expect('fortTeamCount' in classicNoFortArg).toBe(false);
+    expect(JSON.stringify(classicEmptyFortArg)).toBe(JSON.stringify(classicNoFortArg));
+
+    const parsed = parseCustomMapJson(JSON.stringify(classicNoFortArg));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.map.fortSlots).toBeUndefined();
+    expect(parsed.map.fortTeamCount).toBeUndefined();
+  });
+
+  it('round-trips fortSlots + bridgeTargetSlotId and sanitizes untrusted/dangling/oversized fortSlots payloads', () => {
+    const grid = new VoxelGrid(128, 64, 128);
+    const data = grid.rawData();
+    const slice = 128 * 128;
+    data.fill(VoxelMaterial.BEDROCK, 0, slice);
+    for (let y = 1; y <= 14; y++) {
+      data.fill(y === 14 ? VoxelMaterial.GRASS : VoxelMaterial.ROCK, y * slice, (y + 1) * slice);
+    }
+
+    const base = serializeCustomMap({
+      id: 'fort_sanitize',
+      name: 'Tampered Fort',
+      mapSize: 'small',
+      biome: 'temperate',
+      waterLevel: 6,
+      spawns: [],
+      grid,
+      updatedAt: 1700000000200,
+    });
+
+    // Reject non-array fortSlots cleanly
+    expect(parseCustomMapJson(JSON.stringify({ ...base, fortSlots: 'bad' })).ok).toBe(false);
+
+    // Tampered fortSlots: Keep with bridgeTargetSlotId, self-link, dangling link, duplicate IDs, forged neighbors, forged fortTeamCount, > MAX_CUSTOM_FORT_SLOTS
+    const rawSlots: unknown[] = [
+      { id: 'k0', x: 20, y: 15, z: 64, ownerTeamIndex: 0, isKeep: true, neighbors: ['forged'], bridgeTargetSlotId: 's1' },
+      { id: 'k1', x: 108, y: 15, z: 64, ownerTeamIndex: 1, isKeep: true, neighbors: [] },
+      { id: 's1', x: 36, y: 15, z: 64, ownerTeamIndex: 0, isKeep: false, neighbors: [], bridgeTargetSlotId: 'n0' },
+      { id: 'n0', x: 64, y: 15, z: 64, ownerTeamIndex: null, isKeep: false, neighbors: [], bridgeTargetSlotId: 'n0' },
+      { id: 's_dangle', x: 90, y: 15, z: 64, ownerTeamIndex: 1, isKeep: false, neighbors: [], bridgeTargetSlotId: 'missing_slot' },
+      { id: 's_dangle', x: 90, y: 15, z: 80, ownerTeamIndex: 1, isKeep: false, neighbors: [] }, // duplicate ID
+    ];
+    for (let i = 0; i < MAX_CUSTOM_FORT_SLOTS; i++) {
+      rawSlots.push({
+        id: `extra_${i}`,
+        x: 500, // out of grid bounds -> must clamp
+        y: -10,
+        z: 500,
+        ownerTeamIndex: 99,
+        isKeep: false,
+        neighbors: [],
+      });
+    }
+
+    const tampered = { ...base, fortSlots: rawSlots, fortTeamCount: 4 };
+    const parsed = deserializeCustomMap(JSON.stringify(tampered));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+
+    const slots = parsed.map.fortSlots!;
+    expect(slots).toBeDefined();
+    expect(slots.length).toBe(MAX_CUSTOM_FORT_SLOTS);
+    expect(new Set(slots.map((s) => s.id)).size).toBe(slots.length);
+
+    const k0 = slots.find((s) => s.id === 'k0')!;
+    const s1 = slots.find((s) => s.id === 's1')!;
+    const n0 = slots.find((s) => s.id === 'n0')!;
+    const sDangle = slots.find((s) => s.id === 's_dangle')!;
+
+    // Keep bridge stripped, valid bridge preserved, self-link & dangling link stripped
+    expect(k0.bridgeTargetSlotId).toBeUndefined();
+    expect(s1.bridgeTargetSlotId).toBe('n0');
+    expect(n0.bridgeTargetSlotId).toBeUndefined();
+    expect(sDangle.bridgeTargetSlotId).toBeUndefined();
+
+    // Forged neighbors replaced by recomputed symmetric graph
+    expect(k0.neighbors).not.toContain('forged');
+    expect(s1.neighbors).toContain('n0');
+    expect(n0.neighbors).toContain('s1');
+
+    // Out-of-bounds extra slot clamped & invalid teamIndex sanitized to null, authoritative fortTeamCount recomputed (0 due to clamped overlapping extras)
+    const extra0 = slots.find((s) => s.id === 'extra_0')!;
+    expect(extra0.x).toBe(127);
+    expect(extra0.y).toBe(1);
+    expect(extra0.z).toBe(127);
+    expect(extra0.ownerTeamIndex).toBeNull();
+    expect(parsed.map.fortTeamCount).toBe(0);
+  });
+
+  it('round-trips all 3 Fort Templates (twin_citadels, siege_causeway, highland_bastion) preserving validation.ready, teamCount, and every bridgeTargetSlotId', () => {
+    const templates: FortTemplateId[] = ['twin_citadels', 'siege_causeway', 'highland_bastion'];
+
+    for (const template of templates) {
+      for (const teamCount of [2, 3, 4] as const) {
+        const mapSize = template === 'siege_causeway' && teamCount === 2 ? 'medium' : 'small';
+        const arena = generateFortArena(
+          `rt-${template}-${teamCount}`,
+          template,
+          'temperate',
+          mapSize,
+          teamCount,
+        );
+
+        const expectedBridgeLinks = new Map<string, string>();
+        for (const s of arena.slots) {
+          if (s.bridgeTargetSlotId) {
+            expectedBridgeLinks.set(s.id, s.bridgeTargetSlotId);
+          }
+        }
+        expect(expectedBridgeLinks.size).toBeGreaterThanOrEqual(teamCount);
+
+        const serialized = serializeCustomMap({
+          id: `tpl_${template}_${teamCount}`,
+          name: `${template} ${teamCount}T`,
+          mapSize,
+          biome: 'temperate',
+          waterLevel: arena.waterLevel,
+          spawns: [],
+          grid: arena.grid,
+          fortSlots: arena.slots,
+          updatedAt: 1700000000300,
+        });
+
+        expect(serialized.version).toBe(CUSTOM_MAP_VERSION);
+        expect(serialized.fortTeamCount).toBe(teamCount);
+
+        const parsed = deserializeCustomMap(JSON.stringify(serialized));
+        expect(parsed.ok).toBe(true);
+        if (!parsed.ok) continue;
+
+        expect(parsed.map.fortSlots).toBeDefined();
+        expect(parsed.map.fortTeamCount).toBe(teamCount);
+
+        const report = validateCustomFortSlots(
+          parsed.map.fortSlots!,
+          parsed.grid,
+          parsed.map.waterLevel,
+        );
+        expect(report.ready).toBe(true);
+        expect(report.teamCount).toBe(teamCount);
+        expect(report.issues).toEqual([]);
+
+        // Every bridgeTargetSlotId must be preserved verbatim and reflected in symmetric neighbors
+        const byId = new Map<string, FortSlotDef>(parsed.map.fortSlots!.map((s) => [s.id, s]));
+        for (const [srcId, dstId] of expectedBridgeLinks) {
+          const src = byId.get(srcId)!;
+          const dst = byId.get(dstId)!;
+          expect(src).toBeDefined();
+          expect(dst).toBeDefined();
+          expect(src.bridgeTargetSlotId).toBe(dstId);
+          expect(src.neighbors).toContain(dstId);
+          expect(dst.neighbors).toContain(srcId);
+        }
+      }
+    }
   });
 });

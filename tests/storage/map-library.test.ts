@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { serializeCustomMap } from '../../src/sim/editor/CustomMapFormat';
 import { VoxelMaterial, MAP_SIZE_PRESETS } from '../../src/sim/game/Types';
+import { generateFortArena } from '../../src/sim/voxel/FortMapGenerator';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 import { CustomMapStore, type StorageLike } from '../../src/storage/CustomMapStore';
 import { LIBRARY_UNREACHABLE_ERROR, MapLibrary } from '../../src/storage/MapLibrary';
@@ -272,5 +273,33 @@ describe('MapLibrary', () => {
     expect(server.getCount).toBe(1);
     expect(server.putCount.get('map_a')).toBe(1);
     expect(server.putCount.get('map_b')).toBe(1);
+  });
+
+  it('exposes fortTeamCount on online listMaps() from cached value or structural fortSlots fallback', async () => {
+    const { server, lib } = setup();
+    const arena2 = generateFortArena('lib-fort-2t', 'twin_citadels', 'temperate', 'small', 2);
+    const fortData = serializeCustomMap({
+      id: 'fort_srv',
+      name: 'Server Fort',
+      mapSize: 'small',
+      biome: 'temperate',
+      waterLevel: arena2.waterLevel,
+      spawns: [],
+      grid: arena2.grid,
+      fortSlots: arena2.slots,
+      updatedAt: 1700000001000,
+    });
+    const fortNoCachedCount = { ...fortData, id: 'fort_srv_fb' };
+    delete fortNoCachedCount.fortTeamCount;
+
+    server.items.set('fort_srv', { id: 'fort_srv', savedBy: 'Ann', savedAt: 1, data: fortData });
+    server.items.set('fort_srv_fb', { id: 'fort_srv_fb', savedBy: 'Bob', savedAt: 2, data: fortNoCachedCount });
+    server.items.set('classic_srv', { id: 'classic_srv', savedBy: 'Cal', savedAt: 3, data: makeMap('classic_srv') });
+
+    await lib.refresh();
+    const metas = new Map(lib.listMaps().map((m) => [m.id, m]));
+    expect(metas.get('fort_srv')?.fortTeamCount).toBe(2);
+    expect(metas.get('fort_srv_fb')?.fortTeamCount).toBe(2);
+    expect(metas.get('classic_srv')?.fortTeamCount).toBe(0);
   });
 });

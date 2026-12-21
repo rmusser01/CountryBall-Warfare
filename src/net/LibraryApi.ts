@@ -4,6 +4,7 @@ export const LIBRARY_API_BASE = '/api/library';
 export const LIBRARY_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 /** Country ids are client-generated `country_...`; this keeps `hidden` / `_draft` out of c_<id> space. */
 export const COUNTRY_ID_RE = /^country_[A-Za-z0-9_-]{1,56}$/;
+export const ASSET_ID_RE = /^[0-9a-f]{64}\.(png|wav)$/;
 
 /** Normalizes a URL base path to `/` or `/foo/bar/`. */
 export function normalizeBasePath(raw?: string): string {

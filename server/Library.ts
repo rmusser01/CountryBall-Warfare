@@ -205,7 +205,7 @@ export class LibraryStore {
       if (!sniff.ok) return { ok: false, status: 415, error: sniff.error };
       const id = `${createHash('sha256').update(bytes).digest('hex')}.${sniff.ext}`;
       const finalPath = path.join(this.assetsDir(), id);
-      if (fs.existsSync(finalPath)) return { ok: true, id };
+      if (await exists(finalPath)) return { ok: true, id };
 
       await fs.promises.mkdir(this.assetsDir(), { recursive: true });
       await fs.promises.mkdir(this.trashDir('teams'), { recursive: true });
@@ -234,12 +234,12 @@ export class LibraryStore {
         data = { ...parsed.map, id };
       } else if (kind === 'countries') {
         // Write-once: a country id is never reused, even after delete (teams embed copies by id).
-        if (fs.existsSync(path.join(this.liveDir(kind), `${id}.json`)) || (await this.trashedIds(kind)).includes(id)) {
+        if ((await exists(path.join(this.liveDir(kind), `${id}.json`))) || (await this.trashedIds(kind)).includes(id)) {
           return { ok: false, status: 409, error: 'Country id already used.' };
         }
         const parsed = parseCustomCountry(b.data, { requireFlag: true });
         if (!parsed.ok) return { ok: false, status: 400, error: parsed.error };
-        if (!fs.existsSync(path.join(this.assetsDir(), parsed.country.flag as string))) {
+        if (!(await exists(path.join(this.assetsDir(), parsed.country.flag as string)))) {
           return { ok: false, status: 400, error: 'Flag picture not found.' };
         }
         data = parsed.country;
@@ -248,10 +248,10 @@ export class LibraryStore {
         if (!parsed.ok) return { ok: false, status: 400, error: parsed.error };
         const team = parsed.team;
         for (const c of Object.values(team.customNations ?? {})) {
-          if (c.flag && !fs.existsSync(path.join(this.assetsDir(), c.flag))) delete c.flag;
+          if (c.flag && !(await exists(path.join(this.assetsDir(), c.flag)))) delete c.flag;
         }
         for (const k of Object.keys(team.media) as (keyof typeof team.media)[]) {
-          if (!fs.existsSync(path.join(this.assetsDir(), team.media[k] as string))) delete team.media[k];
+          if (!(await exists(path.join(this.assetsDir(), team.media[k] as string)))) delete team.media[k];
         }
         data = team;
       }
@@ -275,7 +275,7 @@ export class LibraryStore {
       const tmp = `${finalPath}.${randomBytes(4).toString('hex')}.tmp`;
       try {
         await fs.promises.writeFile(tmp, text);
-        if (fs.existsSync(finalPath)) {
+        if (await exists(finalPath)) {
           await fs.promises.copyFile(finalPath, this.trashPath(kind, id, stamp));
         }
         await fs.promises.rename(tmp, finalPath);
@@ -290,7 +290,7 @@ export class LibraryStore {
   remove(kind: LibraryKind, id: string): Promise<boolean> {
     return this.serial(async () => {
       const finalPath = path.join(this.liveDir(kind), `${id}.json`);
-      if (!fs.existsSync(finalPath)) return false;
+      if (!(await exists(finalPath))) return false;
       await fs.promises.mkdir(this.trashDir(kind), { recursive: true });
       await fs.promises.rename(finalPath, this.trashPath(kind, id, this.now()));
       return true;
@@ -301,6 +301,8 @@ export class LibraryStore {
     return path.join(this.trashDir(kind), `${id}.${stamp}-${randomBytes(4).toString('hex')}.json`);
   }
 }
+
+const exists = (p: string): Promise<boolean> => fs.promises.access(p).then(() => true, () => false);
 
 async function readdirOrEmpty(dir: string): Promise<string[]> {
   try {

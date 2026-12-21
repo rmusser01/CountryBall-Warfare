@@ -433,6 +433,44 @@ describe('teams and assets', () => {
   });
 });
 
+describe('sniffAsset edge cases', () => {
+  const side = { ok: false, error: 'Picture must be 1-1024 px per side.' };
+  const format = { ok: false, error: 'Sound must be PCM mono 16-bit, 8-48 kHz.' };
+  const noData = { ok: false, error: 'Sound has no usable data chunk.' };
+  // wav() layout: RIFF header 0-11, `fmt ` chunk 12-35, `data` chunk from 36.
+  const patched = (b: Buffer, patch: (b: Buffer) => void) => (patch(b), b);
+
+  it('PNG header and size limits', () => {
+    expect(sniffAsset(patched(png(), (b) => b.write('IHDX', 12)))).toEqual({ ok: false, error: 'Bad PNG header.' });
+    expect(sniffAsset(png(0, 10))).toEqual(side);
+    expect(sniffAsset(png(1024, 1024))).toEqual({ ok: true, ext: 'png' });
+    expect(sniffAsset(png(1025, 1))).toEqual(side);
+  });
+
+  it('WAV rate, bit depth and format limits', () => {
+    expect(sniffAsset(wav({ rate: 8000 }))).toEqual({ ok: true, ext: 'wav' });
+    expect(sniffAsset(wav({ rate: 48000 }))).toEqual({ ok: true, ext: 'wav' });
+    expect(sniffAsset(wav({ rate: 7999 }))).toEqual(format);
+    expect(sniffAsset(wav({ rate: 48001 }))).toEqual(format);
+    expect(sniffAsset(wav({ bits: 8 }))).toEqual(format);
+    expect(sniffAsset(patched(wav(), (b) => b.writeUInt16LE(3, 20)))).toEqual(format);
+  });
+
+  it('WAV chunk walking', () => {
+    expect(sniffAsset(patched(wav(), (b) => b.writeUInt32LE(14, 16)))).toEqual(noData);
+    const list = Buffer.alloc(12); // id, size 3, 3 bytes of body, 1 pad byte
+    list.write('LIST', 0);
+    list.writeUInt32LE(3, 4);
+    const w = wav();
+    expect(sniffAsset(Buffer.concat([w.subarray(0, 36), list, w.subarray(36)]))).toEqual({ ok: true, ext: 'wav' });
+    expect(sniffAsset(patched(wav(), (b) => b.write('WAVX', 8)))).toEqual({
+      ok: false,
+      error: 'Only PNG pictures and WAV sounds are accepted.',
+    });
+    expect(sniffAsset(wav().subarray(0, 36))).toEqual(noData);
+  });
+});
+
 describe('countries', () => {
   const putCountry = (base: string, id: string, data: unknown) =>
     fetch(`${base}/api/library/countries/${id}`, {

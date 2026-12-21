@@ -19,6 +19,7 @@ import {
   type VictorySoundId,
 } from '../sim/game/Types';
 import { cleanCustomNations } from './CountryLibraryFormat';
+import { MAX_PLAYER_NAME_LEN, MAX_TEAM_NAME_LEN, sanitizeDisplayName } from './DisplayName';
 import { LIBRARY_ID_RE } from './LibraryApi';
 import { cleanMedia } from './TeamLibraryFormat';
 import type {
@@ -56,11 +57,11 @@ import type {
 } from '../sim/game/Types';
 import { WEAPONS } from '../sim/game/Weapons';
 
+export { MAX_PLAYER_NAME_LEN, MAX_TEAM_NAME_LEN, sanitizeDisplayName };
+
 export const MAX_WS_PAYLOAD_BYTES = 2_621_440;
 export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const ROOM_CODE_LENGTH = 6;
-export const MAX_PLAYER_NAME_LEN = 20;
-export const MAX_TEAM_NAME_LEN = 20;
 export const VERSION_MISMATCH_MESSAGE =
   'A new version of CountryBall Warfare is available. Reload the page to play online.';
 
@@ -607,22 +608,6 @@ function isNonEmptyBoundedId(v: unknown, maxLen = 64): v is string {
 
 function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
-}
-
-/**
- * Trim, strip control characters, and bound display names to 1..maxLen characters.
- */
-export function sanitizeDisplayName(
-  raw: unknown,
-  fallback: string,
-  maxLen = MAX_PLAYER_NAME_LEN,
-): string {
-  if (typeof raw !== 'string') return fallback;
-  const limit = Math.max(1, Math.floor(maxLen));
-  const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, '').trim();
-  if (cleaned.length === 0) return fallback;
-  const sliced = cleaned.slice(0, limit).trim();
-  return sliced.length > 0 ? sliced : fallback;
 }
 
 /**

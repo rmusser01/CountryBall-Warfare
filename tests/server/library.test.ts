@@ -253,6 +253,8 @@ describe('server library', () => {
     const maps = path.join(dir, 'maps');
     fs.writeFileSync(path.join(maps, 'm_bad.json'), JSON.stringify({ id: 'm_bad', savedAt: 1, savedBy: 'x', data: { name: 'x' } }));
     fs.copyFileSync(path.join(maps, 'm_good.json'), path.join(maps, 'm_twin.json'));
+    const huge = JSON.parse(fs.readFileSync(path.join(maps, 'm_good.json'), 'utf8'));
+    fs.writeFileSync(path.join(maps, 'm_huge.json'), JSON.stringify({ ...huge, id: 'm_huge', data: { ...huge.data, mapSize: 'huge' } }));
     fs.mkdirSync(path.join(dir, 'teams'));
     fs.writeFileSync(
       path.join(dir, 'teams', 'team_bad.json'),

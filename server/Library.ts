@@ -21,6 +21,7 @@ import {
   parseSavedTeam,
 } from '../src/net/TeamLibraryFormat';
 import { MAX_CBMAP_BYTES, parseCustomMapJson } from '../src/sim/editor/CustomMapFormat';
+import { MAP_SIZE_PRESETS } from '../src/sim/game/Types';
 
 export const MAX_LIBRARY_BODY_BYTES = MAX_CBMAP_BYTES + 16 * 1024;
 export const DEFAULT_MAX_LIBRARY_BYTES = 256 * 1024 * 1024;
@@ -94,6 +95,8 @@ function validLibraryData(kind: LibraryKind, data: unknown): boolean {
   const m = (data ?? {}) as Record<string, unknown>;
   return (
     [m.name, m.mapSize, m.biome].every((v) => typeof v === 'string') &&
+    // The lobby map list reads MAP_SIZE_PRESETS[mapSize].label, so an unknown size would break it.
+    Object.prototype.hasOwnProperty.call(MAP_SIZE_PRESETS, m.mapSize as string) &&
     [m.waterLevel, m.updatedAt].every((v) => typeof v === 'number') &&
     Array.isArray(m.spawns) &&
     (m.fortSlots === undefined || Array.isArray(m.fortSlots))

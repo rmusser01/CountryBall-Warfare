@@ -3,6 +3,7 @@ import { MatchEngine } from '../sim/game/MatchEngine';
 import {
   FIXED_DT,
   type BridgeShape,
+  type ConstructibleFortKind,
   type MatchView,
   type PlayerInput,
   type SimEvent,
@@ -54,6 +55,9 @@ export interface ActiveMatchSession {
   fireAirstrike(target: Vec3, sweepYaw: number): boolean;
   fireNapalmStrike(target: Vec3, sweepYaw: number): boolean;
   fireSuperStrike(target: Vec3): boolean;
+  fortBuild(slotId: string, building: ConstructibleFortKind): boolean;
+  fortUpgrade(buildingId: string): boolean;
+  fortRepair(buildingId: string): boolean;
   setLocalAim?(yaw: number, pitch: number): void;
   isCpuThinking?(): boolean;
   drainEvents?(): SimEvent[];
@@ -100,7 +104,16 @@ export class LocalMatchSession implements ActiveMatchSession {
       if (isCpu && (this.engine.phase === 'ACTING' || this.engine.phase === 'RETREAT')) {
         const cmd = this.cpuPlanner.tick(this.engine);
 
-        if (cmd.triggerSkip) {
+        if (cmd.fortAction) {
+          if (cmd.fortAction.action === 'build') {
+            this.engine.fortActionBuild(cmd.fortAction.slotId, cmd.fortAction.building);
+          } else if (cmd.fortAction.action === 'upgrade') {
+            this.engine.fortActionUpgrade(cmd.fortAction.buildingId);
+          } else if (cmd.fortAction.action === 'repair') {
+            this.engine.fortActionRepair(cmd.fortAction.buildingId);
+          }
+          this.engine.step(IDLE_INPUT, FIXED_DT);
+        } else if (cmd.triggerSkip) {
           this.engine.skipTurn();
         } else if (cmd.triggerAirstrike) {
           const fired =
@@ -218,6 +231,18 @@ export class LocalMatchSession implements ActiveMatchSession {
 
   fireSuperStrike(target: Vec3): boolean {
     return this.engine.fireSuperStrike(target);
+  }
+
+  fortBuild(slotId: string, building: ConstructibleFortKind): boolean {
+    return this.engine.fortActionBuild(slotId, building);
+  }
+
+  fortUpgrade(buildingId: string): boolean {
+    return this.engine.fortActionUpgrade(buildingId);
+  }
+
+  fortRepair(buildingId: string): boolean {
+    return this.engine.fortActionRepair(buildingId);
   }
 
   setLocalAim(yaw: number, pitch: number): void {
@@ -590,6 +615,39 @@ export class OnlineMatchSession implements ActiveMatchSession {
       kind: 'fire_super_strike',
       target: { x: target.x, y: target.y, z: target.z },
     });
+    return true;
+  }
+
+  private canSendFortAction(): boolean {
+    if (!this.remoteView.isLocalPlayerControllingTurn()) return false;
+    if (this.remoteView.phase !== 'ACTING') return false;
+    if (this.remoteView.activeTool !== null || this.remoteView.isCharging) return false;
+    if (
+      this.remoteView.selectedWeapon === 'shotgun' &&
+      this.remoteView.shotgunShotsLeft < WEAPONS.shotgun.shotsPerTurn
+    ) {
+      return false;
+    }
+    const forts = this.remoteView.forts;
+    if (forts === null || forts.fortActionUsedThisTurn) return false;
+    return true;
+  }
+
+  fortBuild(slotId: string, building: ConstructibleFortKind): boolean {
+    if (!this.canSendFortAction() || slotId.trim().length === 0) return false;
+    this.client.send({ type: 'action', kind: 'fort_build', slotId, building });
+    return true;
+  }
+
+  fortUpgrade(buildingId: string): boolean {
+    if (!this.canSendFortAction() || buildingId.trim().length === 0) return false;
+    this.client.send({ type: 'action', kind: 'fort_upgrade', buildingId });
+    return true;
+  }
+
+  fortRepair(buildingId: string): boolean {
+    if (!this.canSendFortAction() || buildingId.trim().length === 0) return false;
+    this.client.send({ type: 'action', kind: 'fort_repair', buildingId });
     return true;
   }
 

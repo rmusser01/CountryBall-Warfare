@@ -6,7 +6,7 @@
  * Emptying trash by hand (or cap eviction) lets a browser's old copy of a deleted map upload again.
  */
 
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import type http from 'node:http';
 import os from 'node:os';
@@ -344,14 +344,43 @@ function readBody(req: http.IncomingMessage, limit: number): Promise<Buffer | nu
   });
 }
 
+export interface LibraryAuthOptions {
+  readOnly?: boolean;
+  writeToken?: string;
+}
+
+function tokensEqual(a: string, b: string): boolean {
+  const ba = Buffer.from(a, 'utf8');
+  const bb = Buffer.from(b, 'utf8');
+  if (ba.length !== bb.length) return false;
+  return timingSafeEqual(ba, bb);
+}
+
+function isWriteAuthorized(req: http.IncomingMessage, auth?: LibraryAuthOptions): boolean {
+  const readOnly = Boolean(auth?.readOnly);
+  const writeToken = auth?.writeToken?.trim() ?? '';
+  if (!readOnly && !writeToken) return true;
+  if (!writeToken) return false;
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+    if (tokensEqual(authHeader.slice('Bearer '.length).trim(), writeToken)) return true;
+  }
+  const tokenHeader = req.headers['x-library-token'];
+  if (typeof tokenHeader === 'string' && tokensEqual(tokenHeader.trim(), writeToken)) {
+    return true;
+  }
+  return false;
+}
+
 export async function handleLibraryRequest(
   req: http.IncomingMessage,
   res: http.ServerResponse,
   store: LibraryStore,
   pathname: string,
+  auth?: LibraryAuthOptions,
 ): Promise<void> {
   try {
-    await route(req, res, store, pathname);
+    await route(req, res, store, pathname, auth);
   } catch (err) {
     console.error('Library error:', err);
     if (!res.headersSent) sendJson(res, 500, { error: 'Server library error.' });
@@ -364,13 +393,14 @@ async function route(
   res: http.ServerResponse,
   store: LibraryStore,
   pathname: string,
+  auth?: LibraryAuthOptions,
 ): Promise<void> {
   const method = req.method ?? 'GET';
   const rest = pathname.startsWith(`${LIBRARY_API_BASE}/`)
     ? pathname.slice(LIBRARY_API_BASE.length + 1).split('/')
     : [];
   const [kind = '', id, ...extra] = rest;
-  if (kind === 'assets') return routeAsset(req, res, store, method, id, extra);
+  if (kind === 'assets') return routeAsset(req, res, store, method, id, extra, auth);
   if (!store.isKind(kind) || extra.length > 0 || id === '') {
     req.resume();
     return sendJson(res, 404, { error: 'Not found.' });
@@ -382,12 +412,17 @@ async function route(
       return sendJson(res, 405, { error: 'Method not allowed.' });
     }
     const [items, trashedIds] = await Promise.all([store.list(kind), store.trashedIds(kind)]);
-    return sendJson(res, 200, { items, trashedIds });
+    const publicReadOnly = Boolean(auth?.readOnly || auth?.writeToken?.trim());
+    return sendJson(res, 200, publicReadOnly ? { items, trashedIds, readOnly: true } : { items, trashedIds });
   }
 
   if (method !== 'PUT' && method !== 'DELETE') {
     req.resume();
     return sendJson(res, 405, { error: 'Method not allowed.' });
+  }
+  if (!isWriteAuthorized(req, auth)) {
+    req.resume();
+    return sendJson(res, 403, { error: 'Server library is read-only.' });
   }
   if (!LIBRARY_ID_RE.test(id) || (kind === 'countries' && method === 'PUT' && !COUNTRY_ID_RE.test(id))) {
     req.resume();
@@ -430,12 +465,17 @@ async function routeAsset(
   method: string,
   id: string | undefined,
   extra: string[],
+  auth?: LibraryAuthOptions,
 ): Promise<void> {
   if (extra.length > 0) {
     req.resume();
     return sendJson(res, 404, { error: 'Not found.' });
   }
   if (id === undefined && method === 'POST') {
+    if (!isWriteAuthorized(req, auth)) {
+      req.resume();
+      return sendJson(res, 403, { error: 'Server library is read-only.' });
+    }
     const raw = await readBody(req, MAX_ASSET_BYTES);
     if (raw === null) return sendJson(res, 413, { error: 'File too large.' });
     const r = await store.putAsset(raw);

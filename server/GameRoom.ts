@@ -29,6 +29,7 @@ import {
   parseCustomMapJson,
   type CustomMapData,
 } from '../src/sim/editor/CustomMapFormat';
+import { validateCustomFortSlots } from '../src/sim/editor/FortSlotGraph';
 import { DEFAULT_FOG_VISION_RADIUS } from '../src/sim/game/FogOfWar';
 import { MatchEngine } from '../src/sim/game/MatchEngine';
 import { customNationId, isCustomNationId } from '../src/sim/game/Roster';
@@ -95,6 +96,13 @@ const IMMEDIATE_EVENT_TYPES = new Set<SimEvent['type']>([
   'OBELISK_SLAM',
   'BOMB_EMBEDDED',
   'NUKE_DETONATED',
+  'FORT_BUILDING_BUILT',
+  'FORT_BUILDING_REPAIRED',
+  'FORT_BUILDING_COLLAPSED',
+  'FORT_KEEP_DESTROYED',
+  'FORT_TURRET_FIRE',
+  'FORT_DEPOT_RESUPPLY',
+  'FORT_WONDER_TICK',
 ]);
 
 interface RoomPlayer {
@@ -245,6 +253,8 @@ export class GameRoom {
   private closed = false;
 
   private configSummary: RoomConfigSummary = {
+    gameMode: 'classic',
+    fortTemplate: 'twin_citadels',
     preset: DEFAULT_ISLAND_PRESET,
     biome: 'temperate',
     mapSize: 'small',
@@ -782,6 +792,22 @@ export class GameRoom {
       this.teamSlots = nextSlots;
     }
 
+    if (patch.gameMode !== undefined) {
+      this.configSummary.gameMode = patch.gameMode;
+      if (
+        patch.gameMode === 'forts' &&
+        this.customMapSummary !== null &&
+        (this.customMapSummary.fortTeamCount ?? 0) < 2
+      ) {
+        this.customGrid = null;
+        this.customMapData = null;
+        this.customMapSummary = null;
+      }
+    }
+    if (patch.fortTemplate !== undefined) {
+      this.configSummary.fortTemplate = patch.fortTemplate;
+    }
+
     if (this.customMapSummary === null) {
       if (patch.preset !== undefined) this.configSummary.preset = patch.preset;
       if (patch.biome !== undefined) this.configSummary.biome = patch.biome;
@@ -854,6 +880,12 @@ export class GameRoom {
       return;
     }
 
+    const fortTeamCount =
+      parsed.map.fortSlots && parsed.map.fortSlots.length > 0
+        ? validateCustomFortSlots(parsed.map.fortSlots, parsed.grid, parsed.map.waterLevel)
+            .teamCount
+        : 0;
+
     this.customGrid = parsed.grid;
     this.customMapData = parsed.map;
     this.customMapSummary = {
@@ -863,7 +895,11 @@ export class GameRoom {
       waterLevel: parsed.map.waterLevel,
       spawnCount: parsed.map.spawns.length,
       byteSize: Buffer.byteLength(mapJson, 'utf8'),
+      fortTeamCount,
     };
+    if (this.configSummary.gameMode === 'forts' && fortTeamCount < 2) {
+      this.configSummary.gameMode = 'classic';
+    }
     this.configSummary.biome = parsed.map.biome;
     this.configSummary.mapSize = parsed.map.mapSize;
 
@@ -1156,16 +1192,43 @@ export class GameRoom {
       return;
     }
 
+    if (this.configSummary.gameMode === 'forts' && this.customMapSummary !== null) {
+      const fortTeamCount = this.customMapSummary.fortTeamCount ?? 0;
+      if (fortTeamCount < this.teamSlots.length) {
+        sendJson(host.socket, {
+          type: 'error',
+          code: 'INVALID_CONFIG',
+          message: `This custom Fort map supports up to ${fortTeamCount} teams — remove extra teams or switch to Classic`,
+        });
+        return;
+      }
+    }
+
     const isCustom = this.customGrid !== null && this.customMapData !== null;
+    const isCustomForts =
+      isCustom &&
+      this.configSummary.gameMode === 'forts' &&
+      Array.isArray(this.customMapData!.fortSlots) &&
+      this.customMapData!.fortSlots.length > 0;
     const matchConfig: MatchConfig = {
       seed: this.configSummary.seed,
       preset: this.configSummary.preset,
       biome: isCustom ? this.customMapData!.biome : this.configSummary.biome,
+      gameMode: isCustom ? (isCustomForts ? 'forts' : 'classic') : this.configSummary.gameMode,
+      fortTemplate: this.configSummary.fortTemplate,
       mapSize: isCustom ? this.customMapData!.mapSize : this.configSummary.mapSize,
       ...(isCustom
         ? {
             customWaterLevel: this.customMapData!.waterLevel,
             customSpawns: this.customMapData!.spawns.map((s) => ({ ...s })),
+            ...(isCustomForts
+              ? {
+                  customFortSlots: this.customMapData!.fortSlots!.map((s) => ({
+                    ...s,
+                    neighbors: s.neighbors.slice(),
+                  })),
+                }
+              : {}),
             customMapId: this.customMapData!.id,
             customMapName: this.customMapData!.name,
           }
@@ -1226,24 +1289,25 @@ export class GameRoom {
     this.status = 'PLAYING';
     this.broadcastRoomState();
 
-    const terrainInit: MatchTerrainInit = isCustom
-      ? this.buildRleTerrainInit(this.engine.grid)
-      : {
-          kind: 'procedural',
-          seed: matchConfig.seed,
-          preset: matchConfig.preset,
-          biome: matchConfig.biome,
-          mapSize: matchConfig.mapSize ?? 'small',
-          waterLevel: this.engine.waterLevel,
-          ...(this.engine.resolvedCountryMap
-            ? {
-                countryMap: {
-                  layout: this.engine.resolvedCountryMap.layout,
-                  countries: this.engine.resolvedCountryMap.countries.slice(),
-                },
-              }
-            : {}),
-        };
+    const terrainInit: MatchTerrainInit =
+      isCustom || matchConfig.gameMode === 'forts'
+        ? this.buildRleTerrainInit(this.engine.grid)
+        : {
+            kind: 'procedural',
+            seed: matchConfig.seed,
+            preset: matchConfig.preset,
+            biome: matchConfig.biome,
+            mapSize: matchConfig.mapSize ?? 'small',
+            waterLevel: this.engine.waterLevel,
+            ...(this.engine.resolvedCountryMap
+              ? {
+                  countryMap: {
+                    layout: this.engine.resolvedCountryMap.layout,
+                    countries: this.engine.resolvedCountryMap.countries.slice(),
+                  },
+                }
+              : {}),
+          };
 
     for (const p of this.players.values()) {
       if (p.connected && p.teamIndex !== null) {
@@ -1426,6 +1490,21 @@ export class GameRoom {
         }
         break;
       }
+      case 'fort_build':
+        if (this.engine.fortActionBuild(action.slotId, action.building)) {
+          this.forceImmediateBroadcast = true;
+        }
+        break;
+      case 'fort_upgrade':
+        if (this.engine.fortActionUpgrade(action.buildingId)) {
+          this.forceImmediateBroadcast = true;
+        }
+        break;
+      case 'fort_repair':
+        if (this.engine.fortActionRepair(action.buildingId)) {
+          this.forceImmediateBroadcast = true;
+        }
+        break;
     }
   }
 
@@ -1479,7 +1558,20 @@ export class GameRoom {
 
     if (isCpu && (engine.phase === 'ACTING' || engine.phase === 'RETREAT')) {
       const cmd = this.cpuPlanner.tick(engine);
-      if (cmd.triggerSkip) {
+      if (cmd.fortAction) {
+        let executed = false;
+        if (cmd.fortAction.action === 'build') {
+          executed = engine.fortActionBuild(cmd.fortAction.slotId, cmd.fortAction.building);
+        } else if (cmd.fortAction.action === 'upgrade') {
+          executed = engine.fortActionUpgrade(cmd.fortAction.buildingId);
+        } else if (cmd.fortAction.action === 'repair') {
+          executed = engine.fortActionRepair(cmd.fortAction.buildingId);
+        }
+        if (executed) {
+          this.forceImmediateBroadcast = true;
+        }
+        engine.step(IDLE_INPUT, FIXED_DT);
+      } else if (cmd.triggerSkip) {
         engine.skipTurn();
       } else if (cmd.triggerAirstrike) {
         const fired =
@@ -1704,11 +1796,15 @@ export class GameRoom {
     terrain: MatchTerrainInit,
   ): void {
     if (!this.engine) return;
+    // Spec §6.1: Strip customFortSlots before sending match_init so enemy Keep/Slot
+    // coordinates never leak across the wire ahead of Fog of War.
+    const clientConfig: MatchConfig = { ...this.engine.config };
+    delete clientConfig.customFortSlots;
     sendJson(player.socket, {
       type: 'match_init',
       snapshotTick: this.tick,
       localTeamIndex: teamIndex,
-      config: this.engine.config,
+      config: clientConfig,
       terrain,
       snapshot: buildTeamSnapshot(this.engine, teamIndex),
       fogRle: encodeFogGridRle(this.engine.fog, teamIndex),

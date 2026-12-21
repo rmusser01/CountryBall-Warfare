@@ -883,3 +883,351 @@ describe('Wave 4 disaster Fog filtering', () => {
     ]);
   });
 });
+
+describe('Forts Mode FogFilter redaction', () => {
+  function makeFortsEngine(fogOfWar = true): MatchEngine {
+    const config: MatchConfig = {
+      seed: 'forts-fog-test',
+      preset: 'shattered_archipelago',
+      biome: 'temperate',
+      gameMode: 'forts',
+      fortTemplate: 'siege_causeway',
+      mapSize: 'small',
+      turnSeconds: 45,
+      suddenDeathRound: 0,
+      suddenDeathOneHp: false,
+      crateIntervalTurns: 0,
+      fogOfWar,
+      fogVisionRadius: 18,
+      teams: [
+        {
+          name: 'Red',
+          color: '#e63946',
+          isCpu: false,
+          cpuDifficulty: 'normal',
+          nations: ['poland'],
+        },
+        {
+          name: 'Blue',
+          color: '#3a86ff',
+          isCpu: false,
+          cpuDifficulty: 'normal',
+          nations: ['uk'],
+        },
+      ],
+    };
+    const engine = new MatchEngine(config);
+    for (let i = 0; i < 120 && engine.phase !== 'ACTING'; i++) {
+      engine.step(
+        { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false },
+        FIXED_DT,
+      );
+    }
+    return engine;
+  }
+
+  it('returns forts: null in Classic mode and redacts hidden enemy buildings, slots, cooldowns, and tiers under Fog', () => {
+    const classicEngine = makeFogEngine(true);
+    expect(buildTeamSnapshot(classicEngine, 0).forts).toBeNull();
+
+    const engine = makeFortsEngine(true);
+    expect(engine.forts).not.toBeNull();
+
+    // Let Team 1 build a Watchtower and a Depot on their own slots, and set Team 1 repair cooldown
+    engine.activeTeamIndex = 1;
+    engine.activeUnitId = engine.units.find((u) => u.teamIndex === 1)!.id;
+    const t1Slots = engine.forts!.slots.filter(
+      (s) => s.ownerTeamIndex === 1 && !s.isKeep && s.connectedTeams.includes(1),
+    );
+    expect(t1Slots.length).toBeGreaterThanOrEqual(2);
+    expect(engine.fortActionBuild(t1Slots[0].id, 'watchtower')).toBe(true);
+
+    // Reset fortActionUsedThisTurn via internal FortSystem to simulate a second turn build + repair cooldown
+    const fortSys = (engine as unknown as {
+      fortSystem: {
+        onTurnStart: (t: number, r: () => number, a: Record<string, number>) => void;
+      };
+    }).fortSystem;
+    fortSys.onTurnStart(1, () => 0.5, engine.teams[1].ammo);
+    expect(engine.fortActionBuild(t1Slots[1].id, 'depot')).toBe(true);
+
+    // Damage Team 1 Keep and repair it on a subsequent turn so Team 1 has repairCooldown > 0
+    const t1KeepRef = engine.forts!.buildings.find((b) => b.teamIndex === 1 && b.kind === 'keep')!;
+    const rawKeep = (engine as unknown as {
+      fortSystem: { buildingMap: Map<string, { state: { hp: number } }> };
+    }).fortSystem.buildingMap.get(t1KeepRef.id)!;
+    rawKeep.state.hp = 200;
+    fortSys.onTurnStart(1, () => 0.5, engine.teams[1].ammo);
+    expect(engine.fortActionRepair(t1KeepRef.id)).toBe(true);
+    expect(engine.forts!.repairCooldownByTeam[1]).toBeGreaterThan(0);
+
+    // Build a Wonder on a 3rd connected Team 1 slot (if available) to verify global Wonder reveal!
+    const t1ThirdSlot = engine.forts!.slots.find(
+      (s) =>
+        s.ownerTeamIndex === 1 &&
+        !s.isKeep &&
+        s.buildingId === null &&
+        s.connectedTeams.includes(1),
+    );
+    expect(t1ThirdSlot).toBeDefined();
+    fortSys.onTurnStart(1, () => 0.5, engine.teams[1].ammo);
+    expect(engine.fortActionBuild(t1ThirdSlot!.id, 'wonder')).toBe(true);
+
+    // Verify Team 1 has unlocked tiers and fortActionUsedThisTurn === true on Team 1's turn
+    expect(engine.forts!.unlockedTiersByTeam[1].length).toBeGreaterThan(0);
+    expect(engine.forts!.fortActionUsedThisTurn).toBe(true);
+
+    // Snapshot for viewer Team 0 while Team 1 is active under Fog
+    const snap0 = buildTeamSnapshot(engine, 0);
+    expect(snap0.forts).not.toBeNull();
+    const forts0 = snap0.forts!;
+
+    // Team 0 sees all its own buildings
+    expect(forts0.buildings.some((b) => b.teamIndex === 0 && b.kind === 'keep')).toBe(true);
+    // Team 1's alive connected Wonder IS globally revealed!
+    const visibleEnemyWonder = forts0.buildings.find(
+      (b) => b.teamIndex === 1 && b.kind === 'wonder',
+    );
+    expect(visibleEnemyWonder).toBeDefined();
+    // Team 1's Keep and Depot are outside Team 0's Fog vision and MUST NOT be leaked
+    const t1Keep = engine.forts!.buildings.find((b) => b.teamIndex === 1 && b.kind === 'keep')!;
+    expect(engine.fog.isPointVisible(0, t1Keep.pos)).toBe(false);
+    expect(forts0.buildings.some((b) => b.id === t1Keep.id)).toBe(false);
+
+    const t1Depot = engine.forts!.buildings.find((b) => b.teamIndex === 1 && b.kind === 'depot')!;
+    expect(engine.fog.isPointVisible(0, t1Depot.pos)).toBe(false);
+    expect(forts0.buildings.some((b) => b.id === t1Depot.id)).toBe(false);
+    // Unspotted enemy home slot is omitted completely
+    expect(forts0.slots.some((s) => s.id === t1Depot.slotId)).toBe(false);
+
+    // Cooldowns, unlocked tiers, and opponent fortActionUsedThisTurn are redacted
+    expect(forts0.repairCooldownByTeam[0]).toBeGreaterThanOrEqual(0);
+    expect(forts0.repairCooldownByTeam[1]).toBe(-1);
+    expect(forts0.unlockedTiersByTeam[1]).toEqual([]);
+    expect(forts0.fortActionUsedThisTurn).toBe(false);
+    // Wonder turns left IS globally revealed
+    expect(forts0.wonderTurnsLeftByTeam[1]).toBe(engine.forts!.wonderTurnsLeftByTeam[1]);
+
+    // Neutral slots are included, with unspotted enemy occupancy/connectedTeams stripped
+    const neutralSlots = forts0.slots.filter((s) => s.ownerTeamIndex === null);
+    expect(neutralSlots.length).toBeGreaterThan(0);
+    for (const ns of neutralSlots) {
+      if (ns.buildingId === null) {
+        expect(ns.connectedTeams.every((t) => t === 0)).toBe(true);
+      }
+    }
+
+    // Explicitly verify unspotted neutral slot redacts buildingId, connectedTeams, ruinCooldown, and destroyed
+    const fortSystemInternal = (engine as unknown as {
+      fortSystem: {
+        slots: Array<{
+          id: string;
+          ownerTeamIndex: number | null;
+          buildingId: string | null;
+          connectedTeams: number[];
+          ruinCooldown: number;
+          destroyed: boolean;
+          x: number;
+          y: number;
+          z: number;
+        }>;
+        buildingMap: Map<string, { state: { alive: boolean; isolated: boolean; pos: { x: number; y: number; z: number } } }>;
+      };
+    }).fortSystem;
+
+    const hiddenNeutral = fortSystemInternal.slots.find(
+      (s) => s.ownerTeamIndex === null && !engine.fog.isPointVisible(0, { x: s.x, y: s.y, z: s.z }),
+    );
+    expect(hiddenNeutral).toBeDefined();
+    hiddenNeutral!.buildingId = 'b_unspotted_enemy_neutral';
+    hiddenNeutral!.connectedTeams = [0, 1, 2];
+    hiddenNeutral!.ruinCooldown = 2;
+    hiddenNeutral!.destroyed = true;
+    const neutralSnap = buildTeamSnapshot(engine, 0);
+    const redactedNeutral = neutralSnap.forts!.slots.find((s) => s.id === hiddenNeutral!.id)!;
+    expect(redactedNeutral.buildingId).toBeNull();
+    expect(redactedNeutral.connectedTeams).toEqual([0]);
+    expect(redactedNeutral.ruinCooldown).toBe(0);
+    expect(redactedNeutral.destroyed).toBe(false);
+    hiddenNeutral!.buildingId = null;
+    hiddenNeutral!.connectedTeams = [];
+    hiddenNeutral!.ruinCooldown = 0;
+    hiddenNeutral!.destroyed = false;
+
+    // Slot holding a visible building (Team 1 Wonder) MUST strip unspotted 3rd-party team indices from connectedTeams
+    const wonderSlot = fortSystemInternal.slots.find((s) => s.id === visibleEnemyWonder!.slotId)!;
+    const prevWonderConn = wonderSlot.connectedTeams.slice();
+    wonderSlot.connectedTeams = [0, 1, 2];
+    const wonderConnSnap = buildTeamSnapshot(engine, 0);
+    const redactedWonderSlot = wonderConnSnap.forts!.slots.find((s) => s.id === wonderSlot.id)!;
+    expect(redactedWonderSlot.buildingId).toBe(visibleEnemyWonder!.id);
+    expect(redactedWonderSlot.connectedTeams).toEqual([0, 1]);
+    wonderSlot.connectedTeams = prevWonderConn;
+
+    // Isolated unspotted enemy Wonder MUST stay hidden under Fog!
+    const rawWonder = fortSystemInternal.buildingMap.get(visibleEnemyWonder!.id)!;
+    rawWonder.state.isolated = true;
+    engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
+    expect(engine.fog.isPointVisible(0, rawWonder.state.pos)).toBe(false);
+    const isolatedWonderSnap = buildTeamSnapshot(engine, 0);
+    expect(isolatedWonderSnap.forts!.buildings.some((b) => b.id === visibleEnemyWonder!.id)).toBe(
+      false,
+    );
+    rawWonder.state.isolated = false;
+
+    // Historical collapsed (!alive) enemy building MUST be excluded under Fog even if its position is visible
+    const t0Unit = engine.units.find((u) => u.teamIndex === 0)!;
+    const rawDepot = fortSystemInternal.buildingMap.get(t1Depot.id)!;
+    const prevDepotPos = { ...rawDepot.state.pos };
+    rawDepot.state.pos = { ...t0Unit.pos };
+    rawDepot.state.alive = false;
+    expect(engine.fog.isPointVisible(0, rawDepot.state.pos)).toBe(true);
+    const deadEnemySnap = buildTeamSnapshot(engine, 0);
+    expect(deadEnemySnap.forts!.buildings.some((b) => b.id === t1Depot.id)).toBe(false);
+    rawDepot.state.pos = prevDepotPos;
+    rawDepot.state.alive = true;
+
+    // Passes wire validation
+    expect(
+      parseServerMessage(JSON.stringify({ type: 'match_tick', tick: 5, snapshot: snap0, events: [] }))
+        .ok,
+    ).toBe(true);
+
+    // When MATCH_OVER, everything is revealed
+    engine.phase = 'MATCH_OVER';
+    const overSnap = buildTeamSnapshot(engine, 0);
+    expect(overSnap.forts!.buildings).toHaveLength(engine.forts!.buildings.length);
+    expect(overSnap.forts!.repairCooldownByTeam[1]).toBe(engine.forts!.repairCooldownByTeam[1]);
+    expect(overSnap.forts!.unlockedTiersByTeam[1]).toEqual(engine.forts!.unlockedTiersByTeam[1]);
+  });
+
+  it('honors ProjectileState.ownerTeamIndex for turret shells and gates all 8 FORT_* events under Fog', () => {
+    const engine = makeFogEngine(true);
+    engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
+
+    const visiblePos = { x: 26, y: 17, z: 25 };
+    const hiddenPos = { x: 100, y: 17, z: 100 };
+
+    // Turret shell owned by Team 0 (ownerId is a building ID, not a unit ID!) at a hidden position -> visible to Team 0
+    // Turret shell owned by Team 1 at a hidden position -> hidden from Team 0
+    engine.projectiles.push(
+      {
+        id: 'turret_shell_own',
+        weaponId: 'bazooka',
+        ownerId: 'b_turret_t0',
+        ownerTeamIndex: 0,
+        isTurretShell: true,
+        pos: { ...hiddenPos },
+        vel: { x: 1, y: 0, z: 0 },
+        fuse: 5,
+        age: 0.1,
+        bounces: false,
+        windFactor: 0,
+        blastRadius: 2.6,
+        maxDamage: 20,
+      },
+      {
+        id: 'turret_shell_enemy_hidden',
+        weaponId: 'bazooka',
+        ownerId: 'b_turret_t1',
+        ownerTeamIndex: 1,
+        isTurretShell: true,
+        pos: { ...hiddenPos },
+        vel: { x: -1, y: 0, z: 0 },
+        fuse: 5,
+        age: 0.1,
+        bounces: false,
+        windFactor: 0,
+        blastRadius: 2.6,
+        maxDamage: 20,
+      },
+    );
+
+    const snap0 = buildTeamSnapshot(engine, 0);
+    expect(snap0.projectiles.map((p) => p.id)).toEqual(['turret_shell_own']);
+
+    const events: SimEvent[] = [
+      { type: 'FORT_KEEP_DESTROYED', teamIndex: 1, pos: { ...hiddenPos } }, // global -> keep
+      { type: 'FORT_WONDER_TICK', teamIndex: 1, turnsLeft: 2, pos: { ...hiddenPos } }, // global -> keep
+      { type: 'FORT_DEPOT_RESUPPLY', teamIndex: 0, weaponIds: ['cluster'], pos: { ...hiddenPos } }, // own -> keep
+      { type: 'FORT_DEPOT_RESUPPLY', teamIndex: 1, weaponIds: ['cluster'], pos: { ...visiblePos } }, // enemy even at visible pos -> drop!
+      {
+        type: 'FORT_BUILDING_BUILT',
+        buildingId: 'b_e1',
+        slotId: 's_e1',
+        kind: 'turret',
+        teamIndex: 1,
+        level: 1,
+        pos: { ...hiddenPos },
+      }, // enemy hidden -> drop
+      {
+        type: 'FORT_BUILDING_BUILT',
+        buildingId: 'b_e2',
+        slotId: 's_e2',
+        kind: 'turret',
+        teamIndex: 1,
+        level: 1,
+        pos: { ...visiblePos },
+      }, // enemy visible -> keep
+      {
+        type: 'FORT_BUILDING_REPAIRED',
+        buildingId: 'b_e1',
+        teamIndex: 1,
+        hpRestored: 40,
+        pos: { ...hiddenPos },
+      }, // enemy hidden -> drop
+      {
+        type: 'FORT_BUILDING_DAMAGED',
+        buildingId: 'b_e1',
+        teamIndex: 1,
+        damage: 25,
+        hp: 95,
+        maxHp: 120,
+        pos: { ...hiddenPos },
+      }, // enemy hidden -> drop
+      {
+        type: 'FORT_BUILDING_COLLAPSED',
+        buildingId: 'b_e1',
+        slotId: 's_e1',
+        kind: 'turret',
+        teamIndex: 1,
+        pos: { ...hiddenPos },
+      }, // enemy hidden -> drop
+      {
+        type: 'FORT_BUILDING_REPAIRED',
+        buildingId: 'b_o1',
+        teamIndex: 0,
+        hpRestored: 50,
+        pos: { ...hiddenPos },
+      }, // own -> keep
+      {
+        type: 'FORT_TURRET_FIRE',
+        buildingId: 'b_t1',
+        teamIndex: 1,
+        from: { ...hiddenPos },
+        targetPos: { x: 95, y: 17, z: 95 },
+      }, // both endpoints hidden -> drop
+      {
+        type: 'FORT_TURRET_FIRE',
+        buildingId: 'b_t2',
+        teamIndex: 1,
+        from: { ...hiddenPos },
+        targetPos: { ...visiblePos },
+      }, // target visible -> keep
+    ];
+
+    const filtered = filterTeamEvents(engine, events, 0);
+    expect(
+      filtered.map(
+        (e) => `${e.type}:${'buildingId' in e ? e.buildingId : 'teamIndex' in e ? e.teamIndex : ''}`,
+      ),
+    ).toEqual([
+      'FORT_KEEP_DESTROYED:1',
+      'FORT_WONDER_TICK:1',
+      'FORT_DEPOT_RESUPPLY:0',
+      'FORT_BUILDING_BUILT:b_e2',
+      'FORT_BUILDING_REPAIRED:b_o1',
+      'FORT_TURRET_FIRE:b_t2',
+    ]);
+  });
+});

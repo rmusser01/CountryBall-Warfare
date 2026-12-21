@@ -1,0 +1,13 @@
+node_modules
+.git
+.worktrees
+.vite
+dist
+dist-server
+tests
+docs
+backlog
+deploy
+*.log
+.env
+.env.*

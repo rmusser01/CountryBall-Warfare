@@ -614,6 +614,111 @@ describe('SoundEngine', () => {
 
     sound.dispose();
   });
+
+  it('synthesizes all 8 FORT_* events, scales Wonder bell pitch by urgency, throttles damage crunch, and safely no-ops', () => {
+    const { MockAudioContext, state } = createMockAudioContextClass();
+    (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
+
+    const sound = new SoundEngine();
+    sound.unlock();
+
+    const fortEvents: SimEvent[] = [
+      { type: 'FORT_BUILDING_BUILT', buildingId: 'b1', slotId: 's1', kind: 'watchtower', teamIndex: 0, level: 1, pos: { x: 40, y: 15, z: 40 } },
+      { type: 'FORT_BUILDING_REPAIRED', buildingId: 'b1', teamIndex: 0, hpRestored: 36, pos: { x: 40, y: 15, z: 40 } },
+      { type: 'FORT_BUILDING_DAMAGED', buildingId: 'b1', teamIndex: 0, damage: 25, hp: 95, maxHp: 120, pos: { x: 40, y: 15, z: 40 } },
+      { type: 'FORT_BUILDING_COLLAPSED', buildingId: 'b1', slotId: 's1', kind: 'watchtower', teamIndex: 0, pos: { x: 40, y: 15, z: 40 } },
+      { type: 'FORT_KEEP_DESTROYED', teamIndex: 1, pos: { x: 80, y: 15, z: 80 } },
+      { type: 'FORT_TURRET_FIRE', buildingId: 'b2', teamIndex: 0, from: { x: 45, y: 20, z: 40 }, targetPos: { x: 75, y: 16, z: 40 } },
+      { type: 'FORT_DEPOT_RESUPPLY', teamIndex: 0, weaponIds: ['cluster'], pos: { x: 42, y: 15, z: 40 } },
+      { type: 'FORT_WONDER_TICK', teamIndex: 0, turnsLeft: 3, pos: { x: 50, y: 25, z: 40 } },
+    ];
+
+    for (const ev of fortEvents) {
+      const before = state.oscillators.length + state.bufferSources.length;
+      expect(() => sound.handleEvents([ev])).not.toThrow();
+      const after = state.oscillators.length + state.bufferSources.length;
+      expect(after).toBeGreaterThan(before);
+    }
+
+    // FORT_WONDER_TICK pitch rises as turnsLeft drops (3 -> 0)
+    const randSpy = vi.spyOn(Math, 'random').mockReturnValue(0.5); // neutral jitter = 1.0
+    const oscBeforeT3 = state.oscillators.length;
+    sound.handleEvents([{ type: 'FORT_WONDER_TICK', teamIndex: 0, turnsLeft: 3, pos: { x: 50, y: 25, z: 40 } }]);
+    const freqT3 = state.oscillators[oscBeforeT3].frequency.setValueAtTime.mock.calls[0][0] as number;
+
+    const oscBeforeT0 = state.oscillators.length;
+    sound.handleEvents([{ type: 'FORT_WONDER_TICK', teamIndex: 0, turnsLeft: 0, pos: { x: 50, y: 25, z: 40 } }]);
+    const freqT0 = state.oscillators[oscBeforeT0].frequency.setValueAtTime.mock.calls[0][0] as number;
+    expect(freqT0).toBeGreaterThan(freqT3);
+    randSpy.mockRestore();
+
+    // FORT_BUILDING_DAMAGED throttling (~0.14s cooldown)
+    state.currentTime += 1.0;
+    const dmgBefore = state.oscillators.length + state.bufferSources.length;
+    sound.handleEvents([
+      { type: 'FORT_BUILDING_DAMAGED', buildingId: 'b1', teamIndex: 0, damage: 15, hp: 80, maxHp: 120, pos: { x: 40, y: 15, z: 40 } },
+    ]);
+    const dmgAfterFirst = state.oscillators.length + state.bufferSources.length;
+    expect(dmgAfterFirst).toBeGreaterThan(dmgBefore);
+
+    state.currentTime += 0.05;
+    sound.handleEvents([
+      { type: 'FORT_BUILDING_DAMAGED', buildingId: 'b1', teamIndex: 0, damage: 15, hp: 65, maxHp: 120, pos: { x: 40, y: 15, z: 40 } },
+    ]);
+    expect(state.oscillators.length + state.bufferSources.length).toBe(dmgAfterFirst);
+
+    state.currentTime += 0.15;
+    sound.handleEvents([
+      { type: 'FORT_BUILDING_DAMAGED', buildingId: 'b1', teamIndex: 0, damage: 15, hp: 50, maxHp: 120, pos: { x: 40, y: 15, z: 40 } },
+    ]);
+    expect(state.oscillators.length + state.bufferSources.length).toBeGreaterThan(dmgAfterFirst);
+
+    // Muted safely no-ops
+    sound.setMuted(true);
+    const mutedBefore = state.oscillators.length + state.bufferSources.length;
+    expect(() => sound.handleEvents(fortEvents)).not.toThrow();
+    expect(state.oscillators.length + state.bufferSources.length).toBe(mutedBefore);
+
+    // Disposed safely no-ops
+    sound.dispose();
+    expect(() => sound.handleEvents(fortEvents)).not.toThrow();
+
+    // Unavailable AudioContext safely no-ops
+    delete (globalThis as Record<string, unknown>).AudioContext;
+    const headless = new SoundEngine();
+    expect(() => headless.handleEvents(fortEvents)).not.toThrow();
+    headless.dispose();
+  });
+
+  it('deduplicates Keep collapse SFX when FORT_BUILDING_COLLAPSED (kind: keep) and FORT_KEEP_DESTROYED arrive in one batch', () => {
+    const { MockAudioContext, state } = createMockAudioContextClass();
+    (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
+
+    const sound = new SoundEngine();
+    sound.unlock();
+
+    const beforeKeepOnly = state.oscillators.length + state.bufferSources.length;
+    sound.handleEvents([{ type: 'FORT_KEEP_DESTROYED', teamIndex: 1, pos: { x: 80, y: 15, z: 80 } }]);
+    const keepOnlyVoices = state.oscillators.length + state.bufferSources.length - beforeKeepOnly;
+    expect(keepOnlyVoices).toBeGreaterThan(0);
+
+    const beforeBatch = state.oscillators.length + state.bufferSources.length;
+    sound.handleEvents([
+      {
+        type: 'FORT_BUILDING_COLLAPSED',
+        buildingId: 'b_keep_1',
+        slotId: 's_keep_1',
+        kind: 'keep',
+        teamIndex: 1,
+        pos: { x: 80, y: 15, z: 80 },
+      },
+      { type: 'FORT_KEEP_DESTROYED', teamIndex: 1, pos: { x: 80, y: 15, z: 80 } },
+    ]);
+    const batchVoices = state.oscillators.length + state.bufferSources.length - beforeBatch;
+    expect(batchVoices).toBe(keepOnlyVoices);
+
+    sound.dispose();
+  });
 });
 
 describe('SoundEngine team sounds', () => {

@@ -153,6 +153,7 @@ function makeSnapshot(overrides: Partial<FilteredMatchSnapshot> = {}): FilteredM
     gasClouds: [],
     critters: [],
     disasters: [],
+    forts: null,
     activeTeamIndex: 0,
     activeUnitId: 't0_u0',
     turnTimer: 40,
@@ -1190,6 +1191,8 @@ describe('NetworkClient', () => {
       status: 'PLAYING',
       hostPlayerId: 'p1',
       configSummary: {
+        gameMode: 'classic',
+        fortTemplate: 'twin_citadels',
         preset: 'shattered_archipelago',
         biome: 'temperate',
         mapSize: 'small',
@@ -1710,6 +1713,158 @@ describe('LocalMatchSession', () => {
     view.applyMatchInit(makeRleMatchInit(grid, makeSnapshot({ disasters: [] }), { snapshotTick: 0 }));
     expect(view.activeDisasters).toHaveLength(0);
     expect(view.getDisasterFocusPoint()).toBeNull();
+  });
+
+  it('clones and syncs snapshot.forts, resets on match_init, and tracks FORT_TURRET_FIRE focus during RESOLVING', () => {
+    const grid = makeFlatGrid(64, 32, 64, 12);
+    const view = new RemoteMatchView();
+    const fortsInput = {
+      slots: [
+        {
+          id: 't0_keep',
+          x: 20,
+          y: 12,
+          z: 20,
+          ownerTeamIndex: 0,
+          isKeep: true,
+          neighbors: ['t0_s1'],
+          ruinCooldown: 0,
+          destroyed: false,
+          buildingId: 'b_keep_0',
+          connectedTeams: [0],
+        },
+      ],
+      buildings: [
+        {
+          id: 'b_keep_0',
+          slotId: 't0_keep',
+          kind: 'keep' as const,
+          teamIndex: 0,
+          level: 1 as const,
+          hp: 350,
+          maxHp: 350,
+          pos: { x: 20, y: 12, z: 20 },
+          bounds: { minX: 14, minY: 12, minZ: 14, maxX: 26, maxY: 22, maxZ: 26 },
+          foundationRatio: 1,
+          structureRatio: 1,
+          isolated: false,
+          alive: true,
+        },
+      ],
+      fortActionUsedThisTurn: false,
+      repairCooldownByTeam: [0, -1],
+      wonderTurnsLeftByTeam: [null, null],
+      unlockedTiersByTeam: [['watchtower:1'], []],
+    };
+
+    view.applyMatchInit(
+      makeRleMatchInit(grid, makeSnapshot({ forts: fortsInput } as never), { snapshotTick: 10 }),
+    );
+    expect(view.forts).not.toBeNull();
+    expect(view.forts!.buildings[0].hp).toBe(350);
+
+    // External mutation must not mutate RemoteMatchView.forts
+    fortsInput.buildings[0].pos.x = 999;
+    fortsInput.slots[0].connectedTeams.push(1);
+    expect(view.forts!.buildings[0].pos.x).toBe(20);
+    expect(view.forts!.slots[0].connectedTeams).toEqual([0]);
+    expect(view.getFortFocusPoint()).toBeNull();
+
+    // During RESOLVING, FORT_TURRET_FIRE sets fort focus briefly
+    view.applyTick({
+      type: 'match_tick',
+      tick: 11,
+      snapshot: makeSnapshot({ phase: 'RESOLVING', forts: fortsInput } as never),
+      events: [
+        {
+          type: 'FORT_TURRET_FIRE',
+          buildingId: 'b_turret_1',
+          teamIndex: 1,
+          from: { x: 48, y: 18, z: 48 },
+          targetPos: { x: 20, y: 14, z: 20 },
+        },
+      ],
+    });
+    expect(view.getFortFocusPoint()).toEqual({ x: 20, y: 14, z: 20 });
+
+    // Decays back to null once telegraph window elapses
+    view.advanceInterpolation(0.6);
+    expect(view.getFortFocusPoint()).toBeNull();
+
+    // Clears immediately when an isTurretShell projectile arrives during RESOLVING
+    view.applyTick({
+      type: 'match_tick',
+      tick: 12,
+      snapshot: makeSnapshot({ phase: 'RESOLVING', forts: fortsInput }),
+      events: [
+        {
+          type: 'FORT_TURRET_FIRE',
+          buildingId: 'b_turret_1',
+          teamIndex: 1,
+          from: { x: 48, y: 18, z: 48 },
+          targetPos: { x: 24, y: 14, z: 24 },
+        },
+      ],
+    });
+    expect(view.getFortFocusPoint()).toEqual({ x: 24, y: 14, z: 24 });
+
+    view.applyTick({
+      type: 'match_tick',
+      tick: 13,
+      snapshot: makeSnapshot({
+        phase: 'RESOLVING',
+        forts: fortsInput,
+        projectiles: [
+          {
+            id: 'p_turret_1',
+            weaponId: 'bazooka',
+            ownerId: 'b_turret_1',
+            ownerTeamIndex: 1,
+            isTurretShell: true,
+            pos: { x: 40, y: 20, z: 40 },
+            vel: { x: -12, y: 2, z: -12 },
+            fuse: 5,
+            age: 0.05,
+            bounces: false,
+            windFactor: 0,
+            blastRadius: 2.6,
+            maxDamage: 20,
+          },
+        ],
+      }),
+      events: [],
+    });
+    expect(view.getFortFocusPoint()).toBeNull();
+
+    // Clears immediately when phase transitions out of RESOLVING
+    view.applyTick({
+      type: 'match_tick',
+      tick: 14,
+      snapshot: makeSnapshot({ phase: 'RESOLVING', forts: fortsInput }),
+      events: [
+        {
+          type: 'FORT_TURRET_FIRE',
+          buildingId: 'b_turret_1',
+          teamIndex: 1,
+          from: { x: 48, y: 18, z: 48 },
+          targetPos: { x: 26, y: 14, z: 26 },
+        },
+      ],
+    });
+    expect(view.getFortFocusPoint()).toEqual({ x: 26, y: 14, z: 26 });
+
+    view.applyTick({
+      type: 'match_tick',
+      tick: 15,
+      snapshot: makeSnapshot({ phase: 'TURN_END', forts: fortsInput }),
+      events: [],
+    });
+    expect(view.getFortFocusPoint()).toBeNull();
+
+    // Re-init with forts: null resets cleanly
+    view.applyMatchInit(makeRleMatchInit(grid, makeSnapshot({ forts: null } as never), { snapshotTick: 0 }));
+    expect(view.forts).toBeNull();
+    expect(view.getFortFocusPoint()).toBeNull();
   });
 
 });

@@ -14,11 +14,13 @@ import {
   type RoomStatePayload,
   type ServerMessage,
 } from '../../src/net/Protocol';
+import { MAX_CUSTOM_FORT_SLOTS } from '../../src/sim/editor/FortSlotGraph';
 import {
   COUNTRY_MAP_IDS,
   DEFAULT_ISLAND_PRESET,
   PROCEDURAL_PRESETS,
   type DisasterState,
+  type FortSlotDef,
   type MatchConfig,
   type SimEvent,
   type UnitState,
@@ -90,6 +92,7 @@ function makeSnapshot(overrides: Partial<FilteredMatchSnapshot> = {}): FilteredM
     gasClouds: [],
     critters: [],
     disasters: [],
+    forts: null,
     activeTeamIndex: 0,
     activeUnitId: 'u1',
     turnTimer: 42.5,
@@ -129,6 +132,8 @@ function makeRoomStatePayload(overrides: Partial<RoomStatePayload> = {}): RoomSt
     status: 'LOBBY',
     hostPlayerId: 'p1',
     configSummary: {
+      gameMode: 'classic',
+      fortTemplate: 'twin_citadels',
       preset: 'shattered_archipelago',
       biome: 'temperate',
       mapSize: 'small',
@@ -1210,6 +1215,565 @@ describe('Wave 4 disaster & event protocol validation', () => {
       }),
     );
     expect(badRoomState.ok).toBe(false);
+  });
+});
+
+describe('Forts Mode protocol validation', () => {
+  const validFortState = {
+    slots: [
+      {
+        id: 't0_keep',
+        x: 30,
+        y: 16,
+        z: 64,
+        ownerTeamIndex: 0,
+        isKeep: true,
+        neighbors: ['t0_s1'],
+        ruinCooldown: 0,
+        destroyed: false,
+        buildingId: 'b_keep_0',
+        connectedTeams: [0],
+      },
+      {
+        id: 't0_s1',
+        x: 42,
+        y: 16,
+        z: 64,
+        ownerTeamIndex: 0,
+        isKeep: false,
+        neighbors: ['t0_keep'],
+        bridgeTargetSlotId: 'mid_0',
+        ruinCooldown: 0,
+        destroyed: false,
+        buildingId: null,
+        connectedTeams: [0],
+      },
+    ],
+    buildings: [
+      {
+        id: 'b_keep_0',
+        slotId: 't0_keep',
+        kind: 'keep' as const,
+        teamIndex: 0,
+        level: 1 as const,
+        hp: 350,
+        maxHp: 350,
+        pos: { x: 30, y: 16, z: 64 },
+        bounds: { minX: 24, minY: 16, minZ: 58, maxX: 36, maxY: 26, maxZ: 70 },
+        foundationRatio: 1,
+        structureRatio: 1,
+        isolated: false,
+        alive: true,
+      },
+    ],
+    fortActionUsedThisTurn: false,
+    repairCooldownByTeam: [0, -1],
+    wonderTurnsLeftByTeam: [null, 2],
+    unlockedTiersByTeam: [['watchtower:1'], []],
+  };
+
+  it('validates gameMode and fortTemplate in update_room_config, room_state, and match_init config', () => {
+    const okPatch = parseClientMessage(
+      JSON.stringify({
+        type: 'update_room_config',
+        gameMode: 'forts',
+        fortTemplate: 'siege_causeway',
+      }),
+    );
+    expect(okPatch).toEqual({
+      ok: true,
+      msg: { type: 'update_room_config', gameMode: 'forts', fortTemplate: 'siege_causeway' },
+    });
+
+    expect(
+      parseClientMessage(JSON.stringify({ type: 'update_room_config', gameMode: 'deathmatch' })).ok,
+    ).toBe(false);
+    expect(
+      parseClientMessage(
+        JSON.stringify({ type: 'update_room_config', fortTemplate: 'lava_castle' }),
+      ).ok,
+    ).toBe(false);
+
+    const validRoom = makeRoomStatePayload();
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'room_state',
+          ...validRoom,
+          configSummary: {
+            ...validRoom.configSummary,
+            gameMode: 'forts',
+            fortTemplate: 'highland_bastion',
+          },
+        }),
+      ).ok,
+    ).toBe(true);
+
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'room_state',
+          ...validRoom,
+          configSummary: { ...validRoom.configSummary, gameMode: 'invalid' },
+        }),
+      ).ok,
+    ).toBe(false);
+
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'room_state',
+          ...validRoom,
+          configSummary: { ...validRoom.configSummary, fortTemplate: 'invalid' },
+        }),
+      ).ok,
+    ).toBe(false);
+
+    // MatchConfig validation in match_init
+    const fortConfig = {
+      ...makeMatchConfig(),
+      gameMode: 'forts' as const,
+      fortTemplate: 'twin_citadels' as const,
+    };
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'match_init',
+          snapshotTick: 0,
+          localTeamIndex: 0,
+          config: fortConfig,
+          terrain: {
+            kind: 'rle',
+            sizeX: 128,
+            sizeY: 64,
+            sizeZ: 128,
+            voxelsRle: 'AAAA',
+          },
+          snapshot: { ...makeSnapshot(), forts: validFortState },
+          fogRle: null,
+        }),
+      ).ok,
+    ).toBe(true);
+
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'match_init',
+          snapshotTick: 0,
+          localTeamIndex: 0,
+          config: { ...fortConfig, gameMode: 'bad_mode' },
+          terrain: { kind: 'rle', sizeX: 128, sizeY: 64, sizeZ: 128, voxelsRle: 'AAAA' },
+          snapshot: { ...makeSnapshot(), forts: null },
+          fogRle: null,
+        }),
+      ).ok,
+    ).toBe(false);
+  });
+
+  it('parses fort_build, fort_upgrade, and fort_repair actions and rejects invalid IDs or keep builds', () => {
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: 'action',
+          kind: 'fort_build',
+          slotId: 't0_s1',
+          building: 'watchtower',
+        }),
+      ),
+    ).toEqual({
+      ok: true,
+      msg: { type: 'action', kind: 'fort_build', slotId: 't0_s1', building: 'watchtower' },
+    });
+
+    expect(
+      parseClientMessage(
+        JSON.stringify({ type: 'action', kind: 'fort_upgrade', buildingId: 'b_1' }),
+      ),
+    ).toEqual({
+      ok: true,
+      msg: { type: 'action', kind: 'fort_upgrade', buildingId: 'b_1' },
+    });
+
+    expect(
+      parseClientMessage(
+        JSON.stringify({ type: 'action', kind: 'fort_repair', buildingId: 'b_keep_0' }),
+      ),
+    ).toEqual({
+      ok: true,
+      msg: { type: 'action', kind: 'fort_repair', buildingId: 'b_keep_0' },
+    });
+
+    // Reject keep as constructible kind, empty/whitespace/oversized IDs, and unknown kinds
+    expect(
+      parseClientMessage(
+        JSON.stringify({ type: 'action', kind: 'fort_build', slotId: 't0_s1', building: 'keep' }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseClientMessage(
+        JSON.stringify({ type: 'action', kind: 'fort_build', slotId: '   ', building: 'turret' }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseClientMessage(
+        JSON.stringify({
+          type: 'action',
+          kind: 'fort_build',
+          slotId: 'x'.repeat(65),
+          building: 'turret',
+        }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseClientMessage(JSON.stringify({ type: 'action', kind: 'fort_upgrade', buildingId: '' }))
+        .ok,
+    ).toBe(false);
+    expect(
+      parseClientMessage(
+        JSON.stringify({ type: 'action', kind: 'fort_repair', buildingId: 'x'.repeat(65) }),
+      ).ok,
+    ).toBe(false);
+  });
+
+  it('validates FilteredMatchSnapshot.forts, turret shell projectile fields, and all 8 FORT_* SimEvents', () => {
+    const fortEvents: SimEvent[] = [
+      {
+        type: 'FORT_BUILDING_BUILT',
+        buildingId: 'b1',
+        slotId: 't0_s1',
+        kind: 'watchtower',
+        teamIndex: 0,
+        level: 1,
+        pos: { x: 42, y: 16, z: 64 },
+      },
+      {
+        type: 'FORT_BUILDING_REPAIRED',
+        buildingId: 'b_keep_0',
+        teamIndex: 0,
+        hpRestored: 105,
+        pos: { x: 30, y: 16, z: 64 },
+      },
+      {
+        type: 'FORT_BUILDING_DAMAGED',
+        buildingId: 'b1',
+        teamIndex: 0,
+        damage: 40,
+        hp: 80,
+        maxHp: 120,
+        pos: { x: 42, y: 16, z: 64 },
+      },
+      {
+        type: 'FORT_BUILDING_COLLAPSED',
+        buildingId: 'b1',
+        slotId: 't0_s1',
+        kind: 'watchtower',
+        teamIndex: 0,
+        pos: { x: 42, y: 16, z: 64 },
+      },
+      {
+        type: 'FORT_KEEP_DESTROYED',
+        teamIndex: 1,
+        pos: { x: 150, y: 16, z: 64 },
+      },
+      {
+        type: 'FORT_TURRET_FIRE',
+        buildingId: 'b_turret_1',
+        teamIndex: 1,
+        from: { x: 140, y: 22, z: 64 },
+        targetPos: { x: 100, y: 18, z: 64 },
+      },
+      {
+        type: 'FORT_DEPOT_RESUPPLY',
+        teamIndex: 0,
+        weaponIds: ['cluster', 'dynamite'],
+        pos: { x: 38, y: 16, z: 58 },
+      },
+      {
+        type: 'FORT_WONDER_TICK',
+        teamIndex: 1,
+        turnsLeft: 2,
+        pos: { x: 146, y: 16, z: 70 },
+      },
+    ];
+
+    const turretProjectile = {
+      id: 'proj_turret_1',
+      weaponId: 'bazooka' as const,
+      ownerId: 'b_turret_1',
+      ownerTeamIndex: 1,
+      isTurretShell: true,
+      pos: { x: 120, y: 24, z: 64 },
+      vel: { x: -20, y: 2, z: 0 },
+      fuse: 5,
+      age: 0.2,
+      bounces: false,
+      windFactor: 0,
+      blastRadius: 2.6,
+      maxDamage: 20,
+    };
+
+    const okTick = parseServerMessage(
+      JSON.stringify({
+        type: 'match_tick',
+        tick: 42,
+        snapshot: {
+          ...makeSnapshot(),
+          forts: validFortState,
+          projectiles: [turretProjectile],
+        },
+        events: fortEvents,
+      }),
+    );
+    expect(okTick.ok).toBe(true);
+
+    // Reject invalid ProjectileState.ownerTeamIndex / isTurretShell
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'match_tick',
+          tick: 43,
+          snapshot: {
+            ...makeSnapshot(),
+            forts: null,
+            projectiles: [{ ...turretProjectile, ownerTeamIndex: 9 }],
+          },
+          events: [],
+        }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'match_tick',
+          tick: 43,
+          snapshot: {
+            ...makeSnapshot(),
+            forts: null,
+            projectiles: [{ ...turretProjectile, isTurretShell: 'yes' }],
+          },
+          events: [],
+        }),
+      ).ok,
+    ).toBe(false);
+
+    // Reject missing or malformed snapshot.forts
+    const missingForts = makeSnapshot() as unknown as Record<string, unknown>;
+    delete missingForts.forts;
+    expect(
+      parseServerMessage(
+        JSON.stringify({ type: 'match_tick', tick: 44, snapshot: missingForts, events: [] }),
+      ).ok,
+    ).toBe(false);
+
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'match_tick',
+          tick: 45,
+          snapshot: {
+            ...makeSnapshot(),
+            forts: { ...validFortState, repairCooldownByTeam: [-2, 0] },
+          },
+          events: [],
+        }),
+      ).ok,
+    ).toBe(false);
+
+    // Reject negative building HP and >4 connectedTeams on a slot
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'match_tick',
+          tick: 45,
+          snapshot: {
+            ...makeSnapshot(),
+            forts: {
+              ...validFortState,
+              buildings: [{ ...validFortState.buildings[0], hp: -5 }],
+            },
+          },
+          events: [],
+        }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'match_tick',
+          tick: 45,
+          snapshot: {
+            ...makeSnapshot(),
+            forts: {
+              ...validFortState,
+              slots: [{ ...validFortState.slots[0], connectedTeams: [0, 1, 2, 3, 0] }],
+            },
+          },
+          events: [],
+        }),
+      ).ok,
+    ).toBe(false);
+
+    // Reject malformed FORT_* events
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'match_tick',
+          tick: 46,
+          snapshot: { ...makeSnapshot(), forts: null },
+          events: [
+            {
+              type: 'FORT_DEPOT_RESUPPLY',
+              teamIndex: 0,
+              weaponIds: ['not_a_weapon'],
+              pos: { x: 1, y: 2, z: 3 },
+            },
+          ],
+        }),
+      ).ok,
+    ).toBe(false);
+
+    expect(
+      parseServerMessage(
+        JSON.stringify({
+          type: 'match_tick',
+          tick: 47,
+          snapshot: { ...makeSnapshot(), forts: null },
+          events: [
+            {
+              type: 'FORT_TURRET_FIRE',
+              buildingId: 'b1',
+              teamIndex: 1,
+              from: { x: 1, y: 2, z: 3 },
+            },
+          ],
+        }),
+      ).ok,
+    ).toBe(false);
+  });
+
+  it('validates CustomMapSummary.fortTeamCount (undefined & 0..4 pass; -1, 5, 1.5, non-numbers rejected)', () => {
+    const baseSummary = {
+      name: 'Twin Fort',
+      mapSize: 'small' as const,
+      biome: 'alpine' as const,
+      waterLevel: 6,
+      spawnCount: 4,
+      byteSize: 2048,
+    };
+
+    const parseWithSummary = (summary: Record<string, unknown>) =>
+      parseServerMessage(
+        JSON.stringify({
+          type: 'room_state',
+          ...makeRoomStatePayload(),
+          customMapSummary: summary,
+        }),
+      );
+
+    // Omitted fortTeamCount (backward compatibility)
+    expect(parseWithSummary(baseSummary).ok).toBe(true);
+
+    // Integers 0..4 pass
+    for (const count of [0, 1, 2, 3, 4]) {
+      const res = parseWithSummary({ ...baseSummary, fortTeamCount: count });
+      expect(res.ok).toBe(true);
+      if (res.ok && res.msg.type === 'room_state') {
+        expect(res.msg.customMapSummary?.fortTeamCount).toBe(count);
+      }
+    }
+
+    // Invalid values rejected
+    for (const bad of [-1, 5, 1.5, '2', null, NaN, Infinity]) {
+      expect(parseWithSummary({ ...baseSummary, fortTeamCount: bad }).ok).toBe(false);
+    }
+  });
+
+  it('validates optional MatchConfig.customFortSlots cleanly while allowing undefined', () => {
+    const validSlots: FortSlotDef[] = [
+      {
+        id: 't0_keep',
+        x: 28,
+        y: 15,
+        z: 32,
+        ownerTeamIndex: 0,
+        isKeep: true,
+        neighbors: ['t0_s1'],
+      },
+      {
+        id: 't0_s1',
+        x: 44,
+        y: 15,
+        z: 32,
+        ownerTeamIndex: 0,
+        isKeep: false,
+        neighbors: ['t0_keep', 'mid_0'],
+        bridgeTargetSlotId: 'mid_0',
+      },
+      {
+        id: 'mid_0',
+        x: 64,
+        y: 15,
+        z: 32,
+        ownerTeamIndex: null,
+        isKeep: false,
+        neighbors: ['t0_s1'],
+      },
+    ];
+
+    const parseWithCustomFortSlots = (customFortSlots: unknown) => {
+      const cfg = {
+        ...makeMatchConfig(),
+        gameMode: 'forts' as const,
+        ...(customFortSlots !== undefined ? { customFortSlots } : {}),
+      };
+      return parseServerMessage(
+        JSON.stringify({
+          type: 'match_init',
+          snapshotTick: 0,
+          localTeamIndex: 0,
+          config: cfg,
+          terrain: { kind: 'rle', sizeX: 128, sizeY: 64, sizeZ: 128, voxelsRle: 'AAAA' },
+          snapshot: makeSnapshot(),
+          fogRle: null,
+        }),
+      );
+    };
+
+    // Omitted (standard zero-spoiler match_init) passes
+    expect(parseWithCustomFortSlots(undefined).ok).toBe(true);
+    // Valid customFortSlots array passes
+    expect(parseWithCustomFortSlots(validSlots).ok).toBe(true);
+    expect(parseWithCustomFortSlots([]).ok).toBe(true);
+
+    // Non-array and > MAX_CUSTOM_FORT_SLOTS rejected
+    expect(parseWithCustomFortSlots('not-an-array').ok).toBe(false);
+    expect(
+      parseWithCustomFortSlots(
+        Array.from({ length: MAX_CUSTOM_FORT_SLOTS + 1 }, (_, i) => ({
+          ...validSlots[2],
+          id: `s_${i}`,
+        })),
+      ).ok,
+    ).toBe(false);
+
+    // Malformed individual slot fields rejected
+    expect(parseWithCustomFortSlots([{ ...validSlots[0], id: '' }]).ok).toBe(false);
+    expect(parseWithCustomFortSlots([{ ...validSlots[0], id: '   ' }]).ok).toBe(false);
+    expect(parseWithCustomFortSlots([{ ...validSlots[0], id: 'x'.repeat(65) }]).ok).toBe(false);
+    expect(parseWithCustomFortSlots([{ ...validSlots[0], x: NaN }]).ok).toBe(false);
+    expect(parseWithCustomFortSlots([{ ...validSlots[0], y: Infinity }]).ok).toBe(false);
+    expect(parseWithCustomFortSlots([{ ...validSlots[0], z: '32' }]).ok).toBe(false);
+    expect(parseWithCustomFortSlots([{ ...validSlots[0], isKeep: 'yes' }]).ok).toBe(false);
+    expect(parseWithCustomFortSlots([{ ...validSlots[0], ownerTeamIndex: -1 }]).ok).toBe(false);
+    expect(parseWithCustomFortSlots([{ ...validSlots[0], ownerTeamIndex: 4 }]).ok).toBe(false);
+    expect(parseWithCustomFortSlots([{ ...validSlots[0], ownerTeamIndex: 1.5 }]).ok).toBe(false);
+    expect(parseWithCustomFortSlots([{ ...validSlots[0], neighbors: 't0_s1' }]).ok).toBe(false);
+    expect(parseWithCustomFortSlots([{ ...validSlots[0], neighbors: [123] }]).ok).toBe(false);
+    expect(parseWithCustomFortSlots([{ ...validSlots[1], bridgeTargetSlotId: '' }]).ok).toBe(false);
+    expect(
+      parseWithCustomFortSlots([{ ...validSlots[1], bridgeTargetSlotId: 'b'.repeat(65) }]).ok,
+    ).toBe(false);
+    expect(parseWithCustomFortSlots([{ ...validSlots[1], bridgeTargetSlotId: 99 }]).ok).toBe(false);
   });
 });
 

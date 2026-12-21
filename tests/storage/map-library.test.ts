@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
+import { clientLibraryApiBase, normalizeBasePath, withAppBasePath } from '../../src/net/LibraryApi';
 import { serializeCustomMap } from '../../src/sim/editor/CustomMapFormat';
 import { VoxelMaterial, MAP_SIZE_PRESETS } from '../../src/sim/game/Types';
+import { generateFortArena } from '../../src/sim/voxel/FortMapGenerator';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 import { CustomMapStore, type StorageLike } from '../../src/storage/CustomMapStore';
 import { LIBRARY_UNREACHABLE_ERROR, MapLibrary } from '../../src/storage/MapLibrary';
@@ -49,6 +51,7 @@ function fakeServer() {
     items,
     trashed,
     down: false,
+    readOnly: false,
     mode: 'ok' as 'ok' | 'html' | '500',
     failPutOnce: new Set<string>(),
     putStatus: 0,
@@ -73,7 +76,11 @@ function fakeServer() {
           return new Response('<html></html>', { status: 200, headers: { 'content-type': 'text/html' } });
         }
         if (s.mode === '500') return json({ error: 'boom' }, 500);
-        return json({ items: [...items.values()], trashedIds: [...trashed] });
+        return json({
+          items: [...items.values()],
+          trashedIds: [...trashed],
+          ...(s.readOnly ? { readOnly: true } : {}),
+        });
       }
       const id = url.slice(url.lastIndexOf('/') + 1);
       if (method === 'PUT') {
@@ -272,5 +279,76 @@ describe('MapLibrary', () => {
     expect(server.getCount).toBe(1);
     expect(server.putCount.get('map_a')).toBe(1);
     expect(server.putCount.get('map_b')).toBe(1);
+  });
+
+  it('exposes fortTeamCount on online listMaps() from cached value or structural fortSlots fallback', async () => {
+    const { server, lib } = setup();
+    const arena2 = generateFortArena('lib-fort-2t', 'twin_citadels', 'temperate', 'small', 2);
+    const fortData = serializeCustomMap({
+      id: 'fort_srv',
+      name: 'Server Fort',
+      mapSize: 'small',
+      biome: 'temperate',
+      waterLevel: arena2.waterLevel,
+      spawns: [],
+      grid: arena2.grid,
+      fortSlots: arena2.slots,
+      updatedAt: 1700000001000,
+    });
+    const fortNoCachedCount = { ...fortData, id: 'fort_srv_fb' };
+    delete fortNoCachedCount.fortTeamCount;
+
+    server.items.set('fort_srv', { id: 'fort_srv', savedBy: 'Ann', savedAt: 1, data: fortData });
+    server.items.set('fort_srv_fb', { id: 'fort_srv_fb', savedBy: 'Bob', savedAt: 2, data: fortNoCachedCount });
+    server.items.set('classic_srv', { id: 'classic_srv', savedBy: 'Cal', savedAt: 3, data: makeMap('classic_srv') });
+
+    await lib.refresh();
+    const metas = new Map(lib.listMaps().map((m) => [m.id, m]));
+    expect(metas.get('fort_srv')?.fortTeamCount).toBe(2);
+    expect(metas.get('fort_srv_fb')?.fortTeamCount).toBe(2);
+    expect(metas.get('classic_srv')?.fortTeamCount).toBe(0);
+  });
+
+  it('read-only server library skips auto-upload, merges shared + local maps, and saves locally', async () => {
+    const { server, local, lib } = setup();
+    server.readOnly = true;
+    server.items.set('srv_map', { id: 'srv_map', savedBy: 'Admin', savedAt: 10, data: makeMap('srv_map', 'Shared Arena', 100) });
+    local.saveMap(makeMap('local_map', 'My Local Map', 200));
+
+    await lib.refresh();
+    expect(lib.online).toBe(true);
+    expect(lib.readOnly).toBe(true);
+    // Must not attempt to PUT local maps to a read-only server
+    expect(server.putCount.size).toBe(0);
+
+    // Merged listing shows both local and shared server maps
+    expect(lib.listMaps().map((m) => m.id)).toEqual(['local_map', 'srv_map']);
+    expect(lib.loadMap('srv_map').ok).toBe(true);
+    expect(lib.loadMap('local_map').ok).toBe(true);
+
+    // Saving a new map writes to local browser storage, not the server
+    const saved = await lib.saveMap(makeMap('new_local', 'Browser Island', 300));
+    expect(saved.ok).toBe(true);
+    expect(server.putCount.size).toBe(0);
+    expect(local.listMaps().map((m) => m.id)).toContain('new_local');
+
+    // Deleting a local map works; deleting a shared server-only map fails cleanly
+    expect((await lib.deleteMap('new_local')).ok).toBe(true);
+    const delSrv = await lib.deleteMap('srv_map');
+    expect(delSrv.ok).toBe(false);
+  });
+});
+
+describe('subpath URL helpers', () => {
+  it('normalizes base paths and resolves /ws and /api/library under subpaths', () => {
+    expect(normalizeBasePath(undefined)).toBe('/');
+    expect(normalizeBasePath('/')).toBe('/');
+    expect(normalizeBasePath('/game/polandball')).toBe('/game/polandball/');
+    expect(normalizeBasePath('game/polandball/')).toBe('/game/polandball/');
+
+    expect(withAppBasePath('/ws', '/')).toBe('/ws');
+    expect(withAppBasePath('/ws', '/game/polandball')).toBe('/game/polandball/ws');
+    expect(clientLibraryApiBase('/')).toBe('/api/library');
+    expect(clientLibraryApiBase('/game/polandball/')).toBe('/game/polandball/api/library');
   });
 });

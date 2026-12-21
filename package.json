@@ -13,6 +13,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "start": "node dist-server/index.js",
+    "deploy": "bash ./deploy.sh",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit"
   },
   "dependencies": {

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { serializeCustomMap } from '../../src/sim/editor/CustomMapFormat';
 import { VoxelMaterial } from '../../src/sim/game/Types';
+import { generateFortArena } from '../../src/sim/voxel/FortMapGenerator';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 import {
   CustomMapStore,
@@ -202,5 +203,63 @@ describe('CustomMapStore atomic persistence & import safety', () => {
       expect(loaded.map.name).toBe('Original Name');
     }
     expect(store.listMaps()[0].name).toBe('Original Name');
+  });
+
+  it('persists fortTeamCount in CustomMapMeta (with structural fallback) and preserves legacy index entries without fortTeamCount', () => {
+    const mem = new MemoryStorage();
+    // Seed a legacy index entry lacking fortTeamCount
+    mem.setItem(
+      'cbw:custom-maps:v1',
+      JSON.stringify([
+        {
+          id: 'legacy_classic',
+          name: 'Legacy Island',
+          mapSize: 'small',
+          biome: 'temperate',
+          waterLevel: 6,
+          spawnCount: 0,
+          updatedAt: 1000,
+        },
+      ]),
+    );
+    const store = new CustomMapStore(mem);
+    expect(store.listMaps()).toHaveLength(1);
+    expect(store.listMaps()[0].id).toBe('legacy_classic');
+    expect(store.listMaps()[0].fortTeamCount).toBeUndefined();
+
+    // Save a 3-team Fort map -> meta.fortTeamCount === 3
+    const arena3 = generateFortArena('store-fort-3t', 'twin_citadels', 'temperate', 'small', 3);
+    const fortMap = serializeCustomMap({
+      id: 'fort_3t',
+      name: 'Three Citadels',
+      mapSize: 'small',
+      biome: 'temperate',
+      waterLevel: arena3.waterLevel,
+      spawns: [],
+      grid: arena3.grid,
+      fortSlots: arena3.slots,
+      updatedAt: 2000,
+    });
+    const savedFort = store.saveMap(fortMap);
+    expect(savedFort.ok).toBe(true);
+    if (savedFort.ok) {
+      expect(savedFort.meta.fortTeamCount).toBe(3);
+    }
+
+    // Fallback to countStructuralFortTeams when fortTeamCount is absent on map object
+    const mapWithoutCachedCount = { ...fortMap };
+    delete mapWithoutCachedCount.fortTeamCount;
+    const savedFallback = store.saveMap({ ...mapWithoutCachedCount, id: 'fort_3t_fb', updatedAt: 3000 });
+    expect(savedFallback.ok).toBe(true);
+    if (savedFallback.ok) {
+      expect(savedFallback.meta.fortTeamCount).toBe(3);
+    }
+
+    // Classic map has fortTeamCount === 0
+    const savedClassic = store.saveMap(makeSampleMap('classic_0', 'Classic', 4000));
+    expect(savedClassic.ok).toBe(true);
+    if (savedClassic.ok) {
+      expect(savedClassic.meta.fortTeamCount).toBe(0);
+    }
   });
 });

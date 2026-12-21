@@ -1,6 +1,11 @@
-import { LIBRARY_API_BASE, toLibraryId, type LibraryItem } from '../net/LibraryApi';
+import { clientLibraryApiBase, toLibraryId, type LibraryItem } from '../net/LibraryApi';
 import { parseCustomMapJson, type CustomMapData } from '../sim/editor/CustomMapFormat';
-import { generateMapId, type CustomMapMeta, type CustomMapStore } from './CustomMapStore';
+import {
+  generateMapId,
+  resolveFortTeamCount,
+  type CustomMapMeta,
+  type CustomMapStore,
+} from './CustomMapStore';
 
 export const LIBRARY_UNREACHABLE_ERROR = "Couldn't reach the server library; try again.";
 
@@ -37,6 +42,7 @@ export class MapLibrary {
   private readonly savedBy: () => string;
   private readonly fetchFn: typeof fetch;
   private isOnline = false;
+  private isReadOnly = false;
   private cache = new Map<string, LibraryItem<CustomMapData>>();
   private inflight: Promise<void> | null = null;
 
@@ -51,6 +57,10 @@ export class MapLibrary {
     return this.isOnline;
   }
 
+  get readOnly(): boolean {
+    return this.isReadOnly;
+  }
+
   refresh(): Promise<void> {
     this.inflight ??= this.doRefresh().finally(() => {
       this.inflight = null;
@@ -61,19 +71,24 @@ export class MapLibrary {
   private async doRefresh(): Promise<void> {
     let items: LibraryItem<CustomMapData>[];
     let trashed: Set<string>;
+    let readOnly = false;
     try {
-      const res = await this.fetchFn(`${LIBRARY_API_BASE}/maps`, { signal: AbortSignal.timeout(15000) });
+      const res = await this.fetchFn(`${clientLibraryApiBase()}/maps`, { signal: AbortSignal.timeout(15000) });
       if (!res.ok || !(res.headers.get('content-type') ?? '').includes('application/json')) return;
       const body = await res.json();
       if (!body || !Array.isArray(body.items)) return;
       items = body.items;
       trashed = new Set(Array.isArray(body.trashedIds) ? body.trashedIds : []);
+      readOnly = body.readOnly === true;
     } catch {
       return;
     }
     this.isOnline = true;
+    this.isReadOnly = readOnly;
     this.cache = new Map(items.map((it) => [it.id, it]));
-    await this.uploadBrowserMaps(trashed);
+    if (!readOnly) {
+      await this.uploadBrowserMaps(trashed);
+    }
   }
 
   /** Copies browser maps the server lacks (and never trashed), or has older, up; browser copies are kept. */
@@ -93,7 +108,7 @@ export class MapLibrary {
     id: string,
     data: CustomMapData,
   ): Promise<{ ok: true; item: LibraryItem<CustomMapData> } | Fail> {
-    const r = await libraryRequest(this.fetchFn, `${LIBRARY_API_BASE}/maps/${id}`, {
+    const r = await libraryRequest(this.fetchFn, `${clientLibraryApiBase()}/maps/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ savedBy: this.savedBy(), data }),
@@ -111,7 +126,7 @@ export class MapLibrary {
 
   listMaps(): CustomMapMeta[] {
     if (!this.isOnline) return this.local.listMaps();
-    return [...this.cache.values()].map(({ id, savedBy, data }) => ({
+    const serverMaps: CustomMapMeta[] = [...this.cache.values()].map(({ id, savedBy, data }) => ({
       id,
       name: data.name,
       mapSize: data.mapSize,
@@ -119,19 +134,30 @@ export class MapLibrary {
       waterLevel: data.waterLevel,
       spawnCount: data.spawns.length,
       updatedAt: data.updatedAt,
+      fortTeamCount: resolveFortTeamCount(data),
       savedBy,
     }));
+    if (!this.isReadOnly) return serverMaps;
+    const localMaps = this.local.listMaps();
+    const localIds = new Set(localMaps.map((m) => m.id));
+    return [...localMaps, ...serverMaps.filter((m) => !localIds.has(m.id))].sort(
+      (a, b) => b.updatedAt - a.updatedAt,
+    );
   }
 
   loadMap(id: string): ReturnType<CustomMapStore['loadMap']> {
     if (!this.isOnline) return this.local.loadMap(id);
+    if (this.isReadOnly) {
+      const localRes = this.local.loadMap(id);
+      if (localRes.ok) return localRes;
+    }
     const item = this.cache.get(id);
     if (!item) return { ok: false, error: `Saved map "${id}" was not found.` };
     return parseCustomMapJson(JSON.stringify(item.data));
   }
 
   async saveMap(map: CustomMapData): Promise<{ ok: true; meta: CustomMapMeta } | Fail> {
-    if (!this.isOnline) return this.local.saveMap(map);
+    if (!this.isOnline || this.isReadOnly) return this.local.saveMap(map);
     const id = toLibraryId(map.id) || generateMapId();
     const res = await this.put(id, map);
     if (!res.ok) return res;
@@ -145,7 +171,18 @@ export class MapLibrary {
       this.local.deleteMap(id);
       return { ok: true };
     }
-    const r = await libraryRequest(this.fetchFn, `${LIBRARY_API_BASE}/maps/${encodeURIComponent(id)}`, {
+    if (this.isReadOnly) {
+      const hasLocal = this.local.listMaps().some((m) => m.id === id);
+      if (hasLocal) {
+        this.local.deleteMap(id);
+        return { ok: true };
+      }
+      if (this.cache.has(id)) {
+        return { ok: false, error: 'Server library is read-only.' };
+      }
+      return { ok: true };
+    }
+    const r = await libraryRequest(this.fetchFn, `${clientLibraryApiBase()}/maps/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
     if ('error' in r) return { ok: false, error: r.error };
@@ -157,7 +194,7 @@ export class MapLibrary {
   }
 
   async importMapJson(raw: string): Promise<ReturnType<CustomMapStore['importMapJson']>> {
-    if (!this.isOnline) return this.local.importMapJson(raw);
+    if (!this.isOnline || this.isReadOnly) return this.local.importMapJson(raw);
     const parsed = parseCustomMapJson(raw);
     if (!parsed.ok) return parsed;
     let id = parsed.map.id;

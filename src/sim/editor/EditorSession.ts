@@ -3,23 +3,37 @@ import {
   CountryMapConfig,
   CustomSpawnPin,
   DEFAULT_ISLAND_PRESET,
+  FortSlotDef,
+  FortTemplateId,
   getMapSizePreset,
   IslandPreset,
   MapSizeId,
+  TEAM_COLORS,
   Vec3,
   VoxelMaterial,
 } from '../game/Types';
+import { measurePadSupport } from '../game/FortBlueprints';
 import { resolveCountryMap } from '../voxel/CountryShapes';
+import { generateFortArena } from '../voxel/FortMapGenerator';
 import { generateIsland } from '../voxel/IslandGenerator';
 import { VoxelGrid } from '../voxel/VoxelGrid';
 import {
   CUSTOM_WATER_MAX,
   CUSTOM_WATER_MIN,
   CustomMapData,
+  MAX_CUSTOM_FORT_SLOTS,
   MAX_CUSTOM_SPAWNS,
   serializeCustomMap,
 } from './CustomMapFormat';
 import { EditorHistory, HistoryApplyResult } from './EditorHistory';
+import {
+  type FortValidationReport,
+  getFortMaxBridgeSpan,
+  mirrorSlotCoordsAcrossX,
+  recomputeFortSlotNeighbors,
+  swapMirroredTeamIndex,
+  validateCustomFortSlots,
+} from './FortSlotGraph';
 import {
   applyBrushDab,
   BrushShape,
@@ -28,19 +42,22 @@ import {
 } from './VoxelBrush';
 
 export type SpawnPinStatus = 'valid' | 'submerged' | 'blocked' | 'out_of_bounds';
-export type EditorStarterId = 'flat' | 'ocean' | 'procedural';
+export type EditorStarterId = 'flat' | 'ocean' | 'procedural' | 'fort_template';
 
 export interface EditorSessionOptions {
   mapSize?: MapSizeId;
   biome?: BiomeId;
   starter?: EditorStarterId;
   preset?: IslandPreset;
+  fortTemplate?: FortTemplateId;
+  fortTeamCount?: 2 | 3 | 4;
   countryMap?: CountryMapConfig;
   seed?: string;
   name?: string;
   mapId?: string | null;
   waterLevel?: number;
   spawns?: CustomSpawnPin[];
+  fortSlots?: FortSlotDef[];
   grid?: VoxelGrid;
 }
 
@@ -50,9 +67,43 @@ export interface SpawnToggleResult {
   pin?: CustomSpawnPin;
 }
 
+export type FortPlacementAction =
+  | 'place'
+  | 'remove'
+  | 'link'
+  | 'unlink'
+  | 'select_source'
+  | 'reject';
+
+export interface FortPlacementPreview {
+  valid: boolean;
+  reason?: string;
+  primary: FortSlotDef | null;
+  mirrored: FortSlotDef | null;
+  action: FortPlacementAction;
+}
+
+export interface FortEditResult {
+  action: 'placed' | 'removed' | 'linked' | 'unlinked' | 'selected_source' | 'cancelled' | 'rejected';
+  reason?: string;
+  primary?: FortSlotDef | null;
+  mirrored?: FortSlotDef | null;
+}
+
 const SPAWN_TOGGLE_RADIUS = 1.8;
 const SPAWN_MIN_SPACING = 2.5;
 const PLAYABLE_LAND_MIN_SPACING = 2.5;
+
+const KEEP_EDGE_MARGIN = 6;
+const SLOT_EDGE_MARGIN = 3;
+const KEEP_MIN_SEPARATION = 11;
+const SLOT_MIN_SEPARATION = 8;
+const KEEP_TOGGLE_RADIUS = 4.5;
+const SLOT_TOGGLE_RADIUS = 3.5;
+const BRIDGE_SNAP_RADIUS = 4.5;
+const BRIDGE_MIRROR_SNAP_RADIUS = 2.5;
+const KEEP_MIRROR_SEAM_HALF = 6;
+const SLOT_MIRROR_SEAM_HALF = 4.5;
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -157,12 +208,68 @@ function computeNextSpawnSeq(spawns: readonly CustomSpawnPin[]): number {
   return maxId + 1;
 }
 
+function cloneFortSlot(slot: FortSlotDef): FortSlotDef {
+  const cloned: FortSlotDef = {
+    id: slot.id,
+    x: slot.x,
+    y: slot.y,
+    z: slot.z,
+    ownerTeamIndex: slot.ownerTeamIndex,
+    isKeep: slot.isKeep,
+    neighbors: slot.neighbors.slice(),
+  };
+  if (slot.bridgeTargetSlotId !== undefined) {
+    cloned.bridgeTargetSlotId = slot.bridgeTargetSlotId;
+  }
+  return cloned;
+}
+
+function cloneFortSlots(slots?: readonly FortSlotDef[]): FortSlotDef[] {
+  return slots ? slots.map(cloneFortSlot) : [];
+}
+
+function computeNextFortSlotSeq(slots: readonly FortSlotDef[]): number {
+  let maxId = 0;
+  for (let i = 0; i < slots.length; i++) {
+    const match = /(\d+)$/.exec(slots[i].id);
+    if (match) {
+      const parsed = Number.parseInt(match[1], 10);
+      if (parsed > maxId) maxId = parsed;
+    }
+  }
+  return maxId + 1;
+}
+
+function buildSpawnsFromFortAnchors(teamSpawnAnchors: readonly (readonly Vec3[])[]): CustomSpawnPin[] {
+  const teamCount = Math.max(1, teamSpawnAnchors.length);
+  const perTeamLimit = Math.max(1, Math.min(5, Math.floor(MAX_CUSTOM_SPAWNS / teamCount)));
+  const pins: CustomSpawnPin[] = [];
+  let seq = 1;
+
+  for (let t = 0; t < teamSpawnAnchors.length; t++) {
+    const anchors = teamSpawnAnchors[t];
+    const limit = Math.min(perTeamLimit, anchors.length);
+    for (let i = 0; i < limit && pins.length < MAX_CUSTOM_SPAWNS; i++) {
+      const pt = anchors[i];
+      pins.push({
+        id: `spawn_${seq++}`,
+        x: pt.x,
+        y: pt.y,
+        z: pt.z,
+        teamIndex: t,
+      });
+    }
+  }
+  return pins;
+}
+
 /** Seconds between Raise steps while the button is held. */
 export const RAISE_STEP_SECONDS = 0.125;
 
 /**
  * Pure-TypeScript authoring session coordinating voxel sculpting brushes, drag spacing,
- * sparse/RLE undo-redo history, starter templates, center-copy resizing, and Spawn Pin rules.
+ * sparse/RLE undo-redo history, starter templates, center-copy resizing, Spawn Pins,
+ * and Forts Siege Keep / Build Slot / Bridge Link authoring.
  */
 export class EditorSession {
   grid: VoxelGrid;
@@ -172,9 +279,21 @@ export class EditorSession {
   biome: BiomeId;
   waterLevel: number;
   spawns: CustomSpawnPin[];
+  fortSlots: FortSlotDef[] = [];
+  fortSlotsVersion = 0;
+  fortOwnerTeam: number | null = 0;
+  fortMirrorX = false;
+  fortBridgeSourceId: string | null = null;
   history: EditorHistory;
 
-  tool: EditorToolId = 'add';
+  private _tool: EditorToolId = 'add';
+  get tool(): EditorToolId {
+    return this._tool;
+  }
+  set tool(nextTool: EditorToolId) {
+    this.setTool(nextTool);
+  }
+
   shape: BrushShape = 'sphere';
   material: VoxelMaterial = VoxelMaterial.GRASS;
   radius = 3;
@@ -197,6 +316,10 @@ export class EditorSession {
   private lastDabCenter: Vec3 | null = null;
   private strokeFlattenY: number | undefined = undefined;
   private spawnSeq = 1;
+  private fortSlotSeq = 1;
+  private cachedFortValidation: FortValidationReport | null = null;
+  private cachedFortValidationVersion = -1;
+  private cachedFortValidationWater = Number.NaN;
 
   constructor(options?: EditorSessionOptions) {
     this.mapSize = options?.mapSize ?? 'small';
@@ -209,33 +332,71 @@ export class EditorSession {
     this.name = options?.name ?? 'Untitled Island';
     this.mapId = options?.mapId ?? null;
     this.spawns = options?.spawns ? options.spawns.map((pin) => ({ ...pin })) : [];
+    this.fortSlots = cloneFortSlots(options?.fortSlots);
     this.spawnSeq = computeNextSpawnSeq(this.spawns);
+    this.fortSlotSeq = computeNextFortSlotSeq(this.fortSlots);
     this.history = new EditorHistory();
 
     if (options?.grid) {
       this.grid = options.grid;
+      if (this.fortSlots.length > 0) {
+        recomputeFortSlotNeighbors(this.fortSlots, this.grid, this.waterLevel);
+      }
     } else {
-      this.grid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ);
       const starter = options?.starter ?? 'flat';
-      if (starter === 'ocean') {
-        fillBlankOcean(this.grid);
-      } else if (starter === 'procedural') {
-        const seed = options?.seed ?? 'editor-island';
-        const islandPreset = options?.preset ?? DEFAULT_ISLAND_PRESET;
-        generateIsland(this.grid, {
-          seed,
-          preset: islandPreset,
-          biome: this.biome,
-          waterLevel: this.waterLevel,
-          countryMap:
-            islandPreset === 'country'
-              ? resolveCountryMap(options?.countryMap, [], seed)
-              : undefined,
-        });
+      if (starter === 'fort_template') {
+        const template = options?.fortTemplate ?? 'twin_citadels';
+        const teamCount = options?.fortTeamCount ?? 2;
+        const arena = generateFortArena(
+          options?.seed ?? `editor-fort-${template}-${teamCount}`,
+          template,
+          this.biome,
+          this.mapSize,
+          teamCount,
+        );
+        this.grid = arena.grid;
+        this.waterLevel = clamp(arena.waterLevel, CUSTOM_WATER_MIN, CUSTOM_WATER_MAX);
+        this.fortSlots = cloneFortSlots(arena.slots);
+        recomputeFortSlotNeighbors(this.fortSlots, this.grid, this.waterLevel);
+        this.fortSlotSeq = computeNextFortSlotSeq(this.fortSlots);
+        if (!options?.spawns) {
+          this.spawns = buildSpawnsFromFortAnchors(arena.teamSpawnAnchors);
+          this.spawnSeq = computeNextSpawnSeq(this.spawns);
+        }
       } else {
-        fillFlatIsland(this.grid, this.biome, this.waterLevel);
+        this.grid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ);
+        if (starter === 'ocean') {
+          fillBlankOcean(this.grid);
+        } else if (starter === 'procedural') {
+          const seed = options?.seed ?? 'editor-island';
+          const islandPreset = options?.preset ?? DEFAULT_ISLAND_PRESET;
+          generateIsland(this.grid, {
+            seed,
+            preset: islandPreset,
+            biome: this.biome,
+            waterLevel: this.waterLevel,
+            countryMap:
+              islandPreset === 'country'
+                ? resolveCountryMap(options?.countryMap, [], seed)
+                : undefined,
+          });
+        } else {
+          fillFlatIsland(this.grid, this.biome, this.waterLevel);
+        }
+        if (this.fortSlots.length > 0) {
+          recomputeFortSlotNeighbors(this.fortSlots, this.grid, this.waterLevel);
+        }
       }
     }
+  }
+
+  /** Switches the active editor tool, clearing any stale bridge-link source selection. */
+  setTool(nextTool: EditorToolId): void {
+    if (this._tool === nextTool) return;
+    if (this._tool === 'fort_bridge' && nextTool !== 'fort_bridge') {
+      this.fortBridgeSourceId = null;
+    }
+    this._tool = nextTool;
   }
 
   private strokeStartGrid: VoxelGrid | null = null;
@@ -311,7 +472,12 @@ export class EditorSession {
     cameraDir: Vec3,
     isInitialClick: boolean,
   ): number {
-    if (this.tool === 'spawn') {
+    if (
+      this.tool === 'spawn' ||
+      this.tool === 'fort_keep' ||
+      this.tool === 'fort_slot' ||
+      this.tool === 'fort_bridge'
+    ) {
       return 0;
     }
 
@@ -365,6 +531,9 @@ export class EditorSession {
       (idx, before, after) => this.recordStrokeDelta(idx, before, after),
     );
 
+    if (changed > 0) {
+      this.cachedFortValidation = null;
+    }
     if (changed > 0 || isInitialClick) {
       this.lastDabCenter = { x: hitPoint.x, y: hitPoint.y, z: hitPoint.z };
     }
@@ -455,6 +624,9 @@ export class EditorSession {
       changed = true;
     }
 
+    if (changed) {
+      this.cachedFortValidation = null;
+    }
     return changed;
   }
 
@@ -481,6 +653,7 @@ export class EditorSession {
     this.grid.set(ix, iy, iz, VoxelMaterial.AIR);
     const idx = (iy * this.grid.sizeZ + iz) * this.grid.sizeX + ix;
     this.recordStrokeDelta(idx, before, VoxelMaterial.AIR);
+    this.cachedFortValidation = null;
     return true;
   }
 
@@ -526,6 +699,9 @@ export class EditorSession {
 
     this.strokeDeltas.clear();
     this.history.pushVoxels(indices, before, after);
+    if (this.fortSlots.length > 0) {
+      this.syncFortSlotsToTerrain();
+    }
     this.dirty = true;
     return count;
   }
@@ -741,6 +917,871 @@ export class EditorSession {
     return false;
   }
 
+  /**
+   * Re-snaps dry Fort slots to `surfaceY + 1`, recomputes deterministic territory graph neighbors,
+   * clears stale `fortBridgeSourceId` if its slot is gone, and increments `fortSlotsVersion`.
+   */
+  syncFortSlotsToTerrain(): void {
+    const minDryY = this.waterLevel + 1;
+    const maxSurfY = this.grid.sizeY - 2;
+    for (let i = 0; i < this.fortSlots.length; i++) {
+      const s = this.fortSlots[i];
+      const ix = clamp(Math.floor(s.x), 0, this.grid.sizeX - 1);
+      const iz = clamp(Math.floor(s.z), 0, this.grid.sizeZ - 1);
+      const surfY = this.grid.getSurfaceY(ix, iz);
+      if (surfY >= minDryY && surfY <= maxSurfY) {
+        s.y = surfY + 1;
+      }
+    }
+    if (
+      this.fortBridgeSourceId !== null &&
+      !this.fortSlots.some((s) => s.id === this.fortBridgeSourceId)
+    ) {
+      this.fortBridgeSourceId = null;
+    }
+    recomputeFortSlotNeighbors(this.fortSlots, this.grid, this.waterLevel);
+    this.fortSlotsVersion++;
+  }
+
+  /** Evaluates full terrain-aware Fort readiness and per-slot status flags (cached by version & water level). */
+  getFortValidation(): FortValidationReport {
+    if (
+      this.cachedFortValidation !== null &&
+      this.cachedFortValidationVersion === this.fortSlotsVersion &&
+      this.cachedFortValidationWater === this.waterLevel
+    ) {
+      return this.cachedFortValidation;
+    }
+    const report = validateCustomFortSlots(this.fortSlots, this.grid, this.waterLevel);
+    this.cachedFortValidation = report;
+    this.cachedFortValidationVersion = this.fortSlotsVersion;
+    this.cachedFortValidationWater = this.waterLevel;
+    return report;
+  }
+
+  private getSelectedKeepTeam(): number {
+    if (this.fortOwnerTeam === null || !Number.isFinite(this.fortOwnerTeam)) {
+      return 0;
+    }
+    return clamp(Math.floor(this.fortOwnerTeam), 0, TEAM_COLORS.length - 1);
+  }
+
+  private getSelectedSlotTeam(): number | null {
+    if (this.fortOwnerTeam === null) return null;
+    if (!Number.isFinite(this.fortOwnerTeam)) return 0;
+    return clamp(Math.floor(this.fortOwnerTeam), 0, TEAM_COLORS.length - 1);
+  }
+
+  private findNearestFortSlot(
+    point: Vec3,
+    maxDist: number,
+    filter?: (slot: FortSlotDef) => boolean,
+  ): FortSlotDef | null {
+    let best: FortSlotDef | null = null;
+    let bestDist = maxDist;
+
+    for (let i = 0; i < this.fortSlots.length; i++) {
+      const slot = this.fortSlots[i];
+      if (filter && !filter(slot)) continue;
+      const d = Math.hypot(slot.x - point.x, slot.z - point.z);
+      if (d <= bestDist) {
+        bestDist = d;
+        best = slot;
+      }
+    }
+    return best;
+  }
+
+  private findMirroredFortSlot(
+    slot: FortSlotDef,
+    maxDist: number,
+    allowSame: boolean,
+    filter?: (candidate: FortSlotDef) => boolean,
+  ): FortSlotDef | null {
+    const mx = mirrorSlotCoordsAcrossX(slot.x, this.grid.sizeX);
+    let best: FortSlotDef | null = null;
+    let bestDist = maxDist;
+
+    for (let i = 0; i < this.fortSlots.length; i++) {
+      const candidate = this.fortSlots[i];
+      if (!allowSame && candidate.id === slot.id) continue;
+      if (filter && !filter(candidate)) continue;
+      const d = Math.hypot(candidate.x - mx, candidate.z - slot.z);
+      if (d <= bestDist) {
+        bestDist = d;
+        best = candidate;
+      }
+    }
+    return best;
+  }
+
+  private allocateFortSlotId(ownerTeamIndex: number | null, usedIds: Set<string>): string {
+    const prefix = ownerTeamIndex === null ? 'neutral_' : `t${ownerTeamIndex}_s`;
+    while (true) {
+      const candidate = `${prefix}${this.fortSlotSeq++}`;
+      if (!usedIds.has(candidate)) {
+        usedIds.add(candidate);
+        return candidate;
+      }
+    }
+  }
+
+  private buildCandidateSlot(
+    id: string,
+    ix: number,
+    iz: number,
+    fallbackY: number,
+    ownerTeamIndex: number | null,
+    isKeep: boolean,
+  ): { slot: FortSlotDef; surfY: number } {
+    const clampedX = clamp(ix, 0, this.grid.sizeX - 1);
+    const clampedZ = clamp(iz, 0, this.grid.sizeZ - 1);
+    const surfY = this.grid.getSurfaceY(clampedX, clampedZ);
+    const y = surfY >= 1 ? surfY + 1 : clamp(Math.floor(fallbackY), 2, this.grid.sizeY - 2);
+    return {
+      surfY,
+      slot: {
+        id,
+        x: ix,
+        y,
+        z: iz,
+        ownerTeamIndex,
+        isKeep,
+        neighbors: [],
+      },
+    };
+  }
+
+  private isWithinFortMargins(slot: FortSlotDef): boolean {
+    const margin = slot.isKeep ? KEEP_EDGE_MARGIN : SLOT_EDGE_MARGIN;
+    return (
+      slot.x >= margin &&
+      slot.x <= this.grid.sizeX - 1 - margin &&
+      slot.z >= margin &&
+      slot.z <= this.grid.sizeZ - 1 - margin &&
+      slot.y >= 2 &&
+      slot.y <= this.grid.sizeY - 2
+    );
+  }
+
+  private findOverlap(
+    candidate: FortSlotDef,
+    others: readonly FortSlotDef[],
+  ): FortSlotDef | null {
+    for (let i = 0; i < others.length; i++) {
+      const other = others[i];
+      const cheb = Math.max(Math.abs(candidate.x - other.x), Math.abs(candidate.z - other.z));
+      const minSep = candidate.isKeep || other.isKeep ? KEEP_MIN_SEPARATION : SLOT_MIN_SEPARATION;
+      if (cheb < minSep) {
+        return other;
+      }
+    }
+    return null;
+  }
+
+  private previewKeepAction(hitPoint: Vec3): FortPlacementPreview {
+    const existing = this.findNearestFortSlot(hitPoint, KEEP_TOGGLE_RADIUS, (s) => s.isKeep);
+    if (existing !== null) {
+      const mirrored = this.fortMirrorX
+        ? this.findMirroredFortSlot(existing, KEEP_TOGGLE_RADIUS, false, (s) => s.isKeep)
+        : null;
+      return {
+        valid: true,
+        action: 'remove',
+        primary: cloneFortSlot(existing),
+        mirrored: mirrored ? cloneFortSlot(mirrored) : null,
+      };
+    }
+
+    const team = this.getSelectedKeepTeam();
+    const ix = Math.floor(hitPoint.x);
+    const iz = Math.floor(hitPoint.z);
+    const midX = (this.grid.sizeX - 1) * 0.5;
+
+    const primaryCand = this.buildCandidateSlot(`t${team}_keep`, ix, iz, hitPoint.y, team, true);
+    let mirroredCand: { slot: FortSlotDef; surfY: number } | null = null;
+    if (this.fortMirrorX) {
+      const mx = mirrorSlotCoordsAcrossX(ix, this.grid.sizeX);
+      const mTeam = (swapMirroredTeamIndex(team) ?? 1) as number;
+      mirroredCand = this.buildCandidateSlot(
+        `t${mTeam}_keep`,
+        mx,
+        iz,
+        primaryCand.slot.y,
+        mTeam,
+        true,
+      );
+    }
+
+    const primary = primaryCand.slot;
+    const mirrored = mirroredCand ? mirroredCand.slot : null;
+
+    if (this.fortMirrorX && Math.abs(ix - midX) < KEEP_MIRROR_SEAM_HALF) {
+      return {
+        valid: false,
+        reason: 'Too close to center to mirror',
+        primary,
+        mirrored,
+        action: 'reject',
+      };
+    }
+
+    if (!this.isWithinFortMargins(primary) || (mirrored && !this.isWithinFortMargins(mirrored))) {
+      return {
+        valid: false,
+        reason: 'Keep must be at least 6 voxels from map edge',
+        primary,
+        mirrored,
+        action: 'reject',
+      };
+    }
+
+    if (
+      primaryCand.surfY < this.waterLevel + 1 ||
+      !measurePadSupport(this.grid, primary, this.waterLevel, KEEP_EDGE_MARGIN).buildable
+    ) {
+      return {
+        valid: false,
+        reason: 'Pad too steep/submerged — use Flatten (6)',
+        primary,
+        mirrored,
+        action: 'reject',
+      };
+    }
+
+    if (
+      mirroredCand &&
+      mirrored &&
+      (mirroredCand.surfY < this.waterLevel + 1 ||
+        !measurePadSupport(this.grid, mirrored, this.waterLevel, KEEP_EDGE_MARGIN).buildable)
+    ) {
+      return {
+        valid: false,
+        reason: 'Mirrored pad too steep/submerged — use Flatten (6)',
+        primary,
+        mirrored,
+        action: 'reject',
+      };
+    }
+
+    const replacedTeams = new Set<number>([team]);
+    if (mirrored && mirrored.ownerTeamIndex !== null) {
+      replacedTeams.add(mirrored.ownerTeamIndex);
+    }
+    const remaining = this.fortSlots.filter(
+      (s) => !(s.isKeep && s.ownerTeamIndex !== null && replacedTeams.has(s.ownerTeamIndex)),
+    );
+
+    const addedCount = mirrored ? 2 : 1;
+    if (remaining.length + addedCount > MAX_CUSTOM_FORT_SLOTS) {
+      return {
+        valid: false,
+        reason: `Max ${MAX_CUSTOM_FORT_SLOTS} slots`,
+        primary,
+        mirrored,
+        action: 'reject',
+      };
+    }
+
+    const primaryOverlap = this.findOverlap(primary, remaining);
+    if (primaryOverlap) {
+      return {
+        valid: false,
+        reason: primaryOverlap.isKeep ? 'Overlaps Keep' : 'Overlaps Build Slot',
+        primary,
+        mirrored,
+        action: 'reject',
+      };
+    }
+
+    if (mirrored) {
+      const pairCheb = Math.max(Math.abs(primary.x - mirrored.x), Math.abs(primary.z - mirrored.z));
+      if (pairCheb < KEEP_MIN_SEPARATION) {
+        return {
+          valid: false,
+          reason: 'Too close to center to mirror',
+          primary,
+          mirrored,
+          action: 'reject',
+        };
+      }
+      const mirrorOverlap = this.findOverlap(mirrored, remaining);
+      if (mirrorOverlap) {
+        return {
+          valid: false,
+          reason: mirrorOverlap.isKeep ? 'Overlaps Keep' : 'Overlaps Build Slot',
+          primary,
+          mirrored,
+          action: 'reject',
+        };
+      }
+    }
+
+    return {
+      valid: true,
+      primary,
+      mirrored,
+      action: 'place',
+    };
+  }
+
+  private previewSlotAction(hitPoint: Vec3): FortPlacementPreview {
+    const existing = this.findNearestFortSlot(hitPoint, SLOT_TOGGLE_RADIUS, (s) => !s.isKeep);
+    if (existing !== null) {
+      const mirrored = this.fortMirrorX
+        ? this.findMirroredFortSlot(existing, SLOT_TOGGLE_RADIUS, false, (s) => !s.isKeep)
+        : null;
+      return {
+        valid: true,
+        action: 'remove',
+        primary: cloneFortSlot(existing),
+        mirrored: mirrored ? cloneFortSlot(mirrored) : null,
+      };
+    }
+
+    const team = this.getSelectedSlotTeam();
+    const rawIx = Math.floor(hitPoint.x);
+    const iz = Math.floor(hitPoint.z);
+    const midX = (this.grid.sizeX - 1) * 0.5;
+    const nearCenter = this.fortMirrorX && Math.abs(rawIx - midX) < SLOT_MIRROR_SEAM_HALF;
+    const isSharedCenterNeutral = nearCenter && team === null;
+    const ix = isSharedCenterNeutral ? Math.floor(this.grid.sizeX / 2) : rawIx;
+
+    const primaryCand = this.buildCandidateSlot('preview_primary', ix, iz, hitPoint.y, team, false);
+    let mirroredCand: { slot: FortSlotDef; surfY: number } | null = null;
+    if (this.fortMirrorX && !isSharedCenterNeutral) {
+      const mx = mirrorSlotCoordsAcrossX(ix, this.grid.sizeX);
+      const mTeam = swapMirroredTeamIndex(team);
+      mirroredCand = this.buildCandidateSlot(
+        'preview_mirror',
+        mx,
+        iz,
+        primaryCand.slot.y,
+        mTeam,
+        false,
+      );
+    }
+
+    const primary = primaryCand.slot;
+    const mirrored = mirroredCand ? mirroredCand.slot : null;
+
+    if (nearCenter && team !== null) {
+      return {
+        valid: false,
+        reason: 'Too close to center to mirror',
+        primary,
+        mirrored,
+        action: 'reject',
+      };
+    }
+
+    if (!this.isWithinFortMargins(primary) || (mirrored && !this.isWithinFortMargins(mirrored))) {
+      return {
+        valid: false,
+        reason: 'Slot must be at least 3 voxels from map edge',
+        primary,
+        mirrored,
+        action: 'reject',
+      };
+    }
+
+    if (
+      primaryCand.surfY < this.waterLevel + 1 ||
+      !measurePadSupport(this.grid, primary, this.waterLevel, SLOT_EDGE_MARGIN).buildable
+    ) {
+      return {
+        valid: false,
+        reason: 'Pad too steep/submerged — use Flatten (3)',
+        primary,
+        mirrored,
+        action: 'reject',
+      };
+    }
+
+    if (
+      mirroredCand &&
+      mirrored &&
+      (mirroredCand.surfY < this.waterLevel + 1 ||
+        !measurePadSupport(this.grid, mirrored, this.waterLevel, SLOT_EDGE_MARGIN).buildable)
+    ) {
+      return {
+        valid: false,
+        reason: 'Mirrored pad too steep/submerged — use Flatten (3)',
+        primary,
+        mirrored,
+        action: 'reject',
+      };
+    }
+
+    const addedCount = mirrored ? 2 : 1;
+    if (this.fortSlots.length + addedCount > MAX_CUSTOM_FORT_SLOTS) {
+      return {
+        valid: false,
+        reason: `Max ${MAX_CUSTOM_FORT_SLOTS} slots`,
+        primary,
+        mirrored,
+        action: 'reject',
+      };
+    }
+
+    const primaryOverlap = this.findOverlap(primary, this.fortSlots);
+    if (primaryOverlap) {
+      return {
+        valid: false,
+        reason: primaryOverlap.isKeep ? 'Overlaps Keep' : 'Overlaps Build Slot',
+        primary,
+        mirrored,
+        action: 'reject',
+      };
+    }
+
+    if (mirrored) {
+      const pairCheb = Math.max(Math.abs(primary.x - mirrored.x), Math.abs(primary.z - mirrored.z));
+      if (pairCheb < SLOT_MIN_SEPARATION) {
+        return {
+          valid: false,
+          reason: 'Too close to center to mirror',
+          primary,
+          mirrored,
+          action: 'reject',
+        };
+      }
+      const mirrorOverlap = this.findOverlap(mirrored, this.fortSlots);
+      if (mirrorOverlap) {
+        return {
+          valid: false,
+          reason: mirrorOverlap.isKeep ? 'Overlaps Keep' : 'Overlaps Build Slot',
+          primary,
+          mirrored,
+          action: 'reject',
+        };
+      }
+    }
+
+    return {
+      valid: true,
+      primary,
+      mirrored,
+      action: 'place',
+    };
+  }
+
+  private previewBridgeAction(hitPoint: Vec3): FortPlacementPreview {
+    const hitSlot = this.findNearestFortSlot(hitPoint, BRIDGE_SNAP_RADIUS);
+
+    if (this.fortBridgeSourceId === null) {
+      if (!hitSlot) {
+        return {
+          valid: false,
+          reason: 'Click a Build Slot to start a bridge link',
+          primary: null,
+          mirrored: null,
+          action: 'reject',
+        };
+      }
+      if (hitSlot.isKeep) {
+        return {
+          valid: false,
+          reason: 'Bridge links must start from a Build Slot',
+          primary: cloneFortSlot(hitSlot),
+          mirrored: null,
+          action: 'reject',
+        };
+      }
+      return {
+        valid: true,
+        primary: cloneFortSlot(hitSlot),
+        mirrored: null,
+        action: 'select_source',
+      };
+    }
+
+    const source = this.fortSlots.find((s) => s.id === this.fortBridgeSourceId);
+    if (!source) {
+      return {
+        valid: false,
+        reason: 'Click a Build Slot to start a bridge link',
+        primary: null,
+        mirrored: null,
+        action: 'reject',
+      };
+    }
+
+    if (!hitSlot) {
+      return {
+        valid: false,
+        reason: 'Click a target slot to link',
+        primary: null,
+        mirrored: null,
+        action: 'reject',
+      };
+    }
+
+    if (hitSlot.id === source.id) {
+      return {
+        valid: true,
+        primary: cloneFortSlot(source),
+        mirrored: null,
+        action: 'select_source',
+      };
+    }
+
+    const isUnlink =
+      source.bridgeTargetSlotId === hitSlot.id ||
+      (!hitSlot.isKeep && hitSlot.bridgeTargetSlotId === source.id);
+    const dist = Math.hypot(source.x - hitSlot.x, source.z - hitSlot.z);
+    const maxSpan = getFortMaxBridgeSpan(this.grid.sizeX);
+    if (!isUnlink && dist > maxSpan) {
+      return {
+        valid: false,
+        reason: `Bridge span too long (${Math.round(dist)}v > max ${maxSpan}v)`,
+        primary: cloneFortSlot(hitSlot),
+        mirrored: null,
+        action: 'reject',
+      };
+    }
+
+    let mirroredTarget: FortSlotDef | null = null;
+    if (this.fortMirrorX) {
+      const mSource = this.findMirroredFortSlot(
+        source,
+        BRIDGE_MIRROR_SNAP_RADIUS,
+        isUnlink,
+        (s) => !s.isKeep,
+      );
+      const mTarget = this.findMirroredFortSlot(hitSlot, BRIDGE_MIRROR_SNAP_RADIUS, true);
+      const isDistinctMirrorPair =
+        mSource !== null &&
+        mTarget !== null &&
+        mSource.id !== mTarget.id &&
+        !(mSource.id === source.id && mTarget.id === hitSlot.id) &&
+        !(mSource.id === hitSlot.id && mTarget.id === source.id);
+      if (isDistinctMirrorPair) {
+        const mDist = Math.hypot(mSource.x - mTarget.x, mSource.z - mTarget.z);
+        if (isUnlink || mDist <= maxSpan) {
+          mirroredTarget = cloneFortSlot(mTarget);
+        }
+      }
+    }
+
+    return {
+      valid: true,
+      primary: cloneFortSlot(hitSlot),
+      mirrored: mirroredTarget,
+      action: isUnlink ? 'unlink' : 'link',
+    };
+  }
+
+  /**
+   * Pure non-mutating hover preview for Fort authoring tools (`fort_keep`, `fort_slot`, `fort_bridge`).
+   */
+  previewFortPlacement(hitPoint: Vec3): FortPlacementPreview {
+    if (this._tool === 'fort_keep') {
+      return this.previewKeepAction(hitPoint);
+    }
+    if (this._tool === 'fort_slot') {
+      return this.previewSlotAction(hitPoint);
+    }
+    if (this._tool === 'fort_bridge') {
+      return this.previewBridgeAction(hitPoint);
+    }
+    return { valid: false, primary: null, mirrored: null, action: 'reject' };
+  }
+
+  private removeFortSlotsByIds(idsToRemove: ReadonlySet<string>): void {
+    this.fortSlots = this.fortSlots.filter((s) => !idsToRemove.has(s.id));
+    for (let i = 0; i < this.fortSlots.length; i++) {
+      const s = this.fortSlots[i];
+      if (s.bridgeTargetSlotId !== undefined && idsToRemove.has(s.bridgeTargetSlotId)) {
+        delete s.bridgeTargetSlotId;
+      }
+    }
+    if (this.fortBridgeSourceId !== null && idsToRemove.has(this.fortBridgeSourceId)) {
+      this.fortBridgeSourceId = null;
+    }
+  }
+
+  /**
+   * Places/relocates the selected team's Keep (and mirrored counterpart when `fortMirrorX` is on),
+   * or removes an existing Keep clicked within `4.5v`, as one atomic undoable history entry.
+   */
+  toggleFortKeep(hitPoint: Vec3): FortEditResult {
+    const preview = this.previewKeepAction(hitPoint);
+    if (!preview.valid || !preview.primary) {
+      return { action: 'rejected', reason: preview.reason };
+    }
+
+    this.commitStroke();
+    const before = cloneFortSlots(this.fortSlots);
+
+    if (preview.action === 'remove') {
+      const removeIds = new Set<string>([preview.primary.id]);
+      if (preview.mirrored) removeIds.add(preview.mirrored.id);
+      this.removeFortSlotsByIds(removeIds);
+      recomputeFortSlotNeighbors(this.fortSlots, this.grid, this.waterLevel);
+      this.fortSlotsVersion++;
+      this.history.pushFortSlotsChange(before, this.fortSlots);
+      this.dirty = true;
+      return {
+        action: 'removed',
+        primary: preview.primary,
+        mirrored: preview.mirrored,
+      };
+    }
+
+    const replacedTeams = new Set<number>();
+    if (preview.primary.ownerTeamIndex !== null) replacedTeams.add(preview.primary.ownerTeamIndex);
+    if (preview.mirrored && preview.mirrored.ownerTeamIndex !== null) {
+      replacedTeams.add(preview.mirrored.ownerTeamIndex);
+    }
+
+    const removedKeepIds = new Set<string>();
+    const kept: FortSlotDef[] = [];
+    for (let i = 0; i < this.fortSlots.length; i++) {
+      const s = this.fortSlots[i];
+      if (s.isKeep && s.ownerTeamIndex !== null && replacedTeams.has(s.ownerTeamIndex)) {
+        removedKeepIds.add(s.id);
+      } else {
+        kept.push(s);
+      }
+    }
+
+    const primary = cloneFortSlot(preview.primary);
+    const mirrored = preview.mirrored ? cloneFortSlot(preview.mirrored) : null;
+    const newKeepIds = new Set<string>([primary.id]);
+    if (mirrored) newKeepIds.add(mirrored.id);
+
+    // Clear dangling bridge links pointing to replaced Keep IDs that are no longer present
+    for (let i = 0; i < kept.length; i++) {
+      const targetId = kept[i].bridgeTargetSlotId;
+      if (targetId && removedKeepIds.has(targetId) && !newKeepIds.has(targetId)) {
+        delete kept[i].bridgeTargetSlotId;
+      }
+    }
+
+    kept.push(primary);
+    if (mirrored) kept.push(mirrored);
+    this.fortSlots = kept;
+
+    recomputeFortSlotNeighbors(this.fortSlots, this.grid, this.waterLevel);
+    this.fortSlotsVersion++;
+    this.history.pushFortSlotsChange(before, this.fortSlots);
+    this.dirty = true;
+    return {
+      action: 'placed',
+      primary: cloneFortSlot(primary),
+      mirrored: mirrored ? cloneFortSlot(mirrored) : null,
+    };
+  }
+
+  /**
+   * Places a Build Slot (Team 1–4 or Neutral, plus mirrored counterpart or single centered Neutral
+   * slot under `fortMirrorX`), or removes an existing non-Keep slot clicked within `3.5v`.
+   */
+  toggleFortSlot(hitPoint: Vec3): FortEditResult {
+    const preview = this.previewSlotAction(hitPoint);
+    if (!preview.valid || !preview.primary) {
+      return { action: 'rejected', reason: preview.reason };
+    }
+
+    this.commitStroke();
+    const before = cloneFortSlots(this.fortSlots);
+
+    if (preview.action === 'remove') {
+      const removeIds = new Set<string>([preview.primary.id]);
+      if (preview.mirrored) removeIds.add(preview.mirrored.id);
+      this.removeFortSlotsByIds(removeIds);
+      recomputeFortSlotNeighbors(this.fortSlots, this.grid, this.waterLevel);
+      this.fortSlotsVersion++;
+      this.history.pushFortSlotsChange(before, this.fortSlots);
+      this.dirty = true;
+      return {
+        action: 'removed',
+        primary: preview.primary,
+        mirrored: preview.mirrored,
+      };
+    }
+
+    const usedIds = new Set<string>(this.fortSlots.map((s) => s.id));
+    const primary = cloneFortSlot(preview.primary);
+    primary.id = this.allocateFortSlotId(primary.ownerTeamIndex, usedIds);
+    this.fortSlots.push(primary);
+
+    let mirrored: FortSlotDef | null = null;
+    if (preview.mirrored) {
+      mirrored = cloneFortSlot(preview.mirrored);
+      mirrored.id = this.allocateFortSlotId(mirrored.ownerTeamIndex, usedIds);
+      this.fortSlots.push(mirrored);
+    }
+
+    recomputeFortSlotNeighbors(this.fortSlots, this.grid, this.waterLevel);
+    this.fortSlotsVersion++;
+    this.history.pushFortSlotsChange(before, this.fortSlots);
+    this.dirty = true;
+    return {
+      action: 'placed',
+      primary: cloneFortSlot(primary),
+      mirrored: mirrored ? cloneFortSlot(mirrored) : null,
+    };
+  }
+
+  /**
+   * Two-click Bridge Link authoring:
+   * 1. First click selects a non-Keep Build Slot as `fortBridgeSourceId`.
+   * 2. Second click on the same slot cancels; clicking another slot within max bridge span toggles
+   *    `source.bridgeTargetSlotId = target.id` (and mirrors `source' -> target'` atomically when
+   *    `fortMirrorX` is enabled, supporting shared center islands where `target' === target`).
+   */
+  clickFortBridge(hitPoint: Vec3): FortEditResult {
+    const hitSlot = this.findNearestFortSlot(hitPoint, BRIDGE_SNAP_RADIUS);
+
+    if (this.fortBridgeSourceId === null) {
+      if (!hitSlot) {
+        return { action: 'rejected', reason: 'Click a Build Slot to start a bridge link' };
+      }
+      if (hitSlot.isKeep) {
+        return { action: 'rejected', reason: 'Bridge links must start from a Build Slot' };
+      }
+      this.fortBridgeSourceId = hitSlot.id;
+      return { action: 'selected_source', primary: cloneFortSlot(hitSlot) };
+    }
+
+    const source = this.fortSlots.find((s) => s.id === this.fortBridgeSourceId);
+    if (!source) {
+      this.fortBridgeSourceId = null;
+      return { action: 'rejected', reason: 'Selected bridge source no longer exists' };
+    }
+
+    if (!hitSlot) {
+      return { action: 'rejected', reason: 'Click a target slot to link' };
+    }
+
+    if (hitSlot.id === source.id) {
+      this.fortBridgeSourceId = null;
+      return { action: 'cancelled', primary: cloneFortSlot(source) };
+    }
+
+    const isUnlink =
+      source.bridgeTargetSlotId === hitSlot.id ||
+      (!hitSlot.isKeep && hitSlot.bridgeTargetSlotId === source.id);
+    const dist = Math.hypot(source.x - hitSlot.x, source.z - hitSlot.z);
+    const maxSpan = getFortMaxBridgeSpan(this.grid.sizeX);
+    if (!isUnlink && dist > maxSpan) {
+      return {
+        action: 'rejected',
+        reason: `Bridge span too long (${Math.round(dist)}v > max ${maxSpan}v)`,
+      };
+    }
+
+    this.commitStroke();
+    const before = cloneFortSlots(this.fortSlots);
+
+    let mirroredSource: FortSlotDef | null = null;
+    if (this.fortMirrorX) {
+      const mSource = this.findMirroredFortSlot(
+        source,
+        BRIDGE_MIRROR_SNAP_RADIUS,
+        isUnlink,
+        (s) => !s.isKeep,
+      );
+      const mTarget = this.findMirroredFortSlot(hitSlot, BRIDGE_MIRROR_SNAP_RADIUS, true);
+      const isDistinctMirrorPair =
+        mSource !== null &&
+        mTarget !== null &&
+        mSource.id !== mTarget.id &&
+        !(mSource.id === source.id && mTarget.id === hitSlot.id) &&
+        !(mSource.id === hitSlot.id && mTarget.id === source.id);
+      if (isDistinctMirrorPair) {
+        const mDist = Math.hypot(mSource.x - mTarget.x, mSource.z - mTarget.z);
+        if (isUnlink) {
+          let mirrorCleared = false;
+          if (mSource.bridgeTargetSlotId === mTarget.id) {
+            delete mSource.bridgeTargetSlotId;
+            mirrorCleared = true;
+          }
+          if (!mTarget.isKeep && mTarget.bridgeTargetSlotId === mSource.id) {
+            delete mTarget.bridgeTargetSlotId;
+            mirrorCleared = true;
+          }
+          if (mirrorCleared) {
+            mirroredSource = mSource;
+          }
+        } else if (mDist <= maxSpan) {
+          mSource.bridgeTargetSlotId = mTarget.id;
+          mirroredSource = mSource;
+        }
+      }
+    }
+
+    if (isUnlink) {
+      if (source.bridgeTargetSlotId === hitSlot.id) {
+        delete source.bridgeTargetSlotId;
+      }
+      if (!hitSlot.isKeep && hitSlot.bridgeTargetSlotId === source.id) {
+        delete hitSlot.bridgeTargetSlotId;
+      }
+    } else {
+      source.bridgeTargetSlotId = hitSlot.id;
+    }
+
+    this.fortBridgeSourceId = null;
+    recomputeFortSlotNeighbors(this.fortSlots, this.grid, this.waterLevel);
+    this.fortSlotsVersion++;
+    this.history.pushFortSlotsChange(before, this.fortSlots);
+    this.dirty = true;
+    return {
+      action: isUnlink ? 'unlinked' : 'linked',
+      primary: cloneFortSlot(source),
+      mirrored: mirroredSource ? cloneFortSlot(mirroredSource) : null,
+    };
+  }
+
+  /** Clears all Fort markers atomically (undoable via Ctrl+Z) and resets `fortBridgeSourceId`. */
+  clearFortSlots(): boolean {
+    this.fortBridgeSourceId = null;
+    if (this.fortSlots.length === 0) return false;
+
+    this.commitStroke();
+    const before = cloneFortSlots(this.fortSlots);
+    this.fortSlots = [];
+    this.fortSlotsVersion++;
+    this.history.pushFortSlotsChange(before, this.fortSlots);
+    this.dirty = true;
+    return true;
+  }
+
+  /**
+   * Loads one of the 3 Fort Arena templates (`twin_citadels`, `siege_causeway`, `highland_bastion`)
+   * with bare Keep plateaus, populated markers & spawns, as a single undoable RLE snapshot.
+   */
+  loadFortTemplate(template: FortTemplateId, teamCount: 2 | 3 | 4 = 2, seed?: string): void {
+    this.commitStroke();
+    const before = EditorHistory.captureSnapshot(this);
+
+    const arena = generateFortArena(
+      seed ?? `fort-${template}-${teamCount}`,
+      template,
+      this.biome,
+      this.mapSize,
+      teamCount,
+    );
+    this.grid.rawData().set(arena.grid.rawData());
+    this.grid.markAllDirty();
+
+    this.waterLevel = clamp(arena.waterLevel, CUSTOM_WATER_MIN, CUSTOM_WATER_MAX);
+    this.fortSlots = cloneFortSlots(arena.slots);
+    recomputeFortSlotNeighbors(this.fortSlots, this.grid, this.waterLevel);
+    this.fortSlotSeq = computeNextFortSlotSeq(this.fortSlots);
+    this.spawns = buildSpawnsFromFortAnchors(arena.teamSpawnAnchors);
+    this.spawnSeq = computeNextSpawnSeq(this.spawns);
+    this.fortBridgeSourceId = null;
+    this.fortSlotsVersion++;
+
+    const after = EditorHistory.captureSnapshot(this);
+    this.history.pushSnapshot(before, after);
+    this.dirty = true;
+  }
+
   /** Replaces the island with a procedural or country preset as an undoable RLE snapshot. */
   applyProceduralTemplate(
     preset: IslandPreset,
@@ -752,6 +1793,9 @@ export class EditorSession {
     const before = EditorHistory.captureSnapshot(this);
     this.biome = biome;
     this.spawns = [];
+    this.fortSlots = [];
+    this.fortBridgeSourceId = null;
+    this.fortSlotsVersion++;
     generateIsland(this.grid, {
       seed,
       preset,
@@ -769,6 +1813,9 @@ export class EditorSession {
     this.commitStroke();
     const before = EditorHistory.captureSnapshot(this);
     this.spawns = [];
+    this.fortSlots = [];
+    this.fortBridgeSourceId = null;
+    this.fortSlotsVersion++;
     fillFlatIsland(this.grid, this.biome, this.waterLevel);
     const after = EditorHistory.captureSnapshot(this);
     this.history.pushSnapshot(before, after);
@@ -780,6 +1827,9 @@ export class EditorSession {
     this.commitStroke();
     const before = EditorHistory.captureSnapshot(this);
     this.spawns = [];
+    this.fortSlots = [];
+    this.fortBridgeSourceId = null;
+    this.fortSlotsVersion++;
     fillBlankOcean(this.grid);
     const after = EditorHistory.captureSnapshot(this);
     this.history.pushSnapshot(before, after);
@@ -796,7 +1846,12 @@ export class EditorSession {
   /** Live water level preview (clamped to `[2.0 .. 14.0]`) without pushing history. */
   setWaterLevelPreview(y: number): void {
     if (!Number.isFinite(y)) return;
-    this.waterLevel = clamp(y, CUSTOM_WATER_MIN, CUSTOM_WATER_MAX);
+    const next = clamp(y, CUSTOM_WATER_MIN, CUSTOM_WATER_MAX);
+    if (next === this.waterLevel) return;
+    this.waterLevel = next;
+    if (this.fortSlots.length > 0) {
+      this.syncFortSlotsToTerrain();
+    }
   }
 
   /** Commits a water level change into `EditorHistory` when `beforeY !== afterY`. */
@@ -808,10 +1863,14 @@ export class EditorSession {
       ? clamp(afterY, CUSTOM_WATER_MIN, CUSTOM_WATER_MAX)
       : this.waterLevel;
 
+    const prevWater = this.waterLevel;
     this.waterLevel = clampedAfter;
     if (clampedBefore !== clampedAfter) {
       this.history.pushWater(clampedBefore, clampedAfter);
       this.dirty = true;
+    }
+    if (this.fortSlots.length > 0 && (prevWater !== clampedAfter || clampedBefore !== clampedAfter)) {
+      this.syncFortSlotsToTerrain();
     }
   }
 
@@ -867,8 +1926,8 @@ export class EditorSession {
   /**
    * Non-destructively resizes the grid to `nextSize` via center-copy of voxels
    * (restricting copied terrain strictly to the target editable interior so shrinking
-   * never produces uncarvable edge or ceiling walls), translates Spawn Pins by the
-   * center offset (dropping any out-of-bounds pins), and pushes one undoable snapshot step.
+   * never produces uncarvable edge or ceiling walls), translates Spawn Pins & Fort slots by the
+   * center offset (dropping any out-of-bounds markers), and pushes one undoable snapshot step.
    */
   resizeMapSize(nextSize: MapSizeId): boolean {
     if (nextSize === this.mapSize) {
@@ -934,37 +1993,84 @@ export class EditorSession {
       }
     }
 
+    const translatedFortSlots: FortSlotDef[] = [];
+    const survivingFortIds = new Set<string>();
+    for (let i = 0; i < this.fortSlots.length; i++) {
+      const s = this.fortSlots[i];
+      const nx = Math.floor(s.x) + offsetX;
+      const nz = Math.floor(s.z) + offsetZ;
+      const margin = s.isKeep ? KEEP_EDGE_MARGIN : SLOT_EDGE_MARGIN;
+      const ny = clamp(Math.floor(s.y), 2, nextPreset.sizeY - 2);
+      if (
+        nx >= margin &&
+        nx <= nextPreset.sizeX - 1 - margin &&
+        nz >= margin &&
+        nz <= nextPreset.sizeZ - 1 - margin
+      ) {
+        const cloned = cloneFortSlot(s);
+        cloned.x = nx;
+        cloned.y = ny;
+        cloned.z = nz;
+        translatedFortSlots.push(cloned);
+        survivingFortIds.add(cloned.id);
+      }
+    }
+    for (let i = 0; i < translatedFortSlots.length; i++) {
+      const targetId = translatedFortSlots[i].bridgeTargetSlotId;
+      if (targetId && !survivingFortIds.has(targetId)) {
+        delete translatedFortSlots[i].bridgeTargetSlotId;
+      }
+    }
+
     this.grid = newGrid;
     this.mapSize = nextSize;
     this.spawns = translatedSpawns;
+    this.fortSlots = translatedFortSlots;
+    this.fortBridgeSourceId = null;
+    if (this.fortSlots.length > 0) {
+      this.syncFortSlotsToTerrain();
+    } else {
+      this.fortSlotsVersion++;
+    }
     this.history.pushSnapshot(before, EditorHistory.captureSnapshot(this));
     this.dirty = true;
     return true;
   }
 
-  /** Undoes the most recent history entry and marks the session dirty when applied. */
+  private applyPostHistorySync(result: HistoryApplyResult): void {
+    if (!result.applied) return;
+    this.fortBridgeSourceId = null;
+    if (result.gridChanged || result.waterChanged) {
+      if (this.fortSlots.length > 0 || result.fortSlotsChanged) {
+        this.syncFortSlotsToTerrain();
+      }
+    } else if (result.fortSlotsChanged) {
+      recomputeFortSlotNeighbors(this.fortSlots, this.grid, this.waterLevel);
+      this.fortSlotsVersion++;
+    }
+    this.dirty = true;
+  }
+
+  /** Undoes the most recent history entry, syncs Fort slots/links, and marks the session dirty. */
   undo(): HistoryApplyResult {
     this.commitStroke();
     const result = this.history.undo(this);
-    if (result.applied) {
-      this.dirty = true;
-    }
+    this.applyPostHistorySync(result);
     return result;
   }
 
-  /** Redoes the most recently undone history entry and marks the session dirty when applied. */
+  /** Redoes the most recently undone history entry, syncs Fort slots/links, and marks dirty. */
   redo(): HistoryApplyResult {
     this.commitStroke();
     const result = this.history.redo(this);
-    if (result.applied) {
-      this.dirty = true;
-    }
+    this.applyPostHistorySync(result);
     return result;
   }
 
   /** Serializes the current session and voxel grid into a `.cbmap` `CustomMapData` object. */
   toCustomMapData(idOverride?: string): CustomMapData {
     const id = idOverride ?? this.mapId ?? `custom_${Date.now().toString(36)}`;
+    const hasFortSlots = this.fortSlots.length > 0;
     return serializeCustomMap({
       id,
       name: this.name,
@@ -973,6 +2079,8 @@ export class EditorSession {
       waterLevel: this.waterLevel,
       spawns: this.spawns,
       grid: this.grid,
+      fortSlots: hasFortSlots ? this.fortSlots : undefined,
+      fortTeamCount: hasFortSlots ? this.getFortValidation().teamCount : undefined,
     });
   }
 
@@ -985,6 +2093,7 @@ export class EditorSession {
       biome: map.biome,
       waterLevel: map.waterLevel,
       spawns: map.spawns,
+      fortSlots: map.fortSlots,
       grid,
     });
   }

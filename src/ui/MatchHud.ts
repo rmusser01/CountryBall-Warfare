@@ -1,7 +1,19 @@
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
 import type { CameraMode } from '../render/HybridCamera';
 import { BRIDGE_SHAPE_LABELS } from '../sim/game/BridgeBuilder';
-import { UNIT_START_HP, type BridgeShape, type MatchView, type WeaponId } from '../sim/game/Types';
+import { FORT_BUILDING_DEFS, FORT_CONSTRUCTIBLE_KINDS } from '../sim/game/FortBlueprints';
+import {
+  FORT_BRIDGE_CAP,
+  FORT_BUILDING_CAP,
+  FORT_WONDER_MIN_BUILDINGS,
+} from '../sim/game/FortSystem';
+import {
+  UNIT_START_HP,
+  type BridgeShape,
+  type ConstructibleFortKind,
+  type MatchView,
+  type WeaponId,
+} from '../sim/game/Types';
 import { QUICK_BAR_WEAPONS, WEAPON_CATEGORIES, WEAPON_ORDER, WEAPONS } from '../sim/game/Weapons';
 import { TeamPanel } from './TeamPanel';
 
@@ -23,6 +35,11 @@ export interface MatchHudCallbacks {
   onToggleMute: () => void;
   onDetachJetpack?: () => void;
   onDetachParachute?: () => void;
+  onFortSelectBuild?: (kind: ConstructibleFortKind) => void;
+  onFortSelectUpgrade?: () => void;
+  onFortSelectRepair?: () => void;
+  onFortCancelPlacement?: () => void;
+  onFortTrayToggle?: (open: boolean) => void;
 }
 
 /** Emoji weapon icons: zero-asset stand-ins until bespoke icon art exists. */
@@ -77,6 +94,7 @@ const CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['Space', 'Jump'],
   ['Arrows', 'Aim'],
   ['F', 'Hold to fire'],
+  ['B', 'Fort build'],
   ['Tab', 'Arsenal'],
   ['Q / E', 'Cycle weapon'],
   ['G', 'Fuse / shape'],
@@ -88,6 +106,22 @@ const CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
 ];
 
 const QUICK_BAR_SET = new Set<WeaponId>(QUICK_BAR_WEAPONS);
+
+const SIEGE_TOAST_MS = 3000;
+
+const FORT_CARD_PERKS: Readonly<Record<ConstructibleFortKind, string>> = {
+  watchtower: 'Fog vision + Sniper',
+  turret: 'Overwatch + Airstrike',
+  depot: 'Resupply + Cluster/TNT',
+  bunker: 'Roof shelter (-35/-50%)',
+  bridge: 'Cross chasm + link slot',
+  wonder: 'Hold 3 rounds to win!',
+};
+
+interface FortCardNodes {
+  button: HTMLButtonElement;
+  unlockPill: HTMLSpanElement;
+}
 
 const MAX_WIND_STRENGTH = 10.0;
 
@@ -197,6 +231,8 @@ export class MatchHud {
   private timerEl!: HTMLDivElement;
   private sdBannerEl!: HTMLDivElement;
   private airstrikePromptEl!: HTMLDivElement;
+  private siegeToastEl!: HTMLDivElement;
+  private siegeToastTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Center FPS Aim reticle elements
   private fpsReticleEl!: HTMLDivElement;
@@ -223,6 +259,16 @@ export class MatchHud {
   private arsenalDetailCrateOnly = false;
   private hoveredWeapon: WeaponId | null = null;
   private arsenalOpen = false;
+  private fortTrayEl!: HTMLDivElement;
+  private fortTrayStatusEl!: HTMLSpanElement;
+  private readonly fortCards = new Map<ConstructibleFortKind, FortCardNodes>();
+  private fortUpgradeBtn!: HTMLButtonElement;
+  private fortUpgradeSubEl!: HTMLSpanElement;
+  private fortRepairBtn!: HTMLButtonElement;
+  private fortRepairSubEl!: HTMLSpanElement;
+  private fortTrayOpen = false;
+  private fortPlacementMode: 'build' | 'upgrade' | 'repair' | null = null;
+  private fortBuildKind: ConstructibleFortKind | null = null;
   private jetpackActiveNow = false;
 
   // Online room pill & transient disconnect/reclaim banner (top-right)
@@ -236,6 +282,7 @@ export class MatchHud {
   private readonly arsenalItems = new Map<WeaponId, WeaponSlotNodes>();
 
   // Bottom-right action buttons
+  private fortBuildToggle!: ActionButton;
   private arsenalToggle!: ActionButton;
   private camAction!: ActionButton;
   private fpsAction!: ActionButton;
@@ -363,10 +410,15 @@ export class MatchHud {
     );
     this.airstrikePromptEl.style.display = 'none';
 
+    this.siegeToastEl = el('div', 'hud-siege-toast');
+    this.siegeToastEl.setAttribute('role', 'status');
+    this.siegeToastEl.style.display = 'none';
+
     topCenter.appendChild(this.roundBadgeEl);
     topCenter.appendChild(this.clockEl);
     topCenter.appendChild(this.sdBannerEl);
     topCenter.appendChild(this.airstrikePromptEl);
+    topCenter.appendChild(this.siegeToastEl);
     this.root.appendChild(topCenter);
   }
 
@@ -564,6 +616,93 @@ export class MatchHud {
     detail.appendChild(this.arsenalDetailTip);
     this.arsenalDrawerEl.appendChild(detail);
 
+    // Single-row Fort Build Tray (Forts Siege only)
+    this.fortTrayEl = el('div', 'fort-build-tray hud-interactive');
+    this.fortTrayEl.style.display = 'none';
+
+    const fortHead = el('div', 'fort-tray-header');
+    fortHead.appendChild(el('span', 'fort-tray-title', '🏰 Fort Construction'));
+    this.fortTrayStatusEl = el('span', 'fort-tray-status', 'Buildings 0/5 · Bridges 0/2');
+    fortHead.appendChild(this.fortTrayStatusEl);
+    const fortCloseHint = el('span', 'arsenal-drawer-hint');
+    fortCloseHint.appendChild(el('kbd', 'kbd', 'B'));
+    fortCloseHint.appendChild(el('span', '', ' or '));
+    fortCloseHint.appendChild(el('kbd', 'kbd', 'Esc'));
+    fortCloseHint.appendChild(el('span', '', ' to close'));
+    fortHead.appendChild(fortCloseHint);
+    this.fortTrayEl.appendChild(fortHead);
+
+    const fortRow = el('div', 'fort-tray-row');
+    for (const kind of FORT_CONSTRUCTIBLE_KINDS) {
+      const def = FORT_BUILDING_DEFS[kind];
+      const cardBtn = el('button', 'fort-card');
+      cardBtn.type = 'button';
+      cardBtn.dataset.fortKind = kind;
+      cardBtn.setAttribute('data-fort-kind', kind);
+      cardBtn.title = `${def.name} (${def.hpByLevel[1]} HP) — ${def.tip}`;
+
+      const topLine = el('div', 'fort-card-top');
+      topLine.appendChild(el('span', 'fort-card-icon', def.icon));
+      topLine.appendChild(el('span', 'fort-card-hp', `${def.hpByLevel[1]} HP`));
+
+      const nameEl = el('div', 'fort-card-name', def.name);
+      const perkEl = el('div', 'fort-card-perk', FORT_CARD_PERKS[kind]);
+      const unlockPill = el('span', 'fort-card-unlock', '1st: +unlock');
+      unlockPill.style.display = 'none';
+
+      cardBtn.appendChild(topLine);
+      cardBtn.appendChild(nameEl);
+      cardBtn.appendChild(perkEl);
+      cardBtn.appendChild(unlockPill);
+
+      cardBtn.addEventListener('click', (e) => {
+        blurTarget(e);
+        if (cardBtn.disabled) return;
+        this.setFortPlacementMode('build', kind);
+        this.callbacks.onFortSelectBuild?.(kind);
+      });
+
+      this.fortCards.set(kind, { button: cardBtn, unlockPill });
+      fortRow.appendChild(cardBtn);
+    }
+
+    const fortActions = el('div', 'fort-tray-actions');
+
+    this.fortUpgradeBtn = el('button', 'fort-action-card');
+    this.fortUpgradeBtn.type = 'button';
+    this.fortUpgradeBtn.dataset.fortAction = 'upgrade';
+    this.fortUpgradeBtn.setAttribute('data-fort-action', 'upgrade');
+    this.fortUpgradeBtn.title = 'Upgrade a connected Lv.1 building to Lv.2';
+    this.fortUpgradeBtn.appendChild(el('span', 'fort-action-title', '⬆ Upgrade (Lv.2)'));
+    this.fortUpgradeSubEl = el('span', 'fort-action-sub', '+50% HP & Lv.2 perk');
+    this.fortUpgradeBtn.appendChild(this.fortUpgradeSubEl);
+    this.fortUpgradeBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      if (this.fortUpgradeBtn.disabled) return;
+      this.setFortPlacementMode('upgrade');
+      this.callbacks.onFortSelectUpgrade?.();
+    });
+
+    this.fortRepairBtn = el('button', 'fort-action-card');
+    this.fortRepairBtn.type = 'button';
+    this.fortRepairBtn.dataset.fortAction = 'repair';
+    this.fortRepairBtn.setAttribute('data-fort-action', 'repair');
+    this.fortRepairBtn.title = 'Repair a damaged connected building or Keep (+30% HP)';
+    this.fortRepairBtn.appendChild(el('span', 'fort-action-title', '🔧 Repair (+30%)'));
+    this.fortRepairSubEl = el('span', 'fort-action-sub', '+30% HP · 3r CD');
+    this.fortRepairBtn.appendChild(this.fortRepairSubEl);
+    this.fortRepairBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      if (this.fortRepairBtn.disabled) return;
+      this.setFortPlacementMode('repair');
+      this.callbacks.onFortSelectRepair?.();
+    });
+
+    fortActions.appendChild(this.fortUpgradeBtn);
+    fortActions.appendChild(this.fortRepairBtn);
+    fortRow.appendChild(fortActions);
+    this.fortTrayEl.appendChild(fortRow);
+
     // Hold-to-charge power / Fuel / Dig Timer meter
     this.chargeWrapEl = el('div', 'charge-bar-wrap hidden-meter');
     this.chargeFillEl = el('div', 'charge-bar-fill');
@@ -612,6 +751,7 @@ export class MatchHud {
     });
 
     bottomCenter.appendChild(this.arsenalDrawerEl);
+    bottomCenter.appendChild(this.fortTrayEl);
     bottomCenter.appendChild(this.chargeWrapEl);
     bottomCenter.appendChild(weaponCard);
     bottomCenter.appendChild(hotbar);
@@ -642,6 +782,14 @@ export class MatchHud {
   private buildBottomRight(): void {
     const actions = el('div', 'hud-bottom-right hud-actions hud-interactive');
 
+    this.fortBuildToggle = this.makeAction('🏰', 'Build', 'B', 'fort-build-toggle-btn', () =>
+      this.toggleFortBuildTray(),
+    );
+    this.fortBuildToggle.btn.dataset.fortBuildToggle = 'true';
+    this.fortBuildToggle.btn.setAttribute('data-fort-build-toggle', 'true');
+    this.fortBuildToggle.btn.title = 'Open Fort Build Tray [B]';
+    this.fortBuildToggle.btn.style.display = 'none';
+
     this.arsenalToggle = this.makeAction('🧰', 'Arsenal', 'Tab', 'arsenal-toggle-btn', () =>
       this.toggleArsenalDrawer(),
     );
@@ -653,6 +801,7 @@ export class MatchHud {
     this.skipBtn = skip.btn;
     this.skipBtn.title = 'Skip turn [Backspace]';
 
+    actions.appendChild(this.fortBuildToggle.btn);
     actions.appendChild(this.arsenalToggle.btn);
     actions.appendChild(this.skipBtn);
     this.root.appendChild(actions);
@@ -704,7 +853,15 @@ export class MatchHud {
 
   /** Forget per-match HUD memory (last-seen enemy HP, expanded teams). */
   resetForNewMatch(): void {
+    this.closeFortBuildTray();
+    this.setFortPlacementMode(null);
+    this.clearSiegeToast();
     this.teamPanel.reset();
+  }
+
+  /** Record globally-announced Keep destruction so TeamPanel shows `🏰 0` even under online Fog. */
+  markKeepDestroyed(teamIndex: number): void {
+    this.teamPanel.markKeepDestroyed(teamIndex);
   }
 
   show(): void {
@@ -713,11 +870,21 @@ export class MatchHud {
 
   hide(): void {
     this.closeArsenalDrawer();
+    this.closeFortBuildTray();
+    this.setFortPlacementMode(null);
+    this.clearSiegeToast();
     this.root.style.display = 'none';
   }
 
   toggleArsenalDrawer(): boolean {
     this.arsenalOpen = !this.arsenalOpen;
+    if (this.arsenalOpen) {
+      this.closeFortBuildTray();
+      if (this.fortPlacementMode !== null) {
+        this.setFortPlacementMode(null);
+        this.callbacks.onFortCancelPlacement?.();
+      }
+    }
     this.arsenalDrawerEl.style.display = this.arsenalOpen ? 'flex' : 'none';
     this.bottomCenterEl.classList.toggle('arsenal-open', this.arsenalOpen);
     return this.arsenalOpen;
@@ -733,6 +900,76 @@ export class MatchHud {
 
   isArsenalDrawerOpen(): boolean {
     return this.arsenalOpen;
+  }
+
+  isFortBuildTrayOpen(): boolean {
+    return this.fortTrayOpen;
+  }
+
+  openFortBuildTray(): void {
+    if (this.fortTrayOpen) return;
+    this.closeArsenalDrawer();
+    this.fortTrayOpen = true;
+    this.fortTrayEl.style.display = 'flex';
+    this.bottomCenterEl.classList.add('fort-tray-open');
+    this.callbacks.onFortTrayToggle?.(true);
+  }
+
+  closeFortBuildTray(): void {
+    if (!this.fortTrayOpen) return;
+    this.fortTrayOpen = false;
+    this.fortTrayEl.style.display = 'none';
+    this.bottomCenterEl.classList.remove('fort-tray-open');
+    this.callbacks.onFortTrayToggle?.(false);
+  }
+
+  toggleFortBuildTray(): boolean {
+    if (this.fortTrayOpen) {
+      this.closeFortBuildTray();
+      return false;
+    }
+    this.openFortBuildTray();
+    return true;
+  }
+
+  setFortPlacementMode(
+    mode: 'build' | 'upgrade' | 'repair' | null,
+    buildKind: ConstructibleFortKind | null = null,
+  ): void {
+    this.fortPlacementMode = mode;
+    this.fortBuildKind = mode === 'build' ? buildKind : null;
+
+    for (const [kind, card] of this.fortCards) {
+      card.button.classList.toggle(
+        'active',
+        this.fortPlacementMode === 'build' && this.fortBuildKind === kind,
+      );
+    }
+    this.fortUpgradeBtn.classList.toggle('active', this.fortPlacementMode === 'upgrade');
+    this.fortRepairBtn.classList.toggle('active', this.fortPlacementMode === 'repair');
+  }
+
+  showSiegeToast(text: string, accent: 'gold' | 'danger' | 'info' = 'info'): void {
+    this.clearSiegeToast();
+    this.siegeToastEl.className = `hud-siege-toast accent-${accent}`;
+    this.siegeToastEl.textContent = text;
+    this.siegeToastEl.style.display = 'block';
+    this.siegeToastTimer = setTimeout(() => {
+      this.siegeToastTimer = null;
+      this.siegeToastEl.style.display = 'none';
+      this.siegeToastEl.textContent = '';
+    }, SIEGE_TOAST_MS);
+  }
+
+  private clearSiegeToast(): void {
+    if (this.siegeToastTimer !== null) {
+      clearTimeout(this.siegeToastTimer);
+      this.siegeToastTimer = null;
+    }
+    if (this.siegeToastEl) {
+      this.siegeToastEl.style.display = 'none';
+      this.siegeToastEl.textContent = '';
+    }
   }
 
   update(
@@ -931,7 +1168,21 @@ export class MatchHud {
 
     let promptText = '';
     if (engine.phase === 'ACTING' && localControlsTurn) {
-      if (activeTool?.kind === 'jetpack') {
+      if (
+        this.fortPlacementMode !== null &&
+        engine.forts !== null &&
+        !engine.forts.fortActionUsedThisTurn &&
+        activeTool === null
+      ) {
+        if (this.fortPlacementMode === 'build' && this.fortBuildKind !== null) {
+          const def = FORT_BUILDING_DEFS[this.fortBuildKind];
+          promptText = `FORT BUILD (${def.name.toUpperCase()}) · Click a highlighted slot · [Esc] cancel`;
+        } else if (this.fortPlacementMode === 'upgrade') {
+          promptText = 'FORT UPGRADE (LV.2) · Click a connected Lv.1 building · [Esc] cancel';
+        } else if (this.fortPlacementMode === 'repair') {
+          promptText = 'FORT REPAIR (+30% HP) · Click a damaged building or Keep · [Esc] cancel';
+        }
+      } else if (activeTool?.kind === 'jetpack') {
         const fuelPct = Math.round(
           clamp(activeTool.maxFuel > 0 ? activeTool.fuel / activeTool.maxFuel : 0, 0, 1) * 100,
         );
@@ -1016,12 +1267,144 @@ export class MatchHud {
       this.closeArsenalDrawer();
     }
 
-    // Weapon hotbar & Arsenal drawer states (mutated in-place, never recreated)
     const shotgunLocked =
       engine.phase === 'ACTING' &&
       engine.selectedWeapon === 'shotgun' &&
       engine.shotgunShotsLeft < WEAPONS.shotgun.shotsPerTurn;
 
+    // Forts Build Toggle & Single-Row Fort Build Tray
+    const forts = engine.forts;
+    const localIdx = engine.getLocalTeamIndex();
+    if (forts === null) {
+      this.fortBuildToggle.btn.style.display = 'none';
+      if (this.fortTrayOpen) this.closeFortBuildTray();
+      if (this.fortPlacementMode !== null) this.setFortPlacementMode(null);
+    } else {
+      this.fortBuildToggle.btn.style.display = 'inline-flex';
+      const fortSpent = forts.fortActionUsedThisTurn;
+      const fortDisabled =
+        !localControlsTurn ||
+        engine.phase !== 'ACTING' ||
+        engine.isCharging ||
+        activeTool !== null ||
+        shotgunLocked ||
+        fortSpent;
+      this.fortBuildToggle.label.textContent = fortSpent ? 'Built ✓' : 'Build';
+      this.fortBuildToggle.btn.disabled = fortDisabled;
+      this.fortBuildToggle.btn.classList.toggle(
+        'active',
+        !fortDisabled && (this.fortTrayOpen || this.fortPlacementMode !== null),
+      );
+
+      if (fortDisabled) {
+        if (this.fortTrayOpen) this.closeFortBuildTray();
+        if (this.fortPlacementMode !== null) this.setFortPlacementMode(null);
+      }
+
+      const fortTeam = localIdx ?? engine.activeTeamIndex;
+      const slotById = new Map(forts.slots.map((s) => [s.id, s]));
+      const openConnectedSlots = forts.slots.filter(
+        (s) =>
+          !s.isKeep &&
+          !s.destroyed &&
+          s.buildingId === null &&
+          s.ruinCooldown === 0 &&
+          s.connectedTeams.includes(fortTeam),
+      );
+      const openBridgeSlots = openConnectedSlots.filter(
+        (s) => Boolean(s.bridgeTargetSlotId) && slotById.has(s.bridgeTargetSlotId!),
+      );
+      const ownAlive = forts.buildings.filter((b) => b.alive && b.teamIndex === fortTeam);
+      const activeBuildings = ownAlive.filter((b) => b.kind !== 'keep' && b.kind !== 'bridge');
+      const connectedNonKeep = ownAlive.filter((b) => b.kind !== 'keep' && !b.isolated);
+      const activeBridges = ownAlive.filter((b) => b.kind === 'bridge');
+      const hasWonder = ownAlive.some((b) => b.kind === 'wonder');
+      const unlockedSet = new Set(forts.unlockedTiersByTeam[fortTeam] ?? []);
+
+      this.fortTrayStatusEl.textContent = `Buildings ${activeBuildings.length}/${FORT_BUILDING_CAP} · Bridges ${activeBridges.length}/${FORT_BRIDGE_CAP}`;
+
+      for (const kind of FORT_CONSTRUCTIBLE_KINDS) {
+        const nodes = this.fortCards.get(kind);
+        if (!nodes) continue;
+        const def = FORT_BUILDING_DEFS[kind];
+
+        let disableReason: string | null = null;
+        if (fortDisabled) {
+          disableReason = fortSpent ? 'Fort action already used this turn' : 'Unavailable right now';
+        } else if (kind === 'bridge') {
+          if (activeBridges.length >= FORT_BRIDGE_CAP) {
+            disableReason = `Bridge cap ${FORT_BRIDGE_CAP}/${FORT_BRIDGE_CAP} reached`;
+          } else if (openBridgeSlots.length === 0) {
+            disableReason = 'No open bridgehead';
+          }
+        } else if (kind === 'wonder') {
+          if (hasWonder) {
+            disableReason = 'Already built Wonder';
+          } else if (connectedNonKeep.length < FORT_WONDER_MIN_BUILDINGS) {
+            disableReason = `Need ${FORT_WONDER_MIN_BUILDINGS} buildings`;
+          } else if (activeBuildings.length >= FORT_BUILDING_CAP) {
+            disableReason = `Cap ${FORT_BUILDING_CAP}/${FORT_BUILDING_CAP} reached`;
+          } else if (openConnectedSlots.length === 0) {
+            disableReason = 'No open connected slot';
+          }
+        } else {
+          if (activeBuildings.length >= FORT_BUILDING_CAP) {
+            disableReason = `Cap ${FORT_BUILDING_CAP}/${FORT_BUILDING_CAP} reached`;
+          } else if (openConnectedSlots.length === 0) {
+            disableReason = 'No open connected slot';
+          }
+        }
+
+        nodes.button.disabled = disableReason !== null;
+        nodes.button.classList.toggle('disabled', disableReason !== null);
+        nodes.button.title = disableReason
+          ? `${def.name} — ${disableReason}`
+          : `${def.name} (${def.hpByLevel[1]} HP) — ${def.tip}`;
+
+        const hasFirstUnlockReward =
+          def.unlockAmmoByLevel[1].length > 0 ||
+          (kind === 'wonder' && (engine.config.superWeapons ?? 'crates') !== 'off');
+        const showUnlockPill = hasFirstUnlockReward && !unlockedSet.has(`${kind}:1`);
+        nodes.unlockPill.style.display = showUnlockPill ? 'inline-block' : 'none';
+      }
+
+      // Upgrade Lv.2 action
+      const upgradableCount = ownAlive.filter(
+        (b) => !b.isolated && b.level === 1 && FORT_BUILDING_DEFS[b.kind].maxLevel >= 2,
+      ).length;
+      const upgradeDisabled = fortDisabled || upgradableCount === 0;
+      this.fortUpgradeBtn.disabled = upgradeDisabled;
+      this.fortUpgradeSubEl.textContent =
+        upgradableCount > 0 ? `${upgradableCount} ready` : 'No Lv.1 building';
+      this.fortUpgradeBtn.title = upgradeDisabled
+        ? 'No connected Lv.1 building to upgrade'
+        : 'Click a connected Lv.1 building to upgrade to Lv.2';
+
+      // Repair +30% action
+      const repairCd = Math.max(0, forts.repairCooldownByTeam[fortTeam] ?? 0);
+      const damagedCount = ownAlive.filter(
+        (b) => !b.isolated && (b.hp < b.maxHp || b.structureRatio < 0.99),
+      ).length;
+      let repairReason: string | null = null;
+      if (engine.suddenDeathActive) {
+        repairReason = 'Off in Sudden Death';
+        this.fortRepairSubEl.textContent = 'Off in Sudden Death';
+      } else if (repairCd > 0) {
+        repairReason = `Cooldown: ${repairCd}r`;
+        this.fortRepairSubEl.textContent = `CD: ${repairCd}r`;
+      } else if (damagedCount === 0) {
+        repairReason = 'No damaged structures';
+        this.fortRepairSubEl.textContent = 'All full HP';
+      } else {
+        this.fortRepairSubEl.textContent = `${damagedCount} damaged`;
+      }
+      this.fortRepairBtn.disabled = fortDisabled || repairReason !== null;
+      this.fortRepairBtn.title = repairReason
+        ? `Repair — ${repairReason}`
+        : 'Click a damaged connected building or Keep to restore +30% HP';
+    }
+
+    // Weapon hotbar & Arsenal drawer states (mutated in-place, never recreated)
     const switchBlockedByPhase =
       !localControlsTurn ||
       engine.isCharging ||
@@ -1033,7 +1416,6 @@ export class MatchHud {
       engine.phase === 'MATCH_OVER';
 
     // Hotbar always shows the local team's own ammo (opponent ammo is redacted online)
-    const localIdx = engine.getLocalTeamIndex();
     const ammoTeam = localIdx !== null ? (engine.teams[localIdx] ?? activeTeam) : activeTeam;
 
     const syncSlotNode = (id: WeaponId, slot: WeaponSlotNodes): void => {
@@ -1133,6 +1515,8 @@ export class MatchHud {
     this.fpsAction.label.textContent = camMode === 'fps' ? 'Exit FPS' : 'FPS Aim';
     this.fpsAction.btn.disabled =
       !localControlsTurn ||
+      this.fortPlacementMode !== null ||
+      this.fortTrayOpen ||
       activeTool?.kind === 'critter_control' ||
       engine.selectedWeapon === 'airstrike' ||
       engine.selectedWeapon === 'napalm_strike' ||
@@ -1157,11 +1541,13 @@ export class MatchHud {
   }
 
   dispose(): void {
+    this.clearSiegeToast();
     if (this.root.parentNode) {
       this.root.parentNode.removeChild(this.root);
     }
     this.weaponSlots.clear();
     this.arsenalItems.clear();
+    this.fortCards.clear();
     this.teamPanel.dispose();
   }
 }

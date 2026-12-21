@@ -1,4 +1,5 @@
 import { parseCustomMapJson, type CustomMapData } from '../sim/editor/CustomMapFormat';
+import { countStructuralFortTeams } from '../sim/editor/FortSlotGraph';
 import { MAP_SIZE_PRESETS, type BiomeId, type MapSizeId } from '../sim/game/Types';
 import type { VoxelGrid } from '../sim/voxel/VoxelGrid';
 
@@ -22,6 +23,8 @@ export interface CustomMapMeta {
   waterLevel: number;
   spawnCount: number;
   updatedAt: number;
+  /** Valid Forts team count (`0` = Classic-only, `2..4` = Forts-ready). */
+  fortTeamCount?: number;
   /** Who saved it; set only for maps that came from the server library. */
   savedBy?: string;
 }
@@ -52,6 +55,20 @@ function formatError(err: unknown, fallback: string): string {
   return fallback;
 }
 
+export function resolveFortTeamCount(
+  map: Pick<CustomMapData, 'fortTeamCount' | 'fortSlots'>,
+): number {
+  if (
+    typeof map.fortTeamCount === 'number' &&
+    Number.isInteger(map.fortTeamCount) &&
+    map.fortTeamCount >= 0 &&
+    map.fortTeamCount <= 4
+  ) {
+    return map.fortTeamCount;
+  }
+  return countStructuralFortTeams(map.fortSlots);
+}
+
 function extractMeta(map: CustomMapData): CustomMapMeta {
   return {
     id: map.id,
@@ -61,6 +78,7 @@ function extractMeta(map: CustomMapData): CustomMapMeta {
     waterLevel: map.waterLevel,
     spawnCount: map.spawns.length,
     updatedAt: map.updatedAt,
+    fortTeamCount: resolveFortTeamCount(map),
   };
 }
 
@@ -81,7 +99,12 @@ function isValidMeta(raw: unknown): raw is CustomMapMeta {
     Number.isInteger(obj.spawnCount) &&
     obj.spawnCount >= 0 &&
     typeof obj.updatedAt === 'number' &&
-    Number.isFinite(obj.updatedAt)
+    Number.isFinite(obj.updatedAt) &&
+    (obj.fortTeamCount === undefined ||
+      (typeof obj.fortTeamCount === 'number' &&
+        Number.isInteger(obj.fortTeamCount) &&
+        obj.fortTeamCount >= 0 &&
+        obj.fortTeamCount <= 4))
   );
 }
 

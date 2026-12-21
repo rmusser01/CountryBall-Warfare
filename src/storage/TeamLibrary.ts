@@ -1,4 +1,4 @@
-import { LIBRARY_API_BASE, type LibraryItem } from '../net/LibraryApi';
+import { clientLibraryApiBase, type LibraryItem } from '../net/LibraryApi';
 import { ASSET_ID_RE, parseSavedTeam, type SavedTeam } from '../net/TeamLibraryFormat';
 import { libraryHttpError, libraryRequest } from './MapLibrary';
 
@@ -9,6 +9,7 @@ export class TeamLibrary {
   private readonly savedBy: () => string;
   private readonly fetchFn: typeof fetch;
   private isOnline = false;
+  private isReadOnly = false;
   private cache = new Map<string, LibraryItem<SavedTeam>>();
   private inflight: Promise<void> | null = null;
 
@@ -21,6 +22,10 @@ export class TeamLibrary {
     return this.isOnline;
   }
 
+  get readOnly(): boolean {
+    return this.isReadOnly;
+  }
+
   refresh(): Promise<void> {
     this.inflight ??= this.doRefresh().finally(() => {
       this.inflight = null;
@@ -30,16 +35,19 @@ export class TeamLibrary {
 
   private async doRefresh(): Promise<void> {
     let raw: unknown[];
+    let readOnly = false;
     try {
-      const res = await this.fetchFn(`${LIBRARY_API_BASE}/teams`, { signal: AbortSignal.timeout(15000) });
+      const res = await this.fetchFn(`${clientLibraryApiBase()}/teams`, { signal: AbortSignal.timeout(15000) });
       if (!res.ok || !(res.headers.get('content-type') ?? '').includes('application/json')) return;
       const body = await res.json();
       if (!body || !Array.isArray(body.items)) return;
       raw = body.items;
+      readOnly = body.readOnly === true;
     } catch {
       return;
     }
     this.isOnline = true;
+    this.isReadOnly = readOnly;
     this.cache = new Map();
     for (const it of raw) {
       const item = cleanItem(it);
@@ -53,7 +61,7 @@ export class TeamLibrary {
 
   async save(team: SavedTeam, id?: string): Promise<{ ok: true; id: string } | Fail> {
     const tid = id ?? `team_${Date.now().toString(36)}_${randomSuffix()}`;
-    const r = await libraryRequest(this.fetchFn, `${LIBRARY_API_BASE}/teams/${encodeURIComponent(tid)}`, {
+    const r = await libraryRequest(this.fetchFn, `${clientLibraryApiBase()}/teams/${encodeURIComponent(tid)}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ savedBy: this.savedBy(), data: team }),
@@ -73,7 +81,7 @@ export class TeamLibrary {
   }
 
   async remove(id: string): Promise<{ ok: true } | Fail> {
-    const r = await libraryRequest(this.fetchFn, `${LIBRARY_API_BASE}/teams/${encodeURIComponent(id)}`, {
+    const r = await libraryRequest(this.fetchFn, `${clientLibraryApiBase()}/teams/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
     if ('error' in r) return { ok: false, error: r.error };
@@ -83,7 +91,7 @@ export class TeamLibrary {
   }
 
   async uploadAsset(bytes: Blob, type: 'image/png' | 'audio/wav'): Promise<{ ok: true; id: string } | Fail> {
-    const r = await libraryRequest(this.fetchFn, `${LIBRARY_API_BASE}/assets`, {
+    const r = await libraryRequest(this.fetchFn, `${clientLibraryApiBase()}/assets`, {
       method: 'POST',
       headers: { 'Content-Type': type },
       body: bytes,

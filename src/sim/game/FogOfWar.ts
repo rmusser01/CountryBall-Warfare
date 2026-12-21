@@ -25,6 +25,21 @@ const ELEVATION_BONUS_PER_VOXEL = 0.45;
 const MAX_ELEVATION_BONUS = 10;
 const MEMORY_MAX_AGE_SECONDS = 180;
 
+export interface ExtraVisionSource {
+  /** `null` = global reveal for all teams (e.g. alive connected Wonders). */
+  teamIndex: number | null;
+  pos: Vec3;
+  radius: number;
+}
+
+/**
+ * Computes the subtle elevation vision bonus granted for height above `waterLevel`.
+ */
+export function computeElevationVisionBonus(y: number, waterLevel: number): number {
+  const heightAboveBase = y - waterLevel - ELEVATION_BONUS_BASE_OFFSET;
+  return clamp(heightAboveBase * ELEVATION_BONUS_PER_VOXEL, 0, MAX_ELEVATION_BONUS);
+}
+
 interface TemporaryReveal {
   teamIndex: number;
   x: number;
@@ -90,13 +105,18 @@ export class FogOfWar {
   }
 
   /**
+   * Returns the configured base vision radius (before elevation or structure scaling).
+   */
+  getBaseVisionRadius(): number {
+    return this.baseVisionRadius;
+  }
+
+  /**
    * Computes a countryball's effective horizontal vision radius including subtle
    * elevation bonus for claiming higher terrain peaks.
    */
   getEffectiveUnitVisionRadius(unit: UnitState, waterLevel: number): number {
-    const heightAboveBase = unit.pos.y - waterLevel - ELEVATION_BONUS_BASE_OFFSET;
-    const elevBonus = clamp(heightAboveBase * ELEVATION_BONUS_PER_VOXEL, 0, MAX_ELEVATION_BONUS);
-    return this.baseVisionRadius + elevBonus;
+    return this.baseVisionRadius + computeElevationVisionBonus(unit.pos.y, waterLevel);
   }
 
   /**
@@ -127,7 +147,8 @@ export class FogOfWar {
 
   /**
    * Recomputes shared allied vision for every team from alive units, friendly
-   * projectiles, and active temporary reveals, preserving previously explored cells.
+   * projectiles, active critters, temporary reveals, and optional extra vision sources
+   * (e.g. Watchtowers and globally revealed Wonders), preserving previously explored cells.
    */
   update(
     units: readonly UnitState[],
@@ -135,6 +156,7 @@ export class FogOfWar {
     waterLevel: number,
     dt: number,
     critters: readonly CritterState[] = [],
+    extraVisionSources: readonly ExtraVisionSource[] = [],
   ): void {
     if (!this.enabled) return;
 
@@ -181,7 +203,8 @@ export class FogOfWar {
 
     // 4. Stamp scout circles around flying friendly projectiles
     for (const proj of projectiles) {
-      const teamIdx = ownerTeamById.get(proj.ownerId);
+      const teamIdx =
+        proj.ownerTeamIndex !== undefined ? proj.ownerTeamIndex : ownerTeamById.get(proj.ownerId);
       if (teamIdx === undefined || teamIdx < 0 || teamIdx >= this.teamCount) continue;
       this.stampCircle(this.grids[teamIdx], proj.pos.x, proj.pos.z, PROJECTILE_REVEAL_RADIUS);
     }
@@ -201,6 +224,18 @@ export class FogOfWar {
     for (const rev of this.tempReveals) {
       if (rev.teamIndex < 0 || rev.teamIndex >= this.teamCount) continue;
       this.stampCircle(this.grids[rev.teamIndex], rev.x, rev.z, rev.radius);
+    }
+
+    // 5b. Stamp extra vision sources (team-scoped Watchtowers or global Wonders)
+    for (const source of extraVisionSources) {
+      if (source.radius <= 0) continue;
+      if (source.teamIndex === null) {
+        for (let t = 0; t < this.teamCount; t++) {
+          this.stampCircle(this.grids[t], source.pos.x, source.pos.z, source.radius);
+        }
+      } else if (source.teamIndex >= 0 && source.teamIndex < this.teamCount) {
+        this.stampCircle(this.grids[source.teamIndex], source.pos.x, source.pos.z, source.radius);
+      }
     }
 
     // Detect real byte-level visibility changes per team

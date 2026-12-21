@@ -1,4 +1,4 @@
-import { COUNTRY_ID_RE, LIBRARY_API_BASE, type LibraryItem } from '../net/LibraryApi';
+import { clientLibraryApiBase, COUNTRY_ID_RE, type LibraryItem } from '../net/LibraryApi';
 import { parseCustomCountry } from '../net/CountryLibraryFormat';
 import { customNationId, registerCustomNations, registeredCustomNations } from '../sim/game/Roster';
 import type { CustomCountry } from '../sim/game/Types';
@@ -23,6 +23,7 @@ export class CountryLibrary {
   private readonly savedBy: () => string;
   private readonly fetchFn: typeof fetch;
   private isOnline = false;
+  private isReadOnly = false;
   private cache = new Map<string, LibraryItem<CustomCountry>>();
   private inflight: Promise<void> | null = null;
 
@@ -35,6 +36,10 @@ export class CountryLibrary {
     return this.isOnline;
   }
 
+  get readOnly(): boolean {
+    return this.isReadOnly;
+  }
+
   refresh(): Promise<void> {
     this.inflight ??= this.doRefresh().finally(() => {
       this.inflight = null;
@@ -44,16 +49,19 @@ export class CountryLibrary {
 
   private async doRefresh(): Promise<void> {
     let raw: unknown[];
+    let readOnly = false;
     try {
-      const res = await this.fetchFn(`${LIBRARY_API_BASE}/countries`, { signal: AbortSignal.timeout(15000) });
+      const res = await this.fetchFn(`${clientLibraryApiBase()}/countries`, { signal: AbortSignal.timeout(15000) });
       if (!res.ok || !(res.headers.get('content-type') ?? '').includes('application/json')) return;
       const body = await res.json();
       if (!body || !Array.isArray(body.items)) return;
       raw = body.items;
+      readOnly = body.readOnly === true;
     } catch {
       return;
     }
     this.isOnline = true;
+    this.isReadOnly = readOnly;
     this.cache = new Map();
     for (const it of raw) {
       const item = cleanItem(it);
@@ -78,7 +86,7 @@ export class CountryLibrary {
     let last: Fail = { ok: false, error: 'Server library error.' };
     for (let attempt = 0; attempt < 2; attempt++) {
       const id = generateCountryId();
-      const r = await libraryRequest(this.fetchFn, `${LIBRARY_API_BASE}/countries/${encodeURIComponent(id)}`, {
+      const r = await libraryRequest(this.fetchFn, `${clientLibraryApiBase()}/countries/${encodeURIComponent(id)}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ savedBy: this.savedBy(), data: parsed.country }),
@@ -106,7 +114,7 @@ export class CountryLibrary {
 
   /** Does not unregister: saved teams may still use the id. */
   async remove(id: string): Promise<{ ok: boolean }> {
-    const r = await libraryRequest(this.fetchFn, `${LIBRARY_API_BASE}/countries/${encodeURIComponent(id)}`, {
+    const r = await libraryRequest(this.fetchFn, `${clientLibraryApiBase()}/countries/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
     if ('error' in r || (r.res.status !== 204 && r.res.status !== 404)) return { ok: false };

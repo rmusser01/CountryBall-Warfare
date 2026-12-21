@@ -24,6 +24,13 @@ export interface ExplosionHit {
   killed: boolean;
 }
 
+export interface ExplosionOptions {
+  /** Optional predicate protecting specific voxels from crater carving/charring/pruning. */
+  isProtectedVoxel?: (x: number, y: number, z: number) => boolean;
+  /** Optional per-unit incoming damage multiplier evaluated BEFORE crater carving (e.g. Bunker shelter). */
+  getDamageMultiplier?: (unit: UnitState) => number;
+}
+
 /**
  * Carves a spherical voxel crater, applies radial falloff damage against unit capsules
  * across the blast envelope (`getExplosionDamageRadius`), and launches affected units
@@ -40,12 +47,22 @@ export function applyExplosion(
   maxDamage: number,
   knockbackStrength: number,
   remainingDamage?: Record<string, number>,
+  options?: ExplosionOptions,
 ): { carvedCount: number; rubble: Vec3[]; hits: ExplosionHit[] } {
   if (radius <= 0) {
     return { carvedCount: 0, rubble: [], hits: [] };
   }
 
-  const { carvedCount, rubble } = grid.carveCrater(center, radius);
+  // Evaluate shelter multipliers BEFORE carving so an intact Bunker roof absorbs the blast that hits it
+  const preCarveMults = options?.getDamageMultiplier
+    ? new Map<string, number>(
+        units
+          .filter((u) => u.alive && !u.frozen)
+          .map((u) => [u.id, options.getDamageMultiplier!(u)]),
+      )
+    : null;
+
+  const { carvedCount, rubble } = grid.carveCrater(center, radius, options?.isProtectedVoxel);
   const damageRadius = getExplosionDamageRadius(radius);
   const hits: ExplosionHit[] = [];
 
@@ -60,6 +77,12 @@ export function applyExplosion(
       maxDamage > 0
         ? Math.max(MIN_EXPLOSION_DAMAGE, Math.round(maxDamage * (1 - DAMAGE_FALLOFF_FACTOR * falloffRatio)))
         : 0;
+    if (damage > 0 && preCarveMults) {
+      const shelterMult = preCarveMults.get(unit.id) ?? 1;
+      if (shelterMult !== 1) {
+        damage = Math.max(1, Math.round(damage * shelterMult));
+      }
+    }
     if (remainingDamage && unit.id in remainingDamage) {
       damage = Math.min(damage, Math.max(0, remainingDamage[unit.id]));
       remainingDamage[unit.id] -= damage;

@@ -14,6 +14,15 @@ const SINK_SPEED = 1;
 const SINK_SECONDS = 1.5;
 const KNOCK_PUSH = 2.0;
 const KNOCK_MAX_TILT = 0.5;
+/** Picture board / uploaded-flag cloth while its picture loads. */
+export const PICTURE_LOADING_COLOR = '#d9d4c7';
+
+/** Texture repeat/offset showing the centre square of a w x h picture. */
+export function squareCrop(w: number, h: number): { repeat: [number, number]; offset: [number, number] } {
+  const x = Math.min(1, h / w);
+  const y = Math.min(1, w / h);
+  return { repeat: [x, y], offset: [(1 - x) / 2, (1 - y) / 2] };
+}
 
 /** Top face of the first solid voxel at or below `y` in the column, or null over void / water. */
 export function findGraveRestY(
@@ -40,6 +49,7 @@ interface Grave {
   sinkT: number | null; // non-null while sinking away
   sinkMats: THREE.Material[]; // per-mesh fading clones, filled when sinking starts
   seenBy: Set<number>; // hot-seat teams that have seen this grave's spot
+  look: GraveLook; // kept to rebuild the grave if its picture turns out broken
 }
 
 export interface GraveLook {
@@ -53,8 +63,8 @@ export interface GraveLook {
 
 const HALF = Math.PI / 2;
 
-function defaultPictureTexture(url: string, onError: () => void): THREE.Texture {
-  const tex = new THREE.TextureLoader().load(url, undefined, undefined, onError);
+function defaultPictureTexture(url: string, onLoad: () => void, onError: () => void): THREE.Texture {
+  const tex = new THREE.TextureLoader().load(url, onLoad, undefined, onError);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -73,10 +83,10 @@ export class GraveField {
   private readonly geos = new Map<string, THREE.BufferGeometry>();
   private readonly flagMats = new Map<string, THREE.MeshToonMaterial>();
   private readonly flagTexture: (nationId: string) => THREE.Texture | null;
-  private readonly pictureTexture: (url: string, onError: () => void) => THREE.Texture;
+  private readonly pictureTexture: (url: string, onLoad: () => void, onError: () => void) => THREE.Texture;
   /** Textures made from asset URLs: owned here, disposed once in dispose(). */
   private readonly urlTextures = new Map<string, THREE.Texture>();
-  private readonly urlMats = new Map<string, THREE.MeshToonMaterial[]>();
+  private readonly failedUrls = new Set<string>();
   private readonly graves = new Map<string, Grave>();
   private readonly slabGeo = this.geo('slab', () =>
     new THREE.BoxGeometry(1.1, 0.9, 0.28).translate(0, 0.45, 0),
@@ -95,7 +105,7 @@ export class GraveField {
   constructor(
     opts: {
       flagTexture?: (nationId: string) => THREE.Texture | null;
-      pictureTexture?: (url: string, onError: () => void) => THREE.Texture;
+      pictureTexture?: (url: string, onLoad: () => void, onError: () => void) => THREE.Texture;
     } = {},
   ) {
     this.root.name = 'graves-root';
@@ -103,32 +113,42 @@ export class GraveField {
     this.pictureTexture = opts.pictureTexture ?? defaultPictureTexture;
   }
 
-  /** Material showing the picture at `url`; texture and material are created once per url. */
+  /** The one material showing the picture at `url`: plain light colour until it has loaded. */
   private pictureMat(url: string): THREE.MeshToonMaterial {
     const key = `url:${url}`;
-    let m = this.flagMats.get(key);
-    if (m) return m;
-    let tex = this.urlTextures.get(url);
-    if (!tex) {
-      const mats: THREE.MeshToonMaterial[] = [];
-      tex = this.pictureTexture(url, () => {
-        // Broken or missing picture: plain colour, the grave still stands
-        for (const mat of mats) {
-          mat.map = null;
-          mat.needsUpdate = true;
-        }
-      });
-      this.urlTextures.set(url, tex);
-      this.urlMats.set(url, mats);
-    }
-    m = new THREE.MeshToonMaterial({
-      map: tex,
+    const cached = this.flagMats.get(key);
+    if (cached) return cached;
+    const m = new THREE.MeshToonMaterial({
+      color: PICTURE_LOADING_COLOR,
       side: THREE.DoubleSide,
       gradientMap: getToonGradientMap(),
     });
-    this.urlMats.get(url)!.push(m);
     this.flagMats.set(key, m);
+    const tex: THREE.Texture = this.pictureTexture(
+      url,
+      () => {
+        const { width, height } = tex.image as { width: number; height: number };
+        const crop = squareCrop(width, height);
+        tex.repeat.set(...crop.repeat);
+        tex.offset.set(...crop.offset);
+        m.color.set('#ffffff');
+        m.map = tex;
+        m.needsUpdate = true;
+      },
+      () => this.pictureFailed(url),
+    );
+    this.urlTextures.set(url, tex);
     return m;
+  }
+
+  /** Broken or missing picture: rebuild the standing graves that show it, without it. */
+  private pictureFailed(url: string): void {
+    this.failedUrls.add(url);
+    for (const { obj, look, sinkT } of this.graves.values()) {
+      if (sinkT !== null || (look.pictureUrl !== url && look.flagUrl !== url)) continue;
+      obj.clear(); // meshes share geometry and materials, so there is nothing to dispose
+      obj.userData.style = this.build(obj, look);
+    }
   }
 
   /** Shared geometry, built once on first use and disposed only in dispose(). */
@@ -169,7 +189,7 @@ export class GraveField {
     };
     const box = (w: number, h: number, d: number) =>
       this.geo(`box${w}x${h}x${d}`, () => new THREE.BoxGeometry(w, h, d));
-    if (look.pictureUrl) {
+    if (look.pictureUrl && !this.failedUrls.has(look.pictureUrl)) {
       part(box(0.12, 1.2, 0.12), this.woodMat, 0, 0.6);
       part(box(0.8, 0.8, 0.05), this.pictureMat(look.pictureUrl), 0, 1.0);
       return 'picture';
@@ -180,7 +200,7 @@ export class GraveField {
         part(box(0.8, 0.16, 0.14), this.woodMat, 0, 0.9);
         return 'cross';
       case 'flag': {
-        const cloth = look.flagUrl
+        const cloth = look.flagUrl && !this.failedUrls.has(look.flagUrl)
           ? this.pictureMat(look.flagUrl)
           : (() => {
               const tex = this.flagTexture(look.nationId);
@@ -269,7 +289,7 @@ export class GraveField {
     grid: VoxelGrid,
     waterLevel: number,
     animate: boolean,
-    look?: GraveLook,
+    look: GraveLook = { style: 'headstone', nationId: '' },
     viewer: number | null = null,
   ): boolean {
     if (this.graves.has(unitId)) return true;
@@ -278,7 +298,7 @@ export class GraveField {
 
     const obj = new THREE.Group();
     obj.name = 'grave';
-    obj.userData.style = this.build(obj, look ?? { style: 'headstone', nationId: '' });
+    obj.userData.style = this.build(obj, look);
     obj.position.set(pos.x, animate ? restY + DROP_HEIGHT : restY, pos.z);
     this.root.add(obj);
     this.graves.set(unitId, {
@@ -289,6 +309,7 @@ export class GraveField {
       sinkT: null,
       sinkMats: [],
       seenBy: new Set(viewer === null ? [] : [viewer]),
+      look,
     });
     return true;
   }

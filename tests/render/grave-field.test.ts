@@ -4,7 +4,9 @@ import {
   GHOST_SECONDS,
   GRAVE_DROP_SECONDS,
   GraveField,
+  PICTURE_LOADING_COLOR,
   findGraveRestY,
+  squareCrop,
 } from '../../src/render/GraveField';
 import * as THREE from 'three';
 import { ROSTER } from '../../src/sim/game/Roster';
@@ -237,13 +239,15 @@ describe('GraveField', () => {
   describe('uploaded pictures', () => {
     const tex = () => {
       const t = new THREE.Texture();
+      t.image = { width: 64, height: 64 };
       const spy = vi.spyOn(t, 'dispose');
       return { t, spy };
     };
 
     it('picture grave builds a post and board with the picture texture, disposed with the field', () => {
       const { t, spy } = tex();
-      const f = new GraveField({ pictureTexture: () => t });
+      let load = () => {};
+      const f = new GraveField({ pictureTexture: (_url, onLoad) => ((load = onLoad), t) });
       f.add('u', { x: 40.5, y: 18, z: 40.5 }, flatGrid(16), 6, false, {
         style: 'cross',
         nationId: 'poland',
@@ -251,6 +255,7 @@ describe('GraveField', () => {
       });
       const obj = f.root.children[0];
       expect(obj.userData.style).toBe('picture');
+      load();
       const mats = (obj.children as THREE.Mesh[]).map((m) => m.material as THREE.MeshToonMaterial);
       expect(mats.some((m) => m.map === t && m.side === THREE.DoubleSide)).toBe(true);
       f.add('v', { x: 50.5, y: 18, z: 40.5 }, flatGrid(16), 6, false, {
@@ -282,7 +287,8 @@ describe('GraveField', () => {
     it('planted flag uses the team flag url when set', () => {
       const { t } = tex();
       const flagTexture = vi.fn(() => null);
-      const f = new GraveField({ flagTexture, pictureTexture: () => t });
+      let load = () => {};
+      const f = new GraveField({ flagTexture, pictureTexture: (_url, onLoad) => ((load = onLoad), t) });
       f.add('u', { x: 40.5, y: 18, z: 40.5 }, flatGrid(16), 6, false, {
         style: 'flag',
         nationId: 'poland',
@@ -290,9 +296,110 @@ describe('GraveField', () => {
       });
       const obj = f.root.children[0];
       expect(obj.userData.style).toBe('flag');
+      load();
       const mats = (obj.children as THREE.Mesh[]).map((m) => m.material as THREE.MeshToonMaterial);
       expect(mats.some((m) => m.map === t)).toBe(true);
       expect(flagTexture).not.toHaveBeenCalled();
+      f.dispose();
+    });
+
+    /** Loader fake: keeps each url's texture and callbacks so a test can finish or fail the load. */
+    const loader = (width = 64, height = 64) => {
+      const loads = new Map<string, { t: THREE.Texture; onLoad: () => void; onError: () => void }>();
+      const pictureTexture = vi.fn((url: string, onLoad: () => void, onError: () => void) => {
+        const t = new THREE.Texture();
+        t.image = { width, height };
+        loads.set(url, { t, onLoad, onError });
+        return t;
+      });
+      return { pictureTexture, at: (url: string) => loads.get(url)! };
+    };
+    const URL = '/api/library/assets/x.png';
+    const AT = { x: 40.5, y: 18, z: 40.5 };
+    const pictureLook = { style: 'cross' as const, nationId: 'poland', pictureUrl: URL };
+    const materials = (obj: THREE.Object3D) =>
+      (obj.children as THREE.Mesh[]).map((m) => m.material as THREE.MeshToonMaterial);
+    const hex = (m: THREE.MeshToonMaterial) => `#${m.color.getHexString()}`;
+
+    it('a picture grave shows a light board until its picture loads', () => {
+      const { pictureTexture, at } = loader();
+      const f = new GraveField({ pictureTexture });
+      f.add('u', AT, flatGrid(16), 6, false, pictureLook);
+      const obj = f.root.children[0];
+      expect(obj.userData.style).toBe('picture');
+      const board = materials(obj)[1];
+      expect(board.map).toBeNull();
+      expect(hex(board)).toBe(PICTURE_LOADING_COLOR);
+      const version = board.version;
+      at(URL).onLoad();
+      expect(materials(obj)[1]).toBe(board);
+      expect(board.map).toBe(at(URL).t);
+      expect(hex(board)).toBe('#ffffff');
+      expect(board.version).toBeGreaterThan(version); // shader recompiles with the map
+      f.dispose();
+    });
+
+    it("a broken picture falls back to the team's built-in style and is not fetched again", () => {
+      const { pictureTexture, at } = loader();
+      const f = new GraveField({ pictureTexture });
+      const grid = flatGrid(16);
+      f.add('u', AT, grid, 6, false, pictureLook);
+      const obj = f.root.children[0];
+      const board = materials(obj)[1];
+      at(URL).onError();
+      expect(obj.userData.style).toBe('cross');
+      expect(obj.children).toHaveLength(2);
+      expect(materials(obj)).not.toContain(board);
+      f.add('v', { x: 50.5, y: 18, z: 40.5 }, grid, 6, false, pictureLook);
+      expect(f.root.children[1].userData.style).toBe('cross');
+      expect(pictureTexture).toHaveBeenCalledTimes(1);
+      f.dispose();
+    });
+
+    it('a broken uploaded flag falls back to the country flag', () => {
+      const country = new THREE.Texture();
+      const { pictureTexture, at } = loader();
+      const f = new GraveField({ flagTexture: () => country, pictureTexture });
+      f.add('u', AT, flatGrid(16), 6, false, { style: 'flag', nationId: 'poland', flagUrl: URL });
+      const obj = f.root.children[0];
+      const cloth = materials(obj)[1];
+      expect(cloth.map).toBeNull();
+      expect(hex(cloth)).toBe(PICTURE_LOADING_COLOR);
+      at(URL).onError();
+      expect(obj.userData.style).toBe('flag');
+      expect(materials(obj)[1].map).toBe(country);
+      f.dispose();
+    });
+
+    it('a non-square picture is centre-cropped', () => {
+      const { pictureTexture, at } = loader(200, 100);
+      const f = new GraveField({ pictureTexture });
+      f.add('u', AT, flatGrid(16), 6, false, pictureLook);
+      at(URL).onLoad();
+      expect(at(URL).t.repeat.x).toBe(0.5);
+      expect(at(URL).t.offset.x).toBe(0.25);
+      expect(squareCrop(200, 100)).toEqual({ repeat: [0.5, 1], offset: [0.25, 0] });
+      expect(squareCrop(100, 200)).toEqual({ repeat: [1, 0.5], offset: [0, 0.25] });
+      expect(squareCrop(64, 64)).toEqual({ repeat: [1, 1], offset: [0, 0] });
+      f.dispose();
+    });
+
+    it('a sinking grave is not rebuilt when its picture fails', () => {
+      const { pictureTexture, at } = loader();
+      const f = new GraveField({ pictureTexture });
+      const grid = flatGrid(16);
+      f.add('sinks', AT, grid, 6, false, pictureLook);
+      f.add('stands', { x: 50.5, y: 18, z: 40.5 }, grid, 6, false, pictureLook);
+      const [sinks, stands] = f.root.children;
+      for (let y = 1; y <= 16; y++) grid.set(40, y, 40, VoxelMaterial.AIR);
+      f.update(0.01, grid, 6);
+      const before = [...sinks.children];
+      at(URL).onError();
+      expect(sinks.userData.style).toBe('picture');
+      expect(sinks.children).toEqual(before);
+      expect(stands.userData.style).toBe('cross');
+      f.update(5, grid, 6);
+      expect(f.has('sinks')).toBe(false);
       f.dispose();
     });
   });

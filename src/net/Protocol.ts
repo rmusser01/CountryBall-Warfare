@@ -1,3 +1,4 @@
+import { MAX_CUSTOM_FORT_SLOTS } from '../sim/editor/FortSlotGraph';
 import { GAS_CLOUD_TURN_ENDS } from '../sim/game/HazardSystem';
 import { CUSTOM_NATION_RE, MAX_BALL_NAME_LEN, ROSTER } from '../sim/game/Roster';
 import { MAX_BALLS_PER_TEAM } from '../sim/game/TeamRules';
@@ -33,6 +34,7 @@ import type {
   FortBounds,
   FortBuildingKind,
   FortBuildingState,
+  FortSlotDef,
   FortSlotState,
   FortStateView,
   FortTemplateId,
@@ -76,6 +78,7 @@ export interface CustomMapSummary {
   waterLevel: number;
   spawnCount: number;
   byteSize: number;
+  fortTeamCount?: number;
 }
 
 export interface RoomTeamSlotConfig {
@@ -1109,7 +1112,8 @@ function validateRoomStatePayload(obj: Record<string, unknown>): obj is Record<s
       !isBiome(map.biome) ||
       !isFiniteNumber(map.waterLevel) ||
       !isFiniteNumber(map.spawnCount) ||
-      !isFiniteNumber(map.byteSize)
+      !isFiniteNumber(map.byteSize) ||
+      (map.fortTeamCount !== undefined && !isIntInRange(map.fortTeamCount, 0, 4))
     ) {
       return false;
     }
@@ -1204,6 +1208,15 @@ function validateMatchConfig(raw: unknown): raw is MatchConfig {
       ) {
         return false;
       }
+    }
+  }
+  if (raw.customFortSlots !== undefined) {
+    if (
+      !Array.isArray(raw.customFortSlots) ||
+      raw.customFortSlots.length > MAX_CUSTOM_FORT_SLOTS ||
+      !raw.customFortSlots.every(validateFortSlotDef)
+    ) {
+      return false;
     }
   }
   for (const team of raw.teams) {
@@ -1517,6 +1530,22 @@ function validateFortBounds(raw: unknown): raw is FortBounds {
     isFiniteNumber(raw.maxX) &&
     isFiniteNumber(raw.maxY) &&
     isFiniteNumber(raw.maxZ)
+  );
+}
+
+function validateFortSlotDef(raw: unknown): raw is FortSlotDef {
+  return (
+    isRecord(raw) &&
+    isNonEmptyBoundedId(raw.id, 64) &&
+    isFiniteNumber(raw.x) &&
+    isFiniteNumber(raw.y) &&
+    isFiniteNumber(raw.z) &&
+    (raw.ownerTeamIndex === null || isIntInRange(raw.ownerTeamIndex, 0, 3)) &&
+    typeof raw.isKeep === 'boolean' &&
+    isStringArray(raw.neighbors) &&
+    raw.neighbors.length <= MAX_CUSTOM_FORT_SLOTS &&
+    raw.neighbors.every((n) => isNonEmptyBoundedId(n, 64)) &&
+    (raw.bridgeTargetSlotId === undefined || isNonEmptyBoundedId(raw.bridgeTargetSlotId, 64))
   );
 }
 

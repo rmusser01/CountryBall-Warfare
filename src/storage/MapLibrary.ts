@@ -1,6 +1,11 @@
 import { LIBRARY_API_BASE, toLibraryId, type LibraryItem } from '../net/LibraryApi';
 import { parseCustomMapJson, type CustomMapData } from '../sim/editor/CustomMapFormat';
-import { generateMapId, type CustomMapMeta, type CustomMapStore } from './CustomMapStore';
+import {
+  generateMapId,
+  resolveFortTeamCount,
+  type CustomMapMeta,
+  type CustomMapStore,
+} from './CustomMapStore';
 
 export const LIBRARY_UNREACHABLE_ERROR = "Couldn't reach the server library; try again.";
 
@@ -119,6 +124,7 @@ export class MapLibrary {
       waterLevel: data.waterLevel,
       spawnCount: data.spawns.length,
       updatedAt: data.updatedAt,
+      fortTeamCount: resolveFortTeamCount(data),
       savedBy,
     }));
   }

@@ -1,12 +1,22 @@
 import { Vec3, VoxelMaterial } from '../game/Types';
 import { VoxelGrid } from '../voxel/VoxelGrid';
 
-export type EditorToolId = 'add' | 'carve' | 'tunnel' | 'paint' | 'raise' | 'flatten' | 'spawn';
+export type EditorToolId =
+  | 'add'
+  | 'carve'
+  | 'tunnel'
+  | 'paint'
+  | 'raise'
+  | 'flatten'
+  | 'spawn'
+  | 'fort_keep'
+  | 'fort_slot'
+  | 'fort_bridge';
 export type BrushShape = 'sphere' | 'cube' | 'cylinder';
 export type TunnelMode = 'level' | 'free';
 
 export interface BrushDabParams {
-  tool: Exclude<EditorToolId, 'spawn'>;
+  tool: Exclude<EditorToolId, 'spawn' | 'fort_keep' | 'fort_slot' | 'fort_bridge'>;
   shape: BrushShape;
   material: VoxelMaterial;
   radius: number;

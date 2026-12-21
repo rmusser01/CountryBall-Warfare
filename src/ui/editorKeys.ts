@@ -8,6 +8,9 @@ export const EDITOR_TOOL_KEYS: readonly EditorToolId[] = [
   'raise',
   'flatten',
   'spawn',
+  'fort_keep',
+  'fort_slot',
+  'fort_bridge',
 ];
 
 export type EditorKeyAction =
@@ -16,6 +19,7 @@ export type EditorKeyAction =
   | { kind: 'radius'; step: 1 | -1 }
   | { kind: 'pick' }
   | { kind: 'xray' }
+  | { kind: 'mirrorX' }
   | { kind: 'deletePin' }
   | { kind: 'home' }
   | { kind: 'toggleFly' }
@@ -23,8 +27,12 @@ export type EditorKeyAction =
 
 /** One layout for both camera modes (mode-only keys like WASD/Space are handled elsewhere). */
 export function editorKeyAction(code: string): EditorKeyAction | null {
-  const m = /^Digit([1-7])$/.exec(code);
-  if (m) return { kind: 'tool', tool: EDITOR_TOOL_KEYS[Number(m[1]) - 1] };
+  const m = /^Digit([0-9])$/.exec(code);
+  if (m) {
+    const digit = Number(m[1]);
+    const idx = digit === 0 ? 9 : digit - 1;
+    return { kind: 'tool', tool: EDITOR_TOOL_KEYS[idx] };
+  }
   switch (code) {
     case 'KeyQ':
       return { kind: 'material', step: -1 };
@@ -38,6 +46,8 @@ export function editorKeyAction(code: string): EditorKeyAction | null {
       return { kind: 'pick' };
     case 'KeyX':
       return { kind: 'xray' };
+    case 'KeyM':
+      return { kind: 'mirrorX' };
     case 'Delete':
     case 'Backspace':
       return { kind: 'deletePin' };
@@ -52,8 +62,12 @@ export function editorKeyAction(code: string): EditorKeyAction | null {
   }
 }
 
-export function editorControlsHint(fly: boolean): string {
-  return fly
-    ? '1–7 Tools · Q/E Material · [ ] Size · WASD Fly · W×2 Sprint · Space/Shift Up/Down · F Fast · Wheel Forward/Back · LMB Break · RMB Place · MMB/P Pick · X X-ray · Del Pin · H Home · V Orbit · Esc Cursor · Ctrl+Z/Y Undo/Redo · Ctrl+S Save'
-    : '1–7 Tools · Q/E Material · [ ] Size · LMB Sculpt · RMB Orbit · MMB/Shift+Drag Pan · WASD Pan · Wheel Zoom · P Pick · X X-ray · Del Pin · H Home · V Fly · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
+export function editorControlsHint(fly: boolean, isFortTool = false): string {
+  if (fly) {
+    return '1–7 Tools · 8–0 Forts · Q/E Material · [ ] Size · WASD Fly · W×2 Sprint · Space/Shift Up/Down · F Fast · Wheel Forward/Back · LMB Break · RMB Place · MMB/P Pick · X X-ray · Del Pin · H Home · V Orbit · Esc Cursor · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
+  }
+  if (isFortTool) {
+    return 'LMB Place/Toggle · 8 Keep · 9 Slot · 0 Bridge · M Mirror X · Esc Cancel Bridge · RMB Orbit · MMB/Shift+Drag Pan · WASD Pan · Wheel Zoom · H Home · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
+  }
+  return '1–7 Tools · 8–0 Forts · Q/E Material · [ ] Size · LMB Sculpt · RMB Orbit · MMB/Shift+Drag Pan · WASD Pan · Wheel Zoom · P Pick · X X-ray · Del Pin · H Home · V Fly · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
 }

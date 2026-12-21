@@ -267,6 +267,16 @@ function getStartBlockReason(room: RoomStatePayload): string | null {
     return 'Match requires 2 to 4 teams.';
   }
 
+  if (room.configSummary.gameMode === 'forts' && room.customMapSummary !== null) {
+    const fortTeamCount = room.customMapSummary.fortTeamCount ?? 0;
+    if (fortTeamCount < 2) {
+      return 'Add ≥ 2 Keep markers in Level Editor for Forts Siege';
+    }
+    if (room.teamSlots.length > fortTeamCount) {
+      return `This custom Fort map supports up to ${fortTeamCount} teams — remove extra teams or switch to Classic`;
+    }
+  }
+
   let connectedHumanCount = 0;
   for (const slot of room.teamSlots) {
     if (slot.kind === 'human') {
@@ -956,7 +966,9 @@ export class LobbyOverlay {
 
     const cfg = room.configSummary;
     const isCustom = room.customMapSummary !== null;
+    const customFortCount = room.customMapSummary?.fortTeamCount ?? 0;
     const isForts = cfg.gameMode === 'forts';
+    const isFortCustom = isForts && isCustom && customFortCount >= 2;
 
     // Game Mode selector (Classic Skirmish vs Forts Siege)
     const modeField = document.createElement('div');
@@ -976,7 +988,7 @@ export class LobbyOverlay {
       btn.addEventListener('click', (e) => {
         blurTarget(e);
         if (cfg.gameMode === item.id) return;
-        if (item.id === 'forts' && cfg.mapSize === 'small') {
+        if (item.id === 'forts' && !(isCustom && customFortCount >= 2) && cfg.mapSize === 'small') {
           this.callbacks.onUpdateConfig({ gameMode: 'forts', mapSize: 'medium' });
         } else {
           this.callbacks.onUpdateConfig({ gameMode: item.id });
@@ -1075,6 +1087,13 @@ export class LobbyOverlay {
 
       mapBtn.appendChild(nameSpan);
       mapBtn.appendChild(sizeSpan);
+      if ((map.fortTeamCount ?? 0) >= 2) {
+        const fortsBadge = document.createElement('span');
+        fortsBadge.className = 'custom-map-forts-badge';
+        fortsBadge.textContent = `🏰 FORTS (${map.fortTeamCount}T)`;
+        mapBtn.appendChild(fortsBadge);
+        mapBtn.title += ` · Forts (${map.fortTeamCount}T)`;
+      }
       if (map.savedBy) {
         const bySpan = document.createElement('span');
         bySpan.className = 'custom-map-by';
@@ -1091,11 +1110,10 @@ export class LobbyOverlay {
 
     customField.appendChild(mapsList);
 
-    if (isForts) {
+    if (isForts && !isFortCustom) {
       const fortsNote = document.createElement('div');
       fortsNote.className = 'setup-forts-custom-note';
-      fortsNote.textContent =
-        'Custom maps support Classic Skirmish (Forts Editor support coming in Part 2)';
+      fortsNote.textContent = 'Add ≥ 2 Keep markers in Level Editor for Forts Siege';
       customField.appendChild(fortsNote);
     }
 
@@ -1103,7 +1121,15 @@ export class LobbyOverlay {
       const badge = document.createElement('div');
       badge.className = 'lobby-custom-map-badge';
       badge.setAttribute('data-testid', 'lobby-custom-map-badge');
-      badge.textContent = `Custom Map: ${room.customMapSummary.name} (${MAP_SIZE_PRESETS[room.customMapSummary.mapSize].label} · ${formatBiomeLabel(room.customMapSummary.biome)})`;
+      const labelSpan = document.createElement('span');
+      labelSpan.textContent = `Custom Map: ${room.customMapSummary.name} (${MAP_SIZE_PRESETS[room.customMapSummary.mapSize].label} · ${formatBiomeLabel(room.customMapSummary.biome)})`;
+      badge.appendChild(labelSpan);
+      if (customFortCount >= 2) {
+        const fortsBadge = document.createElement('span');
+        fortsBadge.className = 'custom-map-forts-badge';
+        fortsBadge.textContent = `🏰 FORTS (${customFortCount}T)`;
+        badge.appendChild(fortsBadge);
+      }
       customField.appendChild(badge);
     }
 
@@ -1257,7 +1283,9 @@ export class LobbyOverlay {
     seedField.appendChild(seedRow);
     procFields.appendChild(seedField);
 
-    section.appendChild(procFields);
+    if (!isFortCustom) {
+      section.appendChild(procFields);
+    }
 
     // Turn Timer & Sudden Death
     const rulesRow = document.createElement('div');
@@ -1414,6 +1442,7 @@ export class LobbyOverlay {
       (max, slot, idx) => (slot.playerId !== null ? Math.max(max, idx + 1) : max),
       0,
     );
+    const maxFortTeams = isFortCustom ? Math.min(MAX_TEAMS, customFortCount) : MAX_TEAMS;
 
     for (const count of [2, 3, 4] as const) {
       const btn = document.createElement('button');
@@ -1422,13 +1451,18 @@ export class LobbyOverlay {
       btn.textContent = `${count} Teams`;
       btn.dataset.teamCount = String(count);
       btn.classList.toggle('active', room.teamSlots.length === count);
-      btn.disabled = count < highestOccupiedCount;
+      const exceedsFortCap = count > maxFortTeams;
+      btn.disabled = count < highestOccupiedCount || exceedsFortCap;
       if (count < highestOccupiedCount) {
         btn.title = 'Kick or move players out of higher slots before shrinking teams';
+      } else if (exceedsFortCap) {
+        btn.title = `This custom Fort map supports up to ${customFortCount} teams`;
       }
       btn.addEventListener('click', (e) => {
         blurTarget(e);
-        if (room.teamSlots.length === count || count < highestOccupiedCount) return;
+        if (room.teamSlots.length === count || count < highestOccupiedCount || exceedsFortCap) {
+          return;
+        }
         const nextSlots: RoomTeamSlotConfig[] = [];
         for (let i = 0; i < count; i++) {
           const existing = room.teamSlots[i];
@@ -1509,7 +1543,15 @@ export class LobbyOverlay {
       const mapBadge = document.createElement('div');
       mapBadge.className = 'lobby-custom-map-badge';
       mapBadge.setAttribute('data-testid', 'lobby-custom-map-badge');
-      mapBadge.textContent = `Custom Map: ${map.name} (${MAP_SIZE_PRESETS[map.mapSize].label} · ${formatBiomeLabel(map.biome)})`;
+      const labelSpan = document.createElement('span');
+      labelSpan.textContent = `Custom Map: ${map.name} (${MAP_SIZE_PRESETS[map.mapSize].label} · ${formatBiomeLabel(map.biome)})`;
+      mapBadge.appendChild(labelSpan);
+      if ((map.fortTeamCount ?? 0) >= 2) {
+        const fortsBadge = document.createElement('span');
+        fortsBadge.className = 'custom-map-forts-badge';
+        fortsBadge.textContent = `🏰 FORTS (${map.fortTeamCount}T)`;
+        mapBadge.appendChild(fortsBadge);
+      }
       section.appendChild(mapBadge);
     }
 
@@ -2063,6 +2105,19 @@ export class LobbyOverlay {
       warn.className = 'crowding-warning';
       warn.textContent = `\u26A0 Crowded: ${total} balls on a Small map`;
       section.appendChild(warn);
+    }
+    if (
+      room.configSummary.gameMode === 'forts' &&
+      room.customMapSummary !== null &&
+      (room.customMapSummary.fortTeamCount ?? 0) >= 2 &&
+      room.teamSlots.length > (room.customMapSummary.fortTeamCount ?? 0)
+    ) {
+      const fortCap = room.customMapSummary.fortTeamCount!;
+      const fortWarn = document.createElement('div');
+      fortWarn.className = 'setup-fort-team-warning';
+      fortWarn.setAttribute('role', 'alert');
+      fortWarn.textContent = `This custom Fort map supports up to ${fortCap} teams — remove extra teams or switch to Classic`;
+      section.appendChild(fortWarn);
     }
     return section;
   }

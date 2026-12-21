@@ -1119,7 +1119,7 @@ describe('LobbyOverlay', () => {
       expect(causewayBtn).toBeDefined();
       expect(bastionBtn).toBeDefined();
       expect(twinBtn.classList.contains('active')).toBe(true);
-      expect(parent.textContent).toContain('Custom maps support Classic Skirmish');
+      expect(parent.textContent).toContain('Add ≥ 2 Keep markers in Level Editor for Forts Siege');
 
       causewayBtn.click();
       expect(causewayBtn.blurCount).toBe(1);
@@ -1367,6 +1367,142 @@ describe('LobbyOverlay', () => {
       expect(updatedMapRow.textContent).toContain('Team Countries (Islands): Poland + Japan');
       flagChips = parent.findAll((el) => Boolean(el.dataset.lobbyMapCountry));
       expect(flagChips.map((el) => el.dataset.lobbyMapCountry)).toEqual(['poland', 'japan']);
+
+      lobby.dispose();
+    });
+
+    it('renders gold FORTS badge on Fort-ready custom maps, preserves Fort-ready custom map on Forts Siege, hides procedural Fort Template, and enforces non-destructive team-count guard', () => {
+      const parent = new FakeElement('div');
+      const cbs = makeCallbacks();
+      const lobby = new LobbyOverlay(parent as unknown as HTMLElement, cbs);
+      lobby.setCustomMaps([
+        {
+          id: 'classic-map',
+          name: 'Plain Island',
+          mapSize: 'small',
+          biome: 'temperate',
+          waterLevel: 6,
+          spawnCount: 4,
+          fortTeamCount: 0,
+          updatedAt: 1,
+        },
+        {
+          id: 'fort-map-2t',
+          name: 'Twin Bastion',
+          mapSize: 'small',
+          biome: 'alpine',
+          waterLevel: 6,
+          spawnCount: 4,
+          fortTeamCount: 2,
+          updatedAt: 2,
+        },
+      ]);
+      lobby.show();
+
+      // 1. Host with Fort-ready custom map attached in Classic -> badge on picker & summary card; clicking Forts Siege sends { gameMode: 'forts' } (keeps custom map!)
+      const hostClassicWithFortMap = makeRoomState({
+        configSummary: {
+          ...makeRoomState().configSummary,
+          gameMode: 'classic',
+          mapSize: 'small',
+        },
+        customMapSummary: {
+          name: 'Twin Bastion',
+          mapSize: 'small',
+          biome: 'alpine',
+          waterLevel: 6,
+          spawnCount: 4,
+          byteSize: 1024,
+          fortTeamCount: 2,
+        },
+      });
+      lobby.syncRoomState(hostClassicWithFortMap, 'p1');
+
+      const plainBtn = parent.find((el) => el.dataset.customMapId === 'classic-map')!;
+      const fortMapBtn = parent.find((el) => el.dataset.customMapId === 'fort-map-2t')!;
+      expect(plainBtn.find((el) => el.classList.contains('custom-map-forts-badge'))).toBeUndefined();
+      const pickerBadge = fortMapBtn.find((el) => el.classList.contains('custom-map-forts-badge'))!;
+      expect(pickerBadge).toBeDefined();
+      expect(pickerBadge.textContent).toContain('🏰 FORTS (2T)');
+
+      const summaryBadge = parent.find((el) => el.getAttribute('data-testid') === 'lobby-custom-map-badge')!;
+      expect(summaryBadge.textContent).toContain('🏰 FORTS (2T)');
+
+      const fortsBtn = parent.find((el) => el.dataset.gameMode === 'forts')!;
+      fortsBtn.click();
+      expect(fortsBtn.blurCount).toBe(1);
+      expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({ gameMode: 'forts' });
+
+      // 2. Host in Forts Siege with 3 ready teams on a 2T custom Fort map -> hides Fort Template, disables 3/4 team pills, warns & disables Start Match without deleting teams
+      const threeTeamSlots = [
+        ...makeRoomState().teamSlots,
+        {
+          teamIndex: 2,
+          kind: 'cpu' as const,
+          cpuDifficulty: 'normal' as const,
+          name: 'Coalition',
+          color: '#ffb703',
+          nations: ['france', 'japan'],
+          ballNames: [],
+          graveStyle: 'headstone' as const,
+          victorySound: 'fanfare' as const,
+          loserSound: 'trombone' as const,
+          media: {},
+          customNations: {},
+          playerId: null,
+        },
+      ];
+      const hostFortsOverCap = makeRoomState({
+        configSummary: {
+          ...makeRoomState().configSummary,
+          gameMode: 'forts',
+          mapSize: 'small',
+        },
+        customMapSummary: {
+          name: 'Twin Bastion',
+          mapSize: 'small',
+          biome: 'alpine',
+          waterLevel: 6,
+          spawnCount: 4,
+          byteSize: 1024,
+          fortTeamCount: 2,
+        },
+        teamSlots: threeTeamSlots,
+        players: [
+          makeRoomState().players[0],
+          { ...makeRoomState().players[1], ready: true },
+        ],
+      });
+      lobby.syncRoomState(hostFortsOverCap, 'p1');
+
+      // Procedural Fort Template controls hidden
+      expect(parent.find((el) => el.dataset.fortTemplate === 'twin_citadels')).toBeUndefined();
+
+      // Team count pills > 2 disabled
+      const teams3Btn = parent.find((el) => el.dataset.teamCount === '3')!;
+      const teams4Btn = parent.find((el) => el.dataset.teamCount === '4')!;
+      expect(teams3Btn.disabled).toBe(true);
+      expect(teams4Btn.disabled).toBe(true);
+
+      // Start Match disabled with inline warning
+      const startBtn = parent.find((el) => el.getAttribute('data-testid') === 'lobby-start-btn')!;
+      expect(startBtn.disabled).toBe(true);
+      expect(parent.textContent).toContain(
+        'This custom Fort map supports up to 2 teams — remove extra teams or switch to Classic',
+      );
+
+      // 3. Reducing to 2 teams re-enables Start Match & Guest view also shows FORTS badge
+      const hostFortsValid = {
+        ...hostFortsOverCap,
+        teamSlots: hostFortsOverCap.teamSlots.slice(0, 2),
+      };
+      lobby.syncRoomState(hostFortsValid, 'p1');
+      const startBtnOk = parent.find((el) => el.getAttribute('data-testid') === 'lobby-start-btn')!;
+      expect(startBtnOk.disabled).toBe(false);
+
+      lobby.syncRoomState(hostFortsValid, 'p2');
+      const guestSummaryBadge = parent.find((el) => el.getAttribute('data-testid') === 'lobby-custom-map-badge')!;
+      expect(guestSummaryBadge.textContent).toContain('🏰 FORTS (2T)');
 
       lobby.dispose();
     });

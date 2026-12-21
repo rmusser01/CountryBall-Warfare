@@ -4,9 +4,17 @@ import {
   VoxelMaterial,
   type BiomeId,
   type CustomSpawnPin,
+  type FortSlotDef,
   type MapSizeId,
 } from '../game/Types';
 import { VoxelGrid } from '../voxel/VoxelGrid';
+import {
+  MAX_CUSTOM_FORT_SLOTS,
+  recomputeFortSlotNeighbors,
+  validateCustomFortSlots,
+} from './FortSlotGraph';
+
+export { MAX_CUSTOM_FORT_SLOTS };
 
 export const CUSTOM_MAP_VERSION = 1 as const;
 export const CUSTOM_WATER_MIN = 2.0;
@@ -48,6 +56,8 @@ export interface CustomMapData {
   spawns: CustomSpawnPin[];
   voxelsRleBase64: string;
   updatedAt: number;
+  fortSlots?: FortSlotDef[];
+  fortTeamCount?: number;
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -126,6 +136,90 @@ function sanitizeSpawns(
       teamIndex,
     });
   }
+  return result;
+}
+
+function sanitizeFortSlots(
+  rawSlots: readonly unknown[],
+  sizeX: number,
+  sizeY: number,
+  sizeZ: number,
+): FortSlotDef[] {
+  const result: FortSlotDef[] = [];
+  const seenIds = new Set<string>();
+  const pendingBridgeTargets = new Map<string, string>();
+
+  for (let i = 0; i < rawSlots.length && result.length < MAX_CUSTOM_FORT_SLOTS; i++) {
+    const item = rawSlots[i];
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    if (
+      typeof rec.x !== 'number' ||
+      !Number.isFinite(rec.x) ||
+      typeof rec.y !== 'number' ||
+      !Number.isFinite(rec.y) ||
+      typeof rec.z !== 'number' ||
+      !Number.isFinite(rec.z)
+    ) {
+      continue;
+    }
+
+    const baseId =
+      typeof rec.id === 'string' && rec.id.trim().length > 0
+        ? rec.id.trim().slice(0, MAX_MAP_ID_LENGTH)
+        : `fort_${result.length + 1}`;
+    let id = baseId;
+    if (seenIds.has(id)) {
+      let suffix = 2;
+      while (true) {
+        const tag = `_${suffix}`;
+        const candidate = `${baseId.slice(0, Math.max(1, MAX_MAP_ID_LENGTH - tag.length))}${tag}`;
+        if (!seenIds.has(candidate)) {
+          id = candidate;
+          break;
+        }
+        suffix++;
+      }
+    }
+    seenIds.add(id);
+
+    const rawTeam = rec.ownerTeamIndex;
+    const ownerTeamIndex =
+      typeof rawTeam === 'number' &&
+      Number.isInteger(rawTeam) &&
+      rawTeam >= 0 &&
+      rawTeam < TEAM_COLORS.length
+        ? rawTeam
+        : null;
+
+    const isKeep = rec.isKeep === true;
+    const slot: FortSlotDef = {
+      id,
+      x: clamp(Math.floor(rec.x), 0, Math.max(0, sizeX - 1)),
+      y: clamp(Math.floor(rec.y), 1, Math.max(1, sizeY - 1)),
+      z: clamp(Math.floor(rec.z), 0, Math.max(0, sizeZ - 1)),
+      ownerTeamIndex,
+      isKeep,
+      neighbors: [],
+    };
+    result.push(slot);
+
+    if (!isKeep && typeof rec.bridgeTargetSlotId === 'string') {
+      const targetId = rec.bridgeTargetSlotId.trim().slice(0, MAX_MAP_ID_LENGTH);
+      if (targetId.length > 0) {
+        pendingBridgeTargets.set(id, targetId);
+      }
+    }
+  }
+
+  for (const slot of result) {
+    if (slot.isKeep) continue;
+    const targetId = pendingBridgeTargets.get(slot.id);
+    if (targetId && targetId !== slot.id && seenIds.has(targetId)) {
+      slot.bridgeTargetSlotId = targetId;
+    }
+  }
+
   return result;
 }
 
@@ -332,6 +426,8 @@ export function serializeCustomMap(params: {
   spawns: readonly CustomSpawnPin[];
   grid: VoxelGrid;
   updatedAt?: number;
+  fortSlots?: readonly FortSlotDef[];
+  fortTeamCount?: number;
 }): CustomMapData {
   const preset = MAP_SIZE_PRESETS[params.mapSize];
   const waterLevel = Number.isFinite(params.waterLevel)
@@ -339,7 +435,7 @@ export function serializeCustomMap(params: {
     : preset.initialWaterLevel;
   const rle = encodeVoxelsRle(params.grid.rawData());
 
-  return {
+  const data: CustomMapData = {
     version: CUSTOM_MAP_VERSION,
     id: sanitizeMapId(params.id),
     name: sanitizeMapName(params.name),
@@ -353,6 +449,29 @@ export function serializeCustomMap(params: {
         ? params.updatedAt
         : Date.now(),
   };
+
+  if (params.fortSlots && params.fortSlots.length > 0) {
+    const sanitizedFortSlots = sanitizeFortSlots(
+      params.fortSlots,
+      preset.sizeX,
+      preset.sizeY,
+      preset.sizeZ,
+    );
+    if (sanitizedFortSlots.length > 0) {
+      recomputeFortSlotNeighbors(sanitizedFortSlots, params.grid, waterLevel);
+      const fortTeamCount =
+        typeof params.fortTeamCount === 'number' &&
+        Number.isInteger(params.fortTeamCount) &&
+        params.fortTeamCount >= 0 &&
+        params.fortTeamCount <= TEAM_COLORS.length
+          ? params.fortTeamCount
+          : validateCustomFortSlots(sanitizedFortSlots, params.grid, waterLevel).teamCount;
+      data.fortSlots = sanitizedFortSlots;
+      data.fortTeamCount = fortTeamCount;
+    }
+  }
+
+  return data;
 }
 
 /**
@@ -406,6 +525,10 @@ export function parseCustomMapJson(
     return { ok: false, error: 'Invalid spawns list.' };
   }
 
+  if (obj.fortSlots !== undefined && !Array.isArray(obj.fortSlots)) {
+    return { ok: false, error: 'Invalid fortSlots list.' };
+  }
+
   const preset = MAP_SIZE_PRESETS[obj.mapSize];
   const rleBytes = decodeBase64(obj.voxelsRleBase64);
   if (rleBytes === null) {
@@ -442,5 +565,21 @@ export function parseCustomMapJson(
         : Date.now(),
   };
 
+  if (Array.isArray(obj.fortSlots)) {
+    const sanitizedFortSlots = sanitizeFortSlots(
+      obj.fortSlots,
+      preset.sizeX,
+      preset.sizeY,
+      preset.sizeZ,
+    );
+    if (sanitizedFortSlots.length > 0) {
+      recomputeFortSlotNeighbors(sanitizedFortSlots, grid, map.waterLevel);
+      map.fortSlots = sanitizedFortSlots;
+      map.fortTeamCount = validateCustomFortSlots(sanitizedFortSlots, grid, map.waterLevel).teamCount;
+    }
+  }
+
   return { ok: true, map, grid };
 }
+
+export const deserializeCustomMap = parseCustomMapJson;

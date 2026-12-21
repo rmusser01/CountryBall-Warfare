@@ -1,10 +1,11 @@
-import { BiomeId, CustomSpawnPin, getMapSizePreset, MapSizeId, VoxelMaterial } from '../game/Types';
+import { BiomeId, CustomSpawnPin, FortSlotDef, getMapSizePreset, MapSizeId, VoxelMaterial } from '../game/Types';
 import { VoxelGrid } from '../voxel/VoxelGrid';
 import { decodeVoxelsRle, encodeVoxelsRle } from './CustomMapFormat';
 
 export interface EditorSnapshot {
   voxelsRle: Uint8Array;
   spawns: CustomSpawnPin[];
+  fortSlots: FortSlotDef[];
   waterLevel: number;
   biome: BiomeId;
   mapSize: MapSizeId;
@@ -13,6 +14,7 @@ export interface EditorSnapshot {
 export interface EditorHistoryState {
   grid: VoxelGrid;
   spawns: CustomSpawnPin[];
+  fortSlots?: FortSlotDef[];
   waterLevel: number;
   biome: BiomeId;
   mapSize: MapSizeId;
@@ -22,6 +24,7 @@ export interface HistoryApplyResult {
   applied: boolean;
   gridChanged: boolean;
   spawnsChanged: boolean;
+  fortSlotsChanged: boolean;
   waterChanged: boolean;
   biomeChanged: boolean;
   sizeChanged: boolean;
@@ -40,6 +43,11 @@ type HistoryEntry =
       after: CustomSpawnPin[];
     }
   | {
+      kind: 'fort_slots';
+      before: FortSlotDef[];
+      after: FortSlotDef[];
+    }
+  | {
       kind: 'water';
       before: number;
       after: number;
@@ -54,11 +62,32 @@ function cloneSpawns(spawns: readonly CustomSpawnPin[]): CustomSpawnPin[] {
   return spawns.map((pin) => ({ ...pin }));
 }
 
+function cloneFortSlot(slot: FortSlotDef): FortSlotDef {
+  const cloned: FortSlotDef = {
+    id: slot.id,
+    x: slot.x,
+    y: slot.y,
+    z: slot.z,
+    ownerTeamIndex: slot.ownerTeamIndex,
+    isKeep: slot.isKeep,
+    neighbors: slot.neighbors.slice(),
+  };
+  if (slot.bridgeTargetSlotId !== undefined) {
+    cloned.bridgeTargetSlotId = slot.bridgeTargetSlotId;
+  }
+  return cloned;
+}
+
+function cloneFortSlots(slots?: readonly FortSlotDef[]): FortSlotDef[] {
+  return slots ? slots.map(cloneFortSlot) : [];
+}
+
 function emptyResult(): HistoryApplyResult {
   return {
     applied: false,
     gridChanged: false,
     spawnsChanged: false,
+    fortSlotsChanged: false,
     waterChanged: false,
     biomeChanged: false,
     sizeChanged: false,
@@ -102,8 +131,10 @@ function applySnapshot(
   const waterChanged = state.waterLevel !== target.waterLevel;
   const biomeChanged = state.biome !== target.biome;
   const spawnsChanged = true;
+  const fortSlotsChanged = true;
 
   state.spawns = cloneSpawns(target.spawns);
+  state.fortSlots = cloneFortSlots(target.fortSlots);
   state.waterLevel = target.waterLevel;
   state.biome = target.biome;
 
@@ -111,6 +142,7 @@ function applySnapshot(
     applied: true,
     gridChanged: true,
     spawnsChanged,
+    fortSlotsChanged,
     waterChanged,
     biomeChanged,
     sizeChanged,
@@ -150,6 +182,7 @@ export class EditorHistory {
     return {
       voxelsRle: encodeVoxelsRle(state.grid.rawData()),
       spawns: cloneSpawns(state.spawns),
+      fortSlots: cloneFortSlots(state.fortSlots),
       waterLevel: state.waterLevel,
       biome: state.biome,
       mapSize: state.mapSize,
@@ -182,6 +215,14 @@ export class EditorHistory {
     });
   }
 
+  pushFortSlotsChange(before: readonly FortSlotDef[], after: readonly FortSlotDef[]): void {
+    this.pushEntry({
+      kind: 'fort_slots',
+      before: cloneFortSlots(before),
+      after: cloneFortSlots(after),
+    });
+  }
+
   pushWater(before: number, after: number): void {
     if (before === after) return;
     this.pushEntry({
@@ -198,6 +239,7 @@ export class EditorHistory {
       before: {
         voxelsRle: before.voxelsRle,
         spawns: cloneSpawns(before.spawns),
+        fortSlots: cloneFortSlots(before.fortSlots),
         waterLevel: before.waterLevel,
         biome: before.biome,
         mapSize: before.mapSize,
@@ -205,6 +247,7 @@ export class EditorHistory {
       after: {
         voxelsRle: after.voxelsRle,
         spawns: cloneSpawns(after.spawns),
+        fortSlots: cloneFortSlots(after.fortSlots),
         waterLevel: after.waterLevel,
         biome: after.biome,
         mapSize: after.mapSize,
@@ -224,6 +267,7 @@ export class EditorHistory {
           applied: true,
           gridChanged: true,
           spawnsChanged: false,
+          fortSlotsChanged: false,
           waterChanged: false,
           biomeChanged: false,
           sizeChanged: false,
@@ -235,6 +279,19 @@ export class EditorHistory {
           applied: true,
           gridChanged: false,
           spawnsChanged: true,
+          fortSlotsChanged: false,
+          waterChanged: false,
+          biomeChanged: false,
+          sizeChanged: false,
+        };
+        break;
+      case 'fort_slots':
+        state.fortSlots = cloneFortSlots(entry.before);
+        result = {
+          applied: true,
+          gridChanged: false,
+          spawnsChanged: false,
+          fortSlotsChanged: true,
           waterChanged: false,
           biomeChanged: false,
           sizeChanged: false,
@@ -246,6 +303,7 @@ export class EditorHistory {
           applied: true,
           gridChanged: false,
           spawnsChanged: false,
+          fortSlotsChanged: false,
           waterChanged: true,
           biomeChanged: false,
           sizeChanged: false,
@@ -274,6 +332,7 @@ export class EditorHistory {
           applied: true,
           gridChanged: true,
           spawnsChanged: false,
+          fortSlotsChanged: false,
           waterChanged: false,
           biomeChanged: false,
           sizeChanged: false,
@@ -285,6 +344,19 @@ export class EditorHistory {
           applied: true,
           gridChanged: false,
           spawnsChanged: true,
+          fortSlotsChanged: false,
+          waterChanged: false,
+          biomeChanged: false,
+          sizeChanged: false,
+        };
+        break;
+      case 'fort_slots':
+        state.fortSlots = cloneFortSlots(entry.after);
+        result = {
+          applied: true,
+          gridChanged: false,
+          spawnsChanged: false,
+          fortSlotsChanged: true,
           waterChanged: false,
           biomeChanged: false,
           sizeChanged: false,
@@ -296,6 +368,7 @@ export class EditorHistory {
           applied: true,
           gridChanged: false,
           spawnsChanged: false,
+          fortSlotsChanged: false,
           waterChanged: true,
           biomeChanged: false,
           sizeChanged: false,

@@ -2761,7 +2761,7 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
       expect(setup.getCurrentConfig().mapSize).toBe('medium');
       expect(presetField.style.display).toBe('none');
       expect(fortTemplateField.style.display).not.toBe('none');
-      expect(parent.textContent).toContain('Custom maps support Classic Skirmish');
+      expect(parent.textContent).toContain('Add ≥ 2 Keep markers in Level Editor for Forts Siege');
 
       // Explicit Large choice is preserved when toggling Classic -> Forts
       classicBtn.click();
@@ -2839,6 +2839,111 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
       expect(setup.getCurrentConfig().gameMode).toBe('forts');
       expect(setup.getCurrentConfig().customMapId).toBeUndefined();
       expect(onSelectCustomMap).toHaveBeenLastCalledWith(null);
+
+      setup.dispose();
+    });
+
+    it('SetupOverlay supports dual-mode Fort-ready custom maps with gold FORTS badge and non-destructive team-count guard', () => {
+      const parent = new FakeElement('div');
+      const onPreviewChange = vi.fn();
+      const onStartMatch = vi.fn();
+      const onSelectCustomMap = vi.fn();
+
+      const setup = new SetupOverlay(parent as unknown as HTMLElement, {
+        onPreviewChange,
+        onStartMatch,
+        onSelectCustomMap,
+      });
+
+      setup.setCustomMaps(
+        [
+          {
+            id: 'classic-only',
+            name: 'Classic Isle',
+            mapSize: 'medium',
+            biome: 'temperate',
+            waterLevel: 6,
+            spawnCount: 4,
+            fortTeamCount: 0,
+            updatedAt: 1,
+          },
+          {
+            id: 'fort-2t',
+            name: 'Twin Keep Isle',
+            mapSize: 'medium',
+            biome: 'alpine',
+            waterLevel: 6,
+            spawnCount: 4,
+            fortTeamCount: 2,
+            updatedAt: 2,
+          },
+        ],
+        null,
+      );
+
+      // Gold badge appears ONLY on Fort-ready custom map
+      const classicChip = parent.find((el) => el.dataset.customMapId === 'classic-only')!;
+      const fortChip = parent.find((el) => el.dataset.customMapId === 'fort-2t')!;
+      expect(classicChip.find((el) => el.classList.contains('custom-map-forts-badge'))).toBeUndefined();
+      const badge = fortChip.find((el) => el.classList.contains('custom-map-forts-badge'))!;
+      expect(badge).toBeDefined();
+      expect(badge.textContent).toContain('🏰 FORTS (2T)');
+
+      // Add a 3rd team BEFORE selecting the 2T custom Fort map
+      const addTeamBtn = parent.find((el) => el.tagName === 'BUTTON' && el.textContent.includes('+ Add Team'))!;
+      addTeamBtn.click();
+      expect(setup.getCurrentConfig().teams).toHaveLength(3);
+
+      // Select Fort-ready custom map, then toggle Forts Siege -> map stays selected, procedural fields hidden!
+      fortChip.click();
+      expect(fortChip.blurCount).toBe(1);
+      expect(onSelectCustomMap).toHaveBeenLastCalledWith('fort-2t');
+      onSelectCustomMap.mockClear();
+
+      const fortsBtn = parent.find((el) => el.dataset.gameMode === 'forts')!;
+      const classicBtn = parent.find((el) => el.dataset.gameMode === 'classic')!;
+      fortsBtn.click();
+      expect(fortsBtn.blurCount).toBe(1);
+      expect(setup.getCurrentConfig().gameMode).toBe('forts');
+      expect(setup.getCurrentConfig().customMapId).toBe('fort-2t');
+      expect(onSelectCustomMap).not.toHaveBeenCalled();
+
+      // Procedural controls hidden when Fort-ready custom map is active in Forts Siege
+      const procFields = parent.find((el) => el.classList.contains('setup-procedural-fields'))!;
+      expect(procFields.style.display).toBe('none');
+
+      // Non-destructive team-count guard: 3 teams are PRESERVED, Add Team & Start Match disabled, inline warning shown
+      expect(setup.getCurrentConfig().teams).toHaveLength(3);
+      expect(addTeamBtn.disabled).toBe(true);
+      const startBtn = parent.find((el) => el.classList.contains('setup-start-btn'))!;
+      expect(startBtn.disabled).toBe(true);
+      expect(parent.textContent).toContain(
+        'This custom Fort map supports up to 2 teams — remove extra teams or switch to Classic',
+      );
+      startBtn.click();
+      expect(onStartMatch).not.toHaveBeenCalled();
+
+      // Removing extra team down to 2 clears warning and re-enables Start Match (Add Team stays disabled at 2/2)
+      const removeTeamBtn = parent.find((el) => el.classList.contains('team-remove-btn'))!;
+      removeTeamBtn.click();
+      expect(setup.getCurrentConfig().teams).toHaveLength(2);
+      expect(startBtn.disabled).toBe(false);
+      expect(addTeamBtn.disabled).toBe(true);
+
+      // Switching back to Classic keeps Fort map selected and re-enables Add Team
+      classicBtn.click();
+      expect(setup.getCurrentConfig().gameMode).toBe('classic');
+      expect(setup.getCurrentConfig().customMapId).toBe('fort-2t');
+      expect(addTeamBtn.disabled).toBe(false);
+      expect(procFields.style.display).not.toBe('none');
+
+      // Selecting Classic-only custom map then toggling Forts clears it with concise hint
+      const classicChip2 = parent.find((el) => el.dataset.customMapId === 'classic-only')!;
+      classicChip2.click();
+      fortsBtn.click();
+      expect(setup.getCurrentConfig().customMapId).toBeUndefined();
+      expect(onSelectCustomMap).toHaveBeenLastCalledWith(null);
+      expect(parent.textContent).toContain('Add ≥ 2 Keep markers in Level Editor for Forts Siege');
 
       setup.dispose();
     });

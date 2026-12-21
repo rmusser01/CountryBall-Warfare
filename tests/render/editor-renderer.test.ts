@@ -11,7 +11,10 @@ import {
   TEAM_COLORS,
   VoxelMaterial,
   type CustomSpawnPin,
+  type FortSlotDef,
 } from '../../src/sim/game/Types';
+import type { FortValidationReport } from '../../src/sim/editor/FortSlotGraph';
+import type { FortPlacementPreview } from '../../src/sim/editor/EditorSession';
 
 describe('EditorRenderer brush cursor & spawn pin visuals', () => {
   it('updates ghost brush cursor shapes, syncs valid/invalid spawn pins, and disposes cleanly', () => {
@@ -262,5 +265,235 @@ describe('DioramaScene dynamic walnut frame water height', () => {
 
     // Cleanup headless fogTexture
     diorama.fogTexture.dispose();
+  });
+});
+
+describe('EditorRenderer 3D Fort markers, version-gated links, hover ghosts & GPU disposal', () => {
+  function makeSampleFortSlots(): FortSlotDef[] {
+    return [
+      {
+        id: 't0_keep',
+        x: 24,
+        y: 15,
+        z: 64,
+        ownerTeamIndex: 0,
+        isKeep: true,
+        neighbors: ['t0_s1'],
+      },
+      {
+        id: 't0_s1',
+        x: 42,
+        y: 15,
+        z: 64,
+        ownerTeamIndex: 0,
+        isKeep: false,
+        neighbors: ['t0_keep', 'center_0'],
+        bridgeTargetSlotId: 'center_0',
+      },
+      {
+        id: 'center_0',
+        x: 64,
+        y: 15,
+        z: 64,
+        ownerTeamIndex: null,
+        isKeep: false,
+        neighbors: ['t0_s1'],
+      },
+    ];
+  }
+
+  function makeValidation(overrides?: Partial<Record<string, 'valid' | 'invalid_pad'>>): FortValidationReport {
+    const slotStatuses = new Map<string, 'valid' | 'out_of_bounds' | 'overlap' | 'invalid_pad' | 'bad_bridge' | 'duplicate_keep'>([
+      ['t0_keep', overrides?.t0_keep ?? 'valid'],
+      ['t0_s1', overrides?.t0_s1 ?? 'valid'],
+      ['center_0', overrides?.center_0 ?? 'valid'],
+    ]);
+    return {
+      ready: false,
+      teamCount: 0,
+      issues: [],
+      slotStatuses,
+    };
+  }
+
+  it('renders Keep 13x13x7 ghost + flag, 7x7 octagonal Slot pads, land links & dashed cyan bridge arcs with computeLineDistances()', () => {
+    const renderer = new EditorRenderer();
+    renderer.setVisible(true);
+
+    const slots = makeSampleFortSlots();
+    const validation = makeValidation({ t0_keep: 'invalid_pad' });
+    renderer.syncFortMarkers(slots, 1, validation, 't0_s1', 0.25);
+
+    const fortGroup = renderer.group.getObjectByName('editor-fort-markers') as THREE.Group;
+    const slotsGroup = renderer.group.getObjectByName('editor-fort-slots') as THREE.Group;
+    const linksGroup = renderer.group.getObjectByName('editor-fort-links') as THREE.Group;
+    expect(fortGroup).toBeDefined();
+    expect(slotsGroup.children).toHaveLength(3);
+
+    // Keep box has 13x7x13 bounding dimensions + flag banner
+    const keepRoot = slotsGroup.getObjectByName('fort-keep-t0_keep') as THREE.Group;
+    expect(keepRoot).toBeDefined();
+    const keepFill = keepRoot.getObjectByName('fort-keep-fill') as THREE.Mesh;
+    expect(keepFill).toBeDefined();
+    keepFill.geometry.computeBoundingBox();
+    const bb = keepFill.geometry.boundingBox!;
+    expect(bb.max.x - bb.min.x).toBeCloseTo(13, 3);
+    expect(bb.max.y - bb.min.y).toBeCloseTo(7, 3);
+    expect(bb.max.z - bb.min.z).toBeCloseTo(13, 3);
+    // Invalid Keep pulses red (#ef4444)
+    expect((keepFill.material as THREE.MeshBasicMaterial).color.getHex()).toBe(
+      new THREE.Color('#ef4444').getHex(),
+    );
+
+    // Selected bridge source slot highlights bright cyan (#22d3ee)
+    const selectedSlotRoot = slotsGroup.getObjectByName('fort-slot-t0_s1') as THREE.Group;
+    const selectedRing = selectedSlotRoot.getObjectByName('fort-slot-ring') as THREE.Mesh;
+    expect((selectedRing.material as THREE.MeshBasicMaterial).color.getHex()).toBe(
+      new THREE.Color('#22d3ee').getHex(),
+    );
+
+    // Neutral slot uses gold (#facc15)
+    const neutralRoot = slotsGroup.getObjectByName('fort-slot-center_0') as THREE.Group;
+    const neutralRing = neutralRoot.getObjectByName('fort-slot-ring') as THREE.Mesh;
+    expect((neutralRing.material as THREE.MeshBasicMaterial).color.getHex()).toBe(
+      new THREE.Color('#facc15').getHex(),
+    );
+
+    // Links group contains both land links (LineSegments) and dashed cyan bridge arc with lineDistance populated
+    const landLinks = linksGroup.getObjectByName('fort-land-links') as THREE.LineSegments;
+    expect(landLinks).toBeDefined();
+    const bridgeArc = linksGroup.children.find(
+      (obj) => obj instanceof THREE.Line && obj.material instanceof THREE.LineDashedMaterial,
+    ) as THREE.Line | undefined;
+    expect(bridgeArc).toBeDefined();
+    expect(bridgeArc!.geometry.getAttribute('lineDistance')).toBeDefined();
+    expect((bridgeArc!.material as THREE.LineDashedMaterial).color.getHex()).toBe(
+      new THREE.Color('#22d3ee').getHex(),
+    );
+
+    // Version-gated rebuild: calling syncFortMarkers again with SAME version (1) must NOT dispose/rebuild links!
+    const linkDisposables: Array<{ dispose(): void }> = [];
+    linksGroup.traverse((obj) => {
+      if (obj instanceof THREE.Line || obj instanceof THREE.LineSegments) {
+        linkDisposables.push(obj.geometry);
+        if (!Array.isArray(obj.material)) linkDisposables.push(obj.material);
+      }
+    });
+    const linkSpies = linkDisposables.map((r) => vi.spyOn(r, 'dispose'));
+
+    renderer.syncFortMarkers(slots, 1, validation, 't0_s1', 0.5);
+    for (const spy of linkSpies) {
+      expect(spy).not.toHaveBeenCalled();
+    }
+
+    // Bumping version to 2 strictly disposes previous link geometries & materials and rebuilds
+    renderer.syncFortMarkers(slots, 2, validation, null, 0.75);
+    for (const spy of linkSpies) {
+      expect(spy).toHaveBeenCalledTimes(1);
+    }
+
+    renderer.dispose();
+  });
+
+  it('renders hover & Mirror-X ghosts, cyan bridge rubber-band line, and strictly disposes all Fort GPU resources', () => {
+    const renderer = new EditorRenderer();
+    renderer.setVisible(true);
+
+    const slots = makeSampleFortSlots();
+    const validation = makeValidation();
+    renderer.syncFortMarkers(slots, 1, validation, null, 0.1);
+
+    const hoverGroup = renderer.group.getObjectByName('editor-fort-hover') as THREE.Group;
+    expect(hoverGroup).toBeDefined();
+
+    // Valid Keep hover + simultaneous Mirror-X ghost -> green (#22c55e)
+    const keepPreview: FortPlacementPreview = {
+      valid: true,
+      action: 'place',
+      primary: { id: 'p', x: 24, y: 15, z: 64, ownerTeamIndex: 0, isKeep: true, neighbors: [] },
+      mirrored: { id: 'm', x: 103, y: 15, z: 64, ownerTeamIndex: 1, isKeep: true, neighbors: [] },
+    };
+    renderer.setFortHoverPreview(keepPreview, 'fort_keep', slots, null, { x: 24.5, y: 15, z: 64.5 });
+    expect(hoverGroup.visible).toBe(true);
+    const primaryKeepGhost = hoverGroup.getObjectByName('fort-hover-keep-primary') as THREE.Group;
+    const mirrorKeepGhost = hoverGroup.getObjectByName('fort-hover-keep-mirror') as THREE.Group;
+    expect(primaryKeepGhost.visible).toBe(true);
+    expect(mirrorKeepGhost.visible).toBe(true);
+
+    // Invalid Slot hover -> red (#ef4444), mirror hidden when mirrored is null
+    const badSlotPreview: FortPlacementPreview = {
+      valid: false,
+      reason: 'Overlaps Keep',
+      action: 'reject',
+      primary: { id: 'p', x: 30, y: 15, z: 64, ownerTeamIndex: 0, isKeep: false, neighbors: [] },
+      mirrored: null,
+    };
+    renderer.setFortHoverPreview(badSlotPreview, 'fort_slot', slots, null, { x: 30.5, y: 15, z: 64.5 });
+    const primarySlotGhost = hoverGroup.getObjectByName('fort-hover-slot-primary') as THREE.Group;
+    const mirrorSlotGhost = hoverGroup.getObjectByName('fort-hover-slot-mirror') as THREE.Group;
+    expect(primarySlotGhost.visible).toBe(true);
+    expect(mirrorSlotGhost.visible).toBe(false);
+
+    // Bridge rubber-band line from selectedBridgeSourceId to hoverPoint
+    renderer.setFortHoverPreview(null, 'fort_bridge', slots, 't0_s1', { x: 64.5, y: 15, z: 64.5 });
+    const rubberBand = hoverGroup.getObjectByName('fort-hover-bridge-rubberband') as THREE.Line;
+    expect(hoverGroup.visible).toBe(true);
+    expect(rubberBand.visible).toBe(true);
+    expect(rubberBand.geometry.getAttribute('lineDistance')).toBeDefined();
+
+    // Non-Fort tool hides hover preview
+    renderer.setFortHoverPreview(keepPreview, 'add', slots, null, { x: 24.5, y: 15, z: 64.5 });
+    expect(hoverGroup.visible).toBe(false);
+
+    // Collect GPU resources across Fort markers & links and verify strict dispose()
+    const fortGroup = renderer.group.getObjectByName('editor-fort-markers') as THREE.Group;
+    const gpuResources = new Set<{ dispose(): void }>();
+    fortGroup.traverse((obj) => {
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.LineSegments) {
+        gpuResources.add(obj.geometry);
+        if (Array.isArray(obj.material)) {
+          for (const mat of obj.material) gpuResources.add(mat);
+        } else {
+          gpuResources.add(obj.material);
+        }
+      }
+    });
+    expect(gpuResources.size).toBeGreaterThan(0);
+    const disposeSpies = [...gpuResources].map((r) => vi.spyOn(r, 'dispose'));
+
+    renderer.dispose();
+    for (const spy of disposeSpies) {
+      expect(spy).toHaveBeenCalled();
+    }
+    expect(() => renderer.dispose()).not.toThrow();
+  });
+
+  it('hides blockCursorGroup when switching from 1x1 block cursor to Fort tools', () => {
+    const renderer = new EditorRenderer();
+    renderer.setVisible(true);
+
+    const blockCursorGroup = renderer.group.getObjectByName('editor-block-cursor') as THREE.Group;
+    expect(blockCursorGroup).toBeDefined();
+
+    renderer.updateBlockCursor(
+      true,
+      { x: 10, y: 12, z: 10 },
+      { x: 10, y: 13, z: 10 },
+      VoxelMaterial.GRASS,
+    );
+    expect(blockCursorGroup.visible).toBe(true);
+
+    renderer.updateBrushCursor(
+      true,
+      { x: 10, y: 12, z: 10 },
+      'sphere',
+      3,
+      'fort_keep',
+      VoxelMaterial.GRASS,
+      null,
+    );
+    expect(blockCursorGroup.visible).toBe(false);
+
+    renderer.dispose();
   });
 });

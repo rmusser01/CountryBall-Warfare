@@ -630,6 +630,7 @@ export interface MatchConfig {
   countryMap?: CountryMapConfig;
   customWaterLevel?: number;
   customSpawns?: CustomSpawnPin[];
+  customFortSlots?: FortSlotDef[];
   customMapId?: string;
   customMapName?: string;
   turnSeconds: number;

@@ -845,7 +845,7 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  max-width: 190px;
+  max-width: 280px;
   padding: 5px 8px 5px 11px;
   border: none;
   background: transparent;
@@ -3809,6 +3809,122 @@ button.tp-head {
 .hud-siege-toast.accent-info {
   background: linear-gradient(180deg, #38bdf8, #0284c7);
   color: #ffffff;
+}
+
+/* ============================================================
+   Forts Mode Part 2 — Level Editor Fort Tools, Badges & Guards
+   ============================================================ */
+
+.custom-map-forts-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1.5px solid var(--ink);
+  background: linear-gradient(180deg, #fde047, #f59e0b);
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 0.62rem;
+  font-weight: 900;
+  line-height: 1.25;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.lobby-custom-map-badge {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.setup-fort-team-warning {
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 2px solid var(--ink);
+  background: rgba(180, 83, 9, 0.28);
+  color: #fde68a;
+  font-size: 0.76rem;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.editor-fort-context {
+  padding-top: 4px;
+  border-top: 1px solid rgba(148, 163, 184, 0.22);
+  gap: 7px;
+}
+
+.editor-fort-clear-btn {
+  width: 100%;
+  justify-content: center;
+  background: rgba(153, 27, 27, 0.55);
+  color: #fecaca;
+}
+
+.editor-fort-clear-btn:hover:not(:disabled) {
+  background: rgba(185, 28, 28, 0.8);
+  color: #ffffff;
+}
+
+.editor-fort-clear-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.editor-fort-readiness {
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 2px solid var(--ink);
+  background: rgba(180, 83, 9, 0.35);
+  color: #fde68a;
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1.28;
+}
+
+.editor-fort-readiness.ready {
+  background: linear-gradient(180deg, #16a34a, #15803d);
+  color: #ffffff;
+}
+
+.editor-fort-starter {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 6px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.editor-fort-starter-load-btn {
+  width: 100%;
+  justify-content: center;
+  background: linear-gradient(180deg, #f59e0b, #d97706);
+  color: var(--ink);
+  font-weight: 900;
+}
+
+.editor-fort-hover-hint {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1.5px solid var(--ink);
+  background: rgba(245, 158, 11, 0.22);
+  color: #fde68a;
+  font-size: 0.72rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.editor-playtest-forts-btn {
+  background: linear-gradient(180deg, #fde047, #f59e0b);
+  color: var(--ink);
+  font-weight: 900;
 }
 
 /* ---------- Shared Map Selector (Procedural & Country Maps) ---------- */

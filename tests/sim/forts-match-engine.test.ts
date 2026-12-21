@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
+import { generateFortArena } from '../../src/sim/voxel/FortMapGenerator';
 import {
   FIXED_DT,
   UNIT_COLLISION_RADIUS,
   VoxelMaterial,
+  type CustomSpawnPin,
   type FortBuildingState,
   type FortSlotState,
   type MatchConfig,
@@ -1159,5 +1161,139 @@ describe('MatchEngine — Forts Mode Integration', () => {
     expect(active0.hp).toBeLessThan(100);
     // Knockback from collapse blast was preserved (not zeroed by Blowtorch continuing to run!)
     expect(knockbackMag).toBeGreaterThan(2);
+  });
+
+  it('boots a 2-team Forts match on a 4-Keep custom Fort map, filtering teams 2–3, stamping fresh Keeps, and using courtyard spawn fallback', () => {
+    const arena4 = generateFortArena('custom-4keep-seed', 'twin_citadels', 'temperate', 'small', 4);
+    const customGrid = arena4.grid.clone();
+
+    // Template Keep plateaus start bare (air above keep.y)
+    const keep0Slot = arena4.slots.find((s) => s.ownerTeamIndex === 0 && s.isKeep)!;
+    expect(customGrid.isSolid(keep0Slot.x, keep0Slot.y, keep0Slot.z)).toBe(false);
+
+    const engine = new MatchEngine(
+      makeFortsConfig({
+        seed: 'custom-fort-boot-2t',
+        mapSize: 'small',
+        customWaterLevel: arena4.waterLevel,
+        customFortSlots: arena4.slots,
+        customSpawns: [],
+      }),
+      customGrid,
+    );
+
+    expect(engine.forts).not.toBeNull();
+    const forts = engine.forts!;
+
+    // Only Teams 0 & 1 Keeps are stamped, and Teams 2 & 3 slots are filtered out
+    const keeps = forts.buildings.filter((b) => b.kind === 'keep');
+    expect(keeps).toHaveLength(2);
+    expect(keeps.map((k) => k.teamIndex).sort()).toEqual([0, 1]);
+    expect(forts.slots.every((s) => s.ownerTeamIndex === null || s.ownerTeamIndex < 2)).toBe(true);
+
+    // No neighbor or bridgeTargetSlotId points to a filtered-out slot
+    const activeIds = new Set(forts.slots.map((s) => s.id));
+    for (const s of forts.slots) {
+      for (const nId of s.neighbors) {
+        expect(activeIds.has(nId)).toBe(true);
+      }
+      if (s.bridgeTargetSlotId) {
+        expect(activeIds.has(s.bridgeTargetSlotId)).toBe(true);
+      }
+    }
+
+    // Fresh 13x13 Keep voxels stamped onto engine.grid (original arena4.grid untouched!)
+    expect(engine.grid.isSolid(keep0Slot.x, keep0Slot.y, keep0Slot.z)).toBe(true);
+    expect(engine.grid.isSolid(keep0Slot.x, keep0Slot.y + 8, keep0Slot.z)).toBe(true);
+    expect(arena4.grid.isSolid(keep0Slot.x, keep0Slot.y, keep0Slot.z)).toBe(false);
+
+    // Courtyard spawn fallback placed every unit dry, near its authored Keep, outside all Keeps (>= 8 Chebyshev)
+    for (const unit of engine.units) {
+      expect(unit.alive).toBe(true);
+      expect(unit.pos.y).toBeGreaterThan(engine.waterLevel + UNIT_COLLISION_RADIUS);
+      const ownKeep = getTeamKeep(engine, unit.teamIndex);
+      const enemyKeep = getTeamKeep(engine, 1 - unit.teamIndex);
+      expect(Math.hypot(unit.pos.x - ownKeep.pos.x, unit.pos.z - ownKeep.pos.z)).toBeLessThan(
+        Math.hypot(unit.pos.x - enemyKeep.pos.x, unit.pos.z - enemyKeep.pos.z),
+      );
+      for (const k of forts.slots.filter((s) => s.isKeep)) {
+        const cheb = Math.max(Math.abs(Math.floor(unit.pos.x) - k.x), Math.abs(Math.floor(unit.pos.z) - k.z));
+        expect(cheb).toBeGreaterThanOrEqual(8);
+      }
+    }
+  });
+
+  it('honors valid customSpawns on a custom Fort map while skipping pins inside a Keep Chebyshev < 8 exclusion box', () => {
+    const arena2 = generateFortArena('custom-spawns-seed', 'twin_citadels', 'temperate', 'small', 2);
+    const keep0 = arena2.slots.find((s) => s.ownerTeamIndex === 0 && s.isKeep)!;
+    const anchor0 = arena2.teamSpawnAnchors[0][0];
+    const anchor1 = arena2.teamSpawnAnchors[1][0];
+
+    const customSpawns: CustomSpawnPin[] = [
+      // Inside Keep0 exclusion box (Chebyshev 3 < 8) -> MUST be skipped!
+      { id: 'bad_inside_keep', x: keep0.x + 3, y: keep0.y, z: keep0.z, teamIndex: 0 },
+      // Valid dry pin for Team 0 outside Keep -> MUST be honored!
+      { id: 'good_t0', x: anchor0.x, y: anchor0.y, z: anchor0.z, teamIndex: 0 },
+      // Valid dry pin for Team 1 outside Keep -> MUST be honored!
+      { id: 'good_t1', x: anchor1.x, y: anchor1.y, z: anchor1.z, teamIndex: 1 },
+    ];
+
+    const engine = new MatchEngine(
+      makeFortsConfig({
+        seed: 'custom-fort-spawns',
+        mapSize: 'small',
+        customWaterLevel: arena2.waterLevel,
+        customFortSlots: arena2.slots,
+        customSpawns,
+      }),
+      arena2.grid.clone(),
+    );
+
+    const t0u0 = engine.units.find((u) => u.id === 't0_u0')!;
+    const t0u1 = engine.units.find((u) => u.id === 't0_u1')!;
+    const t1u0 = engine.units.find((u) => u.id === 't1_u0')!;
+
+    expect(Math.floor(t0u0.pos.x)).toBe(Math.floor(anchor0.x));
+    expect(Math.floor(t0u0.pos.z)).toBe(Math.floor(anchor0.z));
+    expect(Math.floor(t1u0.pos.x)).toBe(Math.floor(anchor1.x));
+    expect(Math.floor(t1u0.pos.z)).toBe(Math.floor(anchor1.z));
+
+    // Second Team 0 unit did NOT spawn inside Keep0 exclusion box; got courtyard fallback
+    const chebT0U1 = Math.max(Math.abs(Math.floor(t0u1.pos.x) - keep0.x), Math.abs(Math.floor(t0u1.pos.z) - keep0.z));
+    expect(chebT0U1).toBeGreaterThanOrEqual(8);
+    expect(t0u1.pos.y).toBeGreaterThan(engine.waterLevel + UNIT_COLLISION_RADIUS);
+  });
+
+  it('defensively falls back to procedural Fort arena when teams.length > fortTeamCount or customFortSlots are invalid', () => {
+    const arena2 = generateFortArena('fallback-2keep', 'twin_citadels', 'temperate', 'small', 2);
+
+    // 3 teams requested on a 2-Keep custom map -> must fall back cleanly to 3-team procedural arena
+    const engine3 = new MatchEngine(
+      makeThreeTeamFortsConfig({
+        seed: 'fallback-3t',
+        mapSize: 'small',
+        customWaterLevel: arena2.waterLevel,
+        customFortSlots: arena2.slots,
+      }),
+      arena2.grid.clone(),
+    );
+    expect(engine3.forts).not.toBeNull();
+    expect(engine3.forts!.buildings.filter((b) => b.kind === 'keep')).toHaveLength(3);
+    expect(engine3.units.every((u) => u.alive)).toBe(true);
+
+    // Invalid customFortSlots (only 1 Keep) -> must fall back cleanly to 2-team procedural arena
+    const onlyOneKeep = arena2.slots.filter((s) => s.ownerTeamIndex === 0);
+    const engineInvalid = new MatchEngine(
+      makeFortsConfig({
+        seed: 'fallback-invalid',
+        mapSize: 'small',
+        customWaterLevel: arena2.waterLevel,
+        customFortSlots: onlyOneKeep,
+      }),
+      arena2.grid.clone(),
+    );
+    expect(engineInvalid.forts).not.toBeNull();
+    expect(engineInvalid.forts!.buildings.filter((b) => b.kind === 'keep')).toHaveLength(2);
+    expect(engineInvalid.units.every((u) => u.alive)).toBe(true);
   });
 });

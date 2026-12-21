@@ -1,9 +1,14 @@
 import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../editor/CustomMapFormat';
+import { recomputeFortSlotNeighbors, validateCustomFortSlots } from '../editor/FortSlotGraph';
 import { applyExplosion } from '../physics/Explosion';
 import { stepFallingObject, stepProjectile, stepUnitMovement } from '../physics/PhysicsStepper';
 import { raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import { resolveCountryMap } from '../voxel/CountryShapes';
-import { generateFortArena } from '../voxel/FortMapGenerator';
+import {
+  collectTeamSpawnAnchors,
+  generateFortArena,
+  type StrongholdSpec,
+} from '../voxel/FortMapGenerator';
 import { generateIsland } from '../voxel/IslandGenerator';
 import { createRng } from '../voxel/Prng';
 import { findSpawnPoints } from '../voxel/SpawnValidator';
@@ -36,6 +41,7 @@ import {
   type DisasterKind,
   type DisasterState,
   type FireEmberState,
+  type FortSlotDef,
   type FortStateView,
   type GasCloudState,
   type MapSizeId,
@@ -467,24 +473,118 @@ export class MatchEngine implements MatchView {
     const mapPreset = getMapSizePreset(effectiveMapSize);
 
     let fortTeamSpawnAnchors: readonly Vec3[][] | undefined;
+    let honorCustomSpawns = true;
 
-    if (isFortsMode && !existingGrid) {
-      const arena = generateFortArena(
-        config.seed,
-        config.fortTemplate ?? 'twin_citadels',
-        config.biome,
-        mapPreset.id,
-        config.teams.length,
-      );
-      this.grid = arena.grid;
+    if (isFortsMode) {
       this.countryOwnerMask = null;
-      this.waterLevel =
+      const customWaterLevel =
         config.customWaterLevel !== undefined && Number.isFinite(config.customWaterLevel)
           ? clamp(config.customWaterLevel, CUSTOM_WATER_MIN, CUSTOM_WATER_MAX)
-          : arena.waterLevel;
-      this.fortSystem = new FortSystem(arena.slots, config.teams.length);
-      this.fortSystem.initializeKeeps(this.grid, this.waterLevel);
-      fortTeamSpawnAnchors = arena.teamSpawnAnchors;
+          : config.mapSize
+            ? mapPreset.initialWaterLevel
+            : INITIAL_WATER_LEVEL;
+
+      const customValidation =
+        existingGrid && config.customFortSlots && config.customFortSlots.length > 0
+          ? validateCustomFortSlots(config.customFortSlots, existingGrid, customWaterLevel)
+          : null;
+
+      if (
+        existingGrid &&
+        config.customFortSlots &&
+        customValidation &&
+        customValidation.ready &&
+        customValidation.teamCount >= config.teams.length
+      ) {
+        this.grid = existingGrid;
+        this.waterLevel = customWaterLevel;
+
+        const filteredRaw = config.customFortSlots.filter(
+          (s) => s.ownerTeamIndex === null || s.ownerTeamIndex < config.teams.length,
+        );
+        const activeIds = new Set(filteredRaw.map((s) => s.id));
+        const activeSlots: FortSlotDef[] = filteredRaw.map((s) => {
+          const clone: FortSlotDef = {
+            id: s.id,
+            x: s.x,
+            y: s.y,
+            z: s.z,
+            ownerTeamIndex: s.ownerTeamIndex,
+            isKeep: s.isKeep,
+            neighbors: [],
+          };
+          if (!s.isKeep && s.bridgeTargetSlotId && activeIds.has(s.bridgeTargetSlotId)) {
+            clone.bridgeTargetSlotId = s.bridgeTargetSlotId;
+          }
+          return clone;
+        });
+        recomputeFortSlotNeighbors(activeSlots, this.grid, this.waterLevel);
+
+        this.fortSystem = new FortSystem(activeSlots, config.teams.length);
+        this.fortSystem.initializeKeeps(this.grid, this.waterLevel);
+
+        const activeKeeps = activeSlots.filter((s) => s.isKeep);
+        const slotScale = this.grid.sizeX >= 256 ? 1.65 : this.grid.sizeX >= 192 ? 1.32 : 1.0;
+        const plateauRadius = 22 * (this.grid.sizeX / 128);
+        const anchorsByTeam: Vec3[][] = [];
+        for (let t = 0; t < config.teams.length; t++) {
+          const keepSlot = activeKeeps.find((s) => s.ownerTeamIndex === t);
+          if (!keepSlot) {
+            anchorsByTeam.push([]);
+            continue;
+          }
+          const teamSlots = activeSlots.filter((s) => s.ownerTeamIndex === t);
+          const dx = this.grid.sizeX * 0.5 - keepSlot.x;
+          const dz = this.grid.sizeZ * 0.5 - keepSlot.z;
+          const len = Math.hypot(dx, dz);
+          const fwdX = len > 1e-3 ? dx / len : 1;
+          const fwdZ = len > 1e-3 ? dz / len : 0;
+          const sh: StrongholdSpec = {
+            teamIndex: t,
+            centerX: keepSlot.x + fwdX * 9 * slotScale,
+            centerZ: keepSlot.z + fwdZ * 9 * slotScale,
+            fwdX,
+            fwdZ,
+            rightX: -fwdZ,
+            rightZ: fwdX,
+            plateauRadius,
+            keepTopY: keepSlot.y - 1,
+          };
+          const rawAnchors = collectTeamSpawnAnchors(
+            this.grid,
+            sh,
+            keepSlot,
+            teamSlots,
+            slotScale,
+            this.waterLevel,
+          );
+          anchorsByTeam.push(
+            rawAnchors.filter(
+              (pt) => !this.isInsideKeepSpawnExclusion(Math.floor(pt.x), Math.floor(pt.z)),
+            ),
+          );
+        }
+        fortTeamSpawnAnchors = anchorsByTeam;
+      } else {
+        const arena = generateFortArena(
+          config.seed,
+          config.fortTemplate ?? 'twin_citadels',
+          config.biome,
+          mapPreset.id,
+          config.teams.length,
+        );
+        this.grid = arena.grid;
+        this.waterLevel =
+          config.customWaterLevel !== undefined && Number.isFinite(config.customWaterLevel)
+            ? clamp(config.customWaterLevel, CUSTOM_WATER_MIN, CUSTOM_WATER_MAX)
+            : arena.waterLevel;
+        this.fortSystem = new FortSystem(arena.slots, config.teams.length);
+        this.fortSystem.initializeKeeps(this.grid, this.waterLevel);
+        fortTeamSpawnAnchors = arena.teamSpawnAnchors;
+        if (existingGrid) {
+          honorCustomSpawns = false;
+        }
+      }
     } else {
       this.waterLevel =
         config.customWaterLevel !== undefined && Number.isFinite(config.customWaterLevel)
@@ -501,9 +601,6 @@ export class MatchEngine implements MatchView {
           existingOwnerMask && existingOwnerMask.length === existingGrid.sizeX * existingGrid.sizeZ
             ? existingOwnerMask
             : null;
-        if (isFortsMode) {
-          this.fortSystem = new FortSystem([], config.teams.length);
-        }
       } else {
         this.grid = new VoxelGrid(mapPreset.sizeX, mapPreset.sizeY, mapPreset.sizeZ);
         const genResult = generateIsland(this.grid, {
@@ -541,7 +638,7 @@ export class MatchEngine implements MatchView {
       cratesCollected: 0,
     };
 
-    this.spawnInitialUnits(fortTeamSpawnAnchors);
+    this.spawnInitialUnits(fortTeamSpawnAnchors, honorCustomSpawns);
     this.fog = new FogOfWar(
       this.teams.length,
       Boolean(config.fogOfWar),
@@ -568,6 +665,17 @@ export class MatchEngine implements MatchView {
     return id;
   }
 
+  private isInsideKeepSpawnExclusion(gx: number, gz: number): boolean {
+    if (!this.fortSystem) return false;
+    for (const s of this.fortSystem.getSnapshot().slots) {
+      if (!s.isKeep) continue;
+      if (Math.max(Math.abs(gx - s.x), Math.abs(gz - s.z)) < 8) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private validateCustomSpawnPin(pin: CustomSpawnPin): Vec3 | null {
     if (!Number.isFinite(pin.x) || !Number.isFinite(pin.y) || !Number.isFinite(pin.z)) {
       return null;
@@ -577,6 +685,9 @@ export class MatchEngine implements MatchView {
     const gz = Math.floor(pin.z);
 
     if (gx < 2 || gx > this.grid.sizeX - 3 || gz < 2 || gz > this.grid.sizeZ - 3) {
+      return null;
+    }
+    if (this.isInsideKeepSpawnExclusion(gx, gz)) {
       return null;
     }
     if (gy < this.waterLevel + 0.5 || gy + 3 >= this.grid.sizeY) {
@@ -594,7 +705,10 @@ export class MatchEngine implements MatchView {
     return { x: gx + 0.5, y: gy, z: gz + 0.5 };
   }
 
-  private spawnInitialUnits(fortTeamSpawnAnchors?: readonly Vec3[][]): void {
+  private spawnInitialUnits(
+    fortTeamSpawnAnchors?: readonly Vec3[][],
+    honorCustomSpawns = true,
+  ): void {
     const interleavedSlots: Array<{ teamIndex: number; nationId: string; slot: number }> = [];
     let maxTeamSize = 0;
     for (const tc of this.config.teams) {
@@ -614,19 +728,7 @@ export class MatchEngine implements MatchView {
     const assignedPoints: Array<Vec3 | null> = new Array(totalUnits).fill(null);
     const assignedCustomPoints: Vec3[] = [];
 
-    if (fortTeamSpawnAnchors && fortTeamSpawnAnchors.length > 0) {
-      for (let i = 0; i < totalUnits; i++) {
-        const entry = interleavedSlots[i];
-        const anchors = fortTeamSpawnAnchors[entry.teamIndex];
-        if (anchors && entry.slot < anchors.length) {
-          const anchor = { ...anchors[entry.slot] };
-          assignedPoints[i] = anchor;
-          assignedCustomPoints.push(anchor);
-        }
-      }
-    }
-
-    const rawCustomSpawns = this.config.customSpawns;
+    const rawCustomSpawns = honorCustomSpawns ? this.config.customSpawns : undefined;
     if (rawCustomSpawns && rawCustomSpawns.length > 0) {
       const validPins: Array<{ pos: Vec3; teamIndex: number | null }> = [];
       for (const pin of rawCustomSpawns) {
@@ -667,6 +769,34 @@ export class MatchEngine implements MatchView {
 
     const minCustomSpacing = 4;
     const occupiedPoints: Vec3[] = [...assignedCustomPoints];
+
+    if (fortTeamSpawnAnchors && fortTeamSpawnAnchors.length > 0) {
+      const anchorCursorByTeam = new Array(this.config.teams.length).fill(0);
+      for (let i = 0; i < totalUnits; i++) {
+        if (assignedPoints[i] !== null) continue;
+        const entry = interleavedSlots[i];
+        const anchors = fortTeamSpawnAnchors[entry.teamIndex];
+        if (!anchors) continue;
+
+        while (anchorCursorByTeam[entry.teamIndex] < anchors.length) {
+          const cand = anchors[anchorCursorByTeam[entry.teamIndex]++];
+          let tooClose = false;
+          for (const cp of occupiedPoints) {
+            if (Math.hypot(cand.x - cp.x, cand.z - cp.z) < 2.2) {
+              tooClose = true;
+              break;
+            }
+          }
+          if (!tooClose) {
+            const anchor = { ...cand };
+            assignedPoints[i] = anchor;
+            occupiedPoints.push(anchor);
+            break;
+          }
+        }
+      }
+    }
+
     const useHomelandSpawns =
       this.config.preset === 'country' &&
       this.config.countryMap?.useTeamCountries === true &&
@@ -731,6 +861,9 @@ export class MatchEngine implements MatchView {
         let picked: Vec3 | null = null;
         while (candidateIdx < autoCandidates.length) {
           const cand = autoCandidates[candidateIdx++];
+          if (this.isInsideKeepSpawnExclusion(Math.floor(cand.x), Math.floor(cand.z))) {
+            continue;
+          }
           let tooClose = false;
           for (const cp of occupiedPoints) {
             if (Math.hypot(cand.x - cp.x, cand.z - cp.z) < minCustomSpacing) {

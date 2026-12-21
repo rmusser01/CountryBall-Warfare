@@ -124,6 +124,7 @@ type EngineInternals = {
     source: string,
     remainingDamage?: Record<string, number>,
   ): void;
+  applyDirectDamage(unit: UnitState, damage: number, attackerTeamIndex: number | null, source: string): void;
   resolveIdleTimer: number;
 };
 const internals = (engine: MatchEngine): EngineInternals => engine as unknown as EngineInternals;
@@ -317,6 +318,19 @@ describe('Wave 4 super weapons — fireSuperStrike', () => {
     expect(Math.hypot(enemy.vel.x, enemy.vel.y, enemy.vel.z)).toBeGreaterThan(0);
     expect(events.some((e) => e.type === 'UNIT_DAMAGED')).toBe(false);
     expect(events.some((e) => e.type === 'EXPLOSION')).toBe(true);
+  });
+
+  it('UNIT_DAMAGED and damage stats count only the HP actually lost', () => {
+    const { engine, active, enemy } = setupArena();
+    enemy.hp = 7;
+    internals(engine).triggerExplosion({ ...enemy.pos }, 3, 50, 12, active.teamIndex, 'bazooka');
+    expect(engine.drainEvents().find((e) => e.type === 'UNIT_DAMAGED' && e.unitId === enemy.id)).toMatchObject({ damage: 7, killed: true });
+    expect(engine.stats.totalDamageByTeam[active.teamIndex]).toBe(7);
+    expect(engine.stats.biggestSingleHit.damage).toBe(7);
+    const b = setupArena();
+    b.enemy.hp = 10;
+    internals(b.engine).applyDirectDamage(b.enemy, 45, b.active.teamIndex, 'sniper');
+    expect(b.engine.drainEvents().find((e) => e.type === 'UNIT_DAMAGED')).toMatchObject({ damage: 10, killed: true });
   });
 
   it('the safety timeout clears disasters', () => {

@@ -4390,12 +4390,13 @@ export class MatchEngine implements MatchView {
         ? Math.round(damage * this.damageMultiplier)
         : damage;
     if (scaledDamage <= 0) return;
-    unit.hp = Math.max(0, unit.hp - scaledDamage);
+    const lost = Math.min(scaledDamage, unit.hp);
+    unit.hp -= lost;
     const killed = unit.hp === 0;
     if (killed) {
       unit.alive = false;
     }
-    this.recordDamageOutcome(unit, scaledDamage, killed, attackerTeamIndex, source);
+    this.recordDamageOutcome(unit, lost, killed, attackerTeamIndex, source);
   }
 
   private recordDamageOutcome(

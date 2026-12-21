@@ -401,7 +401,8 @@ export function stepUnitMovement(
       FALL_DAMAGE_MAX,
       Math.floor((effectiveFallDist - FALL_DAMAGE_MIN_DIST) * FALL_DAMAGE_SCALE),
     );
-    unit.hp = Math.max(0, unit.hp - fallDamage);
+    fallDamage = Math.min(fallDamage, unit.hp);
+    unit.hp -= fallDamage;
     if (unit.hp === 0) {
       unit.alive = false;
     }

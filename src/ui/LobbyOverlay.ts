@@ -58,7 +58,7 @@ export interface LobbyOverlayCallbacks {
   onSelectCustomMap: (mapId: string | null) => void;
   onImportCustomMapFile: (rawJson: string) => void;
   onSelectTeam: (teamIndex: number) => void;
-  onUpdateTeamRoster: (patch: TeamIdentityPatch) => void;
+  onUpdateTeamRoster: (patch: Partial<TeamIdentityPatch>) => void;
   onPreviewTeamSound?: (kind: 'victory' | 'loser', id: VictorySoundId | LoserSoundId, clipUrl?: string) => void;
   /** Ask the server to copy a saved team into our own slot. */
   onLoadLibraryTeam?: (teamId: string) => void;
@@ -585,8 +585,11 @@ export class LobbyOverlay {
     );
   }
 
-  /** The whole identity patch: server values + pending drafts + overrides, names aligned to nations. */
-  private buildPatch(slot: RoomTeamSlotState, overrides: Partial<TeamIdentityPatch> = {}): TeamIdentityPatch {
+  /**
+   * The identity patch: server values + pending drafts + overrides, names aligned to nations.
+   * Media only goes out when the edit sets it: a stale copy could remove a just-loaded team's media.
+   */
+  private buildPatch(slot: RoomTeamSlotState, overrides: Partial<TeamIdentityPatch> = {}): Partial<TeamIdentityPatch> {
     const d = this.teamNameDraft;
     const draftName = d && d.teamIndex === slot.teamIndex ? d.draftValue.trim() : '';
     const nations = overrides.nations ?? [...slot.nations];
@@ -596,7 +599,7 @@ export class LobbyOverlay {
       nations,
       ballNames: nations.map((_, i) => (raw[i] ?? '').trim().slice(0, MAX_BALL_NAME_LEN)),
       graveStyle: overrides.graveStyle ?? slot.graveStyle,
-      media: overrides.media ?? slot.media,
+      ...(overrides.media !== undefined ? { media: overrides.media } : {}),
       victorySound: overrides.victorySound ?? slot.victorySound,
       loserSound: overrides.loserSound ?? slot.loserSound,
     };
@@ -883,6 +886,7 @@ export class LobbyOverlay {
     const showOthersBox = document.createElement('input');
     showOthersBox.type = 'checkbox';
     showOthersBox.checked = this.showOthersMedia;
+    showOthersBox.dataset.focusKey = 'show-others';
     showOthersBox.setAttribute('aria-label', "Show other players' pictures and sounds");
     showOthersBox.addEventListener('change', () => {
       this.callbacks.onShowOthersMediaChange?.(showOthersBox.checked);

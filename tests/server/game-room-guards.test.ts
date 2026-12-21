@@ -445,6 +445,16 @@ describe('GameRoom team library', () => {
     room.close();
   });
 
+  it("a roster patch without media keeps the slot's media", async () => {
+    const { room, id, lastState } = setup(async () => ({ ...rec }));
+    room.handleMessage(id, { type: 'load_library_team', teamId: 't1' });
+    await flush();
+    room.handleMessage(id, { type: 'update_team_roster', name: 'Renamed' });
+    expect(lastState().teamSlots[0].name).toBe('Renamed');
+    expect(lastState().teamSlots[0].media).toEqual({ flag: A });
+    room.close();
+  });
+
   it('load_library_team copies the record, and a missing id leaves the slot unchanged', async () => {
     let next: typeof rec | null = { ...rec };
     const { room, ws, id, lastState, lastError } = setup(async () => next);

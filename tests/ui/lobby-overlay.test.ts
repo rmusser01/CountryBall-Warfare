@@ -651,7 +651,6 @@ describe('LobbyOverlay', () => {
       graveStyle: 'headstone',
       victorySound: 'fanfare',
       loserSound: 'trombone',
-      media: {},
     });
 
     // Expand nation picker on own slot and add a nation
@@ -760,6 +759,17 @@ describe('LobbyOverlay', () => {
       });
     });
 
+    it("a name edit's patch carries no media", () => {
+      const { parent, cbs } = setup(room([slot(0, { media: { grave: 'g.png' } }), slot(1)]));
+      const input = byAria(parent, 'Team 1 name');
+      input.value = 'Renamed';
+      input.dispatch('input');
+      input.dispatch('change');
+      const patch = vi.mocked(cbs.onUpdateTeamRoster).mock.lastCall![0];
+      expect(patch.name).toBe('Renamed');
+      expect('media' in patch).toBe(false);
+    });
+
     it('a typed ball name is sent on change with the other drafts applied', () => {
       const { parent, cbs } = setup(room([slot(0), slot(1)]));
       parent.find((el) => el.classList.contains('roster-names-toggle'))!.click();
@@ -779,6 +789,22 @@ describe('LobbyOverlay', () => {
       expect(cbs.onUpdateTeamRoster).toHaveBeenLastCalledWith(
         expect.objectContaining({ nations: ['poland', 'france'], ballNames: ['Ann', 'Cy'] }),
       );
+    });
+
+    it('hide() drops a pending seed edit', () => {
+      vi.useFakeTimers();
+      try {
+        const { parent, cbs, lobby } = setup(room([slot(0), slot(1)]));
+        const seed = byAria(parent, 'Island Seed');
+        seed.value = 'new-seed';
+        seed.dispatch('input');
+        lobby.hide();
+        vi.advanceTimersByTime(5000);
+        expect(cbs.onUpdateConfig).not.toHaveBeenCalled();
+        expect(lobby.isOpen()).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('a room update keeps focus and caret in a ball-name box', () => {
@@ -1005,6 +1031,32 @@ describe('LobbyOverlay', () => {
         expect(cbs.onUpdateTeamRoster).toHaveBeenCalledWith(
           expect.objectContaining({ graveStyle: 'cross', media: { victory: CLIP } }),
         );
+      });
+
+      it('choosing a built-in grave over the uploaded picture still sends media', () => {
+        const { parent, cbs } = withCbs(room([slot(0, { media: { grave: FLAG } }), slot(1)]));
+        const sel = byAria(parent, 'Grave style for T0');
+        sel.value = 'cross';
+        sel.dispatch('change');
+        expect('media' in vi.mocked(cbs.onUpdateTeamRoster).mock.lastCall![0]).toBe(true);
+      });
+
+      it('the show-others checkbox keeps focus across re-render', () => {
+        let lobbyRef: LobbyOverlay | null = null;
+        const { parent, lobby } = withCbs(room([slot(0), slot(1)]), {
+          onShowOthersMediaChange: (show) => lobbyRef!.setShowOthersMedia(show),
+        });
+        lobbyRef = lobby;
+        const find = () => byAria(parent, "Show other players' pictures and sounds");
+        const box = find();
+        expect(box.dataset.focusKey).toBe('show-others');
+        box.focus();
+        box.checked = false;
+        box.dispatch('change');
+        const after = find();
+        expect(after).not.toBe(box);
+        expect(after.checked).toBe(false);
+        expect(fakeDoc.activeElement).toBe(after);
       });
 
       it('previewing an uploaded clip passes its url', () => {

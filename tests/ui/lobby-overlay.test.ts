@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { RoomStatePayload } from '../../src/net/Protocol';
+import { VERSION_MISMATCH_MESSAGE, type RoomStatePayload } from '../../src/net/Protocol';
 import type { CustomMapMeta } from '../../src/storage/CustomMapStore';
 import { clearCustomNations, getCustomFlag, registerCustomNations, setHiddenCustomFlags } from '../../src/sim/game/Roster';
 import { LobbyOverlay, type LobbyOverlayCallbacks } from '../../src/ui/LobbyOverlay';
@@ -317,6 +317,36 @@ describe('LobbyOverlay', () => {
     vi.unstubAllGlobals();
     clearCustomNations();
     setHiddenCustomFlags([]);
+  });
+
+  it('a reload status shows a Reload button that survives re-render', () => {
+    const parent = new FakeElement('div');
+    const onReload = vi.fn();
+    const lobby = new LobbyOverlay(parent as unknown as HTMLElement, makeCallbacks({ onReload }));
+    lobby.show();
+    const button = () => parent.find((el) => el.classList.contains('lobby-status-reload'));
+
+    lobby.setConnectionStatus(VERSION_MISMATCH_MESSAGE, true, true);
+    expect(parent.textContent).toContain(VERSION_MISMATCH_MESSAGE);
+    expect(button()!.textContent).toBe('Reload');
+    expect(button()!.getAttribute('aria-label')).toBe('Reload the page');
+    button()!.click();
+    expect(onReload).toHaveBeenCalledTimes(1);
+
+    lobby.syncRoomState(makeRoomState(), 'p1');
+    lobby.syncRoomState(null, null);
+    expect(button()!.textContent).toBe('Reload');
+    lobby.dispose();
+  });
+
+  it('a later status clears the Reload button', () => {
+    const parent = new FakeElement('div');
+    const lobby = new LobbyOverlay(parent as unknown as HTMLElement, makeCallbacks());
+    lobby.show();
+    lobby.setConnectionStatus(VERSION_MISMATCH_MESSAGE, true, true);
+    lobby.setConnectionStatus('Connecting...');
+    expect(parent.find((el) => el.classList.contains('lobby-status-reload'))).toBeUndefined();
+    lobby.dispose();
   });
 
   it('lobby remembers the player name', () => {

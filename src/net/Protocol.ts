@@ -61,6 +61,15 @@ export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const ROOM_CODE_LENGTH = 6;
 export const MAX_PLAYER_NAME_LEN = 20;
 export const MAX_TEAM_NAME_LEN = 20;
+export const VERSION_MISMATCH_MESSAGE =
+  'A new version of CountryBall Warfare is available. Reload the page to play online.';
+
+export function isBuildMismatch(clientBuildId: string | undefined, serverBuildId: string): boolean {
+  // ponytail: a client that sends no id is let in, so builds older than this check are never
+  // caught. Refuse a missing id once no such tabs can still be open.
+  if (clientBuildId === undefined) return false;
+  return clientBuildId !== 'dev' && serverBuildId !== 'dev' && clientBuildId !== serverBuildId;
+}
 
 export type RoomStatus = 'LOBBY' | 'PLAYING' | 'MATCH_OVER';
 
@@ -278,8 +287,8 @@ export type ClientActionPayload =
   | { kind: 'fort_repair'; buildingId: string };
 
 export type ClientMessage =
-  | { type: 'create_room'; playerName: string }
-  | { type: 'join_room'; roomCode: string; playerName: string; reconnectToken?: string }
+  | { type: 'create_room'; playerName: string; buildId?: string }
+  | { type: 'join_room'; roomCode: string; playerName: string; reconnectToken?: string; buildId?: string }
   | { type: 'leave_room' }
   | ({ type: 'update_room_config' } & RoomConfigPatch)
   | { type: 'set_custom_map'; mapJson: string | null }
@@ -855,6 +864,10 @@ function parseClientAction(
   }
 }
 
+function isOptionalBuildId(v: unknown): v is string | undefined {
+  return v === undefined || (typeof v === 'string' && v.length >= 1 && v.length <= 64);
+}
+
 /**
  * Parse and strictly validate an incoming client WebSocket JSON frame.
  */
@@ -870,11 +883,15 @@ export function parseClientMessage(
       if (typeof obj.playerName !== 'string') {
         return { ok: false, error: 'playerName must be a string' };
       }
+      if (!isOptionalBuildId(obj.buildId)) {
+        return { ok: false, error: 'Invalid buildId' };
+      }
       return {
         ok: true,
         msg: {
           type: 'create_room',
           playerName: sanitizeDisplayName(obj.playerName, 'Player', MAX_PLAYER_NAME_LEN),
+          ...(obj.buildId !== undefined && { buildId: obj.buildId }),
         },
       };
     }
@@ -898,13 +915,19 @@ export function parseClientMessage(
       ) {
         return { ok: false, error: 'Invalid reconnectToken' };
       }
+      if (!isOptionalBuildId(obj.buildId)) {
+        return { ok: false, error: 'Invalid buildId' };
+      }
       const playerName = sanitizeDisplayName(obj.playerName, 'Player', MAX_PLAYER_NAME_LEN);
       return {
         ok: true,
-        msg:
-          obj.reconnectToken !== undefined
-            ? { type: 'join_room', roomCode, playerName, reconnectToken: obj.reconnectToken }
-            : { type: 'join_room', roomCode, playerName },
+        msg: {
+          type: 'join_room',
+          roomCode,
+          playerName,
+          ...(obj.reconnectToken !== undefined && { reconnectToken: obj.reconnectToken }),
+          ...(obj.buildId !== undefined && { buildId: obj.buildId }),
+        },
       };
     }
 

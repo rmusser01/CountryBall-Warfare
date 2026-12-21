@@ -2,16 +2,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildTeamSnapshot, encodeFogGridRle } from '../../src/net/FogFilter';
 import { LocalMatchSession, OnlineMatchSession } from '../../src/net/MatchSession';
 import {
+  CLIENT_BUILD_ID,
   NET_SESSION_STORAGE_KEY,
   NetworkClient,
   type ConnectionState,
   type WebSocketLike,
 } from '../../src/net/NetworkClient';
-import type {
-  ClientMessage,
-  FilteredMatchSnapshot,
-  RoomStatePayload,
-  ServerMessage,
+import {
+  VERSION_MISMATCH_MESSAGE,
+  type ClientMessage,
+  type FilteredMatchSnapshot,
+  type RoomStatePayload,
+  type ServerMessage,
 } from '../../src/net/Protocol';
 import { RemoteMatchView } from '../../src/net/RemoteMatchView';
 import { encodeBase64, encodeVoxelsRle } from '../../src/sim/editor/CustomMapFormat';
@@ -1370,6 +1372,7 @@ describe('NetworkClient', () => {
       roomCode: 'ABC234',
       playerName: 'Alice',
       reconnectToken: 'tok_secret_123',
+      buildId: CLIENT_BUILD_ID,
     });
 
     // Explicit leave_room clears session and suppresses reconnect
@@ -1380,6 +1383,78 @@ describe('NetworkClient', () => {
     expect(sockets).toHaveLength(5);
     expect(client.getConnectionState()).toBe('disconnected');
 
+    client.dispose();
+  });
+
+  it('create_room and join_room carry the client build id', async () => {
+    const sockets: FakeWebSocket[] = [];
+    const client = new NetworkClient(
+      {},
+      {
+        webSocketFactory: (url) => {
+          const ws = new FakeWebSocket(url);
+          sockets.push(ws);
+          return ws;
+        },
+        storage: createMemoryStorage(),
+      },
+    );
+    const p = client.connect('ws://localhost:8787/ws');
+    sockets[0].triggerOpen();
+    await p;
+    sockets[0].sent.length = 0;
+
+    client.send({ type: 'create_room', playerName: 'A' });
+    client.send({ type: 'join_room', roomCode: 'ABCDEF', playerName: 'A' });
+    client.send({ type: 'ping', clientTime: 1 });
+
+    const frames = sockets[0].sent.map((raw) => JSON.parse(raw));
+    expect(CLIENT_BUILD_ID).toBe('dev');
+    expect(frames.map((f) => f.buildId)).toEqual([CLIENT_BUILD_ID, CLIENT_BUILD_ID, undefined]);
+    client.dispose();
+  });
+
+  it('VERSION_MISMATCH stops auto-reconnect', async () => {
+    const sockets: FakeWebSocket[] = [];
+    const errors: Array<{ code: string; message: string }> = [];
+    const client = new NetworkClient(
+      { onError: (code, message) => errors.push({ code, message }) },
+      {
+        webSocketFactory: (url) => {
+          const ws = new FakeWebSocket(url);
+          sockets.push(ws);
+          return ws;
+        },
+        storage: createMemoryStorage(),
+      },
+    );
+    const p = client.connect('ws://localhost:8787/ws');
+    sockets[0].triggerOpen();
+    await p;
+    sockets[0].triggerMessage({
+      type: 'session_assigned',
+      roomCode: 'ABC234',
+      playerId: 'p1',
+      reconnectToken: 'tok_version_test',
+      localTeamIndex: 0,
+    });
+    sockets[0].triggerMessage({ type: 'room_state', ...makePlayingRoomState() });
+
+    // Drop (server redeployed) -> reconnect -> the new build refuses the old client
+    sockets[0].triggerUnexpectedClose();
+    await vi.advanceTimersByTimeAsync(1_000);
+    sockets[1].triggerOpen();
+    sockets[1].triggerMessage({
+      type: 'error',
+      code: 'VERSION_MISMATCH',
+      message: VERSION_MISMATCH_MESSAGE,
+    });
+
+    expect(client.getConnectionState()).toBe('disconnected');
+    expect(client.getSavedSession()).toBeNull();
+    expect(errors).toEqual([{ code: 'VERSION_MISMATCH', message: VERSION_MISMATCH_MESSAGE }]);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(sockets).toHaveLength(2);
     client.dispose();
   });
 

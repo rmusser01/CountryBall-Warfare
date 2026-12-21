@@ -1,10 +1,12 @@
 import crypto from 'node:crypto';
 import WebSocket, { type RawData, type WebSocketServer } from 'ws';
 import {
+  isBuildMismatch,
   MAX_WS_PAYLOAD_BYTES,
   parseClientMessage,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
+  VERSION_MISMATCH_MESSAGE,
   type ServerMessage,
 } from '../src/net/Protocol';
 import { GameRoom } from './GameRoom';
@@ -28,6 +30,8 @@ export interface RoomManagerOptions {
   heartbeatMs?: number;
   idleLobbyMs?: number;
   finishedRoomMs?: number;
+  /** Build the served client came from; `'dev'` accepts any. */
+  buildId?: string;
   loadLibraryTeam?: (id: string) => Promise<SavedTeam | null>;
   loadLibraryCountry?: (id: string) => Promise<CustomCountry | null>;
 }
@@ -83,6 +87,7 @@ export class RoomManager {
   private readonly heartbeatMs: number;
   private readonly idleLobbyMs: number;
   private readonly finishedRoomMs: number;
+  private readonly buildId: string;
   private readonly loadLibraryTeam?: (id: string) => Promise<SavedTeam | null>;
   private readonly loadLibraryCountry?: (id: string) => Promise<CustomCountry | null>;
 
@@ -97,6 +102,7 @@ export class RoomManager {
     this.heartbeatMs = options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
     this.idleLobbyMs = options.idleLobbyMs ?? DEFAULT_IDLE_LOBBY_MS;
     this.finishedRoomMs = options.finishedRoomMs ?? DEFAULT_FINISHED_ROOM_MS;
+    this.buildId = options.buildId ?? 'dev';
     this.loadLibraryTeam = options.loadLibraryTeam;
     this.loadLibraryCountry = options.loadLibraryCountry;
 
@@ -218,6 +224,19 @@ export class RoomManager {
 
     if (msg.type === 'ping') {
       sendJson(session.ws, { type: 'pong', clientTime: msg.clientTime });
+      return;
+    }
+
+    // Before any room lookup, so a reconnect after a deploy says this rather than ROOM_NOT_FOUND.
+    if (
+      (msg.type === 'create_room' || msg.type === 'join_room') &&
+      isBuildMismatch(msg.buildId, this.buildId)
+    ) {
+      sendJson(session.ws, {
+        type: 'error',
+        code: 'VERSION_MISMATCH',
+        message: VERSION_MISMATCH_MESSAGE,
+      });
       return;
     }
 

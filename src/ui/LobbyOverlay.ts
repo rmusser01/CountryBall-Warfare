@@ -70,6 +70,7 @@ export interface LobbyOverlayCallbacks {
   onKickPlayer: (playerId: string) => void;
   onStartMatch: () => void;
   onBackToSetup: () => void;
+  onReload?: () => void;
 }
 
 const MIN_TEAMS = 2;
@@ -325,6 +326,7 @@ export class LobbyOverlay {
   private advancedOpen = false;
   private statusText = '';
   private statusIsError = false;
+  private statusReload = false;
   private openPickerTeamIndex: number | null = null;
   private teamNameDraft: { teamIndex: number; serverName: string; draftValue: string } | null = null;
   /** Pending ball-name edits keyed `${teamIndex}:${ballIndex}`; dropped when the server's roster changes. */
@@ -386,9 +388,10 @@ export class LobbyOverlay {
     return this.open;
   }
 
-  setConnectionStatus(text: string, isError = false): void {
+  setConnectionStatus(text: string, isError = false, reload = false): void {
     this.statusText = text;
     this.statusIsError = isError;
+    this.statusReload = reload;
     this.syncStatusElement();
   }
 
@@ -527,6 +530,15 @@ export class LobbyOverlay {
       if (!this.statusText) {
         this.statusEl.textContent = 'Connected';
       }
+    }
+    if (this.statusReload) {
+      const reload = document.createElement('button');
+      reload.type = 'button';
+      reload.className = 'btn btn-sm lobby-status-reload';
+      reload.textContent = 'Reload';
+      reload.setAttribute('aria-label', 'Reload the page');
+      reload.addEventListener('click', () => this.callbacks.onReload?.());
+      this.statusEl.appendChild(reload);
     }
   }
 

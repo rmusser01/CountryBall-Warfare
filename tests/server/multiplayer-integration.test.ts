@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
-import { createGameServer, type GameServerHandle } from '../../server/index';
+import { createGameServer, readBuildId, type GameServerHandle } from '../../server/index';
 import {
   decodeBase64,
   decodeVoxelsRle,
@@ -20,6 +20,7 @@ import {
   parseServerMessage,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
+  VERSION_MISMATCH_MESSAGE,
   type ClientMessage,
   type FilteredMatchSnapshot,
   type RoomStatePayload,
@@ -287,6 +288,50 @@ describe('Authoritative Multiplayer Server Integration', () => {
     for (const dir of tempDirs.splice(0)) {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('a client from another build is refused with VERSION_MISMATCH', async () => {
+    const srv = await startServer({ buildId: 'b1' });
+    const client = await connectClient(srv.port);
+    const frames: ClientMessage[] = [
+      { type: 'create_room', playerName: 'Old', buildId: 'old' },
+      { type: 'join_room', roomCode: 'ABCDEF', playerName: 'Old', buildId: 'old' },
+    ];
+    for (const frame of frames) {
+      const next = client.waitForNext(() => true);
+      client.send(frame);
+      expect(await next).toEqual({
+        type: 'error',
+        code: 'VERSION_MISMATCH',
+        message: VERSION_MISMATCH_MESSAGE,
+      });
+    }
+    expect(client.messages.some((m) => m.type === 'session_assigned')).toBe(false);
+    expect(srv.roomManager.getRoomCount()).toBe(0);
+  });
+
+  it('a client that sends no build id still gets in', async () => {
+    const srv = await startServer({ buildId: 'b1' });
+    const client = await connectClient(srv.port);
+    client.send({ type: 'create_room', playerName: 'NoId' });
+    await client.waitFor((m) => m.type === 'session_assigned');
+  });
+
+  it('a matching build id gets in', async () => {
+    const srv = await startServer({ buildId: 'b1' });
+    const client = await connectClient(srv.port);
+    client.send({ type: 'create_room', playerName: 'Same', buildId: 'b1' });
+    await client.waitFor((m) => m.type === 'session_assigned');
+  });
+
+  it('readBuildId reads dist/build-id.txt, else dev', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cbw-build-id-'));
+    tempDirs.push(dir);
+    expect(readBuildId(dir)).toBe('dev');
+    fs.writeFileSync(path.join(dir, 'build-id.txt'), ' k3x9\n');
+    expect(readBuildId(dir)).toBe('k3x9');
+    fs.writeFileSync(path.join(dir, 'build-id.txt'), '');
+    expect(readBuildId(dir)).toBe('dev');
   });
 
   it('1. Lobby lifecycle: create, join, team claim, roster update, ready reset, shrink guard, kick, start 2H and 4T(2H+2CPU)', async () => {

@@ -3272,6 +3272,10 @@ button.tp-head {
   font-weight: 700;
 }
 
+.lobby-status-reload {
+  margin-left: 8px;
+}
+
 .lobby-status.error {
   background: rgba(185, 28, 28, 0.36);
   border-color: rgba(252, 165, 165, 0.75);

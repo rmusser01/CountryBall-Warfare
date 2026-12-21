@@ -2597,6 +2597,7 @@ function bootstrap(): void {
       const isTerminalExitError =
         code === 'KICKED' ||
         code === 'ROOM_CLOSED' ||
+        code === 'VERSION_MISMATCH' ||
         (appMode === 'match' &&
           (code === 'INVALID_TOKEN' || code === 'ROOM_NOT_FOUND' || code === 'SESSION_EXPIRED'));
 
@@ -2614,7 +2615,7 @@ function bootstrap(): void {
         if (appMode === 'match') {
           openLobbyMode(null, null);
         }
-        lobbyOverlay.setConnectionStatus(message, true);
+        lobbyOverlay.setConnectionStatus(message, true, code === 'VERSION_MISMATCH');
         return;
       }
 
@@ -2826,6 +2827,7 @@ function bootstrap(): void {
   });
 
   const lobbyOverlay = new LobbyOverlay(appRoot, {
+    onReload: () => location.reload(),
     onCreateRoom: (playerName, serverUrl) => {
       sound.unlock();
       silentAutoRejoinInFlight = false;

@@ -6,6 +6,9 @@ import {
   type ServerMessage,
 } from './Protocol';
 
+declare const __BUILD_ID__: string | undefined;
+
+export const CLIENT_BUILD_ID: string = typeof __BUILD_ID__ === 'string' ? __BUILD_ID__ : 'dev';
 export const NET_SESSION_STORAGE_KEY = 'cbw_net_session_v1';
 export const CONNECT_TIMEOUT_MS = 5_000;
 export const PING_INTERVAL_MS = 5_000;
@@ -21,6 +24,7 @@ const TERMINAL_RECONNECT_ERROR_CODES = new Set<string>([
   'ROOM_NOT_FOUND',
   'SESSION_EXPIRED',
   'ROOM_CLOSED',
+  'VERSION_MISMATCH',
 ]);
 
 export interface SavedNetSession {
@@ -213,7 +217,11 @@ export class NetworkClient {
     }
 
     try {
-      this.ws.send(JSON.stringify(msg));
+      const frame =
+        msg.type === 'create_room' || msg.type === 'join_room'
+          ? { ...msg, buildId: CLIENT_BUILD_ID }
+          : msg;
+      this.ws.send(JSON.stringify(frame));
       return true;
     } catch {
       return false;

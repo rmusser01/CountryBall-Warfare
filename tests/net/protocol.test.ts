@@ -5,6 +5,7 @@ import {
   MAX_WS_PAYLOAD_BYTES,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
+  isBuildMismatch,
   isValidRoomCode,
   parseClientMessage,
   parseServerMessage,
@@ -2027,5 +2028,40 @@ describe('organic presets & countryMap protocol validation', () => {
         { layout: 'single', countries: ['italy'] },
       ).ok,
     ).toBe(false);
+  });
+});
+
+describe('build-id check', () => {
+  it('isBuildMismatch only flags two real, different ids', () => {
+    expect(isBuildMismatch(undefined, 'b1')).toBe(false);
+    expect(isBuildMismatch('dev', 'b1')).toBe(false);
+    expect(isBuildMismatch('b1', 'dev')).toBe(false);
+    expect(isBuildMismatch('b1', 'b1')).toBe(false);
+    expect(isBuildMismatch('b0', 'b1')).toBe(true);
+  });
+
+  it('create_room and join_room keep a valid buildId', () => {
+    for (const frame of [
+      { type: 'create_room', playerName: 'A' },
+      { type: 'join_room', roomCode: 'ABCDEF', playerName: 'A' },
+      { type: 'join_room', roomCode: 'ABCDEF', playerName: 'A', reconnectToken: 'tok' },
+    ]) {
+      const res = parseClientMessage(JSON.stringify({ ...frame, buildId: 'abc123' }));
+      expect(res.ok && res.msg).toEqual({ ...frame, buildId: 'abc123' });
+    }
+  });
+
+  it('a bad buildId is rejected', () => {
+    for (const buildId of [5, '', 'x'.repeat(65)]) {
+      for (const frame of [
+        { type: 'create_room', playerName: 'A' },
+        { type: 'join_room', roomCode: 'ABCDEF', playerName: 'A' },
+      ]) {
+        expect(parseClientMessage(JSON.stringify({ ...frame, buildId }))).toEqual({
+          ok: false,
+          error: 'Invalid buildId',
+        });
+      }
+    }
   });
 });

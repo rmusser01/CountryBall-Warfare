@@ -57,8 +57,8 @@ const EDITOR_FLY_SPEED = 26;
 const EDITOR_FLY_FAST_MULT = 2.2;
 const EDITOR_FLY_MARGIN = 16;
 
-// world units a ball must move between frames to re-engage Tabletop follow after a pan
-const FOLLOW_MOVE_EPSILON = 0.01;
+// world units the ball must move from where it stood at the pan to re-engage follow
+const FOLLOW_REENGAGE_DIST = 0.25;
 const EXPLOSION_HOLD_DURATION = 0.8;
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -111,7 +111,7 @@ export class HybridCamera {
   private lastActiveUnitId: string | null = null;
   private lastPhase: TurnPhase | null = null;
   private userControlledThisTurn = false;
-  private lastFollowPos: Vec3 | null = null;
+  private panAnchor: Vec3 | null = null;
 
   private behindDist = BEHIND_ARM_DIST;
   private wasBehindMode = false;
@@ -361,6 +361,7 @@ export class HybridCamera {
       this.boardSizeZ,
     );
     this.userControlledThisTurn = true;
+    this.panAnchor = null;
   }
 
   /**
@@ -371,6 +372,7 @@ export class HybridCamera {
     this.target.x = clamp(this.target.x + dx, 0, this.boardSizeX);
     this.target.z = clamp(this.target.z + dz, 0, this.boardSizeZ);
     this.userControlledThisTurn = true;
+    this.panAnchor = null;
   }
 
   getOrbitView(): OrbitView {
@@ -527,10 +529,31 @@ export class HybridCamera {
       const activeUnitChanged = engine.activeUnitId !== this.lastActiveUnitId;
       if (enteredTurnIntro || activeUnitChanged) {
         this.userControlledThisTurn = false;
-        this.lastFollowPos = null;
         this.lastActiveUnitId = engine.activeUnitId;
       }
       this.lastPhase = engine.phase;
+
+      // Re-follow once the ball is FOLLOW_REENGAGE_DIST from where it stood at the pan (any mode).
+      const tracked = engine.getActiveUnit();
+      if (
+        this.userControlledThisTurn &&
+        engine.isLocalPlayerControllingTurn() &&
+        (engine.phase === 'ACTING' || engine.phase === 'RETREAT') &&
+        tracked?.alive
+      ) {
+        const a = this.panAnchor;
+        if (!a) {
+          this.panAnchor = { ...tracked.pos };
+        } else if (
+          Math.hypot(tracked.pos.x - a.x, tracked.pos.y - a.y, tracked.pos.z - a.z) >
+          FOLLOW_REENGAGE_DIST
+        ) {
+          this.userControlledThisTurn = false;
+          this.panAnchor = null;
+        }
+      } else {
+        this.panAnchor = null;
+      }
     }
 
     // Decay screen shake trauma
@@ -791,19 +814,6 @@ export class HybridCamera {
       active !== null &&
       active.alive &&
       engine.fog.isUnitVisibleToTeam(viewerTeam, active);
-
-    const prev = this.lastFollowPos;
-    if (
-      isHumanActingOrRetreat &&
-      active &&
-      active.alive &&
-      prev &&
-      Math.hypot(active.pos.x - prev.x, active.pos.y - prev.y, active.pos.z - prev.z) >
-        FOLLOW_MOVE_EPSILON
-    ) {
-      this.userControlledThisTurn = false;
-    }
-    this.lastFollowPos = active ? { ...active.pos } : null;
 
     if (activeVisibleToViewer && active && !this.userControlledThisTurn) {
       const blend = 1 - Math.exp(-5.5 * safeDt);

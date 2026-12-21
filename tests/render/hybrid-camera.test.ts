@@ -797,6 +797,21 @@ describe('HybridCamera', () => {
       expect(Math.abs(p.y)).toBeLessThan(0.1);
     });
 
+    it('re-follows a slow walk at any refresh rate (distance since the pan)', () => {
+      const { grid, engine, active, cam, hybrid } = setup();
+      hybrid.pan(400, 0);
+      hybrid.update(cam, engine, grid, 1 / 240);
+      for (let i = 0; i < 240; i++) {
+        // 1 u/s at 240 Hz: 0.0042 per frame, under the old 0.01 per-frame epsilon
+        active.pos = { x: active.pos.x + 1 / 240, y: active.pos.y, z: active.pos.z };
+        hybrid.update(cam, engine, grid, 1 / 240);
+      }
+      for (let i = 0; i < 90; i++) hybrid.update(cam, engine, grid, 1 / 60);
+      const p = onScreen(cam, active.pos);
+      expect(Math.abs(p.x)).toBeLessThan(0.1);
+      expect(Math.abs(p.y)).toBeLessThan(0.1);
+    });
+
     it.each(['ACTING', 'RETREAT'] as const)('walking after a pan brings the camera back to your ball (%s)', (phase) => {
       const { grid, engine, active, cam, hybrid } = setup();
       engine.phase = phase;

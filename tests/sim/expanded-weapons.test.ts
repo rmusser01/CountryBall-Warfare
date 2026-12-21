@@ -36,7 +36,7 @@ function makeFlatGrid(): VoxelGrid {
 function makeConfig(overrides: Partial<MatchConfig> = {}): MatchConfig {
   return {
     seed: 'arsenal-test',
-    preset: 'archipelago',
+    preset: 'shattered_archipelago',
     biome: 'temperate',
     mapSize: 'medium',
     turnSeconds: 45,

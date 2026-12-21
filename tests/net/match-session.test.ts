@@ -9,7 +9,7 @@ import { FIXED_DT, TEAM_COLORS, type MatchConfig } from '../../src/sim/game/Type
 function makeConfig(overrides: Partial<MatchConfig> = {}): MatchConfig {
   return {
     seed: 'session-super-test',
-    preset: 'archipelago',
+    preset: 'shattered_archipelago',
     biome: 'temperate',
     mapSize: 'small',
     turnSeconds: 45,

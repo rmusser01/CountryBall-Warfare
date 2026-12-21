@@ -3,6 +3,7 @@ import { DEFAULT_FOG_VISION_RADIUS, FogOfWar } from '../sim/game/FogOfWar';
 import {
   AIM_PITCH_MAX,
   AIM_PITCH_MIN,
+  DEFAULT_ISLAND_PRESET,
   getMapSizePreset,
   INITIAL_WATER_LEVEL,
   UNIT_COLLISION_RADIUS,
@@ -235,7 +236,7 @@ function applyInterpolatedPositions<T extends { id: string; pos: Vec3 }>(
 function createEmptyConfig(): MatchConfig {
   return {
     seed: '',
-    preset: 'archipelago',
+    preset: DEFAULT_ISLAND_PRESET,
     biome: 'temperate',
     turnSeconds: 45,
     suddenDeathRound: 0,
@@ -347,6 +348,7 @@ export class RemoteMatchView implements MatchView {
         preset: init.terrain.preset,
         biome: init.terrain.biome,
         waterLevel: init.terrain.waterLevel,
+        countryMap: init.terrain.countryMap,
       });
       grid.markAllDirty();
       this.grid = grid;

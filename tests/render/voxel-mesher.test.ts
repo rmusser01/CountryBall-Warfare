@@ -221,7 +221,7 @@ describe('VoxelMesher', () => {
 
     // Full generated island meshes all 64 chunks with valid outward normals
     mesher.setBiome('temperate');
-    generateIsland(grid, { seed: 'mesher-test', preset: 'archipelago', biome: 'temperate' });
+    generateIsland(grid, { seed: 'mesher-test', preset: 'shattered_archipelago', biome: 'temperate' });
     expect(mesher.syncDirtyChunks(grid)).toBe(64);
     expect(mesher.group.children).toHaveLength(64);
 

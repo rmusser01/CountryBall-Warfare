@@ -50,7 +50,7 @@ function makeCliffGrid(): VoxelGrid {
 function makeConfig(overrides: Partial<MatchConfig> = {}): MatchConfig {
   return {
     seed: 'wave3-utilities-test',
-    preset: 'archipelago',
+    preset: 'shattered_archipelago',
     biome: 'temperate',
     mapSize: 'small',
     turnSeconds: 45,

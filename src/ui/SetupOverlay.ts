@@ -1,14 +1,18 @@
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
-import { ballNames, getNationDef, MAX_BALL_NAME_LEN, ROSTER } from '../sim/game/Roster';
+import { ballNames, customNationId, getNationDef, MAX_BALL_NAME_LEN, registerCustomNations, ROSTER } from '../sim/game/Roster';
 import { capTeamRoster, teamSizeCap } from '../sim/game/TeamRules';
 import { CROWDED_SMALL_MAP_BALLS, GRAVE_LABELS, LOSER_LABELS, VICTORY_LABELS } from './teamIdentityLabels';
 import {
+  DEFAULT_ISLAND_PRESET,
   GRAVE_STYLES,
   LOSER_SOUNDS,
   MAP_SIZE_PRESETS,
   TEAM_COLORS,
   VICTORY_SOUNDS,
   type BiomeId,
+  type CountryMapConfig,
+  type CountryMapId,
+  type CustomCountry,
   type CpuDifficulty,
   type FortTemplateId,
   type GameMode,
@@ -17,13 +21,19 @@ import {
   type MapSizeId,
   type MatchConfig,
   type NationShape,
+  type ResolvedCountryMap,
   type SuperWeaponMode,
   type TeamConfig,
   type VictorySoundId,
 } from '../sim/game/Types';
+import { countryMapKey, resolveCountryMap } from '../sim/voxel/CountryShapes';
 import type { CustomMapMeta } from '../storage/CustomMapStore';
 import type { LibraryItem } from '../net/LibraryApi';
 import { assetUrl, type SavedTeam } from '../net/TeamLibraryFormat';
+import { MapSelectorControl, type MapSelectionChange } from './MapSelectorControl';
+import type { CountryEntry } from '../storage/CountryLibrary';
+import type { CountryPreview } from '../render/CountryPreview';
+import { buildCountryEditor } from './CountryEditor';
 import { buildTeamLibraryMenu } from './TeamLibraryMenu';
 import { buildTeamMediaControls, type TeamMediaDeps } from './TeamMediaControls';
 
@@ -35,6 +45,8 @@ export interface PreviewParams {
   gameMode: GameMode;
   fortTemplate: FortTemplateId;
   teamCount: number;
+  countryMap?: CountryMapConfig;
+  resolvedCountryMap?: ResolvedCountryMap;
 }
 
 export interface SetupOverlayCallbacks {
@@ -59,6 +71,14 @@ export interface SetupOverlayCallbacks {
     remove(id: string): Promise<{ ok: true } | { ok: false; error: string }>;
   };
   media?: Omit<TeamMediaDeps, 'onChange' | 'jobs'>;
+  /** Makes the editor's 3D preview; null when WebGL is unavailable. */
+  createCountryPreview?: () => CountryPreview | null;
+  countryLibrary?: {
+    online(): boolean;
+    list(): CountryEntry[];
+    save(c: CustomCountry): Promise<{ ok: true; id: string } | { ok: false; error: string }>;
+    remove(id: string): Promise<{ ok: boolean }>;
+  };
 }
 
 function cleanBallNames(t: TeamConfig): string[] {
@@ -84,14 +104,6 @@ const FORT_TEMPLATES: ReadonlyArray<{ id: FortTemplateId; label: string }> = [
   { id: 'siege_causeway', label: 'Siege Causeway' },
   { id: 'highland_bastion', label: 'Highland Bastion' },
 ];
-
-const PRESETS: ReadonlyArray<{ id: IslandPreset; label: string }> = [
-  { id: 'archipelago', label: 'Archipelago' },
-  { id: 'twin_peaks', label: 'Twin Peaks' },
-  { id: 'atoll', label: 'Atoll' },
-  { id: 'fortress_mesa', label: 'Fortress Mesa' },
-];
-
 const MAP_SIZE_ORDER: readonly MapSizeId[] = ['small', 'medium', 'large'];
 
 const BIOMES: ReadonlyArray<{ id: BiomeId; label: string }> = [
@@ -152,7 +164,7 @@ const SEED_WORDS = [
   'voxel',
   'bork',
   'fjord',
-  'atoll',
+  'ridge',
   'mesa',
   'kurwa',
   'potassium',
@@ -263,7 +275,11 @@ export class SetupOverlay {
   private seed = 'clay-1914';
   private gameMode: GameMode = 'classic';
   private fortTemplate: FortTemplateId = 'twin_citadels';
-  private preset: IslandPreset = 'archipelago';
+  private preset: IslandPreset = DEFAULT_ISLAND_PRESET;
+  private countryMap: CountryMapConfig | undefined = undefined;
+  private lastSuggestedSingleBiome: BiomeId | null = null;
+  private lastPreviewKey = '';
+  private initialized = false;
   private mapSize: MapSizeId = 'medium';
   private biome: BiomeId = 'temperate';
   private turnSeconds = 45;
@@ -277,6 +293,8 @@ export class SetupOverlay {
   private selectedCustomMapId: string | null = null;
   private openPickerTeamIndex: number | null = null;
   private readonly openNamesTeams = new Set<TeamConfig>();
+  /** The one open country editor; its element keeps the fields (and an in-flight upload) across re-renders. */
+  private countryEditor: { team: TeamConfig; el: HTMLElement } | null = null;
   private readonly mediaJobs = new WeakMap<TeamConfig, { busy: boolean; msg: string }>();
   private readonly openLibraryMenus = new Set<TeamConfig>();
   private readonly libraryIds = new WeakMap<TeamConfig, string>();
@@ -286,7 +304,7 @@ export class SetupOverlay {
 
   private readonly gameModeButtons = new Map<GameMode, HTMLButtonElement>();
   private readonly fortTemplateButtons = new Map<FortTemplateId, HTMLButtonElement>();
-  private readonly presetButtons = new Map<IslandPreset, HTMLButtonElement>();
+  private mapSelector!: MapSelectorControl;
   private readonly mapSizeButtons = new Map<MapSizeId, HTMLButtonElement>();
   private readonly biomeButtons = new Map<BiomeId, HTMLButtonElement>();
   private readonly timerButtons = new Map<number, HTMLButtonElement>();
@@ -324,6 +342,8 @@ export class SetupOverlay {
     this.renderCustomMaps();
     this.syncMapAndRulesDom();
     this.renderTeams();
+    this.lastPreviewKey = this.computePreviewKey(this.getPreviewParams());
+    this.initialized = true;
   }
 
   private buildDom(): void {
@@ -646,35 +666,22 @@ export class SetupOverlay {
     this.proceduralFieldsEl = document.createElement('div');
     this.proceduralFieldsEl.className = 'setup-procedural-fields';
 
-    // Island Preset (Classic Skirmish)
+    // Terrain & Country Map Selector (Classic Skirmish)
     const presetField = document.createElement('div');
     presetField.className = 'setup-field';
     this.presetFieldEl = presetField;
     const presetLabel = document.createElement('span');
     presetLabel.className = 'setup-label';
-    presetLabel.textContent = 'Island Preset';
-    const presetGroup = document.createElement('div');
-    presetGroup.className = 'pill-group';
-
-    for (const item of PRESETS) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'pill-btn';
-      btn.textContent = item.label;
-      btn.dataset.preset = item.id;
-      btn.addEventListener('click', (e) => {
-        blurTarget(e);
-        if (this.selectedCustomMapId !== null || this.preset === item.id) return;
-        this.preset = item.id;
-        this.syncMapAndRulesDom();
-        this.emitPreviewImmediate();
-      });
-      this.presetButtons.set(item.id, btn);
-      presetGroup.appendChild(btn);
-    }
+    presetLabel.textContent = 'Terrain & Countries';
+    this.mapSelector = new MapSelectorControl({
+      allowTeamCountries: true,
+      getTeamCount: () => this.teams.length,
+      onChange: (change) => this.handleMapSelectionChange(change),
+    });
+    this.mapSelector.setState(this.preset, this.countryMap, this.getResolvedTeamCountries());
 
     presetField.appendChild(presetLabel);
-    presetField.appendChild(presetGroup);
+    presetField.appendChild(this.mapSelector.root);
     this.proceduralFieldsEl.appendChild(presetField);
 
     // Fort Template (Forts Siege)
@@ -1055,12 +1062,15 @@ export class SetupOverlay {
   private removeTeam(index: number): void {
     if (this.teams.length <= MIN_TEAMS) return;
     this.openNamesTeams.delete(this.teams[index]);
+    const moveEditor = this.countryEditor?.team === this.teams[index];
+    if (moveEditor) this.countryEditor!.team = this.teams[index === 0 ? 1 : 0];
     this.teams.splice(index, 1);
     if (this.openPickerTeamIndex === index) {
       this.openPickerTeamIndex = null;
     } else if (this.openPickerTeamIndex !== null && this.openPickerTeamIndex > index) {
       this.openPickerTeamIndex--;
     }
+    if (moveEditor) this.openPickerTeamIndex = 0; // the editor lives in team 0's open picker
     this.renderTeams();
     if (this.gameMode === 'forts' && this.selectedCustomMapId === null) {
       this.emitPreviewImmediate();
@@ -1080,6 +1090,7 @@ export class SetupOverlay {
   }
 
   setCustomMaps(maps: readonly CustomMapMeta[], selectedId: string | null): void {
+    const prevSelectedId = this.selectedCustomMapId;
     this.customMaps = [...maps];
     this.selectedCustomMapId =
       selectedId !== null && this.customMaps.some((m) => m.id === selectedId) ? selectedId : null;
@@ -1088,6 +1099,9 @@ export class SetupOverlay {
     }
     this.renderCustomMaps();
     this.syncMapAndRulesDom();
+    if (prevSelectedId !== null && this.selectedCustomMapId === null) {
+      this.lastPreviewKey = this.computePreviewKey(this.getPreviewParams());
+    }
   }
 
   showCustomMapNotice(message: string, isError = false): void {
@@ -1141,6 +1155,7 @@ export class SetupOverlay {
       this.selectedCustomMapId = null;
       this.renderCustomMaps();
       this.syncMapAndRulesDom();
+      this.lastPreviewKey = this.computePreviewKey(this.getPreviewParams());
       this.callbacks.onSelectCustomMap?.(null);
     });
     this.customMapsListEl.appendChild(procBtn);
@@ -1246,10 +1261,8 @@ export class SetupOverlay {
       btn.classList.toggle('active', id === this.fortTemplate);
       btn.disabled = isCustom;
     }
-    for (const [id, btn] of this.presetButtons) {
-      btn.classList.toggle('active', id === this.preset);
-      btn.disabled = isCustom;
-    }
+    this.mapSelector.setDisabled(isCustom);
+    this.mapSelector.setResolvedTeamCountries(this.getResolvedTeamCountries());
     for (const [id, btn] of this.mapSizeButtons) {
       btn.classList.toggle('active', id === this.mapSize);
       btn.disabled = isCustom;
@@ -1537,12 +1550,118 @@ export class SetupOverlay {
           pickerGrid.appendChild(pickBtn);
         }
 
+        this.appendCustomCountryTiles(pickerGrid, team, isFull, cap);
         card.appendChild(pickerGrid);
+        if (this.countryEditor?.team === team) card.appendChild(this.countryEditor.el);
       }
 
       this.teamListEl.appendChild(card);
     });
     this.updateCrowding();
+    this.mapSelector.setResolvedTeamCountries(this.getResolvedTeamCountries());
+    if (this.initialized && this.selectedCustomMapId === null) {
+      this.emitPreviewChange();
+    }
+  }
+
+  private appendCustomCountryTiles(grid: HTMLElement, team: TeamConfig, isFull: boolean, cap: number): void {
+    const lib = this.callbacks.countryLibrary;
+    if (!lib) return;
+    const add = (nationId: string): void => {
+      if (team.nations.length >= cap) return;
+      team.nations.push(nationId);
+      if (team.ballNames) team.ballNames.push('');
+    };
+    for (const entry of lib.list()) {
+      const { name, flag } = entry.country;
+      const wrap = document.createElement('div');
+      wrap.className = 'nation-pick-custom';
+      const pick = document.createElement('button');
+      pick.type = 'button';
+      pick.className = 'nation-pick-btn nation-pick-btn-custom';
+      pick.disabled = isFull;
+      pick.dataset.nationId = entry.nationId;
+      pick.title = isFull ? `Team full (${cap} max with ${this.teams.length} teams)` : `Add ${name} to ${team.name}`;
+      if (flag) {
+        const img = document.createElement('img');
+        img.className = 'nation-pick-flag';
+        img.src = assetUrl(flag);
+        img.alt = '';
+        pick.appendChild(img);
+      }
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'nation-pick-name';
+      nameSpan.textContent = `★ ${name}`;
+      pick.appendChild(nameSpan);
+      pick.addEventListener('click', (e) => {
+        blurTarget(e);
+        add(entry.nationId);
+        this.renderTeams();
+      });
+      wrap.appendChild(pick);
+
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'nation-pick-del';
+      del.textContent = '×';
+      del.setAttribute('aria-label', `Delete country ${name}`);
+      let armTimer: ReturnType<typeof setTimeout> | null = null;
+      del.addEventListener('click', (e) => {
+        blurTarget(e);
+        if (armTimer === null) {
+          del.textContent = 'Delete?';
+          del.setAttribute('aria-label', `Confirm delete country ${name}`);
+          armTimer = setTimeout(() => {
+            armTimer = null;
+            del.textContent = '×';
+            del.setAttribute('aria-label', `Delete country ${name}`);
+          }, 3000);
+          return;
+        }
+        clearTimeout(armTimer);
+        void lib.remove(entry.id).then(() => this.renderTeams());
+      });
+      wrap.appendChild(del);
+      grid.appendChild(wrap);
+    }
+
+    const online = lib.online() && !!this.callbacks.media;
+    const fresh = document.createElement('button');
+    fresh.type = 'button';
+    fresh.className = 'nation-pick-btn nation-pick-new';
+    fresh.textContent = '＋ New country';
+    fresh.disabled = !online;
+    fresh.title = online ? 'Make your own country' : "Needs the game server's library";
+    fresh.addEventListener('click', (e) => {
+      blurTarget(e);
+      if (this.countryEditor) this.countryEditor.team = team; // one editor: move it, keeping its fields
+      else {
+        const ed: { team: TeamConfig; el: HTMLElement } = {
+          team,
+          el: buildCountryEditor({
+            uploadPicture: this.callbacks.media!.uploadPicture,
+            createPreview: this.callbacks.createCountryPreview,
+            save: (c) => lib.save(c),
+            onDone: (savedId) => {
+              if (this.countryEditor !== ed) return;
+              this.countryEditor = null;
+              if (savedId) {
+                const t = ed.team;
+                const room = teamSizeCap(this.teams.length) - t.nations.length;
+                if (room > 0) {
+                  t.nations.push(customNationId(savedId));
+                  if (t.ballNames) t.ballNames.push('');
+                }
+              }
+              this.renderTeams();
+            },
+          }),
+        };
+        this.countryEditor = ed;
+      }
+      this.renderTeams();
+    });
+    grid.appendChild(fresh);
   }
 
   private buildIdentityRow(team: TeamConfig): HTMLDivElement {
@@ -1692,6 +1811,7 @@ export class SetupOverlay {
             const d = lib.list().find((i) => i.id === id)?.data;
             if (!d) return;
             team.name = d.name;
+            registerCustomNations(d.customNations ?? {});
             team.nations = [...d.nations];
             team.ballNames = [...d.ballNames];
             team.graveStyle = d.graveStyle;
@@ -1722,17 +1842,75 @@ export class SetupOverlay {
     this.crowdingEl.style.display = crowded ? '' : 'none';
   }
 
+  private getResolvedTeamCountries(): CountryMapId[] {
+    const seed = this.seed.trim() || 'clay-1914';
+    return resolveCountryMap(
+      { layout: 'islands', countries: [], useTeamCountries: true },
+      this.teams,
+      seed,
+    ).countries;
+  }
+
+  private handleMapSelectionChange(change: MapSelectionChange): void {
+    if (this.selectedCustomMapId !== null) return;
+
+    const wasSingleCountry =
+      this.preset === 'country' && this.countryMap?.layout === 'single';
+    const isNextSingleCountry =
+      change.preset === 'country' && change.countryMap?.layout === 'single';
+
+    this.preset = change.preset;
+    this.countryMap = change.countryMap
+      ? {
+          ...change.countryMap,
+          countries: [...change.countryMap.countries],
+        }
+      : undefined;
+
+    if (isNextSingleCountry && change.suggestedBiome) {
+      if (!wasSingleCountry || this.biome === this.lastSuggestedSingleBiome) {
+        this.biome = change.suggestedBiome;
+      }
+      this.lastSuggestedSingleBiome = change.suggestedBiome;
+    } else {
+      this.lastSuggestedSingleBiome = null;
+    }
+
+    this.syncMapAndRulesDom();
+    this.emitPreviewImmediate();
+  }
+
+  private computePreviewKey(params: PreviewParams): string {
+    const resolvedKey =
+      params.gameMode !== 'forts' && params.preset === 'country'
+        ? countryMapKey(params.resolvedCountryMap)
+        : '';
+    const modeKey =
+      params.gameMode === 'forts' ? `forts|${params.fortTemplate}|${params.teamCount}` : 'classic';
+    return `${params.seed}|${modeKey}|${params.preset}|${params.biome}|${params.mapSize}|${resolvedKey}`;
+  }
+
+  private emitPreviewChange(): void {
+    const params = this.getPreviewParams();
+    const key = this.computePreviewKey(params);
+    if (key === this.lastPreviewKey) return;
+    this.lastPreviewKey = key;
+    this.callbacks.onPreviewChange(params);
+  }
+
   private scheduleSeedPreview(): void {
     this.clearSeedDebounce();
     this.seedDebounceTimer = setTimeout(() => {
       this.seedDebounceTimer = null;
-      this.callbacks.onPreviewChange(this.getPreviewParams());
+      this.mapSelector.setResolvedTeamCountries(this.getResolvedTeamCountries());
+      this.emitPreviewChange();
     }, SEED_DEBOUNCE_MS);
   }
 
   private emitPreviewImmediate(): void {
     this.clearSeedDebounce();
-    this.callbacks.onPreviewChange(this.getPreviewParams());
+    this.mapSelector.setResolvedTeamCountries(this.getResolvedTeamCountries());
+    this.emitPreviewChange();
   }
 
   private clearSeedDebounce(): void {
@@ -1753,14 +1931,35 @@ export class SetupOverlay {
   }
 
   getPreviewParams(): PreviewParams {
+    const seed = this.seed.trim() || 'clay-1914';
+    if (this.preset !== 'country') {
+      return {
+        seed,
+        preset: this.preset,
+        biome: this.biome,
+        mapSize: this.mapSize,
+        gameMode: this.gameMode,
+        fortTemplate: this.fortTemplate,
+        teamCount: this.teams.length,
+      };
+    }
+    const countryMap: CountryMapConfig = this.countryMap
+      ? {
+          ...this.countryMap,
+          countries: [...this.countryMap.countries],
+        }
+      : { layout: 'single', countries: ['italy'] };
+    const resolvedCountryMap = resolveCountryMap(countryMap, this.teams, seed);
     return {
-      seed: this.seed.trim() || 'clay-1914',
+      seed,
       preset: this.preset,
       biome: this.biome,
       mapSize: this.mapSize,
       gameMode: this.gameMode,
       fortTemplate: this.fortTemplate,
       teamCount: this.teams.length,
+      countryMap,
+      resolvedCountryMap,
     };
   }
 
@@ -1778,6 +1977,14 @@ export class SetupOverlay {
       preset: preview.preset,
       biome: selectedCustom ? selectedCustom.biome : preview.biome,
       mapSize: selectedCustom ? selectedCustom.mapSize : preview.mapSize,
+      ...(preview.preset === 'country' && preview.countryMap
+        ? {
+            countryMap: {
+              ...preview.countryMap,
+              countries: [...preview.countryMap.countries],
+            },
+          }
+        : {}),
       turnSeconds: this.turnSeconds,
       suddenDeathRound: this.suddenDeathRound,
       suddenDeathOneHp: this.suddenDeathOneHp,

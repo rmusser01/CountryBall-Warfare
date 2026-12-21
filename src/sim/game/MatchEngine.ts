@@ -2,6 +2,7 @@ import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../editor/CustomMapFormat';
 import { applyExplosion } from '../physics/Explosion';
 import { stepFallingObject, stepProjectile, stepUnitMovement } from '../physics/PhysicsStepper';
 import { raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
+import { resolveCountryMap } from '../voxel/CountryShapes';
 import { generateFortArena } from '../voxel/FortMapGenerator';
 import { generateIsland } from '../voxel/IslandGenerator';
 import { createRng } from '../voxel/Prng';
@@ -14,7 +15,7 @@ import { DEFAULT_FOG_VISION_RADIUS, FogOfWar } from './FogOfWar';
 import { FORT_MAX_COLLAPSE_QUEUE, FortSystem, type FortDamageResult } from './FortSystem';
 import { GAS_CLOUD_RADIUS, HazardSystem, type HazardStepCallbacks } from './HazardSystem';
 import { scanRadar } from './Radar';
-import { ballNames, getNationDef, pickQuip } from './Roster';
+import { ballNames, pickQuip, resolveNation } from './Roster';
 import {
   AIM_PITCH_MAX,
   AIM_PITCH_MIN,
@@ -46,6 +47,7 @@ import {
   type ProjectileState,
   type RadarScan,
   type QuipCategory,
+  type ResolvedCountryMap,
   type SimEvent,
   type TeamState,
   type TurnPhase,
@@ -292,6 +294,8 @@ export class MatchEngine implements MatchView {
   readonly grid: VoxelGrid;
   readonly config: MatchConfig;
   readonly fog: FogOfWar;
+  readonly resolvedCountryMap: ResolvedCountryMap | null;
+  private readonly countryOwnerMask: Int8Array | null;
 
   phase: TurnPhase = 'TURN_INTRO';
   roundNumber = 1;
@@ -443,12 +447,20 @@ export class MatchEngine implements MatchView {
   private fortCollapseDepth = 0;
   private resolveIdleTimer = 0;
 
-  constructor(config: MatchConfig, existingGrid?: VoxelGrid) {
+  constructor(
+    config: MatchConfig,
+    existingGrid?: VoxelGrid,
+    existingOwnerMask?: Int8Array | null,
+  ) {
     this.config = config;
     this.turnTimer = config.turnSeconds;
     this.rng = createRng(`${config.seed}:match`);
-
     const isFortsMode = config.gameMode === 'forts';
+    this.resolvedCountryMap =
+      !isFortsMode && config.preset === 'country'
+        ? resolveCountryMap(config.countryMap, config.teams, config.seed)
+        : null;
+
     const effectiveMapSize: MapSizeId | undefined = isFortsMode
       ? (config.mapSize ?? 'medium')
       : config.mapSize;
@@ -465,6 +477,7 @@ export class MatchEngine implements MatchView {
         config.teams.length,
       );
       this.grid = arena.grid;
+      this.countryOwnerMask = null;
       this.waterLevel =
         config.customWaterLevel !== undefined && Number.isFinite(config.customWaterLevel)
           ? clamp(config.customWaterLevel, CUSTOM_WATER_MIN, CUSTOM_WATER_MAX)
@@ -484,17 +497,23 @@ export class MatchEngine implements MatchView {
 
       if (existingGrid) {
         this.grid = existingGrid;
+        this.countryOwnerMask =
+          existingOwnerMask && existingOwnerMask.length === existingGrid.sizeX * existingGrid.sizeZ
+            ? existingOwnerMask
+            : null;
         if (isFortsMode) {
           this.fortSystem = new FortSystem([], config.teams.length);
         }
       } else {
         this.grid = new VoxelGrid(mapPreset.sizeX, mapPreset.sizeY, mapPreset.sizeZ);
-        generateIsland(this.grid, {
+        const genResult = generateIsland(this.grid, {
           seed: config.seed,
           preset: config.preset,
           biome: config.biome,
           waterLevel: this.waterLevel,
+          countryMap: this.resolvedCountryMap ?? undefined,
         });
+        this.countryOwnerMask = genResult.countryOwnerMask;
       }
     }
 
@@ -646,11 +665,64 @@ export class MatchEngine implements MatchView {
       }
     }
 
+    const minCustomSpacing = 4;
+    const occupiedPoints: Vec3[] = [...assignedCustomPoints];
+    const useHomelandSpawns =
+      this.config.preset === 'country' &&
+      this.config.countryMap?.useTeamCountries === true &&
+      this.resolvedCountryMap?.layout === 'islands' &&
+      this.countryOwnerMask !== null &&
+      this.resolvedCountryMap.countries.length === this.teams.length;
+
+    if (useHomelandSpawns && this.countryOwnerMask !== null) {
+      for (let t = 0; t < this.teams.length; t++) {
+        const teamSlots: number[] = [];
+        for (let i = 0; i < totalUnits; i++) {
+          if (interleavedSlots[i].teamIndex === t && assignedPoints[i] === null) {
+            teamSlots.push(i);
+          }
+        }
+        if (teamSlots.length === 0) continue;
+
+        const requestCount =
+          assignedCustomPoints.length > 0 ? teamSlots.length + 8 : teamSlots.length;
+        const teamCandidates = findSpawnPoints(
+          this.grid,
+          requestCount,
+          this.waterLevel,
+          this.rng,
+          { ownerMask: this.countryOwnerMask, requiredOwner: t },
+        );
+
+        let candIdx = 0;
+        for (const slotIdx of teamSlots) {
+          let picked: Vec3 | null = null;
+          while (candIdx < teamCandidates.length) {
+            const cand = teamCandidates[candIdx++];
+            let tooClose = false;
+            for (const cp of assignedCustomPoints) {
+              if (Math.hypot(cand.x - cp.x, cand.z - cp.z) < minCustomSpacing) {
+                tooClose = true;
+                break;
+              }
+            }
+            if (!tooClose) {
+              picked = cand;
+              break;
+            }
+          }
+          if (picked !== null) {
+            assignedPoints[slotIdx] = picked;
+            occupiedPoints.push(picked);
+          }
+        }
+      }
+    }
+
     const hasUnassigned = assignedPoints.some((p) => p === null);
     if (hasUnassigned) {
-      const requestCount = assignedCustomPoints.length > 0 ? totalUnits + 8 : totalUnits;
+      const requestCount = occupiedPoints.length > 0 ? totalUnits + 8 : totalUnits;
       const autoCandidates = findSpawnPoints(this.grid, requestCount, this.waterLevel, this.rng);
-      const minCustomSpacing = 4;
 
       let candidateIdx = 0;
       for (let i = 0; i < totalUnits; i++) {
@@ -660,7 +732,7 @@ export class MatchEngine implements MatchView {
         while (candidateIdx < autoCandidates.length) {
           const cand = autoCandidates[candidateIdx++];
           let tooClose = false;
-          for (const cp of assignedCustomPoints) {
+          for (const cp of occupiedPoints) {
             if (Math.hypot(cand.x - cp.x, cand.z - cp.z) < minCustomSpacing) {
               tooClose = true;
               break;
@@ -678,11 +750,11 @@ export class MatchEngine implements MatchView {
 
     const centerX = this.grid.sizeX * 0.5;
     const centerZ = this.grid.sizeZ * 0.5;
-    const namesByTeam = this.config.teams.map((team) => ballNames(team.nations, team.ballNames));
+    const namesByTeam = this.config.teams.map((team) => ballNames(team.nations, team.ballNames, this.config.customNations ?? {}));
 
     for (let i = 0; i < totalUnits; i++) {
       const entry = interleavedSlots[i];
-      const nation = getNationDef(entry.nationId);
+      const nation = resolveNation(entry.nationId, this.config.customNations ?? {});
       const sp = assignedPoints[i] ?? this.fallbackSpawnPoint(i);
       const pos: Vec3 = {
         x: sp.x,
@@ -4822,7 +4894,7 @@ export class MatchEngine implements MatchView {
 
   private emitQuip(unit: UnitState, category: QuipCategory): void {
     const team = this.teams[unit.teamIndex];
-    const text = pickQuip(unit.nationId, category, this.rng);
+    const text = pickQuip(unit.nationId, category, this.rng, this.config.customNations ?? {});
     this.events.push({
       type: 'SPEECH',
       unitId: unit.id,

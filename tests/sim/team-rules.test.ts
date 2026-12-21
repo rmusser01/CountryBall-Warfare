@@ -20,7 +20,7 @@ function engineWith(extra: Partial<TeamConfig>): MatchEngine {
   }
   const config: MatchConfig = {
     seed: 'team-rules',
-    preset: 'archipelago',
+    preset: 'shattered_archipelago',
     biome: 'temperate',
     turnSeconds: 45,
     suddenDeathRound: 0,

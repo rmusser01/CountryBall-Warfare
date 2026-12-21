@@ -42,7 +42,24 @@ export enum VoxelMaterial {
   BEDROCK = 7,
 }
 
-export type IslandPreset = 'archipelago' | 'twin_peaks' | 'atoll' | 'fortress_mesa';
+export type ProceduralPreset =
+  | 'shattered_archipelago'
+  | 'fjord_strait'
+  | 'alpine_ridge'
+  | 'canyon_mesa'
+  | 'peninsula_bay';
+
+export const PROCEDURAL_PRESETS: readonly ProceduralPreset[] = [
+  'shattered_archipelago',
+  'fjord_strait',
+  'alpine_ridge',
+  'canyon_mesa',
+  'peninsula_bay',
+] as const;
+
+export type IslandPreset = ProceduralPreset | 'country';
+export const DEFAULT_ISLAND_PRESET: IslandPreset = 'shattered_archipelago';
+
 export type GameMode = 'classic' | 'forts';
 export type FortTemplateId = 'twin_citadels' | 'siege_causeway' | 'highland_bastion';
 export type FortBuildingKind = 'keep' | 'watchtower' | 'turret' | 'depot' | 'bunker' | 'bridge' | 'wonder';
@@ -105,9 +122,55 @@ export type FortActionCommand =
   | { action: 'build'; slotId: string; building: ConstructibleFortKind }
   | { action: 'upgrade'; buildingId: string }
   | { action: 'repair'; buildingId: string };
-
 export type BiomeId = 'temperate' | 'alpine' | 'desert' | 'volcanic';
 export type MapSizeId = 'small' | 'medium' | 'large';
+
+export const COUNTRY_MAP_IDS = [
+  'poland',
+  'usa',
+  'uk',
+  'france',
+  'germany',
+  'russia',
+  'japan',
+  'italy',
+  'brazil',
+  'canada',
+  'sweden',
+  'ukraine',
+  'israel',
+  'kazakhstan',
+  'nepal',
+  'spain',
+  'mexico',
+  'netherlands',
+  'switzerland',
+  'greece',
+  'turkey',
+  'egypt',
+  'india',
+  'australia',
+  'south_korea',
+] as const;
+
+export type CountryMapId = (typeof COUNTRY_MAP_IDS)[number];
+
+export type CountryMapLayout = 'single' | 'islands' | 'joined';
+
+export interface CountryMapConfig {
+  /** 'single' = 1 full-size country; 'islands' = 2–4 separated across straits; 'joined' = 2–4 welded into one landmass. */
+  layout: CountryMapLayout;
+  /** Explicit country list (1 for 'single', 2–4 for 'islands'/'joined'). Duplicates allowed (e.g., mirror islands). */
+  countries: CountryMapId[];
+  /** When true (only valid for 'islands' | 'joined'), auto-derives 2–4 countries from participating teams' rosters. */
+  useTeamCountries?: boolean;
+}
+
+/** Concrete, resolved form passed into generateIsland and MatchTerrainInit (never ambiguous). */
+export interface ResolvedCountryMap {
+  layout: CountryMapLayout;
+  countries: CountryMapId[];
+}
 
 export interface MapSizePreset {
   id: MapSizeId;
@@ -190,6 +253,14 @@ export type AccessoryId =
   | 'headset';
 
 export type QuipCategory = 'fire' | 'hurt' | 'drown' | 'victory' | 'crate';
+
+/** A player-made country: always a sphere, 1.2 / 2.4 capsule. Blank quip categories use generic lines. */
+export interface CustomCountry {
+  name: string;
+  flag?: string;
+  accessory: AccessoryId;
+  quips: Partial<Record<QuipCategory, string[]>>;
+}
 
 export interface NationDef {
   id: string;
@@ -556,6 +627,7 @@ export interface MatchConfig {
   gameMode?: GameMode;
   fortTemplate?: FortTemplateId;
   mapSize?: MapSizeId;
+  countryMap?: CountryMapConfig;
   customWaterLevel?: number;
   customSpawns?: CustomSpawnPin[];
   customMapId?: string;
@@ -567,6 +639,7 @@ export interface MatchConfig {
   fogOfWar?: boolean;
   fogVisionRadius?: number;
   superWeapons?: SuperWeaponMode;
+  customNations?: Record<string, CustomCountry>;
   teams: TeamConfig[];
 }
 

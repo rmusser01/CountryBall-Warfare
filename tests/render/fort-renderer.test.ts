@@ -85,7 +85,7 @@ function createFlatGrid(surfaceY = 14): VoxelGrid {
 function createBaseConfig(overrides: Partial<MatchConfig> = {}): MatchConfig {
   return {
     seed: 'fort-renderer-test',
-    preset: 'fortress_mesa',
+    preset: 'canyon_mesa',
     biome: 'temperate',
     turnSeconds: 45,
     suddenDeathRound: 8,

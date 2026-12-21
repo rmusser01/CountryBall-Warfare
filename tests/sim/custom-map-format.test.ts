@@ -54,7 +54,7 @@ describe('CustomMapFormat hybrid RLE, pure-TS Base64 & VoxelGrid.clone', () => {
   it('compresses a Large 256×80×256 procedural island under 150KB and round-trips losslessly', () => {
     const p = MAP_SIZE_PRESETS.large;
     const grid = new VoxelGrid(p.sizeX, p.sizeY, p.sizeZ);
-    generateIsland(grid, { seed: 'rle-large', preset: 'twin_peaks', biome: 'alpine', waterLevel: p.initialWaterLevel });
+    generateIsland(grid, { seed: 'rle-large', preset: 'alpine_ridge', biome: 'alpine', waterLevel: p.initialWaterLevel });
 
     const data = serializeCustomMap({
       id: 'map_large_1',
@@ -214,7 +214,7 @@ describe('CustomMapFormat hybrid RLE, pure-TS Base64 & VoxelGrid.clone', () => {
     ];
     const cfg: MatchConfig = {
       seed: 'custom-1',
-      preset: 'archipelago',
+      preset: 'shattered_archipelago',
       biome: 'temperate',
       mapSize: 'small',
       customWaterLevel: 10.5,

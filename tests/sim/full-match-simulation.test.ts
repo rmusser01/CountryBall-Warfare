@@ -62,8 +62,8 @@ function assertAllUnitsFinite(engine: MatchEngine): void {
 describe('Full Match Headless Endurance Simulation', () => {
   it('completes a full 2-team CPU-vs-CPU match to MATCH_OVER with zero throws or soft-locks', () => {
     const config: MatchConfig = {
-      seed: 'endurance-atoll-volcanic-1',
-      preset: 'atoll',
+      seed: 'endurance-peninsula-volcanic-1',
+      preset: 'peninsula_bay',
       biome: 'volcanic',
       turnSeconds: 20,
       suddenDeathRound: 3,
@@ -124,7 +124,7 @@ describe('Full Match Headless Endurance Simulation', () => {
   it('runs a 4-team CPU match smoothly across multiple turns and team rotations', () => {
     const config: MatchConfig = {
       seed: 'endurance-4team-archipelago',
-      preset: 'archipelago',
+      preset: 'shattered_archipelago',
       biome: 'temperate',
       turnSeconds: 20,
       suddenDeathRound: 5,

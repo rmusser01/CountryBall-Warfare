@@ -7,6 +7,7 @@ import { EndOverlay } from '../../src/ui/EndOverlay';
 import { isFortBuildTargetValid, pickFortTarget } from '../../src/ui/FortTargeting';
 import { MatchHud } from '../../src/ui/MatchHud';
 import { SetupOverlay } from '../../src/ui/SetupOverlay';
+import { registerCustomNations } from '../../src/sim/game/Roster';
 import { RadarOverlay } from '../../src/ui/RadarOverlay';
 import { SpeechBubbles } from '../../src/ui/SpeechBubbles';
 
@@ -203,7 +204,7 @@ function createFakeDocument(): { createElement: (tag: string) => FakeElement } {
 function makeTestConfig(overrides: Partial<MatchConfig> = {}): MatchConfig {
   return {
     seed: 'ui-test-seed',
-    preset: 'archipelago',
+    preset: 'shattered_archipelago',
     biome: 'temperate',
     turnSeconds: 45,
     suddenDeathRound: 10,
@@ -269,7 +270,7 @@ describe('UI Overlays (Task 10)', () => {
       expect(onPreviewChange).toHaveBeenCalledTimes(1);
       expect(onPreviewChange).toHaveBeenLastCalledWith({
         seed: 'clay-123',
-        preset: 'archipelago',
+        preset: 'shattered_archipelago',
         biome: 'temperate',
         mapSize: 'medium',
         gameMode: 'classic',
@@ -278,12 +279,12 @@ describe('UI Overlays (Task 10)', () => {
       });
 
       // Preset & Biome fire immediately
-      const atollBtn = parent.find((el) => el.dataset.preset === 'atoll')!;
-      atollBtn.click();
+      const fjordBtn = parent.find((el) => el.dataset.preset === 'fjord_strait')!;
+      fjordBtn.click();
       expect(onPreviewChange).toHaveBeenCalledTimes(2);
       expect(onPreviewChange).toHaveBeenLastCalledWith({
         seed: 'clay-123',
-        preset: 'atoll',
+        preset: 'fjord_strait',
         biome: 'temperate',
         mapSize: 'medium',
         gameMode: 'classic',
@@ -296,7 +297,7 @@ describe('UI Overlays (Task 10)', () => {
       expect(onPreviewChange).toHaveBeenCalledTimes(3);
       expect(onPreviewChange).toHaveBeenLastCalledWith({
         seed: 'clay-123',
-        preset: 'atoll',
+        preset: 'fjord_strait',
         biome: 'volcanic',
         mapSize: 'medium',
         gameMode: 'classic',
@@ -541,6 +542,141 @@ describe('UI Overlays (Task 10)', () => {
       });
     });
 
+    describe('custom countries', () => {
+      const FLAGA = 'a'.repeat(64) + '.png';
+      const country = (n: string) => ({ name: n, flag: FLAGA, accessory: 'fez' as const, quips: {} });
+      const mk = (online = true) => {
+        const parent = new FakeElement('div');
+        const items = [
+          { id: 'k1', nationId: 'c_k1', country: country('Kappa') },
+          { id: 'k2', nationId: 'c_k2', country: country('Lambda') },
+        ];
+        registerCustomNations({ c_k1: country('Kappa'), c_k2: country('Lambda'), c_k3: country('Mu') });
+        const countryLibrary = {
+          online: () => online,
+          list: () => items,
+          save: vi.fn(async () => {
+            items.push({ id: 'k3', nationId: 'c_k3', country: country('Mu') });
+            return { ok: true as const, id: 'k3' };
+          }),
+          remove: vi.fn(async () => ({ ok: true })),
+        };
+        const uploadPicture = vi.fn(async () => FLAGA as string | null);
+        const setup = new SetupOverlay(parent as unknown as HTMLElement, {
+          onPreviewChange: vi.fn(),
+          onStartMatch: vi.fn(),
+          countryLibrary,
+          media: { canRecord: false, uploadPicture, uploadClip: vi.fn(), record: vi.fn() },
+        });
+        parent.findAll((el) => el.classList.contains('roster-add-toggle'))[0].click();
+        return { parent, setup, countryLibrary };
+      };
+      const lab = (p: FakeElement, l: string) => p.findAll((el) => el.attributes['aria-label'] === l);
+      const tiles = (p: FakeElement) => p.findAll((el) => el.classList.contains('nation-pick-btn'));
+      const flush = () => new Promise((r) => setTimeout(r, 0));
+
+      it('shows a tile per library country plus a New country tile; clicking adds it', () => {
+        const { parent, setup } = mk();
+        expect(tiles(parent).filter((t) => !t.classList.contains('nation-pick-new'))).toHaveLength(28);
+        expect(parent.findAll((el) => el.classList.contains('nation-pick-new'))).toHaveLength(1);
+        parent.find((el) => el.dataset.nationId === 'c_k1')!.click();
+        expect(setup.getCurrentConfig().teams[0].nations.at(-1)).toBe('c_k1');
+        const chip = parent.find((el) => el.classList.contains('roster-chip') && el.textContent.includes('Kappa'))!;
+        expect(chip).toBeDefined();
+        expect(chip.find((e) => e.src === `/api/library/assets/${FLAGA}`)).toBeDefined();
+      });
+
+      it('x arms for 3s then deletes without adding the country', async () => {
+        vi.useFakeTimers();
+        const { parent, countryLibrary, setup } = mk();
+        const before = setup.getCurrentConfig().teams[0].nations.length;
+        const del = lab(parent, 'Delete country Kappa')[0];
+        del.click();
+        expect(del.textContent).toBe('Delete?');
+        vi.advanceTimersByTime(3100);
+        expect(del.textContent).toBe('×');
+        del.click();
+        expect(countryLibrary.remove).not.toHaveBeenCalled();
+        lab(parent, 'Confirm delete country Kappa')[0].click();
+        expect(countryLibrary.remove).toHaveBeenCalledWith('k1');
+        expect(setup.getCurrentConfig().teams[0].nations).toHaveLength(before);
+      });
+
+      it('New country is disabled offline', () => {
+        const { parent } = mk(false);
+        const n = parent.find((el) => el.classList.contains('nation-pick-new'))!;
+        expect(n.disabled).toBe(true);
+        expect(n.title).toBe("Needs the game server's library");
+      });
+
+      it('saving a new country adds it to the open team', async () => {
+        const { parent, setup } = mk();
+        parent.find((el) => el.classList.contains('nation-pick-new'))!.click();
+        const name = lab(parent, 'Country name')[0];
+        name.value = 'Mu';
+        name.dispatch('input');
+        const file = lab(parent, 'Flag picture')[0];
+        file.files = [{ text: async () => '' }];
+        file.dispatch('change');
+        await flush();
+        lab(parent, 'Save country')[0].click();
+        await flush();
+        expect(setup.getCurrentConfig().teams[0].nations.at(-1)).toBe('c_k3');
+        expect(lab(parent, 'Country name')).toHaveLength(0);
+        expect(tiles(parent).filter((t) => !t.classList.contains('nation-pick-new'))).toHaveLength(29);
+      });
+
+      it('opening New country on another team moves the editor, keeping fields, and saves to that team', async () => {
+        const { parent, setup, countryLibrary } = mk();
+        let resolve!: (v: { ok: true; id: string }) => void;
+        countryLibrary.save.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+        const openTeam = (i: number) => {
+          const t = parent.findAll(
+            (el) => el.classList.contains('roster-add-toggle') && !el.classList.contains('roster-names-toggle'),
+          );
+          if (t[i].textContent.startsWith('+')) t[i].click();
+        };
+        const newTile = () => parent.find((el) => el.classList.contains('nation-pick-new'))!;
+        newTile().click();
+        const name = lab(parent, 'Country name')[0];
+        name.value = 'Mu';
+        name.dispatch('input');
+        const file = lab(parent, 'Flag picture')[0];
+        file.files = [{ text: async () => '' }];
+        file.dispatch('change');
+        await flush();
+        lab(parent, 'Save country')[0].click();
+        openTeam(1);
+        newTile().click();
+        expect(lab(parent, 'Country name')).toHaveLength(1);
+        expect(lab(parent, 'Country name')[0].value).toBe('Mu');
+        const before = setup.getCurrentConfig().teams.map((t) => t.nations.length);
+        resolve({ ok: true, id: 'k3' });
+        await flush();
+        const after = setup.getCurrentConfig().teams;
+        expect(after[1].nations.at(-1)).toBe('c_k3');
+        expect(after[0].nations).toHaveLength(before[0]);
+      });
+
+      it('removing the team the editor is on moves it to the first team, keeping fields', () => {
+        const { parent } = mk();
+        parent.find((el) => el.tagName === 'BUTTON' && el.textContent.includes('+ Add Team'))!.click();
+        parent.find((el) => el.classList.contains('nation-pick-new'))!.click();
+        lab(parent, 'Country name')[0].value = 'Draft';
+        parent.findAll((el) => (el.attributes['aria-label'] ?? '').startsWith('Remove '))[2].click();
+        expect(lab(parent, 'Country name')).toHaveLength(1);
+        expect(lab(parent, 'Country name')[0].value).toBe('Draft');
+      });
+
+      it('keeps editor fields across a setup re-render', () => {
+        const { parent, setup } = mk();
+        parent.find((el) => el.classList.contains('nation-pick-new'))!.click();
+        lab(parent, 'Country name')[0].value = 'Draft';
+        setup.refreshTeamLibrary();
+        expect(lab(parent, 'Country name')[0].value).toBe('Draft');
+      });
+    });
+
     describe('team identity', () => {
       const mk = (cb: Record<string, unknown> = {}) => {
         const parent = new FakeElement('div');
@@ -649,6 +785,141 @@ describe('UI Overlays (Task 10)', () => {
         expect(warn().textContent).toBe('\u26A0 Crowded: 18 balls on a Small map');
         parent.find((el) => el.dataset.mapSize === 'medium')!.click();
         expect(warn().style.display).toBe('none');
+      });
+    });
+
+    describe('country maps, biome suggestions, and preview deduplication', () => {
+      it('applies stateless suggested biomes on Single Country selection and preserves manual biome overrides', () => {
+        const parent = new FakeElement('div');
+        const onPreviewChange = vi.fn();
+        const setup = new SetupOverlay(parent as unknown as HTMLElement, {
+          onPreviewChange,
+          onStartMatch: vi.fn(),
+        });
+
+        // Start in Procedural with manual Alpine biome
+        parent.find((el) => el.dataset.biome === 'alpine')!.click();
+        expect(setup.getCurrentConfig().biome).toBe('alpine');
+
+        // Enter Single Country -> defaults to Italy (defaultBiome: temperate) and auto-switches biome
+        parent.find((el) => el.dataset.mapMode === 'single')!.click();
+        expect(setup.getCurrentConfig().preset).toBe('country');
+        expect(setup.getCurrentConfig().countryMap).toEqual({
+          layout: 'single',
+          countries: ['italy'],
+        });
+        expect(setup.getCurrentConfig().biome).toBe('temperate');
+
+        // Click Egypt -> auto-switches to desert (biome matched previous suggestion 'temperate')
+        parent.find((el) => el.dataset.countryId === 'egypt')!.click();
+        expect(setup.getCurrentConfig().countryMap).toEqual({
+          layout: 'single',
+          countries: ['egypt'],
+        });
+        expect(setup.getCurrentConfig().biome).toBe('desert');
+
+        // Click Japan -> auto-switches to volcanic
+        parent.find((el) => el.dataset.countryId === 'japan')!.click();
+        expect(setup.getCurrentConfig().biome).toBe('volcanic');
+
+        // Manually override biome to Alpine
+        parent.find((el) => el.dataset.biome === 'alpine')!.click();
+        expect(setup.getCurrentConfig().biome).toBe('alpine');
+
+        // Click Egypt -> manual Alpine biome is preserved!
+        parent.find((el) => el.dataset.countryId === 'egypt')!.click();
+        expect(setup.getCurrentConfig().countryMap).toEqual({
+          layout: 'single',
+          countries: ['egypt'],
+        });
+        expect(setup.getCurrentConfig().biome).toBe('alpine');
+
+        // Leave Single Country to Procedural and re-enter -> re-enables auto-suggestion
+        parent.find((el) => el.dataset.mapMode === 'procedural')!.click();
+        expect(setup.getCurrentConfig().preset).toBe('shattered_archipelago');
+        expect(setup.getCurrentConfig().countryMap).toBeUndefined();
+
+        parent.find((el) => el.dataset.mapMode === 'single')!.click();
+        expect(setup.getCurrentConfig().countryMap).toEqual({
+          layout: 'single',
+          countries: ['egypt'],
+        });
+        expect(setup.getCurrentConfig().biome).toBe('desert');
+
+        setup.dispose();
+      });
+
+      it('supports Country Mix (Islands/Joined, Match Team Countries, Random Mix) and deduplicates previews on team edits', () => {
+        const parent = new FakeElement('div');
+        const onPreviewChange = vi.fn();
+        const setup = new SetupOverlay(parent as unknown as HTMLElement, {
+          onPreviewChange,
+          onStartMatch: vi.fn(),
+        });
+
+        // Switch to Country Mix
+        parent.find((el) => el.dataset.mapMode === 'mix')!.click();
+        expect(onPreviewChange).toHaveBeenCalledTimes(1);
+        expect(setup.getCurrentConfig().preset).toBe('country');
+        expect(setup.getCurrentConfig().countryMap).toEqual({
+          layout: 'islands',
+          countries: ['poland', 'germany'],
+        });
+
+        // Switch layout to Joined
+        parent.find((el) => el.dataset.countryLayout === 'joined')!.click();
+        expect(onPreviewChange).toHaveBeenCalledTimes(2);
+        expect(setup.getCurrentConfig().countryMap).toEqual({
+          layout: 'joined',
+          countries: ['poland', 'germany'],
+        });
+
+        // Enable Match Team Countries
+        const teamCb = parent.find((el) => el.dataset.mapAction === 'team-countries')!;
+        teamCb.checked = true;
+        teamCb.dispatch('change');
+        // Note: initial default teams start with poland & germany, so resolved countries match ['poland', 'germany']
+        expect(setup.getCurrentConfig().countryMap?.useTeamCountries).toBe(true);
+        const callsBeforeUnrelated = onPreviewChange.mock.calls.length;
+
+        // Unrelated team edits (ball name, grave style, opening Names drawer) MUST NOT trigger preview rebuild
+        parent.find((el) => el.textContent === '\u270E Names')!.click();
+        const ballInput = parent.find(
+          (el) => (el.attributes['aria-label'] ?? '').startsWith('Name for ball '),
+        )!;
+        ballInput.value = 'WingedOne';
+        ballInput.dispatch('input');
+        const graveSel = parent.find(
+          (el) => (el.attributes['aria-label'] ?? '').startsWith('Grave style for'),
+        )!;
+        graveSel.value = 'cross';
+        graveSel.dispatch('change');
+        expect(onPreviewChange).toHaveBeenCalledTimes(callsBeforeUnrelated);
+
+        // Removing Poland (slot 0) from Team 0 changes Team 0's first country from Poland -> UK,
+        // which MUST immediately refresh the 3D preview!
+        const firstChip = parent.findAll((el) => el.classList.contains('roster-chip'))[0];
+        firstChip.click();
+        expect(onPreviewChange).toHaveBeenCalledTimes(callsBeforeUnrelated + 1);
+        expect(onPreviewChange).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            preset: 'country',
+            resolvedCountryMap: {
+              layout: 'joined',
+              countries: ['uk', 'germany'],
+            },
+          }),
+        );
+
+        // Random Mix auto-unchecks Match Team Countries and rolls concrete countries matching team count
+        const randMixBtn = parent.find((el) => el.dataset.mapAction === 'random-mix')!;
+        randMixBtn.click();
+        expect(teamCb.checked).toBe(false);
+        const cfg = setup.getCurrentConfig();
+        expect(cfg.countryMap?.useTeamCountries).toBeUndefined();
+        expect(cfg.countryMap?.countries).toHaveLength(2);
+
+        setup.dispose();
       });
     });
   });
@@ -1051,7 +1322,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
 
     const engine = new MatchEngine({
       seed: 'hud-sniper',
-      preset: 'archipelago',
+      preset: 'shattered_archipelago',
       biome: 'temperate',
       turnSeconds: 45,
       suddenDeathRound: 0,
@@ -1143,7 +1414,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
 
     const engine = new MatchEngine({
       seed: 'hud-poison',
-      preset: 'archipelago',
+      preset: 'shattered_archipelago',
       biome: 'temperate',
       turnSeconds: 45,
       suddenDeathRound: 0,
@@ -1197,7 +1468,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     const makeActingEngine = (seed: string): MatchEngine => {
       const engine = new MatchEngine({
         seed,
-        preset: 'archipelago',
+        preset: 'shattered_archipelago',
         biome: 'temperate',
         turnSeconds: 45,
         suddenDeathRound: 0,
@@ -1297,7 +1568,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
 
     const engine = new MatchEngine({
       seed: 'hud-wave3-buffs',
-      preset: 'archipelago',
+      preset: 'shattered_archipelago',
       biome: 'temperate',
       turnSeconds: 45,
       suddenDeathRound: 0,
@@ -1402,7 +1673,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
 
     const engine = new MatchEngine({
       seed: 'hud-wave3-lockouts',
-      preset: 'archipelago',
+      preset: 'shattered_archipelago',
       biome: 'temperate',
       turnSeconds: 45,
       suddenDeathRound: 0,
@@ -1475,7 +1746,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
 
     const engine = new MatchEngine({
       seed: 'hud-wave3-banners',
-      preset: 'archipelago',
+      preset: 'shattered_archipelago',
       biome: 'temperate',
       turnSeconds: 45,
       suddenDeathRound: 0,
@@ -1604,9 +1875,13 @@ describe('SetupOverlay Custom Maps & EndOverlay Edit Map controls', () => {
 
     // Selecting a custom map disables procedural controls visually & functionally
     const seedInput = root.find((el) => el.classList.contains('seed-input'))!;
-    const atollBtn = root.find((el) => el.dataset.preset === 'atoll')!;
+    const fjordBtn = root.find((el) => el.dataset.preset === 'fjord_strait')!;
+    const singleModeBtn = root.find((el) => el.dataset.mapMode === 'single')!;
+    const japanChip = root.find((el) => el.dataset.countryId === 'japan')!;
     expect(seedInput.disabled).toBe(true);
-    expect(atollBtn.disabled).toBe(true);
+    expect(fjordBtn.disabled).toBe(true);
+    expect(singleModeBtn.disabled).toBe(true);
+    expect(japanChip.disabled).toBe(true);
     expect(setup.getCurrentConfig().customMapId).toBe('map_alpha');
     expect(setup.getCurrentConfig().customMapName).toBe('Bunker Ridge');
 
@@ -1635,7 +1910,9 @@ describe('SetupOverlay Custom Maps & EndOverlay Edit Map controls', () => {
     expect(onSelectCustomMap).toHaveBeenCalledWith(null);
     expect(procBtn.blurCount).toBe(1);
     expect(seedInput.disabled).toBe(false);
-    expect(atollBtn.disabled).toBe(false);
+    expect(fjordBtn.disabled).toBe(false);
+    expect(singleModeBtn.disabled).toBe(false);
+    expect(japanChip.disabled).toBe(false);
     expect(setup.getCurrentConfig().customMapId).toBeUndefined();
 
     setup.dispose();
@@ -2446,7 +2723,7 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
       const bastionBtn = parent.find((el) => el.dataset.fortTemplate === 'highland_bastion')!;
       const smallBtn = parent.find((el) => el.dataset.mapSize === 'small')!;
       const largeBtn = parent.find((el) => el.dataset.mapSize === 'large')!;
-      const presetBtn = parent.find((el) => el.dataset.preset === 'archipelago')!;
+      const presetBtn = parent.find((el) => el.dataset.preset === 'shattered_archipelago')!;
 
       expect(classicBtn).toBeDefined();
       expect(fortsBtn).toBeDefined();
@@ -2465,8 +2742,10 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
         teamCount: 2,
       });
 
-      // Island Preset field visible in Classic; Fort Template field hidden
-      const presetField = presetBtn.parentNode!.parentNode!;
+      // Terrain & Countries field visible in Classic; Fort Template field hidden
+      expect(presetBtn).toBeDefined();
+      const mapSelectorEl = parent.find((el) => el.classList.contains('map-selector'))!;
+      const presetField = mapSelectorEl.parentNode!;
       const fortTemplateField = twinCitadelsBtn.parentNode!.parentNode!;
       expect(presetField.style.display).not.toBe('none');
       expect(fortTemplateField.style.display).toBe('none');

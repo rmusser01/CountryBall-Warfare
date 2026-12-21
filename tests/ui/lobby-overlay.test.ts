@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RoomStatePayload } from '../../src/net/Protocol';
 import type { CustomMapMeta } from '../../src/storage/CustomMapStore';
+import { clearCustomNations, getCustomFlag, registerCustomNations, setHiddenCustomFlags } from '../../src/sim/game/Roster';
 import { LobbyOverlay, type LobbyOverlayCallbacks } from '../../src/ui/LobbyOverlay';
 
 class FakeClassList {
@@ -231,7 +232,7 @@ function makeRoomState(overrides: Partial<RoomStatePayload> = {}): RoomStatePayl
     configSummary: {
       gameMode: 'classic',
       fortTemplate: 'twin_citadels',
-      preset: 'archipelago',
+      preset: 'shattered_archipelago',
       biome: 'temperate',
       mapSize: 'medium',
       seed: 'clay-1914',
@@ -257,6 +258,7 @@ function makeRoomState(overrides: Partial<RoomStatePayload> = {}): RoomStatePayl
         victorySound: 'fanfare',
         loserSound: 'trombone',
         media: {},
+        customNations: {},
         playerId: 'p1',
       },
       {
@@ -271,6 +273,7 @@ function makeRoomState(overrides: Partial<RoomStatePayload> = {}): RoomStatePayl
         victorySound: 'fanfare',
         loserSound: 'trombone',
         media: {},
+        customNations: {},
         playerId: 'p2',
       },
     ],
@@ -312,6 +315,8 @@ describe('LobbyOverlay', () => {
   afterEach(() => {
     (globalThis as { document?: unknown }).document = originalDocument;
     vi.unstubAllGlobals();
+    clearCustomNations();
+    setHiddenCustomFlags([]);
   });
 
   it('lobby remembers the player name', () => {
@@ -473,9 +478,9 @@ describe('LobbyOverlay', () => {
     expect(cbs.onStartMatch).toHaveBeenCalledTimes(1);
 
     // Host controls: update config (Preset, Turn Timer, Team Count)
-    const atollBtn = parent.find((el) => el.dataset.preset === 'atoll')!;
-    atollBtn.click();
-    expect(cbs.onUpdateConfig).toHaveBeenCalledWith({ preset: 'atoll' });
+    const fjordBtn = parent.find((el) => el.dataset.preset === 'fjord_strait')!;
+    fjordBtn.click();
+    expect(cbs.onUpdateConfig).toHaveBeenCalledWith({ preset: 'fjord_strait' });
 
     const timer60Btn = parent.find((el) => el.dataset.turnSeconds === '60')!;
     timer60Btn.click();
@@ -557,6 +562,7 @@ describe('LobbyOverlay', () => {
           victorySound: 'fanfare',
           loserSound: 'trombone',
           media: {},
+          customNations: {},
           playerId: 'p1',
         },
         {
@@ -571,6 +577,7 @@ describe('LobbyOverlay', () => {
           victorySound: 'fanfare',
           loserSound: 'trombone',
           media: {},
+          customNations: {},
           playerId: 'p2',
         },
         {
@@ -585,6 +592,7 @@ describe('LobbyOverlay', () => {
           victorySound: 'fanfare',
           loserSound: 'trombone',
           media: {},
+          customNations: {},
           playerId: null,
         },
       ],
@@ -594,7 +602,7 @@ describe('LobbyOverlay', () => {
     // Read-only custom map summary & no Host Start button
     expect(parent.textContent).toContain('Custom Map: Fortress');
     expect(parent.find((el) => el.getAttribute('data-testid') === 'lobby-start-btn')).toBeUndefined();
-    expect(parent.find((el) => el.dataset.preset === 'atoll')).toBeUndefined();
+    expect(parent.find((el) => el.dataset.preset === 'fjord_strait')).toBeUndefined();
 
     // Claim open human slot 2
     const claimBtn = parent.find((el) => el.getAttribute('data-testid') === 'lobby-claim-slot-2')!;
@@ -676,6 +684,7 @@ describe('LobbyOverlay', () => {
       victorySound: 'fanfare' as const,
       loserSound: 'trombone' as const,
       media: {},
+      customNations: {},
       playerId: `p${i + 1}`,
       ...over,
     });
@@ -830,6 +839,88 @@ describe('LobbyOverlay', () => {
       );
     });
 
+    describe('library countries', () => {
+      const FLAG = 'c'.repeat(64) + '.png';
+      const def = (name: string, flag?: string) => ({ name, accessory: 'none', flag, quips: {} }) as never;
+      const entry = { id: 'x', nationId: 'c_x', country: { name: 'Xland', flag: FLAG, quips: {} } } as never;
+      const mk = (r: RoomStatePayload, over: Partial<LobbyOverlayCallbacks> = {}) => {
+        for (const s of r.teamSlots) registerCustomNations(s.customNations as never);
+        const parent = new FakeElement('div');
+        const cbs = makeCallbacks({ countryLibraryItems: () => [entry], onAddLibraryCountry: vi.fn(), ...over });
+        const lobby = new LobbyOverlay(parent as unknown as HTMLElement, cbs);
+        lobby.show();
+        lobby.syncRoomState(r, 'p1');
+        return { parent, cbs, lobby };
+      };
+      const openPicker = (p: FakeElement) =>
+        p.find((el) => el.classList.contains('roster-add-toggle'))?.click();
+      const tile = (p: FakeElement) => p.find((el) => el.classList.contains('nation-pick-custom'));
+
+      it('picker shows library tiles; click adds by id, not via roster update', () => {
+        const { parent, cbs } = mk(room([slot(0), slot(1)]));
+        openPicker(parent);
+        const t = tile(parent)!;
+        expect(t.textContent).toContain('Xland');
+        expect(t.textContent).toContain('\u2605');
+        t.click();
+        expect(cbs.onAddLibraryCountry).toHaveBeenCalledWith('x');
+        expect(cbs.onUpdateTeamRoster).not.toHaveBeenCalled();
+      });
+
+      it('tiles are disabled when the team is full', () => {
+        const { parent } = mk(room([slot(0, { nations: Array(10).fill('poland') }), slot(1)]));
+        openPicker(parent);
+        expect(tile(parent)!.disabled).toBe(true);
+      });
+
+      it('custom chip shows the name; unknown id renders Unknown', () => {
+        const { parent } = mk(
+          room([slot(0, { nations: ['c_x', 'c_missing'], ballNames: [], customNations: { c_x: def('Xland') } }), slot(1)]),
+        );
+        const chips = parent.find((el) => el.dataset.teamIndex === '0')!.findAll((el) => el.classList.contains('roster-chip'));
+        expect(chips[0].title).toContain('Xland');
+        expect(chips[1].title).toContain('Unknown');
+      });
+
+      it('hiding others media: placeholder on tiles and other slots chips, own chips keep flag', () => {
+        const r = room([
+          slot(0, { nations: ['c_x'], ballNames: [], customNations: { c_x: def('Xland', FLAG) } }),
+          slot(1, { nations: ['c_y'], ballNames: [], customNations: { c_y: def('Yland', FLAG) } }),
+        ]);
+        const { parent, lobby } = mk(r);
+        const srcs = (i: string) =>
+          parent.find((el) => el.dataset.teamIndex === i)!.findAll((el) => el.classList.contains('roster-chip-flag')).map((e) => e.src);
+        expect(srcs('1')[0]).toContain(FLAG);
+        lobby.setShowOthersMedia(false);
+        expect(getCustomFlag('c_y')).toBeUndefined();
+        expect(getCustomFlag('c_x')).toBe(FLAG);
+        expect(srcs('1')[0] ?? '').not.toContain(FLAG);
+        expect(srcs('0')[0]).toContain(FLAG);
+        openPicker(parent);
+        expect(tile(parent)!.find((el) => el.tagName === 'IMG')?.src ?? '').not.toContain(FLAG);
+        lobby.setShowOthersMedia(true);
+        expect(tile(parent)!.find((el) => el.tagName === 'IMG')!.src).toContain(FLAG);
+        expect(getCustomFlag('c_y')).toBe(FLAG);
+      });
+
+      it('during a match the lobby leaves the hidden set to match_init', () => {
+        const r = room([
+          slot(0, { nations: ['c_x'], ballNames: [], customNations: { c_x: def('Xland', FLAG) } }),
+          slot(1, { nations: ['c_y'], ballNames: [], customNations: { c_y: def('Yland', FLAG) } }),
+        ]);
+        const { lobby } = mk(r);
+        lobby.setShowOthersMedia(false);
+        setHiddenCustomFlags(['c_y']); // as match_init does
+        const left = room([slot(0, { nations: ['c_x'], ballNames: [] }), slot(1)]); // c_y's owner left
+        for (const status of ['PLAYING', 'MATCH_OVER'] as const) {
+          lobby.syncRoomState({ ...left, status }, 'p1');
+          expect(getCustomFlag('c_y')).toBeUndefined();
+        }
+        lobby.setShowOthersMedia(true);
+        expect(getCustomFlag('c_y')).toBeUndefined();
+      });
+    });
+
     describe('saved teams and others\' media', () => {
       const FLAG = 'a'.repeat(64) + '.png';
       const CLIP = 'b'.repeat(64) + '.wav';
@@ -963,7 +1054,7 @@ describe('LobbyOverlay', () => {
       lobby.dispose();
     });
 
-    it('exposes Forts Mode & Fort Template controls for host (auto-bumping small->medium, hiding Island Presets, blurring buttons) and shows Game Mode / Fort Arena summary for guests', () => {
+    it('exposes Forts Mode & Fort Template controls for host (auto-bumping small->medium, hiding Terrain & Countries, blurring buttons) and shows Game Mode / Fort Arena summary for guests', () => {
       const parent = new FakeElement('div');
       const cbs = makeCallbacks();
       const lobby = new LobbyOverlay(parent as unknown as HTMLElement, cbs);
@@ -984,7 +1075,7 @@ describe('LobbyOverlay', () => {
       expect(classicBtn).toBeDefined();
       expect(fortsBtn).toBeDefined();
       expect(classicBtn.classList.contains('active')).toBe(true);
-      expect(parent.find((el) => el.dataset.preset === 'archipelago')).toBeDefined();
+      expect(parent.find((el) => el.dataset.preset === 'shattered_archipelago')).toBeDefined();
       expect(parent.find((el) => el.dataset.fortTemplate === 'twin_citadels')).toBeUndefined();
 
       // Switching from Classic(small) -> Forts emits { gameMode: 'forts', mapSize: 'medium' } and blurs
@@ -1009,7 +1100,7 @@ describe('LobbyOverlay', () => {
       expect(fortsFromLargeBtn.blurCount).toBe(1);
       expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({ gameMode: 'forts' });
 
-      // Host in Forts Siege sees Fort Template pills and hides Island Preset pills
+      // Host in Forts Siege sees Fort Template pills and hides Terrain & Countries selector
       const fortsRoom = makeRoomState({
         configSummary: {
           ...makeRoomState().configSummary,
@@ -1020,7 +1111,7 @@ describe('LobbyOverlay', () => {
       });
       lobby.syncRoomState(fortsRoom, 'p1');
 
-      expect(parent.find((el) => el.dataset.preset === 'archipelago')).toBeUndefined();
+      expect(parent.find((el) => el.dataset.preset === 'shattered_archipelago')).toBeUndefined();
       const twinBtn = parent.find((el) => el.dataset.fortTemplate === 'twin_citadels')!;
       const causewayBtn = parent.find((el) => el.dataset.fortTemplate === 'siege_causeway')!;
       const bastionBtn = parent.find((el) => el.dataset.fortTemplate === 'highland_bastion')!;
@@ -1034,7 +1125,7 @@ describe('LobbyOverlay', () => {
       expect(causewayBtn.blurCount).toBe(1);
       expect(cbs.onUpdateConfig).toHaveBeenCalledWith({ fortTemplate: 'siege_causeway' });
 
-      // Guest summary view in Forts Siege shows Game Mode: Forts Siege and Fort Arena: Siege Causeway (no Island Preset)
+      // Guest summary view in Forts Siege shows Game Mode: Forts Siege and Fort Arena: Siege Causeway (no Map row)
       const guestFortsRoom = makeRoomState({
         configSummary: {
           ...makeRoomState().configSummary,
@@ -1046,20 +1137,236 @@ describe('LobbyOverlay', () => {
       const rows = parent.findAll((el) => el.classList.contains('lobby-summary-row'));
       const modeRow = rows.find((r) => r.textContent.includes('Game Mode'));
       const arenaRow = rows.find((r) => r.textContent.includes('Fort Arena'));
-      const presetRow = rows.find((r) => r.textContent.includes('Island Preset'));
+      const mapRowForts = parent.find((el) => el.classList.contains('lobby-summary-row-map'));
       expect(modeRow).toBeDefined();
       expect(modeRow!.textContent).toContain('Forts Siege');
       expect(arenaRow).toBeDefined();
       expect(arenaRow!.textContent).toContain('Siege Causeway');
-      expect(presetRow).toBeUndefined();
+      expect(mapRowForts).toBeUndefined();
 
-      // Guest summary view in Classic Skirmish shows Game Mode: Classic Skirmish and Island Preset
+      // Guest summary view in Classic Skirmish shows Game Mode: Classic Skirmish and Map row
       lobby.syncRoomState(makeRoomState(), 'p2');
       const classicRows = parent.findAll((el) => el.classList.contains('lobby-summary-row'));
       expect(classicRows.find((r) => r.textContent.includes('Game Mode'))?.textContent).toContain(
         'Classic Skirmish',
       );
-      expect(classicRows.find((r) => r.textContent.includes('Island Preset'))).toBeDefined();
+      expect(parent.find((el) => el.classList.contains('lobby-summary-row-map'))).toBeDefined();
+
+      lobby.dispose();
+    });
+
+    it('emits one atomic patch for Host Single Country + suggested biome and preserves manual biome overrides', () => {
+      const parent = new FakeElement('div');
+      const cbs = makeCallbacks();
+      const lobby = new LobbyOverlay(parent as unknown as HTMLElement, cbs);
+      lobby.show();
+
+      const baseRoom = makeRoomState({
+        configSummary: {
+          ...makeRoomState().configSummary,
+          preset: 'shattered_archipelago',
+          biome: 'alpine',
+        },
+      });
+      lobby.syncRoomState(baseRoom, 'p1');
+
+      // Entering Single Country from Procedural auto-suggests Italy's temperate biome in ONE atomic patch
+      parent.find((el) => el.dataset.mapMode === 'single')!.click();
+      expect(cbs.onUpdateConfig).toHaveBeenCalledTimes(1);
+      expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({
+        preset: 'country',
+        countryMap: { layout: 'single', countries: ['italy'] },
+        biome: 'temperate',
+      });
+
+      // Server echoes Single Country (Italy, temperate)
+      lobby.syncRoomState(
+        makeRoomState({
+          configSummary: {
+            ...baseRoom.configSummary,
+            preset: 'country',
+            countryMap: { layout: 'single', countries: ['italy'] },
+            biome: 'temperate',
+          },
+        }),
+        'p1',
+      );
+
+      // Clicking Egypt sends ONE atomic patch updating countryMap + suggested desert biome
+      parent.find((el) => el.dataset.countryId === 'egypt')!.click();
+      expect(cbs.onUpdateConfig).toHaveBeenCalledTimes(2);
+      expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({
+        preset: 'country',
+        countryMap: { layout: 'single', countries: ['egypt'] },
+        biome: 'desert',
+      });
+
+      // Host manually overrides biome to Volcanic and server echoes it
+      lobby.syncRoomState(
+        makeRoomState({
+          configSummary: {
+            ...baseRoom.configSummary,
+            preset: 'country',
+            countryMap: { layout: 'single', countries: ['egypt'] },
+            biome: 'desert',
+          },
+        }),
+        'p1',
+      );
+      parent.find((el) => el.dataset.biome === 'volcanic')!.click();
+      expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({ biome: 'volcanic' });
+      lobby.syncRoomState(
+        makeRoomState({
+          configSummary: {
+            ...baseRoom.configSummary,
+            preset: 'country',
+            countryMap: { layout: 'single', countries: ['egypt'] },
+            biome: 'volcanic',
+          },
+        }),
+        'p1',
+      );
+
+      // Switching to Switzerland preserves manual Volcanic biome (no biome key in patch)
+      parent.find((el) => el.dataset.countryId === 'switzerland')!.click();
+      expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({
+        preset: 'country',
+        countryMap: { layout: 'single', countries: ['switzerland'] },
+      });
+
+      lobby.dispose();
+    });
+
+    it('derives Single Country biome suggestions statelessly across rapid pre-echo clicks and host migration', () => {
+      const parent = new FakeElement('div');
+      const cbs = makeCallbacks();
+      const lobby = new LobbyOverlay(parent as unknown as HTMLElement, cbs);
+      lobby.show();
+
+      // 1. Rapid back-to-back Single Country clicks before server echo:
+      // Room is on Italy (defaultBiome: temperate) with biome: temperate.
+      const italyRoom = makeRoomState({
+        configSummary: {
+          ...makeRoomState().configSummary,
+          preset: 'country',
+          countryMap: { layout: 'single', countries: ['italy'] },
+          biome: 'temperate',
+        },
+      });
+      lobby.syncRoomState(italyRoom, 'p1');
+
+      // First click: Egypt -> suggests desert
+      parent.find((el) => el.dataset.countryId === 'egypt')!.click();
+      expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({
+        preset: 'country',
+        countryMap: { layout: 'single', countries: ['egypt'] },
+        biome: 'desert',
+      });
+
+      // Second click BEFORE server echo: room is still Italy/temperate, so Japan still suggests volcanic!
+      parent.find((el) => el.dataset.countryId === 'japan')!.click();
+      expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({
+        preset: 'country',
+        countryMap: { layout: 'single', countries: ['japan'] },
+        biome: 'volcanic',
+      });
+
+      // 2. Guest-to-Host migration: p2 inherits a room on Egypt (defaultBiome: desert)
+      // with manual Alpine biome -> switching to Japan preserves Alpine without overwriting biome.
+      const migratedRoom = makeRoomState({
+        hostPlayerId: 'p2',
+        configSummary: {
+          ...makeRoomState().configSummary,
+          preset: 'country',
+          countryMap: { layout: 'single', countries: ['egypt'] },
+          biome: 'alpine',
+        },
+      });
+      lobby.syncRoomState(migratedRoom, 'p2');
+      parent.find((el) => el.dataset.countryId === 'japan')!.click();
+      expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({
+        preset: 'country',
+        countryMap: { layout: 'single', countries: ['japan'] },
+      });
+
+      lobby.dispose();
+    });
+
+    it('supports Host Country Mix, disables MapSelectorControl under custom maps, and syncs live team-country chips for Guests', () => {
+      const parent = new FakeElement('div');
+      const cbs = makeCallbacks();
+      const lobby = new LobbyOverlay(parent as unknown as HTMLElement, cbs);
+      lobby.show();
+
+      const hostRoom = makeRoomState();
+      lobby.syncRoomState(hostRoom, 'p1');
+
+      // Host switches to Country Mix and enables Match Team Countries
+      parent.find((el) => el.dataset.mapMode === 'mix')!.click();
+      expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({
+        preset: 'country',
+        countryMap: { layout: 'islands', countries: ['poland', 'germany'] },
+      });
+
+      const teamCb = parent.find((el) => el.dataset.mapAction === 'team-countries')!;
+      teamCb.checked = true;
+      teamCb.dispatch('change');
+      expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({
+        preset: 'country',
+        countryMap: {
+          layout: 'islands',
+          countries: ['poland', 'germany'],
+          useTeamCountries: true,
+        },
+      });
+
+      // Custom map disables MapSelectorControl in Host view
+      lobby.syncRoomState(
+        makeRoomState({
+          customMapSummary: {
+            name: 'Bunker',
+            mapSize: 'small',
+            biome: 'alpine',
+            waterLevel: 6,
+            spawnCount: 4,
+            byteSize: 512,
+          },
+        }),
+        'p1',
+      );
+      expect(parent.find((el) => el.dataset.mapMode === 'single')!.disabled).toBe(true);
+      expect(parent.find((el) => el.dataset.preset === 'fjord_strait')!.disabled).toBe(true);
+
+      // Guest read-only view displays formatted summary + live resolved team-country flag chips
+      const mixRoom = makeRoomState({
+        configSummary: {
+          ...makeRoomState().configSummary,
+          preset: 'country',
+          countryMap: {
+            layout: 'islands',
+            countries: [],
+            useTeamCountries: true,
+          },
+        },
+      });
+      lobby.syncRoomState(mixRoom, 'p2');
+      const mapRow = parent.find((el) => el.classList.contains('lobby-summary-row-map'))!;
+      expect(mapRow.textContent).toContain('Team Countries (Islands): Poland + Germany');
+      let flagChips = parent.findAll((el) => Boolean(el.dataset.lobbyMapCountry));
+      expect(flagChips.map((el) => el.dataset.lobbyMapCountry)).toEqual(['poland', 'germany']);
+
+      // When a teammate updates their roster to Japan, Guest flag chips & summary refresh immediately
+      const updatedMixRoom = makeRoomState({
+        ...mixRoom,
+        teamSlots: mixRoom.teamSlots.map((slot, idx) =>
+          idx === 1 ? { ...slot, nations: ['japan', 'italy'] } : slot,
+        ),
+      });
+      lobby.syncRoomState(updatedMixRoom, 'p2');
+      const updatedMapRow = parent.find((el) => el.classList.contains('lobby-summary-row-map'))!;
+      expect(updatedMapRow.textContent).toContain('Team Countries (Islands): Poland + Japan');
+      flagChips = parent.findAll((el) => Boolean(el.dataset.lobbyMapCountry));
+      expect(flagChips.map((el) => el.dataset.lobbyMapCountry)).toEqual(['poland', 'japan']);
 
       lobby.dispose();
     });
@@ -1141,6 +1448,7 @@ describe('LobbyOverlay', () => {
           victorySound: 'fanfare' as const,
           loserSound: 'trombone' as const,
           media: {},
+          customNations: {},
           playerId: null,
         },
       ];

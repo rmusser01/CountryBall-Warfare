@@ -78,16 +78,23 @@ function selectFarthestNext(
   return bestCappedIdx !== -1 ? bestCappedIdx : bestUncappedIdx;
 }
 
+export interface SpawnOwnerFilter {
+  ownerMask: Int8Array;
+  requiredOwner: number;
+}
+
 /**
  * Finds `count` dry, well-spaced spawn standing points (`{ x: cx + 0.5, y: surfaceY + 1, z: cz + 0.5 }`)
  * using deterministic farthest-point sampling with a tactical spread cap and a `1×1` dry-surface
- * fallback if strict `3×3` pads are scarce.
+ * fallback if strict `3×3` pads are scarce. When `ownerFilter` is provided, restricts candidates
+ * to cells matching `ownerFilter.requiredOwner`.
  */
 export function findSpawnPoints(
   grid: VoxelGrid,
   count: number,
   waterLevel: number,
   rng: () => number,
+  ownerFilter?: SpawnOwnerFilter,
 ): Vec3[] {
   if (count <= 0) return [];
 
@@ -102,8 +109,13 @@ export function findSpawnPoints(
   const strict: SpawnCandidate[] = [];
   const fallback: SpawnCandidate[] = [];
 
+  const sizeX = grid.sizeX;
   for (let z = minZ; z <= maxZ; z++) {
+    const rowOffset = z * sizeX;
     for (let x = minX; x <= maxX; x++) {
+      if (ownerFilter && ownerFilter.ownerMask[rowOffset + x] !== ownerFilter.requiredOwner) {
+        continue;
+      }
       const y = grid.getSurfaceY(x, z);
       if (y < 0 || y > maxSurfaceY) continue;
 

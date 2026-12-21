@@ -9,7 +9,7 @@ import {
   type RoomTeamSlotState,
 } from '../net/Protocol';
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
-import { ballNames, getNationDef, MAX_BALL_NAME_LEN, ROSTER } from '../sim/game/Roster';
+import { ballNames, getNationDef, MAX_BALL_NAME_LEN, ROSTER, setHiddenCustomFlags } from '../sim/game/Roster';
 import { teamSizeCap } from '../sim/game/TeamRules';
 import {
   CROWDED_SMALL_MAP_BALLS,
@@ -23,7 +23,6 @@ import {
   type CpuDifficulty,
   type FortTemplateId,
   type GameMode,
-  type IslandPreset,
   type MapSizeId,
   type NationShape,
   type SuperWeaponMode,
@@ -33,10 +32,21 @@ import {
   type LoserSoundId,
   type VictorySoundId,
 } from '../sim/game/Types';
+import {
+  getCountryShapeDef,
+  isCountryMapId,
+  resolveCountryMap,
+} from '../sim/voxel/CountryShapes';
 import type { CustomMapMeta } from '../storage/CustomMapStore';
 import { loadPlayerName, savePlayerName } from '../storage/PlayerName';
+import type { CountryEntry } from '../storage/CountryLibrary';
 import type { LibraryItem } from '../net/LibraryApi';
 import { assetUrl, type SavedTeam } from '../net/TeamLibraryFormat';
+import {
+  formatMapSummary,
+  MapSelectorControl,
+  type MapSelectionChange,
+} from './MapSelectorControl';
 import { buildTeamLibraryMenu } from './TeamLibraryMenu';
 import { flagImg } from './teamMedia';
 
@@ -53,6 +63,8 @@ export interface LobbyOverlayCallbacks {
   /** Ask the server to copy a saved team into our own slot. */
   onLoadLibraryTeam?: (teamId: string) => void;
   teamLibraryItems?: () => LibraryItem<SavedTeam>[];
+  onAddLibraryCountry?: (countryId: string) => void;
+  countryLibraryItems?: () => CountryEntry[];
   onShowOthersMediaChange?: (show: boolean) => void;
   onSetReady: (ready: boolean) => void;
   onKickPlayer: (playerId: string) => void;
@@ -76,14 +88,6 @@ const FORT_TEMPLATES: ReadonlyArray<{ id: FortTemplateId; label: string }> = [
   { id: 'siege_causeway', label: 'Siege Causeway' },
   { id: 'highland_bastion', label: 'Highland Bastion' },
 ];
-
-const PRESETS: ReadonlyArray<{ id: IslandPreset; label: string }> = [
-  { id: 'archipelago', label: 'Archipelago' },
-  { id: 'twin_peaks', label: 'Twin Peaks' },
-  { id: 'atoll', label: 'Atoll' },
-  { id: 'fortress_mesa', label: 'Fortress Mesa' },
-];
-
 const MAP_SIZE_ORDER: readonly MapSizeId[] = ['small', 'medium', 'large'];
 
 const BIOMES: ReadonlyArray<{ id: BiomeId; label: string }> = [
@@ -144,7 +148,7 @@ const SEED_WORDS = [
   'voxel',
   'bork',
   'fjord',
-  'atoll',
+  'ridge',
   'mesa',
   'kurwa',
   'potassium',
@@ -201,14 +205,9 @@ function readFileText(
   }
 }
 
-function formatPresetLabel(id: IslandPreset): string {
-  return PRESETS.find((p) => p.id === id)?.label ?? id;
-}
-
 function formatFortTemplateLabel(id: FortTemplateId): string {
   return FORT_TEMPLATES.find((t) => t.id === id)?.label ?? id;
 }
-
 function formatBiomeLabel(id: BiomeId): string {
   return BIOMES.find((b) => b.id === id)?.label ?? id;
 }
@@ -313,6 +312,7 @@ export class LobbyOverlay {
   private readonly callbacks: LobbyOverlayCallbacks;
   private readonly root: HTMLDivElement;
   private readonly container: HTMLDivElement;
+  private readonly mapSelector: MapSelectorControl;
 
   private open = false;
   private room: RoomStatePayload | null = null;
@@ -355,6 +355,12 @@ export class LobbyOverlay {
     this.container.className = 'panel-card lobby-container';
     this.root.appendChild(this.container);
 
+    this.mapSelector = new MapSelectorControl({
+      allowTeamCountries: true,
+      getTeamCount: () => this.room?.teamSlots.length ?? MIN_TEAMS,
+      onChange: (change) => this.handleHostMapChange(change),
+    });
+
     this.parent.appendChild(this.root);
     this.render();
   }
@@ -395,7 +401,18 @@ export class LobbyOverlay {
 
   setShowOthersMedia(show: boolean): void {
     this.showOthersMedia = show;
+    if (this.room?.status === 'LOBBY') this.syncHiddenFlags();
     if (this.room !== null) this.render();
+  }
+
+  /** Custom flags used only by other teams are hidden while "show others' media" is off. */
+  private syncHiddenFlags(): void {
+    const slots = this.room?.teamSlots ?? [];
+    const own = (s: RoomTeamSlotState) => this.localPlayerId !== null && s.playerId === this.localPlayerId;
+    const mine = new Set(slots.filter(own).flatMap((s) => s.nations));
+    setHiddenCustomFlags(
+      this.showOthersMedia ? [] : slots.filter((s) => !own(s)).flatMap((s) => s.nations).filter((id) => !mine.has(id)),
+    );
   }
 
   /** Saved teams arrived: redraw so the Load button appears. */
@@ -408,6 +425,8 @@ export class LobbyOverlay {
     const prevRoom = this.room;
     this.room = room;
     this.localPlayerId = localPlayerId;
+    // Outside the lobby, match_init owns the hidden set (a leaver's slot reset must not reveal flags).
+    if (room?.status === 'LOBBY') this.syncHiddenFlags();
 
     if (room === null) {
       this.openPickerTeamIndex = null;
@@ -420,6 +439,16 @@ export class LobbyOverlay {
       }
       return;
     }
+
+    const cfg = room.configSummary;
+    const resolvedTeamCountries = resolveCountryMap(
+      { layout: 'islands', countries: [], useTeamCountries: true },
+      room.teamSlots,
+      cfg.seed,
+    ).countries;
+    const isHost = localPlayerId !== null && localPlayerId === room.hostPlayerId;
+    this.mapSelector.setState(cfg.preset, cfg.countryMap, resolvedTeamCountries);
+    this.mapSelector.setDisabled(room.customMapSummary !== null || !isHost);
 
     if (this.teamNameDraft !== null) {
       const draftedSlot = room.teamSlots[this.teamNameDraft.teamIndex];
@@ -1111,7 +1140,7 @@ export class LobbyOverlay {
     procFields.className = 'setup-procedural-fields';
     procFields.classList.toggle('procedural-disabled', isCustom);
 
-    // Island Preset (Classic) or Fort Template (Forts Siege)
+    // Fort Template (Forts Siege) or Terrain & Country Map Selector (Classic)
     if (isForts) {
       const fortField = document.createElement('div');
       fortField.className = 'setup-field';
@@ -1143,26 +1172,9 @@ export class LobbyOverlay {
       presetField.className = 'setup-field';
       const presetLabel = document.createElement('span');
       presetLabel.className = 'setup-label';
-      presetLabel.textContent = 'Island Preset';
-      const presetGroup = document.createElement('div');
-      presetGroup.className = 'pill-group';
-      for (const item of PRESETS) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'pill-btn';
-        btn.textContent = item.label;
-        btn.dataset.preset = item.id;
-        btn.classList.toggle('active', cfg.preset === item.id);
-        btn.disabled = isCustom;
-        btn.addEventListener('click', (e) => {
-          blurTarget(e);
-          if (isCustom || cfg.preset === item.id) return;
-          this.callbacks.onUpdateConfig({ preset: item.id });
-        });
-        presetGroup.appendChild(btn);
-      }
+      presetLabel.textContent = 'Terrain & Countries';
       presetField.appendChild(presetLabel);
-      presetField.appendChild(presetGroup);
+      presetField.appendChild(this.mapSelector.root);
       procFields.appendChild(presetField);
     }
 
@@ -1472,6 +1484,44 @@ export class LobbyOverlay {
     return section;
   }
 
+  private handleHostMapChange(change: MapSelectionChange): void {
+    const room = this.room;
+    if (!room || room.customMapSummary !== null) return;
+    if (this.localPlayerId === null || this.localPlayerId !== room.hostPlayerId) return;
+
+    const cfg = room.configSummary;
+    const wasSingleCountry =
+      cfg.preset === 'country' && cfg.countryMap?.layout === 'single';
+    const isNextSingleCountry =
+      change.preset === 'country' && change.countryMap?.layout === 'single';
+
+    const patch: RoomConfigPatch = {
+      preset: change.preset,
+    };
+
+    if (change.countryMap) {
+      patch.countryMap = {
+        ...change.countryMap,
+        countries: [...change.countryMap.countries],
+      };
+    }
+
+    const prevCountry = wasSingleCountry ? cfg.countryMap?.countries[0] : undefined;
+    const prevDefaultBiome =
+      prevCountry && isCountryMapId(prevCountry)
+        ? getCountryShapeDef(prevCountry).defaultBiome
+        : null;
+
+    if (isNextSingleCountry && change.suggestedBiome) {
+      const shouldSuggest = !wasSingleCountry || cfg.biome === prevDefaultBiome;
+      if (shouldSuggest && change.suggestedBiome !== cfg.biome) {
+        patch.biome = change.suggestedBiome;
+      }
+    }
+
+    this.callbacks.onUpdateConfig(patch);
+  }
+
   private buildGuestMapRulesSection(room: RoomStatePayload): HTMLElement {
     const section = document.createElement('section');
     section.className = 'setup-section';
@@ -1510,25 +1560,82 @@ export class LobbyOverlay {
     summary.className = 'lobby-summary-list';
 
     const isForts = cfg.gameMode === 'forts';
-    const rows: Array<[string, string]> = [
-      ['Game Mode', isForts ? 'Forts Siege' : 'Classic Skirmish'],
-    ];
+    const modeRow = document.createElement('div');
+    modeRow.className = 'lobby-summary-row';
+    const modeKey = document.createElement('span');
+    modeKey.className = 'lobby-summary-key';
+    modeKey.textContent = 'Game Mode';
+    const modeVal = document.createElement('span');
+    modeVal.className = 'lobby-summary-val';
+    modeVal.textContent = isForts ? 'Forts Siege' : 'Classic Skirmish';
+    modeRow.appendChild(modeKey);
+    modeRow.appendChild(modeVal);
+    summary.appendChild(modeRow);
 
-    if (room.customMapSummary) {
-      rows.push(
-        ['Map Size', MAP_SIZE_PRESETS[room.customMapSummary.mapSize].label],
-        ['Biome', formatBiomeLabel(room.customMapSummary.biome)],
+    if (room.customMapSummary === null && !isForts) {
+      const resolved =
+        cfg.preset === 'country'
+          ? resolveCountryMap(cfg.countryMap, room.teamSlots, cfg.seed)
+          : null;
+      const mapRow = document.createElement('div');
+      mapRow.className = 'lobby-summary-row lobby-summary-row-map';
+
+      const k = document.createElement('span');
+      k.className = 'lobby-summary-key';
+      k.textContent = 'Map';
+
+      const valWrap = document.createElement('div');
+      valWrap.className = 'lobby-summary-val lobby-summary-map-val';
+
+      const summaryText = document.createElement('span');
+      summaryText.textContent = formatMapSummary(
+        cfg.preset,
+        cfg.countryMap,
+        resolved?.countries,
       );
-    } else {
-      rows.push(
-        isForts
-          ? ['Fort Arena', formatFortTemplateLabel(cfg.fortTemplate)]
-          : ['Island Preset', formatPresetLabel(cfg.preset)],
-        ['Map Size', MAP_SIZE_PRESETS[cfg.mapSize].label],
-        ['Biome', formatBiomeLabel(cfg.biome)],
-        ['Island Seed', cfg.seed],
-      );
+      valWrap.appendChild(summaryText);
+
+      if (resolved && resolved.countries.length > 0) {
+        const flagsWrap = document.createElement('div');
+        flagsWrap.className = 'lobby-map-flags';
+        for (const countryId of resolved.countries) {
+          const def = getCountryShapeDef(countryId);
+          const chip = document.createElement('span');
+          chip.className = 'country-mix-chip readonly';
+          chip.dataset.lobbyMapCountry = countryId;
+
+          const flag = document.createElement('img');
+          flag.className = 'country-chip-flag';
+          flag.src = safeMiniFlagUrl(countryId);
+          flag.alt = def.name;
+
+          const name = document.createElement('span');
+          name.className = 'country-mix-name';
+          name.textContent = def.name;
+
+          chip.appendChild(flag);
+          chip.appendChild(name);
+          flagsWrap.appendChild(chip);
+        }
+        valWrap.appendChild(flagsWrap);
+      }
+
+      mapRow.appendChild(k);
+      mapRow.appendChild(valWrap);
+      summary.appendChild(mapRow);
     }
+
+    const rows: Array<[string, string]> = room.customMapSummary
+      ? [
+          ['Map Size', MAP_SIZE_PRESETS[room.customMapSummary.mapSize].label],
+          ['Biome', formatBiomeLabel(room.customMapSummary.biome)],
+        ]
+      : [
+          ...(isForts ? ([['Fort Arena', formatFortTemplateLabel(cfg.fortTemplate)]] as Array<[string, string]>) : []),
+          ['Map Size', MAP_SIZE_PRESETS[cfg.mapSize].label],
+          ['Biome', formatBiomeLabel(cfg.biome)],
+          ['Island Seed', cfg.seed],
+        ];
 
     rows.push(
       ['Turn Timer', `${cfg.turnSeconds}s`],
@@ -1948,6 +2055,38 @@ export class LobbyOverlay {
             );
           });
 
+          pickerGrid.appendChild(pickBtn);
+        }
+
+        for (const entry of this.callbacks.countryLibraryItems?.() ?? []) {
+          const pickBtn = document.createElement('button');
+          pickBtn.type = 'button';
+          pickBtn.className = 'nation-pick-btn nation-pick-custom';
+          pickBtn.disabled = isFull;
+          pickBtn.title = isFull
+            ? `Team full (${cap} max with ${teamCount} teams)`
+            : `Add ${entry.country.name} to ${slot.name}`;
+          // Hidden pictures stay hidden: placeholder instead of the uploaded flag.
+          // (an unregistered custom id resolves to the grey "Unknown" placeholder)
+          const flagUrl = this.showOthersMedia
+            ? assetUrl(entry.country.flag!)
+            : safeMiniFlagUrl('c_hidden');
+          if (flagUrl) {
+            const img = document.createElement('img');
+            img.className = 'nation-pick-flag';
+            img.src = flagUrl;
+            img.alt = entry.country.name;
+            pickBtn.appendChild(img);
+          }
+          const nameSpan = document.createElement('span');
+          nameSpan.className = 'nation-pick-name';
+          nameSpan.textContent = `\u2605 ${entry.country.name}`;
+          pickBtn.appendChild(nameSpan);
+          pickBtn.addEventListener('click', (e) => {
+            blurTarget(e);
+            if (slot.nations.length >= cap) return;
+            this.callbacks.onAddLibraryCountry?.(entry.id);
+          });
           pickerGrid.appendChild(pickBtn);
         }
 

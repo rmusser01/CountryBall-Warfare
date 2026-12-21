@@ -1,4 +1,4 @@
-import { BiomeId, CustomSpawnPin, FortSlotDef, VoxelMaterial } from '../game/Types';
+import { BiomeId, CustomSpawnPin, FortSlotDef, getMapSizePreset, MapSizeId, VoxelMaterial } from '../game/Types';
 import { VoxelGrid } from '../voxel/VoxelGrid';
 import { decodeVoxelsRle, encodeVoxelsRle } from './CustomMapFormat';
 
@@ -8,6 +8,7 @@ export interface EditorSnapshot {
   fortSlots: FortSlotDef[];
   waterLevel: number;
   biome: BiomeId;
+  mapSize: MapSizeId;
 }
 
 export interface EditorHistoryState {
@@ -16,6 +17,7 @@ export interface EditorHistoryState {
   fortSlots?: FortSlotDef[];
   waterLevel: number;
   biome: BiomeId;
+  mapSize: MapSizeId;
 }
 
 export interface HistoryApplyResult {
@@ -25,6 +27,7 @@ export interface HistoryApplyResult {
   fortSlotsChanged: boolean;
   waterChanged: boolean;
   biomeChanged: boolean;
+  sizeChanged: boolean;
 }
 
 type HistoryEntry =
@@ -87,6 +90,7 @@ function emptyResult(): HistoryApplyResult {
     fortSlotsChanged: false,
     waterChanged: false,
     biomeChanged: false,
+    sizeChanged: false,
   };
 }
 
@@ -109,15 +113,20 @@ function applySnapshot(
   state: EditorHistoryState,
   target: EditorSnapshot,
 ): HistoryApplyResult {
-  const raw = state.grid.rawData();
+  const sizeChanged = target.mapSize !== state.mapSize;
+  const p = sizeChanged ? getMapSizePreset(target.mapSize) : null;
+  const nextGrid = p ? new VoxelGrid(p.sizeX, p.sizeY, p.sizeZ) : state.grid;
+  const raw = nextGrid.rawData();
   const decoded = decodeVoxelsRle(target.voxelsRle, raw.length);
   if (decoded === null) {
     return emptyResult();
   }
 
   raw.set(decoded);
-  raw.fill(VoxelMaterial.BEDROCK, 0, state.grid.sizeX * state.grid.sizeZ);
-  state.grid.markAllDirty();
+  raw.fill(VoxelMaterial.BEDROCK, 0, nextGrid.sizeX * nextGrid.sizeZ);
+  nextGrid.markAllDirty();
+  state.grid = nextGrid;
+  state.mapSize = target.mapSize;
 
   const waterChanged = state.waterLevel !== target.waterLevel;
   const biomeChanged = state.biome !== target.biome;
@@ -136,6 +145,7 @@ function applySnapshot(
     fortSlotsChanged,
     waterChanged,
     biomeChanged,
+    sizeChanged,
   };
 }
 
@@ -175,6 +185,7 @@ export class EditorHistory {
       fortSlots: cloneFortSlots(state.fortSlots),
       waterLevel: state.waterLevel,
       biome: state.biome,
+      mapSize: state.mapSize,
     };
   }
 
@@ -221,6 +232,7 @@ export class EditorHistory {
     });
   }
 
+  // ponytail: one step holds two RLE grids (~0.1-0.3 MB on Large, ~25 MB worst case), no dedupe
   pushSnapshot(before: EditorSnapshot, after: EditorSnapshot): void {
     this.pushEntry({
       kind: 'snapshot',
@@ -230,6 +242,7 @@ export class EditorHistory {
         fortSlots: cloneFortSlots(before.fortSlots),
         waterLevel: before.waterLevel,
         biome: before.biome,
+        mapSize: before.mapSize,
       },
       after: {
         voxelsRle: after.voxelsRle,
@@ -237,6 +250,7 @@ export class EditorHistory {
         fortSlots: cloneFortSlots(after.fortSlots),
         waterLevel: after.waterLevel,
         biome: after.biome,
+        mapSize: after.mapSize,
       },
     });
   }
@@ -256,6 +270,7 @@ export class EditorHistory {
           fortSlotsChanged: false,
           waterChanged: false,
           biomeChanged: false,
+          sizeChanged: false,
         };
         break;
       case 'spawns':
@@ -267,6 +282,7 @@ export class EditorHistory {
           fortSlotsChanged: false,
           waterChanged: false,
           biomeChanged: false,
+          sizeChanged: false,
         };
         break;
       case 'fort_slots':
@@ -278,6 +294,7 @@ export class EditorHistory {
           fortSlotsChanged: true,
           waterChanged: false,
           biomeChanged: false,
+          sizeChanged: false,
         };
         break;
       case 'water':
@@ -289,6 +306,7 @@ export class EditorHistory {
           fortSlotsChanged: false,
           waterChanged: true,
           biomeChanged: false,
+          sizeChanged: false,
         };
         break;
       case 'snapshot':
@@ -317,6 +335,7 @@ export class EditorHistory {
           fortSlotsChanged: false,
           waterChanged: false,
           biomeChanged: false,
+          sizeChanged: false,
         };
         break;
       case 'spawns':
@@ -328,6 +347,7 @@ export class EditorHistory {
           fortSlotsChanged: false,
           waterChanged: false,
           biomeChanged: false,
+          sizeChanged: false,
         };
         break;
       case 'fort_slots':
@@ -339,6 +359,7 @@ export class EditorHistory {
           fortSlotsChanged: true,
           waterChanged: false,
           biomeChanged: false,
+          sizeChanged: false,
         };
         break;
       case 'water':
@@ -350,6 +371,7 @@ export class EditorHistory {
           fortSlotsChanged: false,
           waterChanged: true,
           biomeChanged: false,
+          sizeChanged: false,
         };
         break;
       case 'snapshot':

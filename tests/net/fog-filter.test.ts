@@ -40,7 +40,7 @@ function makeFogEngine(fogOfWar = true): MatchEngine {
   const grid = makeFlatIslandGrid(16);
   const config: MatchConfig = {
     seed: 'fog-filter-test',
-    preset: 'archipelago',
+    preset: 'shattered_archipelago',
     biome: 'temperate',
     turnSeconds: 45,
     suddenDeathRound: 0,
@@ -888,7 +888,7 @@ describe('Forts Mode FogFilter redaction', () => {
   function makeFortsEngine(fogOfWar = true): MatchEngine {
     const config: MatchConfig = {
       seed: 'forts-fog-test',
-      preset: 'archipelago',
+      preset: 'shattered_archipelago',
       biome: 'temperate',
       gameMode: 'forts',
       fortTemplate: 'siege_causeway',

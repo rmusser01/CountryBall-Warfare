@@ -40,7 +40,7 @@ function createMockCanvas() {
 function createTestConfig(): MatchConfig {
   return {
     seed: 'effects-test',
-    preset: 'fortress_mesa',
+    preset: 'canyon_mesa',
     biome: 'temperate',
     turnSeconds: 45,
     suddenDeathRound: 8,

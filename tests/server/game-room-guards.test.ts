@@ -3,7 +3,7 @@ import WebSocket from 'ws';
 import { GameRoom } from '../../server/GameRoom';
 import { parseServerMessage, type ServerMessage } from '../../src/net/Protocol';
 import { serializeCustomMap } from '../../src/sim/editor/CustomMapFormat';
-import { VoxelMaterial, type FortSlotDef } from '../../src/sim/game/Types';
+import { DEFAULT_ISLAND_PRESET, VoxelMaterial, type FortSlotDef } from '../../src/sim/game/Types';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 
 class FakeServerSocket {
@@ -132,7 +132,7 @@ function makeFortReadyCustomMapJson(teamCount: 2 | 3 | 4 = 2): string {
 }
 
 describe('GameRoom final-fix guards', () => {
-  it('ignores preset, biome, and mapSize patches in handleUpdateRoomConfig while a custom map is active', () => {
+  it('ignores preset, biome, mapSize, and countryMap patches in handleUpdateRoomConfig while a custom map is active', () => {
     const room = new GameRoom({ roomCode: 'AB23CD' });
     const hostWs = new FakeServerSocket();
     const hostId = room.addHostPlayer(hostWs.asWs(), 'Host');
@@ -148,10 +148,11 @@ describe('GameRoom final-fix guards', () => {
     expect(afterCustom.configSummary.mapSize).toBe('small');
     const prevPreset = afterCustom.configSummary.preset;
 
-    // Attempt to mutate preset, biome, mapSize alongside a valid match rule (turnSeconds)
+    // Attempt to mutate preset, biome, mapSize, and countryMap alongside a valid match rule (turnSeconds)
     room.handleMessage(hostId, {
       type: 'update_room_config',
-      preset: 'fortress_mesa',
+      preset: 'country',
+      countryMap: { layout: 'single', countries: ['japan'] },
       biome: 'desert',
       mapSize: 'large',
       turnSeconds: 60,
@@ -162,25 +163,28 @@ describe('GameRoom final-fix guards', () => {
     );
     const latest = statesAfter[statesAfter.length - 1];
     expect(latest.configSummary.preset).toBe(prevPreset);
+    expect(latest.configSummary.countryMap).toBeUndefined();
     expect(latest.configSummary.biome).toBe('alpine');
     expect(latest.configSummary.mapSize).toBe('small');
     expect(latest.configSummary.turnSeconds).toBe(60);
 
-    // Clearing the custom map allows updating preset/biome/mapSize again
+    // Clearing the custom map allows updating preset/biome/mapSize/countryMap again
     room.handleMessage(hostId, { type: 'set_custom_map', mapJson: null });
     room.handleMessage(hostId, {
       type: 'update_room_config',
-      preset: 'fortress_mesa',
+      preset: 'canyon_mesa',
       biome: 'desert',
       mapSize: 'medium',
+      countryMap: { layout: 'single', countries: ['japan'] },
     });
     const statesCleared = hostWs.sent.filter(
       (m): m is Extract<ServerMessage, { type: 'room_state' }> => m.type === 'room_state',
     );
     const cleared = statesCleared[statesCleared.length - 1];
-    expect(cleared.configSummary.preset).toBe('fortress_mesa');
+    expect(cleared.configSummary.preset).toBe('canyon_mesa');
     expect(cleared.configSummary.biome).toBe('desert');
     expect(cleared.configSummary.mapSize).toBe('medium');
+    expect(cleared.configSummary.countryMap).toEqual({ layout: 'single', countries: ['japan'] });
 
     room.close();
   });
@@ -1061,6 +1065,147 @@ describe('GameRoom Forts Mode integration & authoritative guards', () => {
     expect(reconnInit.config.customFortSlots).toBeUndefined();
     expect('customFortSlots' in reconnInit.config).toBe(false);
     expect(reconnInit.snapshot.forts!.buildings.some((b) => b.slotId === 't0_keep')).toBe(false);
+
+    room.close();
+  });
+});
+
+describe('GameRoom organic & country map config lifecycle', () => {
+  const lastRoomState = (ws: FakeServerSocket) =>
+    ws.sent
+      .filter((m): m is Extract<ServerMessage, { type: 'room_state' }> => m.type === 'room_state')
+      .pop()!;
+
+  it('defaults to DEFAULT_ISLAND_PRESET, auto-initializes countryMap on country switch, preserves across toggles, and deep-clones', () => {
+    const room = new GameRoom({ roomCode: 'CNT234' });
+    const hostWs = new FakeServerSocket();
+    const hostId = room.addHostPlayer(hostWs.asWs(), 'Host');
+
+    expect(lastRoomState(hostWs).configSummary.preset).toBe(DEFAULT_ISLAND_PRESET);
+    expect(lastRoomState(hostWs).configSummary.countryMap).toBeUndefined();
+
+    // Switching to 'country' without countryMap auto-initializes { layout: 'single', countries: ['italy'] }
+    room.handleMessage(hostId, { type: 'update_room_config', preset: 'country' });
+    expect(lastRoomState(hostWs).configSummary.preset).toBe('country');
+    expect(lastRoomState(hostWs).configSummary.countryMap).toEqual({
+      layout: 'single',
+      countries: ['italy'],
+    });
+
+    // Patching with explicit countryMap clones incoming array so external mutation has no effect
+    const incomingCountries: Array<'italy' | 'japan'> = ['italy', 'japan'];
+    room.handleMessage(hostId, {
+      type: 'update_room_config',
+      countryMap: { layout: 'joined', countries: incomingCountries },
+    });
+    incomingCountries.push('italy');
+
+    // Deep-clone check on buildRoomStatePayload()
+    const internal = room as unknown as {
+      buildRoomStatePayload: () => {
+        configSummary: { countryMap?: { layout: string; countries: string[] } };
+      };
+    };
+    const snap1 = internal.buildRoomStatePayload();
+    expect(snap1.configSummary.countryMap).toEqual({
+      layout: 'joined',
+      countries: ['italy', 'japan'],
+    });
+    snap1.configSummary.countryMap!.countries[0] = 'brazil';
+    const snap2 = internal.buildRoomStatePayload();
+    expect(snap2.configSummary.countryMap).toEqual({
+      layout: 'joined',
+      countries: ['italy', 'japan'],
+    });
+
+    // Switching away to a procedural preset preserves countryMap; toggling back restores it
+    room.handleMessage(hostId, { type: 'update_room_config', preset: 'fjord_strait' });
+    expect(lastRoomState(hostWs).configSummary.preset).toBe('fjord_strait');
+    expect(lastRoomState(hostWs).configSummary.countryMap).toEqual({
+      layout: 'joined',
+      countries: ['italy', 'japan'],
+    });
+
+    room.handleMessage(hostId, { type: 'update_room_config', preset: 'country' });
+    expect(lastRoomState(hostWs).configSummary.preset).toBe('country');
+    expect(lastRoomState(hostWs).configSummary.countryMap).toEqual({
+      layout: 'joined',
+      countries: ['italy', 'japan'],
+    });
+
+    room.close();
+  });
+
+  it('broadcasts concrete resolved terrain.countryMap on start_match and rematch with useTeamCountries: true', () => {
+    const room = new GameRoom({ roomCode: 'CTM567' });
+    const hostWs = new FakeServerSocket();
+    const hostId = room.addHostPlayer(hostWs.asWs(), 'Host');
+
+    room.handleMessage(hostId, {
+      type: 'update_room_config',
+      preset: 'country',
+      countryMap: { layout: 'islands', countries: [], useTeamCountries: true },
+      teamSlots: [{ kind: 'human' }, { kind: 'cpu', cpuDifficulty: 'normal' }],
+    });
+    room.handleMessage(hostId, {
+      type: 'update_team_roster',
+      nations: ['japan', 'italy'],
+    });
+
+    room.handleMessage(hostId, { type: 'start_match' });
+
+    const firstInit = hostWs.sent
+      .filter((m): m is Extract<ServerMessage, { type: 'match_init' }> => m.type === 'match_init')
+      .pop()!;
+    expect(firstInit).toBeDefined();
+    expect(firstInit.config.preset).toBe('country');
+    expect(firstInit.config.countryMap).toEqual({
+      layout: 'islands',
+      countries: [],
+      useTeamCountries: true,
+    });
+    expect(firstInit.terrain.kind).toBe('procedural');
+    if (firstInit.terrain.kind === 'procedural') {
+      expect(firstInit.terrain.preset).toBe('country');
+      expect(firstInit.terrain.countryMap).toEqual({
+        layout: 'islands',
+        countries: ['japan', 'france'],
+      });
+    }
+    expect(parseServerMessage(JSON.stringify(firstInit)).ok).toBe(true);
+
+    // Transition to MATCH_OVER, trigger rematch -> LOBBY, change team nation, and start_match again
+    const internal = room as unknown as {
+      transitionToMatchOver: () => void;
+    };
+    internal.transitionToMatchOver();
+    room.handleMessage(hostId, { type: 'rematch' });
+    expect(room.getStatus()).toBe('LOBBY');
+    expect(lastRoomState(hostWs).configSummary.countryMap).toEqual({
+      layout: 'islands',
+      countries: [],
+      useTeamCountries: true,
+    });
+
+    room.handleMessage(hostId, {
+      type: 'update_team_roster',
+      nations: ['brazil', 'mexico'],
+    });
+    room.handleMessage(hostId, { type: 'start_match' });
+
+    const inits = hostWs.sent.filter(
+      (m): m is Extract<ServerMessage, { type: 'match_init' }> => m.type === 'match_init',
+    );
+    expect(inits).toHaveLength(2);
+    const rematchInit = inits[1];
+    expect(rematchInit.terrain.kind).toBe('procedural');
+    if (rematchInit.terrain.kind === 'procedural') {
+      expect(rematchInit.terrain.countryMap).toEqual({
+        layout: 'islands',
+        countries: ['brazil', 'france'],
+      });
+    }
+    expect(parseServerMessage(JSON.stringify(rematchInit)).ok).toBe(true);
 
     room.close();
   });

@@ -162,6 +162,26 @@ describe('EditorRenderer brush cursor & spawn pin visuals', () => {
   });
 });
 
+describe('EditorRenderer Raise column preview', () => {
+  it('shows a column of height 2r standing on the ground', () => {
+    const renderer = new EditorRenderer();
+    renderer.setVisible(true);
+    const at = (shape: 'sphere' | 'cube') =>
+      renderer.updateBrushCursor(true, { x: 30, y: 12, z: 40 }, shape, 3, 'raise', VoxelMaterial.GRASS);
+    const vis = (n: string) => renderer.group.getObjectByName(n)?.visible;
+    const g = renderer.group.getObjectByName('editor-brush-cursor');
+    at('sphere');
+    expect(vis('editor-brush-cylinder')).toBe(true);
+    expect(vis('editor-brush-sphere')).toBe(false);
+    expect(g?.position.y).toBeCloseTo(15, 4);
+    expect(g?.scale.toArray()).toEqual([3, 3, 3]);
+    at('cube');
+    expect(vis('editor-brush-cube')).toBe(true);
+    expect(vis('editor-brush-cylinder')).toBe(false);
+    renderer.dispose();
+  });
+});
+
 describe('DioramaScene dynamic walnut frame water height', () => {
   function createHeadlessDiorama(): DioramaScene {
     const raw = Object.create(DioramaScene.prototype) as Record<string, unknown>;

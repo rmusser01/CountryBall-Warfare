@@ -33,7 +33,7 @@ function onScreen(cam: THREE.PerspectiveCamera, p: { x: number; y: number; z: nu
 function createTestConfig(): MatchConfig {
   return {
     seed: 'camera-test',
-    preset: 'fortress_mesa',
+    preset: 'canyon_mesa',
     biome: 'temperate',
     turnSeconds: 45,
     suddenDeathRound: 8,
@@ -268,7 +268,7 @@ describe('HybridCamera', () => {
     expect(cam.position.distanceTo(new THREE.Vector3(200, 20, 200))).toBeCloseTo(260, 1);
   });
 
-  it('supports editor close zoom (MIN=14), panWorld, and adjustTargetY clamping', () => {
+  it('supports editor close zoom (MIN=14) and panWorld clamping', () => {
     const cam = new HybridCamera();
     const threeCam = new THREE.PerspectiveCamera(44, 16 / 9, 0.15, 600);
     const grid = new VoxelGrid(192, 72, 192);
@@ -277,22 +277,16 @@ describe('HybridCamera', () => {
     cam.recenter({ x: 96, y: 14, z: 96 });
     cam.zoom(-200);
     cam.panWorld(10, -5);
-    cam.adjustTargetY(20);
     cam.update(threeCam, null, grid, 0.016);
-    const dist = threeCam.position.distanceTo(new THREE.Vector3(106, 34, 91));
+    const dist = threeCam.position.distanceTo(new THREE.Vector3(106, 14, 91));
     expect(dist).toBeCloseTo(14, 0);
 
-    // Verify bounds clamping on minDistance [8..40], panWorld [0..boardSize], adjustTargetY [2..sizeY-4]
+    // Verify bounds clamping on minDistance [8..40], panWorld [0..boardSize]
     cam.setMinDistance(2); // clamps to 8
     cam.zoom(-200);
     cam.panWorld(500, -500); // clamps to (192, 0)
-    cam.adjustTargetY(200); // clamps to 72 - 4 = 68
     cam.update(threeCam, null, grid, 0.016);
-    expect(threeCam.position.distanceTo(new THREE.Vector3(192, 68, 0))).toBeCloseTo(8, 1);
-
-    cam.adjustTargetY(-500); // clamps to 2
-    cam.update(threeCam, null, grid, 0.016);
-    expect(threeCam.position.distanceTo(new THREE.Vector3(192, 2, 0))).toBeCloseTo(8, 1);
+    expect(threeCam.position.distanceTo(new THREE.Vector3(192, 14, 0))).toBeCloseTo(8, 1);
   });
 
   it('supports Minecraft Creative Fly mode (seamless transition, 68deg FOV, WASD/Space/Shift flight, look pitch clamp)', () => {
@@ -301,14 +295,13 @@ describe('HybridCamera', () => {
     const grid = new VoxelGrid(128, 64, 128);
     cam.recenter({ x: 64, y: 16, z: 64 });
     cam.update(threeCam, null, grid, 0.016);
-    const orbitPos = threeCam.position.clone();
 
-    // Enter Creative Fly -> starts seamlessly at current camera position with 68° FOV
-    cam.setEditorFlyMode(true, threeCam);
+    // Enter Creative Fly -> starts 6 voxels above the pivot with 68° FOV
+    cam.setEditorFlyMode(true);
     expect(cam.isEditorFlyMode()).toBe(true);
     cam.update(threeCam, null, grid, 0.016);
     expect(threeCam.fov).toBeCloseTo(68, 1);
-    expect(threeCam.position.distanceTo(orbitPos)).toBeLessThan(0.5);
+    expect(cam.getEditorFlyPosition().y).toBeCloseTo(22, 1);
 
     // Move upward (+vertical) and forward across 5 ticks of 0.1s, verify fast speed scales distance
     const startY = cam.getEditorFlyPosition().y;
@@ -328,10 +321,55 @@ describe('HybridCamera', () => {
     expect(lookDir.y).toBeLessThan(1.0);
 
     // Exiting Creative Fly restores default 44° FOV and tabletop orbit
-    cam.setEditorFlyMode(false, threeCam);
+    cam.setEditorFlyMode(false);
     expect(cam.isEditorFlyMode()).toBe(false);
     cam.update(threeCam, null, grid, 0.016);
     expect(threeCam.fov).toBeCloseTo(44, 1);
+  });
+
+  it('fly starts near the ground looking at the pivot', () => {
+    const cam = new HybridCamera();
+    const threeCam = new THREE.PerspectiveCamera(44, 16 / 9, 0.15, 600);
+    const grid = createFlatGrid(14);
+    cam.recenter({ x: 64, y: 15, z: 64 });
+    cam.update(threeCam, null, grid, 0.016);
+    cam.setEditorFlyMode(true, grid);
+    const p = cam.getEditorFlyPosition();
+    expect(p.y).toBeGreaterThanOrEqual(18);
+    expect(p.y).toBeLessThanOrEqual(23);
+    expect(Math.hypot(p.x - 64, p.z - 64)).toBeGreaterThan(11);
+    expect(Math.hypot(p.x - 64, p.z - 64)).toBeLessThan(13);
+    cam.update(threeCam, null, grid, 0.016);
+    const d = new THREE.Vector3();
+    threeCam.getWorldDirection(d);
+    expect(d.y).toBeLessThan(0);
+    expect(d.x * (64 - p.x) + d.z * (64 - p.z)).toBeGreaterThan(0);
+    expect(threeCam.fov).toBeCloseTo(68, 1);
+
+    const tall = createFlatGrid(14);
+    for (let y = 0; y <= 40; y++) tall.set(71, y, 73, VoxelMaterial.ROCK);
+    const cam2 = new HybridCamera();
+    cam2.recenter({ x: 64, y: 15, z: 64 });
+    cam2.update(threeCam, null, tall, 0.016);
+    cam2.setEditorFlyMode(true, tall);
+    expect(cam2.getEditorFlyPosition().y).toBeGreaterThanOrEqual(44);
+  });
+
+  it('orbit view round-trips', () => {
+    const cam = new HybridCamera();
+    const threeCam = new THREE.PerspectiveCamera(44, 16 / 9, 0.15, 600);
+    const grid = createFlatGrid(14);
+    cam.recenter({ x: 50, y: 15, z: 70 });
+    cam.orbit(100, 50);
+    cam.zoom(-20);
+    cam.update(threeCam, null, grid, 0.016);
+    const a = threeCam.position.clone();
+    const v = cam.getOrbitView();
+    cam.resetOrbit();
+    cam.recenter({ x: 10, y: 15, z: 10 });
+    cam.setOrbitView(v);
+    cam.update(threeCam, null, grid, 0.016);
+    expect(threeCam.position.distanceTo(a)).toBeLessThan(1e-6);
   });
 
   it('tracks active hazard centroid during RESOLVING when no projectiles remain and respects fog visibility', () => {
@@ -800,6 +838,100 @@ describe('HybridCamera', () => {
         hybrid.update(cam, engine, grid, 1 / 60);
       }
       expect(cam.position.distanceTo(held)).toBeLessThan(0.01);
+    });
+  });
+
+  describe('editor orbit', () => {
+    const setup = () => {
+      const cam = new HybridCamera();
+      const three = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+      return { cam, three, grid: createFlatGrid(14) };
+    };
+
+    it('followGround eases target.y toward the ground, or water outside the land', () => {
+      const { cam, grid } = setup();
+      cam.recenter({ x: 64, y: 40, z: 64 });
+      cam.followGround(grid, 6, 1 / 60);
+      expect(Math.abs(cam.getTarget().y - 40)).toBeLessThan(3);
+      for (let i = 0; i < 120; i++) cam.followGround(grid, 6, 1 / 60);
+      expect(cam.getTarget().y).toBeCloseTo(15, 0);
+      cam.recenter({ x: 5, y: 40, z: 5 });
+      for (let i = 0; i < 300; i++) cam.followGround(grid, 6, 1 / 60);
+      expect(cam.getTarget().y).toBeCloseTo(6, 1);
+    });
+
+    it('zoomToward keeps the focus fixed on screen, clamps, and ignores a null focus pivot move', () => {
+      const { cam, three, grid } = setup();
+      cam.recenter({ x: 64, y: 15, z: 64 });
+      cam.update(three, null, grid, 0);
+      const focus = { x: 80, y: 15, z: 70 };
+      const p0 = onScreen(three, focus);
+      cam.zoomToward(0.5, focus);
+      cam.update(three, null, grid, 0);
+      const p1 = onScreen(three, focus);
+      expect(Math.abs(p1.x - p0.x)).toBeLessThan(1e-3);
+      expect(Math.abs(p1.y - p0.y)).toBeLessThan(1e-3);
+      const t = cam.getTarget();
+      expect(three.position.distanceTo(new THREE.Vector3(t.x, t.y, t.z))).toBeCloseTo(36, 3);
+
+      cam.zoomToward(0.5, null);
+      expect(cam.getTarget()).toEqual(t);
+      cam.zoomToward(Number.NaN, focus);
+      expect(cam.getTarget()).toEqual(t);
+      cam.zoomToward(0.001, focus);
+      cam.update(three, null, grid, 0);
+      const t2 = cam.getTarget();
+      expect(three.position.distanceTo(new THREE.Vector3(t2.x, t2.y, t2.z))).toBeCloseTo(22, 3);
+    });
+
+    it('zoomToward clamps the pivot height like setOrbitView', () => {
+      const { cam, grid } = setup();
+      cam.recenter({ x: 64, y: 15, z: 64 });
+      cam.zoomToward(0.5, { x: 64, y: 500, z: 64 });
+      expect(cam.getTarget().y).toBeLessThanOrEqual(Math.max(8, grid.sizeY - 8));
+      cam.zoomToward(0.5, { x: 64, y: -100, z: 64 });
+      expect(cam.getTarget().y).toBeGreaterThanOrEqual(2);
+    });
+
+    it('panByInput moves max(8, 0.65*distance) units per second along the heading', () => {
+      const { cam, three, grid } = setup();
+      const moved = (fn: () => void) => {
+        const a = cam.getTarget();
+        fn();
+        const b = cam.getTarget();
+        return Math.hypot(b.x - a.x, b.z - a.z);
+      };
+      cam.recenter({ x: 64, y: 15, z: 64 });
+      cam.update(three, null, grid, 0);
+      expect(moved(() => cam.panByInput(1, 0, 0.1))).toBeCloseTo(4.68, 2);
+      cam.zoom(-36);
+      expect(moved(() => cam.panByInput(1, 0, 0.1))).toBeCloseTo(2.34, 2);
+      cam.setMinDistance(8);
+      cam.zoom(-100);
+      expect(moved(() => cam.panByInput(1, 0, 0.1))).toBeCloseTo(0.8, 2);
+    });
+
+    it('eases the lift over hills, never inside terrain', () => {
+      const { cam, three, grid } = setup();
+      for (let x = 0; x < grid.sizeX; x++)
+        for (let z = 100; z < grid.sizeZ; z++)
+          for (let y = 0; y <= 34; y++) grid.set(x, y, z, VoxelMaterial.ROCK);
+      cam.zoom(-50);
+      cam.orbit(0, -1000);
+      const step = () => {
+        cam.update(three, null, grid, 0.016);
+        expect(grid.isSolid(three.position.x, three.position.y, three.position.z)).toBe(false);
+      };
+      cam.recenter({ x: 40, y: 16, z: 79 });
+      for (let i = 0; i < 10; i++) step();
+      expect(three.position.y).toBeGreaterThan(21);
+      for (let i = 0; i < 60; i++) step();
+      cam.recenter({ x: 40, y: 16, z: 60 });
+      step();
+      const raw = 16 + Math.sin(0.18) * 22;
+      expect(three.position.y).toBeGreaterThan(raw + 10);
+      for (let i = 0; i < 125; i++) step();
+      expect(Math.abs(three.position.y - raw)).toBeLessThan(0.5);
     });
   });
 

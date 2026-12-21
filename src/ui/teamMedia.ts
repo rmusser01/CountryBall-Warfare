@@ -1,6 +1,6 @@
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
 import { assetUrl } from '../net/TeamLibraryFormat';
-import type { TeamConfig } from '../sim/game/Types';
+import type { CustomCountry, TeamConfig } from '../sim/game/Types';
 
 export function safeMiniFlagUrl(nationId: string): string {
   try {
@@ -22,6 +22,24 @@ export function visibleMedia(
     const { media: _media, ...rest } = t;
     return rest;
   });
+}
+
+/** Online "hide others' pictures": custom countries only other teams use lose their flag. */
+export function visibleCustomNations(
+  teams: readonly TeamConfig[],
+  custom: Record<string, CustomCountry> | undefined,
+  ownTeamIndex: number | null,
+  showOthers: boolean,
+): Record<string, CustomCountry> | undefined {
+  if (!custom || showOthers || ownTeamIndex === null) return custom;
+  const own = new Set(teams[ownTeamIndex]?.nations ?? []);
+  return Object.fromEntries(
+    Object.entries(custom).map(([id, c]) => {
+      if (own.has(id) || !c.flag) return [id, c];
+      const { flag: _flag, ...rest } = c;
+      return [id, rest];
+    }),
+  );
 }
 
 /**

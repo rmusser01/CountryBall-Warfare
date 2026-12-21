@@ -516,7 +516,13 @@ export class EditorRenderer {
     }
 
     const effectiveShape: BrushShape =
-      tool === 'tunnel' || tool === 'spawn' ? 'cylinder' : shape;
+      tool === 'tunnel' || tool === 'spawn'
+        ? 'cylinder'
+        : tool === 'raise'
+          ? shape === 'cube'
+            ? 'cube'
+            : 'cylinder'
+          : shape;
 
     this.brushRigs.sphere.group.visible = effectiveShape === 'sphere';
     this.brushRigs.cube.group.visible = effectiveShape === 'cube';
@@ -550,6 +556,10 @@ export class EditorRenderer {
     if (tool === 'flatten') {
       this.brushGroup.position.set(pos.x, pos.y, pos.z);
       this.brushGroup.scale.set(r, Math.max(0.35, Math.min(0.6, r * 0.2)), r);
+    } else if (tool === 'raise') {
+      // Column of height 2r standing on the ground (rigs are centred, 2 units tall at scale 1).
+      this.brushGroup.position.set(pos.x, pos.y + r, pos.z);
+      this.brushGroup.scale.set(r, r, r);
     } else if (tool === 'spawn') {
       this.brushGroup.position.set(pos.x, pos.y + 0.35, pos.z);
       this.brushGroup.scale.set(0.85, 0.35, 0.85);

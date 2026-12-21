@@ -5,14 +5,13 @@ import {
   GRID_X,
   GRID_Z,
   INITIAL_WATER_LEVEL,
-  IslandPreset,
+  PROCEDURAL_PRESETS,
   VoxelMaterial,
 } from '../../src/sim/game/Types';
 import { createNoise2D, createNoise3D, createRng, hashSeed } from '../../src/sim/voxel/Prng';
 import { generateIsland } from '../../src/sim/voxel/IslandGenerator';
 import { findSpawnPoints } from '../../src/sim/voxel/SpawnValidator';
 
-const PRESETS: IslandPreset[] = ['archipelago', 'twin_peaks', 'atoll', 'fortress_mesa'];
 const BIOMES: BiomeId[] = ['temperate', 'alpine', 'desert', 'volcanic'];
 
 describe('Prng & Noise', () => {
@@ -69,9 +68,19 @@ describe('IslandGenerator & SpawnValidator', () => {
     const gridA = new VoxelGrid();
     const gridB = new VoxelGrid();
 
-    generateIsland(gridA, { seed: 'deterministic-island', preset: 'archipelago', biome: 'temperate' });
-    generateIsland(gridB, { seed: 'deterministic-island', preset: 'archipelago', biome: 'temperate' });
+    const resA = generateIsland(gridA, {
+      seed: 'deterministic-island',
+      preset: 'shattered_archipelago',
+      biome: 'temperate',
+    });
+    const resB = generateIsland(gridB, {
+      seed: 'deterministic-island',
+      preset: 'shattered_archipelago',
+      biome: 'temperate',
+    });
 
+    expect(resA.countryOwnerMask).toBeNull();
+    expect(resB.countryOwnerMask).toBeNull();
     expect(arraysEqual(gridA.rawData(), gridB.rawData())).toBe(true);
     expect(gridA.drainDirtyChunks()).toHaveLength(64);
   });
@@ -80,61 +89,67 @@ describe('IslandGenerator & SpawnValidator', () => {
     const gridA = new VoxelGrid();
     const gridB = new VoxelGrid();
 
-    generateIsland(gridA, { seed: 'seed-one', preset: 'twin_peaks', biome: 'alpine' });
-    generateIsland(gridB, { seed: 'seed-two', preset: 'twin_peaks', biome: 'alpine' });
+    generateIsland(gridA, { seed: 'seed-one', preset: 'fjord_strait', biome: 'alpine' });
+    generateIsland(gridB, { seed: 'seed-two', preset: 'fjord_strait', biome: 'alpine' });
 
     expect(arraysEqual(gridA.rawData(), gridB.rawData())).toBe(false);
   });
 
-  it('keeps border margins underwater and finds 12 valid dry well-spaced spawns across all 16 preset x biome pairs', () => {
-    for (const preset of PRESETS) {
-      for (const biome of BIOMES) {
-        const grid = new VoxelGrid();
-        const seed = `combo-${preset}-${biome}`;
-        generateIsland(grid, { seed, preset, biome });
+  it(
+    'keeps border margins underwater and finds 12 valid dry well-spaced spawns across all 20 procedural preset x biome pairs',
+    () => {
+      expect(PROCEDURAL_PRESETS).toHaveLength(5);
+      for (const preset of PROCEDURAL_PRESETS) {
+        for (const biome of BIOMES) {
+          const grid = new VoxelGrid();
+          const seed = `combo-${preset}-${biome}`;
+          const result = generateIsland(grid, { seed, preset, biome });
+          expect(result.countryOwnerMask).toBeNull();
 
-        // Check y=0 bedrock and border underwater invariant across outer rim
-        const sampleCoords = [2, 5, 122, 125];
-        for (const bx of sampleCoords) {
-          for (let z = 0; z < GRID_Z; z += 4) {
-            expect(grid.get(bx, 0, z)).toBe(VoxelMaterial.BEDROCK);
-            expect(grid.getSurfaceY(bx, z)).toBeLessThan(INITIAL_WATER_LEVEL);
+          // Check y=0 bedrock and border underwater invariant across outer rim
+          const sampleCoords = [2, 5, 122, 125];
+          for (const bx of sampleCoords) {
+            for (let z = 0; z < GRID_Z; z += 4) {
+              expect(grid.get(bx, 0, z)).toBe(VoxelMaterial.BEDROCK);
+              expect(grid.getSurfaceY(bx, z)).toBeLessThan(INITIAL_WATER_LEVEL);
+            }
           }
-        }
-        for (const bz of sampleCoords) {
-          for (let x = 0; x < GRID_X; x += 4) {
-            expect(grid.get(x, 0, bz)).toBe(VoxelMaterial.BEDROCK);
-            expect(grid.getSurfaceY(x, bz)).toBeLessThan(INITIAL_WATER_LEVEL);
+          for (const bz of sampleCoords) {
+            for (let x = 0; x < GRID_X; x += 4) {
+              expect(grid.get(x, 0, bz)).toBe(VoxelMaterial.BEDROCK);
+              expect(grid.getSurfaceY(x, bz)).toBeLessThan(INITIAL_WATER_LEVEL);
+            }
           }
-        }
 
-        const spawns = findSpawnPoints(grid, 12, INITIAL_WATER_LEVEL, createRng(`${seed}-spawn`));
-        expect(spawns).toHaveLength(12);
+          const spawns = findSpawnPoints(grid, 12, INITIAL_WATER_LEVEL, createRng(`${seed}-spawn`));
+          expect(spawns).toHaveLength(12);
 
-        for (const p of spawns) {
-          const gx = Math.floor(p.x);
-          const gy = Math.floor(p.y);
-          const gz = Math.floor(p.z);
+          for (const p of spawns) {
+            const gx = Math.floor(p.x);
+            const gy = Math.floor(p.y);
+            const gz = Math.floor(p.z);
 
-          expect(gy - 1).toBeGreaterThanOrEqual(INITIAL_WATER_LEVEL + 1);
-          expect(grid.isSolid(gx, gy - 1, gz)).toBe(true);
-          expect(grid.get(gx, gy, gz)).toBe(VoxelMaterial.AIR);
-          expect(grid.get(gx, gy + 1, gz)).toBe(VoxelMaterial.AIR);
-          expect(grid.get(gx, gy + 2, gz)).toBe(VoxelMaterial.AIR);
-        }
-
-        // Verify spawns are distinct & reasonably spaced apart
-        let minPairDist = Infinity;
-        for (let i = 0; i < spawns.length; i++) {
-          for (let j = i + 1; j < spawns.length; j++) {
-            const d = Math.hypot(spawns[i].x - spawns[j].x, spawns[i].z - spawns[j].z);
-            if (d < minPairDist) minPairDist = d;
+            expect(gy - 1).toBeGreaterThanOrEqual(INITIAL_WATER_LEVEL + 1);
+            expect(grid.isSolid(gx, gy - 1, gz)).toBe(true);
+            expect(grid.get(gx, gy, gz)).toBe(VoxelMaterial.AIR);
+            expect(grid.get(gx, gy + 1, gz)).toBe(VoxelMaterial.AIR);
+            expect(grid.get(gx, gy + 2, gz)).toBe(VoxelMaterial.AIR);
           }
+
+          // Verify spawns are distinct & reasonably spaced apart
+          let minPairDist = Infinity;
+          for (let i = 0; i < spawns.length; i++) {
+            for (let j = i + 1; j < spawns.length; j++) {
+              const d = Math.hypot(spawns[i].x - spawns[j].x, spawns[i].z - spawns[j].z);
+              if (d < minPairDist) minPairDist = d;
+            }
+          }
+          expect(minPairDist).toBeGreaterThan(4);
         }
-        expect(minPairDist).toBeGreaterThan(4);
       }
-    }
-  });
+    },
+    15_000,
+  );
 
   it('uses graceful fallback when strict 3x3 flat pads are scarce', () => {
     const grid = new VoxelGrid();

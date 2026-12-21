@@ -19,7 +19,7 @@ import { VoxelGrid, hasRoofOverhead } from '../../src/sim/voxel/VoxelGrid';
 function makeConfig(mapSize?: MapSizeId): MatchConfig {
   return {
     seed: 'scale-test-42',
-    preset: 'archipelago',
+    preset: 'shattered_archipelago',
     biome: 'temperate',
     mapSize,
     turnSeconds: 45,
@@ -52,28 +52,30 @@ describe('Dynamic multi-size maps', () => {
   });
 
   // Retries + widened budget keep this stable under parallel full-suite load while still catching pathological slowness.
-  it('generates Large 256×80×256 islands quickly with dry land and underwater borders', { retry: 2 }, () => {
+  it('generates Large 256×80×256 islands quickly with dry land and underwater borders for fjord_strait and 4-country joined mix', { retry: 2 }, () => {
     const p = MAP_SIZE_PRESETS.large;
-    const grid = new VoxelGrid(p.sizeX, p.sizeY, p.sizeZ);
+
+    // 1. Procedural fjord_strait on Large 256x80x256
+    const procGrid = new VoxelGrid(p.sizeX, p.sizeY, p.sizeZ);
     const t0 = performance.now();
-    generateIsland(grid, {
+    generateIsland(procGrid, {
       seed: 'large-perf',
-      preset: 'twin_peaks',
+      preset: 'fjord_strait',
       biome: 'alpine',
       waterLevel: p.initialWaterLevel,
     });
-    const elapsedMs = performance.now() - t0;
-    expect(elapsedMs).toBeLessThan(1000);
+    const procElapsedMs = performance.now() - t0;
+    expect(procElapsedMs).toBeLessThan(1000);
 
     // Border must be submerged below waterLevel
-    expect(grid.getSurfaceY(2, 128)).toBeLessThan(p.initialWaterLevel);
-    expect(grid.getSurfaceY(253, 128)).toBeLessThan(p.initialWaterLevel);
+    expect(procGrid.getSurfaceY(2, 128)).toBeLessThan(p.initialWaterLevel);
+    expect(procGrid.getSurfaceY(253, 128)).toBeLessThan(p.initialWaterLevel);
 
     // Dry land spans into the far half (x >= 128) of the 256×256 map
     let hasFarDryLand = false;
     for (let z = 32; z < p.sizeZ - 32 && !hasFarDryLand; z += 4) {
       for (let x = 140; x < p.sizeX - 32; x += 4) {
-        if (grid.getSurfaceY(x, z) > p.initialWaterLevel + 2) {
+        if (procGrid.getSurfaceY(x, z) > p.initialWaterLevel + 2) {
           hasFarDryLand = true;
           break;
         }
@@ -82,16 +84,60 @@ describe('Dynamic multi-size maps', () => {
     expect(hasFarDryLand).toBe(true);
 
     // SpawnValidator finds well-spaced dry points within tactical spread cap
-    const spawns = findSpawnPoints(grid, 4, p.initialWaterLevel, createRng('spawns'));
-    expect(spawns).toHaveLength(4);
-    for (const sp of spawns) {
+    const procSpawns = findSpawnPoints(procGrid, 12, p.initialWaterLevel, createRng('spawns'));
+    expect(procSpawns).toHaveLength(12);
+    for (const sp of procSpawns) {
       expect(sp.y).toBeGreaterThan(p.initialWaterLevel + 1);
       expect(sp.x).toBeGreaterThan(10);
       expect(sp.x).toBeLessThan(p.sizeX - 10);
     }
-    for (let i = 1; i < spawns.length; i++) {
-      const distToAnchor = Math.hypot(spawns[i].x - spawns[0].x, spawns[i].z - spawns[0].z);
+    for (let i = 1; i < procSpawns.length; i++) {
+      const distToAnchor = Math.hypot(procSpawns[i].x - procSpawns[0].x, procSpawns[i].z - procSpawns[0].z);
       expect(distToAnchor).toBeLessThanOrEqual(165.5);
+    }
+
+    // 2. 4-country joined mix on Large 256x80x256
+    const countryGrid = new VoxelGrid(p.sizeX, p.sizeY, p.sizeZ);
+    const t1 = performance.now();
+    const countryRes = generateIsland(countryGrid, {
+      seed: 'large-country-perf',
+      preset: 'country',
+      biome: 'temperate',
+      waterLevel: p.initialWaterLevel,
+      countryMap: {
+        layout: 'joined',
+        countries: ['italy', 'japan', 'uk', 'france'],
+      },
+    });
+    const countryElapsedMs = performance.now() - t1;
+    expect(countryElapsedMs).toBeLessThan(1000);
+    expect(countryRes.countryOwnerMask).not.toBeNull();
+
+    // Borders submerged & bedrock intact
+    expect(countryGrid.get(2, 0, 128)).toBe(VoxelMaterial.BEDROCK);
+    expect(countryGrid.getSurfaceY(2, 128)).toBeLessThan(p.initialWaterLevel);
+    expect(countryGrid.getSurfaceY(253, 128)).toBeLessThan(p.initialWaterLevel);
+    expect(countryGrid.getSurfaceY(128, 2)).toBeLessThan(p.initialWaterLevel);
+    expect(countryGrid.getSurfaceY(128, 253)).toBeLessThan(p.initialWaterLevel);
+
+    // Dry land & 12 valid spawns
+    let hasCountryFarDryLand = false;
+    for (let z = 32; z < p.sizeZ - 32 && !hasCountryFarDryLand; z += 4) {
+      for (let x = 140; x < p.sizeX - 32; x += 4) {
+        if (countryGrid.getSurfaceY(x, z) > p.initialWaterLevel + 2) {
+          hasCountryFarDryLand = true;
+          break;
+        }
+      }
+    }
+    expect(hasCountryFarDryLand).toBe(true);
+
+    const countrySpawns = findSpawnPoints(countryGrid, 12, p.initialWaterLevel, createRng('country-spawns'));
+    expect(countrySpawns).toHaveLength(12);
+    for (const sp of countrySpawns) {
+      expect(sp.y).toBeGreaterThan(p.initialWaterLevel + 1);
+      expect(sp.x).toBeGreaterThan(10);
+      expect(sp.x).toBeLessThan(p.sizeX - 10);
     }
   });
 

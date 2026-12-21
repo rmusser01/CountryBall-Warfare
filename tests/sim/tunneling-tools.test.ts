@@ -36,7 +36,7 @@ function makeSolidHillGrid(): VoxelGrid {
 function makeConfig(fogOfWar = false): MatchConfig {
   return {
     seed: 'tunnel-1',
-    preset: 'archipelago',
+    preset: 'shattered_archipelago',
     biome: 'temperate',
     turnSeconds: 45,
     suddenDeathRound: 0,

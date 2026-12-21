@@ -1,0 +1,73 @@
+import type { EditorToolId } from '../sim/editor/VoxelBrush';
+
+export const EDITOR_TOOL_KEYS: readonly EditorToolId[] = [
+  'add',
+  'carve',
+  'tunnel',
+  'paint',
+  'raise',
+  'flatten',
+  'spawn',
+  'fort_keep',
+  'fort_slot',
+  'fort_bridge',
+];
+
+export type EditorKeyAction =
+  | { kind: 'tool'; tool: EditorToolId }
+  | { kind: 'material'; step: 1 | -1 }
+  | { kind: 'radius'; step: 1 | -1 }
+  | { kind: 'pick' }
+  | { kind: 'xray' }
+  | { kind: 'mirrorX' }
+  | { kind: 'deletePin' }
+  | { kind: 'home' }
+  | { kind: 'toggleFly' }
+  | { kind: 'fastFly' };
+
+/** One layout for both camera modes (mode-only keys like WASD/Space are handled elsewhere). */
+export function editorKeyAction(code: string): EditorKeyAction | null {
+  const m = /^Digit([0-9])$/.exec(code);
+  if (m) {
+    const digit = Number(m[1]);
+    const idx = digit === 0 ? 9 : digit - 1;
+    return { kind: 'tool', tool: EDITOR_TOOL_KEYS[idx] };
+  }
+  switch (code) {
+    case 'KeyQ':
+      return { kind: 'material', step: -1 };
+    case 'KeyE':
+      return { kind: 'material', step: 1 };
+    case 'BracketLeft':
+      return { kind: 'radius', step: -1 };
+    case 'BracketRight':
+      return { kind: 'radius', step: 1 };
+    case 'KeyP':
+      return { kind: 'pick' };
+    case 'KeyX':
+      return { kind: 'xray' };
+    case 'KeyM':
+      return { kind: 'mirrorX' };
+    case 'Delete':
+    case 'Backspace':
+      return { kind: 'deletePin' };
+    case 'KeyH':
+      return { kind: 'home' };
+    case 'KeyV':
+      return { kind: 'toggleFly' };
+    case 'KeyF':
+      return { kind: 'fastFly' };
+    default:
+      return null;
+  }
+}
+
+export function editorControlsHint(fly: boolean, isFortTool = false): string {
+  if (fly) {
+    return '1–7 Tools · 8–0 Forts · Q/E Material · [ ] Size · WASD Fly · W×2 Sprint · Space/Shift Up/Down · F Fast · Wheel Forward/Back · LMB Break · RMB Place · MMB/P Pick · X X-ray · Del Pin · H Home · V Orbit · Esc Cursor · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
+  }
+  if (isFortTool) {
+    return 'LMB Place/Toggle · 8 Keep · 9 Slot · 0 Bridge · M Mirror X · Esc Cancel Bridge · RMB Orbit · MMB/Shift+Drag Pan · WASD Pan · Wheel Zoom · H Home · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
+  }
+  return '1–7 Tools · 8–0 Forts · Q/E Material · [ ] Size · LMB Sculpt · RMB Orbit · MMB/Shift+Drag Pan · WASD Pan · Wheel Zoom · P Pick · X X-ray · Del Pin · H Home · V Fly · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
+}

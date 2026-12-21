@@ -31,7 +31,7 @@ const IDLE_INPUT: PlayerInput = {
 function makeFortsConfig(overrides: Partial<MatchConfig> = {}): MatchConfig {
   return {
     seed: 'forts-engine-seed-1',
-    preset: 'archipelago',
+    preset: 'shattered_archipelago',
     biome: 'temperate',
     gameMode: 'forts',
     fortTemplate: 'twin_citadels',

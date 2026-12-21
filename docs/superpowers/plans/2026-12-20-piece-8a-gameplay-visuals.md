@@ -57,11 +57,15 @@ Both run unchanged on the authoritative server. They reach online clients throug
 
 **R1 — TASK-6 line of sight: raise the orbit pitch.**
 - **Decided:**
-  - Each frame, find the smallest extra pitch, in steps of `SIGHT_PITCH_STEP = 0.1` rad from the user's pitch up to `MAX_PITCH` (1.38), at which a `raycastVoxels` ray reaches the unshaken orbit eye unblocked. The ray runs from the ball top, `pos.y + SIGHT_BALL_TOP` (1.0), to the eye.
+  - Each frame, find the smallest extra pitch, in steps of `SIGHT_PITCH_STEP = 0.1` rad from the user's pitch up to `MAX_PITCH` (1.38), at which a `raycastVoxels` ray reaches the unshaken eye unblocked.
+    - The eye is the ball's own orbit eye: ball + the orbit offsets at the current yaw, pitch and distance. It is not the eased `target`, so the turn-change pan (TURN_INTRO) doesn't flicker the lift.
+    - The ray runs from the ball top, `pos.y + SIGHT_BALL_TOP` (1.0), to the eye.
   - The extra pitch eases in like `orbitLift`: 12/s up, 4/s down.
   - It is 0 when no pitch clears; roofs are left to the existing cutaway.
-  - It applies only while Tabletop is following (`activeVisibleToViewer && !userControlledThisTurn`). A ball hidden in fog never moves the camera, so nothing leaks, and a pan is respected.
-  - `orbitLift` still runs afterwards, on the raised eye.
+  - The search and the easing run only in the Tabletop branch, just before its `applyOrbitTransform` call. There, `want` is the search result while following (`activeVisibleToViewer && active && !userControlledThisTurn`), and 0 otherwise.
+    - The action and critter cams don't touch `sightLift`. They hold the current lift, so the view doesn't bob down on every shot and back up in RETREAT.
+    - A ball hidden in fog never moves the camera, so nothing leaks, and a pan is respected.
+  - `applyOrbitTransform` always uses `min(MAX_PITCH, pitch + sightLift)` and gets no new parameter, so the editor path is unchanged. `orbitLift` still runs afterwards, on the raised eye.
 - **Why:**
   - Distance (user zoom), yaw and target stay untouched, so follow-after-rotate is unchanged.
   - The search depends only on the target, the view and the voxels, never on its own eased output, so a resting ball cannot jitter.
@@ -90,7 +94,8 @@ Both run unchanged on the authoritative server. They reach online clients throug
     - Each puff gets a drift timer equal to `cloud.life` at spawn.
     - While the timer runs, the puff moves with the undamped `wind × GAS_WIND_DRIFT_FACTOR` (0.12).
     - The ±0.12 jitter keeps its 0.3/s drag.
-  - **Effect:** drift overshoot after the cloud stops goes from up to 0.26 (measured) to 0. Leftover jitter travel is at most 0.104/s, inside the unchanged `GAS_HAZE_INSET` (1.5).
+  - **Effect:** drift overshoot after the cloud stops goes from up to 0.26 (measured) to 0. Leftover jitter travel is at most about 0.23 over a puff's 2.8 s life (≤ 0.104 in the first second), inside the unchanged `GAS_HAZE_INSET` (1.5).
+  - **Accepted:** lip samples clamp to the edge, so up to a third of the flame samples sit on a one-voxel strip. If the browser check shows a wall of fire, jitter the lip point inward by up to 0.3.
   - **Rejected:** raising `GAS_HAZE_INSET`. It shrinks the haze for all 4 turns to fix a 1 s glitch, and it doesn't bound a wind-10 overshoot (about 0.8).
 
 **R4 — TASK-9 #1 (owner 2A).**
@@ -109,9 +114,12 @@ Both run unchanged on the authoritative server. They reach online clients throug
   - After `spreadAlongEdge`, push each arrow perpendicular to its edge, past any panel its 56×68 px box overlaps. Repeat up to `panels.length` times, and keep the box on screen.
 - **Why:** panels change size. The team panel can be up to `100vh − 200` tall, and there are also the arsenal drawer and the controls legend.
 - **Rejected:** a fixed inset. The left side would need about 260 px.
+- **Cost:** `matchHud.update` writes the DOM and `panelRects()` then reads it, forcing one reflow per frame for the rest of a turn after a scan. It gets a `ponytail:` comment: cache the rects every N frames if it ever profiles hot.
 
 **R6 — TASK-10 #1.**
-- **Decided:** each grave keeps the set of viewer teams that have seen its current spot. It is visible when the viewer is `null` or is in the set.
+- **Decided:** each grave keeps the set of viewer teams that have seen its spot. It is visible when the viewer is `null` or is in the set.
+  - The set starts with the team that was viewing when the grave was added, because every `add` call runs only after that viewer saw the death (your own team's deaths always show). Without this, a lone ball's grave would vanish for its own team, since dead balls give no vision, and the ghost would thud from nothing.
+  - **Accepted:** a knocked grave keeps its set, so a team that saw the old spot sees it at the new one.
 - **Rejected:** rebuilding graves when the viewer changes. That loses graves a team saw earlier.
 
 **R7 — TASK-10 #2.**
@@ -128,6 +136,7 @@ Both run unchanged on the authoritative server. They reach online clients throug
   - Up close, the plate keeps its 4.8×1.8 world size.
   - The scale is `k = max(1, 40·2d·tan(fov/2) / (max(1, viewportPx)·1.8))`.
   - The sprite is anchored at its bottom (`center (0.5, 0)`), so it grows upward, away from the ball.
+  - **Accepted:** zoomed out, plates of balls closer than about 12 units overlap, and above k ≈ 1.2 a speech bubble (HTML, on top) covers the plate's top.
 - **Rejected:**
   - `sizeAttenuation: false`: a constant pixel size, which loses the world scale up close.
   - HTML labels: a new DOM layer per ball.
@@ -225,18 +234,31 @@ it('3rd and 4th team presets field the ten new countries within the caps', () =>
   In `game-room-countries.test.ts`, using the file's existing `setup(second, slots)` helper:
 ```ts
 it('lobby teams 3 and 4 default to the new-country presets (owner 2A)', () => {
-  const { state } = setup('cpu', 4);
+  const { room, state } = setup('cpu', 4);
   expect(state().teamSlots[2].nations).toEqual(['spain', 'netherlands', 'switzerland', 'greece', 'turkey']);
   expect(state().teamSlots[3].nations).toEqual(['mexico', 'egypt', 'india', 'australia', 'south_korea']);
   expect(state().teamSlots[0].nations).toEqual(['poland', 'usa', 'uk']);
+  room.close();
 });
 ```
 - [ ] **Step 2: Run it.** Run `npx vitest run tests/ui/ui-overlays.test.ts tests/server/game-room-countries.test.ts --testTimeout=60000`. Expected failures:
   - `t[2].nations` is `['france','japan','kazakhstan']`;
   - the lobby's slot 2 is `['italy','brazil','canada']`.
+
+  Also add to `team identity`:
+```ts
+it('adding a team after removing Coalition brings Coalition back, not a second Entente', () => {
+  const { parent, setup } = mk();
+  add(parent); add(parent);
+  removeTeam(parent, 2); // the test file's existing remove helper; use the Coalition card's remove button if it has none
+  add(parent);
+  expect(setup.getCurrentConfig().teams.map((t) => t.name).slice(2).sort()).toEqual(['Coalition', 'Entente']);
+});
+```
 - [ ] **Step 3: Implement.**
   - Add `EXTRA_TEAM_NATIONS` to `TeamRules.ts`.
-  - Point `EXTRA_TEAM_TEMPLATES` and `DEFAULT_TEAM_NATIONS` rows 2 and 3 at it, per the Interfaces block. The modulo index in `addTeam` (about line 937) still works with length 2.
+  - Point `EXTRA_TEAM_TEMPLATES` and `DEFAULT_TEAM_NATIONS` rows 2 and 3 at it, per the Interfaces block.
+  - In `addTeam` (about line 936), replace the modulo pick with the first unused preset: `EXTRA_TEAM_TEMPLATES.find((t) => !this.teams.some((x) => x.name === t.name)) ?? EXTRA_TEAM_TEMPLATES[0]`.
   - In the crowding test, change `grow(parent, 2, 3)` to `grow(parent, 2, 1)`, so the total stays 18.
   - Change the Quick Play comment to "team 4 started with 5 nations".
 - [ ] **Step 4: Run it again.** Re-run both test files, then `npx vitest run tests/server tests/ui --testTimeout=60000` and `npm run typecheck`. Expected PASS. If a server or lobby test pins the old slot-2 or slot-3 nations, update it to the new lists.
@@ -247,7 +269,7 @@ it('lobby teams 3 and 4 default to the new-country presets (owner 2A)', () => {
 **Files:**
 - Modify `src/render/HazardParticles.ts`:
   - `ParticlePool` fields, `spawn` and `update` (69-213);
-  - `ballRestY` (287-305);
+  - `ballRestY` (285-303);
   - `sampleBurnSpot` (311-339);
   - `emitGasCloud` (427-456).
 - Test: `tests/render/hazard-particles.test.ts`.
@@ -304,8 +326,10 @@ it('haze stops with its cloud when the drift ends', () => {
   const n = g.liveCounts().gas; const before = Float32Array.from(attr(g, 'gas-particles', 'position'));
   for (let i = 0; i < 60; i++) g.update(1 / 60);
   const after = attr(g, 'gas-particles', 'position'); let max = -Infinity;
-  for (let i = 0; i < n; i++) max = Math.max(max, after[i * 3] - before[i * 3]);
+  let min = Infinity;
+  for (let i = 0; i < n; i++) { const dx = after[i * 3] - before[i * 3]; max = Math.max(max, dx); min = Math.min(min, dx); }
   expect(max).toBeLessThanOrEqual(0.6 + 0.12); // cloud moves 10·0.12·0.5 = 0.6; jitter adds ≤ 0.104
+  expect(min).toBeGreaterThanOrEqual(0.6 - 0.12); // puffs never drift back once the timer runs out
   g.dispose();
 });
 ```
@@ -320,7 +344,7 @@ it('haze stops with its cloud when the drift ends', () => {
   - **Gas:**
     - In `emitGasCloud`, set `this.gas.driftX/Z = wind.x/z * GAS_WIND_DRIFT_FACTOR`.
     - Drop the wind term from the velocity, and pass `drift = Math.max(0, cloud.life)`.
-    - In `ParticlePool.update`, after integrating, add `driftX/Z * min(dt, left)` and decrement `left`.
+    - In `ParticlePool.update`, after integrating: `const d = Math.min(dt, this.drift[i]); if (d > 0) { x += driftX * d; z += driftZ * d; this.drift[i] -= d; }`. Never apply a negative step.
     - Add the comment `// ponytail: one wind for every cloud, as in the sim (global wind, fixed during a turn)`.
 - [ ] **Step 4: Run it again.** Re-run the tests, plus `npm run typecheck`. Expected PASS. The existing `shift(2) > 0.8` check now gives about 1.2.
 - [ ] **Step 5: Commit.** `fix(render): lip flames over drops, 1.2 wall gap, gas haze stops with its cloud (TASK-8)`
@@ -374,13 +398,20 @@ it('UNIT_DAMAGED and damage stats count only the HP actually lost', () => {
 **Files:**
 - Modify:
   - `src/render/GraveField.ts`: `Grave` (35-42), `add` (264-290), and a new method.
-  - `src/main.ts` `updateDeathsAndGraves`: after the quiet-grave loop (about line 1475) and before `graveField.update` (about 1477). Shared with Tasks 5 and 6.
+  - `src/main.ts` `updateDeathsAndGraves`:
+    - move `const viewer = view.getViewerTeamIndex()` above the death-animation loop;
+    - pass `viewer` to both `graveField.add` calls (about lines 1495 and 1509);
+    - call `syncVisibility` after the quiet-grave loop (about line 1513), before `graveField.update` (about 1515).
+
+    Shared with Tasks 5 and 6.
 - Test: `tests/render/grave-field.test.ts`.
 - Render-only. Online, each client has one fixed viewer, so the same rule holds.
 
 **Interfaces:**
 - Consumes: `view.fog.isPointVisible(team: number | null, pos)`.
-- Produces: `GraveField.syncVisibility(viewer: number | null, canSee: (pos: Vec3) => boolean): void`. It is passed the grave's current position, after knocks.
+- Produces:
+  - `GraveField.add(...existing params, viewer: number | null = null)`: a new last parameter that seeds `seenBy`.
+  - `GraveField.syncVisibility(viewer: number | null, canSee: (pos: Vec3) => boolean): void`. It is passed the grave's current position, after knocks.
 
 - [ ] **Step 1: Failing test.**
 ```ts
@@ -395,12 +426,17 @@ it('a grave shows only to teams that have seen its spot', () => { // Review Focu
   f.syncVisibility(0, () => false); expect(g().visible).toBe(true);
   f.syncVisibility(1, () => true); expect(g().visible).toBe(true);
   f.syncVisibility(null, () => false); expect(g().visible).toBe(true);
+  // the team that watched its own ball die keeps the grave even though dead balls give no vision
+  f.add('t1_u1', { x: 60.5, y: 18, z: 60.5 }, grid, 6, false, undefined, 1);
+  f.syncVisibility(1, () => false); expect(f.root.children[1].visible).toBe(true);
+  f.syncVisibility(0, () => false); expect(f.root.children[1].visible).toBe(false);
   f.dispose();
 });
 ```
 - [ ] **Step 2: Run it.** Run `npx vitest run tests/render/grave-field.test.ts --testTimeout=60000`. Expected FAIL: `f.syncVisibility is not a function`.
 - [ ] **Step 3: Implement.**
-  - Add `seenBy: Set<number>` to `Grave`, initialised empty in `add`.
+  - Add `seenBy: Set<number>` to `Grave`. `add` initialises it to `new Set(viewer === null ? [] : [viewer])`.
+  - If `add`'s optional look parameter isn't the 6th, adjust the test's `undefined` placeholder to match the real signature.
   - In `syncVisibility`: if `viewer !== null && canSee(obj.position)`, add the viewer. Then set `obj.visible = viewer === null || seenBy.has(viewer)`.
   - In `main.ts`, call `graveField.syncVisibility(viewer, (p) => view.fog.isPointVisible(viewer, p));`.
 - [ ] **Step 4: Run it again.** Re-run the test, plus `npm run typecheck`. Expected PASS.
@@ -411,7 +447,7 @@ it('a grave shows only to teams that have seen its spot', () => { // Review Focu
 **Files:**
 - Modify:
   - `src/render/NameplateSprite.ts`: constants (4-7), the constructor (about 96-98), and a new export and method.
-  - `src/main.ts` `syncAllUnitVisuals` (about 728-783): the offset `+ 1.15` becomes `+ 0.25`, and add the scale call. Shared with Tasks 4 and 6.
+  - `src/main.ts` `syncAllUnitVisuals` (about 758-833, offset at about 817-821): the offset `+ 1.15` becomes `+ 0.25`, and add the scale call. Shared with Tasks 4 and 6.
 - Test: `tests/render/nameplate-layout.test.ts`.
 - Render-only.
 
@@ -448,15 +484,14 @@ describe('nameplateScale', () => {
 - Modify:
   - `src/sim/game/MatchEngine.ts:~1926`, the radar case. Shared with Task 3.
   - `src/ui/RadarOverlay.ts`: constants, a new export, the constructor, `update` and `clear`.
-  - `src/ui/MatchHud.ts`: a `panels` field, pushes at lines 345, 370, 429, 468, 618 and 658, and `panelRects()`.
-  - `src/main.ts:~3903`, the radar update. Shared with Tasks 4 and 5.
+  - `src/ui/MatchHud.ts`: `panelRects()`.
+  - `src/main.ts:~3995`, the radar update. Shared with Tasks 4 and 5.
   - `src/style.css:~2078`, `.radar-hint`.
 - Test:
   - `tests/sim/radar.test.ts`;
-  - `tests/ui/ui-overlays.test.ts`, next to the RadarOverlay test at about line 2394 (shared with Task 1);
+  - `tests/ui/ui-overlays.test.ts`, next to the RadarOverlay test at about line 2535 (shared with Task 1);
   - `tests/ui/radar-overlay.test.ts`;
-  - `tests/net/protocol.test.ts` (about line 1027);
-  - `tests/net/fog-filter.test.ts` (about line 722).
+  - `tests/net/protocol.test.ts` (about line 1027).
 - Online: the empty scan rides the existing per-team snapshot, so there is no protocol change.
 
 **Interfaces:**
@@ -465,7 +500,7 @@ describe('nameplateScale', () => {
   - `export function avoidPanels(p: { x: number; y: number }, panels: readonly ScreenRect[], width: number, height: number, margin: number): { x: number; y: number }`, with the arrow half-box `ARROW_HALF_W = 28`, `ARROW_HALF_H = 34`.
   - `RadarOverlay.update(scan, camera, width, height, panels: readonly ScreenRect[] = [])`.
   - A `.radar-hint` node whose `textContent` is `'No hidden enemies'`. It is shown only for an empty scan, and `clear()` hides it.
-- Produces, in `MatchHud.ts`: `MatchHud.panelRects(): DOMRect[]`, the six corner containers' rects with zero-area ones dropped.
+- Produces, in `MatchHud.ts`: `MatchHud.panelRects(): DOMRect[]`, the rects of the HUD root's children except the turn banner and the FPS reticle, with zero-area ones dropped.
 
 - [ ] **Step 1: Failing tests.**
   - In `radar.test.ts`:
@@ -508,10 +543,8 @@ describe('avoidPanels', () => {
     expect(avoidPanels({ x: 800, y: H - M }, [{ left: 0, top: 300, right: 1600, bottom: 1000 }], W, H, M)).toEqual({ x: 800, y: 266 }));
 });
 ```
-  - Guards for Review Focus 3. These already pass and must stay green:
-    - in the protocol test, `expect(ok({ origin, pings: [] })).toBe(true);`
-    - in the fog-filter test, when the match reaches ACTING, set `engine.radarScan = { origin: { x: 1, y: 2, z: 3 }, pings: [] }`. Then `buildTeamSnapshot(engine, engine.activeTeamIndex).radarScan` equals it, and the other team gets `null`.
-- [ ] **Step 2: Run it.** Run `npx vitest run tests/sim/radar.test.ts tests/ui/ui-overlays.test.ts tests/ui/radar-overlay.test.ts tests/net/protocol.test.ts tests/net/fog-filter.test.ts --testTimeout=60000`. Expected failures: ammo `1 ≠ 2`; `hint()` is undefined; `avoidPanels` is not exported. The two guards PASS.
+  - Guard for Review Focus 3, which already passes and must stay green: in the protocol test, `expect(ok({ origin, pings: [] })).toBe(true);`. Delivery to the active team only is already covered by `fog-filter.test.ts:721-737`, and empty pings take the same path.
+- [ ] **Step 2: Run it.** Run `npx vitest run tests/sim/radar.test.ts tests/ui/ui-overlays.test.ts tests/ui/radar-overlay.test.ts tests/net/protocol.test.ts --testTimeout=60000`. Expected failures: ammo `1 ≠ 2`; `hint()` is undefined; `avoidPanels` is not exported. The guard PASSES.
 - [ ] **Step 3: Implement.**
   - **Sim:** assign `this.radarScan = scanRadar(...)` first. Then decrement only if `pings.length > 0 && Number.isFinite(...)`, with the comment `// owner 2A: an empty scan keeps the charge`.
   - **`avoidPanels`:**
@@ -519,7 +552,8 @@ describe('avoidPanels', () => {
     - Up to `panels.length` times, find a panel that strictly overlaps the box `[x±28, y±34]` and move the arrow past it, perpendicular to the edge: left `x = right + 28`, right `x = left − 28`, top `y = bottom + 34`, bottom `y = top − 34`.
     - Finally clamp to `[28, W−28] × [34, H−34]`.
   - **`update`:** map the spread positions through `avoidPanels`. The hint's display is `scan && scan.pings.length === 0 ? '' : 'none'`.
-  - **`panelRects`:** `this.panels.map((p) => p.getBoundingClientRect()).filter((r) => r.right > r.left && r.bottom > r.top)`.
+  - **`panelRects`:** `Array.from(this.root.children).filter((c) => c !== this.turnBannerEl && c !== this.fpsReticleEl).map((c) => c.getBoundingClientRect()).filter((r) => r.right > r.left && r.bottom > r.top)`. Use the real field names for the banner and reticle (`MatchHud.ts` about lines 277 and 462).
+  - Add `// ponytail: forced reflow per frame while a scan shows; cache the rects every N frames if it profiles hot`.
   - **`main.ts`:**
 ```ts
 const scan = visibleRadarScan(view, viewerTeam);
@@ -578,8 +612,8 @@ it('re-follows a slow walk at any refresh rate (distance since the pan)', () => 
 - Modify `src/render/HybridCamera.ts`:
   - fields (about line 135);
   - `resetOrbit` (326-333) and `setOrbitView` (380-391), which zero the new lift;
-  - the call at line 815, which passes the sight point (the calls at 589 and 693 pass nothing);
-  - `applyOrbitTransform` (970-1032).
+  - the Tabletop branch, just before its `applyOrbitTransform` call (about line 815): search and ease `sightLift`;
+  - `applyOrbitTransform` (970-1032): use `min(MAX_PITCH, this.pitch + this.sightLift)`, with no new parameter. The action-cam (about 589), critter-cam (about 693) and editor calls are unchanged.
 - Test: `tests/render/hybrid-camera.test.ts`, importing `raycastVoxels`.
 - Shared with Task 7. Render-only.
 
@@ -588,9 +622,8 @@ it('re-follows a slow walk at any refresh rate (distance since the pan)', () => 
 - Produces:
   - a private field `sightLift = 0`;
   - module constants `SIGHT_PITCH_STEP = 0.1` and `SIGHT_BALL_TOP = 1.0`;
-  - a module function `sightPitch(grid: VoxelGrid, target: Vec3, yaw: number, pitch: number, distance: number, from: Vec3): number`. It returns the smallest `k·0.1`, with `pitch + k·0.1 ≤ MAX_PITCH`, whose eye `target + (sin yaw·cos p·d, sin p·d, cos yaw·cos p·d)` has an unblocked ray from `from`. If none does, it returns 0.
-  - `applyOrbitTransform(..., dt, sightFrom: Vec3 | null = null)`. It eases `sightLift` toward that pitch, uses `min(MAX_PITCH, pitch + sightLift)`, then runs today's body unchanged.
-  - Tabletop passes `activeVisibleToViewer && active && !this.userControlledThisTurn ? { x, y: y + SIGHT_BALL_TOP, z } : null`.
+  - a module function `sightPitch(grid: VoxelGrid, ball: Vec3, yaw: number, pitch: number, distance: number): number`. It returns the smallest `k·0.1`, with `pitch + k·0.1 ≤ MAX_PITCH + 1e-9`, whose eye `ball + (sin yaw·cos p·d, sin p·d, cos yaw·cos p·d)` has an unblocked ray from `ball + (0, SIGHT_BALL_TOP, 0)`. If none does, it returns 0.
+  - In the Tabletop branch: `const want = activeVisibleToViewer && active && !this.userControlledThisTurn ? sightPitch(grid, active.pos, this.yaw, this.pitch, this.distance) : 0;`, eased into `sightLift` at `rate = want > sightLift ? 12 : 4`.
 
 - [ ] **Step 1: Failing test.** Add both inside `describe('Tabletop follow')`:
 ```ts
@@ -618,8 +651,7 @@ it('does not raise for a ball under a roof', () => { // Review Focus 1 (guard: p
 ```
 - [ ] **Step 2: Run it.** Run `npx vitest run tests/render/hybrid-camera.test.ts --testTimeout=60000`. Expected FAIL: the ridge test's `hit` is true. The roof guard PASSES.
 - [ ] **Step 3: Implement** per the Interfaces and R1:
-  - The search uses the unshaken eye.
-  - Easing uses `rate = want > sightLift ? 12 : 4`.
+  - The search uses the ball's unshaken orbit eye, never the eased `target`.
   - Add the comment `// ponytail: a ball hidden at every pitch (deep shaft under no roof column) still shows only its marker; enable the shader cutaway on a blocked sight line if playtests hit it`.
 - [ ] **Step 4: Run it again.** Re-run the test, then the full `npx vitest run --testTimeout=60000` and `npm run typecheck`. Expected: all PASS.
 - [ ] **Step 5: Commit.** `feat(camera): Tabletop raises its pitch to keep your ball in sight (TASK-6)`
@@ -660,7 +692,7 @@ it('does not raise for a ball under a roof', () => { // Review Focus 1 (guard: p
   - Open the arsenal (Tab). Expected: the bottom arrows sit above the drawer.
 - [ ] **Readability (TASK-10).**
   - In hot-seat with 2 humans and fog on, team A kills a ball in its own view and ends the turn. Expected: team B sees no grave there until B's fog shows the spot.
-  - Snipe a ball with 10 HP. Expected: the pop-up reads −10.
+  - Bring a ball to about 10 HP (two bazooka hits, or Sandbox), then hit it hard. Expected: the pop-up reads the HP it had left. If that's impractical headless, rely on the Task 3 unit test.
   - Zoom to max on a Large map. Expected: nameplates are at least 40 px tall and the names read (screenshot).
 - [ ] **Online.** Run a host and a guest in two browser contexts on 8791, with fog on.
   - The guest uses radar with an enemy in view. Expected: the guest sees the toast and the host does not.

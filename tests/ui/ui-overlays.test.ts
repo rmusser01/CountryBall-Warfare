@@ -6,6 +6,7 @@ import { QUICK_BAR_WEAPONS, WEAPON_ORDER } from '../../src/sim/game/Weapons';
 import { EndOverlay } from '../../src/ui/EndOverlay';
 import { MatchHud } from '../../src/ui/MatchHud';
 import { SetupOverlay } from '../../src/ui/SetupOverlay';
+import { MAX_TOTAL_BALLS, teamSizeCap } from '../../src/sim/game/TeamRules';
 import { registerCustomNations } from '../../src/sim/game/Roster';
 import { RadarOverlay } from '../../src/ui/RadarOverlay';
 import { SpeechBubbles } from '../../src/ui/SpeechBubbles';
@@ -346,7 +347,7 @@ describe('UI Overlays (Task 10)', () => {
         .map((el) => el.textContent);
       expect(badges).toEqual(expect.arrayContaining(['CUBE', 'BRICK', 'RAWR', 'SLAB']));
 
-      // Add nations up to max 5 on the currently open team (team 3 started with 3 nations)
+      // Add nations up to max 5 on the currently open team (team 4 started with 5 nations)
       for (let i = 0; i < 4; i++) {
         const polandPick = parent.find((el) => el.dataset.nationId === 'poland');
         if (polandPick && !polandPick.disabled) polandPick.click();
@@ -763,12 +764,30 @@ describe('UI Overlays (Task 10)', () => {
         expect(onPreviewTeamSound).toHaveBeenCalledWith('loser', 'raspberry');
       });
 
+      it('3rd and 4th team presets field the ten new countries within the caps', () => {
+        const { parent, setup } = mk();
+        add(parent); add(parent);
+        const t = setup.getCurrentConfig().teams;
+        expect(t[2]).toMatchObject({ name: 'Coalition', nations: ['spain', 'netherlands', 'switzerland', 'greece', 'turkey'] });
+        expect(t[3]).toMatchObject({ name: 'Entente', nations: ['mexico', 'egypt', 'india', 'australia', 'south_korea'] });
+        expect(t.every((team) => team.nations.length <= teamSizeCap(4))).toBe(true);
+        expect(t.reduce((s, team) => s + team.nations.length, 0)).toBeLessThanOrEqual(MAX_TOTAL_BALLS);
+      });
+
+      it('adding a team after removing Coalition brings Coalition back, not a second Entente', () => {
+        const { parent, setup } = mk();
+        add(parent); add(parent);
+        parent.findAll((el) => el.classList.contains('team-remove-btn'))[0].click(); // first removable card = Coalition
+        add(parent);
+        expect(setup.getCurrentConfig().teams.map((t) => t.name).slice(2).sort()).toEqual(['Coalition', 'Entente']);
+      });
+
       it('warns about crowding only on a Small map', () => {
         const { parent } = mk();
         add(parent);
         grow(parent, 0, 2);
         grow(parent, 1, 2);
-        grow(parent, 2, 3);
+        grow(parent, 2, 1);
         const warn = () => parent.find((el) => el.classList.contains('crowding-warning'))!;
         parent.find((el) => el.dataset.mapSize === 'small')!.click();
         expect(warn().style.display).not.toBe('none');

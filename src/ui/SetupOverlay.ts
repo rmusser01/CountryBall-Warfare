@@ -1,6 +1,6 @@
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
 import { ballNames, customNationId, getNationDef, MAX_BALL_NAME_LEN, registerCustomNations, ROSTER } from '../sim/game/Roster';
-import { capTeamRoster, teamSizeCap } from '../sim/game/TeamRules';
+import { EXTRA_TEAM_NATIONS, capTeamRoster, teamSizeCap } from '../sim/game/TeamRules';
 import { CROWDED_SMALL_MAP_BALLS, GRAVE_LABELS, LOSER_LABELS, VICTORY_LABELS } from './teamIdentityLabels';
 import {
   DEFAULT_ISLAND_PRESET,
@@ -137,9 +137,8 @@ const SHAPE_BADGES: Partial<Record<NationShape, string>> = {
 };
 
 const EXTRA_TEAM_TEMPLATES: ReadonlyArray<{ name: string; nations: string[] }> = [
-  { name: 'Coalition', nations: ['france', 'japan', 'kazakhstan'] },
-  { name: 'Entente', nations: ['canada', 'sweden', 'brazil'] },
-  { name: 'Alliance', nations: ['italy', 'ukraine', 'poland'] },
+  { name: 'Coalition', nations: [...EXTRA_TEAM_NATIONS[0]] },
+  { name: 'Entente', nations: [...EXTRA_TEAM_NATIONS[1]] },
 ];
 
 const SEED_WORDS = [
@@ -934,7 +933,7 @@ export class SetupOverlay {
       TEAM_COLORS[this.teams.length % TEAM_COLORS.length];
 
     const template =
-      EXTRA_TEAM_TEMPLATES[(this.teams.length - MIN_TEAMS) % EXTRA_TEAM_TEMPLATES.length] ??
+      EXTRA_TEAM_TEMPLATES.find((t) => !this.teams.some((x) => x.name === t.name)) ??
       EXTRA_TEAM_TEMPLATES[0];
 
     this.teams.push({

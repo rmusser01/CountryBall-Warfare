@@ -14,3 +14,9 @@ export function capTeamRoster(team: TeamConfig, teamCount: number): TeamConfig {
   if (team.ballNames) capped.ballNames = team.ballNames.slice(0, cap);
   return capped;
 }
+
+/** Preset rosters for the 3rd and 4th team, shared by local setup and the online lobby. */
+export const EXTRA_TEAM_NATIONS: readonly (readonly string[])[] = [
+  ['spain', 'netherlands', 'switzerland', 'greece', 'turkey'],
+  ['mexico', 'egypt', 'india', 'australia', 'south_korea'],
+];

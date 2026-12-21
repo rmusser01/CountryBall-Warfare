@@ -32,7 +32,7 @@ import {
 import { DEFAULT_FOG_VISION_RADIUS } from '../src/sim/game/FogOfWar';
 import { MatchEngine } from '../src/sim/game/MatchEngine';
 import { customNationId, isCustomNationId } from '../src/sim/game/Roster';
-import { capTeamRoster, teamSizeCap } from '../src/sim/game/TeamRules';
+import { EXTRA_TEAM_NATIONS, capTeamRoster, teamSizeCap } from '../src/sim/game/TeamRules';
 import {
   DEFAULT_ISLAND_PRESET,
   FIXED_DT,
@@ -61,8 +61,8 @@ const DEFAULT_TEAM_NAMES = ['Red Squad', 'Blue Squad', 'Gold Squad', 'Teal Squad
 const DEFAULT_TEAM_NATIONS: readonly (readonly string[])[] = [
   ['poland', 'usa', 'uk'],
   ['france', 'germany', 'japan'],
-  ['italy', 'brazil', 'canada'],
-  ['sweden', 'ukraine', 'israel'],
+  EXTRA_TEAM_NATIONS[0],
+  EXTRA_TEAM_NATIONS[1],
 ];
 
 const IDLE_INPUT: PlayerInput = {

@@ -306,6 +306,8 @@ export class SetupOverlay {
   private fogCheckbox!: HTMLInputElement;
   private teamListEl!: HTMLDivElement;
   private addTeamBtn!: HTMLButtonElement;
+  private fortTeamWarningEl!: HTMLDivElement;
+  private startBtn!: HTMLButtonElement;
   private footerHintEl!: HTMLDivElement;
 
   private menuEl!: HTMLDivElement;
@@ -373,19 +375,20 @@ export class SetupOverlay {
     this.footerHintEl.className = 'setup-footer-hint';
     this.footerHintEl.textContent = 'Live 3D island updates as you change preset, biome, or seed.';
 
-    const startBtn = document.createElement('button');
-    startBtn.type = 'button';
-    startBtn.className = 'btn btn-primary btn-lg setup-start-btn';
-    startBtn.textContent = 'Start Match';
-    startBtn.addEventListener('click', (e) => {
+    this.startBtn = document.createElement('button');
+    this.startBtn.type = 'button';
+    this.startBtn.className = 'btn btn-primary btn-lg setup-start-btn';
+    this.startBtn.textContent = 'Start Match';
+    this.startBtn.addEventListener('click', (e) => {
       blurTarget(e);
+      if (this.startBtn.disabled) return;
       this.clearSeedDebounce();
       this.clearCustomMapNotice();
       this.callbacks.onStartMatch(this.getCurrentConfig());
     });
 
     footer.appendChild(this.footerHintEl);
-    footer.appendChild(startBtn);
+    footer.appendChild(this.startBtn);
     container.appendChild(footer);
 
     this.root.appendChild(container);
@@ -550,16 +553,23 @@ export class SetupOverlay {
         if (this.gameMode === item.id) return;
         this.gameMode = item.id;
         let clearedCustomMap = false;
+        const selected = this.getSelectedCustomMap();
         if (item.id === 'forts') {
-          if (this.mapSize === 'small') {
+          if (selected !== null) {
+            if ((selected.fortTeamCount ?? 0) < 2) {
+              this.selectedCustomMapId = null;
+              clearedCustomMap = true;
+              this.renderCustomMaps();
+              this.showCustomMapNotice(
+                'Add ≥ 2 Keep markers in Level Editor for Forts Siege',
+                false,
+              );
+            }
+          } else if (this.mapSize === 'small') {
             this.mapSize = 'medium';
           }
-          if (this.selectedCustomMapId !== null) {
-            this.selectedCustomMapId = null;
-            clearedCustomMap = true;
-            this.renderCustomMaps();
-          }
         }
+        this.renderTeams();
         this.syncMapAndRulesDom();
         if (clearedCustomMap) {
           this.callbacks.onSelectCustomMap?.(null);
@@ -633,7 +643,7 @@ export class SetupOverlay {
     this.fortsCustomMapNoteEl = document.createElement('div');
     this.fortsCustomMapNoteEl.className = 'setup-forts-custom-note';
     this.fortsCustomMapNoteEl.textContent =
-      'Custom maps support Classic Skirmish (Forts Editor support coming in Part 2)';
+      'Add ≥ 2 Keep markers in Level Editor for Forts Siege';
     this.fortsCustomMapNoteEl.style.display = 'none';
 
     customMapsField.appendChild(customHead);
@@ -1023,11 +1033,56 @@ export class SetupOverlay {
     this.crowdingEl.style.display = 'none';
     section.appendChild(this.crowdingEl);
 
+    this.fortTeamWarningEl = document.createElement('div');
+    this.fortTeamWarningEl.className = 'setup-fort-team-warning';
+    this.fortTeamWarningEl.setAttribute('role', 'alert');
+    this.fortTeamWarningEl.style.display = 'none';
+    section.appendChild(this.fortTeamWarningEl);
+
     return section;
   }
 
+  private getSelectedCustomMap(): CustomMapMeta | null {
+    if (this.selectedCustomMapId === null) return null;
+    return this.customMaps.find((m) => m.id === this.selectedCustomMapId) ?? null;
+  }
+
+  private getSelectedFortMapTeamCap(): number | null {
+    if (this.gameMode !== 'forts') return null;
+    const selected = this.getSelectedCustomMap();
+    if (!selected || (selected.fortTeamCount ?? 0) < 2) return null;
+    return selected.fortTeamCount!;
+  }
+
+  private updateFortTeamGuard(): void {
+    const fortCap = this.getSelectedFortMapTeamCap();
+    const maxAllowed = fortCap !== null ? Math.min(MAX_TEAMS, fortCap) : MAX_TEAMS;
+    if (this.addTeamBtn) {
+      this.addTeamBtn.disabled = this.teams.length >= maxAllowed;
+    }
+    const tooManyTeams = fortCap !== null && this.teams.length > fortCap;
+    if (this.startBtn) {
+      this.startBtn.disabled = tooManyTeams;
+    }
+    if (this.fortTeamWarningEl) {
+      if (tooManyTeams) {
+        const msg = `This custom Fort map supports up to ${fortCap} teams — remove extra teams or switch to Classic`;
+        this.fortTeamWarningEl.textContent = msg;
+        this.fortTeamWarningEl.style.display = 'block';
+        if (this.footerHintEl) {
+          this.footerHintEl.textContent = msg;
+        }
+      } else {
+        this.fortTeamWarningEl.textContent = '';
+        this.fortTeamWarningEl.style.display = 'none';
+      }
+    }
+  }
+
   private addTeam(): void {
-    if (this.teams.length >= MAX_TEAMS) return;
+    const fortCap = this.getSelectedFortMapTeamCap();
+    const maxAllowed = fortCap !== null ? Math.min(MAX_TEAMS, fortCap) : MAX_TEAMS;
+    if (this.teams.length >= maxAllowed) return;
 
     const usedColors = new Set(this.teams.map((t) => t.color));
     const nextColor =
@@ -1047,7 +1102,8 @@ export class SetupOverlay {
     });
     this.openPickerTeamIndex = this.teams.length - 1;
     this.renderTeams();
-    if (this.gameMode === 'forts' && this.selectedCustomMapId === null) {
+    this.syncMapAndRulesDom();
+    if (this.gameMode === 'forts') {
       this.emitPreviewImmediate();
     }
   }
@@ -1062,7 +1118,8 @@ export class SetupOverlay {
       this.openPickerTeamIndex--;
     }
     this.renderTeams();
-    if (this.gameMode === 'forts' && this.selectedCustomMapId === null) {
+    this.syncMapAndRulesDom();
+    if (this.gameMode === 'forts') {
       this.emitPreviewImmediate();
     }
   }
@@ -1083,10 +1140,12 @@ export class SetupOverlay {
     this.customMaps = [...maps];
     this.selectedCustomMapId =
       selectedId !== null && this.customMaps.some((m) => m.id === selectedId) ? selectedId : null;
-    if (this.selectedCustomMapId !== null && this.gameMode !== 'classic') {
+    const selected = this.getSelectedCustomMap();
+    if (selected !== null && this.gameMode === 'forts' && (selected.fortTeamCount ?? 0) < 2) {
       this.gameMode = 'classic';
     }
     this.renderCustomMaps();
+    this.renderTeams();
     this.syncMapAndRulesDom();
   }
 
@@ -1140,6 +1199,7 @@ export class SetupOverlay {
       if (this.selectedCustomMapId === null) return;
       this.selectedCustomMapId = null;
       this.renderCustomMaps();
+      this.renderTeams();
       this.syncMapAndRulesDom();
       this.callbacks.onSelectCustomMap?.(null);
     });
@@ -1166,6 +1226,13 @@ export class SetupOverlay {
 
       selectBtn.appendChild(nameSpan);
       selectBtn.appendChild(sizeSpan);
+      if ((map.fortTeamCount ?? 0) >= 2) {
+        const fortsBadge = document.createElement('span');
+        fortsBadge.className = 'custom-map-forts-badge';
+        fortsBadge.textContent = `🏰 FORTS (${map.fortTeamCount}T)`;
+        selectBtn.appendChild(fortsBadge);
+        selectBtn.title += ` · Forts (${map.fortTeamCount}T)`;
+      }
       if (map.savedBy) {
         const bySpan = document.createElement('span');
         bySpan.className = 'custom-map-by';
@@ -1179,10 +1246,11 @@ export class SetupOverlay {
         if (this.selectedCustomMapId === map.id) return;
         this.clearSeedDebounce();
         this.selectedCustomMapId = map.id;
-        if (this.gameMode !== 'classic') {
+        if ((map.fortTeamCount ?? 0) < 2 && this.gameMode !== 'classic') {
           this.gameMode = 'classic';
         }
         this.renderCustomMaps();
+        this.renderTeams();
         this.syncMapAndRulesDom();
         this.callbacks.onSelectCustomMap?.(map.id);
       });
@@ -1231,16 +1299,19 @@ export class SetupOverlay {
   }
 
   private syncMapAndRulesDom(): void {
-    const isCustom = this.selectedCustomMapId !== null;
+    const selected = this.getSelectedCustomMap();
+    const isCustom = selected !== null;
     const isForts = this.gameMode === 'forts';
+    const isFortCustom = isForts && isCustom && (selected.fortTeamCount ?? 0) >= 2;
     this.proceduralFieldsEl.classList.toggle('procedural-disabled', isCustom);
+    this.proceduralFieldsEl.style.display = isFortCustom ? 'none' : '';
 
     for (const [id, btn] of this.gameModeButtons) {
       btn.classList.toggle('active', id === this.gameMode);
     }
     this.presetFieldEl.style.display = isForts ? 'none' : '';
     this.fortTemplateFieldEl.style.display = isForts ? '' : 'none';
-    this.fortsCustomMapNoteEl.style.display = isForts ? 'block' : 'none';
+    this.fortsCustomMapNoteEl.style.display = isForts && !isFortCustom ? 'block' : 'none';
 
     for (const [id, btn] of this.fortTemplateButtons) {
       btn.classList.toggle('active', id === this.fortTemplate);
@@ -1262,8 +1333,9 @@ export class SetupOverlay {
     this.randomSeedBtn.disabled = isCustom;
     this.updateCrowding();
 
-    if (isCustom) {
-      const selected = this.customMaps.find((m) => m.id === this.selectedCustomMapId);
+    if (isFortCustom && selected) {
+      this.footerHintEl.textContent = `Custom Fort map "${selected.name}" (${selected.fortTeamCount}T max) — Keeps stamp fresh at match start.`;
+    } else if (isCustom) {
       this.footerHintEl.textContent = selected
         ? `Custom map "${selected.name}" selected — switch to Procedural Island to edit seed or preset.`
         : 'Custom map selected.';
@@ -1273,6 +1345,7 @@ export class SetupOverlay {
     } else {
       this.footerHintEl.textContent = 'Live 3D island updates as you change preset, biome, or seed.';
     }
+    this.updateFortTeamGuard();
 
     for (const [sec, btn] of this.timerButtons) {
       btn.classList.toggle('active', sec === this.turnSeconds);
@@ -1293,7 +1366,6 @@ export class SetupOverlay {
 
   private renderTeams(): void {
     this.teamListEl.innerHTML = '';
-    this.addTeamBtn.disabled = this.teams.length >= MAX_TEAMS;
     const cap = teamSizeCap(this.teams.length);
 
     this.teams.forEach((team, teamIdx) => {
@@ -1543,6 +1615,7 @@ export class SetupOverlay {
       this.teamListEl.appendChild(card);
     });
     this.updateCrowding();
+    this.updateFortTeamGuard();
   }
 
   private buildIdentityRow(team: TeamConfig): HTMLDivElement {

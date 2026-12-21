@@ -24,17 +24,24 @@ import { HybridCamera } from './render/HybridCamera';
 import { RenderInterpolator } from './render/RenderInterpolator';
 import { NameplateSprite } from './render/NameplateSprite';
 import { EditorSession } from './sim/editor/EditorSession';
+import {
+  recomputeFortSlotNeighbors,
+  validateCustomFortSlots,
+} from './sim/editor/FortSlotGraph';
 import type { EditorToolId } from './sim/editor/VoxelBrush';
 import { BRIDGE_SHAPE_ORDER, validateBridgePlacement } from './sim/game/BridgeBuilder';
 import { FortSystem } from './sim/game/FortSystem';
 import { MatchEngine } from './sim/game/MatchEngine';
 import {
   FIXED_DT,
+  TEAM_COLORS,
   UNIT_COLLISION_RADIUS,
   VoxelMaterial,
   getMapSizePreset,
+  type BiomeId,
   type BridgeShape,
   type CustomSpawnPin,
+  type FortSlotDef,
   type MapSizeId,
   type MatchConfig,
   type MatchView,
@@ -103,7 +110,93 @@ const EDITOR_TOOL_HOTKEYS: readonly EditorToolId[] = [
   'raise',
   'flatten',
   'spawn',
+  'fort_keep',
+  'fort_slot',
+  'fort_bridge',
 ];
+
+function isFortEditorTool(tool: EditorToolId): boolean {
+  return tool === 'fort_keep' || tool === 'fort_slot' || tool === 'fort_bridge';
+}
+
+function cloneFortSlotDefs(slots: readonly FortSlotDef[]): FortSlotDef[] {
+  return slots.map((slot) => ({
+    ...slot,
+    neighbors: slot.neighbors.slice(),
+  }));
+}
+
+function stampPreviewFortsOnClone(
+  templateGrid: VoxelGrid,
+  fortSlots: readonly FortSlotDef[] | null,
+  waterLevel: number,
+  teamCount: number,
+): VoxelGrid {
+  const clonedGrid = templateGrid.clone();
+  if (!fortSlots || fortSlots.length === 0) {
+    return clonedGrid;
+  }
+  const validation = validateCustomFortSlots(fortSlots, clonedGrid, waterLevel);
+  if (!validation.ready || validation.teamCount < 2) {
+    return clonedGrid;
+  }
+  const effectiveTeamCount = clamp(Math.round(teamCount || 2), 2, validation.teamCount);
+  const filteredRaw = fortSlots.filter(
+    (s) => s.ownerTeamIndex === null || s.ownerTeamIndex < effectiveTeamCount,
+  );
+  const activeIds = new Set(filteredRaw.map((s) => s.id));
+  const activeSlots: FortSlotDef[] = filteredRaw.map((s) => {
+    const cloned: FortSlotDef = {
+      id: s.id,
+      x: s.x,
+      y: s.y,
+      z: s.z,
+      ownerTeamIndex: s.ownerTeamIndex,
+      isKeep: s.isKeep,
+      neighbors: [],
+    };
+    if (!s.isKeep && s.bridgeTargetSlotId && activeIds.has(s.bridgeTargetSlotId)) {
+      cloned.bridgeTargetSlotId = s.bridgeTargetSlotId;
+    }
+    return cloned;
+  });
+  recomputeFortSlotNeighbors(activeSlots, clonedGrid, waterLevel);
+  const previewForts = new FortSystem(activeSlots, effectiveTeamCount);
+  previewForts.initializeKeeps(clonedGrid, waterLevel);
+  return clonedGrid;
+}
+
+const PLAYTEST_FORT_DEFAULT_TEAMS: ReadonlyArray<{ name: string; nations: string[] }> = [
+  { name: 'Allies', nations: ['poland', 'uk', 'usa', 'israel'] },
+  { name: 'Axis', nations: ['germany', 'russia', 'nepal', 'reichtangle'] },
+  { name: 'Coalition', nations: ['france', 'japan', 'kazakhstan'] },
+  { name: 'Entente', nations: ['canada', 'sweden', 'brazil'] },
+];
+
+function buildPlaytestFortTeams(
+  baseTeams: readonly TeamConfig[],
+  teamCount: number,
+): TeamConfig[] {
+  const clamped = clamp(Math.round(teamCount), 2, 4);
+  const teams: TeamConfig[] = [];
+  for (let i = 0; i < clamped; i++) {
+    const existing = baseTeams[i];
+    const fallback = PLAYTEST_FORT_DEFAULT_TEAMS[i] ?? PLAYTEST_FORT_DEFAULT_TEAMS[0];
+    teams.push({
+      name: existing?.name || fallback.name,
+      color: existing?.color || TEAM_COLORS[i % TEAM_COLORS.length],
+      isCpu: i > 0,
+      cpuDifficulty: existing?.cpuDifficulty ?? 'normal',
+      nations: existing?.nations?.length ? [...existing.nations] : [...fallback.nations],
+      ...(existing?.ballNames ? { ballNames: [...existing.ballNames] } : {}),
+      graveStyle: existing?.graveStyle ?? 'headstone',
+      victorySound: existing?.victorySound ?? 'fanfare',
+      loserSound: existing?.loserSound ?? 'trombone',
+      ...(existing?.media ? { media: { ...existing.media } } : {}),
+    });
+  }
+  return teams;
+}
 
 const EDITOR_MATERIALS: readonly VoxelMaterial[] = [
   VoxelMaterial.GRASS,
@@ -240,6 +333,9 @@ function cloneMatchConfig(config: MatchConfig): MatchConfig {
     customSpawns: config.customSpawns
       ? config.customSpawns.map((pin) => ({ ...pin }))
       : undefined,
+    customFortSlots: config.customFortSlots
+      ? cloneFortSlotDefs(config.customFortSlots)
+      : undefined,
     teams: config.teams.map((t) => ({
       ...t,
       nations: [...t.nations],
@@ -334,9 +430,13 @@ function bootstrap(): void {
   let selectedSetupCustomMapId: string | null = null;
   let activeCustomGridTemplate: VoxelGrid | null = null;
   let activeCustomSpawns: CustomSpawnPin[] | null = null;
+  let activeCustomFortSlots: FortSlotDef[] | null = null;
   let activeCustomWaterLevel: number | undefined = undefined;
   let activeCustomMapId: string | undefined = undefined;
   let activeCustomMapName: string | undefined = undefined;
+  let activeCustomBiome: BiomeId | undefined = undefined;
+  let activeCustomMapSize: MapSizeId | undefined = undefined;
+  let returnToEditorAfterMatch = false;
 
   let session: ActiveMatchSession | null = null;
   let onlineRemoteView: RemoteMatchView | null = null;
@@ -602,9 +702,12 @@ function bootstrap(): void {
   const clearCustomMapMatchTemplate = (): void => {
     activeCustomGridTemplate = null;
     activeCustomSpawns = null;
+    activeCustomFortSlots = null;
     activeCustomWaterLevel = undefined;
     activeCustomMapId = undefined;
     activeCustomMapName = undefined;
+    activeCustomBiome = undefined;
+    activeCustomMapSize = undefined;
   };
 
   const isEditorPointerLocked = (): boolean => {
@@ -640,6 +743,9 @@ function bootstrap(): void {
     wSprintActive = false;
 
     if (enabled) {
+      if (isFortEditorTool(editorSession.tool)) {
+        editorSession.tool = 'add';
+      }
       orbitRadius = editorSession.radius;
       editorSession.radius = creativeRadius;
       editorCreativeFly = true;
@@ -676,15 +782,47 @@ function bootstrap(): void {
     editorXrayEnabled = false;
     hybridCamera.setEditorFlyMode(false);
     editorRenderer.updateBlockCursor(false, null, null, VoxelMaterial.GRASS);
+    editorRenderer.setFortHoverPreview(null, 'add', [], null, null);
     editorRenderer.setVisible(false);
+    editorOverlay.setFortHoverHint(null);
     editorOverlay.hide();
     hybridCamera.setMinDistance(DEFAULT_MIN_CAMERA_DIST);
     diorama.fogTexture.setCutaway(false);
   };
 
   const buildPreviewIsland = (params: PreviewParams): void => {
-    const preset = ensureBoardSize(params.mapSize);
     previewParams = { ...params };
+    if (
+      appMode === 'setup' &&
+      selectedSetupCustomMapId !== null &&
+      activeCustomGridTemplate !== null
+    ) {
+      const mapSize = activeCustomMapSize ?? params.mapSize;
+      const biome = activeCustomBiome ?? params.biome;
+      const preset = ensureBoardSize(mapSize, activeCustomWaterLevel);
+      const waterLevel = activeCustomWaterLevel ?? preset.initialWaterLevel;
+      const clonedPreview =
+        params.gameMode === 'forts' && activeCustomFortSlots && activeCustomFortSlots.length > 0
+          ? stampPreviewFortsOnClone(
+              activeCustomGridTemplate,
+              activeCustomFortSlots,
+              waterLevel,
+              params.teamCount,
+            )
+          : activeCustomGridTemplate.clone();
+      previewGrid = clonedPreview;
+      previewGridDirty = true;
+      diorama.mesher.setBiome(biome);
+      clonedPreview.markAllDirty();
+      diorama.mesher.syncDirtyChunks(clonedPreview);
+      diorama.setWaterLevel(waterLevel, true);
+      diorama.fogTexture.setEnabled(false);
+      diorama.fogTexture.setCutaway(false);
+      diorama.fogTexture.resetImmediate(null);
+      return;
+    }
+
+    const preset = ensureBoardSize(params.mapSize);
     diorama.mesher.setBiome(params.biome);
     let waterLevel = preset.initialWaterLevel;
     if (params.gameMode === 'forts') {
@@ -738,21 +876,17 @@ function bootstrap(): void {
     selectedSetupCustomMapId = loaded.map.id;
     activeCustomGridTemplate = loaded.grid;
     activeCustomSpawns = loaded.map.spawns.map((pin) => ({ ...pin }));
+    activeCustomFortSlots =
+      loaded.map.fortSlots && loaded.map.fortSlots.length > 0
+        ? cloneFortSlotDefs(loaded.map.fortSlots)
+        : null;
     activeCustomWaterLevel = loaded.map.waterLevel;
     activeCustomMapId = loaded.map.id;
     activeCustomMapName = loaded.map.name;
+    activeCustomBiome = loaded.map.biome;
+    activeCustomMapSize = loaded.map.mapSize;
 
-    previewGrid = loaded.grid;
-    previewGridDirty = true;
-
-    ensureBoardSize(loaded.map.mapSize, loaded.map.waterLevel);
-    diorama.mesher.setBiome(loaded.map.biome);
-    loaded.grid.markAllDirty();
-    diorama.mesher.syncDirtyChunks(loaded.grid);
-    diorama.setWaterLevel(loaded.map.waterLevel, true);
-    diorama.fogTexture.setEnabled(false);
-    diorama.fogTexture.setCutaway(false);
-    diorama.fogTexture.resetImmediate(null);
+    buildPreviewIsland(setupOverlay.getPreviewParams());
     return true;
   };
 
@@ -1619,7 +1753,8 @@ function bootstrap(): void {
     const isCustomMap =
       !isOnline &&
       Boolean(
-        view.config.customMapId ||
+        returnToEditorAfterMatch ||
+          view.config.customMapId ||
           view.config.customMapName ||
           activeCustomGridTemplate !== null ||
           editorSession !== null,
@@ -1655,7 +1790,7 @@ function bootstrap(): void {
     }
 
     const custom = room.customMapSummary;
-    const key = `custom:${custom.name}|${custom.biome}|${custom.mapSize}|${custom.waterLevel}|${lobbyCustomMapPreviewId ?? ''}`;
+    const key = `custom:${custom.name}|${custom.biome}|${custom.mapSize}|${custom.waterLevel}|${room.configSummary.gameMode}|${room.teamSlots.length}|${lobbyCustomMapPreviewId ?? ''}`;
     if (key === lastLobbyPreviewKey) return;
     lastLobbyPreviewKey = key;
 
@@ -1667,12 +1802,23 @@ function bootstrap(): void {
         loaded.map.biome === custom.biome &&
         loaded.map.mapSize === custom.mapSize
       ) {
-        previewGrid = loaded.grid;
+        const lobbyPreviewGrid =
+          room.configSummary.gameMode === 'forts' &&
+          loaded.map.fortSlots &&
+          loaded.map.fortSlots.length > 0
+            ? stampPreviewFortsOnClone(
+                loaded.grid,
+                loaded.map.fortSlots,
+                loaded.map.waterLevel,
+                room.teamSlots.length,
+              )
+            : loaded.grid.clone();
+        previewGrid = lobbyPreviewGrid;
         previewGridDirty = true;
         ensureBoardSize(loaded.map.mapSize, loaded.map.waterLevel);
         diorama.mesher.setBiome(loaded.map.biome);
-        loaded.grid.markAllDirty();
-        diorama.mesher.syncDirtyChunks(loaded.grid);
+        lobbyPreviewGrid.markAllDirty();
+        diorama.mesher.syncDirtyChunks(lobbyPreviewGrid);
         diorama.setWaterLevel(loaded.map.waterLevel, true);
         diorama.fogTexture.setEnabled(false);
         diorama.fogTexture.setCutaway(false);
@@ -1886,6 +2032,7 @@ function bootstrap(): void {
     }
 
     const activeEditor = editorSession;
+    returnToEditorAfterMatch = false;
     appMode = 'editor';
     exitPointerLockSafe();
     editorHoverHit = null;
@@ -1936,6 +2083,21 @@ function bootstrap(): void {
       null,
       elapsedTime,
     );
+    editorRenderer.syncFortMarkers(
+      activeEditor.fortSlots,
+      activeEditor.fortSlotsVersion,
+      activeEditor.getFortValidation(),
+      activeEditor.fortBridgeSourceId,
+      elapsedTime,
+    );
+    editorRenderer.setFortHoverPreview(
+      null,
+      activeEditor.tool,
+      activeEditor.fortSlots,
+      activeEditor.fortBridgeSourceId,
+      null,
+    );
+    editorOverlay.setFortHoverHint(null);
 
     editorOverlay.show();
     editorOverlay.sync(activeEditor, editorXrayEnabled, null, false, false, false);
@@ -2066,10 +2228,7 @@ function bootstrap(): void {
     let matchGrid: VoxelGrid;
 
     if (customGrid) {
-      matchGrid = customGrid;
-      diorama.mesher.setBiome(safeConfig.biome);
-      matchGrid.markAllDirty();
-      diorama.mesher.syncDirtyChunks(matchGrid);
+      matchGrid = customGrid === activeCustomGridTemplate ? customGrid.clone() : customGrid;
       previewGridDirty = true;
     } else {
       const canReusePreview =
@@ -2108,6 +2267,11 @@ function bootstrap(): void {
     }
 
     const localEngine = new MatchEngine(safeConfig, matchGrid);
+    if (customGrid) {
+      diorama.mesher.setBiome(safeConfig.biome);
+      localEngine.grid.markAllDirty();
+      diorama.mesher.syncDirtyChunks(localEngine.grid);
+    }
     session = new LocalMatchSession(localEngine);
     initMatchPresentation(session);
   };
@@ -2164,6 +2328,7 @@ function bootstrap(): void {
 
   const startNewRandomIsland = (): void => {
     if (!lastMatchConfig) return;
+    returnToEditorAfterMatch = false;
     clearCustomMapMatchTemplate();
     dropEditorSession();
     const nextConfig = cloneMatchConfig(lastMatchConfig);
@@ -2171,12 +2336,14 @@ function bootstrap(): void {
     delete nextConfig.customMapName;
     delete nextConfig.customWaterLevel;
     delete nextConfig.customSpawns;
+    delete nextConfig.customFortSlots;
     nextConfig.seed = generateRandomSeed();
     previewGridDirty = true;
     startMatch(nextConfig);
   };
 
   const returnToSetup = (): void => {
+    returnToEditorAfterMatch = false;
     editorSession?.commitStroke();
     leaveEditorVisuals();
     sound.updateChargeHum(false, 0);
@@ -2385,10 +2552,11 @@ function bootstrap(): void {
       else sound.playLoserSound(id as LoserSoundId);
     },
     onPreviewChange: (params) => {
-      if (appMode !== 'setup' || selectedSetupCustomMapId !== null) return;
+      if (appMode !== 'setup') return;
       buildPreviewIsland(params);
     },
     onStartMatch: (config) => {
+      returnToEditorAfterMatch = false;
       const targetCustomId = selectedSetupCustomMapId ?? config.customMapId ?? null;
       if (targetCustomId !== null) {
         if (!activeCustomGridTemplate || activeCustomMapId !== targetCustomId) {
@@ -2417,6 +2585,15 @@ function bootstrap(): void {
           customConfig.customMapName = activeCustomMapName ?? config.customMapName;
           customConfig.customWaterLevel = activeCustomWaterLevel ?? config.customWaterLevel;
           customConfig.customSpawns = (activeCustomSpawns ?? []).map((pin) => ({ ...pin }));
+          if (
+            customConfig.gameMode === 'forts' &&
+            activeCustomFortSlots &&
+            activeCustomFortSlots.length > 0
+          ) {
+            customConfig.customFortSlots = cloneFortSlotDefs(activeCustomFortSlots);
+          } else {
+            delete customConfig.customFortSlots;
+          }
           startMatch(customConfig, activeCustomGridTemplate.clone());
           return;
         }
@@ -2645,6 +2822,9 @@ function bootstrap(): void {
     onSelectTool: (tool) => {
       if (!editorSession) return;
       commitActiveEditorStroke();
+      if (isFortEditorTool(tool) && editorCreativeFly) {
+        setEditorCreativeMode(false);
+      }
       editorSession.tool = tool;
     },
     onSelectShape: (shape) => {
@@ -2676,6 +2856,21 @@ function bootstrap(): void {
     onSelectSpawnTeam: (teamIndex) => {
       if (!editorSession) return;
       editorSession.spawnTeamIndex = teamIndex;
+    },
+    onSelectFortOwner: (ownerTeam) => {
+      if (!editorSession) return;
+      editorSession.fortOwnerTeam = ownerTeam;
+    },
+    onToggleFortMirrorX: (enabled) => {
+      if (!editorSession) return;
+      editorSession.fortMirrorX = enabled;
+    },
+    onClearFortMarkers: () => {
+      if (!editorSession) return;
+      if (editorSession.clearFortSlots()) {
+        saveEditorDraft();
+        editorOverlay.showToast('Cleared Fort markers (Ctrl+Z to undo)');
+      }
     },
     onToggleXray: () => {
       editorXrayEnabled = !editorXrayEnabled;
@@ -2750,6 +2945,25 @@ function bootstrap(): void {
             : 'Generated Procedural Island (Ctrl+Z to undo)',
       );
     },
+    onLoadFortTemplate: (template, teamCount) => {
+      if (!editorSession) return;
+      editorSession.loadFortTemplate(template, teamCount);
+      const preset = ensureBoardSize(editorSession.mapSize, editorSession.waterLevel);
+      diorama.mesher.setBiome(editorSession.biome);
+      editorSession.grid.markAllDirty();
+      diorama.mesher.syncDirtyChunks(editorSession.grid);
+      diorama.setBaseWaterLevel(editorSession.waterLevel);
+      diorama.setWaterLevel(editorSession.waterLevel, true);
+      recenterEditorCamera({
+        x: preset.sizeX * 0.5,
+        y: Math.max(10, editorSession.waterLevel + 4),
+        z: preset.sizeZ * 0.5,
+      });
+      editorHoverHit = null;
+      editorFlattenY = null;
+      saveEditorDraft();
+      editorOverlay.showToast(`Loaded Fort Arena starter (${teamCount}T · Ctrl+Z to undo)`);
+    },
     onRemoveSpawn: (spawnId) => {
       if (!editorSession) return;
       editorSession.removeSpawnById(spawnId);
@@ -2811,9 +3025,14 @@ function bootstrap(): void {
       const mapName = editorSession.name.trim() || 'Untitled Island';
       activeCustomGridTemplate = editorSession.grid.clone();
       activeCustomSpawns = editorSession.spawns.map((pin) => ({ ...pin }));
+      activeCustomFortSlots =
+        editorSession.fortSlots.length > 0 ? cloneFortSlotDefs(editorSession.fortSlots) : null;
       activeCustomWaterLevel = editorSession.waterLevel;
       activeCustomMapId = editorSession.mapId ?? undefined;
       activeCustomMapName = mapName;
+      activeCustomBiome = editorSession.biome;
+      activeCustomMapSize = editorSession.mapSize;
+      returnToEditorAfterMatch = true;
 
       const baseConfig = setupOverlay.getCurrentConfig();
       const matchConfig: MatchConfig = {
@@ -2823,6 +3042,46 @@ function bootstrap(): void {
         mapSize: editorSession.mapSize,
         customWaterLevel: editorSession.waterLevel,
         customSpawns: editorSession.spawns.map((pin) => ({ ...pin })),
+        customMapId: editorSession.mapId ?? undefined,
+        customMapName: mapName,
+      };
+      delete matchConfig.customFortSlots;
+      startMatch(matchConfig, editorSession.grid.clone());
+    },
+    onPlaytestForts: () => {
+      if (!editorSession) return;
+      editorSession.commitStroke();
+      const validation = editorSession.getFortValidation();
+      if (!validation.ready || validation.teamCount < 2) {
+        editorOverlay.showToast(
+          validation.issues[0] ?? 'Need at least 2 valid team Keeps before playtesting Forts!',
+          true,
+        );
+        return;
+      }
+
+      const mapName = editorSession.name.trim() || 'Untitled Island';
+      activeCustomGridTemplate = editorSession.grid.clone();
+      activeCustomSpawns = editorSession.spawns.map((pin) => ({ ...pin }));
+      activeCustomFortSlots = cloneFortSlotDefs(editorSession.fortSlots);
+      activeCustomWaterLevel = editorSession.waterLevel;
+      activeCustomMapId = editorSession.mapId ?? undefined;
+      activeCustomMapName = mapName;
+      activeCustomBiome = editorSession.biome;
+      activeCustomMapSize = editorSession.mapSize;
+      returnToEditorAfterMatch = true;
+
+      const baseConfig = setupOverlay.getCurrentConfig();
+      const playtestTeams = buildPlaytestFortTeams(baseConfig.teams, validation.teamCount);
+      const matchConfig: MatchConfig = {
+        ...baseConfig,
+        gameMode: 'forts',
+        biome: editorSession.biome,
+        mapSize: editorSession.mapSize,
+        teams: playtestTeams,
+        customWaterLevel: editorSession.waterLevel,
+        customSpawns: editorSession.spawns.map((pin) => ({ ...pin })),
+        customFortSlots: cloneFortSlotDefs(editorSession.fortSlots),
         customMapId: editorSession.mapId ?? undefined,
         customMapName: mapName,
       };
@@ -2975,10 +3234,15 @@ function bootstrap(): void {
         lobbyOverlay.syncRoomState(null, null);
         lobbyOverlay.hide();
         setupOverlay.setRejoinRoomCode(null);
+      } else if (returnToEditorAfterMatch && editorSession !== null) {
+        returnToEditorAfterMatch = false;
+        enterEditorMode();
+        return;
       }
       returnToSetup();
     },
     onEditMap: () => {
+      returnToEditorAfterMatch = false;
       if (editorSession !== null) {
         enterEditorMode();
       } else if (lastMatchConfig?.customMapId) {
@@ -2990,6 +3254,7 @@ function bootstrap(): void {
           biome: lastMatchConfig.biome,
           waterLevel: lastMatchConfig.customWaterLevel,
           spawns: lastMatchConfig.customSpawns,
+          fortSlots: activeCustomFortSlots ? cloneFortSlotDefs(activeCustomFortSlots) : undefined,
           grid: activeCustomGridTemplate.clone(),
         });
         enterEditorMode();
@@ -3149,6 +3414,8 @@ function bootstrap(): void {
             if (res.action === 'rejected' && res.reason) {
               editorOverlay.showToast(res.reason, true);
             }
+          } else if (isFortEditorTool(editorSession.tool)) {
+            // Handled on short left-click in pointerup so drags/pans never misfire Fort markers
           } else {
             editorSculpting = true;
             if (editorSession.tool === 'flatten') {
@@ -3334,11 +3601,46 @@ function bootstrap(): void {
         }
         return;
       }
+      const wasShortLeftClick =
+        dragState.active &&
+        (dragState.pointerId === -1 || e.pointerId === dragState.pointerId) &&
+        dragState.button === 0 &&
+        !dragState.shift &&
+        dragState.totalDist <= PLACEMENT_CLICK_DRAG_PX;
       commitActiveEditorStroke();
       if (dragState.active && (dragState.pointerId === -1 || e.pointerId === dragState.pointerId)) {
         dragState.active = false;
         dragState.pointerId = -1;
         dragState.button = -1;
+      }
+      if (wasShortLeftClick && isFortEditorTool(editorSession.tool)) {
+        const hit = raycastEditorCursor(e.clientX, e.clientY) ?? editorHoverHit;
+        if (hit) {
+          const res =
+            editorSession.tool === 'fort_keep'
+              ? editorSession.toggleFortKeep(hit.point)
+              : editorSession.tool === 'fort_slot'
+                ? editorSession.toggleFortSlot(hit.point)
+                : editorSession.clickFortBridge(hit.point);
+          if (res.action === 'rejected' && res.reason) {
+            editorOverlay.showToast(res.reason, true);
+          } else if (
+            res.action === 'placed' ||
+            res.action === 'removed' ||
+            res.action === 'linked' ||
+            res.action === 'unlinked'
+          ) {
+            saveEditorDraft();
+          }
+          editorOverlay.sync(
+            editorSession,
+            editorXrayEnabled,
+            hit.point,
+            editorCreativeFly,
+            false,
+            false,
+          );
+        }
       }
       return;
     }
@@ -3571,6 +3873,21 @@ function bootstrap(): void {
         return;
       }
 
+      if (e.code === 'Escape') {
+        if (editorSession.fortBridgeSourceId !== null) {
+          editorSession.fortBridgeSourceId = null;
+          editorOverlay.sync(
+            editorSession,
+            editorXrayEnabled,
+            editorHoverHit?.point ?? null,
+            editorCreativeFly,
+            isEditorPointerLocked(),
+            editorFastFly,
+          );
+        }
+        return;
+      }
+
       if (e.code === 'KeyV') {
         setEditorCreativeMode(!editorCreativeFly);
         return;
@@ -3609,11 +3926,15 @@ function bootstrap(): void {
           return;
         }
       } else if (e.code.startsWith('Digit')) {
-        const idx = Number(e.code.slice(5)) - 1;
+        const digit = Number(e.code.slice(5));
+        const idx = digit === 0 ? 9 : digit - 1;
         if (idx >= 0 && idx < EDITOR_TOOL_HOTKEYS.length) {
           commitActiveEditorStroke();
           editorSession.tool = EDITOR_TOOL_HOTKEYS[idx];
         }
+        return;
+      } else if (e.code === 'KeyM' && isFortEditorTool(editorSession.tool)) {
+        editorSession.fortMirrorX = !editorSession.fortMirrorX;
         return;
       }
 
@@ -4437,6 +4758,46 @@ function bootstrap(): void {
         hoveredPin?.id ?? null,
         elapsedTime,
       );
+      editorRenderer.syncFortMarkers(
+        sessionRef.fortSlots,
+        sessionRef.fortSlotsVersion,
+        sessionRef.getFortValidation(),
+        sessionRef.fortBridgeSourceId,
+        elapsedTime,
+      );
+      if (!editorCreativeFly && isFortEditorTool(sessionRef.tool)) {
+        const fortPreview = editorHoverHit
+          ? sessionRef.previewFortPlacement(editorHoverHit.point)
+          : null;
+        editorRenderer.setFortHoverPreview(
+          fortPreview,
+          sessionRef.tool,
+          sessionRef.fortSlots,
+          sessionRef.fortBridgeSourceId,
+          editorHoverHit?.point ?? null,
+        );
+        let fortHint: string | null = null;
+        if (fortPreview && !fortPreview.valid && fortPreview.reason) {
+          fortHint = fortPreview.reason;
+        } else if (sessionRef.tool === 'fort_bridge' && sessionRef.fortBridgeSourceId !== null) {
+          if (fortPreview?.action === 'unlink') {
+            fortHint = 'Click to unlink Bridge';
+          } else if (fortPreview?.action === 'link') {
+            fortHint = 'Click to link Bridge';
+          } else {
+            fortHint = 'Click destination slot to link Bridge · [Esc] cancel';
+          }
+        } else if (fortPreview?.action === 'remove') {
+          fortHint =
+            sessionRef.tool === 'fort_keep'
+              ? 'Click to remove Keep'
+              : 'Click to remove Build Slot';
+        }
+        editorOverlay.setFortHoverHint(fortHint);
+      } else {
+        editorRenderer.setFortHoverPreview(null, sessionRef.tool, sessionRef.fortSlots, null, null);
+        editorOverlay.setFortHoverHint(null);
+      }
 
       editorOverlay.sync(
         sessionRef,

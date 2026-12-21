@@ -6,6 +6,7 @@ import {
   TEAM_COLORS,
   VoxelMaterial,
   type BiomeId,
+  type FortTemplateId,
   type MapSizeId,
   type Vec3,
 } from '../sim/game/Types';
@@ -19,6 +20,9 @@ export interface EditorOverlayCallbacks {
   onToggleAutoGrass: (enabled: boolean) => void;
   onToggleTunnelMode: (mode: TunnelMode) => void;
   onSelectSpawnTeam: (teamIndex: number | null) => void;
+  onSelectFortOwner?: (ownerTeam: number | null) => void;
+  onToggleFortMirrorX?: (enabled: boolean) => void;
+  onClearFortMarkers?: () => void;
   onToggleXray: () => void;
   onToggleCreativeFly?: () => void;
   onSelectMapSize: (size: MapSizeId) => void;
@@ -26,6 +30,7 @@ export interface EditorOverlayCallbacks {
   onWaterPreview: (waterLevel: number) => void;
   onWaterCommit: (beforeY: number, afterY: number) => void;
   onApplyTemplate: (template: EditorStarterId) => void;
+  onLoadFortTemplate?: (template: FortTemplateId, teamCount: 2 | 3 | 4) => void;
   onRemoveSpawn: (spawnId: string) => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -33,6 +38,7 @@ export interface EditorOverlayCallbacks {
   onExport: () => void;
   onImportFile: (rawJson: string) => void;
   onPlayMap: () => void;
+  onPlaytestForts?: () => void;
   onBackToSetup: () => void;
 }
 
@@ -44,6 +50,9 @@ const TOOLS: ReadonlyArray<{ id: EditorToolId; hotkey: string; label: string; ti
   { id: 'raise', hotkey: '5', label: 'Raise', title: 'Raise terrain columns (Hotkey 5)' },
   { id: 'flatten', hotkey: '6', label: 'Flatten', title: 'Flatten terrain to clicked height (Hotkey 6)' },
   { id: 'spawn', hotkey: '7', label: 'Spawn', title: 'Place or remove Spawn Pins (Hotkey 7)' },
+  { id: 'fort_keep', hotkey: '8', label: 'Keep', title: 'Place or remove Team Keep Marker (Hotkey 8)' },
+  { id: 'fort_slot', hotkey: '9', label: 'Slot', title: 'Place or remove Fort Build Slot (Hotkey 9)' },
+  { id: 'fort_bridge', hotkey: '0', label: 'Bridge', title: 'Link or unlink Fort Bridgeheads (Hotkey 0)' },
 ];
 
 const SHAPES: ReadonlyArray<{ id: BrushShape; label: string }> = [
@@ -123,6 +132,22 @@ const SPAWN_TEAM_OPTIONS: ReadonlyArray<{ value: number | null; key: string; lab
   { value: 3, key: '3', label: 'T4', color: TEAM_COLORS[3] },
 ];
 
+const FORT_OWNER_OPTIONS: ReadonlyArray<{ value: number | null; key: string; label: string; color: string }> = [
+  { value: 0, key: '0', label: 'Team 1', color: TEAM_COLORS[0] },
+  { value: 1, key: '1', label: 'Team 2', color: TEAM_COLORS[1] },
+  { value: 2, key: '2', label: 'Team 3', color: TEAM_COLORS[2] },
+  { value: 3, key: '3', label: 'Team 4', color: TEAM_COLORS[3] },
+  { value: null, key: 'neutral', label: 'Neutral', color: '#facc15' },
+];
+
+const FORT_STARTER_TEMPLATES: ReadonlyArray<{ id: FortTemplateId; label: string }> = [
+  { id: 'twin_citadels', label: 'Twin Citadels' },
+  { id: 'siege_causeway', label: 'Siege Causeway' },
+  { id: 'highland_bastion', label: 'Highland Bastion' },
+];
+
+const FORT_STARTER_TEAM_COUNTS = [2, 3, 4] as const;
+
 const TOAST_DURATION_MS = 3200;
 
 function blurTarget(e: Event): void {
@@ -190,6 +215,9 @@ export class EditorOverlay {
   private open = false;
   private rightCollapsed = false;
   private lastAutoGrass = true;
+  private lastFortMirrorX = false;
+  private selectedFortStarterTemplate: FortTemplateId = 'twin_citadels';
+  private selectedFortStarterTeams: 2 | 3 | 4 = 2;
   private lastSyncedWaterLevel = 6.0;
   private waterBefore: number | null = null;
   private waterDragging = false;
@@ -201,6 +229,8 @@ export class EditorOverlay {
   private undoBtn!: HTMLButtonElement;
   private redoBtn!: HTMLButtonElement;
   private flyModeBtn!: HTMLButtonElement;
+  private playBtn!: HTMLButtonElement;
+  private playtestFortsBtn!: HTMLButtonElement;
   private importFileInput!: HTMLInputElement;
 
   // Left Tool Rail refs
@@ -210,6 +240,7 @@ export class EditorOverlay {
   private readonly materialChips = new Map<VoxelMaterial, HTMLSpanElement>();
   private readonly tunnelButtons = new Map<TunnelMode, HTMLButtonElement>();
   private readonly spawnTeamButtons = new Map<string, HTMLButtonElement>();
+  private readonly fortOwnerButtons = new Map<string, HTMLButtonElement>();
   private shapeGroupEl!: HTMLDivElement;
   private radiusGroupEl!: HTMLDivElement;
   private radiusSlider!: HTMLInputElement;
@@ -219,6 +250,12 @@ export class EditorOverlay {
   private autoGrassBtn!: HTMLButtonElement;
   private tunnelGroupEl!: HTMLDivElement;
   private spawnTeamGroupEl!: HTMLDivElement;
+  private fortContextGroupEl!: HTMLDivElement;
+  private fortOwnerSectionEl!: HTMLDivElement;
+  private fortMirrorBtn!: HTMLButtonElement;
+  private fortClearBtn!: HTMLButtonElement;
+  private fortReadinessGroupEl!: HTMLDivElement;
+  private fortReadinessEl!: HTMLDivElement;
   private xrayBtn!: HTMLButtonElement;
 
   // Right Map Panel refs
@@ -227,6 +264,8 @@ export class EditorOverlay {
   private rightToggleBtn!: HTMLButtonElement;
   private readonly mapSizeButtons = new Map<MapSizeId, HTMLButtonElement>();
   private readonly biomeButtons = new Map<BiomeId, HTMLButtonElement>();
+  private readonly fortStarterTemplateButtons = new Map<FortTemplateId, HTMLButtonElement>();
+  private readonly fortStarterTeamButtons = new Map<2 | 3 | 4, HTMLButtonElement>();
   private waterSlider!: HTMLInputElement;
   private waterReadoutEl!: HTMLSpanElement;
   private spawnListHeadingEl!: HTMLSpanElement;
@@ -236,6 +275,7 @@ export class EditorOverlay {
   private cursorCoordsEl!: HTMLSpanElement;
   private statusSpawnsEl!: HTMLSpanElement;
   private dirtyBadgeEl!: HTMLSpanElement;
+  private fortHoverHintEl!: HTMLSpanElement;
   private toastEl!: HTMLSpanElement;
   private controlsHintEl!: HTMLSpanElement;
   private crosshairEl!: HTMLDivElement;
@@ -371,12 +411,21 @@ export class EditorOverlay {
     this.flyModeBtn.title = 'Toggle Minecraft Creative Fly mode (Hotkey V)';
     bindButtonClick(this.flyModeBtn, () => this.callbacks.onToggleCreativeFly?.());
 
-    const playBtn = document.createElement('button');
-    playBtn.type = 'button';
-    playBtn.className = 'btn btn-primary btn-sm editor-play-btn';
-    playBtn.textContent = '▶ Play Map';
-    playBtn.title = 'Test and play this custom map';
-    bindButtonClick(playBtn, () => this.callbacks.onPlayMap());
+    this.playtestFortsBtn = document.createElement('button');
+    this.playtestFortsBtn.type = 'button';
+    this.playtestFortsBtn.className = 'btn btn-primary btn-sm editor-playtest-forts-btn';
+    this.playtestFortsBtn.dataset.editorPlaytestForts = '1';
+    this.playtestFortsBtn.textContent = '🏰 Playtest Forts';
+    this.playtestFortsBtn.title = 'Playtest this map in Forts Siege mode';
+    this.playtestFortsBtn.style.display = 'none';
+    bindButtonClick(this.playtestFortsBtn, () => this.callbacks.onPlaytestForts?.());
+
+    this.playBtn = document.createElement('button');
+    this.playBtn.type = 'button';
+    this.playBtn.className = 'btn btn-primary btn-sm editor-play-btn';
+    this.playBtn.textContent = '▶ Play Map';
+    this.playBtn.title = 'Test and play this custom map';
+    bindButtonClick(this.playBtn, () => this.callbacks.onPlayMap());
 
     const backBtn = document.createElement('button');
     backBtn.type = 'button';
@@ -386,7 +435,8 @@ export class EditorOverlay {
     bindButtonClick(backBtn, () => this.callbacks.onBackToSetup());
 
     navGroup.appendChild(this.flyModeBtn);
-    navGroup.appendChild(playBtn);
+    navGroup.appendChild(this.playtestFortsBtn);
+    navGroup.appendChild(this.playBtn);
     navGroup.appendChild(backBtn);
     bar.appendChild(navGroup);
 
@@ -609,6 +659,77 @@ export class EditorOverlay {
     this.spawnTeamGroupEl.appendChild(spawnTeamPills);
     rail.appendChild(this.spawnTeamGroupEl);
 
+    // Contextual Fort Authoring Panel (shown when tool is fort_keep | fort_slot | fort_bridge)
+    this.fortContextGroupEl = document.createElement('div');
+    this.fortContextGroupEl.className = 'editor-rail-section editor-fort-context';
+    this.fortContextGroupEl.style.display = 'none';
+
+    this.fortOwnerSectionEl = document.createElement('div');
+    this.fortOwnerSectionEl.className = 'editor-rail-section';
+    const fortOwnerLabel = document.createElement('div');
+    fortOwnerLabel.className = 'editor-section-label';
+    fortOwnerLabel.textContent = 'Fort Owner';
+    const fortOwnerPills = document.createElement('div');
+    fortOwnerPills.className = 'pill-group editor-pill-row';
+
+    for (const opt of FORT_OWNER_OPTIONS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn editor-pill-sm';
+      btn.dataset.fortOwner = opt.key;
+
+      const dot = document.createElement('span');
+      dot.className = 'editor-team-dot';
+      dot.style.backgroundColor = opt.color;
+      btn.appendChild(dot);
+
+      const txt = document.createElement('span');
+      txt.textContent = opt.label;
+      btn.appendChild(txt);
+
+      bindButtonClick(btn, () => this.callbacks.onSelectFortOwner?.(opt.value));
+      this.fortOwnerButtons.set(opt.key, btn);
+      fortOwnerPills.appendChild(btn);
+    }
+
+    this.fortOwnerSectionEl.appendChild(fortOwnerLabel);
+    this.fortOwnerSectionEl.appendChild(fortOwnerPills);
+    this.fortContextGroupEl.appendChild(this.fortOwnerSectionEl);
+
+    this.fortMirrorBtn = document.createElement('button');
+    this.fortMirrorBtn.type = 'button';
+    this.fortMirrorBtn.className = 'pill-btn editor-toggle-btn editor-fort-mirror-btn';
+    this.fortMirrorBtn.dataset.fortMirrorX = 'false';
+    this.fortMirrorBtn.textContent = 'Mirror X [M]: OFF';
+    this.fortMirrorBtn.title = 'Mirror Keep, Slot, and Bridge placement symmetrically across X (Hotkey M)';
+    bindButtonClick(this.fortMirrorBtn, () => {
+      this.callbacks.onToggleFortMirrorX?.(!this.lastFortMirrorX);
+    });
+    this.fortContextGroupEl.appendChild(this.fortMirrorBtn);
+
+    this.fortClearBtn = document.createElement('button');
+    this.fortClearBtn.type = 'button';
+    this.fortClearBtn.className = 'btn btn-sm editor-fort-clear-btn';
+    this.fortClearBtn.dataset.fortClear = '1';
+    this.fortClearBtn.textContent = 'Clear Fort Markers';
+    this.fortClearBtn.title = 'Remove all Fort Keep and Build Slot markers (undoable via Ctrl+Z)';
+    this.fortClearBtn.disabled = true;
+    bindButtonClick(this.fortClearBtn, () => this.callbacks.onClearFortMarkers?.());
+    this.fortContextGroupEl.appendChild(this.fortClearBtn);
+
+    rail.appendChild(this.fortContextGroupEl);
+
+    // Live Forts Readiness Badge & Issues
+    this.fortReadinessGroupEl = document.createElement('div');
+    this.fortReadinessGroupEl.className = 'editor-rail-section editor-fort-readiness-section';
+    this.fortReadinessGroupEl.style.display = 'none';
+    this.fortReadinessEl = document.createElement('div');
+    this.fortReadinessEl.className = 'editor-fort-readiness';
+    this.fortReadinessEl.dataset.fortReadiness = 'not-ready';
+    this.fortReadinessEl.textContent = 'Need at least 2 team Keeps (Team 1 & Team 2)';
+    this.fortReadinessGroupEl.appendChild(this.fortReadinessEl);
+    rail.appendChild(this.fortReadinessGroupEl);
+
     // X-Ray [X] toggle (always visible in tool rail)
     const xraySection = document.createElement('div');
     xraySection.className = 'editor-rail-section editor-xray-section';
@@ -791,6 +912,67 @@ export class EditorOverlay {
 
     tmplSec.appendChild(tmplLabel);
     tmplSec.appendChild(tmplRow);
+
+    // Fort Arena Starter subsection
+    const fortStarterWrap = document.createElement('div');
+    fortStarterWrap.className = 'editor-fort-starter';
+
+    const fortStarterLabel = document.createElement('div');
+    fortStarterLabel.className = 'editor-section-label';
+    fortStarterLabel.textContent = 'Fort Arena Starter';
+
+    const fortTmplRow = document.createElement('div');
+    fortTmplRow.className = 'pill-group editor-pill-row';
+    for (const item of FORT_STARTER_TEMPLATES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn editor-pill-sm';
+      btn.dataset.fortStarterTemplate = item.id;
+      btn.textContent = item.label;
+      bindButtonClick(btn, () => {
+        this.selectedFortStarterTemplate = item.id;
+        this.syncFortStarterDom();
+      });
+      this.fortStarterTemplateButtons.set(item.id, btn);
+      fortTmplRow.appendChild(btn);
+    }
+
+    const fortTeamRow = document.createElement('div');
+    fortTeamRow.className = 'pill-group editor-pill-row';
+    for (const count of FORT_STARTER_TEAM_COUNTS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn editor-pill-sm';
+      btn.dataset.fortStarterTeams = String(count);
+      btn.textContent = `${count} Teams`;
+      bindButtonClick(btn, () => {
+        this.selectedFortStarterTeams = count;
+        this.syncFortStarterDom();
+      });
+      this.fortStarterTeamButtons.set(count, btn);
+      fortTeamRow.appendChild(btn);
+    }
+
+    const loadFortStarterBtn = document.createElement('button');
+    loadFortStarterBtn.type = 'button';
+    loadFortStarterBtn.className = 'btn btn-sm editor-fort-starter-load-btn';
+    loadFortStarterBtn.dataset.fortStarterLoad = '1';
+    loadFortStarterBtn.textContent = '🏰 Load Fort Starter';
+    loadFortStarterBtn.title = 'Generate a Fort Arena starter with Keep & Build Slot markers (undoable via Ctrl+Z)';
+    bindButtonClick(loadFortStarterBtn, () => {
+      this.callbacks.onLoadFortTemplate?.(
+        this.selectedFortStarterTemplate,
+        this.selectedFortStarterTeams,
+      );
+    });
+
+    fortStarterWrap.appendChild(fortStarterLabel);
+    fortStarterWrap.appendChild(fortTmplRow);
+    fortStarterWrap.appendChild(fortTeamRow);
+    fortStarterWrap.appendChild(loadFortStarterBtn);
+    this.syncFortStarterDom();
+
+    tmplSec.appendChild(fortStarterWrap);
     this.rightBodyEl.appendChild(tmplSec);
 
     // Spawn Pins List
@@ -900,6 +1082,11 @@ export class EditorOverlay {
     leftMeta.appendChild(this.statusSpawnsEl);
     leftMeta.appendChild(this.dirtyBadgeEl);
 
+    this.fortHoverHintEl = document.createElement('span');
+    this.fortHoverHintEl.className = 'editor-fort-hover-hint';
+    this.fortHoverHintEl.dataset.fortHoverHint = '1';
+    this.fortHoverHintEl.style.display = 'none';
+
     this.toastEl = document.createElement('span');
     this.toastEl.className = 'editor-toast';
     this.toastEl.style.display = 'none';
@@ -910,9 +1097,30 @@ export class EditorOverlay {
       'LMB Sculpt · RMB Orbit · Shift+Drag/WASD Pan · Wheel Zoom · [V] Creative Fly · Ctrl+Z Undo';
 
     bar.appendChild(leftMeta);
+    bar.appendChild(this.fortHoverHintEl);
     bar.appendChild(this.toastEl);
     bar.appendChild(this.controlsHintEl);
     return bar;
+  }
+
+  private syncFortStarterDom(): void {
+    for (const [id, btn] of this.fortStarterTemplateButtons) {
+      btn.classList.toggle('active', id === this.selectedFortStarterTemplate);
+    }
+    for (const [count, btn] of this.fortStarterTeamButtons) {
+      btn.classList.toggle('active', count === this.selectedFortStarterTeams);
+    }
+  }
+
+  setFortHoverHint(text: string | null): void {
+    const trimmed = text?.trim() ?? '';
+    if (!trimmed) {
+      this.fortHoverHintEl.textContent = '';
+      this.fortHoverHintEl.style.display = 'none';
+      return;
+    }
+    this.fortHoverHintEl.textContent = trimmed;
+    this.fortHoverHintEl.style.display = 'inline-flex';
   }
 
   show(): void {
@@ -924,6 +1132,7 @@ export class EditorOverlay {
     this.open = false;
     this.waterBefore = null;
     this.waterDragging = false;
+    this.setFortHoverHint(null);
     this.root.style.display = 'none';
   }
 
@@ -952,21 +1161,33 @@ export class EditorOverlay {
     this.flyPromptEl.style.display = creativeFly && !pointerLocked ? 'block' : 'none';
     this.hotbarEl.style.display = creativeFly ? 'flex' : 'none';
 
+    const isFortTool =
+      session.tool === 'fort_keep' ||
+      session.tool === 'fort_slot' ||
+      session.tool === 'fort_bridge';
+
     this.controlsHintEl.textContent = creativeFly
       ? 'WASD Fly · Space/Shift Y · LMB Break · RMB Place · MMB/P Pick · 1-6/Wheel Block · [/] Size · Q Fast · Esc Cursor'
-      : 'LMB Sculpt · RMB Orbit · Shift+Drag/WASD Pan · Wheel Zoom · [V] Creative Fly · [/] Size · Ctrl+Z Undo';
+      : isFortTool
+        ? 'LMB Place/Toggle · [8] Keep · [9] Slot · [0] Bridge · [M] Mirror X · [Esc] Cancel Bridge · Ctrl+Z Undo'
+        : 'LMB Sculpt · RMB Orbit · Shift+Drag/WASD Pan · Wheel Zoom · [V] Creative Fly · [/] Size · Ctrl+Z Undo';
 
     this.undoBtn.disabled = !session.history.canUndo;
     this.undoBtn.textContent = `↶ Undo (${session.history.undoCount})`;
     this.redoBtn.disabled = !session.history.canRedo;
     this.redoBtn.textContent = `↷ Redo (${session.history.redoCount})`;
 
+    const fortValidation = session.getFortValidation();
+    this.playtestFortsBtn.style.display = fortValidation.ready ? '' : 'none';
+    this.playBtn.textContent = fortValidation.ready ? '▶ Playtest Classic' : '▶ Play Map';
+    this.playBtn.classList.toggle('btn-primary', !fortValidation.ready);
+
     // Left tool rail: Tools, Shapes, Radius, Materials, Contextual toggles
     for (const [id, btn] of this.toolButtons) {
       btn.classList.toggle('active', id === session.tool);
     }
 
-    const usesBrush = session.tool !== 'spawn';
+    const usesBrush = session.tool !== 'spawn' && !isFortTool;
     const usesShape = usesBrush && session.tool !== 'tunnel';
     const usesMaterial =
       session.tool === 'add' ||
@@ -982,6 +1203,42 @@ export class EditorOverlay {
     this.autoGrassGroupEl.style.display = usesAutoGrass ? 'flex' : 'none';
     this.tunnelGroupEl.style.display = session.tool === 'tunnel' ? 'flex' : 'none';
     this.spawnTeamGroupEl.style.display = session.tool === 'spawn' ? 'flex' : 'none';
+    this.fortContextGroupEl.style.display = isFortTool ? 'flex' : 'none';
+    this.fortOwnerSectionEl.style.display =
+      session.tool === 'fort_keep' || session.tool === 'fort_slot' ? 'flex' : 'none';
+    this.fortReadinessGroupEl.style.display =
+      isFortTool || session.fortSlots.length > 0 ? 'flex' : 'none';
+
+    const activeFortOwnerKey =
+      session.tool === 'fort_keep'
+        ? String(session.fortOwnerTeam === null ? 0 : session.fortOwnerTeam)
+        : session.fortOwnerTeam === null
+          ? 'neutral'
+          : String(session.fortOwnerTeam);
+    for (const [key, btn] of this.fortOwnerButtons) {
+      if (key === 'neutral') {
+        btn.style.display = session.tool === 'fort_slot' ? 'inline-flex' : 'none';
+      }
+      btn.classList.toggle('active', key === activeFortOwnerKey);
+    }
+
+    this.lastFortMirrorX = session.fortMirrorX;
+    this.fortMirrorBtn.dataset.fortMirrorX = String(session.fortMirrorX);
+    this.fortMirrorBtn.classList.toggle('active', session.fortMirrorX);
+    this.fortMirrorBtn.textContent = session.fortMirrorX ? 'Mirror X [M]: ON' : 'Mirror X [M]: OFF';
+    this.fortClearBtn.disabled = session.fortSlots.length === 0;
+
+    this.fortReadinessEl.classList.toggle('ready', fortValidation.ready);
+    this.fortReadinessEl.dataset.fortReadiness = fortValidation.ready ? 'ready' : 'not-ready';
+    if (fortValidation.ready) {
+      this.fortReadinessEl.textContent = `🏰 Ready for ${fortValidation.teamCount}-Team Forts`;
+      this.fortReadinessEl.title = `Valid Forts Siege map for 2–${fortValidation.teamCount} teams`;
+    } else {
+      const primaryIssue =
+        fortValidation.issues[0] ?? 'Need at least 2 team Keeps (Team 1 & Team 2)';
+      this.fortReadinessEl.textContent = primaryIssue;
+      this.fortReadinessEl.title = fortValidation.issues.join('\n') || primaryIssue;
+    }
 
     for (const [id, btn] of this.shapeButtons) {
       btn.classList.toggle('active', id === session.shape);

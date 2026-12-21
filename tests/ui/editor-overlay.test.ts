@@ -124,7 +124,7 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     overlay.sync(session, false, { x: 64, y: 12, z: 64 });
 
     const toolBtns = findAll(root, (e) => Boolean(e.dataset.editorTool));
-    expect(toolBtns).toHaveLength(7);
+    expect(toolBtns).toHaveLength(10);
     toolBtns[2].click(); // tunnel
     expect(onSelectTool).toHaveBeenCalledWith('tunnel');
     expect(toolBtns[2].blurCount).toBeGreaterThan(0);
@@ -344,5 +344,154 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     findAll(root, (e) => e.tagName === 'BUTTON' && e.textContent === 'Discard' && e.className.includes('btn-lg'))[0].click();
     expect(onChoice).toHaveBeenCalledWith('discard');
     for (const l of ['Save', 'Discard', 'Cancel']) expect(labels()).not.toContain(l);
+  });
+
+  it('renders Fort tools (8/9/0), Fort context panel, Mirror X, Clear, live Readiness, hover hint, Fort Arena starter, and Playtest Forts button (all blurring on click)', () => {
+    const root = new FakeEl('DIV');
+    const onSelectTool = vi.fn();
+    const onSelectFortOwner = vi.fn();
+    const onToggleFortMirrorX = vi.fn();
+    const onClearFortMarkers = vi.fn();
+    const onLoadFortTemplate = vi.fn();
+    const onPlaytestForts = vi.fn();
+
+    const overlay = new EditorOverlay(
+      root as unknown as HTMLElement,
+      makeCallbacks({
+        onSelectTool,
+        onSelectFortOwner,
+        onToggleFortMirrorX,
+        onClearFortMarkers,
+        onLoadFortTemplate,
+        onPlaytestForts,
+      }),
+    );
+
+    const session = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
+    overlay.show();
+    overlay.sync(session, false, { x: 64, y: 12, z: 64 });
+
+    // 1. 3 Fort tools present right below Spawn (7 -> 8, 9, 0)
+    const toolBtns = findAll(root, (e) => Boolean(e.dataset.editorTool));
+    expect(toolBtns.map((b) => b.dataset.editorTool)).toEqual([
+      'add',
+      'carve',
+      'tunnel',
+      'paint',
+      'raise',
+      'flatten',
+      'spawn',
+      'fort_keep',
+      'fort_slot',
+      'fort_bridge',
+    ]);
+    const keepToolBtn = toolBtns.find((b) => b.dataset.editorTool === 'fort_keep')!;
+    const slotToolBtn = toolBtns.find((b) => b.dataset.editorTool === 'fort_slot')!;
+    const bridgeToolBtn = toolBtns.find((b) => b.dataset.editorTool === 'fort_bridge')!;
+    expect(keepToolBtn.textContent).toContain('8');
+    expect(keepToolBtn.textContent).toContain('Keep');
+    expect(slotToolBtn.textContent).toContain('9');
+    expect(slotToolBtn.textContent).toContain('Slot');
+    expect(bridgeToolBtn.textContent).toContain('0');
+    expect(bridgeToolBtn.textContent).toContain('Bridge');
+
+    keepToolBtn.click();
+    expect(onSelectTool).toHaveBeenCalledWith('fort_keep');
+    expect(keepToolBtn.blurCount).toBe(1);
+
+    // Initially Playtest Forts is hidden (0 Keeps)
+    const playtestFortsBtn = findAll(root, (e) => e.dataset.editorPlaytestForts !== undefined)[0];
+    expect(playtestFortsBtn).toBeDefined();
+    expect(playtestFortsBtn.style.display).toBe('none');
+
+    // 2. Switch session to fort_keep -> Fort context panel visible, Neutral owner hidden, Clear disabled, Readiness shows not-ready issue
+    session.tool = 'fort_keep';
+    overlay.sync(session, false, { x: 64, y: 12, z: 64 });
+
+    const ownerBtns = findAll(root, (e) => e.dataset.fortOwner !== undefined);
+    expect(ownerBtns.map((b) => b.dataset.fortOwner)).toEqual(['0', '1', '2', '3', 'neutral']);
+    const neutralOwnerBtn = ownerBtns.find((b) => b.dataset.fortOwner === 'neutral')!;
+    expect(neutralOwnerBtn.style.display).toBe('none');
+
+    const team2OwnerBtn = ownerBtns.find((b) => b.dataset.fortOwner === '1')!;
+    team2OwnerBtn.click();
+    expect(onSelectFortOwner).toHaveBeenCalledWith(1);
+    expect(team2OwnerBtn.blurCount).toBe(1);
+
+    // Mirror X toggle
+    const mirrorBtn = findAll(root, (e) => e.dataset.fortMirrorX !== undefined)[0];
+    expect(mirrorBtn).toBeDefined();
+    expect(mirrorBtn.classList.contains('active')).toBe(false);
+    mirrorBtn.click();
+    expect(onToggleFortMirrorX).toHaveBeenCalledWith(true);
+    expect(mirrorBtn.blurCount).toBe(1);
+
+    session.fortMirrorX = true;
+    overlay.sync(session, false, { x: 64, y: 12, z: 64 });
+    expect(mirrorBtn.classList.contains('active')).toBe(true);
+
+    // Clear Fort Markers disabled when fortSlots is empty
+    const clearFortBtn = findAll(root, (e) => e.dataset.fortClear !== undefined)[0];
+    expect(clearFortBtn).toBeDefined();
+    expect(clearFortBtn.disabled).toBe(true);
+
+    // Readiness badge shows not-ready hint
+    const readinessEl = findAll(root, (e) => e.dataset.fortReadiness !== undefined)[0];
+    expect(readinessEl).toBeDefined();
+    expect(readinessEl.classList.contains('ready')).toBe(false);
+    expect(readinessEl.textContent).toContain('Keep');
+
+    // 3. Switch session to fort_slot -> Neutral owner pill becomes visible and fires null
+    session.tool = 'fort_slot';
+    overlay.sync(session, false, { x: 64, y: 12, z: 64 });
+    expect(neutralOwnerBtn.style.display).not.toBe('none');
+    neutralOwnerBtn.click();
+    expect(onSelectFortOwner).toHaveBeenCalledWith(null);
+    expect(neutralOwnerBtn.blurCount).toBe(1);
+
+    // 4. Hover status hint
+    overlay.setFortHoverHint('Overlaps Keep');
+    const statusBar = findAll(root, (e) => e.className.includes('editor-status-bar'))[0];
+    expect(statusBar.textContent).toContain('Overlaps Keep');
+    overlay.setFortHoverHint(null);
+    expect(statusBar.textContent).not.toContain('Overlaps Keep');
+
+    // 5. Fort Arena starter row in right panel
+    const causewayStarterBtn = findAll(
+      root,
+      (e) => e.dataset.fortStarterTemplate === 'siege_causeway',
+    )[0];
+    const teams3StarterBtn = findAll(root, (e) => e.dataset.fortStarterTeams === '3')[0];
+    const loadStarterBtn = findAll(root, (e) => e.dataset.fortStarterLoad !== undefined)[0];
+    expect(causewayStarterBtn).toBeDefined();
+    expect(teams3StarterBtn).toBeDefined();
+    expect(loadStarterBtn).toBeDefined();
+
+    causewayStarterBtn.click();
+    expect(causewayStarterBtn.blurCount).toBe(1);
+    teams3StarterBtn.click();
+    expect(teams3StarterBtn.blurCount).toBe(1);
+    loadStarterBtn.click();
+    expect(loadStarterBtn.blurCount).toBe(1);
+    expect(onLoadFortTemplate).toHaveBeenCalledWith('siege_causeway', 3);
+
+    // 6. Load a valid 2-team Fort template -> Readiness turns green, Clear enables, Playtest Forts shows & fires
+    session.loadFortTemplate('twin_citadels', 2);
+    overlay.sync(session, false, { x: 64, y: 12, z: 64 });
+
+    expect(clearFortBtn.disabled).toBe(false);
+    clearFortBtn.click();
+    expect(onClearFortMarkers).toHaveBeenCalledTimes(1);
+    expect(clearFortBtn.blurCount).toBe(1);
+
+    expect(readinessEl.classList.contains('ready')).toBe(true);
+    expect(readinessEl.textContent).toContain('🏰 Ready for 2-Team Forts');
+
+    expect(playtestFortsBtn.style.display).not.toBe('none');
+    playtestFortsBtn.click();
+    expect(onPlaytestForts).toHaveBeenCalledTimes(1);
+    expect(playtestFortsBtn.blurCount).toBe(1);
+
+    overlay.dispose();
   });
 });

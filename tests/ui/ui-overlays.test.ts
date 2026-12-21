@@ -2571,6 +2571,24 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
     expect(arrows()).toHaveLength(0);
   });
 
+  it('RadarOverlay says "No hidden enemies" only for an empty scan; clear() hides it', () => {
+    const parent = new FakeElement('div');
+    const overlay = new RadarOverlay(parent as unknown as HTMLElement);
+    const cam = new THREE.PerspectiveCamera(44, 16 / 10);
+    cam.lookAt(0, 0, -1);
+    cam.updateMatrixWorld(true);
+    const o = { x: 0, y: 0, z: 0 };
+    const hint = () => parent.find((el) => el.className === 'radar-hint')!;
+    overlay.update({ origin: o, pings: [] }, cam, 1600, 1000);
+    expect(hint().style.display).toBe('');
+    expect(hint().textContent).toBe('No hidden enemies');
+    overlay.update({ origin: o, pings: [{ bearing: 0, distance: 40 }] }, cam, 1600, 1000);
+    expect(hint().style.display).toBe('none');
+    overlay.update({ origin: o, pings: [] }, cam, 1600, 1000);
+    overlay.clear();
+    expect(hint().style.display).toBe('none');
+  });
+
   it('MatchHud radar slot is hidden without fog, visible with fog, spent after a scan', () => {
     const root = new FakeElement('div');
     const hud = new MatchHud(root as unknown as HTMLElement, {

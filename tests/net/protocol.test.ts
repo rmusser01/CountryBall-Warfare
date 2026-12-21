@@ -1035,6 +1035,7 @@ describe('snapshot radarScan validation', () => {
   it('accepts null and a valid scan', () => {
     expect(ok(null)).toBe(true);
     expect(ok({ origin, pings: [{ bearing: 0.1, distance: 30 }] })).toBe(true);
+    expect(ok({ origin, pings: [] })).toBe(true);
   });
   it('rejects malformed scans', () => {
     expect(ok('x')).toBe(false);

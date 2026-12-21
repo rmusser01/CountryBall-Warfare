@@ -1925,10 +1925,11 @@ export class MatchEngine implements MatchView {
         break;
       case 'radar':
         if (this.radarScan) break;
-        if (Number.isFinite(team.ammo.radar)) {
+        this.radarScan = scanRadar(active.pos, active.teamIndex, this.units, this.fog, this.rng);
+        // owner 2A: an empty scan keeps the charge
+        if (this.radarScan.pings.length > 0 && Number.isFinite(team.ammo.radar)) {
           team.ammo.radar--;
         }
-        this.radarScan = scanRadar(active.pos, active.teamIndex, this.units, this.fog, this.rng);
         this.stats.shotsFired++;
         this.events.push({
           type: 'WEAPON_FIRED',

@@ -4003,7 +4003,14 @@ function bootstrap(): void {
       );
       const viewW = diorama.canvas.clientWidth || window.innerWidth || 1;
       const viewH = diorama.canvas.clientHeight || window.innerHeight || 1;
-      radarOverlay.update(visibleRadarScan(view, viewerTeam), diorama.camera, viewW, viewH);
+      const radarScan = visibleRadarScan(view, viewerTeam);
+      radarOverlay.update(
+        radarScan,
+        diorama.camera,
+        viewW,
+        viewH,
+        radarScan && radarScan.pings.length > 0 ? matchHud.panelRects() : [],
+      );
       speechBubbles.update(
         freezeVisuals ? 0 : frameDt,
         view.units,

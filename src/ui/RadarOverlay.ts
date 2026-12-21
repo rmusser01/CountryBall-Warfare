@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type { MatchView, RadarScan, Vec3 } from '../sim/game/Types';
 
 const EDGE_MARGIN_PX = 40;
+const ARROW_HALF_W = 28;
+const ARROW_HALF_H = 34;
 const proj = new THREE.Vector3();
 
 /** The scan is shown only to the viewer whose team is the active (scanning) team. */
@@ -83,6 +85,41 @@ export function spreadAlongEdge(
   return out;
 }
 
+export interface ScreenRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** Moves an edge arrow perpendicular to its edge until its box clears every HUD panel, then keeps it on screen. */
+export function avoidPanels(
+  p: { x: number; y: number },
+  panels: readonly ScreenRect[],
+  width: number,
+  height: number,
+  margin: number,
+): { x: number; y: number } {
+  // Nearest inset side, ties in spreadAlongEdge's order: top, right, bottom, left.
+  const d = [p.y - margin, width - margin - p.x, height - margin - p.y, p.x - margin].map(Math.abs);
+  const side = d.indexOf(Math.min(...d));
+  let { x, y } = p;
+  for (let n = 0; n < panels.length; n++) {
+    const r = panels.find(
+      (q) => x + ARROW_HALF_W > q.left && x - ARROW_HALF_W < q.right && y + ARROW_HALF_H > q.top && y - ARROW_HALF_H < q.bottom,
+    );
+    if (!r) break;
+    if (side === 0) y = r.bottom + ARROW_HALF_H;
+    else if (side === 1) x = r.left - ARROW_HALF_W;
+    else if (side === 2) y = r.top - ARROW_HALF_H;
+    else x = r.right + ARROW_HALF_W;
+  }
+  return {
+    x: Math.min(Math.max(x, ARROW_HALF_W), width - ARROW_HALF_W),
+    y: Math.min(Math.max(y, ARROW_HALF_H), height - ARROW_HALF_H),
+  };
+}
+
 interface ArrowNodes {
   root: HTMLDivElement;
   glyph: HTMLDivElement;
@@ -91,6 +128,7 @@ interface ArrowNodes {
 
 export class RadarOverlay {
   private readonly layer: HTMLDivElement;
+  private readonly hint: HTMLDivElement;
   private readonly arrows: ArrowNodes[] = [];
   private readonly target: Vec3 = { x: 0, y: 0, z: 0 };
 
@@ -98,9 +136,22 @@ export class RadarOverlay {
     this.layer = document.createElement('div');
     this.layer.className = 'radar-layer';
     parent.appendChild(this.layer);
+    this.hint = document.createElement('div');
+    this.hint.className = 'radar-hint';
+    this.hint.textContent = 'No hidden enemies';
+    this.hint.style.display = 'none';
+    this.layer.appendChild(this.hint);
   }
 
-  update(scan: RadarScan | null, camera: THREE.Camera, width: number, height: number): void {
+  update(
+    scan: RadarScan | null,
+    camera: THREE.Camera,
+    width: number,
+    height: number,
+    panels: readonly ScreenRect[] = [],
+  ): void {
+    // Display only toggles so the CSS fade restarts on each empty scan.
+    this.hint.style.display = scan && scan.pings.length === 0 ? '' : 'none';
     const pings = scan ? scan.pings : [];
     while (this.arrows.length < pings.length) this.arrows.push(this.makeArrow());
     const edges: ReturnType<typeof edgeArrow>[] = [];
@@ -112,7 +163,9 @@ export class RadarOverlay {
         edges.push(edgeArrow(this.target, camera, width, height, EDGE_MARGIN_PX));
       }
     }
-    const spread = spreadAlongEdge(edges, width, height, EDGE_MARGIN_PX);
+    const spread = spreadAlongEdge(edges, width, height, EDGE_MARGIN_PX).map((q) =>
+      avoidPanels(q, panels, width, height, EDGE_MARGIN_PX),
+    );
     for (let i = 0; i < this.arrows.length; i++) {
       const a = this.arrows[i];
       if (!scan || i >= pings.length) {
@@ -145,6 +198,7 @@ export class RadarOverlay {
   }
 
   clear(): void {
+    this.hint.style.display = 'none';
     for (const a of this.arrows) this.layer.removeChild(a.root);
     this.arrows.length = 0;
   }

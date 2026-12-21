@@ -1147,6 +1147,15 @@ export class MatchHud {
     this.muteAction.btn.title = muted ? 'Unmute Audio' : 'Mute Audio';
   }
 
+  /** Screen rects of the HUD panels (everything but the turn banner and FPS reticle) for radar arrows to dodge. */
+  panelRects(): DOMRect[] {
+    // ponytail: forced reflow per frame while a scan shows; cache the rects every N frames if it profiles hot
+    return Array.from(this.root.children)
+      .filter((c) => c !== this.turnBannerEl && c !== this.fpsReticleEl)
+      .map((c) => c.getBoundingClientRect())
+      .filter((r) => r.right > r.left && r.bottom > r.top);
+  }
+
   dispose(): void {
     if (this.root.parentNode) {
       this.root.parentNode.removeChild(this.root);

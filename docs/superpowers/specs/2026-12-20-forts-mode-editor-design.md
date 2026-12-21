@@ -139,3 +139,13 @@ Add `fortMarkersGroup` with strict GPU disposal:
 - **Full Gate:** `npm test`, `tsc --noEmit`, `tsc -p tsconfig.server.json --noEmit`, `npm run build` (0 errors, 0 failures).
 - **Live Browser Playtest:** Open Level Editor → load Fort starter / place mirrored Team 1 & Team 2 Keeps + Build Slots + Bridge link → verify 3D ghosts, dashed cyan bridge arcs, Undo/Redo → Save & **Playtest Forts** → verify Keeps stamp fresh, Build Tray works, and `0` JS/WebGL console errors.
 - **Backlog:** Check `TASK-3` AC `#5` and mark `TASK-3` **Done**.
+
+---
+
+## 6. Review Refinements (Binding)
+
+1. **Online Fog-of-War Zero-Spoiler `match_init.config`:** `GameRoom.startMatch()` MUST strip `customFortSlots` from the client-bound `match_init.config` (online clients receive all Fog-redacted fort slots/buildings exclusively through `FilteredMatchSnapshot.forts`), while `Protocol.ts` `validateMatchConfig` validates optional `customFortSlots` cleanly if present.
+2. **Live Water-Level Re-Link & Pad Validation:** `EditorSession.setWaterLevel()` (and `undo()`/`redo()` when `res.waterChanged` is `true`) MUST re-run `recomputeFortSlotNeighbors(this.fortSlots, this.grid, this.waterLevel)` and increment `fortSlotsVersion` so 3D link lines and submerged-pad warnings update live.
+3. **Fort Template Round-Trip Verification:** Loading all 3 Fort Templates (`Twin Citadels`, `Siege Causeway`, `Highland Bastion`) into `EditorSession` and round-tripping via `serializeCustomMap` → `deserializeCustomMap` MUST preserve `validation.ready === true`, `teamCount`, and every `bridgeTargetSlotId` (never downgrading explicit bridge links into plain land links).
+4. **Deep-Clone `customFortSlots` in `cloneMatchConfig` (`src/main.ts`):** Clone every slot and its `neighbors.slice()` inside `cloneMatchConfig` so Setup, Match, and Rematch never share mutable arrays.
+5. **Clear Stale `fortBridgeSourceId` (`EditorSession.ts`):** Reset `fortBridgeSourceId = null` whenever switching away from `fort_bridge`, removing the referenced slot, executing `undo()`/`redo()`, clearing fort slots, or loading a template/starter.

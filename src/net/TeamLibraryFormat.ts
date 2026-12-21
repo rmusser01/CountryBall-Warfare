@@ -12,7 +12,7 @@ import {
   type VictorySoundId,
 } from '../sim/game/Types';
 import { cleanCustomNations } from './CountryLibraryFormat';
-import { LIBRARY_API_BASE } from './LibraryApi';
+import { clientLibraryApiBase } from './LibraryApi';
 // Cyclic with Protocol (which uses cleanMedia); both only call each other at runtime, never at load.
 import { MAX_TEAM_NAME_LEN, sanitizeDisplayName } from './Protocol';
 
@@ -21,7 +21,7 @@ export const MAX_ASSET_BYTES = 320 * 1024;
 export const MAX_TEAM_BODY_BYTES = 48 * 1024;
 
 export function assetUrl(id: string): string {
-  return `${LIBRARY_API_BASE}/assets/${id}`;
+  return `${clientLibraryApiBase()}/assets/${id}`;
 }
 
 export interface SavedTeam {

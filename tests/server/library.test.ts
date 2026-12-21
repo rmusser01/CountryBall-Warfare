@@ -454,3 +454,95 @@ describe('countries', () => {
     expect(await loadValidCountry(lib({ name: 'Ok', accessory: 'none', flag: f, quips: {} }), 'x')).toMatchObject({ name: 'Ok', flag: f });
   });
 });
+
+describe('read-only library and subpath hosting', () => {
+  it('blocks public writes when libraryReadOnly is enabled and allows Bearer token writes when configured', async () => {
+    const dir = tmp();
+    const h = await createGameServer({
+      port: 0,
+      host: '127.0.0.1',
+      dataDir: dir,
+      libraryReadOnly: true,
+      libraryWriteToken: 'super-secret-token',
+    });
+    servers.push(h);
+    const base = `http://127.0.0.1:${h.port}`;
+
+    // Public GET works and advertises readOnly: true
+    const listRes = await fetch(`${base}/api/library/maps`);
+    expect(listRes.status).toBe(200);
+    expect(await listRes.json()).toMatchObject({ items: [], readOnly: true });
+
+    // Unauthenticated PUT / POST / DELETE are rejected with 403
+    const unauthPut = await fetch(`${base}/api/library/maps/map_ro`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(mapBody('map_ro')),
+    });
+    expect(unauthPut.status).toBe(403);
+
+    const unauthAsset = await fetch(`${base}/api/library/assets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/png' },
+      body: Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+    });
+    expect(unauthAsset.status).toBe(403);
+
+    // Wrong token is also rejected
+    const badTokenPut = await fetch(`${base}/api/library/maps/map_ro`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer wrong' },
+      body: JSON.stringify(mapBody('map_ro')),
+    });
+    expect(badTokenPut.status).toBe(403);
+
+    // Valid Bearer token succeeds for PUT and DELETE
+    const authPut = await fetch(`${base}/api/library/maps/map_ro`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer super-secret-token',
+      },
+      body: JSON.stringify(mapBody('map_ro')),
+    });
+    expect(authPut.status).toBe(200);
+
+    const unauthDel = await fetch(`${base}/api/library/maps/map_ro`, { method: 'DELETE' });
+    expect(unauthDel.status).toBe(403);
+
+    const authDel = await fetch(`${base}/api/library/maps/map_ro`, {
+      method: 'DELETE',
+      headers: { Authorization: 'Bearer super-secret-token' },
+    });
+    expect(authDel.status).toBe(204);
+  });
+
+  it('serves healthz, redirects bare basePath, and handles subpath API requests', async () => {
+    const dir = tmp();
+    const h = await createGameServer({
+      port: 0,
+      host: '127.0.0.1',
+      dataDir: dir,
+      basePath: '/game/polandball',
+      libraryReadOnly: true,
+    });
+    servers.push(h);
+    const base = `http://127.0.0.1:${h.port}`;
+
+    const redirectRes = await fetch(`${base}/game/polandball?join=ABC123`, { redirect: 'manual' });
+    expect(redirectRes.status).toBe(301);
+    expect(redirectRes.headers.get('location')).toBe('/game/polandball/?join=ABC123');
+
+    const healthRoot = await fetch(`${base}/healthz`);
+    expect(healthRoot.status).toBe(200);
+    expect(await healthRoot.json()).toEqual({ ok: true });
+
+    const healthSub = await fetch(`${base}/game/polandball/healthz`);
+    expect(healthSub.status).toBe(200);
+    expect(await healthSub.json()).toEqual({ ok: true });
+
+    const apiSub = await fetch(`${base}/game/polandball/api/library/maps`);
+    expect(apiSub.status).toBe(200);
+    expect(await apiSub.json()).toMatchObject({ items: [], readOnly: true });
+  });
+});

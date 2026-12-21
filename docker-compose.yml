@@ -1,0 +1,22 @@
+services:
+  countryball-warfare:
+    build:
+      context: .
+      args:
+        VITE_BASE_PATH: ${VITE_BASE_PATH:-/game/polandball/}
+    container_name: countryball-warfare
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${CBW_HOST_PORT:-8787}:8787"
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8787
+      BASE_PATH: ${VITE_BASE_PATH:-/game/polandball/}
+      DATA_DIR: /data
+      LIBRARY_READ_ONLY: ${LIBRARY_READ_ONLY:-1}
+      LIBRARY_WRITE_TOKEN: ${LIBRARY_WRITE_TOKEN:-}
+    volumes:
+      - polandball-data:/data
+
+volumes:
+  polandball-data:

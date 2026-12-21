@@ -1,3 +1,4 @@
+import { getAppBasePath, withAppBasePath } from './LibraryApi';
 import {
   parseServerMessage,
   type ClientMessage,
@@ -66,10 +67,10 @@ export interface NetworkClientOptions {
   now?: () => number;
 }
 
-function resolveDefaultServerUrl(): string {
+export function resolveDefaultServerUrl(basePath: string = getAppBasePath()): string {
   if (typeof window !== 'undefined' && window.location && window.location.host) {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    return `${protocol}//${window.location.host}/ws`;
+    return `${protocol}//${window.location.host}${withAppBasePath('/ws', basePath)}`;
   }
   return 'ws://127.0.0.1:8787/ws';
 }

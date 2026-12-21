@@ -4,10 +4,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { MAX_WS_PAYLOAD_BYTES } from '../src/net/Protocol';
+import { normalizeBasePath } from '../src/net/LibraryApi';
 import { parseCustomCountry } from '../src/net/CountryLibraryFormat';
 import type { CustomCountry } from '../src/sim/game/Types';
 import { parseSavedTeam, type SavedTeam } from '../src/net/TeamLibraryFormat';
-import { handleLibraryRequest, LibraryStore, resolveDataDir } from './Library';
+import {
+  handleLibraryRequest,
+  LibraryStore,
+  resolveDataDir,
+  type LibraryAuthOptions,
+} from './Library';
 import { RoomManager, type RoomManagerOptions } from './RoomManager';
 
 const DEFAULT_PORT = 8787;
@@ -30,6 +36,9 @@ export interface GameServerOptions extends RoomManagerOptions {
   distDir?: string;
   dataDir?: string;
   maxLibraryBytes?: number;
+  basePath?: string;
+  libraryReadOnly?: boolean;
+  libraryWriteToken?: string;
 }
 
 export interface GameServerHandle {
@@ -60,16 +69,58 @@ function sendNotFound(res: http.ServerResponse): void {
   res.end('Not Found');
 }
 
-function createStaticRequestHandler(distDir: string, library: LibraryStore): http.RequestListener {
+function stripBasePrefix(pathname: string, basePrefix: string): string {
+  if (!basePrefix) return pathname;
+  if (pathname.startsWith(`${basePrefix}/`)) {
+    return pathname.slice(basePrefix.length);
+  }
+  return pathname;
+}
+
+function createStaticRequestHandler(
+  distDir: string,
+  library: LibraryStore,
+  basePrefix: string,
+  libraryAuth: LibraryAuthOptions,
+): http.RequestListener {
   const distRoot = path.resolve(distDir);
 
   return (req: http.IncomingMessage, res: http.ServerResponse) => {
-    const pathname = (req.url ?? '/').split('?')[0] ?? '/';
-    if (pathname.startsWith('/api/')) {
-      handleLibraryRequest(req, res, library, pathname).catch(() => {});
+    const rawUrl = req.url ?? '/';
+    const qIdx = rawUrl.indexOf('?');
+    const rawPathname = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl;
+    const rawQuery = qIdx >= 0 ? rawUrl.slice(qIdx) : '';
+
+    if (basePrefix && rawPathname === basePrefix) {
+      res.writeHead(301, { Location: `${basePrefix}/${rawQuery}` });
+      res.end();
       return;
     }
-    void serveStatic(req, res, distRoot);
+
+    const pathname = stripBasePrefix(rawPathname, basePrefix);
+    if (pathname === '/healthz') {
+      const method = req.method ?? 'GET';
+      if (method !== 'GET' && method !== 'HEAD') {
+        res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8', Allow: 'GET, HEAD' });
+        res.end('Method Not Allowed');
+        return;
+      }
+      const body = JSON.stringify({ ok: true });
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': Buffer.byteLength(body),
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      res.end(method === 'HEAD' ? undefined : body);
+      return;
+    }
+
+    if (pathname.startsWith('/api/')) {
+      handleLibraryRequest(req, res, library, pathname, libraryAuth).catch(() => {});
+      return;
+    }
+    void serveStatic(req, res, distRoot, pathname);
   };
 }
 
@@ -77,6 +128,7 @@ async function serveStatic(
   req: http.IncomingMessage,
   res: http.ServerResponse,
   distRoot: string,
+  rawPathname: string,
 ): Promise<void> {
   const method = req.method ?? 'GET';
   if (method !== 'GET' && method !== 'HEAD') {
@@ -87,9 +139,6 @@ async function serveStatic(
     res.end('Method Not Allowed');
     return;
   }
-
-  const rawUrl = req.url ?? '/';
-  const rawPathname = rawUrl.split('?')[0] ?? '/';
 
   let decodedPathname: string;
   try {
@@ -162,6 +211,13 @@ export function createGameServer(options: GameServerOptions = {}): Promise<GameS
   const distDir = options.distDir ?? path.resolve(currentDir, '..', 'dist');
   const port = options.port ?? Number(process.env.PORT ?? process.env.WS_PORT ?? DEFAULT_PORT);
   const host = options.host ?? process.env.HOST ?? DEFAULT_HOST;
+  const basePath = normalizeBasePath(options.basePath ?? process.env.BASE_PATH);
+  const basePrefix = basePath === '/' ? '' : basePath.slice(0, -1);
+  const envReadOnly = (process.env.LIBRARY_READ_ONLY ?? '').trim().toLowerCase();
+  const libraryAuth: LibraryAuthOptions = {
+    readOnly: options.libraryReadOnly ?? (envReadOnly === '1' || envReadOnly === 'true'),
+    writeToken: options.libraryWriteToken ?? process.env.LIBRARY_WRITE_TOKEN,
+  };
 
   const library = new LibraryStore({
     dataDir: path.resolve(options.dataDir ?? resolveDataDir()),
@@ -178,13 +234,27 @@ export function createGameServer(options: GameServerOptions = {}): Promise<GameS
     finishedRoomMs: options.finishedRoomMs,
   });
 
-  const server = http.createServer(createStaticRequestHandler(distDir, library));
+  const server = http.createServer(
+    createStaticRequestHandler(distDir, library, basePrefix, libraryAuth),
+  );
   const wss = new WebSocketServer({
-    server,
-    path: '/ws',
+    noServer: true,
     maxPayload: MAX_WS_PAYLOAD_BYTES,
   });
   roomManager.attach(wss);
+
+  server.on('upgrade', (req, socket, head) => {
+    const rawPathname = (req.url ?? '/').split('?')[0] ?? '/';
+    const appPathname = stripBasePrefix(rawPathname, basePrefix);
+    if (appPathname !== '/ws') {
+      socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit('connection', ws, req);
+    });
+  });
 
   let closingPromise: Promise<void> | null = null;
   const close = (): Promise<void> => {
@@ -232,8 +302,18 @@ if (isDirectCliEntry()) {
   void createGameServer()
     .then((handle) => {
       const host = process.env.HOST ?? DEFAULT_HOST;
-      console.log(`CountryBall Warfare server listening on http://${host}:${handle.port} (/ws)`);
-      console.log(`Library data: ${path.resolve(resolveDataDir())}`);
+      const basePath = normalizeBasePath(process.env.BASE_PATH);
+      const basePrefix = basePath === '/' ? '' : basePath.slice(0, -1);
+      const readOnly =
+        process.env.LIBRARY_READ_ONLY === '1' ||
+        process.env.LIBRARY_READ_ONLY?.toLowerCase() === 'true' ||
+        Boolean(process.env.LIBRARY_WRITE_TOKEN?.trim());
+      console.log(
+        `CountryBall Warfare server listening on http://${host}:${handle.port}${basePath} (${basePrefix}/ws)`,
+      );
+      console.log(
+        `Library data: ${path.resolve(resolveDataDir())} (${readOnly ? 'read-only public' : 'read-write'})`,
+      );
 
       const shutdown = () => {
         void handle.close().finally(() => {

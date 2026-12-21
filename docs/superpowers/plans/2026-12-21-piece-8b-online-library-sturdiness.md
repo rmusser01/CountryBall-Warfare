@@ -76,14 +76,19 @@
 **R3 — Writes made during a refresh win.**
 - While a map refresh is in flight, `MapLibrary` records each save and delete it completes.
 - When the older list lands, those writes are re-applied over it.
+- A re-applied save never replaces a newer copy, judged by `savedAt`, that another player saved meanwhile.
 - This covers the delete race in AC #1, and the same race for saves.
 
-**R4 — The server lists only files that pass the PUT validators.**
-- **Rule:** `LibraryStore.list` skips a file unless:
-  - its `id` equals its file name, and
-  - its `data` passes the parser that PUT uses for that kind: `parseCustomMapJson`, `parseSavedTeam` or `parseCustomCountry`.
-- **Scope:** one helper covers all three kinds.
-- **Ceiling (`ponytail:`):** every list re-parses every file. Cache by mtime if libraries grow large.
+**R4 — The server lists only files a list row can show.**
+- **Rule:** `LibraryStore.list` skips a file unless its `id` equals its file name, and its `data` passes the check for its kind:
+  - **teams and countries:** the parser PUT uses (`parseSavedTeam`, `parseCustomCountry`). Both are cheap.
+  - **maps:** a cheap check of exactly the fields `MapLibrary.listMaps` reads:
+    - `name`, `mapSize` and `biome` are strings;
+    - `waterLevel` and `updatedAt` are numbers;
+    - `spawns` is an array;
+    - `fortSlots` is undefined or an array.
+- **Why not `parseCustomMapJson` for maps:** it decodes the whole voxel grid (`new VoxelGrid`), and doing that for every map on every list request is too heavy for the host.
+- **Ceiling (`ponytail:`):** a map whose voxels are broken still lists. Opening it already shows the parse error (`main.ts` ~2876), so the list itself can't break.
 
 **R5 — Save on leave, then edit during the save (owner: 2B).**
 - If edits landed during the save, you stay in the editor and see a toast.
@@ -114,6 +119,7 @@
 - **The leaf:** `MAX_PLAYER_NAME_LEN`, `MAX_TEAM_NAME_LEN` and `sanitizeDisplayName` move to the new leaf `src/net/DisplayName.ts`.
 - **Protocol:** `Protocol.ts` re-exports them, so its other importers don't change.
 - **The other side:** `TeamLibraryFormat.ts` and `CountryLibraryFormat.ts` import from the leaf. `CountryLibraryFormat.ts` has the same cycle.
+- **A third cycle, found in review:** `TeamLibraryFormat` ↔ `CountryLibraryFormat`, through `ASSET_ID_RE`. That pattern moves to `LibraryApi.ts`, next to `LIBRARY_ID_RE` and `COUNTRY_ID_RE`; `LibraryApi.ts` imports nothing. `TeamLibraryFormat` re-exports it, so `src/storage/TeamLibrary.ts` doesn't change.
 
 **R12 — The "lobby hide path" in AC #7 is `LobbyOverlay.hide()`.** It drops a pending seed edit, which is its `clearTimers` path. The hide-others path already has three tests.
 
@@ -229,7 +235,7 @@ AC #1: the map list doesn't briefly look stale when a delete lands mid-refresh. 
 **Interfaces:**
 - Produces, in `MapLibrary`: `private pendingWrites: Map<string, LibraryItem<CustomMapData> | null> | null`. It is non-null only while `doRefresh` is in flight, and is cleared on every exit, including failures.
 - Produces, in `server/Library.ts`: `function validLibraryData(kind: LibraryKind, data: unknown): boolean`.
-  - `maps`: `parseCustomMapJson(JSON.stringify(data ?? null)).ok`.
+  - `maps`: the R4 field check. Do not call `parseCustomMapJson` here.
   - `teams`: `parseSavedTeam(data).ok`.
   - `countries`: `parseCustomCountry(data).ok`.
 
@@ -242,6 +248,7 @@ AC #1: the map list doesn't briefly look stale when a delete lands mid-refresh. 
     - release the GET and await the refresh;
     - `listMaps()` has no `m_a`.
   - `a save during a refresh survives it`: the same, but `await saveMap(newMap)` during the held GET. After release, `listMaps()` includes the new map's id.
+  - `a newer copy in the refresh beats an older pending save`: save `m_a` during the held GET, and make the held response carry `m_a` with a larger `savedAt` and the name `'Theirs'`. After release, `m_a` is named `'Theirs'`.
 
 - [ ] **Step 2: Write the failing server test** `hand-edited files with bad data or a mismatched id are skipped`, in `tests/server/library.test.ts`:
   - PUT a valid map `m_good`.
@@ -253,10 +260,14 @@ AC #1: the map list doesn't briefly look stale when a delete lands mid-refresh. 
 
 - [ ] **Step 3: Run them and watch them fail**
   - Run: `npx vitest run tests/storage/map-library.test.ts tests/server/library.test.ts --testTimeout=60000`
-  - Expected: the three new tests FAIL.
+  - Expected: the three race and skip tests FAIL. The newer-copy test may pass; it guards the `savedAt` rule.
 
 - [ ] **Step 4: Implement.**
-  - **doRefresh.** Set `pendingWrites = new Map()` at the start. After the cache is rebuilt from the response and before `uploadBrowserMaps`, re-apply each entry: an item means `cache.set`, `null` means `cache.delete`. Set `pendingWrites = null` in a `finally`.
+  - **doRefresh.** Set `pendingWrites = new Map()` at the start. After the cache is rebuilt from the response and before `uploadBrowserMaps`, re-apply each entry:
+    - `null` means `cache.delete`;
+    - an item means `cache.set`, unless the fetched copy has a larger `savedAt`.
+
+    Set `pendingWrites = null` in a `finally`.
   - **saveMap and deleteMap.** After their existing cache update, add `this.pendingWrites?.set(id, item)` or `this.pendingWrites?.set(id, null)`. `importMapJson` goes through `saveMap`, so it is covered.
   - **list.** In `list`, after the existing shape check, require `item.id === name.slice(0, -5) && validLibraryData(kind, item.data)`. Otherwise skip the file with the existing warning. Add the R4 `ponytail:` comment.
 
@@ -289,11 +300,14 @@ export interface EditorSaveFlowDeps {
 export function createEditorSaveFlow(deps: EditorSaveFlowDeps): { save(): Promise<boolean>; confirmLeave(proceed: () => void): void };
 ```
 - **`main.ts` wiring:**
+  - Create the flow where the closures were (~1432). `editorOverlay` is declared much later (~2959), so pass arrow wrappers, never bound methods:
+    - `toast: (m, e) => editorOverlay.showToast(m, e)`
+    - `askChoice: (m, c, cb) => editorOverlay.askChoice(m, c, cb)`
+  - The flow returns plain closures, not methods that use `this`, so `const { save: saveEditorMap, confirmLeave: confirmLeaveEditor } = createEditorSaveFlow({ … })` works.
   - `session: () => editorSession`
   - `saveMap: (m) => mapLibrary.saveMap(m)`
   - `newMapId: generateMapId`
   - `clearDraft: () => draftStore.clear()`
-  - `toast` and `askChoice`: bound from `editorOverlay`
   - `onSaved: () => { if (appMode === 'setup') refreshSetupCustomMaps(selectedSetupCustomMapId); }`
 - Produces: `export const KEPT_EDITING_TOAST = 'Saved, but you edited during the save, so you are still in the editor.'`
 - **Behaviour:** identical to today's closures, with one change. In the leave prompt's Save branch, after a successful save:
@@ -339,7 +353,7 @@ AC #1: a broken picture falls back to the built-in grave style, not a plain boar
 
 **Files:**
 - Modify: `src/render/GraveField.ts`: `defaultPictureTexture` (~56), the `pictureTexture` option type (~79 and ~98), `pictureMat` (~107), `build` (~162), the `Grave` interface (~35) and `add` (~266).
-- Test: `tests/render/grave-field.test.ts`. Update the picture test at ~244 so its fake calls `onLoad`.
+- Test: `tests/render/grave-field.test.ts`. Update the picture test at ~244 and the uploaded-flag test at ~282 so their fakes call `onLoad` before checking `map === t`.
 
 **Interfaces:**
 - Changes: the option becomes `pictureTexture?: (url: string, onLoad: () => void, onError: () => void) => THREE.Texture`. The default passes `onLoad` to `TextureLoader.load`'s second argument. `main.ts` uses the default (`new GraveField()`, ~371), so it doesn't change.
@@ -372,7 +386,11 @@ AC #1: a broken picture falls back to the built-in grave style, not a plain boar
 
 - [ ] **Step 3: Implement.**
   - **Material.** `pictureMat` creates its material with `map: null` and `color: PICTURE_LOADING_COLOR`.
-  - **On load:** apply `squareCrop` to the texture's `repeat` and `offset`. Then, for every material of that url (`urlMats`), set `color` to `#ffffff` and `map` to the texture, and mark it `needsUpdate`. A material created after the load starts out white with the map.
+  - **On load:**
+    - Apply `squareCrop` to the texture's `repeat` and `offset`.
+    - Add the url to `private readonly loadedUrls = new Set<string>()`.
+    - For every material of that url (`urlMats`), set `color` to `#ffffff` and `map` to the texture, and mark it `needsUpdate`.
+    - A material created after the load, when `loadedUrls` has the url, starts out white with the map.
   - **On error:**
     - Add the url to `private readonly failedUrls = new Set<string>()`.
     - Rebuild every live, non-sinking grave whose `look.pictureUrl` or `look.flagUrl` is that url. A rebuild is `obj.clear()` then `obj.userData.style = this.build(obj, grave.look)`.
@@ -491,6 +509,9 @@ AC #5a: the Protocol ↔ TeamLibraryFormat import cycle. AC #5b: `existsSync` in
 - Modify:
   - `src/net/Protocol.ts`: import the three, and re-export them.
   - `src/net/TeamLibraryFormat.ts` (~16–17) and `src/net/CountryLibraryFormat.ts` (~4): import from `./DisplayName`, and remove the "deliberate cycle" comment.
+  - `src/net/LibraryApi.ts`: gains `export const ASSET_ID_RE = /^[0-9a-f]{64}\.(png|wav)$/;`, moved unchanged from `TeamLibraryFormat.ts` (~19).
+    - `TeamLibraryFormat.ts` imports it and re-exports it.
+    - `CountryLibraryFormat.ts` (~5) imports it from `./LibraryApi`.
   - `server/Library.ts`: replace the seven `fs.existsSync` calls (~187, 216, 221, 230, 233, 257, 272) with `await exists(p)`.
 - Test: `tests/server/library.test.ts`. Extend the `png()` and `wav()` helpers as needed, for example `format?: number`, `fmtSize?: number`, `extraChunk?: { type: string; size: number }` and `wave?: string`.
 
@@ -517,7 +538,7 @@ AC #5a: the Protocol ↔ TeamLibraryFormat import cycle. AC #5b: `existsSync` in
 - [ ] **Step 3: Move the names** into `src/net/DisplayName.ts`, and add the imports and re-exports.
 
 - [ ] **Step 4: Check that the cycle is gone.**
-  - Run: `grep -n "from './Protocol'" src/net/TeamLibraryFormat.ts src/net/CountryLibraryFormat.ts`
+  - Run: `grep -n "from './Protocol'\|from './TeamLibraryFormat'" src/net/TeamLibraryFormat.ts src/net/CountryLibraryFormat.ts`
   - Expected: no output.
 
 - [ ] **Step 5: Replace `existsSync`** with `exists`. The loops at ~230 and ~233 become `for … of` with `await`.
@@ -531,7 +552,7 @@ AC #5a: the Protocol ↔ TeamLibraryFormat import cycle. AC #5b: `existsSync` in
     - typecheck clean, including `tsconfig.server.json`, which `npm run typecheck` covers.
     - Under heavy host load, the known long tests (country shapes, wave4, island generator) can time out. Re-run any such file alone and report both runs.
 
-- [ ] **Step 7: Commit.** `refactor(net,server): break the Protocol/library-format import cycle, async file checks, sniff edge-case tests (TASK-13)`
+- [ ] **Step 7: Commit.** `refactor(net,server): break the Protocol/library-format import cycles, async file checks, sniff edge-case tests (TASK-13)`
 
 ### Task 8: Controller check in a real browser, then backlog
 

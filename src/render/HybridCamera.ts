@@ -858,6 +858,7 @@ export class HybridCamera {
       activeVisibleToViewer && active && !this.userControlledThisTurn
         ? sightPitch(grid, active.pos, this.yaw, this.pitch, this.distance)
         : 0;
+    if (engine === null) this.sightLift = 0; // editor: no match, so no sight lift to ease out
     const sightRate = want > this.sightLift ? 12 : 4;
     this.sightLift += (want - this.sightLift) * (1 - Math.exp(-sightRate * safeDt));
 

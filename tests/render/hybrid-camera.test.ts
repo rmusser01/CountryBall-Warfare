@@ -809,6 +809,16 @@ describe('HybridCamera', () => {
       expect(Math.asin((cam.position.y - 16) / 72)).toBeCloseTo(0.58, 2);
     });
 
+    it('the editor view never keeps a match sight lift', () => {
+      const { grid, engine, cam, hybrid } = setup();
+      for (let x = 20; x < 108; x++) for (let z = 70; z <= 73; z++) for (let y = 15; y <= 24; y++) grid.set(x, y, z, VoxelMaterial.ROCK);
+      for (let i = 0; i < 120; i++) hybrid.update(cam, engine, grid, 1 / 60);
+      hybrid.recenter({ x: 64, y: 16, z: 64 }); // editor entry from a menu
+      for (let i = 0; i < 2; i++) hybrid.update(cam, null, grid, 1 / 60);
+      const v = hybrid.getOrbitView();
+      expect(Math.asin((cam.position.y - v.target.y) / v.distance)).toBeCloseTo(v.pitch, 2);
+    });
+
     it('keeps following your ball after you rotate the view', () => {
       const { grid, engine, active, cam, hybrid } = setup();
       hybrid.orbit(150, -50); // yaw ~ -0.25: the camera looks along -z, so +x walking crosses the screen

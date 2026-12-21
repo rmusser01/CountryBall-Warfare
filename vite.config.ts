@@ -10,9 +10,21 @@ function normalizeBasePath(raw?: string): string {
 }
 
 const basePath = normalizeBasePath(process.env.VITE_BASE_PATH);
+const buildId = Date.now().toString(36);
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   base: basePath,
+  define: { __BUILD_ID__: JSON.stringify(command === 'build' ? buildId : 'dev') },
+  plugins: [
+    {
+      // The server reads this file to refuse clients from another build.
+      name: 'build-id',
+      apply: 'build',
+      generateBundle() {
+        this.emitFile({ type: 'asset', fileName: 'build-id.txt', source: buildId });
+      },
+    },
+  ],
   server: {
     port: 5173,
     open: false,
@@ -29,4 +41,4 @@ export default defineConfig({
     environment: 'node',
     include: ['tests/**/*.test.ts'],
   },
-});
+}));

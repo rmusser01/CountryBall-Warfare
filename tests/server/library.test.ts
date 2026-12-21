@@ -246,6 +246,26 @@ describe('server library', () => {
     expect(got.items.map((i: any) => i.id)).toEqual(['good']);
   });
 
+  it('hand-edited files with bad data or a mismatched id are skipped', async () => {
+    const dir = tmp();
+    const { base, put, list } = await start(dir);
+    await put('m_good', mapBody('m_good'));
+    const maps = path.join(dir, 'maps');
+    fs.writeFileSync(path.join(maps, 'm_bad.json'), JSON.stringify({ id: 'm_bad', savedAt: 1, savedBy: 'x', data: { name: 'x' } }));
+    fs.copyFileSync(path.join(maps, 'm_good.json'), path.join(maps, 'm_twin.json'));
+    const huge = JSON.parse(fs.readFileSync(path.join(maps, 'm_good.json'), 'utf8'));
+    fs.writeFileSync(path.join(maps, 'm_huge.json'), JSON.stringify({ ...huge, id: 'm_huge', data: { ...huge.data, mapSize: 'huge' } }));
+    fs.mkdirSync(path.join(dir, 'teams'));
+    fs.writeFileSync(
+      path.join(dir, 'teams', 'team_bad.json'),
+      JSON.stringify({ id: 'team_bad', savedAt: 1, savedBy: 'x', data: { name: 'Reds' } }),
+    );
+    expect((await list()).items.map((i: any) => i.id)).toEqual(['m_good']);
+    const teams = await fetch(`${base}/api/library/teams`);
+    expect(teams.status).toBe(200);
+    expect(((await teams.json()) as any).items).toEqual([]);
+  });
+
   it('disk errors answer 500 and the server keeps running', async () => {
     const dir = tmp();
     const file = path.join(dir, 'afile');
@@ -410,6 +430,44 @@ describe('teams and assets', () => {
     const p = parseSavedTeam(teamData());
     expect((await store.get('teams', 't1'))?.data).toEqual(p.ok && p.team);
     expect(await store.get('teams', 'nope')).toBeNull();
+  });
+});
+
+describe('sniffAsset edge cases', () => {
+  const side = { ok: false, error: 'Picture must be 1-1024 px per side.' };
+  const format = { ok: false, error: 'Sound must be PCM mono 16-bit, 8-48 kHz.' };
+  const noData = { ok: false, error: 'Sound has no usable data chunk.' };
+  // wav() layout: RIFF header 0-11, `fmt ` chunk 12-35, `data` chunk from 36.
+  const patched = (b: Buffer, patch: (b: Buffer) => void) => (patch(b), b);
+
+  it('PNG header and size limits', () => {
+    expect(sniffAsset(patched(png(), (b) => b.write('IHDX', 12)))).toEqual({ ok: false, error: 'Bad PNG header.' });
+    expect(sniffAsset(png(0, 10))).toEqual(side);
+    expect(sniffAsset(png(1024, 1024))).toEqual({ ok: true, ext: 'png' });
+    expect(sniffAsset(png(1025, 1))).toEqual(side);
+  });
+
+  it('WAV rate, bit depth and format limits', () => {
+    expect(sniffAsset(wav({ rate: 8000 }))).toEqual({ ok: true, ext: 'wav' });
+    expect(sniffAsset(wav({ rate: 48000 }))).toEqual({ ok: true, ext: 'wav' });
+    expect(sniffAsset(wav({ rate: 7999 }))).toEqual(format);
+    expect(sniffAsset(wav({ rate: 48001 }))).toEqual(format);
+    expect(sniffAsset(wav({ bits: 8 }))).toEqual(format);
+    expect(sniffAsset(patched(wav(), (b) => b.writeUInt16LE(3, 20)))).toEqual(format);
+  });
+
+  it('WAV chunk walking', () => {
+    expect(sniffAsset(patched(wav(), (b) => b.writeUInt32LE(14, 16)))).toEqual(noData);
+    const list = Buffer.alloc(12); // id, size 3, 3 bytes of body, 1 pad byte
+    list.write('LIST', 0);
+    list.writeUInt32LE(3, 4);
+    const w = wav();
+    expect(sniffAsset(Buffer.concat([w.subarray(0, 36), list, w.subarray(36)]))).toEqual({ ok: true, ext: 'wav' });
+    expect(sniffAsset(patched(wav(), (b) => b.write('WAVX', 8)))).toEqual({
+      ok: false,
+      error: 'Only PNG pictures and WAV sounds are accepted.',
+    });
+    expect(sniffAsset(wav().subarray(0, 36))).toEqual(noData);
   });
 });
 

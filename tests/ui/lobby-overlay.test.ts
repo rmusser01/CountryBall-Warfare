@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { RoomStatePayload } from '../../src/net/Protocol';
+import { VERSION_MISMATCH_MESSAGE, type RoomStatePayload } from '../../src/net/Protocol';
 import type { CustomMapMeta } from '../../src/storage/CustomMapStore';
 import { clearCustomNations, getCustomFlag, registerCustomNations, setHiddenCustomFlags } from '../../src/sim/game/Roster';
 import { LobbyOverlay, type LobbyOverlayCallbacks } from '../../src/ui/LobbyOverlay';
@@ -319,6 +319,36 @@ describe('LobbyOverlay', () => {
     setHiddenCustomFlags([]);
   });
 
+  it('a reload status shows a Reload button that survives re-render', () => {
+    const parent = new FakeElement('div');
+    const onReload = vi.fn();
+    const lobby = new LobbyOverlay(parent as unknown as HTMLElement, makeCallbacks({ onReload }));
+    lobby.show();
+    const button = () => parent.find((el) => el.classList.contains('lobby-status-reload'));
+
+    lobby.setConnectionStatus(VERSION_MISMATCH_MESSAGE, true, true);
+    expect(parent.textContent).toContain(VERSION_MISMATCH_MESSAGE);
+    expect(button()!.textContent).toBe('Reload');
+    expect(button()!.getAttribute('aria-label')).toBe('Reload the page');
+    button()!.click();
+    expect(onReload).toHaveBeenCalledTimes(1);
+
+    lobby.syncRoomState(makeRoomState(), 'p1');
+    lobby.syncRoomState(null, null);
+    expect(button()!.textContent).toBe('Reload');
+    lobby.dispose();
+  });
+
+  it('a later status clears the Reload button', () => {
+    const parent = new FakeElement('div');
+    const lobby = new LobbyOverlay(parent as unknown as HTMLElement, makeCallbacks());
+    lobby.show();
+    lobby.setConnectionStatus(VERSION_MISMATCH_MESSAGE, true, true);
+    lobby.setConnectionStatus('Connecting...');
+    expect(parent.find((el) => el.classList.contains('lobby-status-reload'))).toBeUndefined();
+    lobby.dispose();
+  });
+
   it('lobby remembers the player name', () => {
     const store = new Map<string, string>([['cbw:player-name:v1', 'Ann']]);
     vi.stubGlobal('localStorage', {
@@ -621,7 +651,6 @@ describe('LobbyOverlay', () => {
       graveStyle: 'headstone',
       victorySound: 'fanfare',
       loserSound: 'trombone',
-      media: {},
     });
 
     // Expand nation picker on own slot and add a nation
@@ -726,8 +755,18 @@ describe('LobbyOverlay', () => {
         graveStyle: 'cross',
         victorySound: 'fanfare',
         loserSound: 'trombone',
-        media: {},
       });
+    });
+
+    it("a name edit's patch carries no media", () => {
+      const { parent, cbs } = setup(room([slot(0, { media: { grave: 'g.png' } }), slot(1)]));
+      const input = byAria(parent, 'Team 1 name');
+      input.value = 'Renamed';
+      input.dispatch('input');
+      input.dispatch('change');
+      const patch = vi.mocked(cbs.onUpdateTeamRoster).mock.lastCall![0];
+      expect(patch.name).toBe('Renamed');
+      expect('media' in patch).toBe(false);
     });
 
     it('a typed ball name is sent on change with the other drafts applied', () => {
@@ -749,6 +788,22 @@ describe('LobbyOverlay', () => {
       expect(cbs.onUpdateTeamRoster).toHaveBeenLastCalledWith(
         expect.objectContaining({ nations: ['poland', 'france'], ballNames: ['Ann', 'Cy'] }),
       );
+    });
+
+    it('hide() drops a pending seed edit', () => {
+      vi.useFakeTimers();
+      try {
+        const { parent, cbs, lobby } = setup(room([slot(0), slot(1)]));
+        const seed = byAria(parent, 'Island Seed');
+        seed.value = 'new-seed';
+        seed.dispatch('input');
+        lobby.hide();
+        vi.advanceTimersByTime(5000);
+        expect(cbs.onUpdateConfig).not.toHaveBeenCalled();
+        expect(lobby.isOpen()).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('a room update keeps focus and caret in a ball-name box', () => {
@@ -975,6 +1030,42 @@ describe('LobbyOverlay', () => {
         expect(cbs.onUpdateTeamRoster).toHaveBeenCalledWith(
           expect.objectContaining({ graveStyle: 'cross', media: { victory: CLIP } }),
         );
+      });
+
+      it('choosing a built-in grave over the uploaded picture still sends media', () => {
+        const { parent, cbs } = withCbs(room([slot(0, { media: { grave: FLAG } }), slot(1)]));
+        const sel = byAria(parent, 'Grave style for T0');
+        sel.value = 'cross';
+        sel.dispatch('change');
+        expect('media' in vi.mocked(cbs.onUpdateTeamRoster).mock.lastCall![0]).toBe(true);
+      });
+
+      it('a built-in pick on a field with no upload sends no media', () => {
+        const { parent, cbs } = withCbs(room([slot(0, { media: { victory: CLIP } }), slot(1)]));
+        const sel = byAria(parent, 'Grave style for T0');
+        sel.value = 'cross';
+        sel.dispatch('change');
+        const patch = vi.mocked(cbs.onUpdateTeamRoster).mock.lastCall![0];
+        expect(patch.graveStyle).toBe('cross');
+        expect('media' in patch).toBe(false);
+      });
+
+      it('the show-others checkbox keeps focus across re-render', () => {
+        let lobbyRef: LobbyOverlay | null = null;
+        const { parent, lobby } = withCbs(room([slot(0), slot(1)]), {
+          onShowOthersMediaChange: (show) => lobbyRef!.setShowOthersMedia(show),
+        });
+        lobbyRef = lobby;
+        const find = () => byAria(parent, "Show other players' pictures and sounds");
+        const box = find();
+        expect(box.dataset.focusKey).toBe('show-others');
+        box.focus();
+        box.checked = false;
+        box.dispatch('change');
+        const after = find();
+        expect(after).not.toBe(box);
+        expect(after.checked).toBe(false);
+        expect(fakeDoc.activeElement).toBe(after);
       });
 
       it('previewing an uploaded clip passes its url', () => {

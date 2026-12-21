@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
-import { TEAM_COLORS, type MatchConfig, type MatchView, type UnitState } from '../../src/sim/game/Types';
+import { TEAM_COLORS, type MatchConfig, type MatchView, type TeamConfig, type UnitState } from '../../src/sim/game/Types';
 import { QUICK_BAR_WEAPONS, WEAPON_ORDER } from '../../src/sim/game/Weapons';
 import { EndOverlay } from '../../src/ui/EndOverlay';
 import { isFortBuildTargetValid, pickFortTarget } from '../../src/ui/FortTargeting';
 import { MatchHud } from '../../src/ui/MatchHud';
 import { SetupOverlay } from '../../src/ui/SetupOverlay';
+import { buildTeamMediaControls, type TeamMediaDeps } from '../../src/ui/TeamMediaControls';
 import { MAX_TOTAL_BALLS, teamSizeCap } from '../../src/sim/game/TeamRules';
 import { registerCustomNations } from '../../src/sim/game/Roster';
 import { RadarOverlay } from '../../src/ui/RadarOverlay';
@@ -432,13 +433,27 @@ describe('UI Overlays (Task 10)', () => {
         await flush();
         expect(teamLibrary.save).toHaveBeenCalledTimes(1);
         const [team, id] = teamLibrary.save.mock.calls[0] as unknown as [{ graveStyle: string; media: object }, unknown];
-        expect(id).toBeUndefined();
+        expect(id).toMatch(/^team_/); // assigned before the request, so a second Save overwrites
         expect(team.graveStyle).toBe('headstone');
         expect(team.media).toEqual({});
         expect(parent.find((el) => el.textContent === 'Saved ✓')).toBeDefined();
         lab(parent, 'Save team')[0].click();
         await flush();
-        expect((teamLibrary.save.mock.calls as unknown[][])[1][1]).toBe('team_new');
+        expect((teamLibrary.save.mock.calls as unknown[][])[1][1]).toBe(id);
+      });
+
+      it('a save answering after a Load leaves the loaded team\u2019s id on the card', async () => {
+        const { parent, teamLibrary } = mk(true);
+        let answer!: (r: { ok: true; id: string }) => void;
+        teamLibrary.save.mockImplementationOnce(() => new Promise((r) => (answer = r)));
+        lab(parent, 'Save team')[0].click();
+        const first = (teamLibrary.save.mock.calls as unknown[][])[0][1] as string;
+        loadFirst(parent);
+        answer({ ok: true, id: first });
+        await flush();
+        lab(parent, 'Save team')[0].click();
+        await flush();
+        expect((teamLibrary.save.mock.calls as unknown[][])[1][1]).toBe('team_x');
       });
 
       it('loading a saved team fills the card, and Save overwrites that id', async () => {
@@ -540,6 +555,101 @@ describe('UI Overlays (Task 10)', () => {
         await flush();
         expect(teamLibrary.remove).toHaveBeenCalledWith('team_x');
         expect(lab(parent, 'Load team ')).toHaveLength(0);
+      });
+
+      it('a failed team delete resets the button and shows why', async () => {
+        const { parent, teamLibrary } = mk(true);
+        teamLibrary.remove.mockResolvedValueOnce({ ok: false, error: 'Server library is read-only.' } as never);
+        teamLibrary.remove.mockRejectedValueOnce('boom');
+        lab(parent, 'Load a saved team into')[0].click();
+        const del = lab(parent, 'Delete saved team')[0];
+        for (const why of ['Server library is read-only.', 'Delete failed.']) {
+          del.click(); // arms again: a reset button never deletes on one click
+          expect(del.textContent).toBe('Delete?');
+          del.click();
+          expect(del.disabled).toBe(true);
+          await flush();
+          expect(del.textContent).toBe('\u00d7');
+          expect(del.disabled).toBe(false);
+          expect(del.getAttribute('aria-label')).toBe('Delete saved team Saved <b>Crew');
+          expect(parent.find((el) => el.classList.contains('team-library-status'))!.textContent).toBe(why);
+        }
+        expect(teamLibrary.remove).toHaveBeenCalledTimes(2);
+      });
+
+      it('saving twice before the first save answers stores one team', async () => {
+        const { parent, setup, teamLibrary } = mk(true);
+        teamLibrary.save.mockImplementationOnce(() => new Promise<never>(() => {}));
+        lab(parent, 'Save team')[0].click();
+        setup.refreshTeamLibrary();
+        lab(parent, 'Save team')[0].click();
+        await flush();
+        const [first, second] = (teamLibrary.save.mock.calls as unknown[][]).map((c) => c[1]);
+        expect(first).toMatch(/^team_/);
+        expect(second).toBe(first);
+      });
+
+      it('library and media status lines are live regions', () => {
+        const { parent } = mk(true);
+        for (const cls of ['team-library-status', 'team-media-status']) {
+          expect(parent.find((el) => el.classList.contains(cls))!.getAttribute('role')).toBe('status');
+        }
+      });
+
+      const mkControls = (over: Partial<TeamMediaDeps> = {}) => {
+        const team: TeamConfig = makeTestConfig().teams[0];
+        const deps: TeamMediaDeps = {
+          canRecord: true,
+          uploadPicture: vi.fn(async () => null),
+          uploadClip: vi.fn(async () => null),
+          record: vi.fn(async () => null),
+          onChange: vi.fn(),
+          jobs: new WeakMap(),
+          ...over,
+        };
+        const root = buildTeamMediaControls(team, deps) as unknown as FakeElement;
+        return {
+          team,
+          deps,
+          buttons: root.findAll((el) => el.tagName === 'BUTTON'),
+          status: root.find((el) => el.classList.contains('team-media-status'))!,
+        };
+      };
+
+      it('Rec is absent when recording is unavailable', () => {
+        expect(mkControls().buttons.some((b) => b.textContent === '\u25cf Rec')).toBe(true);
+        expect(mkControls({ canRecord: false }).buttons.some((b) => b.textContent === '\u25cf Rec')).toBe(false);
+      });
+
+      it('recording shows Recording\u2026, then Uploading\u2026, then sets the clip', async () => {
+        let recorded!: (b: Blob) => void;
+        let uploaded!: (id: string) => void;
+        const { team, deps, buttons, status } = mkControls({
+          record: () => new Promise<Blob>((r) => (recorded = r)),
+          uploadClip: () => new Promise<string>((r) => (uploaded = r)),
+        });
+        buttons.find((b) => b.textContent === '\u25cf Rec')!.click();
+        expect(status.textContent).toBe('Recording\u2026');
+        expect(buttons.every((b) => b.disabled)).toBe(true);
+        recorded(new Blob(['x']));
+        await flush();
+        expect(status.textContent).toBe('Uploading\u2026');
+        uploaded('v.wav');
+        await flush();
+        expect(team.media?.victory).toBe('v.wav');
+        expect(deps.onChange).toHaveBeenCalled();
+        expect(buttons.some((b) => b.disabled)).toBe(false);
+      });
+
+      it('a cancelled recording changes nothing', async () => {
+        const { team, deps, buttons, status } = mkControls();
+        buttons.find((b) => b.textContent === '\u25cf Rec')!.click();
+        await flush();
+        expect(team.media?.victory).toBeUndefined();
+        expect(deps.uploadClip).not.toHaveBeenCalled();
+        expect(deps.jobs.get(team)).toEqual({ busy: false, msg: '' });
+        expect(status.textContent).toBe('');
+        expect(buttons.some((b) => b.disabled)).toBe(false);
       });
     });
 

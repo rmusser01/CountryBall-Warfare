@@ -12,11 +12,10 @@ import {
   type VictorySoundId,
 } from '../sim/game/Types';
 import { cleanCustomNations } from './CountryLibraryFormat';
-import { clientLibraryApiBase } from './LibraryApi';
-// Cyclic with Protocol (which uses cleanMedia); both only call each other at runtime, never at load.
-import { MAX_TEAM_NAME_LEN, sanitizeDisplayName } from './Protocol';
+import { MAX_TEAM_NAME_LEN, sanitizeDisplayName } from './DisplayName';
+import { ASSET_ID_RE, clientLibraryApiBase } from './LibraryApi';
 
-export const ASSET_ID_RE = /^[0-9a-f]{64}\.(png|wav)$/;
+export { ASSET_ID_RE };
 export const MAX_ASSET_BYTES = 320 * 1024;
 export const MAX_TEAM_BODY_BYTES = 48 * 1024;
 

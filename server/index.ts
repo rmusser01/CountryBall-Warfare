@@ -203,6 +203,15 @@ async function serveStatic(
   }
 }
 
+/** Id `vite build` wrote beside the client it built; `'dev'` when there is none. */
+export function readBuildId(distDir: string): string {
+  try {
+    return fs.readFileSync(path.join(distDir, 'build-id.txt'), 'utf8').trim() || 'dev';
+  } catch {
+    return 'dev';
+  }
+}
+
 /**
  * Creates and starts the authoritative HTTP static + `/ws` WebSocket multiplayer server.
  */
@@ -232,6 +241,7 @@ export function createGameServer(options: GameServerOptions = {}): Promise<GameS
     heartbeatMs: options.heartbeatMs,
     idleLobbyMs: options.idleLobbyMs,
     finishedRoomMs: options.finishedRoomMs,
+    buildId: options.buildId ?? readBuildId(distDir),
   });
 
   const server = http.createServer(

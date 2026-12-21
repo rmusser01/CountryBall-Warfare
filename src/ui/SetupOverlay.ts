@@ -30,6 +30,7 @@ import { countryMapKey, resolveCountryMap } from '../sim/voxel/CountryShapes';
 import type { CustomMapMeta } from '../storage/CustomMapStore';
 import type { LibraryItem } from '../net/LibraryApi';
 import { assetUrl, type SavedTeam } from '../net/TeamLibraryFormat';
+import { newTeamId } from '../storage/TeamLibrary';
 import { MapSelectorControl, type MapSelectionChange } from './MapSelectorControl';
 import type { CountryEntry } from '../storage/CountryLibrary';
 import type { CountryPreview } from '../render/CountryPreview';
@@ -1830,6 +1831,7 @@ export class SetupOverlay {
     wrap.className = 'team-library-actions';
     const status = document.createElement('span');
     status.className = 'team-library-status';
+    status.setAttribute('role', 'status');
     const mk = (label: string, aria: string, onClick: () => void): HTMLButtonElement => {
       const b = document.createElement('button');
       b.type = 'button';
@@ -1861,10 +1863,12 @@ export class SetupOverlay {
         loserSound: team.loserSound ?? 'trombone',
         media: { ...(team.media ?? {}) },
       };
+      // Id assigned before the request: a second Save (even from a re-rendered card) overwrites.
+      const id = this.libraryIds.get(team) ?? newTeamId();
+      this.libraryIds.set(team, id);
       void lib
-        .save(saved, this.libraryIds.get(team))
+        .save(saved, id)
         .then((r) => {
-          if (r.ok) this.libraryIds.set(team, r.id);
           status.textContent = r.ok ? 'Saved \u2713' : r.error;
         })
         .catch((e: unknown) => {
@@ -1894,9 +1898,16 @@ export class SetupOverlay {
             this.openLibraryMenus.delete(team);
             this.renderTeams();
           },
-          onDelete: (id) => {
-            void lib.remove(id).finally(() => this.renderTeams());
-          },
+          onDelete: (id) =>
+            lib.remove(id).then(
+              (r) => {
+                if (r.ok) this.renderTeams();
+                else status.textContent = r.error;
+              },
+              (e: unknown) => {
+                status.textContent = e instanceof Error ? e.message : 'Delete failed.';
+              },
+            ),
         }),
       );
     }

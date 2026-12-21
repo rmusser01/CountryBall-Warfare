@@ -75,6 +75,7 @@ import { assetUrl } from './net/TeamLibraryFormat';
 import { EditorDraftStore, UNSAVED_DRAFT_ID } from './storage/EditorDraftStore';
 import { EditorOverlay } from './ui/EditorOverlay';
 import { editorKeyAction } from './ui/editorKeys';
+import { createEditorSaveFlow } from './ui/editorSaveFlow';
 import { EndOverlay } from './ui/EndOverlay';
 import { LobbyOverlay } from './ui/LobbyOverlay';
 import {
@@ -1429,75 +1430,24 @@ function bootstrap(): void {
     }
   };
 
-  let editorSaveInFlight: Promise<boolean> | null = null;
-  const saveEditorMap = (): Promise<boolean> => {
-    if (editorSaveInFlight) return editorSaveInFlight;
-    const p = doSaveEditorMap().finally(() => {
-      editorSaveInFlight = null;
-    });
-    editorSaveInFlight = p;
-    return p;
-  };
-  const doSaveEditorMap = async (): Promise<boolean> => {
-    const session = editorSession;
-    if (!session) return false;
-    session.commitStroke();
-    if (!session.mapId) {
-      session.mapId = generateMapId();
-    }
-    const cleanName = session.name.trim() || 'Untitled Island';
-    session.name = cleanName;
-    const mapData = session.toCustomMapData(session.mapId);
-    const editsAtStart = session.editCount;
-    const saved = await mapLibrary.saveMap(mapData);
-    if (saved.ok) {
-      session.mapId = saved.meta.id;
-      // Edits made while the save was in flight stay unsaved.
-      if (session.editCount === editsAtStart) {
-        session.dirty = false;
-        // The draft slot is shared: only clear it if this session is still the live one.
-        if (editorSession === session) draftStore.clear();
-      }
+  const { save: saveEditorMap, confirmLeave: confirmLeaveEditor } = createEditorSaveFlow({
+    session: () => editorSession,
+    saveMap: (m) => mapLibrary.saveMap(m),
+    newMapId: generateMapId,
+    clearDraft: () => draftStore.clear(),
+    // editorOverlay is declared further down, so these stay arrow wrappers.
+    toast: (m, e) => editorOverlay.showToast(m, e),
+    askChoice: (m, c, cb) => editorOverlay.askChoice(m, c, cb),
+    onSaved: () => {
       if (appMode === 'setup') refreshSetupCustomMaps(selectedSetupCustomMapId);
-      editorOverlay.showToast('Saved!');
-      return true;
-    }
-    editorOverlay.showToast(saved.error, true);
-    return false;
-  };
+    },
+  });
 
   /** Autosave unsaved editor work to the draft slot (no-op when clean). */
   const saveEditorDraft = (): void => {
     if (!editorSession?.dirty) return;
     editorSession.commitStroke();
     draftStore.save(editorSession.toCustomMapData(editorSession.mapId ?? UNSAVED_DRAFT_ID));
-  };
-
-  // Save / Discard / Cancel when the editor has unsaved edits, then run proceed
-  const confirmLeaveEditor = (proceed: () => void): void => {
-    if (!editorSession?.dirty) {
-      proceed();
-      return;
-    }
-    editorOverlay.askChoice(
-      'You have unsaved changes.',
-      [
-        { id: 'save', label: 'Save', primary: true },
-        { id: 'discard', label: 'Discard' },
-        { id: 'cancel', label: 'Cancel' },
-      ],
-      (id) => {
-        if (id === 'save') {
-          void saveEditorMap().then((ok) => {
-            if (ok) proceed();
-          });
-        } else if (id === 'discard') {
-          draftStore.clear();
-          if (editorSession) editorSession.dirty = false;
-          proceed();
-        }
-      },
-    );
   };
 
   /** Every discard of the live editor session goes through here so dirty work survives as a draft. */
@@ -2597,6 +2547,7 @@ function bootstrap(): void {
       const isTerminalExitError =
         code === 'KICKED' ||
         code === 'ROOM_CLOSED' ||
+        code === 'VERSION_MISMATCH' ||
         (appMode === 'match' &&
           (code === 'INVALID_TOKEN' || code === 'ROOM_NOT_FOUND' || code === 'SESSION_EXPIRED'));
 
@@ -2614,7 +2565,7 @@ function bootstrap(): void {
         if (appMode === 'match') {
           openLobbyMode(null, null);
         }
-        lobbyOverlay.setConnectionStatus(message, true);
+        lobbyOverlay.setConnectionStatus(message, true, code === 'VERSION_MISMATCH');
         return;
       }
 
@@ -2826,6 +2777,7 @@ function bootstrap(): void {
   });
 
   const lobbyOverlay = new LobbyOverlay(appRoot, {
+    onReload: () => location.reload(),
     onCreateRoom: (playerName, serverUrl) => {
       sound.unlock();
       silentAutoRejoinInFlight = false;

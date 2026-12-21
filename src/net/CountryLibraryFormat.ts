@@ -1,8 +1,8 @@
 /** Shared (server + client) custom-country format. Pure: no DOM types. */
 import { CUSTOM_NATION_RE, GENERIC_QUIPS, MAX_BALL_NAME_LEN } from '../sim/game/Roster';
 import type { AccessoryId, CustomCountry, QuipCategory } from '../sim/game/Types';
-import { sanitizeDisplayName } from './Protocol';
-import { ASSET_ID_RE } from './TeamLibraryFormat';
+import { sanitizeDisplayName } from './DisplayName';
+import { ASSET_ID_RE } from './LibraryApi';
 
 export const MAX_COUNTRY_BODY_BYTES = 4096;
 export const MAX_QUIPS_PER_CATEGORY = 3;

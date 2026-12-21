@@ -104,8 +104,15 @@ export function avoidPanels(
   const d = [p.y - margin, width - margin - p.x, height - margin - p.y, p.x - margin].map(Math.abs);
   const side = d.indexOf(Math.min(...d));
   let { x, y } = p;
-  for (let n = 0; n < panels.length; n++) {
-    const r = panels.find(
+  // A panel whose push would carry the arrow past the screen centre (a full-screen modal) is ignored, so the arrow stays at its edge.
+  // The final clamp can still pull an arrow back over a panel; accepted (R5).
+  const pushed = (q: ScreenRect) =>
+    side === 0 ? q.bottom + ARROW_HALF_H : side === 1 ? q.left - ARROW_HALF_W : side === 2 ? q.top - ARROW_HALF_H : q.right + ARROW_HALF_W;
+  const usable = panels.filter((q) =>
+    side === 0 ? pushed(q) <= height / 2 : side === 1 ? pushed(q) >= width / 2 : side === 2 ? pushed(q) >= height / 2 : pushed(q) <= width / 2,
+  );
+  for (let n = 0; n < usable.length; n++) {
+    const r = usable.find(
       (q) => x + ARROW_HALF_W > q.left && x - ARROW_HALF_W < q.right && y + ARROW_HALF_H > q.top && y - ARROW_HALF_H < q.bottom,
     );
     if (!r) break;

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import * as THREE from 'three';
 import { HybridCamera } from '../../src/render/HybridCamera';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
@@ -817,6 +817,39 @@ describe('HybridCamera', () => {
       for (let i = 0; i < 2; i++) hybrid.update(cam, null, grid, 1 / 60);
       const v = hybrid.getOrbitView();
       expect(Math.asin((cam.position.y - v.target.y) / v.distance)).toBeCloseTo(v.pitch, 2);
+    });
+
+    const blockRidge = (grid: VoxelGrid) => { for (let x = 20; x < 108; x++) for (let z = 70; z <= 73; z++) for (let y = 15; y <= 24; y++) grid.set(x, y, z, VoxelMaterial.ROCK); };
+    const effPitch = (cam: THREE.PerspectiveCamera, target: { y: number }, dist: number) => Math.asin((cam.position.y - target.y) / dist);
+
+    it('a downward pitch drag behind a ridge sticks instead of snapping back and winding the stored pitch down', () => {
+      const { grid, engine, cam, hybrid } = setup();
+      blockRidge(grid);
+      for (let i = 0; i < 120; i++) hybrid.update(cam, engine, grid, 1 / 60);
+      for (let i = 0; i < 40; i++) { hybrid.orbit(0, -5); hybrid.update(cam, engine, grid, 1 / 60); }
+      expect(hybrid.getOrbitView().pitch).toBeGreaterThan(0.6);
+    });
+
+    it('a pan holds the sight lift instead of tilting the view down', () => {
+      const { grid, engine, cam, hybrid } = setup();
+      blockRidge(grid);
+      for (let i = 0; i < 120; i++) hybrid.update(cam, engine, grid, 1 / 60);
+      const before = effPitch(cam, hybrid.getOrbitView().target, hybrid.getOrbitView().distance);
+      hybrid.pan(5, 0);
+      for (let i = 0; i < 120; i++) hybrid.update(cam, engine, grid, 1 / 60);
+      const v = hybrid.getOrbitView();
+      expect(effPitch(cam, v.target, v.distance)).toBeGreaterThan(before - 0.05);
+    });
+
+    it('never holds the sight lift when the active ball is hidden from the viewer', () => {
+      const { grid, engine, cam, hybrid } = setup();
+      blockRidge(grid);
+      for (let i = 0; i < 120; i++) hybrid.update(cam, engine, grid, 1 / 60);
+      vi.spyOn(engine.fog, 'isUnitVisibleToTeam').mockReturnValue(false);
+      hybrid.pan(5, 0);
+      for (let i = 0; i < 240; i++) hybrid.update(cam, engine, grid, 1 / 60);
+      const v = hybrid.getOrbitView();
+      expect(effPitch(cam, v.target, v.distance)).toBeCloseTo(v.pitch, 2);
     });
 
     it('keeps following your ball after you rotate the view', () => {

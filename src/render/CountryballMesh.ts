@@ -1563,15 +1563,15 @@ export class CountryballMesh {
     }
   }
 
-  /**
-   * Synchronize 3D mesh transforms, squash-and-stretch locomotion, eye states,
-   * active indicator, and crater-camera opacity fade with authoritative UnitState.
-   */
   /** Raises the active diamond so a scaled-up nameplate doesn't cover it. */
   setIndicatorLift(lift: number): void {
     this.indicatorLift = lift;
   }
 
+  /**
+   * Synchronize 3D mesh transforms, squash-and-stretch locomotion, eye states,
+   * active indicator, and crater-camera opacity fade with authoritative UnitState.
+   */
   sync(
     unit: UnitState,
     isActive: boolean,

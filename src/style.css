@@ -2044,7 +2044,7 @@ button.tp-head {
   position: fixed;
   inset: 0;
   pointer-events: none;
-  z-index: 15;
+  z-index: 9; /* under .hud-layer (10) so arrows never float over the open arsenal drawer */
 }
 
 .radar-hint {

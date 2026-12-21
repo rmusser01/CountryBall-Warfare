@@ -343,7 +343,7 @@ function bootstrap(): void {
 
   const unitVisuals = new Map<string, UnitVisual>();
   // Deaths handled this match (render-only): X eyes -> poof + grave drop -> thud + ghost
-  const deathAnims = new Map<string, { t: number; drowned: boolean; poofed: boolean; pos: Vec3 }>();
+  const deathAnims = new Map<string, { t: number; drowned: boolean; poofed: boolean; pos: Vec3; viewer: number | null }>();
 
   // Input controller state
   const heldKeys = new Set<string>();
@@ -1466,6 +1466,7 @@ function bootstrap(): void {
               drowned: ev.type === 'UNIT_DROWNED',
               poofed: false,
               pos: { ...ev.pos },
+              viewer: viewerTeam, // the viewer who saw the kill; the poof lands 0.3 s later, possibly after the turn switched
             });
           }
           break;
@@ -1502,7 +1503,7 @@ function bootstrap(): void {
       const teamColor = (unit && view.teams[unit.teamIndex]?.color) || '#ffffff';
       effects.spawnDeathPoofVfx(anim.pos, palette.length > 0 ? palette : [teamColor, '#ffffff']);
       sound.playDeathPoof();
-      if (!graveField.add(unitId, anim.pos, view.grid, view.waterLevel, true, unit && graveLook(view.config.teams[unit.teamIndex], unit.nationId), viewer)) {
+      if (!graveField.add(unitId, anim.pos, view.grid, view.waterLevel, true, unit && graveLook(view.config.teams[unit.teamIndex], unit.nationId), anim.viewer)) {
         effects.spawnGhostVfx(surfacePos(anim.pos, view.waterLevel));
       }
     }
@@ -1517,7 +1518,7 @@ function bootstrap(): void {
       ) {
         graveField.add(unit.id, unit.pos, view.grid, view.waterLevel, false, graveLook(view.config.teams[unit.teamIndex], unit.nationId), viewer);
         // Handled once, so a grave knocked away and sunk does not pop back at the death spot
-        deathAnims.set(unit.id, { t: DEATH_EYES_SECONDS, drowned: false, poofed: true, pos: { ...unit.pos } });
+        deathAnims.set(unit.id, { t: DEATH_EYES_SECONDS, drowned: false, poofed: true, pos: { ...unit.pos }, viewer });
       }
     }
 

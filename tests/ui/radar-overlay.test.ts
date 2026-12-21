@@ -91,6 +91,8 @@ describe('avoidPanels', () => {
       avoidPanels({ x: W - M, y: 300 }, [{ left: 1400, top: 14, right: 1586, bottom: 330 }, { left: 1300, top: 250, right: 1586, bottom: 420 }], W, H, M),
     ).toEqual({ x: 1272, y: 300 }));
   it('leaves a clear arrow alone', () => expect(avoidPanels({ x: M, y: 200 }, [team], W, H, M)).toEqual({ x: M, y: 200 }));
-  it('an open arsenal drawer lifts a bottom arrow above it', () =>
-    expect(avoidPanels({ x: 800, y: H - M }, [{ left: 0, top: 300, right: 1600, bottom: 1000 }], W, H, M)).toEqual({ x: 800, y: 266 }));
+  it('a bottom sheet shorter than half the screen still lifts a bottom arrow above it', () =>
+    expect(avoidPanels({ x: 800, y: H - M }, [{ left: 0, top: 700, right: 1600, bottom: 1000 }], W, H, M)).toEqual({ x: 800, y: 666 }));
+  it('a full-screen modal does not push an arrow across the screen', () =>
+    expect(avoidPanels({ x: 800, y: M }, [{ left: 160, top: 36, right: 1440, bottom: 986 }], W, H, M)).toEqual({ x: 800, y: M }));
 });

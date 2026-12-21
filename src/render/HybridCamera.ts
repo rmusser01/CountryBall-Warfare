@@ -367,7 +367,11 @@ export class HybridCamera {
    */
   orbit(dx: number, dy: number): void {
     this.yaw = wrapAngle(this.yaw - dx * ORBIT_SENSITIVITY);
-    this.pitch = clamp(this.pitch + dy * ORBIT_SENSITIVITY, MIN_PITCH, MAX_PITCH);
+    if (dy !== 0) {
+      // fold the sight lift in so a vertical drag moves the view you see, not the hidden base pitch
+      this.pitch = clamp(Math.min(MAX_PITCH, this.pitch + this.sightLift) + dy * ORBIT_SENSITIVITY, MIN_PITCH, MAX_PITCH);
+      this.sightLift = 0;
+    }
   }
 
   /**
@@ -854,9 +858,12 @@ export class HybridCamera {
     }
 
     // ponytail: a ball hidden at every pitch (deep shaft under no roof column) still shows only its marker; enable the shader cutaway on a blocked sight line if playtests hit it
+    // while panned, hold the lift (only for a ball the viewer can see: holding a hidden ball's lift would leak it)
     const want =
-      activeVisibleToViewer && active && !this.userControlledThisTurn
-        ? sightPitch(grid, active.pos, this.yaw, this.pitch, this.distance)
+      activeVisibleToViewer && active
+        ? this.userControlledThisTurn
+          ? this.sightLift
+          : sightPitch(grid, active.pos, this.yaw, this.pitch, this.distance)
         : 0;
     if (engine === null) this.sightLift = 0; // editor: no match, so no sight lift to ease out
     const sightRate = want > this.sightLift ? 12 : 4;

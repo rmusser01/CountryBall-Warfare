@@ -1,7 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import { EditorSession } from '../../src/sim/editor/EditorSession';
-import { MAX_CUSTOM_SPAWNS, parseCustomMapJson } from '../../src/sim/editor/CustomMapFormat';
-import { VoxelMaterial } from '../../src/sim/game/Types';
+import {
+  MAX_CUSTOM_FORT_SLOTS,
+  MAX_CUSTOM_SPAWNS,
+  parseCustomMapJson,
+} from '../../src/sim/editor/CustomMapFormat';
+import { getFortMaxBridgeSpan } from '../../src/sim/editor/FortSlotGraph';
+import { VoxelMaterial, type FortTemplateId } from '../../src/sim/game/Types';
+import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 
 describe('EditorSession brushes, undo/redo, templates & spawn pins', () => {
   it('dirty = true counts an edit; dirty = false does not', () => {
@@ -537,5 +543,510 @@ describe('EditorSession brushes, undo/redo, templates & spawn pins', () => {
     expect(session.material).toBe(VoxelMaterial.SNOW);
     expect(session.pickMaterialAt(60, topY + 5, 60)).toBeNull();
     expect(session.pickMaterialAt(60, 0, 60)).toBeNull();
+  });
+});
+
+function createFlatFortGrid(sizeX = 128, sizeY = 64, sizeZ = 128, topY = 14): VoxelGrid {
+  const grid = new VoxelGrid(sizeX, sizeY, sizeZ);
+  const data = grid.rawData();
+  const slice = sizeX * sizeZ;
+  data.fill(VoxelMaterial.BEDROCK, 0, slice);
+  for (let y = 1; y <= topY; y++) {
+    const mat = y === topY ? VoxelMaterial.GRASS : VoxelMaterial.ROCK;
+    data.fill(mat, y * slice, (y + 1) * slice);
+  }
+  grid.markAllDirty();
+  return grid;
+}
+
+describe('EditorSession Fort authoring tools, Mirror-X, Undo/Redo, starters & terrain/water sync', () => {
+  it('places, relocates, toggles Keeps and Build Slots with non-mutating previews, overlap & cap enforcement', () => {
+    const grid = createFlatFortGrid(128, 64, 128, 14);
+    const session = new EditorSession({
+      mapSize: 'small',
+      biome: 'temperate',
+      waterLevel: 6,
+      grid,
+    });
+
+    // Keep tool clamps null ownerTeam to Team 0
+    session.setTool('fort_keep');
+    session.fortOwnerTeam = null;
+    const keepPreview = session.previewFortPlacement({ x: 24.5, y: 15, z: 64.5 });
+    expect(keepPreview.valid).toBe(true);
+    expect(keepPreview.action).toBe('place');
+    expect(keepPreview.primary?.ownerTeamIndex).toBe(0);
+    expect(keepPreview.primary?.isKeep).toBe(true);
+    expect(session.fortSlots).toHaveLength(0); // preview never mutates
+
+    // Board margin (< 6) rejected
+    const edgePreview = session.previewFortPlacement({ x: 4.5, y: 15, z: 64.5 });
+    expect(edgePreview.valid).toBe(false);
+    expect(edgePreview.action).toBe('reject');
+
+    // Place Team 0 Keep at (24, 64)
+    const v0 = session.fortSlotsVersion;
+    const placeK0 = session.toggleFortKeep({ x: 24.5, y: 15, z: 64.5 });
+    expect(placeK0.action).toBe('placed');
+    expect(session.fortSlots).toHaveLength(1);
+    expect(session.fortSlotsVersion).toBeGreaterThan(v0);
+
+    // Relocating Team 0 Keep nearby (e.g. 6v away, < 11v from old position!) replaces old Keep cleanly
+    const relocateK0 = session.toggleFortKeep({ x: 30.5, y: 15, z: 64.5 });
+    expect(relocateK0.action).toBe('placed');
+    expect(session.fortSlots).toHaveLength(1);
+    expect(session.fortSlots[0].x).toBe(30);
+
+    // Team 1 Keep overlapping (< 11 Chebyshev) Team 0 Keep is rejected
+    session.fortOwnerTeam = 1;
+    const overlapK1 = session.toggleFortKeep({ x: 38.5, y: 15, z: 64.5 });
+    expect(overlapK1.action).toBe('rejected');
+    expect(overlapK1.reason).toContain('Overlaps Keep');
+
+    // Valid Team 1 Keep at (98, 64) makes map Fort-ready for 2 teams
+    expect(session.toggleFortKeep({ x: 98.5, y: 15, z: 64.5 }).action).toBe('placed');
+    const report = session.getFortValidation();
+    expect(report.ready).toBe(true);
+    expect(report.teamCount).toBe(2);
+
+    // Build Slots: Team 0 + Neutral, with non-overlap (< 11 from Keep, < 8 from Slot)
+    session.setTool('fort_slot');
+    session.fortOwnerTeam = 0;
+    expect(session.toggleFortSlot({ x: 38.5, y: 15, z: 64.5 }).action).toBe('rejected'); // < 11 from Keep at 30
+    expect(session.toggleFortSlot({ x: 44.5, y: 15, z: 64.5 }).action).toBe('placed');
+    expect(session.toggleFortSlot({ x: 50.5, y: 15, z: 64.5 }).action).toBe('rejected'); // < 8 from slot at 44
+
+    session.fortOwnerTeam = null;
+    const placeNeutral = session.toggleFortSlot({ x: 64.5, y: 15, z: 64.5 });
+    expect(placeNeutral.action).toBe('placed');
+    expect(placeNeutral.primary?.ownerTeamIndex).toBeNull();
+
+    // Toggling existing slot within 3.5v removes it
+    const removeNeutral = session.toggleFortSlot({ x: 66.5, y: 15, z: 64.5 });
+    expect(removeNeutral.action).toBe('removed');
+    expect(session.fortSlots.some((s) => s.ownerTeamIndex === null)).toBe(false);
+
+    // Toggling existing Keep within 4.5v removes it
+    session.setTool('fort_keep');
+    expect(session.toggleFortKeep({ x: 101.5, y: 15, z: 64.5 }).action).toBe('removed');
+    expect(session.fortSlots.filter((s) => s.isKeep)).toHaveLength(1);
+
+    // Steep/submerged pad rejected with Flatten hint
+    for (let z = 80; z <= 96; z++) {
+      for (let x = 80; x <= 96; x++) {
+        for (let y = 2; y <= 14; y++) {
+          session.grid.set(x, y, z, VoxelMaterial.AIR);
+        }
+      }
+    }
+    const submergedKeep = session.previewFortPlacement({ x: 88.5, y: 15, z: 88.5 });
+    expect(submergedKeep.valid).toBe(false);
+    expect(submergedKeep.reason).toContain('Flatten');
+
+    // MAX_CUSTOM_FORT_SLOTS (36) enforcement
+    const capSession = new EditorSession({
+      mapSize: 'small',
+      biome: 'temperate',
+      waterLevel: 6,
+      grid: createFlatFortGrid(128, 64, 128, 14),
+    });
+    capSession.setTool('fort_slot');
+    capSession.fortOwnerTeam = null;
+    for (let z = 12; z <= 112 && capSession.fortSlots.length < MAX_CUSTOM_FORT_SLOTS; z += 10) {
+      for (let x = 12; x <= 112 && capSession.fortSlots.length < MAX_CUSTOM_FORT_SLOTS; x += 10) {
+        capSession.toggleFortSlot({ x: x + 0.5, y: 15, z: z + 0.5 });
+      }
+    }
+    expect(capSession.fortSlots).toHaveLength(MAX_CUSTOM_FORT_SLOTS);
+    const overCap = capSession.toggleFortSlot({ x: 112.5, y: 15, z: 112.5 });
+    expect(overCap.action).toBe('rejected');
+    expect(overCap.reason).toContain('Max 36 slots');
+  });
+
+  it('supports fort_bridge 2-click link/unlink, span guard, and removes dangling links when slots are deleted', () => {
+    const grid = createFlatFortGrid(128, 64, 128, 14);
+    // Carve water trench at x = 52..56 so land auto-link cannot connect x=44 and x=64
+    for (let z = 20; z <= 108; z++) {
+      for (let x = 52; x <= 56; x++) {
+        for (let y = 3; y <= 14; y++) {
+          grid.set(x, y, z, VoxelMaterial.AIR);
+        }
+      }
+    }
+
+    const session = new EditorSession({
+      mapSize: 'small',
+      biome: 'temperate',
+      waterLevel: 6,
+      grid,
+    });
+
+    session.setTool('fort_keep');
+    session.fortOwnerTeam = 0;
+    session.toggleFortKeep({ x: 24.5, y: 15, z: 64.5 });
+
+    session.setTool('fort_slot');
+    session.fortOwnerTeam = 0;
+    const sA = session.toggleFortSlot({ x: 44.5, y: 15, z: 64.5 }).primary!;
+    session.fortOwnerTeam = null;
+    const sB = session.toggleFortSlot({ x: 64.5, y: 15, z: 64.5 }).primary!;
+    const sFar = session.toggleFortSlot({ x: 110.5, y: 15, z: 64.5 }).primary!;
+
+    // Land auto-link blocked by water trench
+    expect(session.fortSlots.find((s) => s.id === sA.id)!.neighbors).not.toContain(sB.id);
+
+    session.setTool('fort_bridge');
+    // Keep cannot start a bridge
+    expect(session.clickFortBridge({ x: 24.5, y: 15, z: 64.5 }).action).toBe('rejected');
+    expect(session.fortBridgeSourceId).toBeNull();
+
+    // Select source slot sA
+    expect(session.clickFortBridge({ x: 44.5, y: 15, z: 64.5 }).action).toBe('selected_source');
+    expect(session.fortBridgeSourceId).toBe(sA.id);
+
+    // Target beyond max bridge span (36 on Small) is rejected while keeping source selected
+    expect(Math.hypot(sFar.x - sA.x, sFar.z - sA.z)).toBeGreaterThan(getFortMaxBridgeSpan(128));
+    expect(session.clickFortBridge({ x: 110.5, y: 15, z: 64.5 }).action).toBe('rejected');
+    expect(session.fortBridgeSourceId).toBe(sA.id);
+
+    // Click same slot cancels selection
+    expect(session.clickFortBridge({ x: 44.5, y: 15, z: 64.5 }).action).toBe('cancelled');
+    expect(session.fortBridgeSourceId).toBeNull();
+
+    // Select sA -> link to sB across water trench
+    session.clickFortBridge({ x: 44.5, y: 15, z: 64.5 });
+    const linkRes = session.clickFortBridge({ x: 64.5, y: 15, z: 64.5 });
+    expect(linkRes.action).toBe('linked');
+    expect(session.fortBridgeSourceId).toBeNull();
+    const linkedA = session.fortSlots.find((s) => s.id === sA.id)!;
+    const linkedB = session.fortSlots.find((s) => s.id === sB.id)!;
+    expect(linkedA.bridgeTargetSlotId).toBe(sB.id);
+    expect(linkedA.neighbors).toContain(sB.id);
+    expect(linkedB.neighbors).toContain(sA.id);
+
+    // Clicking sA -> sB again unlinks them
+    session.clickFortBridge({ x: 44.5, y: 15, z: 64.5 });
+    const unlinkRes = session.clickFortBridge({ x: 64.5, y: 15, z: 64.5 });
+    expect(unlinkRes.action).toBe('unlinked');
+    expect(session.fortSlots.find((s) => s.id === sA.id)!.bridgeTargetSlotId).toBeUndefined();
+    expect(session.fortSlots.find((s) => s.id === sA.id)!.neighbors).not.toContain(sB.id);
+
+    // Re-link and then delete target sB -> dangling bridgeTargetSlotId on sA must be cleared
+    session.clickFortBridge({ x: 44.5, y: 15, z: 64.5 });
+    session.clickFortBridge({ x: 64.5, y: 15, z: 64.5 });
+    session.setTool('fort_slot');
+    expect(session.toggleFortSlot({ x: 64.5, y: 15, z: 64.5 }).action).toBe('removed');
+    expect(session.fortSlots.find((s) => s.id === sA.id)!.bridgeTargetSlotId).toBeUndefined();
+  });
+
+  it('enforces Mirror-X atomic placement/removal, footprint-aware center-seam rules, and shared-center bridge mirroring', () => {
+    const grid = createFlatFortGrid(128, 64, 128, 14);
+    const session = new EditorSession({
+      mapSize: 'small',
+      biome: 'temperate',
+      waterLevel: 6,
+      grid,
+    });
+    session.fortMirrorX = true;
+
+    // 1. Keep center-seam rule: |x - 63.5| < 6 (e.g. x = 58 -> |58 - 63.5| = 5.5 < 6) rejected
+    session.setTool('fort_keep');
+    session.fortOwnerTeam = 0;
+    const keepSeamReject = session.toggleFortKeep({ x: 58.5, y: 15, z: 64.5 });
+    expect(keepSeamReject.action).toBe('rejected');
+    expect(keepSeamReject.reason).toContain('Too close to center to mirror');
+
+    // Valid mirrored Keep at x = 24 -> places Team 0 at x=24 and Team 1 at x=103 atomically
+    const keepPair = session.toggleFortKeep({ x: 24.5, y: 15, z: 64.5 });
+    expect(keepPair.action).toBe('placed');
+    expect(keepPair.primary?.ownerTeamIndex).toBe(0);
+    expect(keepPair.primary?.x).toBe(24);
+    expect(keepPair.mirrored?.ownerTeamIndex).toBe(1);
+    expect(keepPair.mirrored?.x).toBe(103);
+    expect(session.fortSlots).toHaveLength(2);
+    expect(session.getFortValidation().ready).toBe(true);
+    expect(session.getFortValidation().teamCount).toBe(2);
+
+    // 2. Team Build Slot center-seam rule: |x - 63.5| < 4.5 (e.g. x = 60 -> 3.5 < 4.5) rejected
+    session.setTool('fort_slot');
+    session.fortOwnerTeam = 0;
+    const teamSeamReject = session.toggleFortSlot({ x: 60.5, y: 15, z: 64.5 });
+    expect(teamSeamReject.action).toBe('rejected');
+    expect(teamSeamReject.reason).toContain('Too close to center to mirror');
+
+    // Valid mirrored Team Build Slot at x = 44 -> places Team 0 at x=44 and Team 1 at x=83
+    const slotPair = session.toggleFortSlot({ x: 44.5, y: 15, z: 64.5 });
+    expect(slotPair.action).toBe('placed');
+    expect(slotPair.primary?.x).toBe(44);
+    expect(slotPair.primary?.ownerTeamIndex).toBe(0);
+    expect(slotPair.mirrored?.x).toBe(83);
+    expect(slotPair.mirrored?.ownerTeamIndex).toBe(1);
+    expect(session.fortSlots).toHaveLength(4);
+
+    // 3. Neutral Build Slot within < 4.5 of center places ONE single shared centered slot (no duplicate!)
+    session.fortOwnerTeam = null;
+    const centerNeutral = session.toggleFortSlot({ x: 62.5, y: 15, z: 64.5 });
+    expect(centerNeutral.action).toBe('placed');
+    expect(centerNeutral.primary?.ownerTeamIndex).toBeNull();
+    expect(centerNeutral.primary?.x).toBe(64);
+    expect(centerNeutral.mirrored).toBeNull();
+    expect(session.fortSlots).toHaveLength(5);
+
+    // 4. Shared-center bridge mirroring: A (x=44) -> center_0 (x=64) also links A' (x=83) -> center_0 atomically!
+    const slotA = slotPair.primary!;
+    const slotAPrime = slotPair.mirrored!;
+    const centerSlot = centerNeutral.primary!;
+    session.setTool('fort_bridge');
+    session.clickFortBridge({ x: slotA.x, y: 15, z: slotA.z });
+    const mirrorBridge = session.clickFortBridge({ x: centerSlot.x, y: 15, z: centerSlot.z });
+    expect(mirrorBridge.action).toBe('linked');
+    expect(session.fortSlots.find((s) => s.id === slotA.id)!.bridgeTargetSlotId).toBe(centerSlot.id);
+    expect(session.fortSlots.find((s) => s.id === slotAPrime.id)!.bridgeTargetSlotId).toBe(centerSlot.id);
+
+    // Single Undo reverts BOTH mirrored bridge links atomically
+    const undoBridge = session.undo();
+    expect(undoBridge.fortSlotsChanged).toBe(true);
+    expect(session.fortSlots.find((s) => s.id === slotA.id)!.bridgeTargetSlotId).toBeUndefined();
+    expect(session.fortSlots.find((s) => s.id === slotAPrime.id)!.bridgeTargetSlotId).toBeUndefined();
+
+    // Redo restores BOTH mirrored bridge links atomically
+    const redoBridge = session.redo();
+    expect(redoBridge.fortSlotsChanged).toBe(true);
+    expect(session.fortSlots.find((s) => s.id === slotA.id)!.bridgeTargetSlotId).toBe(centerSlot.id);
+    expect(session.fortSlots.find((s) => s.id === slotAPrime.id)!.bridgeTargetSlotId).toBe(centerSlot.id);
+
+    // Clicking A -> center_0 again unlinks BOTH A and A' atomically
+    session.clickFortBridge({ x: slotA.x, y: 15, z: slotA.z });
+    const mirrorUnlink = session.clickFortBridge({ x: centerSlot.x, y: 15, z: centerSlot.z });
+    expect(mirrorUnlink.action).toBe('unlinked');
+    expect(session.fortSlots.find((s) => s.id === slotA.id)!.bridgeTargetSlotId).toBeUndefined();
+    expect(session.fortSlots.find((s) => s.id === slotAPrime.id)!.bridgeTargetSlotId).toBeUndefined();
+
+    // 5. Mirror-X atomic removal removes BOTH Team slots at once, and single Undo restores both
+    session.setTool('fort_slot');
+    const remPair = session.toggleFortSlot({ x: slotA.x, y: 15, z: slotA.z });
+    expect(remPair.action).toBe('removed');
+    expect(remPair.mirrored?.id).toBe(slotAPrime.id);
+    expect(session.fortSlots).toHaveLength(3);
+    expect(session.undo().fortSlotsChanged).toBe(true);
+    expect(session.fortSlots).toHaveLength(5);
+  });
+
+  it('auto-snaps Fort slots to terrain edits & Undo/Redo and live re-links on water-level changes & Undo', () => {
+    const grid = createFlatFortGrid(128, 64, 128, 14);
+    // Carve a low causeway dip (topY = 8) between x=48..56 so raising water to 8 floods the land link!
+    for (let z = 54; z <= 74; z++) {
+      for (let x = 48; x <= 56; x++) {
+        for (let y = 9; y <= 14; y++) {
+          grid.set(x, y, z, VoxelMaterial.AIR);
+        }
+      }
+    }
+
+    const session = new EditorSession({
+      mapSize: 'small',
+      biome: 'temperate',
+      waterLevel: 6,
+      grid,
+    });
+
+    session.setTool('fort_slot');
+    session.fortOwnerTeam = 0;
+    const sWest = session.toggleFortSlot({ x: 40.5, y: 15, z: 64.5 }).primary!;
+    const sEast = session.toggleFortSlot({ x: 64.5, y: 15, z: 64.5 }).primary!;
+
+    // At waterLevel = 6, causeway topY = 8 >= 7 is dry -> linked!
+    expect(session.fortSlots.find((s) => s.id === sWest.id)!.neighbors).toContain(sEast.id);
+    expect(session.fortSlots.find((s) => s.id === sWest.id)!.y).toBe(15);
+
+    // 1. Sculpting terrain up under sWest auto-snaps sWest.y on commitStroke() and reverts on undo()
+    const vBeforeSculpt = session.fortSlotsVersion;
+    session.setTool('raise');
+    session.radius = 4;
+    session.beginStroke();
+    session.applyDab(
+      { x: 40.5, y: 14.5, z: 64.5 },
+      { x: 0, y: 1, z: 0 },
+      { x: 0, y: -1, z: 0 },
+      true,
+    );
+    session.commitStroke();
+    expect(session.grid.getSurfaceY(40, 64)).toBe(15);
+    expect(session.fortSlots.find((s) => s.id === sWest.id)!.y).toBe(16);
+    expect(session.fortSlotsVersion).toBeGreaterThan(vBeforeSculpt);
+
+    const vBeforeUndoSculpt = session.fortSlotsVersion;
+    const undoSculpt = session.undo();
+    expect(undoSculpt.gridChanged).toBe(true);
+    expect(session.grid.getSurfaceY(40, 64)).toBe(14);
+    expect(session.fortSlots.find((s) => s.id === sWest.id)!.y).toBe(15);
+    expect(session.fortSlotsVersion).toBeGreaterThan(vBeforeUndoSculpt);
+
+    const redoSculpt = session.redo();
+    expect(redoSculpt.gridChanged).toBe(true);
+    expect(session.fortSlots.find((s) => s.id === sWest.id)!.y).toBe(16);
+
+    // 2. Water-level live re-link & Undo sync (Spec §6.2)
+    const vBeforeWater = session.fortSlotsVersion;
+    session.setWaterLevelPreview(8.0);
+    expect(session.fortSlotsVersion).toBeGreaterThan(vBeforeWater);
+    // At waterLevel = 8, causeway topY = 8 < 9 is submerged -> land link broken!
+    expect(session.fortSlots.find((s) => s.id === sWest.id)!.neighbors).not.toContain(sEast.id);
+
+    session.commitWaterLevel(6.0, 8.0);
+    expect(session.fortSlots.find((s) => s.id === sWest.id)!.neighbors).not.toContain(sEast.id);
+
+    // Undo water change -> water returns to 6.0, land link restored, fortSlotsVersion bumped!
+    const vBeforeUndoWater = session.fortSlotsVersion;
+    const undoWater = session.undo();
+    expect(undoWater.waterChanged).toBe(true);
+    expect(session.waterLevel).toBe(6.0);
+    expect(session.fortSlots.find((s) => s.id === sWest.id)!.neighbors).toContain(sEast.id);
+    expect(session.fortSlotsVersion).toBeGreaterThan(vBeforeUndoWater);
+  });
+
+  it('loads all 3 Fort templates with bare Keep plateaus, undoable snapshots, and lossless .cbmap round-trips', () => {
+    const templates: FortTemplateId[] = ['twin_citadels', 'siege_causeway', 'highland_bastion'];
+
+    for (const tpl of templates) {
+      const session = new EditorSession({
+        mapSize: 'small',
+        biome: 'temperate',
+        starter: 'flat',
+      });
+      const initialSurfY = session.grid.getSurfaceY(64, 64);
+
+      session.loadFortTemplate(tpl, 2, `seed-${tpl}`);
+      const report = session.getFortValidation();
+      expect(report.ready).toBe(true);
+      expect(report.teamCount).toBe(2);
+      expect(session.spawns.length).toBeGreaterThanOrEqual(4);
+
+      // Keep plateaus must be BARE (no Keep voxel walls stamped above keep.y)
+      const keeps = session.fortSlots.filter((s) => s.isKeep);
+      expect(keeps).toHaveLength(2);
+      for (const keep of keeps) {
+        expect(session.grid.get(keep.x, keep.y, keep.z)).toBe(VoxelMaterial.AIR);
+        expect(session.grid.get(keep.x, keep.y + 3, keep.z)).toBe(VoxelMaterial.AIR);
+      }
+
+      // Record explicit bridge links before round-trip
+      const origBridges = session.fortSlots
+        .filter((s) => s.bridgeTargetSlotId !== undefined)
+        .map((s) => `${s.id}->${s.bridgeTargetSlotId}`)
+        .sort();
+
+      // Round-trip through .cbmap JSON
+      const exported = session.toCustomMapData(`fort_${tpl}`);
+      expect(exported.fortTeamCount).toBe(2);
+      expect(exported.fortSlots?.length).toBe(session.fortSlots.length);
+
+      const parsed = parseCustomMapJson(JSON.stringify(exported));
+      expect(parsed.ok).toBe(true);
+      if (parsed.ok) {
+        const restored = EditorSession.fromCustomMap(parsed.map, parsed.grid);
+        const restoredReport = restored.getFortValidation();
+        expect(restoredReport.ready).toBe(true);
+        expect(restoredReport.teamCount).toBe(2);
+        const restoredBridges = restored.fortSlots
+          .filter((s) => s.bridgeTargetSlotId !== undefined)
+          .map((s) => `${s.id}->${s.bridgeTargetSlotId}`)
+          .sort();
+        expect(restoredBridges).toEqual(origBridges);
+      }
+
+      // Undo restores prior flat island & empty fortSlots; Redo restores Fort template
+      const undoRes = session.undo();
+      expect(undoRes.gridChanged).toBe(true);
+      expect(undoRes.fortSlotsChanged).toBe(true);
+      expect(session.fortSlots).toHaveLength(0);
+      expect(session.grid.getSurfaceY(64, 64)).toBe(initialSurfY);
+
+      const redoRes = session.redo();
+      expect(redoRes.gridChanged).toBe(true);
+      expect(redoRes.fortSlotsChanged).toBe(true);
+      expect(session.getFortValidation().ready).toBe(true);
+    }
+
+    // Constructor fort_template starter supports 4 teams & resizeMapSize translates Fort slots
+    const starter4T = new EditorSession({
+      mapSize: 'small',
+      biome: 'alpine',
+      starter: 'fort_template',
+      fortTemplate: 'siege_causeway',
+      fortTeamCount: 4,
+      seed: 'starter-4t',
+    });
+    expect(starter4T.getFortValidation().ready).toBe(true);
+    expect(starter4T.getFortValidation().teamCount).toBe(4);
+    const firstKeepBeforeResize = { ...starter4T.fortSlots.find((s) => s.isKeep)! };
+    expect(starter4T.resizeMapSize('medium')).toBe(true);
+    const firstKeepAfterResize = starter4T.fortSlots.find((s) => s.id === firstKeepBeforeResize.id)!;
+    expect(firstKeepAfterResize.x).toBe(firstKeepBeforeResize.x + 32);
+    expect(firstKeepAfterResize.z).toBe(firstKeepBeforeResize.z + 32);
+
+    // Classic map (0 fortSlots) omits fortSlots & fortTeamCount from toCustomMapData()
+    const classicSession = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
+    const classicData = classicSession.toCustomMapData('classic_1');
+    expect(classicData.fortSlots).toBeUndefined();
+    expect(classicData.fortTeamCount).toBeUndefined();
+  });
+
+  it('clears stale fortBridgeSourceId on tool switch, referenced slot removal, undo/redo, clearFortSlots, and template load (Spec §6.5)', () => {
+    const grid = createFlatFortGrid(128, 64, 128, 14);
+    const session = new EditorSession({
+      mapSize: 'small',
+      biome: 'temperate',
+      waterLevel: 6,
+      grid,
+    });
+
+    session.setTool('fort_slot');
+    session.fortOwnerTeam = 0;
+    const s1 = session.toggleFortSlot({ x: 40.5, y: 15, z: 64.5 }).primary!;
+    const s2 = session.toggleFortSlot({ x: 60.5, y: 15, z: 64.5 }).primary!;
+
+    // 1. Tool switch via setTool() and via .tool setter clears fortBridgeSourceId
+    session.setTool('fort_bridge');
+    session.clickFortBridge({ x: s1.x, y: 15, z: s1.z });
+    expect(session.fortBridgeSourceId).toBe(s1.id);
+    session.setTool('add');
+    expect(session.fortBridgeSourceId).toBeNull();
+
+    session.tool = 'fort_bridge';
+    session.clickFortBridge({ x: s1.x, y: 15, z: s1.z });
+    expect(session.fortBridgeSourceId).toBe(s1.id);
+    session.tool = 'carve';
+    expect(session.fortBridgeSourceId).toBeNull();
+
+    // 2. Undo clears fortBridgeSourceId (and Redo too)
+    session.setTool('fort_bridge');
+    session.clickFortBridge({ x: s2.x, y: 15, z: s2.z });
+    expect(session.fortBridgeSourceId).toBe(s2.id);
+    session.undo();
+    expect(session.fortBridgeSourceId).toBeNull();
+    session.redo();
+    expect(session.fortBridgeSourceId).toBeNull();
+
+    // 3. Removing referenced slot clears fortBridgeSourceId
+    session.clickFortBridge({ x: s1.x, y: 15, z: s1.z });
+    expect(session.fortBridgeSourceId).toBe(s1.id);
+    session.toggleFortSlot({ x: s1.x, y: 15, z: s1.z });
+    expect(session.fortBridgeSourceId).toBeNull();
+
+    // 4. clearFortSlots() clears fortBridgeSourceId and is undoable
+    session.clickFortBridge({ x: s2.x, y: 15, z: s2.z });
+    expect(session.fortBridgeSourceId).toBe(s2.id);
+    expect(session.clearFortSlots()).toBe(true);
+    expect(session.fortSlots).toHaveLength(0);
+    expect(session.fortBridgeSourceId).toBeNull();
+    expect(session.undo().fortSlotsChanged).toBe(true);
+    expect(session.fortSlots).toHaveLength(1);
+
+    // 5. Loading template clears fortBridgeSourceId
+    session.clickFortBridge({ x: s2.x, y: 15, z: s2.z });
+    expect(session.fortBridgeSourceId).toBe(s2.id);
+    session.loadFortTemplate('twin_citadels', 2, 'clear-guard-seed');
+    expect(session.fortBridgeSourceId).toBeNull();
   });
 });

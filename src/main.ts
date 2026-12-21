@@ -821,9 +821,13 @@ function bootstrap(): void {
           unit.pos.z,
         );
         const plate = visual.nameplate;
-        plate.setScale(
-          nameplateScale(diorama.camera.position.distanceTo(plate.sprite.position), diorama.camera.fov, viewH),
+        const plateK = nameplateScale(
+          diorama.camera.position.distanceTo(plate.sprite.position),
+          diorama.camera.fov,
+          viewH,
         );
+        plate.setScale(plateK);
+        visual.mesh.setIndicatorLift(1.8 * (plateK - 1));
       }
     }
 

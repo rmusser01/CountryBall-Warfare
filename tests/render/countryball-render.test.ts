@@ -458,6 +458,11 @@ describe('CountryballMesh', () => {
       expect(activeIndicator?.visible).toBe(true);
       const nameplateLocalY = nation.capsuleHeight - UNIT_COLLISION_RADIUS + 1.15;
       expect(activeIndicator!.position.y - nameplateLocalY).toBeGreaterThanOrEqual(1.6);
+      const unlifted = activeIndicator!.position.y;
+      mesh.setIndicatorLift(1.8 * (2.4 - 1));
+      mesh.sync(unit, true, 0, 1.0);
+      expect(activeIndicator!.position.y - unlifted).toBeCloseTo(1.8 * 1.4, 5);
+      mesh.setIndicatorLift(0);
       mesh.sync(unit, false, 1.6, 1.0);
       expect(activeIndicator?.visible).toBe(false);
 

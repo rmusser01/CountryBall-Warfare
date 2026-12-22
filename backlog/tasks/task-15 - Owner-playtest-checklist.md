@@ -17,7 +17,7 @@ Things the automated checks could not judge, collected from PRs #10, #11 and #12
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 Listen to the six synth victory/loser sounds (▶ in setup)
-- [ ] #2 Listen to an uploaded and a recorded clip at match end
+- [ ] #2 Listen to an uploaded and a recorded clip at match end (record on the host, or play via https://rmusser.net/game/polandball/: guests on plain http LAN cannot record)
 - [ ] #3 See each grave style, and a picture grave, in a real match
 - [ ] #4 Play custom teams across two real LAN computers
 - [ ] #5 Try the Tabletop camera follow: rotate and walk; pan and walk

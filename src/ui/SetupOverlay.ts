@@ -297,6 +297,8 @@ export class SetupOverlay {
   private readonly mediaJobs = new WeakMap<TeamConfig, { busy: boolean; msg: string }>();
   private readonly libraryStatus = new WeakMap<TeamConfig, string>();
   private readonly libraryStatusEl = new WeakMap<TeamConfig, HTMLElement>();
+  /** Live status line under each open picker's tiles; absent when that picker isn't built. */
+  private readonly pickerNoticeEl = new WeakMap<TeamConfig, HTMLElement>();
   private readonly openLibraryMenus = new Set<TeamConfig>();
   private readonly libraryIds = new WeakMap<TeamConfig, string>();
   private crowdingEl!: HTMLDivElement;
@@ -1119,6 +1121,7 @@ export class SetupOverlay {
   private removeTeam(index: number): void {
     if (this.teams.length <= MIN_TEAMS) return;
     this.openNamesTeams.delete(this.teams[index]);
+    this.pickerNoticeEl.delete(this.teams[index]);
     const moveEditor = this.countryEditor?.team === this.teams[index];
     if (moveEditor) this.countryEditor!.team = this.teams[index === 0 ? 1 : 0];
     this.teams.splice(index, 1);
@@ -1162,6 +1165,16 @@ export class SetupOverlay {
     if (prevSelectedId !== null && this.selectedCustomMapId === null) {
       this.lastPreviewKey = this.computePreviewKey(this.getPreviewParams());
     }
+  }
+
+  /** Notice under the team's country tiles while its picker is open, else the custom-maps notice. */
+  private teamNotice(team: TeamConfig, text: string, isError = false): void {
+    const el = this.pickerNoticeEl.get(team);
+    if (el) {
+      el.textContent = text;
+      el.classList.toggle('error', isError);
+    }
+    else this.showCustomMapNotice(text, isError);
   }
 
   showCustomMapNotice(message: string, isError = false): void {
@@ -1579,7 +1592,8 @@ export class SetupOverlay {
       }
 
       // Expandable nation picker grid
-      if (isPickerOpen) {
+      if (!isPickerOpen) this.pickerNoticeEl.delete(team);
+      else {
         const pickerGrid = document.createElement('div');
         pickerGrid.className = 'nation-picker-grid';
         const isFull = team.nations.length >= cap;
@@ -1629,6 +1643,11 @@ export class SetupOverlay {
 
         this.appendCustomCountryTiles(pickerGrid, team, isFull, cap);
         card.appendChild(pickerGrid);
+        const notice = document.createElement('div');
+        notice.className = 'nation-picker-notice';
+        notice.setAttribute('role', 'status');
+        card.appendChild(notice);
+        this.pickerNoticeEl.set(team, notice);
         if (this.countryEditor?.team === team) card.appendChild(this.countryEditor.el);
       }
 
@@ -1704,7 +1723,7 @@ export class SetupOverlay {
           .catch(() => ({ ok: false }))
           .then((r) => {
             if (r.ok) this.renderTeams();
-            else this.showCustomMapNotice('Delete failed.', true);
+            else this.teamNotice(team, 'Country delete failed.', true);
           })
           .finally(() => {
             del.textContent = '×';
@@ -1736,17 +1755,17 @@ export class SetupOverlay {
             onDone: (savedId) => {
               if (this.countryEditor !== ed) return;
               this.countryEditor = null;
+              let full = false;
               if (savedId) {
                 const t = ed.team;
                 const room = teamSizeCap(this.teams.length) - t.nations.length;
                 if (room > 0) {
                   t.nations.push(customNationId(savedId));
                   if (t.ballNames) t.ballNames.push('');
-                } else {
-                  this.showCustomMapNotice('Saved to your library, but the team is full.');
-                }
+                } else full = true;
               }
               this.renderTeams();
+              if (full) this.teamNotice(ed.team, 'Saved to your library, but the team is full.');
             },
           }),
         };

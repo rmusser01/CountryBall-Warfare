@@ -897,7 +897,8 @@ body {
   color: #ffffff;
 }
 
-.custom-map-notice {
+.custom-map-notice,
+.nation-picker-notice {
   padding: 5px 10px;
   border-radius: 10px;
   border: 2px solid var(--ink);
@@ -907,8 +908,17 @@ body {
   font-weight: 700;
 }
 
-.custom-map-notice.error {
+.custom-map-notice.error,
+.nation-picker-notice.error {
   background: #a3202f;
+}
+
+.nation-picker-notice {
+  margin-top: 6px;
+}
+
+.nation-picker-notice:empty {
+  display: none;
 }
 
 .setup-procedural-fields {

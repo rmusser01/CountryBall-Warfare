@@ -742,7 +742,7 @@ describe('UI Overlays (Task 10)', () => {
         const { parent, countryLibrary } = mk();
         countryLibrary.remove.mockResolvedValueOnce({ ok: false });
         countryLibrary.remove.mockRejectedValueOnce(new Error('boom'));
-        const notice = () => parent.find((el) => el.classList.contains('custom-map-notice'))!;
+        const notice = () => parent.find((el) => el.classList.contains('nation-picker-notice'))!;
         for (let i = 0; i < 2; i++) {
           const del = lab(parent, 'Delete country Kappa')[0];
           del.click();
@@ -750,7 +750,7 @@ describe('UI Overlays (Task 10)', () => {
           await flush();
           expect(del.textContent).toBe('\u00d7');
           expect(del.disabled).toBe(false);
-          expect(notice().textContent).toBe('Delete failed.');
+          expect(notice().textContent).toBe('Country delete failed.');
           expect(parent.find((el) => el.dataset.nationId === 'c_k1')).toBeDefined();
         }
         expect(countryLibrary.remove).toHaveBeenCalledTimes(2);
@@ -772,9 +772,55 @@ describe('UI Overlays (Task 10)', () => {
         lab(parent, 'Save country')[0].click();
         await flush();
         expect(setup.getCurrentConfig().teams[0].nations).toEqual(before);
-        expect(parent.find((el) => el.classList.contains('custom-map-notice'))!.textContent).toBe(
+        expect(parent.find((el) => el.classList.contains('nation-picker-notice'))!.textContent).toBe(
           'Saved to your library, but the team is full.',
         );
+      });
+
+      it('a failed country delete says so under the country tiles', async () => {
+        const { parent, countryLibrary } = mk();
+        countryLibrary.remove.mockResolvedValueOnce({ ok: false });
+        lab(parent, 'Delete country Kappa')[0].click();
+        lab(parent, 'Confirm delete country Kappa')[0].click();
+        await flush();
+        const status = () => parent.findAll((el) => el.classList.contains('nation-picker-notice'))[0];
+        expect(status().textContent).toBe('Country delete failed.');
+        expect(status().classList.contains('error')).toBe(true); // (pin)
+        expect(parent.find((el) => el.classList.contains('custom-map-notice'))!.textContent).toBe('');
+        parent.find((el) => el.dataset.nationId === 'poland')!.click();
+        expect(status().textContent).toBe('');
+      });
+
+      it('a country delete that fails after the picker closed falls back to the custom-maps notice', async () => {
+        const { parent, countryLibrary } = mk();
+        let resolve!: (v: { ok: boolean }) => void;
+        countryLibrary.remove.mockReturnValueOnce(new Promise((r) => (resolve = r)));
+        lab(parent, 'Delete country Kappa')[0].click();
+        lab(parent, 'Confirm delete country Kappa')[0].click();
+        parent.findAll((el) => el.classList.contains('roster-add-toggle'))[0].click();
+        expect(parent.findAll((el) => el.classList.contains('nation-picker-notice'))).toHaveLength(0);
+        resolve({ ok: false });
+        await flush();
+        expect(parent.find((el) => el.classList.contains('custom-map-notice'))!.textContent).toBe('Country delete failed.');
+      });
+
+      it('saving into a full team says so under the country tiles, and it clears on the next re-render', async () => {
+        const { parent, setup } = mk();
+        for (let i = 0; i < 6; i++) parent.find((el) => el.dataset.nationId === 'poland')!.click();
+        parent.find((el) => el.classList.contains('nation-pick-new'))!.click();
+        const name = lab(parent, 'Country name')[0];
+        name.value = 'Mu';
+        name.dispatch('input');
+        const file = lab(parent, 'Flag picture')[0];
+        file.files = [{ text: async () => '' }];
+        file.dispatch('change');
+        await flush();
+        lab(parent, 'Save country')[0].click();
+        await flush();
+        const status = () => parent.findAll((el) => el.classList.contains('nation-picker-notice'))[0];
+        expect(status().textContent).toBe('Saved to your library, but the team is full.');
+        setup.refreshTeamLibrary();
+        expect(status().textContent).toBe('');
       });
 
       it('New country is disabled offline', () => {

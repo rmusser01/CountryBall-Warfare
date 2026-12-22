@@ -128,4 +128,49 @@ describe('size guards', () => {
     const fake = { size: MAX_PICTURE_SOURCE_BYTES + 1 } as Blob;
     await expect(preparePicture(fake)).rejects.toThrow('That file is too big.');
   });
+
+  describe('writes during a refresh', () => {
+    const gated = (listItems: unknown[]) => {
+      let release!: () => void;
+      const held = new Promise<void>((r) => (release = r));
+      const fetchFn = (async (url: string, init: RequestInit = {}) => {
+        if (init.method === 'PUT') {
+          const b = JSON.parse(init.body as string);
+          return json({ item: { id: url.split('/').pop(), savedBy: b.savedBy, savedAt: 5, data: b.data } });
+        }
+        if (init.method === 'DELETE') return new Response(null, { status: 204 });
+        await held;
+        return json({ items: listItems, trashedIds: [] });
+      }) as unknown as typeof fetch;
+      return { release, lib: new TeamLibrary({ savedBy: () => 'x', fetchFn }) };
+    };
+
+    it('a delete during refresh stays deleted', async () => {
+      const { lib, release } = gated([{ id: 'a', savedBy: '', savedAt: 1, data: team }]);
+      const refreshing = lib.refresh();
+      expect((await lib.remove('a')).ok).toBe(true);
+      release();
+      await refreshing;
+      expect(lib.list().map((i) => i.id)).toEqual([]);
+    });
+
+    it('a save during refresh survives it', async () => {
+      const { lib, release } = gated([]);
+      const refreshing = lib.refresh();
+      const r = await lib.save(team, 'a');
+      expect(r.ok).toBe(true);
+      release();
+      await refreshing;
+      expect(lib.list().map((i) => i.id)).toEqual(['a']);
+    });
+
+    it('a newer copy in the refresh beats an older pending save', async () => {
+      const { lib, release } = gated([{ id: 'a', savedBy: '', savedAt: 9, data: { ...team, name: 'Newer' } }]);
+      const refreshing = lib.refresh();
+      await lib.save(team, 'a');
+      release();
+      await refreshing;
+      expect(lib.list().map((i) => i.data.name)).toEqual(['Newer']);
+    });
+  });
 });

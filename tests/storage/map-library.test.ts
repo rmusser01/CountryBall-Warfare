@@ -337,6 +337,28 @@ describe('MapLibrary', () => {
     expect(lib.listMaps().map((m) => m.id)).toEqual([]);
   });
 
+  it('a save while the browser copy uploads keeps the save', async () => {
+    const server = fakeServer();
+    const inner = server.fetchFn;
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let puts = 0;
+    server.fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const res = await inner(input, init);
+      if (init?.method === 'PUT' && ++puts === 1) await held;
+      return res;
+    }) as typeof fetch;
+    const { local, lib } = setup(server);
+    local.saveMap(makeMap('map_a'));
+    const refreshing = lib.refresh();
+    await new Promise((done) => setTimeout(done, 0));
+    expect(server.putCount.get('map_a')).toBe(1);
+    expect((await lib.saveMap(makeMap('map_a', 'Mine'))).ok).toBe(true);
+    release();
+    await refreshing;
+    expect(lib.listMaps().map((m) => m.name)).toEqual(['Mine']);
+  });
+
   it('a save during a refresh survives it', async () => {
     const { lib, release, refreshing } = await refreshHeld();
     expect((await lib.saveMap(makeMap('map_new'))).ok).toBe(true);

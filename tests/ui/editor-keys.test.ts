@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { EDITOR_TOOL_KEYS, editorControlsHint, editorKeyAction } from '../../src/ui/editorKeys';
+import { EDITOR_TOOL_KEYS, editorControlsHint, editorControlsHintShort, editorKeyAction } from '../../src/ui/editorKeys';
 
 describe('editorKeyAction', () => {
   it('maps Digit1..9 and Digit0 to all 10 tools (including Fort tools)', () => {
@@ -37,5 +37,22 @@ describe('editorKeyAction', () => {
     expect(editorControlsHint(true)).toBe(
       '1–7 Tools · 8–0 Forts · Q/E Material · [ ] Size · WASD Fly · W×2 Sprint · Space/Shift Up/Down · F Fast · Wheel Forward/Back · LMB Break · RMB Place · MMB/P Pick · X X-ray · Del Pin · H Home · V Orbit · Esc Cursor · Ctrl+Z/Y Undo/Redo · Ctrl+S Save',
     );
+  });
+});
+
+describe('editorControlsHintShort', () => {
+  it('the short hint keeps the main keys', () => {
+    expect(editorControlsHintShort(true)).toBe(
+      '1–7 Tools · WASD Fly · Space/Shift Up/Down · LMB Break · RMB Place · V Orbit · Esc Cursor · Ctrl+Z Undo',
+    );
+    expect(editorControlsHintShort(false, true)).toBe(
+      'LMB Place · 8 Keep · 9 Slot · 0 Bridge · M Mirror · RMB Orbit · Ctrl+Z Undo',
+    );
+    expect(editorControlsHintShort(false)).toBe(
+      '1–7 Tools · LMB Sculpt · RMB Orbit · WASD Pan · Wheel Zoom · V Fly · Ctrl+Z Undo',
+    );
+    for (const [f, t] of [[true, false], [false, true], [false, false]] as const) {
+      expect(editorControlsHintShort(f, t).length).toBeLessThan(editorControlsHint(f, t).length);
+    }
   });
 });

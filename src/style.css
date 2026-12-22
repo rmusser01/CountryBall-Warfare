@@ -2946,6 +2946,19 @@ button.tp-head {
   overflow: hidden;
 }
 
+.editor-controls-hint .hint-short {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .editor-controls-hint .hint-full {
+    display: none;
+  }
+  .editor-controls-hint .hint-short {
+    display: inline;
+  }
+}
+
 .editor-fly-btn.active {
   background: rgba(16, 185, 129, 0.28);
   border-color: #34d399;

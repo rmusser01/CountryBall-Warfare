@@ -71,3 +71,13 @@ export function editorControlsHint(fly: boolean, isFortTool = false): string {
   }
   return '1–7 Tools · 8–0 Forts · Q/E Material · [ ] Size · LMB Sculpt · RMB Orbit · MMB/Shift+Drag Pan · WASD Pan · Wheel Zoom · P Pick · X X-ray · Del Pin · H Home · V Fly · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
 }
+
+export function editorControlsHintShort(fly: boolean, isFortTool = false): string {
+  if (fly) {
+    return '1–7 Tools · WASD Fly · Space/Shift Up/Down · LMB Break · RMB Place · V Orbit · Esc Cursor · Ctrl+Z Undo';
+  }
+  if (isFortTool) {
+    return 'LMB Place · 8 Keep · 9 Slot · 0 Bridge · M Mirror · RMB Orbit · Ctrl+Z Undo';
+  }
+  return '1–7 Tools · LMB Sculpt · RMB Orbit · WASD Pan · Wheel Zoom · V Fly · Ctrl+Z Undo';
+}

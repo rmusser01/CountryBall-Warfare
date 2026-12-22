@@ -256,7 +256,7 @@ export class EditorHistory {
   }
 
   undo(state: EditorHistoryState): HistoryApplyResult {
-    const entry = this.undoStack.pop();
+    const entry = this.undoStack[this.undoStack.length - 1];
     if (!entry) return emptyResult();
 
     let result: HistoryApplyResult;
@@ -315,13 +315,14 @@ export class EditorHistory {
     }
 
     if (result.applied) {
+      this.undoStack.pop();
       this.redoStack.push(entry);
     }
     return result;
   }
 
   redo(state: EditorHistoryState): HistoryApplyResult {
-    const entry = this.redoStack.pop();
+    const entry = this.redoStack[this.redoStack.length - 1];
     if (!entry) return emptyResult();
 
     let result: HistoryApplyResult;
@@ -380,6 +381,7 @@ export class EditorHistory {
     }
 
     if (result.applied) {
+      this.redoStack.pop();
       this.undoStack.push(entry);
     }
     return result;

@@ -124,15 +124,16 @@ const ROLLOUTS_PER_TICK = 8;
 const MAX_THINK_TICKS = 20;
 const MAX_CANDIDATES = MAX_THINK_TICKS * ROLLOUTS_PER_TICK;
 
-/** Each rollout is checked against every living unit, so fewer rollouts per tick when crowded. */
-export function cpuRolloutsPerTick(livingUnitCount: number): number {
-  return Math.min(8, Math.max(2, Math.round(64 / Math.max(1, livingUnitCount))));
-}
 const MAX_MOVE_TICKS = 36;
 const AIM_MIN_TICKS = 24;
 const AIM_MAX_TICKS = 36;
 const SHOTGUN_SECOND_AIM_MIN_TICKS = 14;
 const SHOTGUN_SECOND_AIM_MAX_TICKS = 24;
+
+/** Each rollout is checked against every living unit, so fewer rollouts per tick when crowded. */
+export function cpuRolloutsPerTick(livingUnitCount: number): number {
+  return Math.min(8, Math.max(2, Math.round(64 / Math.max(1, livingUnitCount))));
+}
 
 const SAMPLE_PITCHES_DEG = [15, 30, 45, 60, 72] as const;
 const SAMPLE_POWERS = [0.35, 0.55, 0.75, 0.95] as const;

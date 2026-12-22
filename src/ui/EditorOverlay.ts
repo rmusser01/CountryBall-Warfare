@@ -1,4 +1,4 @@
-import { editorControlsHint } from './editorKeys';
+import { editorControlsHint, editorControlsHintShort } from './editorKeys';
 import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../sim/editor/CustomMapFormat';
 import type { EditorSession, EditorStarterId, SpawnPinStatus } from '../sim/editor/EditorSession';
 import type { BrushShape, EditorToolId, TunnelMode } from '../sim/editor/VoxelBrush';
@@ -124,8 +124,17 @@ const BIOMES: ReadonlyArray<{ id: BiomeId; label: string }> = [
   { id: 'volcanic', label: 'Volcanic' },
 ];
 
-export const ISLAND_SHAPES: ReadonlyArray<{ id: IslandPreset; label: string }> =
-  PROCEDURAL_PRESET_OPTIONS;
+/** Full list (shown wide) and short list (shown under 900px via CSS); the full one is also the tooltip. */
+function setControlsHint(el: HTMLElement, full: string, short: string): void {
+  el.title = full;
+  el.textContent = '';
+  for (const [cls, text] of [['hint-full', full], ['hint-short', short]]) {
+    const span = document.createElement('span');
+    span.className = cls;
+    span.textContent = text;
+    el.appendChild(span);
+  }
+}
 
 const TEMPLATES: ReadonlyArray<{ id: Extract<EditorStarterId, 'flat' | 'ocean'>; label: string }> = [
   { id: 'flat', label: 'Flat Island' },
@@ -1163,8 +1172,7 @@ export class EditorOverlay {
 
     this.controlsHintEl = document.createElement('span');
     this.controlsHintEl.className = 'editor-controls-hint';
-    this.controlsHintEl.textContent = editorControlsHint(false);
-    this.controlsHintEl.title = editorControlsHint(false);
+    setControlsHint(this.controlsHintEl, editorControlsHint(false), editorControlsHintShort(false));
 
     bar.appendChild(leftMeta);
     bar.appendChild(this.fortHoverHintEl);
@@ -1244,8 +1252,7 @@ export class EditorOverlay {
       session.tool === 'fort_bridge';
 
     const controlsHint = editorControlsHint(creativeFly, isFortTool);
-    this.controlsHintEl.textContent = controlsHint;
-    this.controlsHintEl.title = controlsHint;
+    setControlsHint(this.controlsHintEl, controlsHint, editorControlsHintShort(creativeFly, isFortTool));
 
     this.undoBtn.disabled = !session.history.canUndo;
     this.undoBtn.textContent = `↶ Undo (${session.history.undoCount})`;

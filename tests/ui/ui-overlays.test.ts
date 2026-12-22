@@ -592,6 +592,16 @@ describe('UI Overlays (Task 10)', () => {
         expect(status().textContent).toBe('Saved \u2713');
       });
 
+      it('"Saved ✓" clears on the next re-render', async () => {
+        const { parent, setup } = mk(true);
+        lab(parent, 'Save team')[0].click();
+        await flush();
+        const status = () => parent.find((el) => el.classList.contains('team-library-status'))!;
+        expect(status().textContent).toBe('Saved \u2713');
+        setup.refreshTeamLibrary();
+        expect(status().textContent).toBe('');
+      });
+
       it('saving twice before the first save answers stores one team', async () => {
         const { parent, setup, teamLibrary } = mk(true);
         teamLibrary.save.mockImplementationOnce(() => new Promise<never>(() => {}));

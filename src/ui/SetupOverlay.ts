@@ -1897,7 +1897,12 @@ export class SetupOverlay {
       void lib
         .save(saved, id)
         .then((r) => {
-          say(r.ok ? 'Saved \u2713' : r.error);
+          if (r.ok) {
+            // Live span only: the next re-render clears it.
+            this.libraryStatus.delete(team);
+            this.libraryStatusEl.get(team)!.textContent = 'Saved \u2713';
+          }
+          else say(r.error);
         })
         .catch((e: unknown) => {
           say(e instanceof Error ? e.message : 'Save failed.');

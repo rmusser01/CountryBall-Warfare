@@ -330,7 +330,7 @@ export class LobbyOverlay {
   private statusIsError = false;
   private statusReload = false;
   private openPickerTeamIndex: number | null = null;
-  private teamNameDraft: { teamIndex: number; serverName: string; draftValue: string } | null = null;
+  private teamNameDraft: { teamIndex: number; serverName: string; draftValue: string; sent?: string } | null = null;
   /** Pending ball-name edits keyed `${teamIndex}:${ballIndex}`; dropped when the server's roster changes. */
   private ballNameDrafts = new Map<string, string>();
   private openNamesTeams = new Set<number>();
@@ -591,6 +591,8 @@ export class LobbyOverlay {
    * The identity patch: only what the edit changes (the server merges field by field).
    * A ball-name list is aligned to the nations it goes with.
    * ponytail: two nations edits inside one round trip are each based on the roster on screen; the later wins.
+   * ponytail: a ball-name edit sent in the same round trip as a chip remove is cut to the new roster by the server,
+   * so a name can land on the wrong ball. Not reachable at normal latency: blurring a name box fires `change` before the chip click.
    */
   private buildPatch(slot: RoomTeamSlotState, overrides: Partial<TeamIdentityPatch> = {}): Partial<TeamIdentityPatch> {
     const patch = { ...overrides };
@@ -1771,19 +1773,23 @@ export class LobbyOverlay {
             teamIndex: slot.teamIndex,
             serverName: slot.name,
             draftValue: teamNameInput!.value,
+            sent: this.teamNameDraft?.teamIndex === slot.teamIndex ? this.teamNameDraft.sent : undefined,
           };
         });
         teamNameInput.addEventListener('change', () => {
           const nextName = sanitizeDisplayName(teamNameInput!.value, slot.name, MAX_TEAM_NAME_LEN);
-          if (nextName === slot.name) {
-            this.teamNameDraft = null;
-            teamNameInput!.value = slot.name;
+          // Before the echo, compare with what was last sent, not the server's old name.
+          const sent = this.teamNameDraft?.teamIndex === slot.teamIndex ? this.teamNameDraft.sent : undefined;
+          if (nextName === (sent ?? slot.name)) {
+            this.teamNameDraft = sent === undefined ? null : { teamIndex: slot.teamIndex, serverName: slot.name, draftValue: nextName, sent };
+            teamNameInput!.value = nextName;
             return;
           }
           this.teamNameDraft = {
             teamIndex: slot.teamIndex,
             serverName: slot.name,
             draftValue: nextName,
+            sent: nextName,
           };
           this.callbacks.onUpdateTeamRoster(this.buildPatch(slot, { name: nextName }));
         });

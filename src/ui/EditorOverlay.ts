@@ -126,6 +126,7 @@ const BIOMES: ReadonlyArray<{ id: BiomeId; label: string }> = [
 
 /** Full list (shown wide) and short list (shown under 900px via CSS); the full one is also the tooltip. */
 function setControlsHint(el: HTMLElement, full: string, short: string): void {
+  if (el.title === full && el.children[1]?.textContent === short) return; // unchanged: keep the spans (hover/tooltip stay stable)
   el.title = full;
   el.textContent = '';
   for (const [cls, text] of [['hint-full', full], ['hint-short', short]]) {

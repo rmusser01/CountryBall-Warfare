@@ -36,6 +36,12 @@ fi
 echo "=== 2/6 Building production bundle (${BASE_PATH}) ==="
 VITE_BASE_PATH="$BASE_PATH" npm run build
 
+if [ ! -s dist/build-id.txt ]; then
+  echo "dist/build-id.txt is missing or empty: the build made no build id" >&2
+  exit 1
+fi
+BUILD_ID="$(cat dist/build-id.txt)"
+
 echo "=== 3/6 Ensuring VPS runtime & directories on ${SERVER} ==="
 ssh -o BatchMode=yes "$SERVER" "set -e
   if [ ! -x /opt/node-v22/bin/node ]; then
@@ -62,7 +68,7 @@ echo "=== 5/6 Syncing bundle and configs, reloading systemd & Apache2 ==="
 rsync -avz --delete dist-server/ "${SERVER}:${REMOTE_DIR}/dist-server/"
 rsync -avz deploy/countryball-warfare.service "${SERVER}:/etc/systemd/system/countryball-warfare.service"
 rsync -avz deploy/apache-polandball.conf "${SERVER}:/etc/apache2/conf-available/countryball-warfare-polandball.conf"
-# dist goes last: the running server keeps its build id in memory, so new pages must not arrive before the restart.
+# dist goes last so a failed install can't strand new pages. New pages can still meet the old server for the few seconds between this rsync and the restart.
 rsync -avz --delete dist/ "${SERVER}:${REMOTE_DIR}/dist/"
 ssh -o BatchMode=yes "$SERVER" "set -e
   systemctl daemon-reload
@@ -92,12 +98,6 @@ echo "=== 6/6 Live public HTTPS + WSS smoke test (${PUBLIC_URL}) ==="
 curl -sfI "$PUBLIC_URL" >/dev/null
 curl -sf "${PUBLIC_URL}healthz" | grep -q '"ok":true'
 curl -sf "${PUBLIC_URL}api/library/maps" | grep -q '"items":'
-
-if [ ! -f dist/build-id.txt ]; then
-  echo "dist/build-id.txt is missing: the build made no build id" >&2
-  exit 1
-fi
-BUILD_ID="$(cat dist/build-id.txt)"
 
 node --input-type=module -e "
 import WebSocket from 'ws';

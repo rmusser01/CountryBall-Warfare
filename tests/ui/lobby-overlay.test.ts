@@ -779,12 +779,26 @@ describe('LobbyOverlay', () => {
       input.dispatch('change');
       expect(cbs.onUpdateTeamRoster).toHaveBeenLastCalledWith({ name: 'Team' });
       vi.mocked(cbs.onUpdateTeamRoster).mockClear();
-      const again = byAria(parent, 'Team 1 name');
+      // No pending send: a fresh box whose text sanitizes to the current name sends nothing.
+      const fresh = setup(room([slot(0, { name: 'Alpha' }), slot(1)]));
+      const again = byAria(fresh.parent, 'Team 1 name');
       again.value = 'Alpha\t';
       again.dispatch('input');
       again.dispatch('change');
-      expect(cbs.onUpdateTeamRoster).not.toHaveBeenCalled();
-      expect(byAria(parent, 'Team 1 name').value).toBe('Alpha');
+      expect(fresh.cbs.onUpdateTeamRoster).not.toHaveBeenCalled();
+      expect(byAria(fresh.parent, 'Team 1 name').value).toBe('Alpha');
+    });
+
+    it('retyping the original name before the echo still sends it', () => {
+      const { parent, cbs } = setup(room([slot(0, { name: 'Alpha' }), slot(1)]));
+      for (const v of ['Foo', 'Alpha']) {
+        const box = byAria(parent, 'Team 1 name');
+        box.value = v;
+        box.dispatch('input');
+        box.dispatch('change');
+      }
+      expect(cbs.onUpdateTeamRoster).toHaveBeenCalledTimes(2);
+      expect(cbs.onUpdateTeamRoster).toHaveBeenLastCalledWith({ name: 'Alpha' });
     });
 
     it('the team-name box keeps focus across re-renders (pins)', () => {

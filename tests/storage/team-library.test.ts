@@ -128,7 +128,9 @@ describe('size guards', () => {
     const fake = { size: MAX_PICTURE_SOURCE_BYTES + 1 } as Blob;
     await expect(preparePicture(fake)).rejects.toThrow('That file is too big.');
   });
+});
 
+describe('refresh races', () => {
   describe('writes during a refresh', () => {
     const gated = (listItems: unknown[]) => {
       let release!: () => void;

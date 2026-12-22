@@ -343,6 +343,23 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     overlay.dispose();
   });
 
+  it('the hint bar keeps its spans when nothing changed', () => {
+    const root = new FakeEl('DIV');
+    const overlay = new EditorOverlay(root as unknown as HTMLElement, makeCallbacks());
+    const session = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
+    overlay.show();
+    overlay.sync(session, false, null, false);
+    const hintEl = findAll(root, (e) => e.className === 'editor-controls-hint')[0];
+    const before = [...hintEl.children];
+    expect(before).toHaveLength(2);
+    overlay.sync(session, false, null, false);
+    expect(hintEl.children.every((c, k) => c === before[k])).toBe(true);
+    overlay.sync(session, false, { x: 64, y: 14, z: 64 }, true, true, true);
+    expect(hintEl.children.some((c, k) => c === before[k])).toBe(false);
+    expect(hintEl.title).toBe(editorControlsHint(true));
+    overlay.dispose();
+  });
+
   it('shows the out-of-reach hint only when locked in fly and out of reach', () => {
     const root = new FakeEl('DIV');
     const overlay = new EditorOverlay(root as unknown as HTMLElement, makeCallbacks());

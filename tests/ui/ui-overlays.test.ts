@@ -1480,6 +1480,33 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     overlay.dispose();
   });
 
+  it('panelRects skips the banner, the reticle and empty panels', () => {
+    const root = new FakeElement('div');
+    const noop = vi.fn();
+    const hud = new MatchHud(root as unknown as HTMLElement, {
+      onSelectWeapon: noop,
+      onToggleCamera: noop,
+      onToggleFps: noop,
+      onSkipTurn: noop,
+      onOpenPause: noop,
+      onToggleMute: noop,
+      onDetachJetpack: noop,
+    });
+    const layer = root.children[0];
+    const rect = (w: number) => ({ left: 0, top: 0, right: w, bottom: w }) as DOMRect;
+    const kids = layer.children as unknown as Array<{ className: string; getBoundingClientRect: () => DOMRect }>;
+    kids.forEach((c) => (c.getBoundingClientRect = () => rect(0)));
+    const banner = kids.find((c) => c.className.includes('hud-turn-banner'))!;
+    const reticle = kids.find((c) => c.className.includes('fps-reticle'))!;
+    const plain = kids.filter((c) => c !== banner && c !== reticle);
+    banner.getBoundingClientRect = () => rect(50);
+    reticle.getBoundingClientRect = () => rect(60);
+    plain[0].getBoundingClientRect = () => rect(10);
+    plain[1].getBoundingClientRect = () => rect(20);
+    expect(hud.panelRects().map((r) => r.right)).toEqual([10, 20]);
+    hud.dispose();
+  });
+
   it('MatchHud renders 8 quick-bar slots, toggles the full-roster Arsenal drawer, and displays FPS Sniper range', () => {
     const root = new FakeElement('div');
     const onSelectWeapon = vi.fn();

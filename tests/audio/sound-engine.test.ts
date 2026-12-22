@@ -772,6 +772,17 @@ describe('SoundEngine team sounds', () => {
     expect(l.mock.calls[1][1]).toBeCloseTo(2.0);
   });
 
+  it('an out-of-range winner plays no victory sound', () => {
+    const { MockAudioContext } = createMockAudioContextClass();
+    (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
+    const sound = new SoundEngine();
+    const v = vi.spyOn(sound, 'playVictorySound').mockImplementation(() => {});
+    const l = vi.spyOn(sound, 'playLoserSound').mockImplementation(() => {});
+    for (const w of [5, -1]) sound.handleEvents(ended(w), [team('airhorn', 'trombone'), team('fanfare', 'boo')]);
+    expect(v).not.toHaveBeenCalled();
+    expect(l).toHaveBeenCalledTimes(4);
+  });
+
   it('a draw plays each distinct loser sound', () => {
     const { MockAudioContext } = createMockAudioContextClass();
     (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;

@@ -194,7 +194,7 @@ export class TeamPanel {
       this.destroyedKeepTeams,
     );
     const signature = JSON.stringify(
-      this.rows.map((r) => [r.name, r.color, r.balls.map((b) => b.unitId)]),
+      this.rows.map((r) => [r.name, r.color, r.flagNationId, r.flagAsset, r.balls.map((b) => b.unitId)]),
     );
     if (signature !== this.signature) {
       this.signature = signature;

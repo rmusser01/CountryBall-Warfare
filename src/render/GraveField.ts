@@ -48,6 +48,7 @@ interface Grave {
   vy: number;
   sinkT: number | null; // non-null while sinking away
   sinkMats: THREE.Material[]; // per-mesh fading clones, filled when sinking starts
+  sinkSrc: THREE.Material[]; // the shared material each clone came from, to pick up a late picture
   seenBy: Set<number>; // hot-seat teams that have seen this grave's spot
   look: GraveLook; // kept to rebuild the grave if its picture turns out broken
 }
@@ -256,7 +257,7 @@ export class GraveField {
       case 'helmet': {
         const half = (r: number, m: THREE.Material, y: number, sy: number) =>
           part(
-            this.geo(`half${r}`, () =>
+            this.geo(`half${r}:${sy}`, () =>
               new THREE.SphereGeometry(r, 16, 8, 0, Math.PI * 2, 0, HALF).scale(1, sy, 1),
             ),
             m,
@@ -308,6 +309,7 @@ export class GraveField {
       vy: 0,
       sinkT: null,
       sinkMats: [],
+      sinkSrc: [],
       seenBy: new Set(viewer === null ? [] : [viewer]),
       look,
     });
@@ -368,7 +370,16 @@ export class GraveField {
       if (g.sinkT !== null) {
         g.sinkT += dt;
         p.y -= SINK_SPEED * dt;
-        for (const m of g.sinkMats) m.opacity = Math.max(0, 1 - g.sinkT / SINK_SECONDS);
+        g.sinkMats.forEach((m, i) => {
+          m.opacity = Math.max(0, 1 - g.sinkT! / SINK_SECONDS);
+          const src = g.sinkSrc[i] as THREE.MeshToonMaterial;
+          const c = m as THREE.MeshToonMaterial;
+          if (c.map !== src.map) {
+            c.map = src.map; // the picture loaded after the sink started
+            c.color.copy(src.color);
+            c.needsUpdate = true;
+          }
+        });
         if (g.sinkT >= SINK_SECONDS) this.remove(unitId, g);
         continue;
       }
@@ -378,6 +389,7 @@ export class GraveField {
         // Void or water: sink away on private fading materials, one per mesh
         g.sinkT = 0;
         for (const child of g.obj.children as THREE.Mesh[]) {
+          g.sinkSrc.push(child.material as THREE.Material);
           const m = (child.material as THREE.Material).clone();
           m.transparent = true;
           g.sinkMats.push(m);

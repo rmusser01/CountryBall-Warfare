@@ -105,6 +105,7 @@ function createMockCanvasElement(): MockCanvasElement {
     rotate: (...args: unknown[]) => ops.push({ op: 'rotate', args }),
     fillText: (...args: unknown[]) => ops.push({ op: 'fillText', fillStyle: state.fillStyle, args }),
     strokeText: (...args: unknown[]) => ops.push({ op: 'strokeText', fillStyle: state.strokeStyle, args }),
+    drawImage: (...args: unknown[]) => ops.push({ op: 'drawImage', args }),
   } as unknown as CanvasRenderingContext2D;
 
   const canvas: MockCanvasElement = {
@@ -724,6 +725,25 @@ describe('custom country flags', () => {
     registerCustomNations({ c_atl: { ...def, flag: undefined } });
     expect(getMiniFlagDataUrl('c_atl')).toMatch(/^data:/);
     expect(getSphereFlagTexture('c_atl')).not.toBe(flagged);
+  });
+
+  it('a custom flag repaints when its image loads', () => {
+    const images: Array<{ onload?: () => void; src?: string }> = [];
+    vi.stubGlobal('Image', function (this: object) {
+      images.push(this);
+    });
+    try {
+      const fresh = 'b'.repeat(64) + '.png'; // a flag no earlier test cached
+      registerCustomNations({ c_atl: { ...def, flag: fresh } });
+      const tex = getSphereFlagTexture('c_atl');
+      expect(images).toHaveLength(1);
+      expect(images[0].src).toBe(assetUrl(fresh));
+      const version = tex.version;
+      images[0].onload!();
+      expect(tex.version).toBeGreaterThan(version);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('unknown custom id gets a placeholder', () => {

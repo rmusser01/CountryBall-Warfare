@@ -409,6 +409,10 @@ export class HybridCamera {
     this.panAnchor = null;
   }
 
+  private isLocalActingOrRetreat(engine: MatchView | null): boolean {
+    return engine !== null && engine.isLocalPlayerControllingTurn() && (engine.phase === 'ACTING' || engine.phase === 'RETREAT');
+  }
+
   getOrbitView(): OrbitView {
     return { target: { ...this.target }, yaw: this.yaw, pitch: this.pitch, distance: this.distance };
   }
@@ -572,8 +576,7 @@ export class HybridCamera {
       const tracked = engine.getActiveUnit();
       if (
         this.userControlledThisTurn &&
-        engine.isLocalPlayerControllingTurn() &&
-        (engine.phase === 'ACTING' || engine.phase === 'RETREAT') &&
+        this.isLocalActingOrRetreat(engine) &&
         tracked?.alive
       ) {
         const a = this.panAnchor;
@@ -755,10 +758,7 @@ export class HybridCamera {
     this.wasHussarChase = false;
 
     const active = engine ? engine.getActiveUnit() : null;
-    const isHumanActingOrRetreat =
-      engine !== null &&
-      engine.isLocalPlayerControllingTurn() &&
-      (engine.phase === 'ACTING' || engine.phase === 'RETREAT');
+    const isHumanActingOrRetreat = this.isLocalActingOrRetreat(engine);
 
     // 3. First-Person Aim mode (only on human ACTING/RETREAT turns so camera never traps inside a CPU ball)
     if (this.mode === 'fps' && isHumanActingOrRetreat && active && active.alive) {

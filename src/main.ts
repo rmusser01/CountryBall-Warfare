@@ -937,11 +937,7 @@ function bootstrap(): void {
   const refreshLibraryFor = (mode: AppMode): void => {
     const selectedBefore = selectedSetupCustomMapId;
     const updatedBefore = mapLibrary.listMaps().find((m) => m.id === selectedBefore)?.updatedAt;
-    void countryLibrary.refresh().then(() => {
-      if (mode === 'setup' && appMode === 'setup') setupOverlay.refreshTeamLibrary();
-      if (mode === 'lobby' && appMode === 'lobby') lobbyOverlay.refreshTeamLibrary();
-    });
-    void teamLibrary.refresh().then(() => {
+    void Promise.all([countryLibrary.refresh(), teamLibrary.refresh()]).then(() => {
       if (mode === 'setup' && appMode === 'setup') setupOverlay.refreshTeamLibrary();
       if (mode === 'lobby' && appMode === 'lobby') lobbyOverlay.refreshTeamLibrary();
     });
@@ -1454,6 +1450,7 @@ function bootstrap(): void {
   const dropEditorSession = (): void => {
     saveEditorDraft();
     editorSession = null;
+    editorReturnView = null;
   };
 
   window.addEventListener('beforeunload', (e) => {
@@ -1726,7 +1723,8 @@ function bootstrap(): void {
       const teamColor = (unit && view.teams[unit.teamIndex]?.color) || '#ffffff';
       effects.spawnDeathPoofVfx(anim.pos, palette.length > 0 ? palette : [teamColor, '#ffffff']);
       sound.playDeathPoof();
-      if (!graveField.add(unitId, anim.pos, view.grid, view.waterLevel, true, unit && graveLook(view.config.teams[unit.teamIndex], unit.nationId), anim.viewer)) {
+      const look = unit && graveLook(view.config.teams[unit.teamIndex], unit.nationId);
+      if (!graveField.add(unitId, anim.pos, view.grid, view.waterLevel, true, look, anim.viewer)) {
         effects.spawnGhostVfx(surfacePos(anim.pos, view.waterLevel));
       }
     }
@@ -1739,7 +1737,8 @@ function bootstrap(): void {
         !graveField.has(unit.id) &&
         (viewer === null || view.fog.isPointVisible(viewer, unit.pos))
       ) {
-        graveField.add(unit.id, unit.pos, view.grid, view.waterLevel, false, graveLook(view.config.teams[unit.teamIndex], unit.nationId), viewer);
+        const look = graveLook(view.config.teams[unit.teamIndex], unit.nationId);
+        graveField.add(unit.id, unit.pos, view.grid, view.waterLevel, false, look, viewer);
         // Handled once, so a grave knocked away and sunk does not pop back at the death spot
         deathAnims.set(unit.id, { t: DEATH_EYES_SECONDS, drowned: false, poofed: true, pos: { ...unit.pos }, viewer });
       }
@@ -2540,8 +2539,11 @@ function bootstrap(): void {
 
       if (silentAutoRejoinInFlight) {
         silentAutoRejoinInFlight = false;
-        networkClient.disconnect(true);
-        return;
+        // A version mismatch falls through to the terminal block so the player sees the reload message
+        if (code !== 'VERSION_MISMATCH') {
+          networkClient.disconnect(true);
+          return;
+        }
       }
 
       const isTerminalExitError =
@@ -2562,7 +2564,7 @@ function bootstrap(): void {
           suppressLobbyDisconnectNotice = false;
         }
         lobbyOverlay.syncRoomState(null, null);
-        if (appMode === 'match') {
+        if (appMode === 'match' || code === 'VERSION_MISMATCH') {
           openLobbyMode(null, null);
         }
         lobbyOverlay.setConnectionStatus(message, true, code === 'VERSION_MISMATCH');

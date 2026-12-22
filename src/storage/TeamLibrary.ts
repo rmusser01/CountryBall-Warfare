@@ -12,6 +12,8 @@ export class TeamLibrary {
   private isReadOnly = false;
   private cache = new Map<string, LibraryItem<SavedTeam>>();
   private inflight: Promise<void> | null = null;
+  /** Saves (item) and deletes (null) completed while a refresh is in flight; they win over its older list. */
+  private pendingWrites: Map<string, LibraryItem<SavedTeam> | null> | null = null;
 
   constructor(opts: { savedBy: () => string; fetchFn?: typeof fetch }) {
     this.savedBy = opts.savedBy;
@@ -29,11 +31,13 @@ export class TeamLibrary {
   refresh(): Promise<void> {
     this.inflight ??= this.doRefresh().finally(() => {
       this.inflight = null;
+      this.pendingWrites = null;
     });
     return this.inflight;
   }
 
   private async doRefresh(): Promise<void> {
+    this.pendingWrites = new Map();
     let raw: unknown[];
     let readOnly = false;
     try {
@@ -60,6 +64,10 @@ export class TeamLibrary {
       const item = cleanItem(it);
       if (item) this.cache.set(item.id, item);
     }
+    for (const [id, item] of this.pendingWrites) {
+      if (!item) this.cache.delete(id);
+      else if (!((this.cache.get(id)?.savedAt ?? 0) > item.savedAt)) this.cache.set(id, item);
+    }
   }
 
   list(): LibraryItem<SavedTeam>[] {
@@ -79,6 +87,7 @@ export class TeamLibrary {
       const item = cleanItem((await r.res.json())?.item);
       if (item) {
         this.cache.set(item.id, item);
+        this.pendingWrites?.set(item.id, item);
         return { ok: true, id: item.id };
       }
     } catch {
@@ -94,6 +103,7 @@ export class TeamLibrary {
     if ('error' in r) return { ok: false, error: r.error };
     if (r.res.status !== 204 && r.res.status !== 404) return { ok: false, error: await libraryHttpError(r.res) };
     this.cache.delete(id);
+    this.pendingWrites?.set(id, null);
     return { ok: true };
   }
 

@@ -557,8 +557,8 @@ describe('UI Overlays (Task 10)', () => {
         expect(lab(parent, 'Load team ')).toHaveLength(0);
       });
 
-      it('a failed team delete resets the button and shows why', async () => {
-        const { parent, teamLibrary } = mk(true);
+      it('a failed team delete resets the button and shows why, and the error survives a re-render', async () => {
+        const { parent, setup, teamLibrary } = mk(true);
         teamLibrary.remove.mockResolvedValueOnce({ ok: false, error: 'Server library is read-only.' } as never);
         teamLibrary.remove.mockRejectedValueOnce('boom');
         lab(parent, 'Load a saved team into')[0].click();
@@ -575,6 +575,31 @@ describe('UI Overlays (Task 10)', () => {
           expect(parent.find((el) => el.classList.contains('team-library-status'))!.textContent).toBe(why);
         }
         expect(teamLibrary.remove).toHaveBeenCalledTimes(2);
+        setup.refreshTeamLibrary();
+        expect(parent.find((el) => el.classList.contains('team-library-status'))!.textContent).toBe('Delete failed.');
+      });
+
+      it('a save that finishes after a re-render updates the new row', async () => {
+        const { parent, setup, teamLibrary } = mk(true);
+        let done!: (v: { ok: true; id: string }) => void;
+        teamLibrary.save.mockImplementationOnce(() => new Promise((r) => (done = r)));
+        lab(parent, 'Save team')[0].click();
+        setup.refreshTeamLibrary();
+        const status = () => parent.find((el) => el.classList.contains('team-library-status'))!;
+        expect(status().textContent).toBe('Saving\u2026');
+        done({ ok: true, id: 'team_new' });
+        await flush();
+        expect(status().textContent).toBe('Saved \u2713');
+      });
+
+      it('"Saved ✓" clears on the next re-render', async () => {
+        const { parent, setup } = mk(true);
+        lab(parent, 'Save team')[0].click();
+        await flush();
+        const status = () => parent.find((el) => el.classList.contains('team-library-status'))!;
+        expect(status().textContent).toBe('Saved \u2713');
+        setup.refreshTeamLibrary();
+        expect(status().textContent).toBe('');
       });
 
       it('saving twice before the first save answers stores one team', async () => {
@@ -713,6 +738,45 @@ describe('UI Overlays (Task 10)', () => {
         expect(setup.getCurrentConfig().teams[0].nations).toHaveLength(before);
       });
 
+      it('a failed country delete re-arms the button and says why', async () => {
+        const { parent, countryLibrary } = mk();
+        countryLibrary.remove.mockResolvedValueOnce({ ok: false });
+        countryLibrary.remove.mockRejectedValueOnce(new Error('boom'));
+        const notice = () => parent.find((el) => el.classList.contains('custom-map-notice'))!;
+        for (let i = 0; i < 2; i++) {
+          const del = lab(parent, 'Delete country Kappa')[0];
+          del.click();
+          del.click();
+          await flush();
+          expect(del.textContent).toBe('\u00d7');
+          expect(del.disabled).toBe(false);
+          expect(notice().textContent).toBe('Delete failed.');
+          expect(parent.find((el) => el.dataset.nationId === 'c_k1')).toBeDefined();
+        }
+        expect(countryLibrary.remove).toHaveBeenCalledTimes(2);
+      });
+
+      it('saving a country into a full team says it was not added', async () => {
+        const { parent, setup } = mk();
+        for (let i = 0; i < 6; i++) parent.find((el) => el.dataset.nationId === 'poland')!.click();
+        const before = [...setup.getCurrentConfig().teams[0].nations];
+        expect(before).toHaveLength(8);
+        parent.find((el) => el.classList.contains('nation-pick-new'))!.click();
+        const name = lab(parent, 'Country name')[0];
+        name.value = 'Mu';
+        name.dispatch('input');
+        const file = lab(parent, 'Flag picture')[0];
+        file.files = [{ text: async () => '' }];
+        file.dispatch('change');
+        await flush();
+        lab(parent, 'Save country')[0].click();
+        await flush();
+        expect(setup.getCurrentConfig().teams[0].nations).toEqual(before);
+        expect(parent.find((el) => el.classList.contains('custom-map-notice'))!.textContent).toBe(
+          'Saved to your library, but the team is full.',
+        );
+      });
+
       it('New country is disabled offline', () => {
         const { parent } = mk(false);
         const n = parent.find((el) => el.classList.contains('nation-pick-new'))!;
@@ -837,7 +901,7 @@ describe('UI Overlays (Task 10)', () => {
       it('removing a middle ball keeps the other names in place', () => {
         const { parent, setup } = mk();
         parent.find((el) => el.textContent === '\u270E Names')!.click();
-        const inputs = () => byLabel(parent, 'Name for ball ');
+        const inputs = () => byLabel(parent, 'Name for ');
         inputs()[0].value = 'A';
         inputs()[0].dispatch('input');
         inputs()[2].value = 'C';
@@ -853,7 +917,7 @@ describe('UI Overlays (Task 10)', () => {
         // team 0 default: poland, uk, usa, israel -> add a 2nd Poland
         grow(parent, 0, 1);
         parent.find((el) => el.textContent === '\u270E Names')!.click();
-        const inputs = () => byLabel(parent, 'Name for ball ');
+        const inputs = () => byLabel(parent, 'Name for ');
         const before = inputs()[0];
         expect(inputs()[4].placeholder).toBe('Poland 2');
         before.value = 'Bolek';
@@ -882,6 +946,55 @@ describe('UI Overlays (Task 10)', () => {
         expect(onPreviewTeamSound).toHaveBeenCalledWith('victory', 'airhorn');
         byLabel(parent, 'Preview loser sound')[0].click();
         expect(onPreviewTeamSound).toHaveBeenCalledWith('loser', 'raspberry');
+      });
+
+      it('Setup Roster and Names toggles report aria-expanded', () => {
+        const { parent } = mk();
+        for (const cls of ['roster-add-toggle', 'roster-names-toggle']) {
+          const find = () => parent.find((el) => el.classList.contains(cls))!;
+          const open = find().getAttribute('aria-expanded') === 'true';
+          find().click();
+          expect(find().getAttribute('aria-expanded')).toBe(String(!open));
+          find().click();
+          expect(find().getAttribute('aria-expanded')).toBe(String(open));
+        }
+      });
+
+      it('Setup previews and ball names name the team', () => {
+        const { parent, setup } = mk();
+        const n = setup.getCurrentConfig().teams[0].name;
+        expect(byLabel(parent, `Preview victory sound for ${n}`)).toHaveLength(1);
+        expect(byLabel(parent, `Preview loser sound for ${n}`)).toHaveLength(1);
+        parent.find((el) => el.textContent === '\u270E Names')!.click();
+        expect(byLabel(parent, `Name for ${n} ball 1`)).toHaveLength(1);
+      });
+
+      it('Setup over-cap label is clamped and chips say who sits out', () => {
+        const { parent } = mk();
+        grow(parent, 0, 4);
+        add(parent);
+        add(parent);
+        const toggle = parent.find((el) => el.classList.contains('roster-add-toggle'))!;
+        expect(toggle.textContent).toBe('+ Roster (6/6)');
+        const chips = parent.findAll((el) => el.classList.contains('roster-chip')).slice(0, 8);
+        expect(chips[6].title.endsWith('(sits out: only the first 6 play)')).toBe(true);
+        expect(chips[5].title.includes('sits out')).toBe(false);
+        expect(chips[0].title).toBe('Click to remove Poland');
+      });
+
+      it('Setup crowding warning on a small custom map (pins)', () => {
+        const { parent, setup } = mk();
+        add(parent); add(parent);
+        grow(parent, 0, 2);
+        grow(parent, 1, 2);
+        grow(parent, 2, 1);
+        setup.setCustomMaps(
+          [{ id: 'm1', name: 'Bunker', mapSize: 'small', biome: 'alpine', waterLevel: 6, spawnCount: 4, updatedAt: 1 }],
+          'm1',
+        );
+        const warn = parent.find((el) => el.classList.contains('crowding-warning'))!;
+        expect(warn.style.display).not.toBe('none');
+        expect(warn.textContent).toContain('Crowded');
       });
 
       it('3rd and 4th team presets field the ten new countries within the caps', () => {
@@ -1014,7 +1127,7 @@ describe('UI Overlays (Task 10)', () => {
         // Unrelated team edits (ball name, grave style, opening Names drawer) MUST NOT trigger preview rebuild
         parent.find((el) => el.textContent === '\u270E Names')!.click();
         const ballInput = parent.find(
-          (el) => (el.attributes['aria-label'] ?? '').startsWith('Name for ball '),
+          (el) => (el.attributes['aria-label'] ?? '').startsWith('Name for '),
         )!;
         ballInput.value = 'WingedOne';
         ballInput.dispatch('input');
@@ -1375,6 +1488,33 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     startBtn.click();
     expect(onStartMatch).toHaveBeenCalledWith(expect.objectContaining({ mapSize: 'large' }));
     overlay.dispose();
+  });
+
+  it('panelRects skips the banner, the reticle and empty panels', () => {
+    const root = new FakeElement('div');
+    const noop = vi.fn();
+    const hud = new MatchHud(root as unknown as HTMLElement, {
+      onSelectWeapon: noop,
+      onToggleCamera: noop,
+      onToggleFps: noop,
+      onSkipTurn: noop,
+      onOpenPause: noop,
+      onToggleMute: noop,
+      onDetachJetpack: noop,
+    });
+    const layer = root.children[0];
+    const rect = (w: number) => ({ left: 0, top: 0, right: w, bottom: w }) as DOMRect;
+    const kids = layer.children as unknown as Array<{ className: string; getBoundingClientRect: () => DOMRect }>;
+    kids.forEach((c) => (c.getBoundingClientRect = () => rect(0)));
+    const banner = kids.find((c) => c.className.includes('hud-turn-banner'))!;
+    const reticle = kids.find((c) => c.className.includes('fps-reticle'))!;
+    const plain = kids.filter((c) => c !== banner && c !== reticle);
+    banner.getBoundingClientRect = () => rect(50);
+    reticle.getBoundingClientRect = () => rect(60);
+    plain[0].getBoundingClientRect = () => rect(10);
+    plain[1].getBoundingClientRect = () => rect(20);
+    expect(hud.panelRects().map((r) => r.right)).toEqual([10, 20]);
+    hud.dispose();
   });
 
   it('MatchHud renders 8 quick-bar slots, toggles the full-roster Arsenal drawer, and displays FPS Sniper range', () => {

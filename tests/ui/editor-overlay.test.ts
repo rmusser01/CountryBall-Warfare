@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EditorSession } from '../../src/sim/editor/EditorSession';
 import { VoxelMaterial } from '../../src/sim/game/Types';
-import { editorControlsHint } from '../../src/ui/editorKeys';
+import { editorControlsHint, editorControlsHintShort } from '../../src/ui/editorKeys';
 import { EditorOverlay, type EditorOverlayCallbacks } from '../../src/ui/EditorOverlay';
 
 // Minimal FakeElement harness matching tests/ui/ui-overlays.test.ts
@@ -331,12 +331,32 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     expect(hotbarSlots[0].title).toBe('Grass (Q / E)');
 
     const hintEl = findAll(root, (e) => e.className === 'editor-controls-hint')[0];
-    expect(hintEl.textContent).toBe(editorControlsHint(true));
+    const spanText = (cls: string) => hintEl.children.find((c) => c.className === cls)?.textContent;
     expect(hintEl.title).toBe(editorControlsHint(true));
+    expect(spanText('hint-full')).toBe(editorControlsHint(true));
+    expect(spanText('hint-short')).toBe(editorControlsHintShort(true));
     overlay.sync(session, false, null, false);
-    expect(hintEl.textContent).toBe(editorControlsHint(false));
     expect(hintEl.title).toBe(editorControlsHint(false));
+    expect(spanText('hint-full')).toBe(editorControlsHint(false));
+    expect(spanText('hint-short')).toBe(editorControlsHintShort(false));
 
+    overlay.dispose();
+  });
+
+  it('the hint bar keeps its spans when nothing changed', () => {
+    const root = new FakeEl('DIV');
+    const overlay = new EditorOverlay(root as unknown as HTMLElement, makeCallbacks());
+    const session = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
+    overlay.show();
+    overlay.sync(session, false, null, false);
+    const hintEl = findAll(root, (e) => e.className === 'editor-controls-hint')[0];
+    const before = [...hintEl.children];
+    expect(before).toHaveLength(2);
+    overlay.sync(session, false, null, false);
+    expect(hintEl.children.every((c, k) => c === before[k])).toBe(true);
+    overlay.sync(session, false, { x: 64, y: 14, z: 64 }, true, true, true);
+    expect(hintEl.children.some((c, k) => c === before[k])).toBe(false);
+    expect(hintEl.title).toBe(editorControlsHint(true));
     overlay.dispose();
   });
 
@@ -598,6 +618,7 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     it('Surprise picks a random organic landform or country per click', () => {
       const { cbs, surprise, overlay } = build();
       const spy = vi.spyOn(Math, 'random');
+      try {
       // Procedural branch (r < 0.5, index 0 -> shattered_archipelago)
       spy.mockReturnValueOnce(0.1).mockReturnValueOnce(0);
       surprise().click();
@@ -609,8 +630,10 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
         layout: 'single',
         countries: ['poland'],
       });
-      spy.mockRestore();
-      overlay.dispose();
+      } finally {
+        spy.mockRestore();
+        overlay.dispose();
+      }
     });
 
     it('drops the Procedural starter and renames the section Start Over', () => {

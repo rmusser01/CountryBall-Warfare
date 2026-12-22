@@ -1413,6 +1413,40 @@ describe('NetworkClient', () => {
     client.dispose();
   });
 
+  it('a reconnect to the default URL carries the build id', async () => {
+    const sockets: FakeWebSocket[] = [];
+    const client = new NetworkClient(
+      {},
+      {
+        webSocketFactory: (url) => {
+          const ws = new FakeWebSocket(url);
+          sockets.push(ws);
+          return ws;
+        },
+        storage: createMemoryStorage(),
+      },
+    );
+    const p = client.connect();
+    sockets[0].triggerOpen();
+    await p;
+    client.send({ type: 'create_room', playerName: 'Alice' });
+    sockets[0].triggerMessage({
+      type: 'session_assigned',
+      roomCode: 'ABC234',
+      playerId: 'p1',
+      reconnectToken: 'tok_secret_123',
+      localTeamIndex: 0,
+    });
+    sockets[0].triggerMessage({ type: 'room_state', ...makePlayingRoomState() });
+
+    sockets[0].triggerUnexpectedClose();
+    await vi.advanceTimersByTimeAsync(1000);
+    sockets[1].triggerOpen();
+
+    expect(JSON.parse(sockets[1].sent[0]).buildId).toBe(CLIENT_BUILD_ID);
+    client.dispose();
+  });
+
   it('a custom server URL gets no client build id', async () => {
     const sockets: FakeWebSocket[] = [];
     const client = new NetworkClient(

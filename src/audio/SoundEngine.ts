@@ -869,10 +869,11 @@ export class SoundEngine {
       this.playMatchFanfare();
       return;
     }
-    const hasWinner = !isDraw && winner !== null && winner >= 0 && winner < teams.length;
+    const w = !isDraw && winner !== null && winner >= 0 && winner < teams.length ? teams[winner] : undefined;
+    const hasWinner = w !== undefined;
     let delay = 0;
     if (hasWinner) {
-      const t = teams[winner!];
+      const t = w;
       const vUrl = t.media?.victory ? assetUrl(t.media.victory) : null;
       if (vUrl && this.playClip(vUrl, 0)) {
         delay = Math.max(1.6, (this.clipDuration(vUrl) ?? 0) + 0.2);

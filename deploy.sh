@@ -36,6 +36,12 @@ fi
 echo "=== 2/6 Building production bundle (${BASE_PATH}) ==="
 VITE_BASE_PATH="$BASE_PATH" npm run build
 
+if [ ! -s dist/build-id.txt ]; then
+  echo "dist/build-id.txt is missing or empty: the build made no build id" >&2
+  exit 1
+fi
+BUILD_ID="$(cat dist/build-id.txt)"
+
 echo "=== 3/6 Ensuring VPS runtime & directories on ${SERVER} ==="
 ssh -o BatchMode=yes "$SERVER" "set -e
   if [ ! -x /opt/node-v22/bin/node ]; then
@@ -50,19 +56,21 @@ ssh -o BatchMode=yes "$SERVER" "set -e
   chown -R www-data:www-data '${REMOTE_DIR}/data'
 "
 
-echo "=== 4/6 Syncing app bundle and configs to ${SERVER}:${REMOTE_DIR} ==="
-rsync -avz --delete dist/ "${SERVER}:${REMOTE_DIR}/dist/"
-rsync -avz --delete dist-server/ "${SERVER}:${REMOTE_DIR}/dist-server/"
+echo "=== 4/6 Syncing package files and installing prod deps on ${SERVER}:${REMOTE_DIR} ==="
 rsync -avz package.json package-lock.json "${SERVER}:${REMOTE_DIR}/"
-rsync -avz deploy/countryball-warfare.service "${SERVER}:/etc/systemd/system/countryball-warfare.service"
-rsync -avz deploy/apache-polandball.conf "${SERVER}:/etc/apache2/conf-available/countryball-warfare-polandball.conf"
-
-echo "=== 5/6 Installing prod deps, reloading systemd & Apache2 ==="
 ssh -o BatchMode=yes "$SERVER" "set -e
   cd '${REMOTE_DIR}'
   PATH=/opt/node-v22/bin:\$PATH npm ci --omit=dev --no-audit --no-fund
   chown -R www-data:www-data '${REMOTE_DIR}/data'
+"
 
+echo "=== 5/6 Syncing bundle and configs, reloading systemd & Apache2 ==="
+rsync -avz --delete dist-server/ "${SERVER}:${REMOTE_DIR}/dist-server/"
+rsync -avz deploy/countryball-warfare.service "${SERVER}:/etc/systemd/system/countryball-warfare.service"
+rsync -avz deploy/apache-polandball.conf "${SERVER}:/etc/apache2/conf-available/countryball-warfare-polandball.conf"
+# dist goes last so a failed install can't strand new pages. New pages can still meet the old server for the few seconds between this rsync and the restart.
+rsync -avz --delete dist/ "${SERVER}:${REMOTE_DIR}/dist/"
+ssh -o BatchMode=yes "$SERVER" "set -e
   systemctl daemon-reload
   systemctl enable countryball-warfare >/dev/null 2>&1 || true
   systemctl restart countryball-warfare
@@ -95,7 +103,7 @@ node --input-type=module -e "
 import WebSocket from 'ws';
 const ws = new WebSocket('${WS_URL}');
 const timer = setTimeout(() => { console.error('WSS smoke test timed out'); process.exit(1); }, 8000);
-ws.on('open', () => ws.send(JSON.stringify({ type: 'create_room', playerName: 'DeployCheck' })));
+ws.on('open', () => ws.send(JSON.stringify({ type: 'create_room', playerName: 'DeployCheck', buildId: '${BUILD_ID}' })));
 ws.on('message', (data) => {
   const msg = JSON.parse(data.toString());
   if (msg.type === 'session_assigned') {
@@ -104,6 +112,10 @@ ws.on('message', (data) => {
     clearTimeout(timer);
     ws.close();
     process.exit(0);
+  }
+  if (msg.type === 'error') {
+    console.error('Live WSS refused: ' + msg.code + ' ' + msg.message);
+    process.exit(1);
   }
 });
 ws.on('error', (err) => { console.error('Live WSS error:', err); process.exit(1); });

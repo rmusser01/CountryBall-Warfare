@@ -384,6 +384,45 @@ describe('GraveField', () => {
       f.dispose();
     });
 
+    it('a grave sinking before its picture loads gets the picture', () => {
+      const { pictureTexture, at } = loader();
+      const f = new GraveField({ pictureTexture });
+      const grid = flatGrid(16);
+      f.add('u', AT, grid, 6, false, pictureLook);
+      const obj = f.root.children[0];
+      f.update(0.01, grid, 17); // water above ground: sink on clones
+      const board = materials(obj)[1];
+      expect(board.map).toBeNull();
+      at(URL).onLoad();
+      f.update(0.01, grid, 17);
+      expect(materials(obj)[1]).toBe(board);
+      expect(board.map).toBe(at(URL).t);
+      expect(hex(board)).toBe('#ffffff');
+      f.dispose();
+    });
+
+    it('one texture gives one flag material', () => {
+      const a = new THREE.Texture();
+      const f = new GraveField({ flagTexture: () => a });
+      const look = { style: 'flag' as const, nationId: 'c_x' };
+      f.add('u1', { x: 40.5, y: 18, z: 40.5 }, flatGrid(16), 6, false, look);
+      f.add('u2', { x: 50.5, y: 18, z: 40.5 }, flatGrid(16), 6, false, look);
+      const cloth = (i: number) => materials(f.root.children[i]).find((m) => m.map === a);
+      expect(cloth(0)).toBeDefined();
+      expect(cloth(0)).toBe(cloth(1));
+      f.dispose();
+    });
+
+    it('half-sphere geometry keys include the height scale', () => {
+      // No built-in style reuses a radius with another height, so check the cache keys.
+      const f = new GraveField();
+      f.add('u', AT, flatGrid(16), 6, false, { style: 'helmet', nationId: 'poland' });
+      const keys = [...(f as unknown as { geos: Map<string, unknown> }).geos.keys()].filter((k) => k.startsWith('half'));
+      expect(keys.length).toBeGreaterThan(0);
+      keys.forEach((k) => expect(k).toMatch(/^half[\d.]+:[\d.]+$/));
+      f.dispose();
+    });
+
     it('a sinking grave is not rebuilt when its picture fails', () => {
       const { pictureTexture, at } = loader();
       const f = new GraveField({ pictureTexture });

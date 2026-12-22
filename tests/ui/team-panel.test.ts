@@ -379,4 +379,18 @@ describe('TeamPanel DOM', () => {
     expect(flag.src.endsWith(`/api/library/assets/${id}`)).toBe(true);
     panel.dispose();
   });
+
+  it('a flag change re-renders the team panel', () => {
+    const engine = makeEngine({ fogOfWar: false });
+    const panel = new TeamPanel();
+    const root = panel.root as unknown as FakeElement;
+    panel.update(engine, []);
+    const before = root.findAll((e) => e.classList.contains('tp-team'))[0];
+    engine.config.teams[0].media = { flag: 'd'.repeat(64) + '.png' };
+    panel.update(engine, []);
+    const after = root.findAll((e) => e.classList.contains('tp-team'))[0];
+    expect(after).not.toBe(before);
+    expect(root.findAll((e) => e.classList.contains('tp-team-flag'))[0].src).toContain('d'.repeat(64));
+    panel.dispose();
+  });
 });

@@ -430,6 +430,16 @@ describe('GameRoom team library', () => {
   }
   const flush = () => new Promise((r) => setTimeout(r, 0));
 
+  it('ball names beyond the roster are dropped', () => {
+    const { room, id, lastState } = setup();
+    room.handleMessage(id, { type: 'update_team_roster', ballNames: ['a', 'b', 'c', 'd'] });
+    expect(lastState().teamSlots[0].nations).toHaveLength(3);
+    expect(lastState().teamSlots[0].ballNames).toEqual(['a', 'b', 'c']);
+    room.handleMessage(id, { type: 'update_team_roster', nations: ['poland'], ballNames: ['a', 'b'] });
+    expect(lastState().teamSlots[0].ballNames).toEqual(['a']);
+    room.close();
+  });
+
   it('update_team_roster media may only remove', async () => {
     const { room, id, lastState, lastError } = setup(async () => ({ ...rec }));
     room.handleMessage(id, { type: 'load_library_team', teamId: 't1' });

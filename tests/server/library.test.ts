@@ -457,7 +457,10 @@ describe('sniffAsset edge cases', () => {
   });
 
   it('WAV chunk walking', () => {
-    expect(sniffAsset(patched(wav(), (b) => b.writeUInt32LE(14, 16)))).toEqual(noData);
+    // A fmt chunk that really is 14 bytes long (2 bytes spliced out), so only the size guard can stop it.
+    const short = wav();
+    short.writeUInt32LE(14, 16);
+    expect(sniffAsset(Buffer.concat([short.subarray(0, 34), short.subarray(36)]))).toEqual(noData);
     const list = Buffer.alloc(12); // id, size 3, 3 bytes of body, 1 pad byte
     list.write('LIST', 0);
     list.writeUInt32LE(3, 4);
@@ -492,6 +495,7 @@ describe('countries', () => {
     expect((await putCountry(base, 'country_c2', { ...c, flag: `${'a'.repeat(64)}.png` })).status).toBe(400);
     expect((await putCountry(base, 'hidden', c)).status).toBe(400);
     expect((await putCountry(base, '_draft', c)).status).toBe(400);
+    expect((await putCountry(base, 'country_c4', { name: 'X', accessory: 'none', quips: {} })).status).toBe(400);
     expect((await putCountry(base, 'country_c3', { ...c, pad: 'x'.repeat(5000) })).status).toBe(413);
   });
 

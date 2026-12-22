@@ -289,6 +289,16 @@ describe('parseClientMessage — strafe input flag', () => {
   });
 });
 
+describe('parseClientMessage — ball names', () => {
+  const roster = (ballNames: unknown) =>
+    parseClientMessage(JSON.stringify({ type: 'update_team_roster', ballNames }));
+  it('are cleaned and capped on the wire', () => {
+    const ok = roster(['  a\u0001 ']);
+    expect(ok.ok && ok.msg).toMatchObject({ ballNames: ['a'] });
+    expect(roster(Array(9).fill('x')).ok).toBe(false);
+  });
+});
+
 describe('parseClientMessage — Wave 3 actions', () => {
   it('accepts detach_parachute and well-formed place_bridge, rejects bad bridge shapes', () => {
     expect(parseClientMessage(JSON.stringify({ type: 'action', kind: 'detach_parachute' })).ok).toBe(

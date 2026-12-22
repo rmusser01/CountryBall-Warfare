@@ -562,6 +562,16 @@ describe('Explosion', () => {
     expect(lowHp.alive).toBe(false);
   });
 
+  it('the damage budget spends the requested damage', () => {
+    const grid = new VoxelGrid();
+    fillFlatFloor(grid, 35, 45, 35, 45, 10);
+    const u = makeUnit({ id: 'b', hp: 5, pos: { x: 40.5, y: 11.5, z: 40.5 } });
+    const remainingDamage = { b: 40 };
+    const res = applyExplosion(grid, [u], { x: 40.5, y: 11.5, z: 40.5 }, 4.5, 40, 24, remainingDamage);
+    expect(res.hits[0].damage).toBe(5);
+    expect(remainingDamage.b).toBe(0);
+  });
+
   it('registers blast damage across the charred crater/fireball envelope via getExplosionDamageRadius', () => {
     const grid = new VoxelGrid();
     fillFlatFloor(grid, 30, 60, 30, 60, 10);

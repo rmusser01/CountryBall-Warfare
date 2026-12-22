@@ -1,9 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { EditorSession } from '../../src/sim/editor/EditorSession';
+import { EditorHistory } from '../../src/sim/editor/EditorHistory';
 import {
   MAX_CBMAP_BYTES,
   MAX_CUSTOM_FORT_SLOTS,
   MAX_CUSTOM_SPAWNS,
+  encodeVoxelsRle,
   parseCustomMapJson,
 } from '../../src/sim/editor/CustomMapFormat';
 import { getFortMaxBridgeSpan } from '../../src/sim/editor/FortSlotGraph';
@@ -1269,3 +1271,45 @@ describe('EditorSession Fort authoring tools, Mirror-X, Undo/Redo, starters & te
     expect(repAfterUndo.ready).toBe(true);
   });
 });
+
+describe('EditorHistory failed apply and editable bounds', () => {
+  const setup = () => {
+    const s = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
+    const good = EditorHistory.captureSnapshot(s);
+    const corrupt = { ...good, voxelsRle: encodeVoxelsRle(new Uint8Array(4)) };
+    return { s, good, corrupt };
+  };
+
+  it('a failed undo keeps its history entry', () => {
+    const { s, good, corrupt } = setup();
+    s.history.clear();
+    s.history.pushSnapshot(corrupt, good);
+    const n = s.history.undoCount;
+    expect(s.undo().applied).toBe(false);
+    expect(s.history.undoCount).toBe(n);
+    expect(s.history.redoCount).toBe(0);
+  });
+
+  it('a failed redo keeps its history entry', () => {
+    const { s, good, corrupt } = setup();
+    s.history.clear();
+    s.history.pushSnapshot(good, corrupt);
+    expect(s.undo().applied).toBe(true);
+    expect(s.history.redoCount).toBe(1);
+    expect(s.redo().applied).toBe(false);
+    expect(s.history.redoCount).toBe(1);
+  });
+
+  it('isEditableVoxelCoord rejects the border and out-of-range coordinates', () => {
+    const { s } = setup();
+    const g = s.grid;
+    expect(s.isEditableVoxelCoord(1, 1, 1)).toBe(true);
+    expect(s.isEditableVoxelCoord(0.5, 5, 5)).toBe(false);
+    expect(s.isEditableVoxelCoord(g.sizeX - 1, 5, 5)).toBe(false);
+    expect(s.isEditableVoxelCoord(g.sizeX - 2, 5, g.sizeZ - 2)).toBe(true);
+    expect(s.isEditableVoxelCoord(5, 0, 5)).toBe(false);
+    expect(s.isEditableVoxelCoord(5, g.sizeY - 2, 5)).toBe(false);
+    expect(s.isEditableVoxelCoord(5, 5, -3)).toBe(false);
+  });
+});
+

@@ -3,6 +3,7 @@ import WebSocket from 'ws';
 import { GameRoom } from '../../server/GameRoom';
 import type { ServerMessage } from '../../src/net/Protocol';
 import type { CustomCountry } from '../../src/sim/game/Types';
+import { teamSizeCap } from '../../src/sim/game/TeamRules';
 
 class FakeServerSocket {
   readyState: number = WebSocket.OPEN;
@@ -82,6 +83,61 @@ describe('GameRoom custom countries', () => {
     await flush();
     expect(lastError()?.code).toBe('TEAM_FULL');
     expect(state().teamSlots[0].nations).toHaveLength(n);
+    room.close();
+  });
+
+  it.each([3, 4])('the team-full cap follows the team count (%i teams)', async (n) => {
+    const { room, id, state, lastError } = setup('cpu', n);
+    const cap = teamSizeCap(n);
+    for (let i = 0; i < cap; i++) room.handleMessage(id, { type: 'add_library_country', countryId: 'ok' });
+    await flush();
+    expect(state().teamSlots[0].nations).toHaveLength(cap);
+    room.handleMessage(id, { type: 'add_library_country', countryId: 'b' });
+    await flush();
+    expect(lastError()?.code).toBe('TEAM_FULL');
+    expect(state().teamSlots[0].nations).toHaveLength(cap);
+    room.close();
+  });
+
+  it('leaving resets the slot', async () => {
+    const { room, state } = setup('human');
+    const ws2 = new FakeServerSocket();
+    const j = room.joinPlayer(ws2.asWs(), 'Two');
+    if (!j.ok) throw new Error('join failed');
+    room.handleMessage(j.playerId, { type: 'select_team', teamIndex: 1 });
+    room.handleMessage(j.playerId, { type: 'load_library_team', teamId: 't' });
+    await flush();
+    expect(state().teamSlots[1]).toMatchObject({ media: { flag: FLAG } });
+    expect(state().teamSlots[1].nations).toContain('c_ok');
+    room.handleSocketClose(j.playerId, ws2.asWs());
+    expect(state().teamSlots[1]).toMatchObject({ playerId: null, media: {}, customNations: {} });
+    expect(state().teamSlots[1].nations).not.toContain('c_ok');
+    room.close();
+  });
+
+  it('moving to another slot resets the one left behind', async () => {
+    const { room, id, state } = setup('human');
+    room.handleMessage(id, { type: 'load_library_team', teamId: 't' });
+    await flush();
+    expect(state().teamSlots[0].customNations.c_ok).toBeDefined();
+    room.handleMessage(id, { type: 'select_team', teamIndex: 1 });
+    expect(state().teamSlots[0]).toMatchObject({ playerId: null, media: {}, customNations: {} });
+    expect(state().teamSlots[0].nations).not.toContain('c_ok');
+    room.close();
+  });
+
+  it('starting a match prunes unused custom nations', async () => {
+    const { room, ws, id, state } = setup();
+    room.handleMessage(id, { type: 'add_library_country', countryId: 'ok' });
+    room.handleMessage(id, { type: 'add_library_country', countryId: 'b' });
+    await flush();
+    room.handleMessage(id, {
+      type: 'update_team_roster',
+      nations: state().teamSlots[0].nations.filter((x) => x !== 'c_b'),
+    });
+    room.handleMessage(id, { type: 'start_match' });
+    const init = ws.sent.find((m): m is Extract<ServerMessage, { type: 'match_init' }> => m.type === 'match_init')!;
+    expect(Object.keys(init.config.customNations ?? {})).toEqual(['c_ok']);
     room.close();
   });
 

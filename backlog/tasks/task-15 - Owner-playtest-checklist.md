@@ -21,6 +21,11 @@ Things the automated checks could not judge, collected from PRs #10, #11 and #12
 - [ ] #3 See each grave style, and a picture grave, in a real match
 - [ ] #4 Play custom teams across two real LAN computers
 - [ ] #5 Try the Tabletop camera follow: rotate and walk; pan and walk
+- [ ] #6 Camera behind hills: drag, zoom, pan, overhang
+- [ ] #7 Flames on cliff lips and beside walls; gas haze after drift stops
+- [ ] #8 Hot-seat graves under fog
+- [ ] #9 Radar hint online: the guest sees it, the host doesn't
+- [ ] #10 Nameplates at max zoom behind hills
 <!-- AC:END -->
 
 ## Implementation Notes

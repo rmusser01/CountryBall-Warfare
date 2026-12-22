@@ -373,6 +373,19 @@ describe('HybridCamera', () => {
     expect(threeCam.position.distanceTo(a)).toBeLessThan(1e-6);
   });
 
+  it('setOrbitView clamps target and distance', () => {
+    const cam = new HybridCamera();
+    cam.setBoardSize(192, 72, 192, 195, 132);
+    cam.setOrbitView({ target: { x: -50, y: 999, z: 1e6 }, distance: 1e6, yaw: 0, pitch: 0 });
+    const v = cam.getOrbitView();
+    expect(v.target.x).toBe(0);
+    expect(v.target.z).toBe(192);
+    expect(v.target.y).toBeLessThanOrEqual(72);
+    expect(v.distance).toBeLessThanOrEqual(195);
+    cam.setOrbitView({ target: { x: 10, y: 10, z: 10 }, distance: -5, yaw: 0, pitch: 0 });
+    expect(cam.getOrbitView().distance).toBeGreaterThan(0);
+  });
+
   it('tracks active hazard centroid during RESOLVING when no projectiles remain and respects fog visibility', () => {
     const grid = createFlatGrid(14);
     const engine = new MatchEngine(createTestConfig(), grid);

@@ -1,69 +1,35 @@
 # LAN HTTPS and 8c leftovers: short design
 
-Backlog: TASK-16 (HTTPS on the LAN server) and TASK-23 (Piece 8c's two deferred minors). TASK-15 (the owner's playtest) is not part of this work.
+Covers backlog TASK-16 (HTTPS on the LAN server) and TASK-23 (Piece 8c's two deferred minors). TASK-15, the owner's playtest, is not part of this work.
 
-## Why
-- **TASK-16:** browsers allow the microphone only on https or localhost. Today only the host can record victory and loser clips, so friends on the LAN can't.
-  The owner hosts LAN games mainly from a **Linux server**, which may have no desktop.
-- **TASK-23:** two rough edges the Piece 8c review left behind.
+## TASK-16: closed without code (owner: case 1)
+- **Why it existed:** browsers allow the microphone only on https or localhost, so only the host could record victory and loser clips.
+- **Owner's answer:** the game is hosted mainly on the rmusser.net Linux server (the `deploy.sh` target). Apache already serves it over https with the site's certificate; `deploy/apache-polandball.conf` proxies `/game/polandball/` and its `/ws`.
+- **Checked on 2026-12-22:** `curl https://rmusser.net/game/polandball/` returns 200 with a valid certificate. No `Permissions-Policy` or CSP header blocks the microphone, so the page is a secure context and recording works.
+- **Options considered and dropped:**
+  - A. A `npm run lan-cert` script with a private CA and automatic https. Only needed when players connect by a bare IP address.
+  - B. mkcert.
+  - C. A per-browser Chrome flag.
+  - Using an existing certificate is what case 1 already does, through Apache.
+- **If a bare-IP home LAN host is ever needed:** option A is the fallback. Its notes: trust a private CA limited by name constraints to private ranges and localhost, signed server certificates with an 825-day lifetime, and `/lan-ca.pem` served for download.
 
-## Goals
-- LAN players can record clips, which means the page is a secure context.
-- There is a documented way for players to trust the certificate, so the browser warning goes away.
-- One command makes the certificate on Linux (OpenSSL) and on macOS (LibreSSL), with no new dependency.
+## TASK-23
+### 1. A stale upload in a lobby roster edit
+- **The bug:** two dropdown edits that each drop an upload, made within one round trip, get the second refused with `MEDIA_NOT_ALLOWED`. The second patch still carries the upload that the first one removed.
+- **The rule** in `GameRoom.handleUpdateTeamRoster`, for each media key in a patch:
+  - If the server has no value for the key, it is dropped quietly. That covers the stale case, and a would-be add is dropped too.
+  - If it equals the server's value, it is kept.
+  - If it differs from a value the server has (a swap), the whole edit is still refused with `MEDIA_NOT_ALLOWED`, as today.
+- Media still only enters through `load_library_team`. The client doesn't change.
 
-## Non-goals
-- A real public certificate such as Let's Encrypt. The VPS deploy already gets TLS from Apache.
-- Serving http and https at the same time, or redirecting http to https.
-- mkcert, a Chrome flag, or any per-browser setting.
+### 2. Setup notices next to the control
+- **Messages:** "Delete failed." for a country, renamed `Country delete failed.` because it now shares a line with team-library messages; and "Saved to your library, but the team is full."
+- **Where:** both show on the status line (`.team-library-status`) of the team card whose picker was used, instead of in the custom-maps notice.
+  - They are written to the live line only, not stored, so they clear on the next re-render, like "Saved ✓".
+  - The full-team message is written after the re-render that follows the save.
+  - When the card has no status line (the team library is offline), they fall back to the custom-maps notice.
 
-## Anti-goals
-- A certificate players trust that could vouch for real websites if its key leaked.
-- Breaking the VPS deploy, which runs plain http behind Apache.
-
-## Approaches (owner picked A)
-- **A. `npm run lan-cert` plus automatic https.** A script makes the certificate with openssl, and the server uses it whenever it is present. Players click past the warning once, or trust the certificate to stop it.
-- B. Same server switch, but the certificate is made with mkcert. Every player has to install mkcert's root certificate.
-- C. No code. Each player sets a Chrome flag that treats the http address as secure. It works only in Chrome and has to be set per browser.
-
-## Design
-### TASK-16
-- **The `npm run lan-cert` script** (`scripts/lan-cert.mjs`, node, calls `openssl`) writes to `<DATA_DIR>/tls/`. `DATA_DIR` resolves the same way as the server's: `DATA_DIR`, or else `~/.countryball-warfare/data`.
-  - **A small private CA** (`ca.pem` and `ca-key.pem`), made once and reused on later runs.
-    - It is limited by name constraints to private addresses only: 10/8, 172.16/12, 192.168/16, 127/8 and `localhost`. Even if its key leaked, it could not vouch for a real website.
-    - It is valid for 10 years.
-  - **A server certificate** (`cert.pem` and `key.pem`), signed by the CA.
-    - It names every non-internal private IPv4 address on the machine (from `os.networkInterfaces()`), plus `127.0.0.1` and `localhost`.
-    - It has `CA:FALSE`, `serverAuth`, and 825 days of validity, which macOS and iOS require.
-    - It is remade on every run, so after an address change players keep trusting the same CA.
-  - Private keys are written with mode 0600.
-  - At the end the script prints the https URL or URLs, plus the CA download link.
-- **The server** (`server/index.ts`):
-  - When `<DATA_DIR>/tls/cert.pem` and `key.pem` both exist, it serves https and wss on the same port and logs the https URL. Otherwise nothing changes.
-  - When TLS is on, `GET /lan-ca.pem` serves `ca.pem`, never a key, so players can download the CA from a headless server.
-  - The client already switches to wss on an https page, so the client needs no change.
-  - `ponytail:` ceiling: running lan-cert on a server behind a proxy (the VPS) would switch that server to https. The how-to says not to.
-- **The how-to** (`docs/lan-https.md`), short:
-  - Run `npm run lan-cert`, then `npm start`.
-  - Players open `https://<ip>:8787` and click past the warning. That already makes recording work.
-  - To stop the warning, players download `/lan-ca.pem` and trust it on Windows, macOS, Linux Chrome, Firefox, Android or iOS, one line each.
-  - Re-run lan-cert after the address changes. Delete `tls/` to go back to http.
-
-### TASK-23
-1. When an edit tries to keep an uploaded file the server no longer has, the server drops that one key instead of refusing the whole edit. A media key is kept only if it equals the server's current value, so an edit still never adds or swaps uploads.
-2. "Delete failed." and "Saved to your library, but the team is full." show on the status line of the team card where the click happened, instead of in the custom-maps box.
-
-## Checks
-- **Unit tests:**
-  - lan-cert really runs openssl and produces a CA plus a server certificate, with the expected addresses and constraints.
-  - The server serves https when the files are present, and `/lan-ca.pem` works.
-  - The server drops the stale media key instead of refusing.
-  - The notice lands on the team card.
-- **Browser check** (controller):
-  - Headless Chrome against a TLS scratch server reports `isSecureContext === true` and has `getUserMedia`.
-  - An online room works over wss.
-- **Linux:** running lan-cert in a Linux container needs a node image download, which the owner will be asked about first. Without it, Linux OpenSSL is covered only by the flags being standard since OpenSSL 1.1.1.
-
-## Left to the builder
-- The exact openssl arguments and the script structure.
-- How tests make a temporary `DATA_DIR`.
+## Approaches for TASK-23
+Each item has one sensible fix:
+- For 1, the alternative is client-side tracking of patches in flight, which is more code for the same result.
+- For 2, the alternative is a new per-card notice element, but the card already has a status line.

@@ -297,6 +297,8 @@ export class SetupOverlay {
   private readonly mediaJobs = new WeakMap<TeamConfig, { busy: boolean; msg: string }>();
   private readonly libraryStatus = new WeakMap<TeamConfig, string>();
   private readonly libraryStatusEl = new WeakMap<TeamConfig, HTMLElement>();
+  /** Live status line under each open picker's tiles; absent when that picker isn't built. */
+  private readonly pickerNoticeEl = new WeakMap<TeamConfig, HTMLElement>();
   private readonly openLibraryMenus = new Set<TeamConfig>();
   private readonly libraryIds = new WeakMap<TeamConfig, string>();
   private crowdingEl!: HTMLDivElement;
@@ -1166,8 +1168,11 @@ export class SetupOverlay {
 
   /** Team-card status line when the card has one, else the custom-maps notice. */
   private teamNotice(team: TeamConfig, text: string, isError = false): void {
-    const el = this.libraryStatusEl.get(team);
-    if (el) el.textContent = text;
+    const el = this.pickerNoticeEl.get(team);
+    if (el) {
+      el.textContent = text;
+      el.classList.toggle('error', isError);
+    }
     else this.showCustomMapNotice(text, isError);
   }
 
@@ -1583,10 +1588,11 @@ export class SetupOverlay {
             buildTeamMediaControls(team, { ...this.callbacks.media, jobs: this.mediaJobs, onChange: () => this.renderTeams() }),
           );
         }
-      } else this.libraryStatusEl.delete(team); // no live span: notices fall back
+      }
 
       // Expandable nation picker grid
-      if (isPickerOpen) {
+      if (!isPickerOpen) this.pickerNoticeEl.delete(team);
+      else {
         const pickerGrid = document.createElement('div');
         pickerGrid.className = 'nation-picker-grid';
         const isFull = team.nations.length >= cap;
@@ -1636,6 +1642,11 @@ export class SetupOverlay {
 
         this.appendCustomCountryTiles(pickerGrid, team, isFull, cap);
         card.appendChild(pickerGrid);
+        const notice = document.createElement('div');
+        notice.className = 'nation-picker-notice';
+        notice.setAttribute('role', 'status');
+        card.appendChild(notice);
+        this.pickerNoticeEl.set(team, notice);
         if (this.countryEditor?.team === team) card.appendChild(this.countryEditor.el);
       }
 

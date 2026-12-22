@@ -2,6 +2,7 @@ import type { TeamConfig } from './Types';
 
 export const MAX_TOTAL_BALLS = 24;
 export const MAX_BALLS_PER_TEAM = 8;
+export const MIN_BALLS_PER_TEAM = 1;
 
 export function teamSizeCap(teamCount: number): number {
   return Math.min(MAX_BALLS_PER_TEAM, Math.floor(MAX_TOTAL_BALLS / Math.max(1, teamCount)));

@@ -644,14 +644,7 @@ describe('LobbyOverlay', () => {
     const ownNameInput = parent.find((el) => el.classList.contains('lobby-team-name-input'))!;
     ownNameInput.value = 'Axis Elite';
     ownNameInput.dispatch('change');
-    expect(cbs.onUpdateTeamRoster).toHaveBeenCalledWith({
-      name: 'Axis Elite',
-      nations: ['germany', 'russia'],
-      ballNames: ['', ''],
-      graveStyle: 'headstone',
-      victorySound: 'fanfare',
-      loserSound: 'trombone',
-    });
+    expect(cbs.onUpdateTeamRoster).toHaveBeenCalledWith({ name: 'Axis Elite' });
 
     // Expand nation picker on own slot and add a nation
     const rosterToggleBtn = parent.find((el) => el.classList.contains('roster-add-toggle'))!;
@@ -660,11 +653,7 @@ describe('LobbyOverlay', () => {
     expect(polandPick).toBeDefined();
     polandPick.click();
     expect(cbs.onUpdateTeamRoster).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        name: 'Axis Elite',
-        nations: ['germany', 'russia', 'poland'],
-        ballNames: ['', '', ''],
-      }),
+      { nations: ['germany', 'russia', 'poland'], ballNames: ['', '', ''] },
     );
 
     // Remove a nation chip from own slot
@@ -673,7 +662,7 @@ describe('LobbyOverlay', () => {
     expect(ownChips[0].disabled).toBe(false);
     ownChips[0].click();
     expect(cbs.onUpdateTeamRoster).toHaveBeenLastCalledWith(
-      expect.objectContaining({ name: 'Axis Elite', nations: ['russia'], ballNames: [''] }),
+      { nations: ['russia'], ballNames: [''] },
     );
 
     // Toggle Ready -> Not Ready
@@ -743,19 +732,123 @@ describe('LobbyOverlay', () => {
     };
     const byAria = (p: FakeElement, a: string) => p.find((el) => el.getAttribute('aria-label') === a)!;
 
-    it('picking a grave sends the whole patch', () => {
+    it('picking a grave sends only the grave', () => {
       const { parent, cbs } = setup(room([slot(0), slot(1)]));
       const sel = byAria(parent, 'Grave style for T0');
       sel.value = 'cross';
       sel.dispatch('change');
-      expect(cbs.onUpdateTeamRoster).toHaveBeenCalledWith({
-        name: 'T0',
-        nations: ['poland', 'uk', 'france'],
-        ballNames: ['Ann', '', 'Cy'],
-        graveStyle: 'cross',
-        victorySound: 'fanfare',
-        loserSound: 'trombone',
-      });
+      expect(cbs.onUpdateTeamRoster).toHaveBeenCalledWith({ graveStyle: 'cross' });
+    });
+
+    it("two quick dropdown edits don't undo each other", () => {
+      const { parent, cbs } = setup(room([slot(0), slot(1)]));
+      const g = byAria(parent, 'Grave style for T0');
+      g.value = 'cross';
+      g.dispatch('change');
+      const v = byAria(parent, 'Victory sound for T0');
+      v.value = 'drumroll';
+      v.dispatch('change');
+      const patch = vi.mocked(cbs.onUpdateTeamRoster).mock.lastCall![0];
+      expect(patch).toEqual({ victorySound: 'drumroll' });
+    });
+
+    it('removing a chip sends nations and the aligned ball names', () => {
+      const { parent, cbs } = setup(room([slot(0, { nations: ['poland', 'usa', 'uk'], ballNames: ['A', '', 'C'] }), slot(1)]));
+      const chips = parent.find((el) => el.dataset.teamIndex === '0')!.findAll((el) => el.classList.contains('roster-chip'));
+      chips[1].click();
+      expect(cbs.onUpdateTeamRoster).toHaveBeenLastCalledWith({ nations: ['poland', 'uk'], ballNames: ['A', 'C'] });
+    });
+
+    it('a ball-name edit sends only ball names', () => {
+      const { parent, cbs } = setup(room([slot(0), slot(1)]));
+      parent.find((el) => el.classList.contains('roster-names-toggle'))!.click();
+      const box = byAria(parent, 'Name for T0 ball 1');
+      box.value = '  Zed  ';
+      box.dispatch('input');
+      box.dispatch('change');
+      const patch = vi.mocked(cbs.onUpdateTeamRoster).mock.lastCall![0];
+      expect(Object.keys(patch)).toEqual(['ballNames']);
+      expect(patch.ballNames).toEqual(['Zed', '', 'Cy']);
+    });
+
+    it("a team name with control characters doesn't linger", () => {
+      const { parent, cbs } = setup(room([slot(0, { name: 'Alpha' }), slot(1)]));
+      const input = byAria(parent, 'Team 1 name');
+      input.value = 'Te\u0001am';
+      input.dispatch('input');
+      input.dispatch('change');
+      expect(cbs.onUpdateTeamRoster).toHaveBeenLastCalledWith({ name: 'Team' });
+      vi.mocked(cbs.onUpdateTeamRoster).mockClear();
+      const again = byAria(parent, 'Team 1 name');
+      again.value = 'Alpha\t';
+      again.dispatch('input');
+      again.dispatch('change');
+      expect(cbs.onUpdateTeamRoster).not.toHaveBeenCalled();
+      expect(byAria(parent, 'Team 1 name').value).toBe('Alpha');
+    });
+
+    it('the team-name box keeps focus across re-renders (pins)', () => {
+      const r = room([slot(0), slot(1)]);
+      const { parent, lobby } = setup(r);
+      const box = parent.find((el) => el.dataset.focusKey === 'team-name-0')!;
+      box.value = 'Alphx';
+      box.dispatch('input');
+      box.focus();
+      box.setSelectionRange(2, 3);
+      lobby.syncRoomState({ ...r, status: 'LOBBY' }, 'p1');
+      const after = parent.find((el) => el.dataset.focusKey === 'team-name-0')!;
+      expect(after).not.toBe(box);
+      expect(fakeDoc.activeElement).toBe(after);
+      expect([after.selectionStart, after.selectionEnd]).toEqual([2, 3]);
+    });
+
+    it('Roster and Names toggles report aria-expanded', () => {
+      const { parent } = setup(room([slot(0), slot(1)]));
+      for (const cls of ['roster-add-toggle', 'roster-names-toggle']) {
+        const find = () => parent.find((el) => el.classList.contains(cls))!;
+        expect(find().getAttribute('aria-expanded')).toBe('false');
+        find().click();
+        expect(find().getAttribute('aria-expanded')).toBe('true');
+        find().click();
+      }
+    });
+
+    it('preview and ball-name labels name the team', () => {
+      const { parent } = setup(room([slot(0), slot(1)]));
+      expect(byAria(parent, 'Preview victory sound for T0')).toBeDefined();
+      expect(byAria(parent, 'Preview loser sound for T0')).toBeDefined();
+      parent.find((el) => el.classList.contains('roster-names-toggle'))!.click();
+      expect(byAria(parent, 'Name for T0 ball 1')).toBeDefined();
+    });
+
+    it('an over-cap roster label is clamped', () => {
+      const nations = ['poland', 'uk', 'france', 'germany', 'russia', 'usa', 'japan', 'italy'];
+      const { parent } = setup(
+        room([0, 1, 2, 3].map((i) => slot(i, { nations, ballNames: [] }))),
+      );
+      const card = parent.find((el) => el.dataset.teamIndex === '0')!;
+      expect(card.find((el) => el.classList.contains('roster-add-toggle'))!.textContent).toBe('+ Roster (6/6)');
+      const chips = card.findAll((el) => el.classList.contains('roster-chip'));
+      expect(chips[6].title.endsWith('(sits out: only the first 6 play)')).toBe(true);
+      expect(chips[5].title.includes('sits out')).toBe(false);
+    });
+
+    it('a deleted custom country still renders its chip', () => {
+      const { parent } = setup(room([slot(0, { nations: ['poland', 'c_gone'], ballNames: [] }), slot(1)]));
+      const chips = parent.find((el) => el.dataset.teamIndex === '0')!.findAll((el) => el.classList.contains('roster-chip'));
+      expect(chips).toHaveLength(2);
+      expect(chips[1].title).toContain('Click to remove');
+    });
+
+    it('warns about crowding on a small custom map', () => {
+      const { parent } = setup(
+        room([0, 1, 2, 3].map((i) => slot(i, { nations: ['poland', 'uk', 'france', 'germany', 'russia'], ballNames: [] })), {
+          customMapSummary: { name: 'Bunker', mapSize: 'small', biome: 'alpine', waterLevel: 6, spawnCount: 4, byteSize: 512 },
+        }),
+      );
+      expect(parent.find((el) => el.classList.contains('crowding-warning'))!.textContent).toBe(
+        '\u26A0 Crowded: 20 balls on a Small map',
+      );
     });
 
     it("a name edit's patch carries no media", () => {
@@ -772,7 +865,7 @@ describe('LobbyOverlay', () => {
     it('a typed ball name is sent on change with the other drafts applied', () => {
       const { parent, cbs } = setup(room([slot(0), slot(1)]));
       parent.find((el) => el.classList.contains('roster-names-toggle'))!.click();
-      const box = byAria(parent, 'Name for ball 2');
+      const box = byAria(parent, 'Name for T0 ball 2');
       box.value = 'A very long name indeed';
       box.dispatch('input');
       box.dispatch('change');
@@ -827,15 +920,15 @@ describe('LobbyOverlay', () => {
       const r = room([slot(0, { ballNames: ['', '', ''] }), slot(1)]);
       const { parent, cbs, lobby } = setup(r);
       parent.find((el) => el.classList.contains('roster-names-toggle'))!.click();
-      const box1 = byAria(parent, 'Name for ball 1');
+      const box1 = byAria(parent, 'Name for T0 ball 1');
       box1.value = 'A';
       box1.dispatch('input');
       box1.dispatch('change');
-      const box2 = byAria(parent, 'Name for ball 2');
+      const box2 = byAria(parent, 'Name for T0 ball 2');
       box2.value = 'Bo';
       box2.dispatch('input');
       lobby.syncRoomState(room([slot(0, { ballNames: ['A', '', ''] }), slot(1)]), 'p1');
-      const after = byAria(parent, 'Name for ball 2');
+      const after = byAria(parent, 'Name for T0 ball 2');
       expect(after.value).toBe('Bo');
       after.dispatch('change');
       expect(cbs.onUpdateTeamRoster).toHaveBeenLastCalledWith(
@@ -847,12 +940,12 @@ describe('LobbyOverlay', () => {
       const r = room([slot(0), slot(1)]);
       const { parent, lobby } = setup(r);
       parent.find((el) => el.classList.contains('roster-names-toggle'))!.click();
-      const box = byAria(parent, 'Name for ball 2');
+      const box = byAria(parent, 'Name for T0 ball 2');
       box.value = 'Zed';
       box.dispatch('input');
       lobby.syncRoomState({ ...r, status: 'PLAYING' }, 'p1');
       lobby.syncRoomState({ ...r, status: 'LOBBY' }, 'p1');
-      expect(byAria(parent, 'Name for ball 2').value).toBe('');
+      expect(byAria(parent, 'Name for T0 ball 2').value).toBe('');
     });
 
     it('another player slot shows resolved names and a read-only identity line', () => {
@@ -874,7 +967,7 @@ describe('LobbyOverlay', () => {
         room([slot(0, { nations: eight, ballNames: [] }), slot(1), slot(2), slot(3)]),
       );
       const toggle = parent.find((el) => el.classList.contains('roster-add-toggle'))!;
-      expect(toggle.textContent).toBe('+ Roster (8/6)');
+      expect(toggle.textContent).toBe('+ Roster (6/6)');
       expect(parent.find((el) => el.classList.contains('team-over-cap-note'))!.textContent).toBe(
         'Only the first 6 play with 4 teams.',
       );
@@ -1037,7 +1130,7 @@ describe('LobbyOverlay', () => {
         const sel = byAria(parent, 'Grave style for T0');
         sel.value = 'cross';
         sel.dispatch('change');
-        expect('media' in vi.mocked(cbs.onUpdateTeamRoster).mock.lastCall![0]).toBe(true);
+        expect(vi.mocked(cbs.onUpdateTeamRoster).mock.lastCall![0].media).toEqual({});
       });
 
       it('a built-in pick on a field with no upload sends no media', () => {
@@ -1071,7 +1164,7 @@ describe('LobbyOverlay', () => {
       it('previewing an uploaded clip passes its url', () => {
         const onPreviewTeamSound = vi.fn();
         const { parent } = withCbs(room([slot(0, { media: { victory: CLIP } }), slot(1)]), { onPreviewTeamSound });
-        parent.find((el) => el.getAttribute('aria-label') === 'Preview victory sound')!.click();
+        parent.find((el) => el.getAttribute('aria-label') === 'Preview victory sound for T0')!.click();
         expect(onPreviewTeamSound).toHaveBeenCalledWith('victory', 'fanfare', expect.stringContaining(CLIP));
       });
 

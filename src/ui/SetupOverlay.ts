@@ -1,6 +1,6 @@
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
 import { ballNames, customNationId, getNationDef, MAX_BALL_NAME_LEN, registerCustomNations, ROSTER } from '../sim/game/Roster';
-import { EXTRA_TEAM_NATIONS, capTeamRoster, teamSizeCap } from '../sim/game/TeamRules';
+import { EXTRA_TEAM_NATIONS, MIN_BALLS_PER_TEAM, capTeamRoster, teamSizeCap } from '../sim/game/TeamRules';
 import { CROWDED_SMALL_MAP_BALLS, GRAVE_LABELS, LOSER_LABELS, VICTORY_LABELS } from './teamIdentityLabels';
 import {
   DEFAULT_ISLAND_PRESET,
@@ -92,7 +92,6 @@ const SEED_DEBOUNCE_MS = 250;
 const CUSTOM_MAP_NOTICE_MS = 4000;
 const MIN_TEAMS = 2;
 const MAX_TEAMS = 4;
-const MIN_BALLS_PER_TEAM = 1;
 const DEFAULT_CRATE_INTERVAL_TURNS = 2;
 
 const GAME_MODES: ReadonlyArray<{ id: GameMode; label: string }> = [

@@ -8,9 +8,10 @@ import {
   type RoomTeamSlotConfig,
   type RoomTeamSlotState,
 } from '../net/Protocol';
+import { sanitizeDisplayName } from '../net/DisplayName';
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
 import { ballNames, getNationDef, MAX_BALL_NAME_LEN, ROSTER, setHiddenCustomFlags } from '../sim/game/Roster';
-import { teamSizeCap } from '../sim/game/TeamRules';
+import { MIN_BALLS_PER_TEAM, teamSizeCap } from '../sim/game/TeamRules';
 import {
   CROWDED_SMALL_MAP_BALLS,
   GRAVE_LABELS,
@@ -73,9 +74,10 @@ export interface LobbyOverlayCallbacks {
   onReload?: () => void;
 }
 
+// unregistered on purpose: resolves to the grey placeholder
+const HIDDEN_FLAG_ID = 'c_hidden';
 const MIN_TEAMS = 2;
 const MAX_TEAMS = 4;
-const MIN_BALLS_PER_TEAM = 1;
 const SEED_DEBOUNCE_MS = 250;
 const COPY_RESET_MS = 1500;
 
@@ -586,23 +588,17 @@ export class LobbyOverlay {
   }
 
   /**
-   * The identity patch: server values + pending drafts + overrides, names aligned to nations.
-   * Media only goes out when the edit sets it: a stale copy could remove a just-loaded team's media.
+   * The identity patch: only what the edit changes (the server merges field by field).
+   * A ball-name list is aligned to the nations it goes with.
+   * ponytail: two nations edits inside one round trip are each based on the roster on screen; the later wins.
    */
   private buildPatch(slot: RoomTeamSlotState, overrides: Partial<TeamIdentityPatch> = {}): Partial<TeamIdentityPatch> {
-    const d = this.teamNameDraft;
-    const draftName = d && d.teamIndex === slot.teamIndex ? d.draftValue.trim() : '';
-    const nations = overrides.nations ?? [...slot.nations];
-    const raw = overrides.ballNames ?? this.effectiveBallNames(slot);
-    return {
-      name: overrides.name ?? (draftName || slot.name),
-      nations,
-      ballNames: nations.map((_, i) => (raw[i] ?? '').trim().slice(0, MAX_BALL_NAME_LEN)),
-      graveStyle: overrides.graveStyle ?? slot.graveStyle,
-      ...(overrides.media !== undefined ? { media: overrides.media } : {}),
-      victorySound: overrides.victorySound ?? slot.victorySound,
-      loserSound: overrides.loserSound ?? slot.loserSound,
-    };
+    const patch = { ...overrides };
+    if (overrides.ballNames) {
+      const raw = overrides.ballNames;
+      patch.ballNames = (overrides.nations ?? slot.nations).map((_, i) => (raw[i] ?? '').trim().slice(0, MAX_BALL_NAME_LEN));
+    }
+    return patch;
   }
 
   private getEffectiveServerUrl(): string | undefined {
@@ -1778,7 +1774,12 @@ export class LobbyOverlay {
           };
         });
         teamNameInput.addEventListener('change', () => {
-          const nextName = teamNameInput!.value.trim() || slot.name;
+          const nextName = sanitizeDisplayName(teamNameInput!.value, slot.name, MAX_TEAM_NAME_LEN);
+          if (nextName === slot.name) {
+            this.teamNameDraft = null;
+            teamNameInput!.value = slot.name;
+            return;
+          }
           this.teamNameDraft = {
             teamIndex: slot.teamIndex,
             serverName: slot.name,
@@ -1905,11 +1906,13 @@ export class LobbyOverlay {
         chip.type = 'button';
         chip.className = 'roster-chip';
         chip.disabled = !isOwnSlot || slot.nations.length <= MIN_BALLS_PER_TEAM;
+        const shown = shownNames[idx];
         chip.title = !isOwnSlot
-          ? nation.name
+          ? shown
           : slot.nations.length > MIN_BALLS_PER_TEAM
-            ? `Click to remove ${nation.name}`
-            : `${nation.name} (minimum 1 countryball per team)`;
+            ? `Click to remove ${shown}`
+            : `${shown} (minimum 1 countryball per team)`;
+        if (idx >= cap) chip.title += ` (sits out: only the first ${cap} play)`;
 
         const flagUrl = safeMiniFlagUrl(nation.id);
         if (flagUrl) {
@@ -1954,8 +1957,9 @@ export class LobbyOverlay {
         togglePickerBtn.type = 'button';
         togglePickerBtn.className = 'roster-add-toggle';
         togglePickerBtn.textContent = isPickerOpen
-          ? `Done (${slot.nations.length}/${cap})`
-          : `+ Roster (${slot.nations.length}/${cap})`;
+          ? `Done (${Math.min(slot.nations.length, cap)}/${cap})`
+          : `+ Roster (${Math.min(slot.nations.length, cap)}/${cap})`;
+        togglePickerBtn.setAttribute('aria-expanded', String(isPickerOpen));
         togglePickerBtn.addEventListener('click', (e) => {
           blurTarget(e);
           this.openPickerTeamIndex = isPickerOpen ? null : slot.teamIndex;
@@ -1968,6 +1972,7 @@ export class LobbyOverlay {
         namesToggle.type = 'button';
         namesToggle.className = 'roster-add-toggle roster-names-toggle';
         namesToggle.textContent = '\u270E Names';
+        namesToggle.setAttribute('aria-expanded', String(isNamesOpen));
         namesToggle.addEventListener('click', (e) => {
           blurTarget(e);
           if (isNamesOpen) this.openNamesTeams.delete(slot.teamIndex);
@@ -1997,7 +2002,7 @@ export class LobbyOverlay {
           input.maxLength = MAX_BALL_NAME_LEN;
           input.placeholder = shownNames[j];
           input.value = this.ballNameDrafts.get(key) ?? slot.ballNames[j] ?? '';
-          input.setAttribute('aria-label', `Name for ball ${j + 1}`);
+          input.setAttribute('aria-label', `Name for ${slot.name} ball ${j + 1}`);
           input.dataset.focusKey = `ball-name-${slot.teamIndex}-${j}`;
           input.addEventListener('input', () => {
             this.ballNameDrafts.set(key, input.value);
@@ -2011,7 +2016,7 @@ export class LobbyOverlay {
             });
           });
           input.addEventListener('change', () => {
-            this.callbacks.onUpdateTeamRoster(this.buildPatch(slot));
+            this.callbacks.onUpdateTeamRoster(this.buildPatch(slot, { ballNames: this.effectiveBallNames(slot) }));
           });
           nameInputs.push(input);
           namesRow.appendChild(input);
@@ -2086,7 +2091,7 @@ export class LobbyOverlay {
           // (an unregistered custom id resolves to the grey "Unknown" placeholder)
           const flagUrl = this.showOthersMedia
             ? assetUrl(entry.country.flag!)
-            : safeMiniFlagUrl('c_hidden');
+            : safeMiniFlagUrl(HIDDEN_FLAG_ID);
           if (flagUrl) {
             const img = document.createElement('img');
             img.className = 'nation-pick-flag';
@@ -2233,7 +2238,7 @@ export class LobbyOverlay {
         btn.type = 'button';
         btn.className = 'btn btn-sm sound-preview-btn';
         btn.textContent = '\u25B6';
-        btn.setAttribute('aria-label', previewAria);
+        btn.setAttribute('aria-label', `${previewAria} ${slot.name}`);
         btn.addEventListener('click', (e) => {
           blurTarget(e);
           if (select.value === 'uploaded') {
@@ -2249,8 +2254,8 @@ export class LobbyOverlay {
       row.appendChild(wrap);
     };
     field('Grave', 'Grave style', GRAVE_STYLES, GRAVE_LABELS, slot.graveStyle, 'graveStyle', undefined, undefined, { label: 'Uploaded picture', media: 'grave' });
-    field('Win', 'Victory sound', VICTORY_SOUNDS, VICTORY_LABELS, slot.victorySound, 'victorySound', 'Preview victory sound', 'victory', { label: 'Uploaded clip', media: 'victory' });
-    field('Lose', 'Loser sound', LOSER_SOUNDS, LOSER_LABELS, slot.loserSound, 'loserSound', 'Preview loser sound', 'loser', { label: 'Uploaded clip', media: 'loser' });
+    field('Win', 'Victory sound', VICTORY_SOUNDS, VICTORY_LABELS, slot.victorySound, 'victorySound', 'Preview victory sound for', 'victory', { label: 'Uploaded clip', media: 'victory' });
+    field('Lose', 'Loser sound', LOSER_SOUNDS, LOSER_LABELS, slot.loserSound, 'loserSound', 'Preview loser sound for', 'loser', { label: 'Uploaded clip', media: 'loser' });
     return row;
   }
 }

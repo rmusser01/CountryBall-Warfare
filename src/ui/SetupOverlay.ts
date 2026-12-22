@@ -295,6 +295,7 @@ export class SetupOverlay {
   /** The one open country editor; its element keeps the fields (and an in-flight upload) across re-renders. */
   private countryEditor: { team: TeamConfig; el: HTMLElement } | null = null;
   private readonly mediaJobs = new WeakMap<TeamConfig, { busy: boolean; msg: string }>();
+  private readonly libraryStatus = new WeakMap<TeamConfig, string>();
   private readonly openLibraryMenus = new Set<TeamConfig>();
   private readonly libraryIds = new WeakMap<TeamConfig, string>();
   private crowdingEl!: HTMLDivElement;
@@ -1457,10 +1458,12 @@ export class SetupOverlay {
         chip.type = 'button';
         chip.className = 'roster-chip';
         chip.disabled = team.nations.length <= MIN_BALLS_PER_TEAM;
+        const shown = shownNames[slotIdx];
         chip.title =
           team.nations.length > MIN_BALLS_PER_TEAM
-            ? `Click to remove ${nation.name}`
-            : `${nation.name} (minimum 1 countryball per team)`;
+            ? `Click to remove ${shown}`
+            : `${shown} (minimum 1 countryball per team)`;
+        if (slotIdx >= cap) chip.title += ` (sits out: only the first ${cap} play)`;
         chip.dataset.slot = String(slotIdx);
 
         const flagUrl = safeMiniFlagUrl(nation.id);
@@ -1500,8 +1503,9 @@ export class SetupOverlay {
       togglePickerBtn.type = 'button';
       togglePickerBtn.className = 'roster-add-toggle';
       togglePickerBtn.textContent = isPickerOpen
-        ? `Done (${team.nations.length}/${cap})`
-        : `+ Roster (${team.nations.length}/${cap})`;
+        ? `Done (${Math.min(team.nations.length, cap)}/${cap})`
+        : `+ Roster (${Math.min(team.nations.length, cap)}/${cap})`;
+      togglePickerBtn.setAttribute('aria-expanded', String(isPickerOpen));
       togglePickerBtn.addEventListener('click', (e) => {
         blurTarget(e);
         this.openPickerTeamIndex = isPickerOpen ? null : teamIdx;
@@ -1514,6 +1518,7 @@ export class SetupOverlay {
       namesToggle.type = 'button';
       namesToggle.className = 'roster-add-toggle roster-names-toggle';
       namesToggle.textContent = '\u270E Names';
+      namesToggle.setAttribute('aria-expanded', String(isNamesOpen));
       namesToggle.addEventListener('click', (e) => {
         blurTarget(e);
         if (isNamesOpen) this.openNamesTeams.delete(team);
@@ -1541,7 +1546,7 @@ export class SetupOverlay {
           input.maxLength = MAX_BALL_NAME_LEN;
           input.placeholder = shownNames[slotIdx];
           input.value = team.ballNames?.[slotIdx] ?? '';
-          input.setAttribute('aria-label', `Name for ball ${slotIdx + 1}`);
+          input.setAttribute('aria-label', `Name for ${team.name} ball ${slotIdx + 1}`);
           input.addEventListener('input', () => {
             const names = team.ballNames ?? [];
             while (names.length < team.nations.length) names.push('');
@@ -1691,7 +1696,20 @@ export class SetupOverlay {
           return;
         }
         clearTimeout(armTimer);
-        void lib.remove(entry.id).then(() => this.renderTeams());
+        armTimer = null;
+        del.disabled = true;
+        void lib
+          .remove(entry.id)
+          .catch(() => ({ ok: false }))
+          .then((r) => {
+            if (r.ok) this.renderTeams();
+            else this.showCustomMapNotice('Delete failed.', true);
+          })
+          .finally(() => {
+            del.textContent = '×';
+            del.setAttribute('aria-label', `Delete country ${name}`);
+            del.disabled = false;
+          });
       });
       wrap.appendChild(del);
       grid.appendChild(wrap);
@@ -1723,6 +1741,8 @@ export class SetupOverlay {
                 if (room > 0) {
                   t.nations.push(customNationId(savedId));
                   if (t.ballNames) t.ballNames.push('');
+                } else {
+                  this.showCustomMapNotice('Saved to your library, but the team is full.');
                 }
               }
               this.renderTeams();
@@ -1800,11 +1820,11 @@ export class SetupOverlay {
     }, undefined, { label: 'Uploaded picture', media: 'grave' });
     field('Win', 'Victory sound', VICTORY_SOUNDS, VICTORY_LABELS, team.victorySound ?? 'fanfare', (v) => {
       team.victorySound = v;
-    }, { aria: 'Preview victory sound', fire: (v) => this.previewClipOrBuiltIn('victory', v, team) },
+    }, { aria: `Preview victory sound for ${team.name}`, fire: (v) => this.previewClipOrBuiltIn('victory', v, team) },
     { label: 'Uploaded clip', media: 'victory' });
     field('Lose', 'Loser sound', LOSER_SOUNDS, LOSER_LABELS, team.loserSound ?? 'trombone', (v) => {
       team.loserSound = v;
-    }, { aria: 'Preview loser sound', fire: (v) => this.previewClipOrBuiltIn('loser', v, team) },
+    }, { aria: `Preview loser sound for ${team.name}`, fire: (v) => this.previewClipOrBuiltIn('loser', v, team) },
     { label: 'Uploaded clip', media: 'loser' });
     return row;
   }
@@ -1831,6 +1851,12 @@ export class SetupOverlay {
     const status = document.createElement('span');
     status.className = 'team-library-status';
     status.setAttribute('role', 'status');
+    // ponytail: restored text is silent (not re-announced); a re-render in the same tick as the write drops the announcement.
+    status.textContent = this.libraryStatus.get(team) ?? '';
+    const say = (text: string): void => {
+      this.libraryStatus.set(team, text);
+      status.textContent = text;
+    };
     const mk = (label: string, aria: string, onClick: () => void): HTMLButtonElement => {
       const b = document.createElement('button');
       b.type = 'button';
@@ -1852,7 +1878,7 @@ export class SetupOverlay {
     load.disabled = !!this.mediaJobs.get(team)?.busy;
     const save = mk('\uD83D\uDCBE Save', 'Save team', () => {
       save.disabled = true;
-      status.textContent = 'Saving\u2026';
+      say('Saving\u2026');
       const saved: SavedTeam = {
         name: team.name.trim() || 'Team',
         nations: [...team.nations],
@@ -1868,10 +1894,10 @@ export class SetupOverlay {
       void lib
         .save(saved, id)
         .then((r) => {
-          status.textContent = r.ok ? 'Saved \u2713' : r.error;
+          say(r.ok ? 'Saved \u2713' : r.error);
         })
         .catch((e: unknown) => {
-          status.textContent = e instanceof Error ? e.message : 'Save failed.';
+          say(e instanceof Error ? e.message : 'Save failed.');
         })
         .finally(() => {
           save.disabled = false;
@@ -1901,10 +1927,10 @@ export class SetupOverlay {
             lib.remove(id).then(
               (r) => {
                 if (r.ok) this.renderTeams();
-                else status.textContent = r.error;
+                else say(r.error);
               },
               (e: unknown) => {
-                status.textContent = e instanceof Error ? e.message : 'Delete failed.';
+                say(e instanceof Error ? e.message : 'Delete failed.');
               },
             ),
         }),

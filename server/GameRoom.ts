@@ -1003,6 +1003,9 @@ export class GameRoom {
           return;
         }
       }
+      // ponytail: patch.media is the client's whole view, so a stale patch landing just after
+      // load_library_team drops the newly loaded keys it omits; upgrade path is a removal list
+      // (e.g. removeMedia: ['grave']), which needs a client change.
       const kept: typeof slot.media = {};
       for (const k of ['flag', 'grave', 'victory', 'loser'] as const) {
         if (patch.media[k] !== undefined && patch.media[k] === slot.media[k]) kept[k] = slot.media[k];

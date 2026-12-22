@@ -24,12 +24,13 @@ Covers backlog TASK-16 (HTTPS on the LAN server) and TASK-23 (Piece 8c's two def
 
 ### 2. Setup notices next to the control
 - **Messages:** "Delete failed." for a country, renamed `Country delete failed.` because it now shares a line with team-library messages; and "Saved to your library, but the team is full."
-- **Where:** both show on the status line (`.team-library-status`) of the team card whose picker was used, instead of in the custom-maps notice.
+- **Where:** both show in a `.nation-picker-notice` (role=status) right under that card's country tiles, styled like the custom-maps notice, instead of in the custom-maps notice.
+  - As built: with the picker open, the card's `.team-library-status` line was measured ~440 px above the viewport, so the per-card element first rejected under "Approaches" was needed after all.
   - They are written to the live line only, not stored, so they clear on the next re-render, like "Saved ✓".
   - The full-team message is written after the re-render that follows the save.
-  - When the card has no status line (the team library is offline), they fall back to the custom-maps notice.
+  - When that card's picker is no longer open (or the team was removed), they fall back to the custom-maps notice.
 
 ## Approaches for TASK-23
 Each item has one sensible fix:
 - For 1, the alternative is client-side tracking of patches in flight, which is more code for the same result.
-- For 2, the alternative is a new per-card notice element, but the card already has a status line.
+- For 2, the first choice was the card's existing status line, but it scrolls out of view while the picker is open (~440 px above the viewport), so a per-card notice under the tiles shipped instead.

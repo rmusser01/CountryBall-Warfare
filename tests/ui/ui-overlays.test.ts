@@ -785,9 +785,23 @@ describe('UI Overlays (Task 10)', () => {
         await flush();
         const status = () => parent.findAll((el) => el.classList.contains('nation-picker-notice'))[0];
         expect(status().textContent).toBe('Country delete failed.');
+        expect(status().classList.contains('error')).toBe(true); // (pin)
         expect(parent.find((el) => el.classList.contains('custom-map-notice'))!.textContent).toBe('');
         parent.find((el) => el.dataset.nationId === 'poland')!.click();
         expect(status().textContent).toBe('');
+      });
+
+      it('a country delete that fails after the picker closed falls back to the custom-maps notice', async () => {
+        const { parent, countryLibrary } = mk();
+        let resolve!: (v: { ok: boolean }) => void;
+        countryLibrary.remove.mockReturnValueOnce(new Promise((r) => (resolve = r)));
+        lab(parent, 'Delete country Kappa')[0].click();
+        lab(parent, 'Confirm delete country Kappa')[0].click();
+        parent.findAll((el) => el.classList.contains('roster-add-toggle'))[0].click();
+        expect(parent.findAll((el) => el.classList.contains('nation-picker-notice'))).toHaveLength(0);
+        resolve({ ok: false });
+        await flush();
+        expect(parent.find((el) => el.classList.contains('custom-map-notice'))!.textContent).toBe('Country delete failed.');
       });
 
       it('saving into a full team says so under the country tiles, and it clears on the next re-render', async () => {

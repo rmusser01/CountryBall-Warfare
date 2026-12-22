@@ -1583,7 +1583,7 @@ export class SetupOverlay {
             buildTeamMediaControls(team, { ...this.callbacks.media, jobs: this.mediaJobs, onChange: () => this.renderTeams() }),
           );
         }
-      }
+      } else this.libraryStatusEl.delete(team); // no live span: notices fall back
 
       // Expandable nation picker grid
       if (isPickerOpen) {

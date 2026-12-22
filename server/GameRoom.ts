@@ -65,6 +65,7 @@ const DEFAULT_TEAM_NATIONS: readonly (readonly string[])[] = [
   EXTRA_TEAM_NATIONS[0],
   EXTRA_TEAM_NATIONS[1],
 ];
+const defaultNations = (teamIndex: number): string[] => [...(DEFAULT_TEAM_NATIONS[teamIndex] ?? DEFAULT_TEAM_NATIONS[0])];
 
 const IDLE_INPUT: PlayerInput = {
   moveX: 0,
@@ -207,7 +208,7 @@ function createDefaultSlot(
     cpuDifficulty,
     name: DEFAULT_TEAM_NAMES[teamIndex] ?? `Team ${teamIndex + 1}`,
     color: TEAM_COLORS[teamIndex] ?? TEAM_COLORS[0],
-    nations: [...(DEFAULT_TEAM_NATIONS[teamIndex] ?? ['poland', 'usa', 'uk'])],
+    nations: defaultNations(teamIndex),
     ballNames: [],
     graveStyle: 'headstone',
     victorySound: 'fanfare',
@@ -225,7 +226,7 @@ function resetCustomNations(slot: RoomTeamSlotState): void {
     if (slot.ballNames.length > 0) slot.ballNames = keep.map((i) => slot.ballNames[i] ?? '');
     slot.nations = keep.map((i) => slot.nations[i]);
     if (slot.nations.length === 0) {
-      slot.nations = [...(DEFAULT_TEAM_NATIONS[slot.teamIndex] ?? ['poland', 'usa', 'uk'])];
+      slot.nations = defaultNations(slot.teamIndex);
       slot.ballNames = [];
     }
   }
@@ -1009,7 +1010,7 @@ export class GameRoom {
       // Names are parallel to nations; an update that changes nations without names resets them.
       slot.ballNames = [];
     }
-    if (patch.ballNames !== undefined) slot.ballNames = patch.ballNames.slice();
+    if (patch.ballNames !== undefined) slot.ballNames = patch.ballNames.slice(0, slot.nations.length);
     if (patch.nations !== undefined) slot.customNations = cleanCustomNations(slot.customNations, slot.nations);
     if (patch.graveStyle !== undefined) slot.graveStyle = patch.graveStyle;
     if (patch.victorySound !== undefined) slot.victorySound = patch.victorySound;

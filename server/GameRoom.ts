@@ -990,10 +990,11 @@ export class GameRoom {
       });
       return;
     }
-    // Custom media only enters via load_library_team; a patch may keep or remove, never add or swap.
+    // Custom media only enters via load_library_team; a patch may keep or remove;
+    // a key the server no longer has is dropped (a stale patch); a swap is refused.
     if (patch.media !== undefined) {
       for (const k of ['flag', 'grave', 'victory', 'loser'] as const) {
-        if (patch.media[k] !== undefined && patch.media[k] !== slot.media[k]) {
+        if (slot.media[k] !== undefined && patch.media[k] !== undefined && patch.media[k] !== slot.media[k]) {
           sendJson(player.socket, {
             type: 'error',
             code: 'MEDIA_NOT_ALLOWED',
@@ -1002,7 +1003,11 @@ export class GameRoom {
           return;
         }
       }
-      slot.media = { ...patch.media };
+      const kept: typeof slot.media = {};
+      for (const k of ['flag', 'grave', 'victory', 'loser'] as const) {
+        if (patch.media[k] !== undefined && patch.media[k] === slot.media[k]) kept[k] = slot.media[k];
+      }
+      slot.media = kept;
     }
     if (patch.name !== undefined) slot.name = patch.name;
     if (patch.nations !== undefined) {

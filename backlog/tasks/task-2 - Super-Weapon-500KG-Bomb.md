@@ -23,7 +23,7 @@ Add a Helldivers-inspired 500KG Bomb super weapon to the CountryBall Warfare 3D 
 - [x] #2 Target beacon placement integrated with unified getPlacementMode() in src/main.ts with Tabletop preview marker and Fog of War zero-spoiler rules
 - [x] #3 Headless simulation in MatchEngine.ts simulates high-altitude angled dive, dramatic embedded impact pause (~0.75s), and massive detonation (large crater radius ~11-12v, high max damage, heavy knockback, preserving y=0 bedrock)
 - [x] #4 3D warhead mesh, red beacon beam, embedded fuse glint, towering mushroom cloud + shockwave ring VFX + heavy trauma shake in EffectsRenderer.ts, and jet screech + deep sub-bass boom audio in SoundEngine.ts
-- [ ] #5 Unit tests in tests/sim/ covering angled dive, embedded pause timing, crater carving, damage falloff, and Fog of War reveal, with npm test and npm run build passing
+- [x] #5 Unit tests in tests/sim/ covering angled dive, embedded pause timing, crater carving, damage falloff, and Fog of War reveal, with npm test and npm run build passing
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -35,7 +35,7 @@ Implemented 500KG Bomb (500) in Wave 4: DisasterSystem beacon/dive/embed/detonat
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Shipped in Wave 4 (PR #15). Checked against the code on 2026-12-22: #1-#4 met (dive at 55 v/s, embeds on a roof, unit or open ground, waits 0.75 s, detonates with R10 and keeps bedrock; tests in tests/sim/disaster-system.test.ts and wave4-super-weapons.test.ts). The blast radius is 10, not the ~11-12 the wording guessed. #5 stays open: no test checks the fog-of-war filter for super weapons (src/net/FogFilter.ts hides DISASTER_WARNING, LASER_TICK and BOMB_EMBEDDED from teams that cannot see the point); the only fog test is "accepts unexplored targets under fog of war". Built differently from the wording: supers have their own fifth Arsenal category, and they start at 0 ammo (1 each in sandbox), dropping from about 6% of weapon crates.
+Shipped in Wave 4 (PR #15). Checked against the code on 2026-12-22: all five met (dive at 55 v/s, embeds on a roof, unit or open ground, waits 0.75 s, detonates with R10 and keeps bedrock; tests in tests/sim/disaster-system.test.ts and wave4-super-weapons.test.ts). The blast radius is 10, not the ~11-12 the wording guessed. #5 met too: the fog-of-war rule for super weapons is tested in tests/net/fog-filter.test.ts ("applies exact Fog gating to all 6 Wave 4 SimEvents", "filters unseen enemy disasters ..."), not tests/sim. Built differently from the wording: supers have their own fifth Arsenal category, and they start at 0 ammo (1 each in sandbox), dropping from about 6% of weapon crates.
 <!-- SECTION:FINAL_SUMMARY:END -->
 
 ## Definition of Done

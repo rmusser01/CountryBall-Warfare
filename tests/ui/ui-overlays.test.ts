@@ -579,6 +579,19 @@ describe('UI Overlays (Task 10)', () => {
         expect(parent.find((el) => el.classList.contains('team-library-status'))!.textContent).toBe('Delete failed.');
       });
 
+      it('a save that finishes after a re-render updates the new row', async () => {
+        const { parent, setup, teamLibrary } = mk(true);
+        let done!: (v: { ok: true; id: string }) => void;
+        teamLibrary.save.mockImplementationOnce(() => new Promise((r) => (done = r)));
+        lab(parent, 'Save team')[0].click();
+        setup.refreshTeamLibrary();
+        const status = () => parent.find((el) => el.classList.contains('team-library-status'))!;
+        expect(status().textContent).toBe('Saving\u2026');
+        done({ ok: true, id: 'team_new' });
+        await flush();
+        expect(status().textContent).toBe('Saved \u2713');
+      });
+
       it('saving twice before the first save answers stores one team', async () => {
         const { parent, setup, teamLibrary } = mk(true);
         teamLibrary.save.mockImplementationOnce(() => new Promise<never>(() => {}));

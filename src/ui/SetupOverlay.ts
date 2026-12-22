@@ -296,6 +296,7 @@ export class SetupOverlay {
   private countryEditor: { team: TeamConfig; el: HTMLElement } | null = null;
   private readonly mediaJobs = new WeakMap<TeamConfig, { busy: boolean; msg: string }>();
   private readonly libraryStatus = new WeakMap<TeamConfig, string>();
+  private readonly libraryStatusEl = new WeakMap<TeamConfig, HTMLElement>();
   private readonly openLibraryMenus = new Set<TeamConfig>();
   private readonly libraryIds = new WeakMap<TeamConfig, string>();
   private crowdingEl!: HTMLDivElement;
@@ -1853,9 +1854,11 @@ export class SetupOverlay {
     status.setAttribute('role', 'status');
     // ponytail: restored text is silent (not re-announced); a re-render in the same tick as the write drops the announcement.
     status.textContent = this.libraryStatus.get(team) ?? '';
+    this.libraryStatusEl.set(team, status);
+    // Writes go to the team's current span, so a result landing after a re-render is not lost.
     const say = (text: string): void => {
       this.libraryStatus.set(team, text);
-      status.textContent = text;
+      this.libraryStatusEl.get(team)!.textContent = text;
     };
     const mk = (label: string, aria: string, onClick: () => void): HTMLButtonElement => {
       const b = document.createElement('button');

@@ -18,7 +18,7 @@ This is the last piece of the 8-feature roadmap.
 **Spec:**
 - The acceptance criteria of backlog TASK-12, TASK-19, TASK-20, TASK-21 and TASK-22, quoted in each task below.
 - The owner's standing rule: "the server should be the authoritative source".
-- The owner's plan answers, recorded as rulings R2 and R3. Until the owner answers, they hold the recommended option.
+- The owner's plan answers of 2026-12-22, **1A** and **2A**, recorded as rulings R2 and R3.
 
 **Base:** main `3d709d8` (Piece 8b #20). Line numbers are approximate, so find the named code.
 
@@ -79,18 +79,16 @@ This is the last piece of the 8-feature roadmap.
 - **Why:** the wire type and the server parse and merge partial patches field by field (Protocol ~942, GameRoom ~1005). So nothing needs to be held on the client, and the server stays authoritative.
 - **Ceiling (`ponytail:`):** two nations edits within one round trip are each based on the roster shown on screen, so the later one wins. That matches what the player saw.
 
-**R2. Silent rejoin on page load hits `VERSION_MISMATCH` (TASK-22 #4). Owner question 1; recommended option A.**
-- **A (default):** fall through to the terminal block. That block opens the lobby screen, then shows the version message with Reload, the same as a mid-match mismatch.
-- **B:** stay on Setup and show the message in Setup's notice line, with no Reload button.
+**R2. Silent rejoin on page load hits `VERSION_MISMATCH` (TASK-22 #4). Owner: 1A.**
+- Fall through to the terminal block. That block opens the lobby screen, then shows the version message with Reload, the same as a mid-match mismatch.
 
-**R3. Editor hint bar below 900 px (TASK-20 #4). Owner question 2; recommended option A.**
-- **A (default):** below 900 px a short key list shows in place of the full one. The full list stays in the tooltip.
+**R3. Editor hint bar below 900 px (TASK-20 #4). Owner: 2A.**
+- Below 900 px a short key list shows in place of the full one. The full list stays in the tooltip.
   - It is done with two spans and a CSS media query, so it follows window resizes with no JS.
   - Short copy:
     - fly: `'1–7 Tools · WASD Fly · Space/Shift Up/Down · LMB Break · RMB Place · V Orbit · Esc Cursor · Ctrl+Z Undo'`
     - fort tool: `'LMB Place · 8 Keep · 9 Slot · 0 Bridge · M Mirror · RMB Orbit · Ctrl+Z Undo'`
     - default: `'1–7 Tools · LMB Sculpt · RMB Orbit · WASD Pan · Wheel Zoom · V Fly · Ctrl+Z Undo'`
-- **B:** below 900 px the bar grows to three lines, CSS only. A very narrow window can still clip the tail.
 
 **R4. Over-cap roster label (TASK-12 #4).**
 - **The label:** `+ Roster (n/cap)` and `Done (n/cap)` show `Math.min(n, cap)`. This applies in both overlays. The existing over-cap note already says who sits out.
@@ -101,7 +99,7 @@ This is the last piece of the 8-feature roadmap.
 **R5. Where the new Setup messages show (TASK-19 #1, #2).**
 - They use Setup's existing notice line, `showCustomMapNotice(message, isError)`, which has `role=status`.
 - **Copy:**
-  - a failed or rejected country delete: the library's error text if any, else `'Delete failed.'` (isError true);
+  - a failed or rejected country delete: `'Delete failed.'` (isError true). `CountryLibrary.remove` returns only `{ ok: boolean }`, so there is no server text to show;
   - saved while the team is full: `'Saved to your library, but the team is full.'` (isError false).
 
 **R6. Items closed with no code change.** Each gets one line in the backlog final summary.
@@ -138,12 +136,12 @@ This is the last piece of the 8-feature roadmap.
   5. ssh: daemon-reload, enable, restart, the Apache vhost include, configtest, reload and the health loop. Keep this block unchanged.
 
   Keep `set -e` in both ssh blocks and keep the `=== n/6` banners, renumbering their text if needed. Add one comment line: `# dist goes last: the running server keeps its build id in memory, so new pages must not arrive before the restart.`
-- [ ] **Step 2: Make the smoke test send the build id and fail on any error reply.** In the `node --input-type=module -e` block:
-  - read `dist/build-id.txt`, trimmed, with `node:fs`;
-  - send it as `buildId` on `create_room`;
-  - on `msg.type === 'error'`, print `Live WSS refused: <code> <message>` to stderr and `process.exit(1)`.
-
-  Before the block, add a shell guard: if `dist/build-id.txt` is missing, print an error and exit 1. A build that made no id is broken.
+- [ ] **Step 2: Make the smoke test send the build id and fail on any error reply.**
+  - Before the block, add a shell guard: if `dist/build-id.txt` is missing, print an error and exit 1. A build that made no id is broken.
+  - Then `BUILD_ID="$(cat dist/build-id.txt)"`, interpolated into the script as `'${BUILD_ID}'`, the same way it already uses `${WS_URL}`.
+  - In the `node --input-type=module -e` block:
+    - send it as `buildId` on `create_room`;
+    - on `msg.type === 'error'`, print `Live WSS refused: <code> <message>` to stderr and `process.exit(1)`.
 - [ ] **Step 3: Verify.**
   - Run `bash -n deploy.sh`. Expected: no output.
   - If `shellcheck` is installed, run `shellcheck -S warning deploy.sh`. Expected: no new warnings compared with `git show HEAD:deploy.sh | shellcheck -S warning -`.
@@ -171,7 +169,7 @@ This is the last piece of the 8-feature roadmap.
   - **`a team name with control characters doesn't linger`:**
     - Type `'Te\u0001am'` and fire `change`. The patch name is `'Team'`.
     - Then type `'Alpha\t'` on a slot named `'Alpha'` and fire `change`. No patch is sent, and after the next render the box shows `'Alpha'`.
-  - **`the team-name box keeps focus across re-renders`:** copy the ball-name focus test at ~809. The focus key is `team-name-<teamIndex>`. Use whatever key the code sets, and read it first.
+  - **`the team-name box keeps focus across re-renders`:** copy the ball-name focus test at ~809. The box already sets `dataset.focusKey = team-name-<teamIndex>` (~1772), so this is **(pins)**.
   - **`Roster and Names toggles report aria-expanded`:** the attribute is `'false'`, then `'true'` after a click.
   - **`preview and ball-name labels name the team`:**
     - The ▶ buttons are labelled `Preview victory sound for <team>` and `Preview loser sound for <team>`.
@@ -208,11 +206,11 @@ This is the last piece of the 8-feature roadmap.
 
 - [ ] **Step 1: Write the failing tests** in `tests/ui/ui-overlays.test.ts`, reusing the file's Setup helpers (`mk`, `lab`, `flush`, `findAll`) and its `countryLibrary` fake.
   - **`a failed country delete re-arms the button and says why`:**
-    - `remove` resolves to `{ ok: false, error: 'Nope.' }`. After two clicks and a flush:
+    - `remove` resolves to `{ ok: false }`. After two clicks and a flush:
       - the button reads `×` and is enabled;
-      - the notice shows `'Nope.'`;
+      - the notice shows `'Delete failed.'`;
       - the tile is still there.
-    - Then `remove` rejects. The notice shows `'Delete failed.'`.
+    - Then `remove` rejects. The same result, with no unhandled rejection.
   - **`saving a country into a full team says it wasn't added`:**
     - `save` resolves ok while the team is at its cap.
     - The notice shows `'Saved to your library, but the team is full.'`, and `team.nations` is unchanged.
@@ -226,8 +224,8 @@ This is the last piece of the 8-feature roadmap.
 - [ ] **Step 3: Implement.**
   - **Country delete (~1676–1698):** copy the `TeamLibraryMenu` pattern.
     - On confirm: `armTimer = null` and `del.disabled = true`.
-    - Then `lib.remove(id).catch(() => ({ ok: false as const, error: 'Delete failed.' }))`.
-    - On ok, `renderTeams()`. Otherwise `showCustomMapNotice(r.error || 'Delete failed.', true)`.
+    - Then `lib.remove(id).catch(() => ({ ok: false }))`.
+    - On ok, `renderTeams()`. Otherwise `showCustomMapNotice('Delete failed.', true)`.
     - In `finally`, reset the text, aria and `disabled`.
   - **Country editor `onDone` (~1719):** when there is no room, call `showCustomMapNotice('Saved to your library, but the team is full.')`.
   - **Team library status (~1833–1912):**
@@ -313,8 +311,8 @@ This is the last piece of the 8-feature roadmap.
 - [ ] **Step 2: Run it.** Expected: PASS.
 - [ ] **Step 3: Implement the `main.ts` changes**, none of which have unit tests (R6):
   - **Silent rejoin (~2541), per R2:**
-    - A: when `code === 'VERSION_MISMATCH'`, clear `silentAutoRejoinInFlight` and don't return. In the terminal block, call `openLobbyMode(null, null)` when `appMode === 'match' || code === 'VERSION_MISMATCH'`, before `setConnectionStatus(message, true, true)`.
-    - B: keep the return, and call `setupOverlay.showCustomMapNotice(message, true)` before it.
+    - When `code === 'VERSION_MISMATCH'`, clear `silentAutoRejoinInFlight` and don't return.
+    - In the terminal block, call `openLobbyMode(null, null)` when `appMode === 'match' || code === 'VERSION_MISMATCH'`, before `setConnectionStatus(message, true, true)`.
     - Check that `openLobbyMode` clears the status before the message is set, not after.
   - **`refreshLibraryFor` (~937–950):** `Promise.all([countryLibrary.refresh(), teamLibrary.refresh()])`, then one `refreshTeamLibrary()` when the mode still matches.
   - **`dropEditorSession` (~1454):** add `editorReturnView = null`.
@@ -379,14 +377,14 @@ This is the last piece of the 8-feature roadmap.
   - `tests/ui/editor-keys.test.ts`
   - `tests/sim/physics.test.ts`
 
-**Interfaces:** Produces `editorControlsHintShort(fly: boolean, isFortTool?: boolean): string` in `editorKeys.ts` (R3 A). Under R3 B there is no new function.
+**Interfaces:** Produces `editorControlsHintShort(fly: boolean, isFortTool?: boolean): string` in `editorKeys.ts` (R3).
 
 - [ ] **Step 1: Write the failing tests.**
   - **`a failed undo keeps its history entry`**, and the redo mirror (voxel-editor):
-    - Push an entry whose snapshot can't decode (a `voxelsRle` of the wrong length) via the public `history`.
-    - `undo()` returns `applied: false`, and `undoCount` is unchanged.
-    - The same for redo.
-  - **`the short hint keeps the main keys`** (editor-keys, R3 A): for each mode, `editorControlsHintShort` equals the R3 copy, and it is shorter than `editorControlsHint`.
+    - The stacks are private, so go through `history.pushSnapshot(before, after)`. A snapshot "can't decode" when its `voxelsRle` decodes to the wrong length, so `decodeVoxelsRle` returns null.
+    - **Undo:** `pushSnapshot(corrupt, good)`. Then `undo()` returns `applied: false`, `undoCount` is unchanged and `redoCount` is 0.
+    - **Redo:** `pushSnapshot(good, corrupt)`, then `undo()`, which applies `good` and succeeds. Then `redo()` returns `applied: false` and `redoCount` is still 1.
+  - **`the short hint keeps the main keys`** (editor-keys, R3): for each mode, `editorControlsHintShort` equals the R3 copy, and it is shorter than `editorControlsHint`.
   - **`the hint bar holds both lists and the full one as a tooltip`** (editor-overlay, ~333): `.editor-controls-hint` has a `title` equal to the full hint. Its `.hint-full` child shows the full text and its `.hint-short` child shows the short text.
   - **`isEditableVoxelCoord rejects the border and out-of-range coordinates`** (voxel-editor). **(pins)**
   - **`the damage budget spends the requested damage`** (physics): a unit at hp 5, a point-blank blast of 40, and `remainingDamage = { [id]: 40 }`. Then `hits[0].damage === 5` and `remainingDamage[id] === 0`. **(pins)**
@@ -397,7 +395,7 @@ This is the last piece of the 8-feature roadmap.
   - **The R3 hint:**
     - add `editorControlsHintShort`;
     - `EditorOverlay` renders two spans (`.hint-full`, `.hint-short`) at both hint sites (~1164, ~1246);
-    - in CSS, `.hint-short{display:none}` and `@media (max-width: 900px){.editor-controls-hint .hint-full{display:none}.editor-controls-hint .hint-short{display:inline}}`.
+    - in CSS, `.editor-controls-hint .hint-short{display:none}` and `@media (max-width: 900px){.editor-controls-hint .hint-full{display:none}.editor-controls-hint .hint-short{display:inline}}`.
   - **Cleanup:**
     - delete the dead `ISLAND_SHAPES` alias (EditorOverlay ~127);
     - move `cpuRolloutsPerTick` below the constant block in CpuPlanner (~125–131), with no logic change.

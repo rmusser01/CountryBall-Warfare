@@ -1164,6 +1164,13 @@ export class SetupOverlay {
     }
   }
 
+  /** Team-card status line when the card has one, else the custom-maps notice. */
+  private teamNotice(team: TeamConfig, text: string, isError = false): void {
+    const el = this.libraryStatusEl.get(team);
+    if (el) el.textContent = text;
+    else this.showCustomMapNotice(text, isError);
+  }
+
   showCustomMapNotice(message: string, isError = false): void {
     this.clearCustomMapNoticeTimer();
     this.customMapNoticeEl.textContent = message;
@@ -1704,7 +1711,7 @@ export class SetupOverlay {
           .catch(() => ({ ok: false }))
           .then((r) => {
             if (r.ok) this.renderTeams();
-            else this.showCustomMapNotice('Delete failed.', true);
+            else this.teamNotice(team, 'Country delete failed.', true);
           })
           .finally(() => {
             del.textContent = '×';
@@ -1736,17 +1743,17 @@ export class SetupOverlay {
             onDone: (savedId) => {
               if (this.countryEditor !== ed) return;
               this.countryEditor = null;
+              let full = false;
               if (savedId) {
                 const t = ed.team;
                 const room = teamSizeCap(this.teams.length) - t.nations.length;
                 if (room > 0) {
                   t.nations.push(customNationId(savedId));
                   if (t.ballNames) t.ballNames.push('');
-                } else {
-                  this.showCustomMapNotice('Saved to your library, but the team is full.');
-                }
+                } else full = true;
               }
               this.renderTeams();
+              if (full) this.teamNotice(ed.team, 'Saved to your library, but the team is full.');
             },
           }),
         };

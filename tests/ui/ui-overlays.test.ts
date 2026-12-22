@@ -681,7 +681,7 @@ describe('UI Overlays (Task 10)', () => {
     describe('custom countries', () => {
       const FLAGA = 'a'.repeat(64) + '.png';
       const country = (n: string) => ({ name: n, flag: FLAGA, accessory: 'fez' as const, quips: {} });
-      const mk = (online = true) => {
+      const mk = (online = true, withTeamLib = false) => {
         const parent = new FakeElement('div');
         const items = [
           { id: 'k1', nationId: 'c_k1', country: country('Kappa') },
@@ -702,6 +702,16 @@ describe('UI Overlays (Task 10)', () => {
           onPreviewChange: vi.fn(),
           onStartMatch: vi.fn(),
           countryLibrary,
+          ...(withTeamLib
+            ? {
+                teamLibrary: {
+                  online: () => true,
+                  list: () => [],
+                  save: vi.fn(async () => ({ ok: true as const, id: 't' })),
+                  remove: vi.fn(async () => ({ ok: true as const })),
+                },
+              }
+            : {}),
           media: { canRecord: false, uploadPicture, uploadClip: vi.fn(), record: vi.fn() },
         });
         parent.findAll((el) => el.classList.contains('roster-add-toggle'))[0].click();
@@ -750,7 +760,7 @@ describe('UI Overlays (Task 10)', () => {
           await flush();
           expect(del.textContent).toBe('\u00d7');
           expect(del.disabled).toBe(false);
-          expect(notice().textContent).toBe('Delete failed.');
+          expect(notice().textContent).toBe('Country delete failed.');
           expect(parent.find((el) => el.dataset.nationId === 'c_k1')).toBeDefined();
         }
         expect(countryLibrary.remove).toHaveBeenCalledTimes(2);
@@ -775,6 +785,36 @@ describe('UI Overlays (Task 10)', () => {
         expect(parent.find((el) => el.classList.contains('custom-map-notice'))!.textContent).toBe(
           'Saved to your library, but the team is full.',
         );
+      });
+
+      it('with a team library, a failed country delete says so on the team card', async () => {
+        const { parent, countryLibrary } = mk(true, true);
+        countryLibrary.remove.mockResolvedValueOnce({ ok: false });
+        lab(parent, 'Delete country Kappa')[0].click();
+        lab(parent, 'Confirm delete country Kappa')[0].click();
+        await flush();
+        const status = () => parent.findAll((el) => el.classList.contains('team-library-status'))[0];
+        expect(status().textContent).toBe('Country delete failed.');
+        expect(parent.find((el) => el.classList.contains('custom-map-notice'))!.textContent).toBe('');
+      });
+
+      it('with a team library, saving into a full team says so on the team card, and it clears on the next re-render', async () => {
+        const { parent, setup } = mk(true, true);
+        for (let i = 0; i < 6; i++) parent.find((el) => el.dataset.nationId === 'poland')!.click();
+        parent.find((el) => el.classList.contains('nation-pick-new'))!.click();
+        const name = lab(parent, 'Country name')[0];
+        name.value = 'Mu';
+        name.dispatch('input');
+        const file = lab(parent, 'Flag picture')[0];
+        file.files = [{ text: async () => '' }];
+        file.dispatch('change');
+        await flush();
+        lab(parent, 'Save country')[0].click();
+        await flush();
+        const status = () => parent.findAll((el) => el.classList.contains('team-library-status'))[0];
+        expect(status().textContent).toBe('Saved to your library, but the team is full.');
+        setup.refreshTeamLibrary();
+        expect(status().textContent).toBe('');
       });
 
       it('New country is disabled offline', () => {

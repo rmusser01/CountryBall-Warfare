@@ -182,4 +182,20 @@ describe('VoxelGrid', () => {
     expect(grid.get(12, 63, 18)).toBe(VoxelMaterial.AIR);
     expect(grid.getSurfaceY(12, 18)).toBe(-1);
   });
+
+  it('carveCrater never chars or prunes steel', () => {
+    const run = (mat: VoxelMaterial) => {
+      const g = new VoxelGrid();
+      for (let x = 10; x <= 30; x++) for (let z = 10; z <= 30; z++) g.set(x, 0, z, VoxelMaterial.BEDROCK);
+      // beam on the char rim (d=4.0 from centre, radius 3), and a lone block with one neighbour
+      for (let y = 4; y <= 6; y++) for (let z = 19; z <= 21; z++) g.set(24, y, z, mat);
+      g.set(20, 9, 20, mat);
+      g.set(20, 10, 20, mat);
+      g.carveCrater({ x: 20.5, y: 5.5, z: 20.5 }, 3);
+      return [g.get(24, 5, 20), g.get(20, 10, 20)];
+    };
+    expect(run(VoxelMaterial.STEEL)).toEqual([VoxelMaterial.STEEL, VoxelMaterial.STEEL]);
+    expect(run(VoxelMaterial.ROCK)[0]).toBe(VoxelMaterial.CHARRED);
+    expect(run(VoxelMaterial.ROCK)[1]).toBe(VoxelMaterial.AIR);
+  });
 });

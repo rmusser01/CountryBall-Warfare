@@ -210,7 +210,7 @@ export class VoxelGrid {
             this.writeVoxel(idx, VoxelMaterial.AIR);
             carvedCount++;
             carvedPositions.push({ x: x + 0.5, y: y + 0.5, z: z + 0.5 });
-          } else if (d <= charRadius) {
+          } else if (d <= charRadius && mat !== VoxelMaterial.STEEL) {
             this.writeVoxel(idx, VoxelMaterial.CHARRED);
           }
         }
@@ -243,7 +243,11 @@ export class VoxelGrid {
           for (let x = pruneMinX; x <= pruneMaxX; x++) {
             const idx = this.index(x, y, z);
             const mat = this.data[idx] as VoxelMaterial;
-            if (mat === VoxelMaterial.AIR || mat === VoxelMaterial.BEDROCK) {
+            if (
+              mat === VoxelMaterial.AIR ||
+              mat === VoxelMaterial.BEDROCK ||
+              mat === VoxelMaterial.STEEL
+            ) {
               continue;
             }
             if (isProtectedVoxel && isProtectedVoxel(x, y, z)) {

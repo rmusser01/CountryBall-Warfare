@@ -20,6 +20,7 @@ import {
   MAP_SIZE_PRESETS,
   TEAM_COLORS,
   UNIT_COLLISION_RADIUS,
+  MAX_VOXEL_MATERIAL,
   VoxelMaterial,
   type CustomSpawnPin,
   type FortSlotDef,
@@ -435,5 +436,36 @@ describe('CustomMapFormat hybrid RLE, pure-TS Base64 & VoxelGrid.clone', () => {
         }
       }
     }
+  });
+
+  describe('steel encoding', () => {
+    const R = VoxelMaterial.ROCK;
+    const S = VoxelMaterial.STEEL;
+
+    it('round-trips steel runs of length 1, 17 and 3000 mixed with rock, and 1000 alternating singles', () => {
+      const parts: number[] = [];
+      for (const len of [1, 17, 3000]) {
+        parts.push(...new Array(len).fill(S), R, R, R);
+      }
+      for (let i = 0; i < 1000; i++) parts.push(S, R);
+      const raw = Uint8Array.from(parts);
+      const dec = decodeVoxelsRle(encodeVoxelsRle(raw), raw.length);
+      expect(dec).not.toBeNull();
+      expect(Array.from(dec!)).toEqual(Array.from(raw));
+      const allSteel = new Uint8Array(1000).fill(S);
+      for (let i = 0; i < 1000; i += 2) allSteel[i] = R;
+      expect(Array.from(decodeVoxelsRle(encodeVoxelsRle(allSteel), 1000)!)).toEqual(Array.from(allSteel));
+    });
+
+    it('decodes an encoding made before steel existed', () => {
+      // 3x GRASS (short), 2x AIR (short), 20x ROCK (long), 1x BEDROCK (short)
+      const old = Uint8Array.from([(2 << 3) | 1, (1 << 3) | 0, 0x80 | 3, 19, 0, 7]);
+      const expected = [1, 1, 1, 0, 0, ...new Array(20).fill(3), 7];
+      expect(Array.from(decodeVoxelsRle(old, 26)!)).toEqual(expected);
+    });
+
+    it('rejects material above MAX_VOXEL_MATERIAL', () => {
+      expect(decodeVoxelsRle(Uint8Array.from([0x80 | (MAX_VOXEL_MATERIAL + 1), 0, 0]), 1)).toBeNull();
+    });
   });
 });

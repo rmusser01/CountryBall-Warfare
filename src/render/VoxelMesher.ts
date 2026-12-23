@@ -173,6 +173,7 @@ function buildPalette(colors: Record<Exclude<VoxelMaterial, VoxelMaterial.AIR>, 
     [VoxelMaterial.SNOW]: hexToLinearRgb(colors[VoxelMaterial.SNOW]),
     [VoxelMaterial.CHARRED]: hexToLinearRgb(colors[VoxelMaterial.CHARRED]),
     [VoxelMaterial.BEDROCK]: hexToLinearRgb(colors[VoxelMaterial.BEDROCK]),
+    [VoxelMaterial.STEEL]: hexToLinearRgb(colors[VoxelMaterial.STEEL]),
   };
 }
 
@@ -185,6 +186,7 @@ const BIOME_PALETTES: Record<BiomeId, BiomePalette> = {
     [VoxelMaterial.SNOW]: '#edf4fa',
     [VoxelMaterial.CHARRED]: '#3a3638',
     [VoxelMaterial.BEDROCK]: '#3d4550',
+    [VoxelMaterial.STEEL]: '#8fa3b8',
   }),
   alpine: buildPalette({
     [VoxelMaterial.GRASS]: '#4f8f52',
@@ -194,6 +196,7 @@ const BIOME_PALETTES: Record<BiomeId, BiomePalette> = {
     [VoxelMaterial.SNOW]: '#f2f7fc',
     [VoxelMaterial.CHARRED]: '#34343a',
     [VoxelMaterial.BEDROCK]: '#36404d',
+    [VoxelMaterial.STEEL]: '#8da0b8',
   }),
   desert: buildPalette({
     [VoxelMaterial.GRASS]: '#8fa848',
@@ -203,6 +206,7 @@ const BIOME_PALETTES: Record<BiomeId, BiomePalette> = {
     [VoxelMaterial.SNOW]: '#f2ece1',
     [VoxelMaterial.CHARRED]: '#3c302c',
     [VoxelMaterial.BEDROCK]: '#574336',
+    [VoxelMaterial.STEEL]: '#93a1b0',
   }),
   volcanic: buildPalette({
     [VoxelMaterial.GRASS]: '#5f6b47',
@@ -212,6 +216,7 @@ const BIOME_PALETTES: Record<BiomeId, BiomePalette> = {
     [VoxelMaterial.SNOW]: '#cfd4db',
     [VoxelMaterial.CHARRED]: '#2b272c',
     [VoxelMaterial.BEDROCK]: '#23242a',
+    [VoxelMaterial.STEEL]: '#7d8ea3',
   }),
 };
 

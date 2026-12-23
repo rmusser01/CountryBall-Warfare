@@ -184,6 +184,27 @@ describe('HazardSystem', () => {
     expect(grid.drainDirtyChunks()).toHaveLength(0);
   });
 
+  it('steel does not burn', () => {
+    const grid = new VoxelGrid();
+    fillFlatSurface(grid, 20, 60, 20, 60, 9, VoxelMaterial.GRASS);
+    grid.set(40, 9, 40, VoxelMaterial.STEEL);
+    const hs = new HazardSystem();
+    const { callbacks } = makeCallbacks();
+    hs.fireEmbers.push({
+      id: 'e_steel',
+      ownerTeamIndex: 0,
+      pos: { x: 40.5, y: 10.1, z: 40.5 },
+      vel: { x: 0, y: 0, z: 0 },
+      life: 3.0,
+      maxLife: 3.0,
+      grounded: true,
+      lastScorchedKey: null,
+      burnCooldowns: {},
+    });
+    hs.step(FIXED_DT, grid, [], [], 2, { x: 0, z: 0 }, callbacks);
+    expect(grid.get(40, 9, 40)).toBe(VoxelMaterial.STEEL);
+  });
+
   it('applies gravity and wind to airborne embers, lands on solid terrain, scorches, and expires cleanly', () => {
     const grid = new VoxelGrid();
     fillFlatSurface(grid, 10, 80, 10, 80, 9, VoxelMaterial.GRASS);

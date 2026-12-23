@@ -27,6 +27,7 @@ const MATERIAL_CURSOR_COLORS: Record<VoxelMaterial, { fill: string; wire: string
   [VoxelMaterial.SNOW]: { fill: '#edf4fa', wire: '#ffffff' },
   [VoxelMaterial.CHARRED]: { fill: '#4a4448', wire: '#cbd5e1' },
   [VoxelMaterial.BEDROCK]: { fill: '#525c68', wire: '#cbd5e1' },
+  [VoxelMaterial.STEEL]: { fill: '#8fa3b8', wire: '#e2e8f0' },
 };
 
 interface BrushShapeRig {

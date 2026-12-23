@@ -52,7 +52,11 @@ export enum VoxelMaterial {
   SNOW = 5,
   CHARRED = 6,
   BEDROCK = 7,
+  STEEL = 8,
 }
+
+/** Highest valid voxel material id; decoders reject anything above. */
+export const MAX_VOXEL_MATERIAL = VoxelMaterial.STEEL;
 
 export type ProceduralPreset =
   | 'shattered_archipelago'

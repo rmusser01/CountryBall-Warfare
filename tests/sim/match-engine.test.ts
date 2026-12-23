@@ -6,6 +6,7 @@ import {
   DEATH_ANIM_SECONDS,
   FIXED_DT,
   INITIAL_WATER_LEVEL,
+  isUnderWaterline,
   UNIT_COLLISION_RADIUS,
   UNIT_MAX_HP,
   VoxelMaterial,
@@ -113,6 +114,28 @@ describe('MatchEngine', () => {
       expect(unit.alive).toBe(true);
       expect(unit.pos.y).toBeGreaterThan(engine.waterLevel + UNIT_COLLISION_RADIUS);
     }
+  });
+
+  it('units are created at 0.75 size', () => {
+    const engine = new MatchEngine(makeConfig());
+    const poland = engine.units.find((u) => u.nationId === 'poland')!;
+    expect(poland.capsuleRadius).toBe(0.9);
+    expect(poland.capsuleHeight).toBe(1.8);
+  });
+
+  it('a ball standing on ground one block under the water does not drown', () => {
+    const groundTop = INITIAL_WATER_LEVEL - 1;
+    const engine = new MatchEngine(makeConfig(), makeFlatIslandGrid(groundTop - 1));
+    expect(engine.waterLevel).toBe(INITIAL_WATER_LEVEL);
+    engine.units.forEach((u, i) => {
+      u.pos = { x: 30.5 + i * 8, y: groundTop + UNIT_COLLISION_RADIUS, z: 30.5 };
+      u.vel = { x: 0, y: 0, z: 0 };
+      u.fallStartY = u.pos.y;
+    });
+    stepSeconds(engine, 1);
+    for (const u of engine.units) expect(u.alive, u.id).toBe(true);
+    expect(isUnderWaterline({ x: 0, y: engine.waterLevel - 1.3 + UNIT_COLLISION_RADIUS, z: 0 }, engine.waterLevel)).toBe(true);
+    expect(isUnderWaterline({ x: 0, y: groundTop + UNIT_COLLISION_RADIUS, z: 0 }, engine.waterLevel)).toBe(false);
   });
 
   it('alternates teams on skip, wraps rounds, and triggers Sudden Death with water rise and 1 HP option', () => {

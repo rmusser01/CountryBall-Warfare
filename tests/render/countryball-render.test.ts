@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from 'vitest
 import { assetUrl } from '../../src/net/TeamLibraryFormat';
 import * as THREE from 'three';
 import { ROSTER, getNationDef, registerCustomNations, clearCustomNations } from '../../src/sim/game/Roster';
-import { EyeState, UNIT_COLLISION_RADIUS, UnitState } from '../../src/sim/game/Types';
+import { BALL_SCALE, EyeState, scaleBallSize, UNIT_COLLISION_RADIUS, UnitState } from '../../src/sim/game/Types';
 import {
   getBoxFlagMaterials,
   getFlagPalette,
@@ -426,6 +426,20 @@ describe('CountryballMesh', () => {
     }
   });
 
+  it('a match ball is drawn 0.75 size with its feet on the collision sphere', () => {
+    const mesh = new CountryballMesh('poland', '#ffffff', BALL_SCALE);
+    expect(mesh.root.scale.x).toBe(0.75);
+    const body = mesh.root.getObjectByName('body-group')!;
+    expect(mesh.root.scale.y * -body.position.y).toBeCloseTo(UNIT_COLLISION_RADIUS, 9);
+    mesh.dispose();
+  });
+
+  it('a setup preview ball stays full size', () => {
+    const mesh = new CountryballMesh('poland', '#ffffff');
+    expect(mesh.root.scale.x).toBe(1);
+    mesh.dispose();
+  });
+
   it('constructs all 26 nations, syncs all EyeStates/opacity/alive, and preserves shared flag textures on dispose', () => {
     const toonGrad = getToonGradientMap();
     const gradDisposeSpy = vi.spyOn(toonGrad, 'dispose');
@@ -433,8 +447,11 @@ describe('CountryballMesh', () => {
     const eyeStates: EyeState[] = ['idle', 'aiming', 'panic', 'hurt', 'dead'];
 
     for (const nation of ROSTER) {
-      const mesh = new CountryballMesh(nation.id, '#e63946');
-      const unit = makeUnitState(nation.id);
+      const mesh = new CountryballMesh(nation.id, '#e63946', BALL_SCALE);
+      const unit = makeUnitState(nation.id, {
+        capsuleRadius: scaleBallSize(nation.capsuleRadius),
+        capsuleHeight: scaleBallSize(nation.capsuleHeight),
+      });
 
       // Verify special canon elements
       if (nation.id === 'israel') {
@@ -453,24 +470,25 @@ describe('CountryballMesh', () => {
         expect(mesh.root.visible).toBe(true);
       }
 
-      // Active diamond toggles cleanly and stays >= 1.6 voxels above nameplate sprite
+      // Active diamond toggles cleanly and stays >= 1.6 voxels above nameplate sprite (world units)
       mesh.sync(unit, true, 0, 1.0);
       const activeIndicator = mesh.root.getObjectByName('active-diamond-indicator');
       expect(activeIndicator?.visible).toBe(true);
-      const nameplateLocalY = nation.capsuleHeight - UNIT_COLLISION_RADIUS + 1.15;
-      expect(activeIndicator!.position.y - nameplateLocalY).toBeGreaterThanOrEqual(1.6);
-      const unlifted = activeIndicator!.position.y;
+      const diamondWorldY = () => mesh.root.scale.y * activeIndicator!.position.y;
+      const nameplateWorldY = unit.capsuleHeight - UNIT_COLLISION_RADIUS + 1.15;
+      expect(diamondWorldY() - nameplateWorldY).toBeGreaterThanOrEqual(1.6);
+      const unlifted = diamondWorldY();
       mesh.setIndicatorLift(1.8 * (2.4 - 1));
       mesh.sync(unit, true, 0, 1.0);
-      expect(activeIndicator!.position.y - unlifted).toBeCloseTo(1.8 * 1.4, 5);
+      expect(diamondWorldY() - unlifted).toBeCloseTo(1.8 * 1.4, 5);
       mesh.setIndicatorLift(0);
       mesh.sync(unit, false, 1.6, 1.0);
       expect(activeIndicator?.visible).toBe(false);
 
-      // Feet ground ring aligned with UNIT_COLLISION_RADIUS
+      // Feet ground ring aligned with UNIT_COLLISION_RADIUS (world units)
       const ring = mesh.root.getObjectByName('team-ground-ring');
       expect(ring).toBeDefined();
-      expect(ring!.position.y).toBeCloseTo(-UNIT_COLLISION_RADIUS + 0.06, 5);
+      expect(mesh.root.scale.y * ring!.position.y).toBeCloseTo(-UNIT_COLLISION_RADIUS + 0.06 * BALL_SCALE, 5);
 
       // Hides cleanly when !unit.alive
       mesh.sync({ ...unit, alive: false }, false, 2.0, 1.0);

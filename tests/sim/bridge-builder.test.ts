@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
+  scaleBallSize,
   FIXED_DT,
   UNIT_COLLISION_RADIUS,
   VoxelMaterial,
@@ -42,8 +43,8 @@ function makeUnit(overrides: Partial<UnitState> = {}): UnitState {
     fallStartY: pos.y,
     eyeState: 'idle',
     hurtTimer: 0,
-    capsuleRadius: 1.2,
-    capsuleHeight: 2.4,
+    capsuleRadius: scaleBallSize(1.2),
+    capsuleHeight: scaleBallSize(2.4),
     ...overrides,
   };
 }
@@ -75,7 +76,7 @@ describe('BridgeBuilder', () => {
       wall: 'Blast Wall',
     });
     expect(BRIDGE_UNIT_CLEARANCE).toBeCloseTo(UNIT_COLLISION_RADIUS + 0.6, 5);
-    expect(BRIDGE_UNIT_CLEARANCE).toBeCloseTo(1.8, 5);
+    expect(BRIDGE_UNIT_CLEARANCE).toBeCloseTo(1.5, 5);
   });
 
   it('computes exact flat, ramp, and wall footprints and deduplicates rotated voxels', () => {
@@ -229,8 +230,8 @@ describe('BridgeBuilder', () => {
     );
     expect(explored.valid).toBe(true);
 
-    // Rejects burying an alive unit (< 1.8v from voxel center)
-    const aliveNear = makeUnit({ id: 'near', pos: { x: 40.5, y: 13.8, z: 40.5 } }); // dist to (40.5, 12.5, 40.5) = 1.3 < 1.8
+    // Rejects burying an alive unit (< 1.5v from voxel center)
+    const aliveNear = makeUnit({ id: 'near', pos: { x: 40.5, y: 13.8, z: 40.5 } }); // dist to (40.5, 12.5, 40.5) = 1.3 < 1.5
     const buried = validateBridgePlacement(
       { x: 40, y: 12, z: 40 },
       0,
@@ -245,7 +246,7 @@ describe('BridgeBuilder', () => {
 
     // Allows dead unit at same spot or alive unit cleanly outside clearance
     const deadNear = makeUnit({ id: 'dead', alive: false, pos: { x: 40.5, y: 12.5, z: 40.5 } });
-    const aliveClear = makeUnit({ id: 'clear', pos: { x: 40.5, y: 14.5, z: 40.5 } }); // dist = 2.0 > 1.8
+    const aliveClear = makeUnit({ id: 'clear', pos: { x: 40.5, y: 14.5, z: 40.5 } }); // dist = 2.0 > 1.5
     const cleared = validateBridgePlacement(
       { x: 40, y: 12, z: 40 },
       0,
@@ -333,17 +334,18 @@ describe('Low-G & Frozen physics/damage hooks', () => {
     expect(lowGUnit.grounded).toBe(true);
 
     // 14v drop: deals 12 damage at 1.0G, but 0 damage at 0.48G (14 * 0.48 = 6.72 <= 9)
+    const dropY = 24 + UNIT_COLLISION_RADIUS;
     const normalDrop = makeUnit({
       id: 'norm-drop',
-      pos: { x: 35.5, y: 25.2, z: 40.5 },
+      pos: { x: 35.5, y: dropY, z: 40.5 },
       grounded: false,
-      fallStartY: 25.2,
+      fallStartY: dropY,
     });
     const lunarDrop = makeUnit({
       id: 'lunar-drop',
-      pos: { x: 45.5, y: 25.2, z: 40.5 },
+      pos: { x: 45.5, y: dropY, z: 40.5 },
       grounded: false,
-      fallStartY: 25.2,
+      fallStartY: dropY,
     });
 
     for (let i = 0; i < 180; i++) {

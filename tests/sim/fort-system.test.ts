@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  scaleBallSize,
   FIXED_DT,
   INITIAL_WATER_LEVEL,
   UNIT_COLLISION_RADIUS,
@@ -66,8 +67,8 @@ function makeUnit(partial: Partial<UnitState> & { id: string; teamIndex: number 
     fallStartY: pos.y,
     eyeState: 'idle',
     hurtTimer: 0,
-    capsuleRadius: 1.2,
-    capsuleHeight: 2.4,
+    capsuleRadius: scaleBallSize(1.2),
+    capsuleHeight: scaleBallSize(2.4),
     ...partial,
   };
 }

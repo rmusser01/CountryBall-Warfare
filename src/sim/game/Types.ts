@@ -7,7 +7,9 @@ export const GRID_Y = 64;
 export const GRID_Z = 128;
 export const CHUNK_SIZE = 16;
 export const INITIAL_WATER_LEVEL = 6.0;
-export const UNIT_COLLISION_RADIUS = 1.2;
+/** Match balls are drawn and collide at this fraction of their nation's model size. */
+export const BALL_SCALE = 0.75;
+export const UNIT_COLLISION_RADIUS = 0.9; // 1.2 × BALL_SCALE
 export const UNIT_START_HP = 100;
 /** Turn end waits this long for the death animation; fixed under fog so timing never leaks hidden deaths. */
 export const DEATH_ANIM_SECONDS = 2.0;
@@ -29,6 +31,16 @@ export interface Vec3 {
   x: number;
   y: number;
   z: number;
+}
+
+/** A nation size at match scale, rounded to 3 decimals (1.2 × 0.75 is 0.8999… in floats). */
+export function scaleBallSize(v: number): number {
+  return Math.round(v * BALL_SCALE * 1000) / 1000;
+}
+
+/** Drowning keeps the full-size waterline: 1.2 above the feet, so shallows play as before. */
+export function isUnderWaterline(pos: Vec3, waterLevel: number): boolean {
+  return pos.y - UNIT_COLLISION_RADIUS + 1.2 < waterLevel;
 }
 
 export enum VoxelMaterial {

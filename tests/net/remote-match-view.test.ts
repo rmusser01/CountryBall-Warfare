@@ -24,6 +24,7 @@ import {
   AIM_PITCH_MIN,
   DEFAULT_ISLAND_PRESET,
   FIXED_DT,
+  UNIT_COLLISION_RADIUS,
   VoxelMaterial,
   type CrateState,
   type DisasterState,
@@ -718,7 +719,7 @@ describe('RemoteMatchView', () => {
     // Valid explored flat ground (surface at y=12 -> landing y=13)
     const ok = view.validateTeleportTarget({ x: 20.3, y: 13.0, z: 20.7 }, { x: 0, y: 1, z: 0 }, 0);
     expect(ok.valid).toBe(true);
-    expect(ok.landingPos).toEqual({ x: 20.5, y: 14.2, z: 20.5 });
+    expect(ok.landingPos).toEqual({ x: 20.5, y: 13 + UNIT_COLLISION_RADIUS, z: 20.5 });
 
     // Reject steep wall normal
     const steep = view.validateTeleportTarget({ x: 20.3, y: 13.0, z: 20.7 }, { x: 1, y: 0, z: 0 }, 0);

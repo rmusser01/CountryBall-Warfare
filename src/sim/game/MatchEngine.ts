@@ -27,6 +27,8 @@ import {
   FIXED_DT,
   getMapSizePreset,
   INITIAL_WATER_LEVEL,
+  isUnderWaterline,
+  scaleBallSize,
   UNIT_COLLISION_RADIUS,
   UNIT_MAX_HP,
   UNIT_START_HP,
@@ -917,8 +919,8 @@ export class MatchEngine implements MatchView {
         fallStartY: pos.y,
         eyeState: 'idle',
         hurtTimer: 0,
-        capsuleRadius: nation.capsuleRadius,
-        capsuleHeight: nation.capsuleHeight,
+        capsuleRadius: scaleBallSize(nation.capsuleRadius),
+        capsuleHeight: scaleBallSize(nation.capsuleHeight),
       });
     }
   }
@@ -1548,7 +1550,7 @@ export class MatchEngine implements MatchView {
     // Simultaneous drowning check across all alive units
     for (const unit of this.units) {
       if (!unit.alive) continue;
-      if (unit.pos.y < this.waterLevel) {
+      if (isUnderWaterline(unit.pos, this.waterLevel)) {
         this.drownUnit(unit);
       }
     }
@@ -2869,7 +2871,7 @@ export class MatchEngine implements MatchView {
     this.checkCratePickups();
     const mineTriggered = this.stepMines(dt, true);
 
-    if (active.pos.y < this.waterLevel) {
+    if (isUnderWaterline(active.pos, this.waterLevel)) {
       this.activeTool = null;
       this.drownUnit(active);
       this.enterResolving();

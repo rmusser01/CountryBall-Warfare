@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 import {
+  scaleBallSize,
   FIXED_DT,
   GRID_X,
   GRID_Z,
@@ -49,8 +50,8 @@ function makeUnit(overrides: Partial<UnitState> = {}): UnitState {
     fallStartY: pos.y,
     eyeState: 'idle',
     hurtTimer: 0,
-    capsuleRadius: 1.2,
-    capsuleHeight: 2.4,
+    capsuleRadius: scaleBallSize(1.2),
+    capsuleHeight: scaleBallSize(2.4),
     ...overrides,
   };
 }
@@ -132,10 +133,12 @@ describe('VoxelRaycast', () => {
   });
 
   it('computes distanceToUnitCapsule and raycastUnits accurately including tall and squat shapes', () => {
-    const normal = makeUnit({ id: 'poland', pos: { x: 20, y: 11.2, z: 20 }, capsuleRadius: 1.2, capsuleHeight: 2.4 });
-    const tall = makeUnit({ id: 'reichtangle', pos: { x: 30, y: 11.2, z: 20 }, capsuleRadius: 1.2, capsuleHeight: 3.2 });
-    const squat = makeUnit({ id: 'kazakhstan', pos: { x: 40, y: 11.2, z: 20 }, capsuleRadius: 1.5, capsuleHeight: 2.0 });
-    const dead = makeUnit({ id: 'dead', pos: { x: 15, y: 11.2, z: 20 }, alive: false });
+    // Feet at y = 10 for every shape
+    const y = 10 + UNIT_COLLISION_RADIUS;
+    const normal = makeUnit({ id: 'poland', pos: { x: 20, y, z: 20 }, capsuleRadius: 1.2, capsuleHeight: 2.4 });
+    const tall = makeUnit({ id: 'reichtangle', pos: { x: 30, y, z: 20 }, capsuleRadius: 1.2, capsuleHeight: 3.2 });
+    const squat = makeUnit({ id: 'kazakhstan', pos: { x: 40, y, z: 20 }, capsuleRadius: 1.5, capsuleHeight: 2.0 });
+    const dead = makeUnit({ id: 'dead', pos: { x: 15, y, z: 20 }, alive: false });
 
     // Inside capsule -> 0
     expect(distanceToUnitCapsule({ x: 20, y: 11.2, z: 20 }, normal)).toBe(0);
@@ -235,12 +238,12 @@ describe('PhysicsStepper', () => {
     const grid = new VoxelGrid();
     fillFlatFloor(grid, 30, 50, 35, 45, 9);
 
-    // Drop from y = 25.2 onto floor top y = 10 (center 11.2) => fallDist = 14.0
+    // Drop from feet y = 24 onto floor top y = 10 => fallDist = 14.0
     // Expected damage: min(35, floor((14 - 9) * 2.5)) = floor(12.5) = 12
     const dropper = makeUnit({
-      pos: { x: 40.5, y: 25.2, z: 40.5 },
+      pos: { x: 40.5, y: 24 + UNIT_COLLISION_RADIUS, z: 40.5 },
       grounded: false,
-      fallStartY: 25.2,
+      fallStartY: 24 + UNIT_COLLISION_RADIUS,
     });
 
     let totalFallDamage = 0;
@@ -260,9 +263,9 @@ describe('PhysicsStepper', () => {
 
     // Short drop of 8 voxels should deal 0 fall damage
     const shortDrop = makeUnit({
-      pos: { x: 40.5, y: 19.2, z: 40.5 },
+      pos: { x: 40.5, y: 18 + UNIT_COLLISION_RADIUS, z: 40.5 },
       grounded: false,
-      fallStartY: 19.2,
+      fallStartY: 18 + UNIT_COLLISION_RADIUS,
     });
     for (let i = 0; i < 90; i++) {
       const res = stepUnitMovement(grid, shortDrop, { x: 0, z: 0 }, false, 4, FIXED_DT);

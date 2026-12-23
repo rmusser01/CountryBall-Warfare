@@ -1,6 +1,7 @@
 import {
   GRID_X,
   GRID_Z,
+  isUnderWaterline,
   UNIT_COLLISION_RADIUS,
   type ProjectileState,
   type UnitState,
@@ -375,7 +376,7 @@ export function stepUnitMovement(
     }
 
     // Check drowning / board bounds inside substep
-    if (unit.pos.y < waterLevel || isOutOfBoard(unit.pos, grid)) {
+    if (isUnderWaterline(unit.pos, waterLevel) || isOutOfBoard(unit.pos, grid)) {
       unit.hp = 0;
       unit.alive = false;
       unit.settled = true;

@@ -7,6 +7,7 @@ import {
 } from '../../src/sim/ai/CpuPlanner';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
+  BALL_SCALE,
   FIXED_DT,
   UNIT_COLLISION_RADIUS,
   VoxelMaterial,
@@ -324,10 +325,10 @@ describe('CpuPlanner', () => {
     const active = engine.getActiveUnit()!;
     const ally = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex)!;
     const enemies = engine.units.filter((u) => u.alive && u.teamIndex !== active.teamIndex);
-    // Position all units explicitly so enemy[0] is point-blank (2.2 voxels away)
+    // Position all units explicitly so enemy[0] is point-blank (2.2 voxels away at full ball size)
     active.pos = { x: 50.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
     ally.pos = { x: 28.5, y: 17 + UNIT_COLLISION_RADIUS, z: 30.5 };
-    enemies[0].pos = { x: 52.7, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies[0].pos = { x: 50.5 + 2.2 * BALL_SCALE, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
     enemies[1].pos = { x: 88.5, y: 17 + UNIT_COLLISION_RADIUS, z: 88.5 };
     engine.teams[active.teamIndex].ammo.double_damage = 0;
 

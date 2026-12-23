@@ -1311,5 +1311,34 @@ describe('EditorHistory failed apply and editable bounds', () => {
     expect(s.isEditableVoxelCoord(5, g.sizeY - 2, 5)).toBe(false);
     expect(s.isEditableVoxelCoord(5, 5, -3)).toBe(false);
   });
+
+  describe('EditorHistory byte budget', () => {
+    // 50 indices (200 B) + two 100 B arrays = 400 B per step
+    const push = (h: EditorHistory) =>
+      h.pushVoxels(Uint32Array.from({ length: 50 }, (_, i) => i), new Uint8Array(100), new Uint8Array(100));
+    const state = () => {
+      const s = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
+      return { grid: s.grid, spawns: [], waterLevel: s.waterLevel, biome: s.biome, mapSize: s.mapSize };
+    };
+
+    it('history drops the oldest steps past the byte budget', () => {
+      const h = new EditorHistory(40, 1000);
+      push(h);
+      push(h);
+      push(h);
+      expect(h.undoCount).toBe(2);
+      const st = state();
+      expect(h.undo(st).applied).toBe(true);
+      expect(h.undo(st).applied).toBe(true);
+      expect(h.canUndo).toBe(false);
+    });
+
+    it('one step bigger than the budget is still undoable', () => {
+      const h = new EditorHistory(40, 100);
+      push(h);
+      expect(h.undoCount).toBe(1);
+      expect(h.undo(state()).applied).toBe(true);
+    });
+  });
 });
 

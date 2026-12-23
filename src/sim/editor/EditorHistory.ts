@@ -149,6 +149,14 @@ function applySnapshot(
   };
 }
 
+export const HISTORY_BYTE_BUDGET = 64 * 1024 * 1024;
+
+function entryBytes(e: HistoryEntry): number {
+  if (e.kind === 'voxels') return e.indices.byteLength + e.before.byteLength + e.after.byteLength;
+  if (e.kind === 'snapshot') return e.before.voxelsRle.byteLength + e.after.voxelsRle.byteLength;
+  return 0;
+}
+
 /**
  * Bounded FIFO undo/redo history stack supporting sparse voxel deltas, spawn lists,
  * water level commits, and hybrid-RLE full-grid snapshots for undoable template wipes.
@@ -158,8 +166,11 @@ export class EditorHistory {
   private readonly undoStack: HistoryEntry[] = [];
   private readonly redoStack: HistoryEntry[] = [];
 
-  constructor(maxEntries = 40) {
+  readonly byteBudget: number;
+
+  constructor(maxEntries = 40, byteBudget = HISTORY_BYTE_BUDGET) {
     this.maxEntries = Math.max(1, Math.floor(maxEntries));
+    this.byteBudget = byteBudget;
   }
 
   get canUndo(): boolean {
@@ -194,6 +205,12 @@ export class EditorHistory {
     this.undoStack.push(entry);
     while (this.undoStack.length > this.maxEntries) {
       this.undoStack.shift();
+    }
+    // The newest step always stays undoable, even if it alone exceeds the budget.
+    let total = 0;
+    for (const e of this.undoStack) total += entryBytes(e);
+    while (total > this.byteBudget && this.undoStack.length > 1) {
+      total -= entryBytes(this.undoStack.shift()!);
     }
   }
 
@@ -232,7 +249,7 @@ export class EditorHistory {
     });
   }
 
-  // ponytail: one step holds two RLE grids (~0.1-0.3 MB on Large, ~25 MB worst case), no dedupe
+  // One step holds two RLE grids (~0.1-0.3 MB on Large, ~25 MB worst case), no dedupe; the 64 MiB byte budget and the 40-step cap bound the total.
   pushSnapshot(before: EditorSnapshot, after: EditorSnapshot): void {
     this.pushEntry({
       kind: 'snapshot',

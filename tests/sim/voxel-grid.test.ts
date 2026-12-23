@@ -1,4 +1,8 @@
 import { describe, it, expect } from 'vitest';
+import { createRng } from '../../src/sim/voxel/Prng';
+import { HazardSystem } from '../../src/sim/game/HazardSystem';
+import { computeBridgeVoxels, stampBridgeVoxels } from '../../src/sim/game/BridgeBuilder';
+import { FIXED_DT } from '../../src/sim/game/Types';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 import { CHUNK_SIZE, GRID_X, GRID_Y, GRID_Z, VoxelMaterial } from '../../src/sim/game/Types';
 
@@ -197,5 +201,59 @@ describe('VoxelGrid', () => {
     expect(run(VoxelMaterial.STEEL)).toEqual([VoxelMaterial.STEEL, VoxelMaterial.STEEL]);
     expect(run(VoxelMaterial.ROCK)[0]).toBe(VoxelMaterial.CHARRED);
     expect(run(VoxelMaterial.ROCK)[1]).toBe(VoxelMaterial.AIR);
+  });
+
+  describe('strip grids', () => {
+    const makeStrip = () => new VoxelGrid(32, 16, 8, { strip: true });
+    const fillRock = (g: VoxelGrid) => {
+      for (let x = 0; x < 32; x++) for (let y = 1; y < 14; y++) g.set(x, y, 0, VoxelMaterial.ROCK);
+    };
+    const slice = (g: VoxelGrid, z: number) => {
+      const out: number[] = [];
+      for (let y = 0; y < 16; y++) for (let x = 0; x < 32; x++) out.push(g.get(x, y, z));
+      return out;
+    };
+
+    it('set() writes the whole depth', () => {
+      const g = makeStrip();
+      g.set(5, 3, 0, VoxelMaterial.ROCK);
+      for (let z = 0; z < 8; z++) expect(g.get(5, 3, z)).toBe(VoxelMaterial.ROCK);
+      expect(g.planeZ).toBe(4);
+    });
+
+    it('carveCrater carves a circle through the full depth', () => {
+      const g = makeStrip();
+      fillRock(g);
+      g.carveCrater({ x: 16, y: 8, z: g.planeZ }, 2);
+      for (let z = 1; z < 8; z++) expect(slice(g, z)).toEqual(slice(g, 0));
+      expect(g.get(17.9, 8, 0)).toBe(VoxelMaterial.AIR);
+
+      const flat = new VoxelGrid(32, 16, 8);
+      for (let x = 0; x < 32; x++) for (let y = 1; y < 14; y++) for (let z = 0; z < 8; z++) flat.set(x, y, z, VoxelMaterial.ROCK);
+      flat.carveCrater({ x: 16, y: 8, z: 4 }, 2);
+      expect(flat.get(17.9, 8, 0)).toBe(VoxelMaterial.ROCK);
+    });
+
+    it('stays the same at every z after blasts, fire and a girder', () => {
+      const g = makeStrip();
+      fillRock(g);
+      const rng = createRng('strip-grid-seed');
+      for (let i = 0; i < 30; i++) {
+        g.carveCrater({ x: 2 + rng() * 28, y: 2 + rng() * 11, z: rng() * 8 }, 1 + Math.floor(rng() * 5));
+      }
+      const hs = new HazardSystem();
+      const cb = { onFireDamage: () => {}, onGasPoison: () => {}, onMineTriggered: () => {} };
+      hs.spawnFireBurst({ x: 16.5, y: 14, z: 4.5 }, 12, 0, createRng('strip-fire'));
+      for (let i = 0; i < 120; i++) hs.step(FIXED_DT, g, [], [], 2, { x: 0, z: 0 }, cb);
+      stampBridgeVoxels(g, computeBridgeVoxels({ x: 10.5, y: 12, z: 4 }, 0, 'flat'));
+      for (let z = 1; z < 8; z++) expect(slice(g, z)).toEqual(slice(g, 0));
+    });
+
+    it('clone keeps the strip flag', () => {
+      const c = makeStrip().clone();
+      expect(c.strip).toBe(true);
+      expect(c.planeZ).toBe(4);
+      expect(new VoxelGrid().clone().strip).toBe(false);
+    });
   });
 });

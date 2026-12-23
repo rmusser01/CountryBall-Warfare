@@ -59,7 +59,8 @@ export interface LobbyOverlayCallbacks {
   onSelectCustomMap: (mapId: string | null) => void;
   onImportCustomMapFile: (rawJson: string) => void;
   onSelectTeam: (teamIndex: number) => void;
-  onUpdateTeamRoster: (patch: Partial<TeamIdentityPatch>) => void;
+  /** Returns whether the message was sent. */
+  onUpdateTeamRoster: (patch: Partial<TeamIdentityPatch>) => boolean;
   onPreviewTeamSound?: (kind: 'victory' | 'loser', id: VictorySoundId | LoserSoundId, clipUrl?: string) => void;
   /** Ask the server to copy a saved team into our own slot. */
   onLoadLibraryTeam?: (teamId: string) => void;
@@ -331,8 +332,11 @@ export class LobbyOverlay {
   private statusReload = false;
   private openPickerTeamIndex: number | null = null;
   private teamNameDraft: { teamIndex: number; serverName: string; draftValue: string; sent?: string } | null = null;
-  /** Pending ball-name edits keyed `${teamIndex}:${ballIndex}`; dropped when the server's roster changes. */
+  /** Unsent ball-name edits keyed `${teamIndex}:${ballIndex}`; dropped when the shown nations change. */
   private ballNameDrafts = new Map<string, string>();
+  /** The last roster edit sent and not yet echoed (slot rosterSeq < seq): shown instead of the server's roster. */
+  private pendingRoster: { teamIndex: number; seq: number; nations: string[]; ballNames: string[] } | null = null;
+  private lastSentSeq = 0;
   private openNamesTeams = new Set<number>();
   private showOthersMedia = true;
   private openLibraryMenuTeam: number | null = null;
@@ -427,9 +431,15 @@ export class LobbyOverlay {
 
   syncRoomState(room: RoomStatePayload | null, localPlayerId: string | null): void {
     const prevWasRoom = this.room !== null;
-    const prevRoom = this.room;
+    const prevNations = this.room?.teamSlots.map((s) => this.shownSlot(s.teamIndex)?.nations);
     this.room = room;
     this.localPlayerId = localPlayerId;
+    // The pending edit goes once the server has applied it, or once it can no longer apply.
+    const p = this.pendingRoster;
+    const ps = p ? room?.teamSlots[p.teamIndex] : undefined;
+    if (p && !(room?.status === 'LOBBY' && ps && ps.playerId === localPlayerId && (ps.rosterSeq ?? 0) < p.seq)) {
+      this.pendingRoster = null;
+    }
     // Outside the lobby, match_init owns the hidden set (a leaver's slot reset must not reveal flags).
     if (room?.status === 'LOBBY') this.syncHiddenFlags();
 
@@ -475,13 +485,12 @@ export class LobbyOverlay {
 
     for (const [key, draft] of [...this.ballNameDrafts]) {
       const [t, j] = key.split(':').map(Number);
-      const slot = room.teamSlots[t];
-      const was = prevRoom?.teamSlots[t];
+      const slot = this.shownSlot(t);
       if (
         !slot ||
         slot.playerId !== localPlayerId ||
-        JSON.stringify(slot.nations) !== JSON.stringify(was?.nations) ||
-        // Keep in step with buildPatch's normalisation: drop once the server has caught up.
+        JSON.stringify(slot.nations) !== JSON.stringify(prevNations?.[t]) ||
+        // Keep in step with editRoster's normalisation: drop once the shown roster has caught up.
         (slot.ballNames[j] ?? '') === draft.trim().slice(0, MAX_BALL_NAME_LEN).trim()
       ) {
         this.ballNameDrafts.delete(key);
@@ -496,6 +505,21 @@ export class LobbyOverlay {
     }
 
     this.render();
+  }
+
+  /** Show the server's roster again: an edit may have been refused, or the connection dropped. */
+  dropPendingRoster(): void {
+    const p = this.pendingRoster;
+    if (!p) return;
+    this.pendingRoster = null;
+    this.clearBallNameDrafts(p.teamIndex);
+    this.render();
+  }
+
+  private clearBallNameDrafts(teamIndex: number): void {
+    for (const key of [...this.ballNameDrafts.keys()]) {
+      if (key.startsWith(`${teamIndex}:`)) this.ballNameDrafts.delete(key);
+    }
   }
 
   dispose(): void {
@@ -580,27 +604,38 @@ export class LobbyOverlay {
     }
   }
 
-  /** Ball names as the player currently sees them: pending drafts over the server's values. */
+  /** Ball names as the player currently sees them: unsent drafts over the shown roster's values. */
   private effectiveBallNames(slot: RoomTeamSlotState): string[] {
     return slot.nations.map(
       (_, i) => this.ballNameDrafts.get(`${slot.teamIndex}:${i}`) ?? slot.ballNames[i] ?? '',
     );
   }
 
+  /** A team's roster as shown now: the pending edit, if it is this team's, over the server's slot. */
+  private shownSlot(teamIndex: number): RoomTeamSlotState | undefined {
+    const slot = this.room?.teamSlots[teamIndex];
+    const p = this.pendingRoster;
+    return slot && p?.teamIndex === teamIndex ? { ...slot, nations: p.nations, ballNames: p.ballNames } : slot;
+  }
+
   /**
-   * The identity patch: only what the edit changes (the server merges field by field).
-   * A ball-name list is aligned to the nations it goes with.
-   * ponytail: two nations edits inside one round trip are each based on the roster on screen; the later wins.
-   * ponytail: a ball-name edit sent in the same round trip as a chip remove is cut to the new roster by the server,
-   * so a name can land on the wrong ball. Not reachable at normal latency: blurring a name box fires `change` before the chip click.
+   * A roster edit (pick, chip remove, ball-name change), applied to the roster shown at the moment of the edit so
+   * edits inside one round trip build on each other. The patch is complete on its own (nations, plus names aligned
+   * to them) and carries a seq; the sent roster stays shown until the server echoes that seq as rosterSeq.
+   * `edit` returns null to send nothing.
    */
-  private buildPatch(slot: RoomTeamSlotState, overrides: Partial<TeamIdentityPatch> = {}): Partial<TeamIdentityPatch> {
-    const patch = { ...overrides };
-    if (overrides.ballNames) {
-      const raw = overrides.ballNames;
-      patch.ballNames = (overrides.nations ?? slot.nations).map((_, i) => (raw[i] ?? '').trim().slice(0, MAX_BALL_NAME_LEN));
-    }
-    return patch;
+  private editRoster(teamIndex: number, edit: (nations: string[], names: string[]) => [string[], string[]] | null): boolean {
+    const shown = this.shownSlot(teamIndex);
+    const next = shown && edit(shown.nations, this.effectiveBallNames(shown));
+    if (!shown || !next) return false;
+    const [nations, names] = next;
+    const ballNames = nations.map((_, i) => (names[i] ?? '').trim().slice(0, MAX_BALL_NAME_LEN));
+    const seq = Math.max(this.lastSentSeq, shown.rosterSeq ?? 0) + 1;
+    if (!this.callbacks.onUpdateTeamRoster({ nations, ballNames, seq })) return false;
+    this.lastSentSeq = seq;
+    this.pendingRoster = { teamIndex, seq, nations, ballNames };
+    this.clearBallNameDrafts(teamIndex);
+    return true;
   }
 
   private getEffectiveServerUrl(): string | undefined {
@@ -1733,7 +1768,8 @@ export class LobbyOverlay {
     const teamCount = room.teamSlots.length;
     const cap = teamSizeCap(teamCount);
 
-    for (const slot of room.teamSlots) {
+    for (const serverSlot of room.teamSlots) {
+      const slot = this.shownSlot(serverSlot.teamIndex) ?? serverSlot;
       const occupant = slot.playerId ? (playersById.get(slot.playerId) ?? null) : null;
       const isOwnSlot =
         this.localPlayerId !== null && slot.playerId !== null && slot.playerId === this.localPlayerId;
@@ -1791,7 +1827,7 @@ export class LobbyOverlay {
             draftValue: nextName,
             sent: nextName,
           };
-          this.callbacks.onUpdateTeamRoster(this.buildPatch(slot, { name: nextName }));
+          this.callbacks.onUpdateTeamRoster({ name: nextName });
         });
         cardHead.appendChild(teamNameInput);
       } else {
@@ -1944,13 +1980,12 @@ export class LobbyOverlay {
         if (isOwnSlot) {
           chip.addEventListener('click', (e) => {
             blurTarget(e);
-            if (slot.nations.length <= MIN_BALLS_PER_TEAM) return;
-            this.callbacks.onUpdateTeamRoster(
-              this.buildPatch(slot, {
-                nations: slot.nations.filter((_, i) => i !== idx),
-                ballNames: this.effectiveBallNames(slot).filter((_, i) => i !== idx),
-              }),
+            const sent = this.editRoster(slot.teamIndex, (nations, names) =>
+              nations.length <= MIN_BALLS_PER_TEAM
+                ? null
+                : [nations.filter((_, i) => i !== idx), names.filter((_, i) => i !== idx)],
             );
+            if (sent) this.render();
           });
         }
 
@@ -2013,7 +2048,8 @@ export class LobbyOverlay {
           input.addEventListener('input', () => {
             this.ballNameDrafts.set(key, input.value);
             // Refresh in place (no re-render) so focus survives Tab between boxes.
-            const resolved = ballNames(slot.nations, this.effectiveBallNames(slot));
+            const shown = this.shownSlot(slot.teamIndex) ?? slot;
+            const resolved = ballNames(shown.nations, this.effectiveBallNames(shown));
             chipLabels.forEach((l, i) => {
               l.textContent = resolved[i];
             });
@@ -2021,9 +2057,8 @@ export class LobbyOverlay {
               inp.placeholder = resolved[i];
             });
           });
-          input.addEventListener('change', () => {
-            this.callbacks.onUpdateTeamRoster(this.buildPatch(slot, { ballNames: this.effectiveBallNames(slot) }));
-          });
+          // No re-render here: `change` fires while focus is still in this box (see above).
+          input.addEventListener('change', () => this.editRoster(slot.teamIndex, (nations, names) => [nations, names]));
           nameInputs.push(input);
           namesRow.appendChild(input);
         });
@@ -2073,13 +2108,10 @@ export class LobbyOverlay {
 
           pickBtn.addEventListener('click', (e) => {
             blurTarget(e);
-            if (slot.nations.length >= cap) return;
-            this.callbacks.onUpdateTeamRoster(
-              this.buildPatch(slot, {
-                nations: [...slot.nations, nation.id],
-                ballNames: [...this.effectiveBallNames(slot), ''],
-              }),
+            const sent = this.editRoster(slot.teamIndex, (nations, names) =>
+              nations.length >= cap ? null : [[...nations, nation.id], [...names, '']],
             );
+            if (sent) this.render();
           });
 
           pickerGrid.appendChild(pickBtn);
@@ -2112,6 +2144,10 @@ export class LobbyOverlay {
           pickBtn.addEventListener('click', (e) => {
             blurTarget(e);
             if (slot.nations.length >= cap) return;
+            // ponytail: add_library_country (like load_library_team) resolves on the server asynchronously and isn't in
+            // pendingRoster, so a quick pick right after it can drop the added country; route it through pendingRoster
+            // once the server applies it synchronously. Any server error also drops pendingRoster (main.ts), falling back
+            // to the server's roster.
             this.callbacks.onAddLibraryCountry?.(entry.id);
           });
           pickerGrid.appendChild(pickBtn);
@@ -2233,9 +2269,7 @@ export class LobbyOverlay {
       select.value = hasUploaded ? 'uploaded' : current;
       select.addEventListener('change', () => {
         if (select.value === 'uploaded') return;
-        const media = { ...slot.media };
-        if (uploaded) delete media[uploaded.media];
-        this.callbacks.onUpdateTeamRoster(this.buildPatch(slot, { [key]: select.value, ...(hasUploaded ? { media } : {}) }));
+        this.callbacks.onUpdateTeamRoster({ [key]: select.value, ...(hasUploaded && uploaded ? { removeMedia: [uploaded.media] } : {}) });
       });
       wrap.appendChild(text);
       wrap.appendChild(select);

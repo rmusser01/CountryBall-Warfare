@@ -333,6 +333,7 @@ export class SetupOverlay {
 
   private menuEl!: HTMLDivElement;
   private lobbyEl!: HTMLDivElement;
+  private readonly announcer: HTMLElement;
   private rejoinBannerEl!: HTMLDivElement;
   private rejoinLabelEl!: HTMLSpanElement;
 
@@ -342,6 +343,11 @@ export class SetupOverlay {
 
     this.root = document.createElement('div');
     this.root.className = 'setup-overlay';
+    // One persistent live region for library messages: a re-render can't drop an announcement.
+    this.announcer = document.createElement('div');
+    this.announcer.className = 'sr-only';
+    this.announcer.setAttribute('role', 'status');
+    this.root.appendChild(this.announcer);
     this.buildDom();
     this.parent.appendChild(this.root);
     this.renderCustomMaps();
@@ -1864,20 +1870,24 @@ export class SetupOverlay {
     this.renderTeams();
   }
 
+  /** Says text in the announcer; a repeat gets a trailing NBSP toggled so the text still changes. */
+  private announce(text: string): void {
+    this.announcer.textContent = text + (this.announcer.textContent === text ? '\u00a0' : '');
+  }
+
   private buildLibraryRow(team: TeamConfig): HTMLElement {
     const lib = this.callbacks.teamLibrary!;
     const wrap = document.createElement('div');
     wrap.className = 'team-library-actions';
     const status = document.createElement('span');
     status.className = 'team-library-status';
-    status.setAttribute('role', 'status');
-    // ponytail: restored text is silent (not re-announced); a re-render in the same tick as the write drops the announcement.
     status.textContent = this.libraryStatus.get(team) ?? '';
     this.libraryStatusEl.set(team, status);
     // Writes go to the team's current span, so a result landing after a re-render is not lost.
     const say = (text: string): void => {
       this.libraryStatus.set(team, text);
       this.libraryStatusEl.get(team)!.textContent = text;
+      this.announce(text);
     };
     const mk = (label: string, aria: string, onClick: () => void): HTMLButtonElement => {
       const b = document.createElement('button');
@@ -1920,6 +1930,7 @@ export class SetupOverlay {
             // Live span only: the next re-render clears it.
             this.libraryStatus.delete(team);
             this.libraryStatusEl.get(team)!.textContent = 'Saved \u2713';
+            this.announce('Saved \u2713');
           }
           else say(r.error);
         })

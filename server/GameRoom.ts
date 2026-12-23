@@ -216,6 +216,7 @@ function createDefaultSlot(
     media: {},
     customNations: {},
     playerId: null,
+    rosterSeq: 0,
   };
 }
 
@@ -939,9 +940,7 @@ export class GameRoom {
     if (player.teamIndex !== null && player.teamIndex !== teamIndex) {
       const prevSlot = this.teamSlots[player.teamIndex];
       if (prevSlot && prevSlot.playerId === player.playerId) {
-        prevSlot.playerId = null;
-        prevSlot.media = {};
-        resetCustomNations(prevSlot);
+        this.vacateSlot(prevSlot);
       }
       if (player.playerId !== this.hostPlayerId) {
         player.ready = false;
@@ -990,28 +989,8 @@ export class GameRoom {
       });
       return;
     }
-    // Custom media only enters via load_library_team; a patch may keep or remove;
-    // a key the server no longer has is dropped (a stale patch); a swap is refused.
-    if (patch.media !== undefined) {
-      for (const k of ['flag', 'grave', 'victory', 'loser'] as const) {
-        if (slot.media[k] !== undefined && patch.media[k] !== undefined && patch.media[k] !== slot.media[k]) {
-          sendJson(player.socket, {
-            type: 'error',
-            code: 'MEDIA_NOT_ALLOWED',
-            message: 'Custom pictures and sounds can only come from a saved team.',
-          });
-          return;
-        }
-      }
-      // ponytail: patch.media is the client's whole view, so a stale patch landing just after
-      // load_library_team drops the newly loaded keys it omits; upgrade path is a removal list
-      // (e.g. removeMedia: ['grave']), which needs a client change.
-      const kept: typeof slot.media = {};
-      for (const k of ['flag', 'grave', 'victory', 'loser'] as const) {
-        if (patch.media[k] !== undefined && patch.media[k] === slot.media[k]) kept[k] = slot.media[k];
-      }
-      slot.media = kept;
-    }
+    // Custom media only enters via load_library_team; a patch can only remove it, by name.
+    for (const k of patch.removeMedia ?? []) delete slot.media[k];
     if (patch.name !== undefined) slot.name = patch.name;
     if (patch.nations !== undefined) {
       slot.nations = patch.nations.slice();
@@ -1023,6 +1002,7 @@ export class GameRoom {
     if (patch.graveStyle !== undefined) slot.graveStyle = patch.graveStyle;
     if (patch.victorySound !== undefined) slot.victorySound = patch.victorySound;
     if (patch.loserSound !== undefined) slot.loserSound = patch.loserSound;
+    if (patch.seq !== undefined) slot.rosterSeq = patch.seq;
     this.broadcastRoomState();
   }
 
@@ -1914,14 +1894,20 @@ export class GameRoom {
     }
   }
 
+  /** The next occupant starts a fresh roster sequence; a leftover seq would outrun their patches. */
+  private vacateSlot(slot: RoomTeamSlotState): void {
+    slot.playerId = null;
+    slot.media = {};
+    slot.rosterSeq = 0;
+    resetCustomNations(slot);
+  }
+
   private removePlayerRecord(player: RoomPlayer): void {
     this.clearPlayerGraceTimer(player);
     if (player.teamIndex !== null) {
       const slot = this.teamSlots[player.teamIndex];
       if (slot && slot.playerId === player.playerId) {
-        slot.playerId = null;
-        slot.media = {};
-        resetCustomNations(slot);
+        this.vacateSlot(slot);
       }
     }
     this.players.delete(player.playerId);

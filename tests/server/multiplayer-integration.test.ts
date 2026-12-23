@@ -266,6 +266,7 @@ describe('Authoritative Multiplayer Server Integration', () => {
     const srv = await createGameServer({
       port: 0,
       host: '127.0.0.1',
+      buildId: 'dev',
       ...opts,
     });
     activeServers.push(srv);
@@ -310,8 +311,22 @@ describe('Authoritative Multiplayer Server Integration', () => {
     expect(srv.roomManager.getRoomCount()).toBe(0);
   });
 
-  it('a client that sends no build id still gets in', async () => {
+  it('a client that sends no build id is refused with VERSION_MISMATCH', async () => {
     const srv = await startServer({ buildId: 'b1' });
+    const client = await connectClient(srv.port);
+    const next = client.waitForNext(() => true);
+    client.send({ type: 'create_room', playerName: 'NoId' });
+    expect(await next).toEqual({
+      type: 'error',
+      code: 'VERSION_MISMATCH',
+      message: VERSION_MISMATCH_MESSAGE,
+    });
+    expect(client.messages.some((m) => m.type === 'session_assigned')).toBe(false);
+    expect(srv.roomManager.getRoomCount()).toBe(0);
+  });
+
+  it('a dev server lets a client with no build id in', async () => {
+    const srv = await startServer({ buildId: 'dev' });
     const client = await connectClient(srv.port);
     client.send({ type: 'create_room', playerName: 'NoId' });
     await client.waitFor((m) => m.type === 'session_assigned');

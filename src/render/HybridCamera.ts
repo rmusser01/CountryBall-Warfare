@@ -34,7 +34,7 @@ const SIGHT_BALL_TOP = 1.0;
 
 /**
  * Smallest extra pitch (steps of SIGHT_PITCH_STEP, up to MAX_PITCH) at which the ball's own orbit eye
- * sees the ball top through the voxels; 0 when none does (roofs are left to the cutaway).
+ * sees the ball top through the voxels; null when none does (the caller then asks for the roof cutaway).
  */
 function sightPitch(
   grid: VoxelGrid,
@@ -42,7 +42,7 @@ function sightPitch(
   yaw: number,
   pitch: number,
   distance: number,
-): number {
+): number | null {
   const from = { x: ball.x, y: ball.y + SIGHT_BALL_TOP, z: ball.z };
   for (let k = 0; pitch + k * SIGHT_PITCH_STEP <= MAX_PITCH + 1e-9; k++) {
     const p = pitch + k * SIGHT_PITCH_STEP;
@@ -55,7 +55,7 @@ function sightPitch(
       return k * SIGHT_PITCH_STEP;
     }
   }
-  return 0;
+  return null;
 }
 
 const ORBIT_SENSITIVITY = 0.006;
@@ -162,6 +162,8 @@ export class HybridCamera {
 
   private orbitLift = 0;
   private sightLift = 0;
+  /** True when no orbit pitch can see the visible active ball (a deep roofless shaft): main.ts then enables the roof cutaway. */
+  sightBlocked = false;
 
   private readonly tmpLookDir = new THREE.Vector3();
 
@@ -517,6 +519,8 @@ export class HybridCamera {
   ): CameraUpdateResult {
     const safeDt = Math.max(0, Math.min(dt, 0.1));
     this.shakeClock += safeDt;
+    const heldSightBlocked = this.sightBlocked; // only the Tabletop orbit branch below sets it again
+    this.sightBlocked = false;
 
     // Auto-sync dynamic board bounds from grid if caller hasn't resized explicitly yet
     if (
@@ -857,14 +861,18 @@ export class HybridCamera {
       this.target.z += (active.pos.z - this.target.z) * blend;
     }
 
-    // ponytail: a ball hidden at every pitch (deep shaft under no roof column) still shows only its marker; enable the shader cutaway on a blocked sight line if playtests hit it
-    // while panned, hold the lift (only for a ball the viewer can see: holding a hidden ball's lift would leak it)
-    const want =
-      activeVisibleToViewer && active
-        ? this.userControlledThisTurn
-          ? this.sightLift
-          : sightPitch(grid, active.pos, this.yaw, this.pitch, this.distance)
-        : 0;
+    // while panned, hold the lift and the blocked flag (only for a ball the viewer can see: holding a hidden ball's would leak it)
+    let want = 0;
+    if (activeVisibleToViewer && active) {
+      if (this.userControlledThisTurn) {
+        want = this.sightLift;
+        this.sightBlocked = heldSightBlocked;
+      } else {
+        const lift = sightPitch(grid, active.pos, this.yaw, this.pitch, this.distance);
+        want = lift ?? 0;
+        this.sightBlocked = lift === null;
+      }
+    }
     if (engine === null) this.sightLift = 0; // editor: no match, so no sight lift to ease out
     const sightRate = want > this.sightLift ? 12 : 4;
     this.sightLift += (want - this.sightLift) * (1 - Math.exp(-sightRate * safeDt));

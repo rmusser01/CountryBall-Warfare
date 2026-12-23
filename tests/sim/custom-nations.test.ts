@@ -12,6 +12,7 @@ import {
   registerCustomNations,
   resolveNation,
   registeredCustomNations,
+  unregisterCustomNations,
 } from '../../src/sim/game/Roster';
 import type { CustomCountry, MatchConfig } from '../../src/sim/game/Types';
 
@@ -88,6 +89,13 @@ describe('custom nations', () => {
 });
 
 describe('client registry', () => {
+  it('unregisterCustomNations removes only the named ids', () => {
+    registerCustomNations({ c__a: atl, c__b: atl });
+    unregisterCustomNations(['c__a']);
+    expect(getCustomFlag('c__a')).toBeUndefined();
+    expect(getCustomFlag('c__b')).toBe(atl.flag);
+  });
+
   it('merges per id, last write wins', () => {
     registerCustomNations({ c_a: atl });
     registerCustomNations({ c_b: { ...atl, name: 'B' }, c_a: { ...atl, name: 'A2' } });

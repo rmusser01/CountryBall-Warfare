@@ -432,7 +432,7 @@ export class EditorSession {
 
   /** Starts a new brush stroke delta accumulator, optionally locking a `flatten` target Y. */
   beginStroke(flattenY?: number): void {
-    // ponytail: one reused copy per session (≤5.2 MB on Large)
+    // One stroke-start copy is reused per session so a brush stroke does not allocate a full map; it is freed with the session.
     const g = this.grid;
     const s0 = this.strokeStartGrid;
     if (s0 && s0.sizeX === g.sizeX && s0.sizeY === g.sizeY && s0.sizeZ === g.sizeZ) {

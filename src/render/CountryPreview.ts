@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { registerCustomNations } from '../sim/game/Roster';
+import { registerCustomNations, unregisterCustomNations } from '../sim/game/Roster';
 import type { AccessoryId } from '../sim/game/Types';
 import { CountryballMesh } from './CountryballMesh';
 
@@ -70,7 +70,6 @@ export function createCountryPreview(): CountryPreview | null {
   return {
     element: canvas,
     update(draft) {
-      // ponytail: c__draft stays registered after dispose (no per-id removal; clearing would wipe the library). No team uses it.
       registerCustomNations({ [DRAFT_ID]: { name: 'Preview', flag: draft.flag, accessory: draft.accessory, quips: {} } });
       drop();
       mesh = new CountryballMesh(DRAFT_ID, '#ffffff');
@@ -81,6 +80,7 @@ export function createCountryPreview(): CountryPreview | null {
       disposed = true;
       cancelAnimationFrame(raf);
       drop();
+      unregisterCustomNations([DRAFT_ID]);
       renderer.dispose();
       renderer.forceContextLoss();
       canvas.remove();

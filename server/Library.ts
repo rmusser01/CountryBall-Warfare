@@ -90,8 +90,7 @@ export function sniffAsset(b: Buffer): { ok: true; ext: 'png' | 'wav' } | { ok: 
 function validLibraryData(kind: LibraryKind, data: unknown): boolean {
   if (kind === 'teams') return parseSavedTeam(data).ok;
   if (kind === 'countries') return parseCustomCountry(data).ok;
-  // ponytail: checks only what MapLibrary.listMaps reads, not the voxels (decoding every grid per list is slow).
-  // A map with broken voxels still lists, and opening it shows the parse error.
+  // The terrain is checked separately (LibraryStore.list), once per file change.
   const m = (data ?? {}) as Record<string, unknown>;
   return (
     [m.name, m.mapSize, m.biome].every((v) => typeof v === 'string') &&
@@ -108,6 +107,8 @@ export class LibraryStore {
   private readonly maxTotalBytes: number;
   private readonly now: () => number;
   private chain: Promise<unknown> = Promise.resolve();
+  /** Whether each listed map's terrain parsed, by file name; re-checked when the file's mtime or size changes. */
+  private readonly mapChecks = new Map<string, { mtimeMs: number; size: number; ok: boolean }>();
 
   constructor(opts: { dataDir: string; maxTotalBytes?: number; now?: () => number }) {
     this.dataDir = opts.dataDir;
@@ -145,23 +146,34 @@ export class LibraryStore {
   async list(kind: LibraryKind): Promise<LibraryItem[]> {
     const names = await readdirOrEmpty(this.liveDir(kind));
     const items: LibraryItem[] = [];
+    const seen = new Set<string>();
     for (const name of names) {
       if (!name.endsWith('.json') || !LIBRARY_ID_RE.test(name.slice(0, -5))) continue;
       try {
-        const item = JSON.parse(
-          await fs.promises.readFile(path.join(this.liveDir(kind), name), 'utf8'),
-        ) as LibraryItem;
+        const file = path.join(this.liveDir(kind), name);
+        const st = kind === 'maps' ? await fs.promises.stat(file) : null;
+        const item = JSON.parse(await fs.promises.readFile(file, 'utf8')) as LibraryItem;
         if (typeof item?.id !== 'string' || typeof item.savedAt !== 'number') {
           throw new Error('bad shape');
         }
         if (item.id !== name.slice(0, -5) || !validLibraryData(kind, item.data)) {
           throw new Error('bad data');
         }
+        if (st) {
+          seen.add(name);
+          let c = this.mapChecks.get(name);
+          if (!c || c.mtimeMs !== st.mtimeMs || c.size !== st.size) {
+            c = { mtimeMs: st.mtimeMs, size: st.size, ok: parseCustomMapJson(JSON.stringify(item.data)).ok };
+            this.mapChecks.set(name, c);
+          }
+          if (!c.ok) throw new Error('bad terrain');
+        }
         items.push(item);
       } catch {
         console.warn(`Library: skipping unreadable file ${kind}/${name}`);
       }
     }
+    if (kind === 'maps') for (const name of this.mapChecks.keys()) if (!seen.has(name)) this.mapChecks.delete(name);
     return items.sort((a, b) => b.savedAt - a.savedAt);
   }
 

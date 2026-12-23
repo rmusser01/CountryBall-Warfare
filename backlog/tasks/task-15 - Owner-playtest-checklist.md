@@ -26,6 +26,7 @@ Things the automated checks could not judge, collected from PRs #10, #11 and #12
 - [ ] #8 Hot-seat graves under fog
 - [ ] #9 Radar hint online: the guest sees it, the host doesn't
 - [ ] #10 Nameplates at max zoom behind hills
+- [ ] #11 Tabletop: a ball at the bottom of a deep roofless shaft shows through the roof cutaway
 <!-- AC:END -->
 
 ## Implementation Notes

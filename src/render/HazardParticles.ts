@@ -463,7 +463,7 @@ export class HazardParticles {
     prewarm = false,
   ): void {
     const n = prewarm ? Math.round(GAS_RATE * 2.4 * PARTICLE_DENSITY) : rate(GAS_RATE, dt);
-    // ponytail: one wind for every cloud, as in the sim (global wind, fixed during a turn)
+    // Every cloud drifts with the one global wind, as the game logic does.
     this.gas.driftX = wind.x * GAS_WIND_DRIFT_FACTOR;
     this.gas.driftZ = wind.z * GAS_WIND_DRIFT_FACTOR;
     for (let i = 0; i < n; i++) {

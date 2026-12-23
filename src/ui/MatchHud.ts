@@ -199,6 +199,7 @@ export class MatchHud {
 
   // Turn banner (shown during TURN_INTRO)
   private turnBannerEl!: HTMLDivElement;
+  private rectCache: { at: number; rects: DOMRect[] } | null = null;
   private turnBannerFlag!: HTMLImageElement;
   private turnBannerName!: HTMLDivElement;
   private turnBannerSub!: HTMLDivElement;
@@ -1531,13 +1532,16 @@ export class MatchHud {
     this.muteAction.btn.title = muted ? 'Unmute Audio' : 'Mute Audio';
   }
 
-  /** Screen rects of the HUD panels (everything but the turn banner and FPS reticle) for radar arrows to dodge. */
-  panelRects(): DOMRect[] {
-    // ponytail: forced reflow per frame while a scan shows; cache the rects every N frames if it profiles hot
-    return Array.from(this.root.children)
-      .filter((c) => c !== this.turnBannerEl && c !== this.fpsReticleEl)
-      .map((c) => c.getBoundingClientRect())
-      .filter((r) => r.right > r.left && r.bottom > r.top);
+  /** Screen rects of the HUD panels (everything but the turn banner and FPS reticle) for radar arrows to dodge; cached 250 ms. */
+  panelRects(now: number = performance.now()): DOMRect[] {
+    if (!this.rectCache || now - this.rectCache.at >= 250) {
+      const rects = Array.from(this.root.children)
+        .filter((c) => c !== this.turnBannerEl && c !== this.fpsReticleEl)
+        .map((c) => c.getBoundingClientRect())
+        .filter((r) => r.right > r.left && r.bottom > r.top);
+      this.rectCache = { at: now, rects };
+    }
+    return this.rectCache.rects;
   }
 
   dispose(): void {

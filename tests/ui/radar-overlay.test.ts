@@ -80,6 +80,42 @@ describe('spreadAlongEdge', () => {
   });
 });
 
+describe('spreadAlongEdge ring', () => {
+  // Ring distance between two points on the inset perimeter, measured both ways round.
+  const ringD = (w: number, h: number, m: number, W2: number, H2: number) => {
+    const tot = 2 * (w + h);
+    const toS = (p: { x: number; y: number }) => {
+      if (Math.abs(p.y - m) < 1e-6) return p.x - m;
+      if (Math.abs(p.x - (W2 - m)) < 1e-6) return w + (p.y - m);
+      if (Math.abs(p.y - (H2 - m)) < 1e-6) return w + h + (W2 - m - p.x);
+      return 2 * w + h + (H2 - m - p.y);
+    };
+    return (a: { x: number; y: number }, b: { x: number; y: number }) => {
+      const d = Math.abs(toS(a) - toS(b));
+      return Math.min(d, tot - d);
+    };
+  };
+  it('arrows straddling the top-left corner keep the gap', () => {
+    const out = spreadAlongEdge([{ x: M + 5, y: M }, { x: M, y: M + 5 }], W, H, M);
+    expect(ringD(W - 2 * M, H - 2 * M, M, W, H)(out[0], out[1])).toBeGreaterThanOrEqual(64 - 1e-9);
+  });
+  it('the wrap gap holds too', () => {
+    const out = spreadAlongEdge([{ x: 0, y: 0 }, { x: 100, y: 3 }, { x: 100, y: 4 }], 100, 50, 0, 99);
+    const d = ringD(100, 50, 0, 100, 50);
+    for (let k = 0; k < 3; k++) expect(d(out[k], out[(k + 1) % 3])).toBeGreaterThanOrEqual(99 - 1e-9);
+  });
+  it('too many arrows shrink the gap evenly', () => {
+    const anchors = Array.from({ length: 6 }, (_, i) => ({ x: 100, y: 10 + i }));
+    const out = spreadAlongEdge(anchors, 100, 50, 0, 99); // 6 * 99 > 300
+    const d = ringD(100, 50, 0, 100, 50);
+    for (let k = 0; k < 6; k++) expect(d(out[k], out[(k + 1) % 6])).toBeCloseTo(50, 5);
+  });
+  it('zero and one anchor return as given', () => {
+    expect(spreadAlongEdge([], W, H, M)).toEqual([]);
+    expect(spreadAlongEdge([{ x: W - M, y: 300 }], W, H, M)).toEqual([{ x: W - M, y: 300 }]);
+  });
+});
+
 describe('avoidPanels', () => {
   const team = { left: 14, top: 400, right: 254, bottom: 986 };
   it('left arrow clears the team panel', () =>

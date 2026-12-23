@@ -1372,6 +1372,7 @@ describe('NetworkClient', () => {
       roomCode: 'ABC234',
       playerName: 'Alice',
       reconnectToken: 'tok_secret_123',
+      buildId: 'dev',
     });
 
     // Explicit leave_room clears session and suppresses reconnect
@@ -1447,7 +1448,7 @@ describe('NetworkClient', () => {
     client.dispose();
   });
 
-  it('a custom server URL gets no client build id', async () => {
+  it("a custom server URL sends the 'dev' wildcard build id", async () => {
     const sockets: FakeWebSocket[] = [];
     const client = new NetworkClient(
       {},
@@ -1469,7 +1470,7 @@ describe('NetworkClient', () => {
     client.send({ type: 'join_room', roomCode: 'ABCDEF', playerName: 'A' });
 
     const frames = sockets[0].sent.map((raw) => JSON.parse(raw));
-    expect(frames.map((f) => 'buildId' in f)).toEqual([false, false]);
+    expect(frames.map((f) => f.buildId)).toEqual(['dev', 'dev']);
     client.dispose();
   });
 

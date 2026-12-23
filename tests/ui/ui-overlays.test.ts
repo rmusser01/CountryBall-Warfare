@@ -614,11 +614,37 @@ describe('UI Overlays (Task 10)', () => {
         expect(second).toBe(first);
       });
 
-      it('library and media status lines are live regions', () => {
+      it('the media status line is a live region', () => {
         const { parent } = mk(true);
-        for (const cls of ['team-library-status', 'team-media-status']) {
-          expect(parent.find((el) => el.classList.contains(cls))!.getAttribute('role')).toBe('status');
+        expect(parent.find((el) => el.classList.contains('team-media-status'))!.getAttribute('role')).toBe('status');
+      });
+
+      it('library messages are said by one persistent announcer', async () => {
+        const { parent, setup, teamLibrary } = mk(true);
+        const announcers = () => parent.findAll((el) => el.classList.contains('sr-only') && el.getAttribute('role') === 'status');
+        expect(announcers()).toHaveLength(1);
+        const first = announcers()[0];
+        expect(parent.find((el) => el.classList.contains('team-library-status'))!.getAttribute('role')).toBeNull();
+        // Written in the same tick as a re-render: still said.
+        lab(parent, 'Save team')[0].click();
+        setup.refreshTeamLibrary();
+        expect(announcers()).toEqual([first]);
+        expect(first.textContent).toBe('Saving\u2026');
+        await flush();
+        expect(first.textContent).toBe('Saved \u2713');
+        // The same message twice still changes the text, so it is said again.
+        teamLibrary.remove.mockResolvedValue({ ok: false, error: 'No room.' } as never);
+        lab(parent, 'Load a saved team into')[0].click();
+        const del = lab(parent, 'Delete saved team')[0];
+        const said: string[] = [];
+        for (let i = 0; i < 2; i++) {
+          del.click();
+          del.click();
+          await flush();
+          said.push(first.textContent);
         }
+        expect(said[0]).not.toBe(said[1]);
+        expect(said.map((t) => t.trim())).toEqual(['No room.', 'No room.']);
       });
 
       const mkControls = (over: Partial<TeamMediaDeps> = {}) => {
@@ -1560,6 +1586,35 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     plain[0].getBoundingClientRect = () => rect(10);
     plain[1].getBoundingClientRect = () => rect(20);
     expect(hud.panelRects().map((r) => r.right)).toEqual([10, 20]);
+    hud.dispose();
+  });
+
+  it('panelRects measures at most every 250 ms', () => {
+    const root = new FakeElement('div');
+    const noop = vi.fn();
+    const hud = new MatchHud(root as unknown as HTMLElement, {
+      onSelectWeapon: noop,
+      onToggleCamera: noop,
+      onToggleFps: noop,
+      onSkipTurn: noop,
+      onOpenPause: noop,
+      onToggleMute: noop,
+      onDetachJetpack: noop,
+    });
+    let calls = 0;
+    (root.children[0].children as unknown as Array<{ getBoundingClientRect: () => DOMRect }>).forEach((c) => {
+      c.getBoundingClientRect = () => {
+        calls++;
+        return { left: 0, top: 0, right: 5, bottom: 5 } as DOMRect;
+      };
+    });
+    hud.panelRects(0);
+    const first = calls;
+    expect(first).toBeGreaterThan(0);
+    hud.panelRects(200);
+    expect(calls).toBe(first);
+    hud.panelRects(260);
+    expect(calls).toBe(first * 2);
     hud.dispose();
   });
 

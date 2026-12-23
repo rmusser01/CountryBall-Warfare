@@ -64,9 +64,7 @@ export const VERSION_MISMATCH_MESSAGE =
   'A new version of CountryBall Warfare is available. Reload the page to play online.';
 
 export function isBuildMismatch(clientBuildId: string | undefined, serverBuildId: string): boolean {
-  // ponytail: a client that sends no id is let in, so builds older than this check are never
-  // caught. Refuse a missing id once no such tabs can still be open.
-  if (clientBuildId === undefined) return false;
+  if (clientBuildId === undefined) return serverBuildId !== 'dev';
   return clientBuildId !== 'dev' && serverBuildId !== 'dev' && clientBuildId !== serverBuildId;
 }
 
@@ -143,6 +141,8 @@ export interface RoomTeamSlotState {
   media: TeamMedia;
   customNations: Record<string, CustomCountry>;
   playerId: string | null;
+  /** The seq of the last roster patch applied to this slot (0 before any). */
+  rosterSeq?: number;
 }
 
 export interface TeamIdentityPatch {
@@ -152,7 +152,9 @@ export interface TeamIdentityPatch {
   graveStyle: GraveStyle;
   victorySound: VictorySoundId;
   loserSound: LoserSoundId;
-  media: TeamMedia;
+  removeMedia: (keyof TeamMedia)[];
+  /** Sent with roster edits; the server echoes it as the slot's rosterSeq. */
+  seq: number;
 }
 
 export interface RoomPlayerPublicState {
@@ -980,9 +982,17 @@ export function parseClientMessage(
         if (!isLoserSound(obj.loserSound)) return { ok: false, error: 'Invalid loser sound' };
         msg.loserSound = obj.loserSound;
       }
-      if (obj.media !== undefined) {
-        if (!isRecord(obj.media)) return { ok: false, error: 'Invalid media' };
-        msg.media = cleanMedia(obj.media);
+      if (obj.removeMedia !== undefined) {
+        const keys: (keyof TeamMedia)[] = ['flag', 'grave', 'victory', 'loser'];
+        const r = obj.removeMedia;
+        if (!Array.isArray(r) || r.length > keys.length || !r.every((k) => keys.includes(k as keyof TeamMedia))) {
+          return { ok: false, error: 'Invalid removeMedia' };
+        }
+        msg.removeMedia = [...new Set(r as (keyof TeamMedia)[])];
+      }
+      if (obj.seq !== undefined) {
+        if (!isIntInRange(obj.seq, 0, Number.MAX_SAFE_INTEGER)) return { ok: false, error: 'Invalid seq' };
+        msg.seq = obj.seq;
       }
       return { ok: true, msg };
     }
@@ -1141,10 +1151,12 @@ function validateRoomStatePayload(obj: Record<string, unknown>): obj is Record<s
       !isGraveStyle(slot.graveStyle) ||
       !isVictorySound(slot.victorySound) ||
       !isLoserSound(slot.loserSound) ||
-      (slot.playerId !== null && typeof slot.playerId !== 'string')
+      (slot.playerId !== null && typeof slot.playerId !== 'string') ||
+      (slot.rosterSeq !== undefined && !isIntInRange(slot.rosterSeq, 0, Number.MAX_SAFE_INTEGER))
     ) {
       return false;
     }
+    slot.rosterSeq ??= 0;
     // Older servers send no media; unchecked values are dropped.
     slot.media = cleanMedia(slot.media);
     slot.customNations = cleanCustomNations(slot.customNations, slot.nations as string[]);

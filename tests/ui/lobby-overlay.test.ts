@@ -874,7 +874,7 @@ describe('LobbyOverlay', () => {
       const patch = vi.mocked(cbs.onUpdateTeamRoster).mock.lastCall![0];
       expect(patch.name).toBe('Renamed');
       expect('removeMedia' in patch).toBe(false);
-        expect('media' in patch).toBe(false);
+      expect('media' in patch).toBe(false);
     });
 
     it('a typed ball name is sent on change with the other drafts applied', () => {

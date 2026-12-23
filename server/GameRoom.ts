@@ -940,9 +940,7 @@ export class GameRoom {
     if (player.teamIndex !== null && player.teamIndex !== teamIndex) {
       const prevSlot = this.teamSlots[player.teamIndex];
       if (prevSlot && prevSlot.playerId === player.playerId) {
-        prevSlot.playerId = null;
-        prevSlot.media = {};
-        resetCustomNations(prevSlot);
+        this.vacateSlot(prevSlot);
       }
       if (player.playerId !== this.hostPlayerId) {
         player.ready = false;
@@ -1896,14 +1894,20 @@ export class GameRoom {
     }
   }
 
+  /** The next occupant starts a fresh roster sequence; a leftover seq would outrun their patches. */
+  private vacateSlot(slot: RoomTeamSlotState): void {
+    slot.playerId = null;
+    slot.media = {};
+    slot.rosterSeq = 0;
+    resetCustomNations(slot);
+  }
+
   private removePlayerRecord(player: RoomPlayer): void {
     this.clearPlayerGraceTimer(player);
     if (player.teamIndex !== null) {
       const slot = this.teamSlots[player.teamIndex];
       if (slot && slot.playerId === player.playerId) {
-        slot.playerId = null;
-        slot.media = {};
-        resetCustomNations(slot);
+        this.vacateSlot(slot);
       }
     }
     this.players.delete(player.playerId);

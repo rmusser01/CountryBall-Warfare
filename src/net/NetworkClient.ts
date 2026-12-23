@@ -217,10 +217,11 @@ export class NetworkClient {
     }
 
     try {
-      // A custom server is built separately, so "reload the page" could never fix a mismatch there.
+      // A custom server is built separately, so "reload the page" could never fix a mismatch there:
+      // it gets the 'dev' wildcard (never refused), while a frame with no buildId is always refused.
       const frame =
-        (msg.type === 'create_room' || msg.type === 'join_room') && this.currentServerUrl === undefined
-          ? { ...msg, buildId: CLIENT_BUILD_ID }
+        msg.type === 'create_room' || msg.type === 'join_room'
+          ? { ...msg, buildId: this.currentServerUrl === undefined ? CLIENT_BUILD_ID : 'dev' }
           : msg;
       this.ws.send(JSON.stringify(frame));
       return true;

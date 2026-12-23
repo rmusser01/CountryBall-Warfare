@@ -375,6 +375,45 @@ describe('GameRoom team identity', () => {
     room.close();
   });
 
+  describe('a vacated slot resets rosterSeq', () => {
+    const twoHumans = () => {
+      const l = lobby(2);
+      l.room.handleMessage(l.hostId, {
+        type: 'update_room_config',
+        teamSlots: [{ kind: 'human' }, { kind: 'human' }],
+      });
+      return l;
+    };
+    const patch = (room: GameRoom, id: string, seq: number) =>
+      room.handleMessage(id, { type: 'update_team_roster', nations: ['uk', 'usa'], ballNames: ['', ''], seq });
+
+    it('when its owner switches team', () => {
+      const { room, hostWs, hostId } = twoHumans();
+      patch(room, hostId, Number.MAX_SAFE_INTEGER);
+      expect(lastState(hostWs).teamSlots[0].rosterSeq).toBe(Number.MAX_SAFE_INTEGER);
+      room.handleMessage(hostId, { type: 'select_team', teamIndex: 1 });
+      expect(lastState(hostWs).teamSlots[0].rosterSeq).toBe(0);
+      const guestWs = new FakeServerSocket();
+      const guest = room.joinPlayer(guestWs.asWs(), 'Guest');
+      patch(room, guest.ok ? guest.playerId : '', 1);
+      expect(lastState(hostWs).teamSlots[0]).toMatchObject({ rosterSeq: 1, nations: ['uk', 'usa'] });
+      room.close();
+    });
+
+    it('when its owner leaves', () => {
+      const { room, hostWs } = twoHumans();
+      const g1 = room.joinPlayer(new FakeServerSocket().asWs(), 'G1');
+      const g1Id = g1.ok ? g1.playerId : '';
+      patch(room, g1Id, Number.MAX_SAFE_INTEGER);
+      room.handleMessage(g1Id, { type: 'leave_room' });
+      expect(lastState(hostWs).teamSlots[1].rosterSeq).toBe(0);
+      const g2 = room.joinPlayer(new FakeServerSocket().asWs(), 'G2');
+      patch(room, g2.ok ? g2.playerId : '', 1);
+      expect(lastState(hostWs).teamSlots[1]).toMatchObject({ rosterSeq: 1, nations: ['uk', 'usa'] });
+      room.close();
+    });
+  });
+
   it("an old tab's nations-only update clears ball names", () => {
     const { room, hostWs, hostId } = lobby(2);
     room.handleMessage(hostId, { type: 'update_team_roster', ballNames: ['Bolek'], graveStyle: 'flag' });

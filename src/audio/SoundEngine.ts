@@ -52,6 +52,7 @@ export class SoundEngine {
   private volume = 0.75;
   private disposed = false;
   private readonly loading = new Map<string, Promise<void>>();
+  private readonly previewWaiting = new Set<string>();
   private readonly clips = new Map<string, AudioBuffer | 'loading' | 'failed'>();
 
   private readonly explosionTimestamps: number[] = [];
@@ -946,7 +947,12 @@ export class SoundEngine {
   previewClip(url: string): void {
     this.unlock();
     if (this.playClip(url)) return;
-    void this.loadClip(url).then(() => this.playClip(url));
+    // One wait per URL: a second click during a slow load must not stack another play.
+    if (this.previewWaiting.has(url)) return;
+    this.previewWaiting.add(url);
+    void this.loadClip(url)
+      .then(() => this.playClip(url))
+      .finally(() => this.previewWaiting.delete(url));
   }
 
   playVictorySound(id: VictorySoundId, delaySeconds = 0): void {

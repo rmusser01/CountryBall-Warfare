@@ -66,7 +66,7 @@ describe('HybridCamera', () => {
     expect(cam.position.distanceTo(pos1)).toBeGreaterThan(1);
   });
 
-  it('clamps tabletop zoom [22, 135] and pitch [0.18, 1.38] and toggles camera modes', () => {
+  it('clamps tabletop zoom [16, 135] and pitch [0.18, 1.38] and toggles camera modes', () => {
     const grid = createFlatGrid(14);
     const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
     const hybrid = new HybridCamera();
@@ -76,7 +76,7 @@ describe('HybridCamera', () => {
 
     hybrid.zoom(-500);
     hybrid.update(cam, null, grid, 0.016);
-    expect(cam.position.distanceTo(new THREE.Vector3(64, 15, 64))).toBeCloseTo(22, 1);
+    expect(cam.position.distanceTo(new THREE.Vector3(64, 15, 64))).toBeCloseTo(16, 1);
 
     hybrid.zoom(500);
     hybrid.update(cam, null, grid, 0.016);
@@ -685,11 +685,11 @@ describe('HybridCamera', () => {
     hybrid.update(cam, null, grid, 0.016);
     expect(cam.position.distanceTo(new THREE.Vector3(64, 15, 64))).toBeCloseTo(14, 1);
 
-    hybrid.setMinDistance(22);
+    hybrid.setMinDistance(16);
     hybrid.resetOrbit();
     hybrid.update(cam, null, grid, 0.016);
-    expect(cam.position.distanceTo(new THREE.Vector3(64, 15, 64))).toBeCloseTo(72, 1);
-    const elev = Math.asin((cam.position.y - 15) / 72);
+    expect(cam.position.distanceTo(new THREE.Vector3(64, 15, 64))).toBeCloseTo(24, 1);
+    const elev = Math.asin((cam.position.y - 15) / 24);
     expect(elev).toBeCloseTo(0.58, 2);
   });
 
@@ -707,7 +707,7 @@ describe('HybridCamera', () => {
     const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
     const hybrid = new HybridCamera();
     hybrid.recenter({ x: 64, y: 16, z: 64 });
-    hybrid.zoom(-50); // distance = 22
+    hybrid.zoom(-50); // distance = 16
     hybrid.orbit(0, -1000); // min pitch = 0.18 -> raw camY ~ 20, right inside the y<=34 hill
     hybrid.update(cam, null, grid, 0.016);
 
@@ -808,20 +808,20 @@ describe('HybridCamera', () => {
       const top = { x: 64, y: 17, z: 64 };
       const d = cam.position.clone().sub(new THREE.Vector3(64, 17, 64));
       expect(raycastVoxels(grid, top, { x: d.x, y: d.y, z: d.z }, d.length()).hit).toBe(false);
-      expect(cam.position.distanceTo(new THREE.Vector3(64, 16, 64))).toBeCloseTo(72, 1);
+      expect(cam.position.distanceTo(new THREE.Vector3(64, 16, 64))).toBeCloseTo(24, 1);
       const rest = cam.position.clone();
       for (let i = 0; i < 60; i++) hybrid.update(cam, engine, grid, 1 / 60);
       expect(cam.position.distanceTo(rest)).toBeLessThan(1e-3);
       ridge(VoxelMaterial.AIR);
       for (let i = 0; i < 180; i++) hybrid.update(cam, engine, grid, 1 / 60);
-      expect(Math.asin((cam.position.y - 16) / 72)).toBeCloseTo(0.58, 2);
+      expect(Math.asin((cam.position.y - 16) / 24)).toBeCloseTo(0.58, 2);
     });
 
     it('does not raise for a ball under a roof', () => {
       const { grid, engine, cam, hybrid } = setup();
       for (let x = 54; x <= 74; x++) for (let z = 54; z <= 74; z++) grid.set(x, 22, z, VoxelMaterial.ROCK);
       for (let i = 0; i < 120; i++) hybrid.update(cam, engine, grid, 1 / 60);
-      expect(Math.asin((cam.position.y - 16) / 72)).toBeCloseTo(0.58, 2);
+      expect(Math.asin((cam.position.y - 16) / 24)).toBeCloseTo(0.58, 2);
     });
 
     it('the editor view never keeps a match sight lift', () => {
@@ -875,6 +875,7 @@ describe('HybridCamera', () => {
     it('a ball at the bottom of a deep roofless shaft is sightBlocked, with no sight lift', () => {
       const { grid, engine, cam, hybrid } = setup();
       carveShaft(grid);
+      hybrid.zoom(48); // back out to 72 so the 25-deep shaft is clearable at max pitch
       for (let i = 0; i < 120; i++) hybrid.update(cam, engine, grid, 1 / 60);
       expect(hybrid.sightBlocked).toBe(true);
       expect(effPitch(cam, hybrid.getOrbitView().target, hybrid.getOrbitView().distance)).toBeCloseTo(hybrid.getOrbitView().pitch, 2);
@@ -992,13 +993,13 @@ describe('HybridCamera', () => {
       cam.update(three, null, grid, 0);
       const focus = { x: 80, y: 15, z: 70 };
       const p0 = onScreen(three, focus);
-      cam.zoomToward(0.5, focus);
+      cam.zoomToward(0.75, focus);
       cam.update(three, null, grid, 0);
       const p1 = onScreen(three, focus);
       expect(Math.abs(p1.x - p0.x)).toBeLessThan(1e-3);
       expect(Math.abs(p1.y - p0.y)).toBeLessThan(1e-3);
       const t = cam.getTarget();
-      expect(three.position.distanceTo(new THREE.Vector3(t.x, t.y, t.z))).toBeCloseTo(36, 3);
+      expect(three.position.distanceTo(new THREE.Vector3(t.x, t.y, t.z))).toBeCloseTo(18, 3);
 
       cam.zoomToward(0.5, null);
       expect(cam.getTarget()).toEqual(t);
@@ -1007,7 +1008,7 @@ describe('HybridCamera', () => {
       cam.zoomToward(0.001, focus);
       cam.update(three, null, grid, 0);
       const t2 = cam.getTarget();
-      expect(three.position.distanceTo(new THREE.Vector3(t2.x, t2.y, t2.z))).toBeCloseTo(22, 3);
+      expect(three.position.distanceTo(new THREE.Vector3(t2.x, t2.y, t2.z))).toBeCloseTo(16, 3);
     });
 
     it('zoomToward clamps the pivot height like setOrbitView', () => {
@@ -1029,9 +1030,9 @@ describe('HybridCamera', () => {
       };
       cam.recenter({ x: 64, y: 15, z: 64 });
       cam.update(three, null, grid, 0);
-      expect(moved(() => cam.panByInput(1, 0, 0.1))).toBeCloseTo(4.68, 2);
-      cam.zoom(-36);
-      expect(moved(() => cam.panByInput(1, 0, 0.1))).toBeCloseTo(2.34, 2);
+      expect(moved(() => cam.panByInput(1, 0, 0.1))).toBeCloseTo(1.56, 2);
+      cam.zoom(-8);
+      expect(moved(() => cam.panByInput(1, 0, 0.1))).toBeCloseTo(1.04, 2);
       cam.setMinDistance(8);
       cam.zoom(-100);
       expect(moved(() => cam.panByInput(1, 0, 0.1))).toBeCloseTo(0.8, 2);
@@ -1042,7 +1043,7 @@ describe('HybridCamera', () => {
       for (let x = 0; x < grid.sizeX; x++)
         for (let z = 100; z < grid.sizeZ; z++)
           for (let y = 0; y <= 34; y++) grid.set(x, y, z, VoxelMaterial.ROCK);
-      cam.zoom(-50);
+      cam.zoom(-2); // distance 22
       cam.orbit(0, -1000);
       const step = () => {
         cam.update(three, null, grid, 0.016);
@@ -1171,7 +1172,7 @@ describe('HybridCamera', () => {
       const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
       const hybrid = new HybridCamera();
       hybrid.recenter({ x: 64, y: 18, z: 64 });
-      hybrid.zoom(-32); // distance = 72 - 32 = 40
+      hybrid.zoom(16); // distance = 24 + 16 = 40
       hybrid.update(cam, null, grid, 0.016);
       const islandCenter = new THREE.Vector3(64, 18, 64);
       expect(cam.position.distanceTo(islandCenter)).toBeCloseTo(40, 1);

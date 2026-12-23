@@ -250,7 +250,8 @@ describe('Wave 3 Tactical Utilities & Buffs', () => {
 
       expect(deployed).toBe(true);
       expect(allEvents.some((e) => e.type === 'CHUTE_DEPLOYED' && e.unitId === active.id)).toBe(true);
-      expect(maxAbsFallSpeed).toBeLessThanOrEqual(4.51);
+      expect(maxAbsFallSpeed).toBeLessThanOrEqual(2.51);
+      expect(maxAbsFallSpeed).toBeGreaterThan(2.4);
       expect(active.hp).toBe(100); // 0 fall damage from 20-voxel drop!
       expect(active.pos.y).toBeLessThan(20); // Landed at bottom of cliff
       expect(engine.phase).toBe('ACTING'); // Still ACTING so player can fire!
@@ -281,7 +282,7 @@ describe('Wave 3 Tactical Utilities & Buffs', () => {
 
       expect(engine.activeTool).toEqual({ kind: 'parachute' });
       expect(team.ammo.parachute).toBe(startAmmo - 1);
-      expect(active.vel.y).toBeGreaterThanOrEqual(-4.51);
+      expect(active.vel.y).toBeGreaterThanOrEqual(-2.51);
       expect(events.some((e) => e.type === 'CHUTE_DEPLOYED')).toBe(true);
 
       // skipTurn() MUST be ignored during active glide

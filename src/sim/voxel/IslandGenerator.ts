@@ -54,7 +54,7 @@ function applyMildTerracing(height: number, waterLevel: number, strength: number
   return height * (1 - strength) + terraced * strength;
 }
 
-function pickVoxelMaterial(
+export function pickVoxelMaterial(
   biome: BiomeId,
   y: number,
   topY: number,

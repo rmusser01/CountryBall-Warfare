@@ -140,6 +140,14 @@ export type FortActionCommand =
   | { action: 'repair'; buildingId: string };
 export type BiomeId = 'temperate' | 'alpine' | 'desert' | 'volcanic';
 export type MapSizeId = 'small' | 'medium' | 'large';
+export type StripStyleId = 'spires' | 'construction' | 'cavern';
+export type StripStyleChoice = StripStyleId | 'random';
+export const STRIP_STYLE_LABELS: Record<StripStyleChoice, string> = {
+  random: 'Random',
+  spires: 'Spire field',
+  construction: 'Construction site',
+  cavern: 'Cavern',
+};
 
 export const COUNTRY_MAP_IDS = [
   'poland',

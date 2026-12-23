@@ -8,7 +8,7 @@ import {
   FORT_WONDER_MIN_BUILDINGS,
 } from '../game/FortSystem';
 import { GAS_CLOUD_RADIUS } from '../game/HazardSystem';
-import { MatchEngine } from '../game/MatchEngine';
+import { HOMING_CLIMB_SECONDS, MatchEngine } from '../game/MatchEngine';
 import {
   AIM_PITCH_MAX,
   AIM_PITCH_MIN,
@@ -185,6 +185,11 @@ const MORTAR_SHRAPNEL_BONUS = 22;
 const MORTAR_MAX_SIM_SECONDS = 6.0;
 const HOMING_LAUNCH_PITCH_RAD = 62 * DEG_TO_RAD;
 const HOMING_LAUNCH_POWER = 0.7;
+/** Unguided homing climb before it steers: the 1.3 muzzle offset + launch speed × climb time. */
+const HOMING_CLIMB_LEN =
+  1.3 +
+  (WEAPONS.homing.minSpeed + (WEAPONS.homing.maxSpeed - WEAPONS.homing.minSpeed) * HOMING_LAUNCH_POWER) *
+    HOMING_CLIMB_SECONDS;
 const HOMING_AMMO_PENALTY = 6;
 const FALCON_AMMO_PENALTY = 5;
 const FALCON_MIN_DIST = 8;
@@ -1026,6 +1031,13 @@ function hasBlockedTerrainLos(
   if (dist <= 0.5) return false;
   const dir: Vec3 = { x: dx / dist, y: dy / dist, z: dz / dist };
   return raycastVoxels(engine.grid, origin, dir, Math.max(0.1, dist - 0.8)).hit;
+}
+
+/** True when terrain sits in a homing missile's unguided launch climb, where it would detonate. */
+function isHomingLaunchBlocked(engine: MatchEngine, active: UnitState, aimYaw: number): boolean {
+  const origin: Vec3 = { x: active.pos.x, y: active.pos.y + 0.35, z: active.pos.z };
+  const dir = getAimDirection(aimYaw, HOMING_LAUNCH_PITCH_RAD);
+  return raycastVoxels(engine.grid, origin, dir, HOMING_CLIMB_LEN).hit;
 }
 
 function isSafeToDetonateCritter(
@@ -2264,7 +2276,8 @@ export class CpuPlanner {
         team.ammo.homing > 0 &&
         !hasClearLos &&
         !hasRoofOverhead(engine.grid, active.pos) &&
-        !hasRoofOverhead(engine.grid, enemy.pos)
+        !hasRoofOverhead(engine.grid, enemy.pos) &&
+        !isHomingLaunchBlocked(engine, active, directYaw)
       ) {
         const homingImpact = scoreExplosionImpact(
           engine,
@@ -2893,7 +2906,12 @@ export class CpuPlanner {
           y: Math.max(aimPos.y, b.bounds.maxY + 0.5),
           z: aimPos.z,
         };
-        if (team.ammo.homing > 0 && !hasClearBuildingLos && attackerOpenSky) {
+        if (
+          team.ammo.homing > 0 &&
+          !hasClearBuildingLos &&
+          attackerOpenSky &&
+          !isHomingLaunchBlocked(engine, active, directYaw)
+        ) {
           const homingImpact = scoreExplosionImpact(
             engine,
             active,

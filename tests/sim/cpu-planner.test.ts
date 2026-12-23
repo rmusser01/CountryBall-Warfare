@@ -1598,6 +1598,46 @@ describe('CpuPlanner Wave 2 critters (live control, Falcon, ground safety)', () 
     expect(sawPitchSteer).toBe(true);
   });
 
+  it('skips the homing missile when a wall right in front blocks its launch climb', () => {
+    const grid = makeFlatIslandGrid(16);
+    // 7-high rock wall 2.5 voxels east of the CPU ball, hiding the target behind it
+    for (let x = 48; x <= 49; x++) {
+      for (let z = 54; z <= 74; z++) {
+        for (let y = 17; y <= 23; y++) grid.set(x, y, z, VoxelMaterial.ROCK);
+      }
+    }
+    const engine = new MatchEngine(makeCpuConfig('hard', { seed: 'cpu-homing-wall-1', fogOfWar: false }), grid);
+    advanceToActing(engine);
+
+    const active = engine.getActiveUnit()!;
+    const ally = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex)!;
+    const enemies = engine.units.filter((u) => u.alive && u.teamIndex !== active.teamIndex);
+    active.pos = { x: 45.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    ally.pos = { x: 24.5, y: 17 + UNIT_COLLISION_RADIUS, z: 24.5 };
+    enemies[0].pos = { x: 60.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies[1].alive = false;
+    enemies[1].hp = 0;
+
+    const team = engine.teams[active.teamIndex];
+    for (const key of Object.keys(team.ammo) as Array<keyof typeof team.ammo>) team.ammo[key] = 0;
+    team.ammo.bazooka = Infinity;
+    team.ammo.homing = 2;
+
+    const initialHp = active.hp;
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+
+    let firedHoming = false;
+    for (let i = 0; i < Math.ceil(12 / FIXED_DT); i++) {
+      if (engine.phase === 'TURN_END' || engine.phase === 'MATCH_OVER') break;
+      const events = applyCpuCommand(engine, planner.tick(engine));
+      if (events.some((e) => e.type === 'WEAPON_FIRED' && e.weaponId === 'homing')) firedHoming = true;
+    }
+
+    expect(firedHoming).toBe(false);
+    expect(active.hp).toBe(initialHp);
+  });
+
   it('locks homingTarget, selects Carrier Falcon, and fires it over a tall blocking wall when only falcon and bazooka have ammo', () => {
     const grid = makeFlatIslandGrid(16);
     // Tall solid rock wall at x = 56..60 rising to y = 30 completely blocking straight-line LOS

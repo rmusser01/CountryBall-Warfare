@@ -614,11 +614,37 @@ describe('UI Overlays (Task 10)', () => {
         expect(second).toBe(first);
       });
 
-      it('library and media status lines are live regions', () => {
+      it('the media status line is a live region', () => {
         const { parent } = mk(true);
-        for (const cls of ['team-library-status', 'team-media-status']) {
-          expect(parent.find((el) => el.classList.contains(cls))!.getAttribute('role')).toBe('status');
+        expect(parent.find((el) => el.classList.contains('team-media-status'))!.getAttribute('role')).toBe('status');
+      });
+
+      it('library messages are said by one persistent announcer', async () => {
+        const { parent, setup, teamLibrary } = mk(true);
+        const announcers = () => parent.findAll((el) => el.classList.contains('sr-only') && el.getAttribute('role') === 'status');
+        expect(announcers()).toHaveLength(1);
+        const first = announcers()[0];
+        expect(parent.find((el) => el.classList.contains('team-library-status'))!.getAttribute('role')).toBeNull();
+        // Written in the same tick as a re-render: still said.
+        lab(parent, 'Save team')[0].click();
+        setup.refreshTeamLibrary();
+        expect(announcers()).toEqual([first]);
+        expect(first.textContent).toBe('Saving\u2026');
+        await flush();
+        expect(first.textContent).toBe('Saved \u2713');
+        // The same message twice still changes the text, so it is said again.
+        teamLibrary.remove.mockResolvedValue({ ok: false, error: 'No room.' } as never);
+        lab(parent, 'Load a saved team into')[0].click();
+        const del = lab(parent, 'Delete saved team')[0];
+        const said: string[] = [];
+        for (let i = 0; i < 2; i++) {
+          del.click();
+          del.click();
+          await flush();
+          said.push(first.textContent);
         }
+        expect(said[0]).not.toBe(said[1]);
+        expect(said.map((t) => t.trim())).toEqual(['No room.', 'No room.']);
       });
 
       const mkControls = (over: Partial<TeamMediaDeps> = {}) => {

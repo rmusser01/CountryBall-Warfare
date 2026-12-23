@@ -441,12 +441,16 @@ export function resolveNation(
   throw new Error(`Unknown nation ID: "${id}"`);
 }
 
-// ponytail: client-only registry for UI/render lookups; the sim must pass its config's customNations instead.
+// Client-only registry for UI/render lookups; game logic must pass its match's customNations instead.
 const registry: Record<string, CustomCountry> = {};
 let hiddenFlags = new Set<string>();
 /** Merges per id (last write wins); entries always hold the full definition. */
 export function registerCustomNations(defs: Readonly<Record<string, CustomCountry>>): void {
   Object.assign(registry, defs);
+}
+/** Removes just these ids (the editor preview's draft nation), leaving the rest registered. */
+export function unregisterCustomNations(ids: Iterable<string>): void {
+  for (const id of ids) delete registry[id];
 }
 /** Drops every registered definition and hidden flag (tests). */
 export function clearCustomNations(): void {
@@ -482,9 +486,9 @@ export function pickQuip(
   nationId: string,
   category: QuipCategory,
   rng: () => number,
-  custom?: Readonly<Record<string, CustomCountry>>,
+  custom: Readonly<Record<string, CustomCountry>>,
 ): string {
-  const nation = custom ? resolveNation(nationId, custom) : getNationDef(nationId);
+  const nation = resolveNation(nationId, custom);
   const options = nation.quips[category];
   if (options.length === 0) {
     return '...';

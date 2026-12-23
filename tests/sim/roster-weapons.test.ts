@@ -47,7 +47,7 @@ describe('Roster & Weapons definitions', () => {
   });
 
   it('picks quips deterministically with custom rng', () => {
-    const quip = pickQuip('poland', 'hurt', () => 0);
+    const quip = pickQuip('poland', 'hurt', () => 0, {});
     expect(quip.length).toBeGreaterThan(0);
   });
 

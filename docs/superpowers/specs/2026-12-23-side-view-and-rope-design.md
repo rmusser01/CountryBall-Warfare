@@ -18,7 +18,7 @@ The owner also wants the rope, the bounces and the new map structures in the 3D 
 1. A **Side View** match type, picked in setup, on thin strip-shaped maps seen from the side. Left/right movement and angle-only aim. Teams, turns, weapons, crates, CPU, LAN and online play all carry over.
 2. **Slope-aware bounces and sliding** in both views. Grenades glance off slopes at the slope's angle and roll downhill. A ball that lands moving on a slope skids along it.
 3. **Map structures** in both views, built for roping: spires and rock needles, overhangs, arches and caves big enough to swing through, floating rocks and islets, and **girder frames** (open steel lattices shaped as towers, cranes, scaffolds and half-built bridges). This needs a new **steel** block.
-4. **Rope reach everywhere.** Generated maps make sure every stretch of walkable ground has something overhead within rope reach.
+4. **Rope reach everywhere, as an option.** A setup toggle makes generated maps ensure every stretch of walkable ground has something overhead within rope reach. It is not mandatory (owner): off by default, when the style alone decides how much hangs overhead.
 5. A **rope**, a forward **hop** and a **backflip**, in both views.
 6. **Damage when the turn settles**, in both views.
 
@@ -122,7 +122,9 @@ The owner also wants the rope, the bounces and the new map structures in the 3D 
   - above the water;
   - never overlapping spawn points or each other;
   - leave a clear path along the ground, so balls can still walk most of the strip.
-- **Rope reach check.**
+- **Rope reach check (optional).**
+  - It runs only when the setup toggle **Rope anchors everywhere** is on. It is **off by default** (owner: not mandatory). When off, the style alone decides how much hangs overhead.
+  - The toggle travels with the match config like the other map options.
   - A named constant `ROPE_REACH` (proposed 30 blocks; piece 2 may tune it) is defined in piece 1.
   - **Overhead** means a solid block within `ROPE_REACH` at least 30° above horizontal, i.e. within 60° of straight up. Blocks level with the ball don't count, because they give no swing.
   - After placing structures, the maker checks every walkable ground column. A column passes if something is overhead.
@@ -130,7 +132,7 @@ The owner also wants the rope, the bounces and the new map structures in the 3D 
     - the tops of structures (spires, islets, girder frames);
     - ground within 20 blocks of the grid's top, where nothing fits above.
   - Where a column fails, the maker adds a floating rock or a girder above it. The new structure's top is exempt, so the process ends.
-  - The test asserts that every non-exempt walkable column passes.
+  - With the toggle on, the test asserts that every non-exempt walkable column passes. With it off, the check doesn't run and the map is exactly what the style made.
 - Ground cut loose by blasts **stays where it is**, as today. That suits the rope: blow out a spire's base and its top still hangs there.
 
 ### Spawns, crates and mines
@@ -220,7 +222,7 @@ The owner also wants the rope, the bounces and the new map structures in the 3D 
   - seeded repeatability;
   - every style places every structure kind;
   - spawns exist for 24 balls on every size;
-  - the rope reach check holds for every walkable column.
+  - with Rope anchors everywhere on, the rope reach check holds for every walkable column; with it off, no structures are added for reach.
 - **Centre plane:** units, projectiles, critters and crates stay on it through a scripted match; a client sending z movement is ignored by the server.
 - **Blasts carve through the full depth** in Side View.
 - **Ground normal:** flat, wall, 45° staircase, and a lone block edge.
@@ -274,7 +276,7 @@ The owner also wants the rope, the bounces and the new map structures in the 3D 
   - the editor's random button.
 - **3D shapes:** round spires, arches over gaps and channels, floating rocks, and girder towers, cranes and bridges between islands.
 - **Kept clear of:** spawn points, Forts keeps and build slots. Saved custom maps are unchanged.
-- **Rope reach check in 3D:** walkable ground has something overhead within `ROPE_REACH`.
+- **Rope reach check in 3D:** the same optional toggle, off by default. When on, walkable ground has something overhead within `ROPE_REACH`.
 - **Editor:**
   - steel in the palette;
   - random generation in both views;
@@ -284,7 +286,7 @@ The owner also wants the rope, the bounces and the new map structures in the 3D 
 ## Decided by Claude (owner may override)
 
 - Fog defaults to off in Side View.
-- The rope reach rule: overhead means at least 30° above horizontal; structure tops and ground near the grid top are exempt.
+- The rope reach rule, when its toggle is on: overhead means at least 30° above horizontal; structure tops and ground near the grid top are exempt. The toggle is a setup option, off by default.
 - A rolling contact for grenades, stopping about as today on flat ground.
 - The client reports its charge on release, accepted within ±80 ms of the server's measurement.
 - Strip sizes 192/256/352 × 72/80/96, 8 deep.

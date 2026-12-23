@@ -34,6 +34,7 @@ import { stepProjectile } from '../physics/PhysicsStepper';
 import { distanceToUnitCapsule, raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import { createRng } from '../voxel/Prng';
 import { hasRoofOverhead, type VoxelGrid } from '../voxel/VoxelGrid';
+import { cpuViewOf, engineOf } from './CpuView';
 
 type SuperStrikeWeaponId = 'obelisk' | 'orbital_laser' | 'bomb_500kg';
 
@@ -1192,6 +1193,7 @@ export class CpuPlanner {
   }
 
   resetForTurn(engine: MatchEngine): void {
+    engine = cpuViewOf(engine, engine.activeTeamIndex);
     this.topTargets = [];
     this.topBuildings = [];
     this.cachedFortBuildings = undefined;
@@ -1299,7 +1301,8 @@ export class CpuPlanner {
         return;
       }
 
-      const anyEnemyAlive = engine.units.some(
+      // Read the real match: the CPU still scouts when it sees no one.
+      const anyEnemyAlive = engineOf(engine).units.some(
         (u) => u.alive && !u.frozen && u.teamIndex !== active.teamIndex,
       );
       if (
@@ -1354,6 +1357,7 @@ export class CpuPlanner {
   }
 
   tick(engine: MatchEngine): CpuCommand {
+    engine = cpuViewOf(engine, engine.activeTeamIndex);
     // Live critter control (Woolly Ram / Winged Hussar): steer & remote-detonate without re-thinking
     if (engine.phase === 'ACTING' && engine.activeTool?.kind === 'critter_control') {
       return this.tickCritterControl(engine);
@@ -1467,7 +1471,7 @@ export class CpuPlanner {
     }
     let aliveAllies = 0;
     let aliveEnemies = 0;
-    for (const u of engine.units) {
+    for (const u of engineOf(engine).units) {
       if (!u.alive) continue;
       if (u.teamIndex === active.teamIndex) {
         aliveAllies++;

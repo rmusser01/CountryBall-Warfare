@@ -2535,6 +2535,7 @@ function bootstrap(): void {
       }
     },
     onError: (code, message) => {
+      lobbyOverlay.dropPendingRoster();
       setupOverlay.setRejoinRoomCode(networkClient.getSavedSession()?.roomCode ?? null);
 
       if (silentAutoRejoinInFlight) {
@@ -2578,6 +2579,7 @@ function bootstrap(): void {
       }
     },
     onConnectionStateChange: (state: ConnectionState) => {
+      if (state === 'reconnecting' || state === 'disconnected') lobbyOverlay.dropPendingRoster();
       if (appMode === 'match' && session?.mode === 'online') {
         if (state === 'reconnecting') {
           setPersistentNetBanner('Connection lost — reconnecting...', true);
@@ -2859,9 +2861,7 @@ function bootstrap(): void {
     onSelectTeam: (teamIndex) => {
       networkClient.send({ type: 'select_team', teamIndex });
     },
-    onUpdateTeamRoster: (patch) => {
-      networkClient.send({ type: 'update_team_roster', ...patch });
-    },
+    onUpdateTeamRoster: (patch) => networkClient.send({ type: 'update_team_roster', ...patch }),
     onLoadLibraryTeam: (teamId) => {
       networkClient.send({ type: 'load_library_team', teamId });
     },

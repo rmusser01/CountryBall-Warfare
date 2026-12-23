@@ -143,6 +143,8 @@ export interface RoomTeamSlotState {
   media: TeamMedia;
   customNations: Record<string, CustomCountry>;
   playerId: string | null;
+  /** The seq of the last roster patch applied to this slot (0 before any). */
+  rosterSeq?: number;
 }
 
 export interface TeamIdentityPatch {
@@ -153,6 +155,8 @@ export interface TeamIdentityPatch {
   victorySound: VictorySoundId;
   loserSound: LoserSoundId;
   removeMedia: (keyof TeamMedia)[];
+  /** Sent with roster edits; the server echoes it as the slot's rosterSeq. */
+  seq: number;
 }
 
 export interface RoomPlayerPublicState {
@@ -988,6 +992,10 @@ export function parseClientMessage(
         }
         msg.removeMedia = [...new Set(r as (keyof TeamMedia)[])];
       }
+      if (obj.seq !== undefined) {
+        if (!isIntInRange(obj.seq, 0, Number.MAX_SAFE_INTEGER)) return { ok: false, error: 'Invalid seq' };
+        msg.seq = obj.seq;
+      }
       return { ok: true, msg };
     }
 
@@ -1145,10 +1153,12 @@ function validateRoomStatePayload(obj: Record<string, unknown>): obj is Record<s
       !isGraveStyle(slot.graveStyle) ||
       !isVictorySound(slot.victorySound) ||
       !isLoserSound(slot.loserSound) ||
-      (slot.playerId !== null && typeof slot.playerId !== 'string')
+      (slot.playerId !== null && typeof slot.playerId !== 'string') ||
+      (slot.rosterSeq !== undefined && !isIntInRange(slot.rosterSeq, 0, Number.MAX_SAFE_INTEGER))
     ) {
       return false;
     }
+    slot.rosterSeq ??= 0;
     // Older servers send no media; unchecked values are dropped.
     slot.media = cleanMedia(slot.media);
     slot.customNations = cleanCustomNations(slot.customNations, slot.nations as string[]);

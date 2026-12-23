@@ -691,6 +691,20 @@ describe('parseClientMessage — rejections', () => {
     expect(parse({ media: { flag: `${'b'.repeat(64)}.png` } })).toEqual({ ok: true, msg: { type: 'update_team_roster' } });
   });
 
+  it('update_team_roster takes a whole non-negative seq; a room_state slot without rosterSeq gets 0', () => {
+    const parse = (seq: unknown) => parseClientMessage(JSON.stringify({ type: 'update_team_roster', seq }));
+    expect(parse(3)).toEqual({ ok: true, msg: { type: 'update_team_roster', seq: 3 } });
+    for (const bad of [-1, 1.5, '2']) expect(parse(bad).ok).toBe(false);
+    const rosterSeq = (payload: object) => {
+      const rs = parseServerMessage(JSON.stringify({ type: 'room_state', ...payload }));
+      return rs.ok && rs.msg.type === 'room_state' ? rs.msg.teamSlots[0].rosterSeq : 'rejected';
+    };
+    expect(rosterSeq(makeRoomStatePayload())).toBe(0);
+    const withSeq = makeRoomStatePayload();
+    withSeq.teamSlots[0].rosterSeq = 4;
+    expect(rosterSeq(withSeq)).toBe(4);
+  });
+
   it('validateMatchConfig keeps valid media and drops bad ids', () => {
     const H = 'c'.repeat(64);
     const config = makeMatchConfig();

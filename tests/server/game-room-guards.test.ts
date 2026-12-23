@@ -368,6 +368,13 @@ describe('GameRoom team identity', () => {
     room.close();
   });
 
+  it('an applied roster patch echoes its seq', () => {
+    const { room, hostWs, hostId } = lobby(2);
+    room.handleMessage(hostId, { type: 'update_team_roster', nations: ['poland', 'usa'], ballNames: ['', ''], seq: 5 });
+    expect(lastState(hostWs).teamSlots[0].rosterSeq).toBe(5);
+    room.close();
+  });
+
   it("an old tab's nations-only update clears ball names", () => {
     const { room, hostWs, hostId } = lobby(2);
     room.handleMessage(hostId, { type: 'update_team_roster', ballNames: ['Bolek'], graveStyle: 'flag' });

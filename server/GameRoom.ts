@@ -216,6 +216,7 @@ function createDefaultSlot(
     media: {},
     customNations: {},
     playerId: null,
+    rosterSeq: 0,
   };
 }
 
@@ -1003,6 +1004,7 @@ export class GameRoom {
     if (patch.graveStyle !== undefined) slot.graveStyle = patch.graveStyle;
     if (patch.victorySound !== undefined) slot.victorySound = patch.victorySound;
     if (patch.loserSound !== undefined) slot.loserSound = patch.loserSound;
+    if (patch.seq !== undefined) slot.rosterSeq = patch.seq;
     this.broadcastRoomState();
   }
 

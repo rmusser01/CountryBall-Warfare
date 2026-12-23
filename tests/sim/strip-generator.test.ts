@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { STRIP_STYLE_LABELS, VoxelMaterial, type BiomeId, type StripStyleId } from '../../src/sim/game/Types';
-import { STRIP_SEA_MARGIN, generateStrip, resolveStripStyle } from '../../src/sim/voxel/StripGenerator';
+import { STRIP_SEA_MARGIN, drawStripTerrain, generateStrip, resolveStripStyle } from '../../src/sim/voxel/StripGenerator';
 import type { StructureKind } from '../../src/sim/voxel/Structures';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 
@@ -92,6 +92,27 @@ describe('generateStrip', () => {
         for (const x of [i, grid.sizeX - 1 - i])
           expect(grid.getSurfaceY(x, zp(grid)), `${c.label} x=${x}`).toBeLessThan(size.waterLevel);
     }
+  });
+
+  it('keeps the bare land walkable: the longest run of steps of 2 or less covers 60% of it', () => {
+    for (const size of SIZES)
+      for (const style of STYLES)
+        for (const seed of SEEDS) {
+          const { top } = drawStripTerrain(size.sizeX, size.sizeY, { seed, style, biome: 'temperate', ...size });
+          let land = 0;
+          let run = 0;
+          let best = 0;
+          for (let x = STRIP_SEA_MARGIN; x < size.sizeX - STRIP_SEA_MARGIN; x++) {
+            if (top[x] <= size.waterLevel) {
+              run = 0;
+              continue;
+            }
+            land++;
+            run = run > 0 && Math.abs(top[x] - top[x - 1]) <= 2 ? run + 1 : 1;
+            best = Math.max(best, run);
+          }
+          expect(best / land, `${size.sizeX} ${style} ${seed}`).toBeGreaterThanOrEqual(0.6);
+        }
   });
 
   it('leaves the top two rows empty', () => {

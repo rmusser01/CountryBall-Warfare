@@ -873,7 +873,8 @@ describe('LobbyOverlay', () => {
       input.dispatch('change');
       const patch = vi.mocked(cbs.onUpdateTeamRoster).mock.lastCall![0];
       expect(patch.name).toBe('Renamed');
-      expect('media' in patch).toBe(false);
+      expect('removeMedia' in patch).toBe(false);
+        expect('media' in patch).toBe(false);
     });
 
     it('a typed ball name is sent on change with the other drafts applied', () => {
@@ -1128,32 +1129,33 @@ describe('LobbyOverlay', () => {
         expect(loadBtn(parent)).toBeUndefined();
       });
 
-      it('choosing a built-in grave removes the uploaded picture', () => {
+      it('choosing a built-in grave removes the uploaded picture by name', () => {
         const { parent, cbs } = withCbs(room([slot(0, { media: { grave: FLAG, victory: CLIP } }), slot(1)]));
         const sel = byAria(parent, 'Grave style for T0');
         expect(sel.value).toBe('uploaded');
         sel.value = 'cross';
         sel.dispatch('change');
         expect(cbs.onUpdateTeamRoster).toHaveBeenCalledWith(
-          expect.objectContaining({ graveStyle: 'cross', media: { victory: CLIP } }),
+          expect.objectContaining({ graveStyle: 'cross', removeMedia: ['grave'] }),
         );
       });
 
-      it('choosing a built-in grave over the uploaded picture still sends media', () => {
+      it('choosing a built-in grave over the uploaded picture still sends removeMedia', () => {
         const { parent, cbs } = withCbs(room([slot(0, { media: { grave: FLAG } }), slot(1)]));
         const sel = byAria(parent, 'Grave style for T0');
         sel.value = 'cross';
         sel.dispatch('change');
-        expect(vi.mocked(cbs.onUpdateTeamRoster).mock.lastCall![0].media).toEqual({});
+        expect(vi.mocked(cbs.onUpdateTeamRoster).mock.lastCall![0].removeMedia).toEqual(['grave']);
       });
 
-      it('a built-in pick on a field with no upload sends no media', () => {
+      it('a built-in pick on a field with no upload sends no removeMedia', () => {
         const { parent, cbs } = withCbs(room([slot(0, { media: { victory: CLIP } }), slot(1)]));
         const sel = byAria(parent, 'Grave style for T0');
         sel.value = 'cross';
         sel.dispatch('change');
         const patch = vi.mocked(cbs.onUpdateTeamRoster).mock.lastCall![0];
         expect(patch.graveStyle).toBe('cross');
+        expect('removeMedia' in patch).toBe(false);
         expect('media' in patch).toBe(false);
       });
 

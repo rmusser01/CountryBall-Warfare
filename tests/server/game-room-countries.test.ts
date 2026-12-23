@@ -165,7 +165,7 @@ describe('GameRoom custom countries', () => {
     room.handleMessage(id, { type: 'load_library_team', teamId: 't' });
     await flush();
     const loaded = state().teamSlots[0].nations;
-    room.handleMessage(id, { type: 'update_team_roster', media: {}, nations: [...loaded, 'c_new'] });
+    room.handleMessage(id, { type: 'update_team_roster', removeMedia: ['flag'], nations: [...loaded, 'c_new'] });
     room.handleMessage(id, { type: 'update_team_roster', name: 'Probe' });
     expect(state().teamSlots[0]).toMatchObject({ media: { flag: FLAG }, nations: loaded });
     room.handleMessage(id, { type: 'add_library_country', countryId: 'b' });

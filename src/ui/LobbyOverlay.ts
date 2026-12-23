@@ -2233,9 +2233,9 @@ export class LobbyOverlay {
       select.value = hasUploaded ? 'uploaded' : current;
       select.addEventListener('change', () => {
         if (select.value === 'uploaded') return;
-        const media = { ...slot.media };
-        if (uploaded) delete media[uploaded.media];
-        this.callbacks.onUpdateTeamRoster(this.buildPatch(slot, { [key]: select.value, ...(hasUploaded ? { media } : {}) }));
+        this.callbacks.onUpdateTeamRoster(
+          this.buildPatch(slot, { [key]: select.value, ...(hasUploaded && uploaded ? { removeMedia: [uploaded.media] } : {}) }),
+        );
       });
       wrap.appendChild(text);
       wrap.appendChild(select);

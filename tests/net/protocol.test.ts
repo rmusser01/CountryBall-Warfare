@@ -680,13 +680,15 @@ describe('parseClientMessage — rejections', () => {
     expect(none.ok && none.msg.type === 'match_init' && none.msg.config.customNations).toEqual({});
   });
 
-  it('update_team_roster cleans media and refuses a non-object', () => {
-    const H = 'b'.repeat(64);
-    const res = parseClientMessage(
-      JSON.stringify({ type: 'update_team_roster', media: { flag: `${H}.png`, victory: 'bad' } }),
-    );
-    expect(res).toEqual({ ok: true, msg: { type: 'update_team_roster', media: { flag: `${H}.png` } } });
-    expect(parseClientMessage(JSON.stringify({ type: 'update_team_roster', media: 5 })).ok).toBe(false);
+  it('update_team_roster parses removeMedia', () => {
+    const parse = (extra: object) => parseClientMessage(JSON.stringify({ type: 'update_team_roster', ...extra }));
+    expect(parse({ removeMedia: ['grave', 'grave', 'victory'] })).toEqual({
+      ok: true,
+      msg: { type: 'update_team_roster', removeMedia: ['grave', 'victory'] },
+    });
+    expect(parse({ removeMedia: ['nope'] }).ok).toBe(false);
+    expect(parse({ removeMedia: 'grave' }).ok).toBe(false);
+    expect(parse({ media: { flag: `${'b'.repeat(64)}.png` } })).toEqual({ ok: true, msg: { type: 'update_team_roster' } });
   });
 
   it('validateMatchConfig keeps valid media and drops bad ids', () => {

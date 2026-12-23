@@ -440,42 +440,25 @@ describe('GameRoom team library', () => {
     room.close();
   });
 
-  it('update_team_roster media may only remove', async () => {
-    const { room, id, lastState, lastError } = setup(async () => ({ ...rec }));
-    room.handleMessage(id, { type: 'load_library_team', teamId: 't1' });
-    await flush();
-    room.handleMessage(id, { type: 'update_team_roster', media: { flag: A } });
-    expect(lastState().teamSlots[0].media).toEqual({ flag: A });
-    room.handleMessage(id, { type: 'update_team_roster', name: 'Nope', media: { flag: B } });
-    expect(lastError()?.code).toBe('MEDIA_NOT_ALLOWED');
-    expect(lastState().teamSlots[0].media).toEqual({ flag: A });
-    expect(lastState().teamSlots[0].name).toBe('Saved');
-    room.handleMessage(id, { type: 'update_team_roster', media: {} });
-    expect(lastState().teamSlots[0].media).toEqual({});
-    room.close();
-  });
-
-  it('a stale media key the server no longer has is dropped, not refused', async () => {
-    const { room, ws, id, lastState } = setup(async () => ({ ...rec }));
+  it('removeMedia deletes exactly the named keys', async () => {
+    const { room, ws, id, lastState } = setup(async () => ({ ...rec, media: { flag: A, grave: B } }));
     room.handleMessage(id, { type: 'load_library_team', teamId: 't1' });
     await flush();
     const errors = () => ws.sent.filter((m) => m.type === 'error').length;
     const before = errors();
-    room.handleMessage(id, { type: 'update_team_roster', name: 'Kept', media: { flag: A, grave: B } });
+    room.handleMessage(id, { type: 'update_team_roster', name: 'Kept', removeMedia: ['grave'] });
     expect(errors()).toBe(before);
     expect(lastState().teamSlots[0].media).toEqual({ flag: A });
     expect(lastState().teamSlots[0].name).toBe('Kept');
     room.close();
   });
 
-  it('a stale key next to a swapped key still refuses the edit (pin)', async () => {
-    const { room, id, lastState, lastError } = setup(async () => ({ ...rec }));
+  it('removeMedia of a key the slot lacks is a no-op', async () => {
+    const { room, id, lastState } = setup(async () => ({ ...rec }));
     room.handleMessage(id, { type: 'load_library_team', teamId: 't1' });
     await flush();
-    room.handleMessage(id, { type: 'update_team_roster', name: 'Nope', media: { flag: B, grave: A } });
-    expect(lastError()?.code).toBe('MEDIA_NOT_ALLOWED');
+    room.handleMessage(id, { type: 'update_team_roster', removeMedia: ['loser'] });
     expect(lastState().teamSlots[0].media).toEqual({ flag: A });
-    expect(lastState().teamSlots[0].name).toBe('Saved');
     room.close();
   });
 

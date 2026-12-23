@@ -152,7 +152,7 @@ export interface TeamIdentityPatch {
   graveStyle: GraveStyle;
   victorySound: VictorySoundId;
   loserSound: LoserSoundId;
-  media: TeamMedia;
+  removeMedia: (keyof TeamMedia)[];
 }
 
 export interface RoomPlayerPublicState {
@@ -980,9 +980,13 @@ export function parseClientMessage(
         if (!isLoserSound(obj.loserSound)) return { ok: false, error: 'Invalid loser sound' };
         msg.loserSound = obj.loserSound;
       }
-      if (obj.media !== undefined) {
-        if (!isRecord(obj.media)) return { ok: false, error: 'Invalid media' };
-        msg.media = cleanMedia(obj.media);
+      if (obj.removeMedia !== undefined) {
+        const keys: (keyof TeamMedia)[] = ['flag', 'grave', 'victory', 'loser'];
+        const r = obj.removeMedia;
+        if (!Array.isArray(r) || r.length > keys.length || !r.every((k) => keys.includes(k as keyof TeamMedia))) {
+          return { ok: false, error: 'Invalid removeMedia' };
+        }
+        msg.removeMedia = [...new Set(r as (keyof TeamMedia)[])];
       }
       return { ok: true, msg };
     }

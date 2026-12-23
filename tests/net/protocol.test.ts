@@ -2059,7 +2059,8 @@ describe('organic presets & countryMap protocol validation', () => {
 
 describe('build-id check', () => {
   it('isBuildMismatch only flags two real, different ids', () => {
-    expect(isBuildMismatch(undefined, 'b1')).toBe(false);
+    expect(isBuildMismatch(undefined, 'b1')).toBe(true);
+    expect(isBuildMismatch(undefined, 'dev')).toBe(false);
     expect(isBuildMismatch('dev', 'b1')).toBe(false);
     expect(isBuildMismatch('b1', 'dev')).toBe(false);
     expect(isBuildMismatch('b1', 'b1')).toBe(false);

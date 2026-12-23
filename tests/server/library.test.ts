@@ -93,6 +93,22 @@ describe('server library', () => {
     expect((await store.list('maps')).map((i) => i.id)).toEqual(['new', 'old']);
   });
 
+  it('a map whose terrain does not parse is not listed, and lists again once its file is fixed', async () => {
+    const dir = tmp();
+    const store = new LibraryStore({ dataDir: dir });
+    await store.put('maps', 'map_a', mapBody('map_a'));
+    const file = path.join(dir, 'maps', 'map_a.json');
+    const good = fs.readFileSync(file, 'utf8');
+    const bad = JSON.parse(good);
+    bad.data.voxelsRleBase64 = 'not-rle';
+    fs.writeFileSync(file, JSON.stringify(bad));
+    fs.utimesSync(file, new Date(5_000), new Date(5_000));
+    expect((await store.list('maps')).map((i) => i.id)).toEqual([]);
+    fs.writeFileSync(file, good);
+    fs.utimesSync(file, new Date(9_000), new Date(9_000));
+    expect((await store.list('maps')).map((i) => i.id)).toEqual(['map_a']);
+  });
+
   it('saving over an item keeps the previous version in trash', async () => {
     const dir = tmp();
     const { put, list } = await start(dir);

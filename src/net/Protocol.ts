@@ -64,9 +64,7 @@ export const VERSION_MISMATCH_MESSAGE =
   'A new version of CountryBall Warfare is available. Reload the page to play online.';
 
 export function isBuildMismatch(clientBuildId: string | undefined, serverBuildId: string): boolean {
-  // ponytail: a client that sends no id is let in, so builds older than this check are never
-  // caught. Refuse a missing id once no such tabs can still be open.
-  if (clientBuildId === undefined) return false;
+  if (clientBuildId === undefined) return serverBuildId !== 'dev';
   return clientBuildId !== 'dev' && serverBuildId !== 'dev' && clientBuildId !== serverBuildId;
 }
 

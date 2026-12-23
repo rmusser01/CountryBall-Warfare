@@ -949,7 +949,7 @@ describe('CpuPlanner reads only what its team can see', () => {
     expect(engine.fog.isUnitVisibleToTeam(active.teamIndex, enemies[1])).toBe(false);
     expect(engine.fog.isPointVisible(active.teamIndex, mine.pos)).toBe(false);
 
-    // Only reads made inside planner calls count; the view's own fog filtering (CpuView, FogOfWar) is the referee.
+    // Only reads made inside planner calls count; the view's own fog filtering (cpuViewOf, FogOfWar) is the referee.
     let counting = false;
     const reads = { enemy: 0, mine: 0 };
     const countPosReads = (obj: { pos: unknown }, key: keyof typeof reads) => {
@@ -958,7 +958,7 @@ describe('CpuPlanner reads only what its team can see', () => {
         configurable: true,
         enumerable: true,
         get() {
-          if (counting && !/CpuView|FogOfWar/.test(new Error().stack ?? '')) reads[key]++;
+          if (counting && !/cpuViewOf|FogOfWar/.test(new Error().stack ?? '')) reads[key]++;
           return pos;
         },
         set(v) {
@@ -1007,7 +1007,7 @@ describe('CpuPlanner reads only what its team can see', () => {
       applyCpuCommand(engine, counted(() => planner.tick(engine)));
     }
 
-    expect(reads.mine).toBe(0);
+    expect(reads).toEqual({ enemy: 0, mine: 0 });
   });
 });
 

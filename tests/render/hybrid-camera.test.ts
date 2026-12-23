@@ -875,7 +875,7 @@ describe('HybridCamera', () => {
     it('a ball at the bottom of a deep roofless shaft is sightBlocked, with no sight lift', () => {
       const { grid, engine, cam, hybrid } = setup();
       carveShaft(grid);
-      hybrid.zoom(48); // back out to 72 so the 25-deep shaft is clearable at max pitch
+      hybrid.zoom(48); // keeps the original 72 distance so the orbit eye stays above the rock and the shaft geometry is unchanged
       for (let i = 0; i < 120; i++) hybrid.update(cam, engine, grid, 1 / 60);
       expect(hybrid.sightBlocked).toBe(true);
       expect(effPitch(cam, hybrid.getOrbitView().target, hybrid.getOrbitView().distance)).toBeCloseTo(hybrid.getOrbitView().pitch, 2);

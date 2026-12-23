@@ -125,15 +125,15 @@ interface FortCardNodes {
 
 const MAX_WIND_STRENGTH = 10.0;
 
-const COMPASS_SECTORS: ReadonlyArray<{ arrow: string; label: string }> = [
-  { arrow: '→', label: 'E' },
-  { arrow: '↘', label: 'SE' },
-  { arrow: '↓', label: 'S' },
-  { arrow: '↙', label: 'SW' },
-  { arrow: '←', label: 'W' },
-  { arrow: '↖', label: 'NW' },
-  { arrow: '↑', label: 'N' },
-  { arrow: '↗', label: 'NE' },
+const COMPASS_SECTORS: ReadonlyArray<{ label: string }> = [
+  { label: 'E' },
+  { label: 'SE' },
+  { label: 'S' },
+  { label: 'SW' },
+  { label: 'W' },
+  { label: 'NW' },
+  { label: 'N' },
+  { label: 'NE' },
 ];
 
 /** Dial angle (CSS degrees, 0 = right, clockwise) of a world XZ vector for a camera heading. */

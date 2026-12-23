@@ -4448,7 +4448,7 @@ function bootstrap(): void {
         active !== null &&
         active.alive &&
         view.fog.isUnitVisibleToTeam(viewerTeam, active) &&
-        hasRoofOverhead(view.grid, active.pos);
+        (hasRoofOverhead(view.grid, active.pos) || hybridCamera.sightBlocked);
       diorama.fogTexture.setCutaway(cutawayAllowed, active?.pos);
 
       // Sync countryball meshes, nameplates, projectiles, mines, crates, aim arrow & VFX

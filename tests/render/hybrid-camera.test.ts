@@ -867,6 +867,36 @@ describe('HybridCamera', () => {
       expect(effPitch(cam, v.target, v.distance)).toBeCloseTo(v.pitch, 2);
     });
 
+    // a 1x1 roofless shaft, 25 voxels deep: every pitch up to MAX_PITCH hits a wall
+    const carveShaft = (grid: VoxelGrid) => {
+      for (let x = 50; x <= 78; x++) for (let z = 50; z <= 78; z++) for (let y = 15; y <= 40; y++) grid.set(x, y, z, y >= 16 && x === 64 && z === 64 ? VoxelMaterial.AIR : VoxelMaterial.ROCK);
+    };
+
+    it('a ball at the bottom of a deep roofless shaft is sightBlocked, with no sight lift', () => {
+      const { grid, engine, cam, hybrid } = setup();
+      carveShaft(grid);
+      for (let i = 0; i < 120; i++) hybrid.update(cam, engine, grid, 1 / 60);
+      expect(hybrid.sightBlocked).toBe(true);
+      expect(effPitch(cam, hybrid.getOrbitView().target, hybrid.getOrbitView().distance)).toBeCloseTo(hybrid.getOrbitView().pitch, 2);
+    });
+
+    it('an open-field ball is not sightBlocked', () => {
+      const { grid, engine, cam, hybrid } = setup();
+      for (let i = 0; i < 60; i++) hybrid.update(cam, engine, grid, 1 / 60);
+      expect(hybrid.sightBlocked).toBe(false);
+    });
+
+    it('a hidden ball is never sightBlocked', () => {
+      const { grid, engine, cam, hybrid } = setup();
+      carveShaft(grid);
+      for (let i = 0; i < 60; i++) hybrid.update(cam, engine, grid, 1 / 60);
+      expect(hybrid.sightBlocked).toBe(true);
+      vi.spyOn(engine.fog, 'isUnitVisibleToTeam').mockReturnValue(false);
+      hybrid.pan(5, 0);
+      hybrid.update(cam, engine, grid, 1 / 60);
+      expect(hybrid.sightBlocked).toBe(false);
+    });
+
     it('keeps following your ball after you rotate the view', () => {
       const { grid, engine, active, cam, hybrid } = setup();
       hybrid.orbit(150, -50); // yaw ~ -0.25: the camera looks along -z, so +x walking crosses the screen

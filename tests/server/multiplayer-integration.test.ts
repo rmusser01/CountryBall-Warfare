@@ -534,7 +534,7 @@ describe('Authoritative Multiplayer Server Integration', () => {
       6_000,
     );
 
-    // Player 1 aims slightly down and toward center (+X) and fires Bazooka
+    // Player 1 aims slightly down along the bridge (+X) and fires Bazooka
     p1.send({ type: 'action', kind: 'select_weapon', weaponId: 'bazooka' });
     p1.send({
       type: 'input',
@@ -547,13 +547,14 @@ describe('Authoritative Multiplayer Server Integration', () => {
       fireHeld: true,
       aimMode: 'absolute',
       aimYaw: Math.PI / 2,
-      aimPitch: -0.25,
+      aimPitch: -0.15,
     });
 
-    // Wait until charging starts on server
+    // Wait for half charge on the server: a near-instant release (a loaded host) drops the rocket
+    // ~3 blocks out and the blast can throw the shooter off its island, ending the match.
     await p1.waitForNext(
-      (m) => m.type === 'match_tick' && m.snapshot.isCharging,
-      4_000,
+      (m) => m.type === 'match_tick' && m.snapshot.isCharging && m.snapshot.chargeRatio >= 0.5,
+      8_000,
     );
 
     // Release fire to launch bazooka!
@@ -570,7 +571,7 @@ describe('Authoritative Multiplayer Server Integration', () => {
       fireHeld: false,
       aimMode: 'absolute',
       aimYaw: Math.PI / 2,
-      aimPitch: -0.25,
+      aimPitch: -0.15,
     });
 
     // Both clients must receive EXPLOSION and voxelDeltas

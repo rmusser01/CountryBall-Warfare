@@ -2171,6 +2171,7 @@ function bootstrap(): void {
     const viewerTeam = view.getViewerTeamIndex();
     lastViewerTeamIndex = viewerTeam;
     diorama.fogTexture.setEnabled(viewerTeam !== null);
+    diorama.fogTexture.setTerrainOutline(view.forts === null);
     diorama.fogTexture.resetImmediate(viewerTeam !== null ? view.fog.getGrid(viewerTeam) : null);
 
     hybridCamera.setSetupPreview(false);

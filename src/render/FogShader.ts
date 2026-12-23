@@ -22,6 +22,7 @@ export class FogTextureController {
   private readonly uniforms: {
     uFogMap: { value: THREE.DataTexture };
     uFogEnabled: { value: number };
+    uFogOutline: { value: number };
     uFogGridSize: { value: THREE.Vector2 };
     uCutawayEnabled: { value: number };
     uCutawayPos: { value: THREE.Vector3 };
@@ -44,6 +45,7 @@ export class FogTextureController {
     this.uniforms = {
       uFogMap: { value: this.texture },
       uFogEnabled: { value: 0.0 },
+      uFogOutline: { value: 1.0 },
       uFogGridSize: { value: new THREE.Vector2(sizeX, sizeZ) },
       uCutawayEnabled: { value: 0.0 },
       uCutawayPos: { value: new THREE.Vector3(0, 0, 0) },
@@ -95,6 +97,15 @@ export class FogTextureController {
 
   isEnabled(): boolean {
     return this.uniforms.uFogEnabled.value > 0.5;
+  }
+
+  /** Terrain shapes show under unexplored fog (off in Forts Mode so bases stay hidden). */
+  setTerrainOutline(enabled: boolean): void {
+    this.uniforms.uFogOutline.value = enabled ? 1.0 : 0.0;
+  }
+
+  isTerrainOutlineEnabled(): boolean {
+    return this.uniforms.uFogOutline.value > 0.5;
   }
 
   /** Toggles the Tabletop-only 4×4 Bayer roof-cutaway cylinder centered on `focusPos`. */
@@ -182,23 +193,27 @@ export class FogTextureController {
     material: THREE.Material,
     cacheKeySuffix: string,
     enableCutaway = false,
+    terrainOutline = false,
   ): void {
     const sharedUniforms = this.uniforms;
     material.customProgramCacheKey = () =>
-      `fog-of-war-${cacheKeySuffix}-${enableCutaway ? 'cutaway-' : ''}v2`;
+      `fog-of-war-${cacheKeySuffix}-${enableCutaway ? 'cutaway-' : ''}${terrainOutline ? 'outline-' : ''}v2`;
     material.onBeforeCompile = (shader) => {
       shader.uniforms.uFogMap = sharedUniforms.uFogMap;
       shader.uniforms.uFogEnabled = sharedUniforms.uFogEnabled;
       shader.uniforms.uFogGridSize = sharedUniforms.uFogGridSize;
+      if (terrainOutline) shader.uniforms.uFogOutline = sharedUniforms.uFogOutline;
       if (enableCutaway) {
         shader.uniforms.uCutawayEnabled = sharedUniforms.uCutawayEnabled;
         shader.uniforms.uCutawayPos = sharedUniforms.uCutawayPos;
       }
 
-      shader.vertexShader = `varying vec3 vFogWorldPos;\n${shader.vertexShader}`.replace(
+      shader.vertexShader = `varying vec3 vFogWorldPos;\n${terrainOutline ? 'varying vec3 vFogWorldNormal;\n' : ''}${shader.vertexShader}`.replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-        vFogWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+        vFogWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;${
+          terrainOutline ? '\n        vFogWorldNormal = normalize(mat3(modelMatrix) * objectNormal);' : ''
+        }`,
       );
 
       const cutawayDecl = enableCutaway
@@ -233,16 +248,22 @@ export class FogTextureController {
           }\n`
         : '';
 
+      const mistSnippet = terrainOutline
+        ? `vec3 fogN = normalize(vFogWorldNormal);
+            float faceShade = max(fogN.y, 0.0) * 1.0 + abs(fogN.x) * 0.6 + abs(fogN.z) * 0.45;
+            vec3 unexploredMist = vec3(0.11, 0.14, 0.19) * mix(1.0, 0.7 + 0.9 * faceShade, uFogOutline);`
+        : 'vec3 unexploredMist = vec3(0.11, 0.14, 0.19);';
+
       shader.fragmentShader =
         `uniform sampler2D uFogMap;
 uniform float uFogEnabled;
 uniform vec2 uFogGridSize;
-${cutawayDecl}varying vec3 vFogWorldPos;\n${shader.fragmentShader}`.replace(
+${cutawayDecl}${terrainOutline ? 'uniform float uFogOutline;\nvarying vec3 vFogWorldNormal;\n' : ''}varying vec3 vFogWorldPos;\n${shader.fragmentShader}`.replace(
           '#include <tonemapping_fragment>',
           `${cutawaySnippet}if (uFogEnabled > 0.5) {
             vec2 fogUv = clamp(vFogWorldPos.xz / uFogGridSize, 0.004, 0.996);
             float fogVis = texture2D(uFogMap, fogUv).r;
-            vec3 unexploredMist = vec3(0.11, 0.14, 0.19);
+            ${mistSnippet}
             float luma = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
             vec3 exploredDim = mix(vec3(luma), gl_FragColor.rgb, 0.44) * vec3(0.42, 0.48, 0.58);
             float tExplored = smoothstep(0.05, 0.48, fogVis);

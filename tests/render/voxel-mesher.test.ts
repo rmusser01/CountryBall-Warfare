@@ -296,6 +296,40 @@ describe('VoxelMesher', () => {
     expect(mockShader.fragmentShader).toContain('mod(floor(gl_FragCoord.xy), 4.0)');
     expect(mockShader.fragmentShader).not.toContain('%');
 
+    // Outline: terrain only; ocean keeps plain mist.
+    const outlineMat = new THREE.MeshLambertMaterial();
+    const plainMat = new THREE.MeshPhongMaterial();
+    fogTex.applyToMaterial(outlineMat, 'terrain', true, true);
+    fogTex.applyToMaterial(plainMat, 'ocean', false);
+    expect(outlineMat.customProgramCacheKey()).toContain('outline');
+    expect(plainMat.customProgramCacheKey()).not.toContain('outline');
+    const mk = () => ({
+      uniforms: {} as Record<string, unknown>,
+      vertexShader: '#include <begin_vertex>\nvoid main() {}',
+      fragmentShader: 'void main() {\n#include <tonemapping_fragment>\n}',
+    });
+    const outShader = mk();
+    outlineMat.onBeforeCompile(outShader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+    expect(outShader.fragmentShader).toContain('vFogWorldNormal');
+    expect(outShader.fragmentShader).toContain('0.9 * faceShade');
+    expect(outShader.fragmentShader).toContain('uFogOutline');
+    expect(outShader.fragmentShader).toContain('uCutawayEnabled');
+    expect(outShader.vertexShader).toContain('objectNormal');
+    expect(outShader.uniforms.uFogOutline).toBeDefined();
+    const plainShader = mk();
+    plainMat.onBeforeCompile(plainShader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+    expect(plainShader.fragmentShader).not.toContain('vFogWorldNormal');
+    expect(plainShader.fragmentShader).toContain('vec3(0.11, 0.14, 0.19)');
+
+    fogTex.setTerrainOutline(false);
+    expect(fogTex.isTerrainOutlineEnabled()).toBe(false);
+    expect((outShader.uniforms.uFogOutline as { value: number }).value).toBe(0);
+    fogTex.setTerrainOutline(true);
+    expect(fogTex.isTerrainOutlineEnabled()).toBe(true);
+    expect((outShader.uniforms.uFogOutline as { value: number }).value).toBe(1);
+    outlineMat.dispose();
+    plainMat.dispose();
+
     terrainMat.dispose();
     oceanMat.dispose();
     fogTex.dispose();

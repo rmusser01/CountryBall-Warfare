@@ -25,6 +25,7 @@
   - knocked balls skid, on flat ground too, in every mode including Forts (owner's choice B);
   - repeatable online shot power;
   - the HUD aim angle in degrees and the last-shot power mark.
+  - the free targeting camera while a weapon waits for its target (client only).
 
 **Strip maps:**
 - Sizes (width × height) are small 192 × 72, medium 256 × 80 and large 352 × 96, all 8 deep.
@@ -62,7 +63,7 @@
 
 **Performance:**
 - No 3D frame-rate drop.
-- CPU planning time per turn stays within today's range (12–28 ms; worst tick ≤ 37 ms) in 3D and in Side View. This is measured in Task 20, not in unit tests.
+- CPU planning time per turn stays within today's range (12–28 ms; worst tick ≤ 37 ms) in 3D and in Side View. This is measured in Task 21, not in unit tests.
 
 **Tests:**
 - Floating-point plane checks use `Math.abs(v - expected) < 1e-9`.
@@ -789,7 +790,58 @@
 - [ ] **Step 4: Run the tests and see them pass.** Then `npm run typecheck`.
 - [ ] **Step 5: Commit** `feat(ui): Side View controls and click targets on the strip`.
 
-### Task 18: HUD aids (both views)
+### Task 18: Free targeting camera (both views; owner request)
+
+**Files:**
+- Create: `src/ui/targetPan.ts`
+- Modify:
+  - `src/render/HybridCamera.ts`: the re-follow rule at ~575–600, and `panByInput` at 459 (its side-mode mapping).
+  - `src/main.ts`:
+    - move `isSuperStrikeWeapon` and `isTabletopForcedWeapon` (~255–276) into `targetPan.ts` and import them;
+    - the match input at ~4194–4330;
+    - the per-frame camera update at ~4438.
+- Test: `tests/ui/target-pan.test.ts`, `tests/render/hybrid-camera.test.ts`
+
+**Interfaces:**
+- Consumes: Task 16's side camera mode.
+- Produces:
+  - `isAwaitingTarget(weaponId: WeaponId, homingTarget: Vec3 | null | undefined): boolean`. True for every `isTabletopForcedWeapon` weapon, and for `'homing'` and `'falcon'` while `homingTarget` is unset.
+  - `edgePanInput(x: number, y: number, width: number, height: number, margin = 24): { forward: -1 | 0 | 1; right: -1 | 0 | 1 }`. Within `margin` pixels of the left edge gives right −1, the right edge +1, the top edge forward +1, the bottom edge −1.
+  - `HybridCamera.setFreeTarget(on: boolean): void`. While on, the camera never re-follows the active ball. Turning it off re-follows on the next update.
+  - In side mode, `panByInput(forward, right, dt)` moves the target up/down by `forward` and along +x by `right`, kept within the strip.
+
+- [ ] **Step 1: Write the failing tests.**
+  - **`isAwaitingTarget`:**
+    - true for airstrike, napalm strike, teleport, girder and a super strike;
+    - false for bazooka;
+    - for homing and falcon, true without a target and false with one.
+  - **`edgePanInput`** on an 800 × 600 screen:
+    - `(5, 300)` gives `{ forward: 0, right: -1 }`;
+    - `(795, 300)` gives right +1;
+    - `(400, 5)` gives forward +1;
+    - `(400, 595)` gives forward −1;
+    - the centre gives zeros.
+  - **The camera:**
+    - With `setFreeTarget(true)` and the local player acting, a tabletop camera panned away stays put when the active ball moves 3 blocks. Today it would re-follow after 0.25.
+    - After `setFreeTarget(false)`, it follows the ball on the next updates.
+    - In side mode, `panByInput(1, 0, 0.5)` raises the target's y, and `panByInput(0, 1, 0.5)` raises its x. Both stay inside the strip.
+- [ ] **Step 2: Run the tests and see them fail.**
+- [ ] **Step 3: Implement.** In `main.ts`, compute once per frame:
+
+  ```ts
+  awaiting = local player's turn && phase === 'ACTING' && isAwaitingTarget(view.selectedWeapon, view.homingTarget)
+  ```
+
+  Then call `hybridCamera.setFreeTarget(awaiting)`. Because it runs every frame, the camera goes back to the ball when the target is used, the weapon changes or the turn ends. While `awaiting`:
+  - **Walk keys pan the camera.** WASD and the arrow keys go to `panByInput`. In Side View: A/D and ←/→ pan along x, and W/S and ↑/↓ pan up and down.
+  - **The ball doesn't walk or aim:** `moveX`, `moveZ` and both aim deltas are 0.
+  - **Edge scrolling:** while the pointer is over the canvas, `edgePanInput` from `lastPointerClient` adds to the pan.
+
+  Drag-pan, zoom and click-to-target are unchanged.
+- [ ] **Step 4: Run the tests and see them pass.** Then run `tests/render/hybrid-camera.test.ts` in full, and `npm run typecheck`.
+- [ ] **Step 5: Commit** `feat(ui): free camera while picking a target`.
+
+### Task 19: HUD aids (both views)
 
 **Files:**
 - Modify:
@@ -817,7 +869,7 @@
 - [ ] **Step 4: Run the tests and see them pass.** Then `npm run typecheck`.
 - [ ] **Step 5: Commit** `feat(hud): aim angle in degrees and a last-shot power mark`.
 
-### Task 19: Backlog
+### Task 20: Backlog
 
 **Files:**
 - Create: `backlog/tasks/task-26 - Side-View-match-type.md`
@@ -840,6 +892,7 @@
     - shot power;
     - side camera and scene;
     - side controls;
+    - free targeting camera;
     - HUD aids.
 - [ ] **Step 2: Add the owner's playtest checks to TASK-15, unticked.**
   - #15: Side View feel. Walking, aiming, the camera, the sea at the ends.
@@ -847,9 +900,10 @@
   - #17: Knocked balls skid, in 3D and Forts too. Is the balance right?
   - #18: Online shots land where the same local shot does.
   - #19: The aim angle in degrees and the last-shot mark help.
+  - #20: Picking a target: the camera moves freely with the keys and screen edges, then returns to the ball.
 - [ ] **Step 3: Commit** `chore(backlog): TASK-26 Side View; TASK-15 checks`.
 
-### Task 20: Browser check and timing (run by the controller)
+### Task 21: Browser check and timing (run by the controller)
 
 - [ ] **Step 1: Build.** `npm run build` succeeds.
 - [ ] **Step 2: Start a check server.** Port 8791, `HOST=127.0.0.1`, a scratch `DATA_DIR`, serving this worktree's `dist-server`. Never port 8787.
@@ -863,6 +917,7 @@
     - the aim degrees and the last-shot mark.
 
     The camera follows a shot, and zooming out shows the whole strip.
+  - **Targeting:** with an airstrike selected, in Classic and in Side View, the walk keys and the screen edge move the camera away from the ball, and the ball stays put. Switching back to the bazooka returns the camera to the ball.
   - **Online:** a Side View room through the check server starts and shows a strip.
   - **Errors:** no page errors in Classic, Side View or Forts.
   - **Frame rate:** count `requestAnimationFrame` frames over 5 s on a large strip, and compare with Classic large on the same machine.

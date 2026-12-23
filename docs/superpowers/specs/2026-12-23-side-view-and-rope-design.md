@@ -270,6 +270,17 @@ The owner also wants the rope, the bounces and the new map structures in the 3D 
   - **Every mode changes.** This changes every 3D mode, Forts included: more balls end up in the sea. That is intended (owner).
 - **CPU predictions.** The CPU's shot predictions use the same physics, so they stay right.
 
+### Free targeting camera (both views; owner request 2026-12-23)
+
+- **Today**, picking a weapon that needs a target (airstrike, napalm strike, super strikes, teleport, girder; homing missile and falcon until their target is placed) switches to the tabletop camera. But the camera stays on the ball: WASD still walks the ball and pulls the camera back, and only middle- or shift-drag pans away.
+- **Change:** while such a weapon is waiting for its target, the camera is free of the ball.
+  - WASD and the arrow keys pan the camera, and the ball stands still. In Side View, left/right pan along the strip and up/down pan up and down.
+  - Moving the cursor to the screen edge scrolls the camera.
+  - Drag-pan and zoom work as today.
+  - The cursor picks the target anywhere on the map, as today.
+- **The camera goes back to the ball** when the target is used or placed, when the weapon is switched, or when the turn ends.
+- **Client only.** The camera and keys change; the sim, the server and the CPU don't.
+
 ### Repeatable shot power online (both views)
 
 - **Today** the server measures how long fire is held. So 20–40 ms of network jitter moves power by about ±2–4%, and the same shot can land several blocks off online.

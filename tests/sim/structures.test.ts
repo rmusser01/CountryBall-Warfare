@@ -51,6 +51,37 @@ describe('profile makers', () => {
       }
   });
 
+  it('girders are one connected piece', () => {
+    for (const s of SEEDS)
+      for (const shape of SHAPES)
+        for (const [w, h] of [
+          [10, 18],
+          [14, 26],
+        ]) {
+          const p = girderProfile(createRng(s), shape, w, h);
+          const seen = new Set<number>();
+          const start = p.cells.findIndex((c) => c > 0);
+          const stack = [start];
+          seen.add(start);
+          while (stack.length) {
+            const i = stack.pop()!;
+            const x = i % p.width;
+            const y = Math.floor(i / p.width);
+            for (let dy = -1; dy <= 1; dy++)
+              for (let dx = -1; dx <= 1; dx++) {
+                const nx = x + dx;
+                const ny = y + dy;
+                const j = ny * p.width + nx;
+                if (nx >= 0 && nx < p.width && ny >= 0 && ny < p.height && p.cells[j] && !seen.has(j)) {
+                  seen.add(j);
+                  stack.push(j);
+                }
+              }
+          }
+          expect(seen.size).toBe(solid(p));
+        }
+  });
+
   it('arches leave room to walk under the middle of the span', () => {
     for (const s of SEEDS) {
       const p = archProfile(createRng(s), 14, 10);
@@ -73,14 +104,60 @@ describe('stampProfile', () => {
 });
 
 describe('placeStructures', () => {
-  const mix: Partial<Record<StructureKind, number>> = { spire: 2, arch: 1, overhang: 2, floating: 3, girder: 2 };
-  const keepClearX: Array<[number, number]> = [[0, 11], [244, 255]];
+  const keepClearX: Array<[number, number]> = [
+    [0, 11],
+    [244, 255],
+  ];
+
+  const heavy: Partial<Record<StructureKind, number>> = {
+    spire: 4,
+    arch: 3,
+    overhang: 4,
+    floating: 3,
+    girder: 4,
+  };
+  const flat = (seed: string, m: Partial<Record<StructureKind, number>>) => {
+    const grid = new VoxelGrid(256, 80, 8, { strip: true });
+    for (let x = 0; x < 256; x++) for (let y = 0; y < 20; y++) grid.set(x, y, 0, VoxelMaterial.ROCK);
+    return {
+      grid,
+      placed: placeStructures(grid, createRng(seed), m, {
+        waterLevel: 7,
+        groundY: () => 20,
+        keepClearX,
+      }),
+    };
+  };
+
+  it('places every requested kind at least once, even in a heavy mix', () => {
+    for (const s of SEEDS) {
+      const { placed } = flat(s, heavy);
+      for (const kind of Object.keys(heavy) as StructureKind[]) expect(placed.some((q) => q.kind === kind)).toBe(true);
+    }
+  });
+
+  it('still places 4 girders next to one of every other kind', () => {
+    for (const s of SEEDS) {
+      const { placed } = flat(s, {
+        spire: 1,
+        arch: 1,
+        overhang: 1,
+        floating: 1,
+        girder: 4,
+      });
+      expect(placed.filter((q) => q.kind === 'girder').length).toBeGreaterThanOrEqual(4);
+    }
+  });
 
   it('places a clean, reachable set on 20 seeds', () => {
     for (const s of SEEDS) {
       const grid = new VoxelGrid(256, 80, 8, { strip: true });
       for (let x = 0; x < 256; x++) for (let y = 0; y < 20; y++) grid.set(x, y, 0, VoxelMaterial.ROCK);
-      const placed = placeStructures(grid, createRng(s), mix, { waterLevel: 7, groundY: () => 20, keepClearX });
+      const placed = placeStructures(grid, createRng(s), heavy, {
+        waterLevel: 7,
+        groundY: () => 20,
+        keepClearX,
+      });
       for (const [i, a] of placed.entries()) {
         expect(a.x0).toBeGreaterThanOrEqual(0);
         expect(a.x0 + a.width).toBeLessThanOrEqual(256);
@@ -88,9 +165,11 @@ describe('placeStructures', () => {
         expect(a.y0 + a.height).toBeLessThanOrEqual(80);
         for (const [lo, hi] of keepClearX) expect(a.x0 > hi || a.x0 + a.width - 1 < lo).toBe(true);
         for (const b of placed.slice(i + 1))
-          expect(a.x0 + a.width <= b.x0 || b.x0 + b.width <= a.x0 || a.y0 + a.height <= b.y0 || b.y0 + b.height <= a.y0).toBe(true);
+          expect(
+            a.x0 + a.width <= b.x0 || b.x0 + b.width <= a.x0 || a.y0 + a.height <= b.y0 || b.y0 + b.height <= a.y0,
+          ).toBe(true);
       }
-      for (const kind of Object.keys(mix) as StructureKind[])
+      for (const kind of Object.keys(heavy) as StructureKind[])
         expect(placed.filter((q) => q.kind === kind).length).toBeGreaterThanOrEqual(1);
       for (let x = 0; x < 256; x++) for (let y = 78; y < 80; y++) expect(grid.get(x, y, 0)).toBe(VoxelMaterial.AIR);
       let open = 0;

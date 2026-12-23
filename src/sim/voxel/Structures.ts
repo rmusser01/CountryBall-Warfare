@@ -102,7 +102,8 @@ export function girderProfile(rng: Rng, shape: GirderShape, width: number, heigh
     line(0, 0, 0, h - 1);
     line(w - 1, 0, w - 1, h - 1);
     const step = ri(rng, 4, 6);
-    for (let y = 0; y + step < h; y += step) {
+    // Bracing starts 3 rows up so the foot is two bare legs (keeps the ground open).
+    for (let y = 3; y + step < h; y += step) {
       line(0, y, w - 1, y + step);
       line(w - 1, y, 0, y + step);
     }
@@ -150,55 +151,76 @@ export function placeStructures(
   grid: VoxelGrid,
   rng: Rng,
   mix: Partial<Record<StructureKind, number>>,
-  opts: { waterLevel: number; groundY: (x: number) => number; keepClearX?: Array<[number, number]> },
+  opts: {
+    waterLevel: number;
+    groundY: (x: number) => number;
+    keepClearX?: Array<[number, number]>;
+  },
 ): PlacedStructure[] {
   const placed: PlacedStructure[] = [];
   const clear = opts.keepClearX ?? [];
   const maxTop = grid.sizeY - 3; // exclusive: nothing solid at y >= sizeY - 2
   // Columns with a structure in the 3 rows above the ground; capped so the land stays walkable.
   const blocked = new Set<number>();
-  const blockedCap = Math.floor(grid.sizeX * 0.15);
+  let land = 0;
+  for (let x = 0; x < grid.sizeX; x++)
+    if (opts.groundY(x) > opts.waterLevel && !clear.some(([a, b]) => x >= a && x <= b)) land++;
+  const blockedCap = Math.floor(land * 0.15);
 
-  for (const kind of Object.keys(mix) as StructureKind[]) {
-    for (let n = mix[kind] ?? 0; n > 0; n--) {
-      for (let attempt = 0; attempt < 60; attempt++) {
-        let p: Profile2D;
-        if (kind === 'spire') p = spireProfile(rng, ri(rng, 10, 24));
-        else if (kind === 'arch') p = archProfile(rng, ri(rng, 12, 20), ri(rng, 9, 14));
-        else if (kind === 'overhang') p = overhangProfile(rng, ri(rng, 5, 10), rng() < 0.5 ? 1 : -1);
-        else if (kind === 'floating') p = floatingProfile(rng, ri(rng, 6, 14));
-        else p = girderProfile(rng, GIRDER_SHAPES[ri(rng, 0, 3)], ri(rng, 6, 14), ri(rng, 12, 26));
+  const tryPlace = (kind: StructureKind): boolean => {
+    for (let attempt = 0; attempt < 60; attempt++) {
+      let p: Profile2D;
+      if (kind === 'spire') p = spireProfile(rng, ri(rng, 10, 24));
+      else if (kind === 'arch') p = archProfile(rng, ri(rng, 12, 20), ri(rng, 9, 14));
+      else if (kind === 'overhang') p = overhangProfile(rng, ri(rng, 5, 10), rng() < 0.5 ? 1 : -1);
+      else if (kind === 'floating') p = floatingProfile(rng, ri(rng, 6, 14));
+      else p = girderProfile(rng, GIRDER_SHAPES[ri(rng, 0, 3)], ri(rng, 6, 14), ri(rng, 12, 26));
 
-        const x0 = ri(rng, 0, grid.sizeX - p.width);
-        const x1 = x0 + p.width - 1;
-        if (clear.some(([a, b]) => x0 <= b && x1 >= a)) continue;
-        let lo = Infinity;
-        let hi = -Infinity;
-        for (let x = x0; x <= x1; x++) {
-          const g = opts.groundY(x);
-          lo = Math.min(lo, g);
-          hi = Math.max(hi, g);
-        }
-        if (lo <= opts.waterLevel) continue; // every column must be dry land
-        // Grounded kinds sink one row into the lowest column; floating rocks hover well clear of the highest.
-        const y0 = kind === 'floating' ? hi + 6 + ri(rng, 0, 12) : lo - 1;
-        if (y0 + p.height > maxTop) continue;
-        if (placed.some((o) => x0 <= o.x0 + o.width - 1 && x1 >= o.x0 && y0 <= o.y0 + o.height - 1 && y0 + p.height - 1 >= o.y0)) continue;
-        const newlyBlocked: number[] = [];
-        for (let x = x0; x <= x1; x++) {
-          const g = opts.groundY(x);
-          for (let y = Math.max(g, y0); y <= Math.min(g + 2, y0 + p.height - 1); y++)
-            if (p.cells[(y - y0) * p.width + (x - x0)] && !blocked.has(x)) {
-              newlyBlocked.push(x);
-              break;
-            }
-        }
-        if (blocked.size + newlyBlocked.length > blockedCap) continue;
-        for (const x of newlyBlocked) blocked.add(x);
-        stampProfile(grid, p, x0, y0);
-        placed.push({ kind, x0, y0, width: p.width, height: p.height });
-        break;
+      const x0 = ri(rng, 0, grid.sizeX - p.width);
+      const x1 = x0 + p.width - 1;
+      if (clear.some(([a, b]) => x0 <= b && x1 >= a)) continue;
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (let x = x0; x <= x1; x++) {
+        const g = opts.groundY(x);
+        lo = Math.min(lo, g);
+        hi = Math.max(hi, g);
       }
+      if (lo <= opts.waterLevel) continue; // every column must be dry land
+      // Grounded kinds sink one row into the lowest column; floating rocks hover well clear of the highest.
+      const y0 = kind === 'floating' ? hi + 6 + ri(rng, 0, 12) : lo - 1;
+      if (y0 + p.height > maxTop) continue;
+      if (
+        placed.some(
+          (o) => x0 <= o.x0 + o.width - 1 && x1 >= o.x0 && y0 <= o.y0 + o.height - 1 && y0 + p.height - 1 >= o.y0,
+        )
+      )
+        continue;
+      const newlyBlocked: number[] = [];
+      for (let x = x0; x <= x1; x++) {
+        const g = opts.groundY(x);
+        for (let y = Math.max(g, y0); y <= Math.min(g + 2, y0 + p.height - 1); y++)
+          if (p.cells[(y - y0) * p.width + (x - x0)] && !blocked.has(x)) {
+            newlyBlocked.push(x);
+            break;
+          }
+      }
+      if (blocked.size + newlyBlocked.length > blockedCap) continue;
+      for (const x of newlyBlocked) blocked.add(x);
+      stampProfile(grid, p, x0, y0);
+      placed.push({ kind, x0, y0, width: p.width, height: p.height });
+      return true;
+    }
+    return false;
+  };
+
+  // Round-robin so early kinds can't use up the shared near-ground budget: one of each first, then extras.
+  const left = { ...mix };
+  const kinds = Object.keys(mix) as StructureKind[];
+  while (kinds.some((k) => (left[k] ?? 0) > 0)) {
+    for (const k of kinds) {
+      if ((left[k] ?? 0) <= 0) continue;
+      left[k] = tryPlace(k) ? (left[k] ?? 0) - 1 : 0; // out of attempts: give this kind up
     }
   }
   return placed;

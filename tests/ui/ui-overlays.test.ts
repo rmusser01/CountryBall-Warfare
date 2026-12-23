@@ -1239,6 +1239,52 @@ describe('UI Overlays (Task 10)', () => {
   });
 
   describe('MatchHud', () => {
+    describe('wind compass', () => {
+      function windHud(wind: { x: number; z: number; strength: number }, yaw?: number) {
+        const parent = new FakeElement('div');
+        const hud = new MatchHud(parent as unknown as HTMLElement, {
+          onSelectWeapon: vi.fn(),
+          onToggleCamera: vi.fn(),
+          onToggleFps: vi.fn(),
+          onSkipTurn: vi.fn(),
+          onOpenPause: vi.fn(),
+          onToggleMute: vi.fn(),
+        });
+        const engine = new MatchEngine(makeTestConfig());
+        (engine as unknown as { wind: typeof wind }).wind = wind;
+        if (yaw !== undefined) hud.setViewYaw(yaw);
+        hud.show();
+        hud.update(engine, 'tabletop', false);
+        return {
+          arrow: parent.find((el) => el.classList.contains('hud-wind-arrow'))!.style.transform,
+          north: parent.find((el) => el.classList.contains('hud-wind-north'))!.style.transform,
+          text: parent.find((el) => el.classList.contains('hud-wind-text'))!.textContent,
+        };
+      }
+
+      it('the compass is north-up by default', () => {
+        const r = windHud({ x: 1, z: 0, strength: 5 });
+        expect(r.arrow).toBe('rotate(0deg)');
+        expect(r.north.startsWith('rotate(-90deg)')).toBe(true);
+      });
+
+      it('facing east, an east wind points up and north sits on the left', () => {
+        const r = windHud({ x: 1, z: 0, strength: 5 }, Math.PI / 2);
+        expect(r.arrow).toBe('rotate(-90deg)');
+        expect(r.north.startsWith('rotate(180deg)')).toBe(true);
+      });
+
+      it('facing south, an east wind points left and north sits at the bottom', () => {
+        const r = windHud({ x: 1, z: 0, strength: 5 }, 0);
+        expect(r.arrow).toBe('rotate(180deg)');
+        expect(r.north.startsWith('rotate(90deg)')).toBe(true);
+      });
+
+      it('the wind text shows strength and compass label without an arrow', () => {
+        expect(windHud({ x: 0, z: -1, strength: 10 }).text).toBe('100% N');
+      });
+    });
+
     it('reuses button DOM nodes across updates and blurs every clickable button on click', () => {
       const parent = new FakeElement('div');
       const onSelectWeapon = vi.fn();

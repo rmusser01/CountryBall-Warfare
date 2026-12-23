@@ -96,7 +96,7 @@ export class DioramaScene {
 
     // Chunked AO voxel terrain group (terrain receives Tabletop 4×4 Bayer roof-cutaway hook)
     this.mesher = new VoxelMesher('temperate');
-    this.fogTexture.applyToMaterial(this.mesher.getMaterial(), 'terrain', true);
+    this.fogTexture.applyToMaterial(this.mesher.getMaterial(), 'terrain', true, true);
     this.scene.add(this.mesher.group);
 
     // Physical wooden tabletop border frame, seabed slab, and animated stylized ocean

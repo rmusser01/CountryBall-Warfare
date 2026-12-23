@@ -15,7 +15,8 @@ import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 
 const B = FIRE_EMBER_BURN_RADIUS;
 const R = UNIT_COLLISION_RADIUS;
-const REACH = Math.sqrt(1.65 ** 2 - 1.1 ** 2);
+/** Horizontal burn reach to a ball resting on the ember's ground (ember 0.1 above it). */
+const REACH = Math.sqrt(B ** 2 - (R - 0.1) ** 2);
 
 /** Solid columns 0..h-1 for x, z in 20..60. */
 function heights(h: (x: number, z: number) => number): VoxelGrid {
@@ -131,13 +132,13 @@ describe('burn spots', () => {
       expect(sampleBurnSpot(g, c, 16.5, u1, u2, out)).toBe(false); }
     expect(wet).toBeGreaterThan(0);
   });
-  it('flames keep 1.2 from a wall 2+ blocks high', () => {
+  it('flames keep a ball radius from a wall 2+ blocks high', () => {
     const g = heights((x) => (x <= 39 ? 17 : 15)); const c = { x: 40.5, y: 15.1, z: 40.5 }; const out = { x: 0, y: 0, z: 0 };
     let nearest = Infinity;
     for (const [dx, dz] of lattice()) { const [u1, u2] = toU(dx, dz);
       if (sampleBurnSpot(g, c, 0, u1, u2, out)) nearest = Math.min(nearest, out.x - 40); }
-    expect(nearest).toBeGreaterThanOrEqual(1.2 - 1e-9);
-    expect(nearest).toBeLessThan(1.4);
+    expect(nearest).toBeGreaterThanOrEqual(R - 1e-9);
+    expect(nearest).toBeLessThan(R + 0.2);
   });
 
   it('shoreline: shallow underwater ground burns on the water surface, drowning ground does not', () => {

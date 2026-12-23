@@ -125,16 +125,26 @@ interface FortCardNodes {
 
 const MAX_WIND_STRENGTH = 10.0;
 
-const COMPASS_SECTORS: ReadonlyArray<{ arrow: string; label: string }> = [
-  { arrow: '→', label: 'E' },
-  { arrow: '↘', label: 'SE' },
-  { arrow: '↓', label: 'S' },
-  { arrow: '↙', label: 'SW' },
-  { arrow: '←', label: 'W' },
-  { arrow: '↖', label: 'NW' },
-  { arrow: '↑', label: 'N' },
-  { arrow: '↗', label: 'NE' },
+const COMPASS_SECTORS: ReadonlyArray<{ label: string }> = [
+  { label: 'E' },
+  { label: 'SE' },
+  { label: 'S' },
+  { label: 'SW' },
+  { label: 'W' },
+  { label: 'NW' },
+  { label: 'N' },
+  { label: 'NE' },
 ];
+
+/** Dial angle (CSS degrees, 0 = right, clockwise) of a world XZ vector for a camera heading. */
+function dialDeg(vx: number, vz: number, yaw: number): number {
+  const fx = Math.sin(yaw);
+  const fz = Math.cos(yaw);
+  const dx = vx * -fz + vz * fx;
+  const dy = -(vx * fx + vz * fz);
+  const deg = Math.round((Math.atan2(dy, dx) * 180) / Math.PI);
+  return deg === -180 ? 180 : deg;
+}
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -178,7 +188,7 @@ function formatWindDirection(windX: number, windZ: number, pct: number): string 
   const normalized = ((angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
   const sectorIdx = Math.round((normalized / (Math.PI * 2)) * 8) % 8;
   const sector = COMPASS_SECTORS[sectorIdx];
-  return `${sector.arrow} ${sector.label}`;
+  return sector.label;
 }
 
 interface WeaponSlotNodes {
@@ -221,6 +231,8 @@ export class MatchHud {
   // Top-right wind + controls
   private windTextSpan!: HTMLSpanElement;
   private windArrowEl!: HTMLDivElement;
+  private windNorthEl!: HTMLSpanElement;
+  private viewYaw = Math.PI;
   private windBarFillEl!: HTMLDivElement;
   private controlsToggleBtn!: HTMLButtonElement;
   private controlsLegendEl!: HTMLDivElement;
@@ -430,6 +442,8 @@ export class MatchHud {
     const wind = el('div', 'hud-wind');
     const dial = el('div', 'hud-wind-dial');
     this.windArrowEl = el('div', 'hud-wind-arrow', '➜');
+    this.windNorthEl = el('span', 'hud-wind-north', 'N');
+    dial.appendChild(this.windNorthEl);
     dial.appendChild(this.windArrowEl);
 
     const windInfo = el('div', 'hud-wind-info');
@@ -973,6 +987,11 @@ export class MatchHud {
     }
   }
 
+  /** Camera heading (HybridCamera.getCameraYaw convention) the wind dial is drawn relative to. */
+  setViewYaw(yaw: number): void {
+    this.viewYaw = yaw;
+  }
+
   update(
     engine: MatchView,
     camMode: CameraMode,
@@ -1106,8 +1125,9 @@ export class MatchHud {
     const windDir = formatWindDirection(engine.wind.x, engine.wind.z, windPct);
     this.windTextSpan.textContent = `${windPct}% ${windDir}`;
     this.windBarFillEl.style.width = `${windPct}%`;
-    const windDeg = Math.round((Math.atan2(engine.wind.z, engine.wind.x) * 180) / Math.PI);
-    this.windArrowEl.style.transform = `rotate(${windDeg}deg)`;
+    this.windArrowEl.style.transform = `rotate(${dialDeg(engine.wind.x, engine.wind.z, this.viewYaw)}deg)`;
+    const n = dialDeg(0, -1, this.viewYaw);
+    this.windNorthEl.style.transform = `rotate(${n}deg) translateX(var(--wind-north-r)) rotate(${-n}deg)`;
     this.windArrowEl.style.opacity = windPct > 0 ? '1' : '0.2';
 
     // Team roster (bottom-left)

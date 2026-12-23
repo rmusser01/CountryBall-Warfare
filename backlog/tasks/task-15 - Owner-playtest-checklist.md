@@ -27,6 +27,9 @@ Things the automated checks could not judge, collected from PRs #10, #11 and #12
 - [ ] #9 Radar hint online: the guest sees it, the host doesn't
 - [ ] #10 Nameplates at max zoom behind hills
 - [ ] #11 Tabletop: a ball at the bottom of a deep roofless shaft shows through the roof cutaway
+- [ ] #12 Fog: terrain outlines in unexplored areas, flat mist in Forts Mode; no buildings or balls show
+- [ ] #13 CPU under fog: it hunts where it last saw you, never where it can't see
+- [ ] #14 Smaller balls: aiming, climbing, nameplates and the roof cutaway feel right
 <!-- AC:END -->
 
 ## Implementation Notes

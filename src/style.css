@@ -1281,13 +1281,16 @@ body {
   border-radius: 50%;
   border: 3px solid var(--ink);
   background: radial-gradient(circle, var(--panel-hi), var(--panel-lo));
+  --wind-north-r: 17px; /* inner radius: 24px half-size less the 3px border and half the N */
 }
 
-.hud-wind-dial::before {
-  content: 'N';
+.hud-wind-north {
   position: absolute;
-  top: 0;
+  top: 50%;
+  left: 50%;
+  margin: -0.3rem 0 0 -0.2rem;
   font-size: 0.5rem;
+  line-height: 0.6rem;
   color: var(--text-dim);
 }
 
@@ -1295,7 +1298,7 @@ body {
   font-size: 1.35rem;
   line-height: 1;
   color: var(--sky);
-  transition: transform 0.4s ease, opacity 0.2s ease;
+  transition: opacity 0.2s ease;
 }
 
 .hud-wind-info {

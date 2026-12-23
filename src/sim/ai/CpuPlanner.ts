@@ -8,7 +8,7 @@ import {
   FORT_WONDER_MIN_BUILDINGS,
 } from '../game/FortSystem';
 import { GAS_CLOUD_RADIUS } from '../game/HazardSystem';
-import { MatchEngine } from '../game/MatchEngine';
+import { AIM_ORIGIN_HEIGHT, HOMING_CLIMB_SECONDS, MatchEngine, MUZZLE_OFFSET } from '../game/MatchEngine';
 import {
   AIM_PITCH_MAX,
   AIM_PITCH_MIN,
@@ -30,10 +30,11 @@ import {
 } from '../game/Types';
 import { WEAPONS } from '../game/Weapons';
 import { getExplosionDamageRadius } from '../physics/Explosion';
-import { stepProjectile } from '../physics/PhysicsStepper';
+import { GRAVITY, stepProjectile } from '../physics/PhysicsStepper';
 import { distanceToUnitCapsule, raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import { createRng } from '../voxel/Prng';
 import { hasRoofOverhead, type VoxelGrid } from '../voxel/VoxelGrid';
+import { cpuViewOf, engineOf } from './CpuView';
 
 type SuperStrikeWeaponId = 'obelisk' | 'orbital_laser' | 'bomb_500kg';
 
@@ -184,6 +185,13 @@ const MORTAR_SHRAPNEL_BONUS = 22;
 const MORTAR_MAX_SIM_SECONDS = 6.0;
 const HOMING_LAUNCH_PITCH_RAD = 62 * DEG_TO_RAD;
 const HOMING_LAUNCH_POWER = 0.7;
+/** Distance the homing missile covers along its launch direction before it steers: muzzle offset + speed x climb time. */
+const HOMING_CLIMB_LEN =
+  MUZZLE_OFFSET +
+  (WEAPONS.homing.minSpeed + (WEAPONS.homing.maxSpeed - WEAPONS.homing.minSpeed) * HOMING_LAUNCH_POWER) *
+    HOMING_CLIMB_SECONDS;
+/** How far gravity pulls the missile below the straight line by the end of the climb. */
+const HOMING_CLIMB_SAG = 0.5 * GRAVITY * HOMING_CLIMB_SECONDS * HOMING_CLIMB_SECONDS;
 const HOMING_AMMO_PENALTY = 6;
 const FALCON_AMMO_PENALTY = 5;
 const FALCON_MIN_DIST = 8;
@@ -1027,6 +1035,21 @@ function hasBlockedTerrainLos(
   return raycastVoxels(engine.grid, origin, dir, Math.max(0.1, dist - 0.8)).hit;
 }
 
+/** True when terrain sits in a homing missile's unguided launch climb, where it would detonate. */
+function isHomingLaunchBlocked(engine: MatchEngine, active: UnitState, aimYaw: number): boolean {
+  const origin: Vec3 = { x: active.pos.x, y: active.pos.y + AIM_ORIGIN_HEIGHT, z: active.pos.z };
+  const dir = getAimDirection(aimYaw, HOMING_LAUNCH_PITCH_RAD);
+  // The missile sags under gravity, so cast the chord to where the arc ends the climb (below the arc).
+  // ponytail: overhangs between chord and arc are not detected; sample the arc if that matters.
+  const chord: Vec3 = {
+    x: dir.x * HOMING_CLIMB_LEN,
+    y: dir.y * HOMING_CLIMB_LEN - HOMING_CLIMB_SAG,
+    z: dir.z * HOMING_CLIMB_LEN,
+  };
+  const len = Math.hypot(chord.x, chord.y, chord.z);
+  return raycastVoxels(engine.grid, origin, { x: chord.x / len, y: chord.y / len, z: chord.z / len }, len).hit;
+}
+
 function isSafeToDetonateCritter(
   allies: readonly UnitState[],
   pos: Vec3,
@@ -1192,6 +1215,7 @@ export class CpuPlanner {
   }
 
   resetForTurn(engine: MatchEngine): void {
+    engine = cpuViewOf(engine, engine.activeTeamIndex);
     this.topTargets = [];
     this.topBuildings = [];
     this.cachedFortBuildings = undefined;
@@ -1299,8 +1323,12 @@ export class CpuPlanner {
         return;
       }
 
-      const anyEnemyAlive = engine.units.some(
-        (u) => u.alive && !u.frozen && u.teamIndex !== active.teamIndex,
+      // Read the real match: the CPU still scouts when it sees no one.
+      const anyEnemyAlive = engineOf(engine).units.some(
+        (u) =>
+          u.alive &&
+          u.teamIndex !== active.teamIndex &&
+          !(u.frozen && engine.fog.isUnitVisibleToTeam(active.teamIndex, u)),
       );
       if (
         engine.fog.enabled &&
@@ -1354,6 +1382,7 @@ export class CpuPlanner {
   }
 
   tick(engine: MatchEngine): CpuCommand {
+    engine = cpuViewOf(engine, engine.activeTeamIndex);
     // Live critter control (Woolly Ram / Winged Hussar): steer & remote-detonate without re-thinking
     if (engine.phase === 'ACTING' && engine.activeTool?.kind === 'critter_control') {
       return this.tickCritterControl(engine);
@@ -1467,7 +1496,7 @@ export class CpuPlanner {
     }
     let aliveAllies = 0;
     let aliveEnemies = 0;
-    for (const u of engine.units) {
+    for (const u of engineOf(engine).units) {
       if (!u.alive) continue;
       if (u.teamIndex === active.teamIndex) {
         aliveAllies++;
@@ -2260,7 +2289,8 @@ export class CpuPlanner {
         team.ammo.homing > 0 &&
         !hasClearLos &&
         !hasRoofOverhead(engine.grid, active.pos) &&
-        !hasRoofOverhead(engine.grid, enemy.pos)
+        !hasRoofOverhead(engine.grid, enemy.pos) &&
+        !isHomingLaunchBlocked(engine, active, directYaw)
       ) {
         const homingImpact = scoreExplosionImpact(
           engine,
@@ -2889,7 +2919,12 @@ export class CpuPlanner {
           y: Math.max(aimPos.y, b.bounds.maxY + 0.5),
           z: aimPos.z,
         };
-        if (team.ammo.homing > 0 && !hasClearBuildingLos && attackerOpenSky) {
+        if (
+          team.ammo.homing > 0 &&
+          !hasClearBuildingLos &&
+          attackerOpenSky &&
+          !isHomingLaunchBlocked(engine, active, directYaw)
+        ) {
           const homingImpact = scoreExplosionImpact(
             engine,
             active,

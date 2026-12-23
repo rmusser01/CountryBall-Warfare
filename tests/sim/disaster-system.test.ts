@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, type Mock } from 'vitest';
 import {
+  scaleBallSize,
   FIXED_DT,
   VoxelMaterial,
   type SimEvent,
@@ -49,8 +50,8 @@ function makeUnit(overrides: Partial<UnitState> = {}): UnitState {
     fallStartY: pos.y,
     eyeState: 'idle',
     hurtTimer: 0,
-    capsuleRadius: 1.2,
-    capsuleHeight: 2.4,
+    capsuleRadius: scaleBallSize(1.2),
+    capsuleHeight: scaleBallSize(2.4),
     ...overrides,
   };
 }

@@ -27,6 +27,8 @@ import {
   FIXED_DT,
   getMapSizePreset,
   INITIAL_WATER_LEVEL,
+  isUnderWaterline,
+  scaleBallSize,
   UNIT_COLLISION_RADIUS,
   UNIT_MAX_HP,
   UNIT_START_HP,
@@ -130,7 +132,10 @@ const BANANA_MINI_RADIUS = 3.8;
 const BANANA_MINI_DAMAGE = 40;
 const BANANA_MINI_KNOCKBACK = 26;
 const HOLY_CHOIR_DURATION = 1.4;
-const HOMING_CLIMB_SECONDS = 0.35;
+export const HOMING_CLIMB_SECONDS = 0.35;
+/** Projectiles spawn this far along the aim from the aim origin, which sits this high above the unit. */
+export const MUZZLE_OFFSET = 1.3;
+export const AIM_ORIGIN_HEIGHT = 0.35;
 const HOMING_MAX_STEER_SECONDS = 3.5;
 const HOMING_TURN_RATE = 4.5;
 const HOMING_PROXIMITY_DETONATE = 1.4;
@@ -165,7 +170,7 @@ const MOLOTOV_EMBER_COUNT = 12;
 const NAPALM_EMBER_COUNT = 6;
 
 const LOW_GRAVITY_SCALE = 0.48;
-const PARACHUTE_MAX_FALL_SPEED = 4.5;
+const PARACHUTE_MAX_FALL_SPEED = 2.5;
 const PARACHUTE_STEER_SPEED = 5.5;
 const PARACHUTE_WIND_FACTOR = 0.45;
 const PARACHUTE_AUTO_DEPLOY_VY = -2.5;
@@ -917,8 +922,8 @@ export class MatchEngine implements MatchView {
         fallStartY: pos.y,
         eyeState: 'idle',
         hurtTimer: 0,
-        capsuleRadius: nation.capsuleRadius,
-        capsuleHeight: nation.capsuleHeight,
+        capsuleRadius: scaleBallSize(nation.capsuleRadius),
+        capsuleHeight: scaleBallSize(nation.capsuleHeight),
       });
     }
   }
@@ -1548,7 +1553,7 @@ export class MatchEngine implements MatchView {
     // Simultaneous drowning check across all alive units
     for (const unit of this.units) {
       if (!unit.alive) continue;
-      if (unit.pos.y < this.waterLevel) {
+      if (isUnderWaterline(unit.pos, this.waterLevel)) {
         this.drownUnit(unit);
       }
     }
@@ -2869,7 +2874,7 @@ export class MatchEngine implements MatchView {
     this.checkCratePickups();
     const mineTriggered = this.stepMines(dt, true);
 
-    if (active.pos.y < this.waterLevel) {
+    if (isUnderWaterline(active.pos, this.waterLevel)) {
       this.activeTool = null;
       this.drownUnit(active);
       this.enterResolving();
@@ -3187,13 +3192,13 @@ export class MatchEngine implements MatchView {
 
     const baseOrigin: Vec3 = {
       x: active.pos.x,
-      y: active.pos.y + 0.35,
+      y: active.pos.y + AIM_ORIGIN_HEIGHT,
       z: active.pos.z,
     };
     const offsetOrigin: Vec3 = {
-      x: baseOrigin.x + aimDir.x * 1.3,
-      y: baseOrigin.y + aimDir.y * 1.3,
-      z: baseOrigin.z + aimDir.z * 1.3,
+      x: baseOrigin.x + aimDir.x * MUZZLE_OFFSET,
+      y: baseOrigin.y + aimDir.y * MUZZLE_OFFSET,
+      z: baseOrigin.z + aimDir.z * MUZZLE_OFFSET,
     };
     const spawnPos = this.grid.isSolid(offsetOrigin.x, offsetOrigin.y, offsetOrigin.z)
       ? baseOrigin

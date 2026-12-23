@@ -4,7 +4,6 @@ import {
   AccessoryId,
   EyeState,
   NationShape,
-  UNIT_COLLISION_RADIUS,
   UnitState,
 } from '../sim/game/Types';
 import {
@@ -13,6 +12,9 @@ import {
   getSphereFlagTexture,
   getToonGradientMap,
 } from './FlagCanvas';
+
+/** Model-space ball radius: the mesh is built at nation size and the root scales it for matches. */
+export const BALL_MODEL_RADIUS = 1.2;
 
 interface FadeMaterialEntry {
   material: THREE.Material;
@@ -268,6 +270,7 @@ export class CountryballMesh {
   readonly root: THREE.Group;
 
   private readonly nationId: string;
+  private readonly scale: number;
   private readonly shape: NationShape;
   private readonly bodyGroup: THREE.Group;
   private readonly eyeRig: EyeRig;
@@ -298,18 +301,21 @@ export class CountryballMesh {
   private isPoisonTinted = false;
   private disposed = false;
 
-  constructor(nationId: string, teamColor: string) {
+  /** `scale` shrinks the whole model (match balls use BALL_SCALE; setup previews stay 1). */
+  constructor(nationId: string, teamColor: string, scale = 1) {
     const nation = getNationDef(nationId);
     this.nationId = nation.id;
     this.shape = nation.shape;
+    this.scale = scale;
 
     this.root = new THREE.Group();
     this.root.name = `countryball-${nation.id}`;
+    this.root.scale.setScalar(scale);
 
-    // Pivot bodyGroup at feet level (y = -UNIT_COLLISION_RADIUS) so squash-and-stretch stays grounded
+    // Pivot bodyGroup at feet level (y = -BALL_MODEL_RADIUS) so squash-and-stretch stays grounded
     this.bodyGroup = new THREE.Group();
     this.bodyGroup.name = 'body-group';
-    this.bodyGroup.position.y = -UNIT_COLLISION_RADIUS;
+    this.bodyGroup.position.y = -BALL_MODEL_RADIUS;
     this.bodyGroup.rotation.order = 'YXZ';
     this.root.add(this.bodyGroup);
 
@@ -339,20 +345,21 @@ export class CountryballMesh {
     );
     this.groundRing = new THREE.Mesh(ringGeo, this.groundRingMat);
     this.groundRing.name = 'team-ground-ring';
-    this.groundRing.position.y = -UNIT_COLLISION_RADIUS + 0.06;
+    this.groundRing.position.y = -BALL_MODEL_RADIUS + 0.06;
     this.root.add(this.groundRing);
 
     // Build floating red active diamond indicator cleanly above the unit nameplate sprite
+    // (the 2.85 clearance is world units, so it is divided by the root scale)
     this.activeIndicator = this.buildActiveIndicator();
     this.indicatorBaseY =
-      -UNIT_COLLISION_RADIUS + Math.max(topY, nation.capsuleHeight) + 2.85;
+      -BALL_MODEL_RADIUS + Math.max(topY, nation.capsuleHeight) + 2.85 / scale;
     this.activeIndicator.position.y = this.indicatorBaseY;
     this.activeIndicator.visible = false;
     this.root.add(this.activeIndicator);
 
     // Build disposable toxic halo/bubble ring shown when unit is poisoned
     this.poisonIndicator = this.buildPoisonIndicator(ringRadius);
-    this.poisonIndicatorBaseY = -UNIT_COLLISION_RADIUS + topY + 0.35;
+    this.poisonIndicatorBaseY = -BALL_MODEL_RADIUS + topY + 0.35;
     this.poisonIndicator.position.y = this.poisonIndicatorBaseY;
     this.poisonIndicator.visible = false;
     this.root.add(this.poisonIndicator);
@@ -1603,7 +1610,7 @@ export class CountryballMesh {
     this.bodyGroup.visible = !fullyHiddenForFps;
     this.groundRing.visible = !fullyHiddenForFps;
 
-    // Position root at unit.pos (feet remain aligned at unit.pos.y - UNIT_COLLISION_RADIUS)
+    // Position root at unit.pos (scaled feet land at unit.pos.y - UNIT_COLLISION_RADIUS)
     this.root.position.set(unit.pos.x, unit.pos.y, unit.pos.z);
 
     // Smooth upright yaw toward unit.yaw
@@ -1638,7 +1645,7 @@ export class CountryballMesh {
 
     const sxz = 1.0 / Math.sqrt(Math.max(0.55, sy));
     this.bodyGroup.scale.set(sxz, sy, sxz);
-    this.bodyGroup.position.y = -UNIT_COLLISION_RADIUS + hopLift;
+    this.bodyGroup.position.y = -BALL_MODEL_RADIUS + hopLift;
 
     // Tilt slightly into local horizontal velocity
     const sinY = Math.sin(this.currentYaw);
@@ -1671,7 +1678,8 @@ export class CountryballMesh {
     const showIndicator = isActive && !hideActiveIndicator && !fullyHiddenForFps;
     this.activeIndicator.visible = showIndicator;
     if (showIndicator) {
-      this.activeIndicator.position.y = this.indicatorBaseY + this.indicatorLift + Math.sin(time * 4.8) * 0.22;
+      this.activeIndicator.position.y =
+        this.indicatorBaseY + this.indicatorLift / this.scale + Math.sin(time * 4.8) * 0.22;
       this.activeIndicator.rotation.y = time * 2.2;
     }
 

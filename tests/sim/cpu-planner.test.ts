@@ -7,6 +7,7 @@ import {
 } from '../../src/sim/ai/CpuPlanner';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
+  BALL_SCALE,
   FIXED_DT,
   UNIT_COLLISION_RADIUS,
   VoxelMaterial,
@@ -324,10 +325,10 @@ describe('CpuPlanner', () => {
     const active = engine.getActiveUnit()!;
     const ally = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex)!;
     const enemies = engine.units.filter((u) => u.alive && u.teamIndex !== active.teamIndex);
-    // Position all units explicitly so enemy[0] is point-blank (2.2 voxels away)
+    // Position all units explicitly so enemy[0] is point-blank (2.2 voxels away at full ball size)
     active.pos = { x: 50.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
     ally.pos = { x: 28.5, y: 17 + UNIT_COLLISION_RADIUS, z: 30.5 };
-    enemies[0].pos = { x: 52.7, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies[0].pos = { x: 50.5 + 2.2 * BALL_SCALE, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
     enemies[1].pos = { x: 88.5, y: 17 + UNIT_COLLISION_RADIUS, z: 88.5 };
     engine.teams[active.teamIndex].ammo.double_damage = 0;
 
@@ -854,6 +855,160 @@ describe('CpuPlanner expanded arsenal (Sniper, Mortar, Homing, Holy/Banana, Fog 
     // Because enemies[1] is hidden in fog, CPU must NOT treat enemies[0] as clustered for Holy/Banana
     expect(usedClusterSuper).toBe(false);
   });
+
+  /** CPU with homing + bazooka only, a rock wall (x0..x1, up to topY) east of it, target behind the wall; true if it fires homing. */
+  function cpuFiresHomingBehindWall(seed: string, x0: number, x1: number, topY: number): boolean {
+    const grid = makeFlatIslandGrid(16);
+    for (let x = x0; x <= x1; x++) {
+      for (let z = 54; z <= 74; z++) {
+        for (let y = 17; y <= topY; y++) grid.set(x, y, z, VoxelMaterial.ROCK);
+      }
+    }
+    const engine = new MatchEngine(makeCpuConfig('hard', { seed, fogOfWar: false }), grid);
+    advanceToActing(engine);
+
+    const active = engine.getActiveUnit()!;
+    const ally = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex)!;
+    const enemies = engine.units.filter((u) => u.alive && u.teamIndex !== active.teamIndex);
+    active.pos = { x: 45.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    ally.pos = { x: 24.5, y: 17 + UNIT_COLLISION_RADIUS, z: 24.5 };
+    enemies[0].pos = { x: 60.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies[1].alive = false;
+    enemies[1].hp = 0;
+
+    const team = engine.teams[active.teamIndex];
+    for (const key of Object.keys(team.ammo) as Array<keyof typeof team.ammo>) team.ammo[key] = 0;
+    team.ammo.bazooka = Infinity;
+    team.ammo.homing = 2;
+
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+    let firedHoming = false;
+    for (let i = 0; i < Math.ceil(12 / FIXED_DT); i++) {
+      if (engine.phase === 'TURN_END' || engine.phase === 'MATCH_OVER') break;
+      const events = applyCpuCommand(engine, planner.tick(engine));
+      if (events.some((e) => e.type === 'WEAPON_FIRED' && e.weaponId === 'homing')) firedHoming = true;
+    }
+    return firedHoming;
+  }
+
+  it('skips the homing missile when a wall right in front blocks its launch climb', () => {
+    // 7-high rock wall 2.5 voxels east of the CPU ball, hiding the target behind it
+    expect(cpuFiresHomingBehindWall('cpu-homing-wall-1', 48, 49, 23)).toBe(false);
+  });
+
+  it('skips the homing missile when the wall top is under the straight launch ray but in the sagging arc', () => {
+    // Wall top y=28 sits between the arc (~27.05 there) and the straight ray (~28.6) 5.5 voxels out.
+    expect(cpuFiresHomingBehindWall('cpu-homing-wall-arc', 51, 52, 27)).toBe(false);
+  });
+});
+
+describe('CpuPlanner reads only what its team can see', () => {
+  /** Fog on: one enemy in vision, one never-seen enemy 70 away and its armed mine 60 away, `pos` reads counted. */
+  function setupHiddenReads() {
+    const grid = new VoxelGrid(128, 64, 128);
+    for (let z = 12; z < 116; z++) {
+      for (let x = 12; x < 116; x++) {
+        grid.set(x, 0, z, VoxelMaterial.BEDROCK);
+        for (let y = 1; y <= 14; y++) grid.set(x, y, z, VoxelMaterial.ROCK);
+      }
+    }
+    const engine = new MatchEngine(
+      makeCpuConfig('hard', { seed: 'cpu-fog-reads-1', fogOfWar: true, fogVisionRadius: 20 }),
+      grid,
+    );
+    for (let i = 0; i < 120 && engine.phase !== 'ACTING'; i++) engine.step(IDLE_INPUT, FIXED_DT);
+
+    const active = engine.getActiveUnit()!;
+    const ally = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex)!;
+    const enemies = engine.units.filter((u) => u.teamIndex !== active.teamIndex);
+    const y = 15 + UNIT_COLLISION_RADIUS;
+    active.pos = { x: 40.5, y, z: 64.5 };
+    ally.pos = { x: 38.5, y, z: 64.5 };
+    enemies[0].pos = { x: 58.5, y, z: 64.5 };
+    enemies[1].pos = { x: 110.5, y, z: 64.5 };
+    for (const u of engine.units) {
+      u.grounded = true;
+      u.vel = { x: 0, y: 0, z: 0 };
+    }
+    const mine = {
+      id: 'hidden-mine',
+      ownerId: enemies[1].id,
+      pos: { x: 100.5, y: 15.2, z: 64.5 },
+      vel: { x: 0, y: 0, z: 0 },
+      armed: true,
+      armTimer: 0,
+      triggered: false,
+      fuseTimer: 0,
+      grounded: true,
+    };
+    engine.mines.push(mine);
+    engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
+    (engine.fog as any).lastKnownByTeam[active.teamIndex].clear();
+    expect(engine.fog.isUnitVisibleToTeam(active.teamIndex, enemies[0])).toBe(true);
+    expect(engine.fog.isUnitVisibleToTeam(active.teamIndex, enemies[1])).toBe(false);
+    expect(engine.fog.isPointVisible(active.teamIndex, mine.pos)).toBe(false);
+
+    // Only reads made inside planner calls count; the view's own fog filtering (cpuViewOf, FogOfWar) is the referee.
+    let counting = false;
+    const reads = { enemy: 0, mine: 0 };
+    const countPosReads = (obj: { pos: unknown }, key: keyof typeof reads) => {
+      let pos = obj.pos;
+      Object.defineProperty(obj, 'pos', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          if (counting && !/cpuViewOf|FogOfWar/.test(new Error().stack ?? '')) reads[key]++;
+          return pos;
+        },
+        set(v) {
+          pos = v;
+        },
+      });
+    };
+    countPosReads(enemies[1], 'enemy');
+    countPosReads(mine, 'mine');
+    const counted = <T>(fn: () => T): T => {
+      counting = true;
+      try {
+        return fn();
+      } finally {
+        counting = false;
+      }
+    };
+    return { engine, active, hiddenEnemy: enemies[1], reads, counted };
+  }
+
+  it('the CPU never reads a hidden, never-seen enemy or mine', () => {
+    const { engine, active, hiddenEnemy, reads, counted } = setupHiddenReads();
+    const planner = new CpuPlanner();
+    const startTurn = engine.turnCount;
+    const shots = engine.stats.shotsFired;
+    counted(() => planner.resetForTurn(engine));
+    for (let i = 0; i < 240 && engine.turnCount === startTurn; i++) {
+      applyCpuCommand(engine, counted(() => planner.tick(engine)));
+    }
+
+    expect(engine.stats.shotsFired).toBeGreaterThan(shots);
+    expect(engine.fog.isUnitVisibleToTeam(active.teamIndex, hiddenEnemy)).toBe(false);
+    expect(reads).toEqual({ enemy: 0, mine: 0 });
+  });
+
+  it('the CPU never reads a hidden mine while running from its dynamite', () => {
+    const { engine, reads, counted } = setupHiddenReads();
+    engine.selectWeapon('dynamite');
+    engine.step({ ...IDLE_INPUT, fireHeld: true }, FIXED_DT);
+    engine.drainEvents();
+    expect(engine.phase).toBe('RETREAT');
+
+    const planner = new CpuPlanner();
+    counted(() => planner.resetForTurn(engine));
+    for (let i = 0; i < Math.ceil(6 / FIXED_DT) && engine.phase === 'RETREAT'; i++) {
+      applyCpuCommand(engine, counted(() => planner.tick(engine)));
+    }
+
+    expect(reads).toEqual({ enemy: 0, mine: 0 });
+  });
 });
 
 describe('CpuPlanner radar', () => {
@@ -920,6 +1075,14 @@ describe('CpuPlanner radar', () => {
     expect(Math.abs(secondShotYaw! - Math.PI / 2)).toBeLessThan(Math.PI / 6);
     expect(team.ammo.radar).toBe(1);
     expect(engine.stats.shotsFired - shots).toBe(2);
+  });
+
+  it('still scans when every living enemy is hidden and frozen (frozen status of unseen enemies is not public)', () => {
+    const { engine, team } = setup(true, 2);
+    const active = engine.getActiveUnit()!;
+    for (const e of engine.units) if (e.teamIndex !== active.teamIndex) e.frozen = true;
+    expect(play(engine).scanSeen).toBe(true);
+    expect(team.ammo.radar).toBe(1);
   });
 
   it('skips radar when out of radar ammo', () => {

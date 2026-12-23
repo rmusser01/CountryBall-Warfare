@@ -534,7 +534,7 @@ describe('Authoritative Multiplayer Server Integration', () => {
       6_000,
     );
 
-    // Player 1 aims slightly down and toward center (+X) and fires Bazooka
+    // Player 1 aims slightly down along the bridge (+X) and fires Bazooka
     p1.send({ type: 'action', kind: 'select_weapon', weaponId: 'bazooka' });
     p1.send({
       type: 'input',
@@ -547,13 +547,14 @@ describe('Authoritative Multiplayer Server Integration', () => {
       fireHeld: true,
       aimMode: 'absolute',
       aimYaw: Math.PI / 2,
-      aimPitch: -0.25,
+      aimPitch: -0.15,
     });
 
-    // Wait until charging starts on server
+    // Wait for half charge on the server: a near-instant release (a loaded host) drops the rocket
+    // ~3 blocks out and the blast can throw the shooter off its island, ending the match.
     await p1.waitForNext(
-      (m) => m.type === 'match_tick' && m.snapshot.isCharging,
-      4_000,
+      (m) => m.type === 'match_tick' && m.snapshot.isCharging && m.snapshot.chargeRatio >= 0.5,
+      8_000,
     );
 
     // Release fire to launch bazooka!
@@ -570,7 +571,7 @@ describe('Authoritative Multiplayer Server Integration', () => {
       fireHeld: false,
       aimMode: 'absolute',
       aimYaw: Math.PI / 2,
-      aimPitch: -0.25,
+      aimPitch: -0.15,
     });
 
     // Both clients must receive EXPLOSION and voxelDeltas
@@ -889,7 +890,7 @@ describe('Authoritative Multiplayer Server Integration', () => {
       p2.waitFor((m) => m.type === 'match_init'),
     ]);
 
-    // Turn 1: P1 fires bazooka to carve a crater
+    // Turn 1: P1 fires bazooka to carve a crater (aimed shallow enough that the blast leaves P1 on its island)
     await p1.waitFor(
       (m) => m.type === 'match_tick' && m.snapshot.phase === 'ACTING' && m.snapshot.activeTeamIndex === 0,
       6_000,
@@ -905,7 +906,7 @@ describe('Authoritative Multiplayer Server Integration', () => {
       fireHeld: true,
       aimMode: 'absolute',
       aimYaw: Math.PI / 2,
-      aimPitch: -0.3,
+      aimPitch: -0.2,
     });
     await p1.waitForNext((m) => m.type === 'match_tick' && m.snapshot.isCharging, 4_000);
     p1.send({
@@ -919,7 +920,7 @@ describe('Authoritative Multiplayer Server Integration', () => {
       fireHeld: false,
       aimMode: 'absolute',
       aimYaw: Math.PI / 2,
-      aimPitch: -0.3,
+      aimPitch: -0.2,
     });
 
     // Wait for crater explosion and handoff to Team 1 (P2)

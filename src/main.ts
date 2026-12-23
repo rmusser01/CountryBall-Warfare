@@ -34,6 +34,7 @@ import { BRIDGE_SHAPE_ORDER, validateBridgePlacement } from './sim/game/BridgeBu
 import { FortSystem } from './sim/game/FortSystem';
 import { MatchEngine } from './sim/game/MatchEngine';
 import {
+  BALL_SCALE,
   DEFAULT_ISLAND_PRESET,
   FIXED_DT,
   TEAM_COLORS,
@@ -101,7 +102,7 @@ const POINTER_LOCK_SETTLE_MS = 40;
 const POINTER_LOCK_MAX_DELTA = 120;
 const DOUBLE_TAP_W_MS = 280;
 const EDITOR_MIN_CAMERA_DIST = 14;
-const DEFAULT_MIN_CAMERA_DIST = 22;
+const DEFAULT_MIN_CAMERA_DIST = 16;
 const SPAWN_HOVER_RADIUS = 1.8;
 const AIRSTRIKE_ROTATE_STEP = Math.PI / 6;
 const SNIPER_RANGE_MAX_DIST = 105;
@@ -979,7 +980,7 @@ function bootstrap(): void {
       let visual = unitVisuals.get(unit.id);
       if (!visual) {
         const teamColor = view.teams[unit.teamIndex]?.color ?? '#ffffff';
-        const mesh = new CountryballMesh(unit.nationId, teamColor);
+        const mesh = new CountryballMesh(unit.nationId, teamColor, BALL_SCALE);
         const nameplate = new NameplateSprite(unit.name, unit.hp, teamColor);
         unitGroup.add(mesh.root);
         unitGroup.add(nameplate.sprite);
@@ -2171,6 +2172,7 @@ function bootstrap(): void {
     const viewerTeam = view.getViewerTeamIndex();
     lastViewerTeamIndex = viewerTeam;
     diorama.fogTexture.setEnabled(viewerTeam !== null);
+    diorama.fogTexture.setTerrainOutline(view.forts === null);
     diorama.fogTexture.resetImmediate(viewerTeam !== null ? view.fog.getGrid(viewerTeam) : null);
 
     hybridCamera.setSetupPreview(false);
@@ -4660,6 +4662,7 @@ function bootstrap(): void {
       }
 
       // HUD & screen-projected speech bubbles
+      matchHud.setViewYaw(hybridCamera.getCameraYaw());
       matchHud.update(
         view,
         hybridCamera.mode,

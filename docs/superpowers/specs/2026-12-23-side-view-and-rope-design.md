@@ -195,7 +195,7 @@ The owner also wants the rope, the bounces and the new map structures in the 3D 
   - The z clamp lives inside the shared step functions: `stepUnitMovement`, `stepProjectile`, `stepFallingObject`, and the ember and critter steps. So the CPU's shot rollouts match the real game.
   - Effects that spread in a full circle today spread in the x–y plane instead: fire and napalm embers, cluster fragments, the obelisk's fall direction, and walker and hussar steering.
   - The server enforces all of this, whatever the client sends.
-- **Facing** is exactly +x or −x. The sim snaps yaw to ±90°, in `applyUnitLookAndHeading`, `setActiveAim` and critters. Today facing blends toward the walk direction, so a quick tap would leave the aim between the two, and holding the plane would then quietly remove part of the shot's speed. A unit faces the way it last walked.
+- **Facing** is exactly +x or −x. The sim snaps yaw to ±90°, in `applyUnitLookAndHeading`, `setActiveAim` and critters. Today facing blends toward the walk direction, so a quick tap would leave the aim between the two, and holding the plane would then quietly remove part of the shot's speed. A unit faces the way it last walked. The drawn ball still turns round smoothly over a fraction of a second (render only), so turning doesn't look jerky; only the rule snaps. 3D facing is unchanged.
 - **Keys:**
   - A/D or ←/→ walk;
   - W/S or ↑/↓ change the aim angle;

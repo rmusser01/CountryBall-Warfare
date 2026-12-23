@@ -1031,6 +1031,14 @@ describe('CpuPlanner radar', () => {
     expect(engine.stats.shotsFired - shots).toBe(2);
   });
 
+  it('still scans when every living enemy is hidden and frozen (frozen status of unseen enemies is not public)', () => {
+    const { engine, team } = setup(true, 2);
+    const active = engine.getActiveUnit()!;
+    for (const e of engine.units) if (e.teamIndex !== active.teamIndex) e.frozen = true;
+    expect(play(engine).scanSeen).toBe(true);
+    expect(team.ammo.radar).toBe(1);
+  });
+
   it('skips radar when out of radar ammo', () => {
     const { engine, team } = setup(true, 0);
     const shots = engine.stats.shotsFired;

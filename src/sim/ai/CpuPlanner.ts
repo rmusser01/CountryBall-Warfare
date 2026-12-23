@@ -1315,7 +1315,10 @@ export class CpuPlanner {
 
       // Read the real match: the CPU still scouts when it sees no one.
       const anyEnemyAlive = engineOf(engine).units.some(
-        (u) => u.alive && !u.frozen && u.teamIndex !== active.teamIndex,
+        (u) =>
+          u.alive &&
+          u.teamIndex !== active.teamIndex &&
+          !(u.frozen && engine.fog.isUnitVisibleToTeam(active.teamIndex, u)),
       );
       if (
         engine.fog.enabled &&

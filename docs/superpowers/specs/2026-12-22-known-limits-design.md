@@ -8,7 +8,7 @@ The backlog is empty apart from TASK-15, the owner's playtest. The code holds 15
 
 ## Goals
 
-The 12 fixes below, each with a test that fails without it. Each `ponytail:` comment goes once its limit is gone.
+The 12 fixes below, each with a test that fails without it. Each `ponytail:` comment goes once its limit is gone. One narrower limit remains under fix 1.
 
 ## Non-goals
 
@@ -28,7 +28,10 @@ The 12 fixes below, each with a test that fails without it. Each `ponytail:` com
 1. **Fast roster clicks no longer overwrite each other** (`LobbyOverlay.ts:593` and `:594`).
    - The client keeps its latest roster edit (countries plus ball names) and shows it at once. Every later edit builds on it, until the server's room state says it has applied that edit.
    - Each roster patch carries a `seq`. The server echoes it back on the slot as `rosterSeq`.
-   - The local copy is dropped when the server catches up, when an error arrives, when the player no longer holds the slot, or when the room leaves the lobby.
+   - Every roster patch carries both `nations` and `ballNames`, so each one is complete on its own.
+   - The copy is kept only when the message was actually sent.
+   - The local copy is dropped when the server catches up, when an error arrives, on a reconnect or a disconnect, when the player no longer holds the slot, or when the room leaves the lobby.
+   - **Remaining limit** (kept as a `ponytail:` comment): adding a library country is resolved on the server asynchronously and isn't part of the local copy, so a quick pick right after one can drop it.
 2. **Uploads are removed by name** (`GameRoom.ts:1006`).
    - A patch carries `removeMedia: ['grave']` instead of the client's whole media view. The server deletes exactly those keys and never infers a removal from a missing key.
    - The swap refusal (MEDIA_NOT_ALLOWED) goes, because a patch can no longer carry media values.
@@ -86,6 +89,7 @@ Each fix had one sensible way that fits the existing code. The alternatives cons
 - The 250 ms rect cache and the 64 MiB undo budget.
 - Refusing id-less pages outright rather than for a grace period.
 - Rewording two comments instead of changing code.
+- Keeping the library-country limit under fix 1, rather than routing that add through the local copy (the server resolves it asynchronously from disk).
 - **Deploy:**
   - Run `deploy.sh` after both PRs (#23 and this branch) merge.
   - If only the known timing tests fail under load, re-run those files alone, then deploy with `SKIP_TESTS=1`.

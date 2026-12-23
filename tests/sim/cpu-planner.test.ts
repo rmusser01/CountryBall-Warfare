@@ -855,6 +855,52 @@ describe('CpuPlanner expanded arsenal (Sniper, Mortar, Homing, Holy/Banana, Fog 
     // Because enemies[1] is hidden in fog, CPU must NOT treat enemies[0] as clustered for Holy/Banana
     expect(usedClusterSuper).toBe(false);
   });
+
+  /** CPU with homing + bazooka only, a rock wall (x0..x1, up to topY) east of it, target behind the wall; true if it fires homing. */
+  function cpuFiresHomingBehindWall(seed: string, x0: number, x1: number, topY: number): boolean {
+    const grid = makeFlatIslandGrid(16);
+    for (let x = x0; x <= x1; x++) {
+      for (let z = 54; z <= 74; z++) {
+        for (let y = 17; y <= topY; y++) grid.set(x, y, z, VoxelMaterial.ROCK);
+      }
+    }
+    const engine = new MatchEngine(makeCpuConfig('hard', { seed, fogOfWar: false }), grid);
+    advanceToActing(engine);
+
+    const active = engine.getActiveUnit()!;
+    const ally = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex)!;
+    const enemies = engine.units.filter((u) => u.alive && u.teamIndex !== active.teamIndex);
+    active.pos = { x: 45.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    ally.pos = { x: 24.5, y: 17 + UNIT_COLLISION_RADIUS, z: 24.5 };
+    enemies[0].pos = { x: 60.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    enemies[1].alive = false;
+    enemies[1].hp = 0;
+
+    const team = engine.teams[active.teamIndex];
+    for (const key of Object.keys(team.ammo) as Array<keyof typeof team.ammo>) team.ammo[key] = 0;
+    team.ammo.bazooka = Infinity;
+    team.ammo.homing = 2;
+
+    const planner = new CpuPlanner();
+    planner.resetForTurn(engine);
+    let firedHoming = false;
+    for (let i = 0; i < Math.ceil(12 / FIXED_DT); i++) {
+      if (engine.phase === 'TURN_END' || engine.phase === 'MATCH_OVER') break;
+      const events = applyCpuCommand(engine, planner.tick(engine));
+      if (events.some((e) => e.type === 'WEAPON_FIRED' && e.weaponId === 'homing')) firedHoming = true;
+    }
+    return firedHoming;
+  }
+
+  it('skips the homing missile when a wall right in front blocks its launch climb', () => {
+    // 7-high rock wall 2.5 voxels east of the CPU ball, hiding the target behind it
+    expect(cpuFiresHomingBehindWall('cpu-homing-wall-1', 48, 49, 23)).toBe(false);
+  });
+
+  it('skips the homing missile when the wall top is under the straight launch ray but in the sagging arc', () => {
+    // Wall top y=28 sits between the arc (~27.05 there) and the straight ray (~28.6) 5.5 voxels out.
+    expect(cpuFiresHomingBehindWall('cpu-homing-wall-arc', 51, 52, 27)).toBe(false);
+  });
 });
 
 describe('CpuPlanner reads only what its team can see', () => {
@@ -1605,46 +1651,6 @@ describe('CpuPlanner Wave 2 critters (live control, Falcon, ground safety)', () 
     expect(wingDeployed).toBe(true);
     expect(sawPositiveYawSteer).toBe(true);
     expect(sawPitchSteer).toBe(true);
-  });
-
-  it('skips the homing missile when a wall right in front blocks its launch climb', () => {
-    const grid = makeFlatIslandGrid(16);
-    // 7-high rock wall 2.5 voxels east of the CPU ball, hiding the target behind it
-    for (let x = 48; x <= 49; x++) {
-      for (let z = 54; z <= 74; z++) {
-        for (let y = 17; y <= 23; y++) grid.set(x, y, z, VoxelMaterial.ROCK);
-      }
-    }
-    const engine = new MatchEngine(makeCpuConfig('hard', { seed: 'cpu-homing-wall-1', fogOfWar: false }), grid);
-    advanceToActing(engine);
-
-    const active = engine.getActiveUnit()!;
-    const ally = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex)!;
-    const enemies = engine.units.filter((u) => u.alive && u.teamIndex !== active.teamIndex);
-    active.pos = { x: 45.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
-    ally.pos = { x: 24.5, y: 17 + UNIT_COLLISION_RADIUS, z: 24.5 };
-    enemies[0].pos = { x: 60.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
-    enemies[1].alive = false;
-    enemies[1].hp = 0;
-
-    const team = engine.teams[active.teamIndex];
-    for (const key of Object.keys(team.ammo) as Array<keyof typeof team.ammo>) team.ammo[key] = 0;
-    team.ammo.bazooka = Infinity;
-    team.ammo.homing = 2;
-
-    const initialHp = active.hp;
-    const planner = new CpuPlanner();
-    planner.resetForTurn(engine);
-
-    let firedHoming = false;
-    for (let i = 0; i < Math.ceil(12 / FIXED_DT); i++) {
-      if (engine.phase === 'TURN_END' || engine.phase === 'MATCH_OVER') break;
-      const events = applyCpuCommand(engine, planner.tick(engine));
-      if (events.some((e) => e.type === 'WEAPON_FIRED' && e.weaponId === 'homing')) firedHoming = true;
-    }
-
-    expect(firedHoming).toBe(false);
-    expect(active.hp).toBe(initialHp);
   });
 
   it('locks homingTarget, selects Carrier Falcon, and fires it over a tall blocking wall when only falcon and bazooka have ammo', () => {

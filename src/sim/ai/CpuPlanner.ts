@@ -8,7 +8,7 @@ import {
   FORT_WONDER_MIN_BUILDINGS,
 } from '../game/FortSystem';
 import { GAS_CLOUD_RADIUS } from '../game/HazardSystem';
-import { HOMING_CLIMB_SECONDS, MatchEngine } from '../game/MatchEngine';
+import { AIM_ORIGIN_HEIGHT, HOMING_CLIMB_SECONDS, MatchEngine, MUZZLE_OFFSET } from '../game/MatchEngine';
 import {
   AIM_PITCH_MAX,
   AIM_PITCH_MIN,
@@ -30,7 +30,7 @@ import {
 } from '../game/Types';
 import { WEAPONS } from '../game/Weapons';
 import { getExplosionDamageRadius } from '../physics/Explosion';
-import { stepProjectile } from '../physics/PhysicsStepper';
+import { GRAVITY, stepProjectile } from '../physics/PhysicsStepper';
 import { distanceToUnitCapsule, raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import { createRng } from '../voxel/Prng';
 import { hasRoofOverhead, type VoxelGrid } from '../voxel/VoxelGrid';
@@ -185,11 +185,13 @@ const MORTAR_SHRAPNEL_BONUS = 22;
 const MORTAR_MAX_SIM_SECONDS = 6.0;
 const HOMING_LAUNCH_PITCH_RAD = 62 * DEG_TO_RAD;
 const HOMING_LAUNCH_POWER = 0.7;
-/** Unguided homing climb before it steers: the 1.3 muzzle offset + launch speed × climb time. */
+/** Distance the homing missile covers along its launch direction before it steers: muzzle offset + speed x climb time. */
 const HOMING_CLIMB_LEN =
-  1.3 +
+  MUZZLE_OFFSET +
   (WEAPONS.homing.minSpeed + (WEAPONS.homing.maxSpeed - WEAPONS.homing.minSpeed) * HOMING_LAUNCH_POWER) *
     HOMING_CLIMB_SECONDS;
+/** How far gravity pulls the missile below the straight line by the end of the climb. */
+const HOMING_CLIMB_SAG = 0.5 * GRAVITY * HOMING_CLIMB_SECONDS * HOMING_CLIMB_SECONDS;
 const HOMING_AMMO_PENALTY = 6;
 const FALCON_AMMO_PENALTY = 5;
 const FALCON_MIN_DIST = 8;
@@ -1035,9 +1037,17 @@ function hasBlockedTerrainLos(
 
 /** True when terrain sits in a homing missile's unguided launch climb, where it would detonate. */
 function isHomingLaunchBlocked(engine: MatchEngine, active: UnitState, aimYaw: number): boolean {
-  const origin: Vec3 = { x: active.pos.x, y: active.pos.y + 0.35, z: active.pos.z };
+  const origin: Vec3 = { x: active.pos.x, y: active.pos.y + AIM_ORIGIN_HEIGHT, z: active.pos.z };
   const dir = getAimDirection(aimYaw, HOMING_LAUNCH_PITCH_RAD);
-  return raycastVoxels(engine.grid, origin, dir, HOMING_CLIMB_LEN).hit;
+  // The missile sags under gravity, so cast the chord to where the arc ends the climb (below the arc).
+  // ponytail: overhangs between chord and arc are not detected; sample the arc if that matters.
+  const chord: Vec3 = {
+    x: dir.x * HOMING_CLIMB_LEN,
+    y: dir.y * HOMING_CLIMB_LEN - HOMING_CLIMB_SAG,
+    z: dir.z * HOMING_CLIMB_LEN,
+  };
+  const len = Math.hypot(chord.x, chord.y, chord.z);
+  return raycastVoxels(engine.grid, origin, { x: chord.x / len, y: chord.y / len, z: chord.z / len }, len).hit;
 }
 
 function isSafeToDetonateCritter(

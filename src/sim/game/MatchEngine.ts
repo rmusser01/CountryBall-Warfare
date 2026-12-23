@@ -133,6 +133,9 @@ const BANANA_MINI_DAMAGE = 40;
 const BANANA_MINI_KNOCKBACK = 26;
 const HOLY_CHOIR_DURATION = 1.4;
 export const HOMING_CLIMB_SECONDS = 0.35;
+/** Projectiles spawn this far along the aim from the aim origin, which sits this high above the unit. */
+export const MUZZLE_OFFSET = 1.3;
+export const AIM_ORIGIN_HEIGHT = 0.35;
 const HOMING_MAX_STEER_SECONDS = 3.5;
 const HOMING_TURN_RATE = 4.5;
 const HOMING_PROXIMITY_DETONATE = 1.4;
@@ -3189,13 +3192,13 @@ export class MatchEngine implements MatchView {
 
     const baseOrigin: Vec3 = {
       x: active.pos.x,
-      y: active.pos.y + 0.35,
+      y: active.pos.y + AIM_ORIGIN_HEIGHT,
       z: active.pos.z,
     };
     const offsetOrigin: Vec3 = {
-      x: baseOrigin.x + aimDir.x * 1.3,
-      y: baseOrigin.y + aimDir.y * 1.3,
-      z: baseOrigin.z + aimDir.z * 1.3,
+      x: baseOrigin.x + aimDir.x * MUZZLE_OFFSET,
+      y: baseOrigin.y + aimDir.y * MUZZLE_OFFSET,
+      z: baseOrigin.z + aimDir.z * MUZZLE_OFFSET,
     };
     const spawnPos = this.grid.isSolid(offsetOrigin.x, offsetOrigin.y, offsetOrigin.z)
       ? baseOrigin

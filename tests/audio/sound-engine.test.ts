@@ -895,4 +895,30 @@ describe('SoundEngine team clips', () => {
     expect(state.bufferSources.length).toBe(1);
     expect(sound.clipDuration(url('win'))).toBe(3);
   });
+
+  it('previewClip during a preload plays once that load lands', async () => {
+    const { sound, state, fetchMock } = setup();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const inner = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (u: string) => {
+      await held;
+      return inner(u);
+    });
+    sound.preloadClips([url('win')]);
+    sound.previewClip(url('win'));
+    await flush();
+    expect(state.bufferSources.length).toBe(0);
+    release();
+    await flush();
+    expect(state.bufferSources.length).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('previewClip of a clip whose load fails plays nothing and does not throw', async () => {
+    const { sound, state } = setup(['bad']);
+    expect(() => sound.previewClip(url('bad'))).not.toThrow();
+    await flush();
+    expect(state.bufferSources.length).toBe(0);
+  });
 });

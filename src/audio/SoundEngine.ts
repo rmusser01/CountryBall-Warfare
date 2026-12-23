@@ -51,6 +51,7 @@ export class SoundEngine {
   private muted = false;
   private volume = 0.75;
   private disposed = false;
+  private readonly loading = new Map<string, Promise<void>>();
   private readonly clips = new Map<string, AudioBuffer | 'loading' | 'failed'>();
 
   private readonly explosionTimestamps: number[] = [];
@@ -901,10 +902,19 @@ export class SoundEngine {
     for (const url of new Set(urls)) void this.loadClip(url);
   }
 
-  private async loadClip(url: string): Promise<void> {
+  private loadClip(url: string): Promise<void> {
     const ctx = this.disposed ? null : this.ensureContext();
-    if (!ctx || this.clips.has(url)) return;
+    if (!ctx) return Promise.resolve();
+    const pending = this.loading.get(url);
+    if (pending) return pending;
+    if (this.clips.has(url)) return Promise.resolve();
     this.clips.set(url, 'loading');
+    const p = this.fetchClip(url, ctx).finally(() => this.loading.delete(url));
+    this.loading.set(url, p);
+    return p;
+  }
+
+  private async fetchClip(url: string, ctx: AudioContext): Promise<void> {
     try {
       const res = await fetch(url);
       if (!res.ok) throw new Error(String(res.status));
@@ -936,7 +946,6 @@ export class SoundEngine {
   previewClip(url: string): void {
     this.unlock();
     if (this.playClip(url)) return;
-    // ponytail: a clip already 'loading' from preloadClips isn't awaited; preview is silent until it lands.
     void this.loadClip(url).then(() => this.playClip(url));
   }
 

@@ -1589,6 +1589,35 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     hud.dispose();
   });
 
+  it('panelRects measures at most every 250 ms', () => {
+    const root = new FakeElement('div');
+    const noop = vi.fn();
+    const hud = new MatchHud(root as unknown as HTMLElement, {
+      onSelectWeapon: noop,
+      onToggleCamera: noop,
+      onToggleFps: noop,
+      onSkipTurn: noop,
+      onOpenPause: noop,
+      onToggleMute: noop,
+      onDetachJetpack: noop,
+    });
+    let calls = 0;
+    (root.children[0].children as unknown as Array<{ getBoundingClientRect: () => DOMRect }>).forEach((c) => {
+      c.getBoundingClientRect = () => {
+        calls++;
+        return { left: 0, top: 0, right: 5, bottom: 5 } as DOMRect;
+      };
+    });
+    hud.panelRects(0);
+    const first = calls;
+    expect(first).toBeGreaterThan(0);
+    hud.panelRects(200);
+    expect(calls).toBe(first);
+    hud.panelRects(260);
+    expect(calls).toBe(first * 2);
+    hud.dispose();
+  });
+
   it('MatchHud renders 8 quick-bar slots, toggles the full-roster Arsenal drawer, and displays FPS Sniper range', () => {
     const root = new FakeElement('div');
     const onSelectWeapon = vi.fn();

@@ -77,11 +77,28 @@ export function spreadAlongEdge(
     if (s <= 2 * w + h) return { x: width - margin - (s - w - h), y: height - margin };
     return { x: margin, y: height - margin - (s - 2 * w - h) };
   };
+  const n = anchors.length;
+  const out: { x: number; y: number }[] = new Array(n);
+  if (n < 2) return anchors.map((a) => fromS(toS(a)));
+  gap = Math.min(gap, total / n);
   const order = anchors.map((a, i) => ({ i, s: toS(a) })).sort((a, b) => a.s - b.s);
-  // ponytail: wrap-around only collides at ~70 crowded arrows; a ring relaxation would fix it if ever needed.
-  for (let k = 1; k < order.length; k++) order[k].s = Math.max(order[k].s, order[k - 1].s + gap);
-  const out: { x: number; y: number }[] = new Array(anchors.length);
-  for (const o of order) out[o.i] = fromS(o.s);
+  // Start the sweep just after the widest gap (wrap gap included) so crowding at the seam can't be missed.
+  let start = 0;
+  let widest = order[0].s + total - order[n - 1].s;
+  for (let k = 1; k < n; k++) {
+    if (order[k].s - order[k - 1].s > widest) {
+      widest = order[k].s - order[k - 1].s;
+      start = k;
+    }
+  }
+  const seq = Array.from({ length: n }, (_, k) => {
+    const o = order[(start + k) % n];
+    return { i: o.i, s: o.s + (start + k >= n ? total : 0) };
+  });
+  for (let k = 1; k < n; k++) seq[k].s = Math.max(seq[k].s, seq[k - 1].s + gap);
+  seq[n - 1].s = Math.min(seq[n - 1].s, seq[0].s + total - gap);
+  for (let k = n - 2; k >= 1; k--) seq[k].s = Math.min(seq[k].s, seq[k + 1].s - gap);
+  for (const o of seq) out[o.i] = fromS(o.s);
   return out;
 }
 

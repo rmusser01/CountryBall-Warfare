@@ -4660,6 +4660,7 @@ function bootstrap(): void {
       }
 
       // HUD & screen-projected speech bubbles
+      matchHud.setViewYaw(hybridCamera.getCameraYaw());
       matchHud.update(
         view,
         hybridCamera.mode,

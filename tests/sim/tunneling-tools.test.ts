@@ -58,7 +58,7 @@ function advanceToActing(engine: MatchEngine): void {
 }
 
 describe('Tunneling & Mobility Tools', () => {
-  it('Blowtorch carves an uphill tunnel with pitch clamped to ±32°, roasts nearby enemy on cooldown, and enters RETREAT', () => {
+  it('Blowtorch carves an uphill tunnel at 32°, roasts nearby enemy on cooldown, and enters RETREAT', () => {
     const grid = makeSolidHillGrid();
     const engine = new MatchEngine(makeConfig(), grid);
     advanceToActing(engine);
@@ -69,7 +69,7 @@ describe('Tunneling & Mobility Tools', () => {
     active.vel = { x: 0, y: 0, z: 0 };
     active.grounded = true;
     active.aimYaw = Math.PI / 2; // +X into the mountain wall at x=66..82
-    active.aimPitch = (60 * Math.PI) / 180; // steeper than 32° -> should clamp to +32°
+    active.aimPitch = (32 * Math.PI) / 180;
 
     enemy.pos = { x: 67.0, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
     const enemyHpBefore = enemy.hp;
@@ -88,8 +88,6 @@ describe('Tunneling & Mobility Tools', () => {
       engine.step(IDLE, FIXED_DT);
     }
 
-    const maxPitchRad = (32 * Math.PI) / 180;
-    expect(active.aimPitch).toBeLessThanOrEqual(maxPitchRad + 1e-6);
     expect(active.pos.x).toBeGreaterThan(68);
     expect(active.pos.y).toBeGreaterThan(17 + UNIT_COLLISION_RADIUS + 1.5);
     expect(grid.isSolid(68, Math.floor(active.pos.y), 64)).toBe(false);
@@ -104,6 +102,39 @@ describe('Tunneling & Mobility Tools', () => {
     engine.step({ ...IDLE, fireHeld: true }, FIXED_DT);
     expect(engine.activeTool).toBeNull();
     expect(engine.phase).toBe('RETREAT');
+  });
+
+  it('Blowtorch climbs at up to 60° and the ball takes no damage sliding back down its shaft', () => {
+    const grid = makeSolidHillGrid();
+    for (let z = 20; z <= 108; z++) {
+      for (let x = 66; x <= 108; x++) {
+        for (let y = 1; y <= 50; y++) grid.set(x, y, z, VoxelMaterial.ROCK);
+      }
+    }
+    const engine = new MatchEngine(makeConfig(), grid);
+    advanceToActing(engine);
+
+    const active = engine.getActiveUnit()!;
+    active.pos = { x: 64.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    active.vel = { x: 0, y: 0, z: 0 };
+    active.grounded = true;
+    active.aimYaw = Math.PI / 2;
+    const hp = active.hp;
+
+    engine.selectWeapon('blowtorch');
+    engine.step({ ...IDLE, fireHeld: true }, FIXED_DT);
+    engine.step({ ...IDLE, aimDeltaPitch: 10 }, FIXED_DT);
+    expect(active.aimPitch).toBeCloseTo((60 * Math.PI) / 180, 6);
+
+    let highest = active.pos.y;
+    for (let i = 0; i < 480; i++) {
+      engine.step(IDLE, FIXED_DT);
+      highest = Math.max(highest, active.pos.y);
+    }
+
+    expect(engine.activeTool).toBeNull();
+    expect(highest).toBeGreaterThan(17 + 12);
+    expect(active.hp).toBe(hp);
   });
 
   it('Blowtorch auto-stops into RESOLVING on open-air cliff breakout', () => {

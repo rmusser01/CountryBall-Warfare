@@ -23,7 +23,8 @@ const IDLE: PlayerInput = { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aim
 const FIRE: PlayerInput = { ...IDLE, fireHeld: true };
 const LEFT = -Math.PI / 2;
 const RIGHT = Math.PI / 2;
-const BLOWTORCH_MAX_PITCH = (32 * Math.PI) / 180;
+const TORCH_UP = (60 * Math.PI) / 180;
+const TORCH_DOWN = (-32 * Math.PI) / 180;
 
 const team = (name: string): TeamConfig => ({
   name,
@@ -156,16 +157,41 @@ describe('Side View aim pitch', () => {
     }
   });
 
-  it('the blowtorch keeps its own ±32° limit and ignores aimDeltaYaw', () => {
+  it('the blowtorch keeps its own +60°/−32° limits and ignores aimDeltaYaw', () => {
     const e = engineFor('side');
     const a = arm(e, 'blowtorch');
     face(a, RIGHT);
     e.step(FIRE);
     expect(e.activeTool?.kind).toBe('blowtorch');
+    e.step({ ...IDLE, aimDeltaPitch: 10 });
+    expect(a.aimPitch).toBe(TORCH_UP);
     e.step({ ...IDLE, aimDeltaPitch: -10, aimDeltaYaw: 0.4 });
-    expect(a.aimPitch).toBe(-BLOWTORCH_MAX_PITCH);
+    expect(a.aimPitch).toBe(TORCH_DOWN);
     expect(a.yaw).toBe(RIGHT);
     expect(a.aimYaw).toBe(RIGHT);
+  });
+
+  it('A/D turns the blowtorch round mid-burn and keeps the tilt', () => {
+    const e = engineFor('side');
+    const a = arm(e, 'blowtorch');
+    face(a, RIGHT);
+    e.step(FIRE);
+    for (let i = 0; i < 30; i++) e.step(IDLE);
+    e.step({ ...IDLE, aimDeltaPitch: 0.2 });
+    const tilt = a.aimPitch;
+    const x0 = a.pos.x;
+
+    e.step({ ...IDLE, moveX: -1 });
+    for (let i = 0; i < 30; i++) e.step(IDLE);
+
+    expect(a.yaw).toBe(LEFT);
+    expect(a.aimYaw).toBe(LEFT);
+    expect(a.aimPitch).toBe(tilt);
+    expect(a.pos.x).toBeLessThan(x0);
+    expect(e.activeTool?.kind).toBe('blowtorch');
+
+    e.step({ ...IDLE, moveX: 1 });
+    expect(a.yaw).toBe(RIGHT);
   });
 });
 

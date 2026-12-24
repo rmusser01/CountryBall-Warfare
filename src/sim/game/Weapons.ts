@@ -746,7 +746,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     maxSpeed: 0,
     shotsPerTurn: 1,
     retreatSeconds: 2.5,
-    tip: 'Press [F] to tunnel forward (±32° pitch) and roast close foes.',
+    tip: 'Press [F] to tunnel forward (steer while it burns, up to 60° up) and roast close foes.',
   },
   drill: {
     id: 'drill',

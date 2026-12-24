@@ -1,4 +1,5 @@
 import './style.css';
+import { lobbyPreviewKey, inferBoardSize } from './ui/lobbyPreview';
 import * as THREE from 'three';
 import { SoundEngine } from './audio/SoundEngine';
 import {
@@ -1806,8 +1807,7 @@ function bootstrap(): void {
         cfg.gameMode !== 'forts' && cfg.preset === 'country'
           ? resolveCountryMap(cfg.countryMap, room.teamSlots, cfg.seed)
           : undefined;
-      const stripKey = cfg.gameMode === 'side' ? cfg.stripStyle : '';
-      const key = `proc:${cfg.gameMode}|${stripKey}|${cfg.fortTemplate}|${teamCount}|${cfg.preset}|${cfg.biome}|${cfg.mapSize}|${cfg.seed}|${countryMapKey(resolvedCountryMap)}`;
+      const key = lobbyPreviewKey(cfg, teamCount, countryMapKey(resolvedCountryMap));
       if (key === lastLobbyPreviewKey) return;
       lastLobbyPreviewKey = key;
       buildPreviewIsland({
@@ -2387,14 +2387,10 @@ function bootstrap(): void {
     onlineRemoteView = remoteView;
     session = new OnlineMatchSession(networkClient, remoteView);
 
-    const terrain = init.terrain;
     const inferredMapSize: MapSizeId | undefined =
-      init.config.mapSize ??
-      (terrain.kind === 'procedural'
-        ? terrain.mapSize
-        : (['small', 'medium', 'large'] as const).find(
-            (id) => getBoardPreset(init.config.gameMode, id).sizeX === terrain.sizeX,
-          ) ?? 'medium');
+      init.terrain.kind === 'procedural'
+        ? (init.config.mapSize ?? init.terrain.mapSize)
+        : inferBoardSize(init.config.gameMode, init.terrain.sizeX, init.config.mapSize);
     const baseWater =
       init.config.customWaterLevel ??
       (init.terrain.kind === 'procedural' ? init.terrain.waterLevel : undefined);

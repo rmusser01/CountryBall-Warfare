@@ -9,11 +9,19 @@ const BACKDROP_HEX = '#e7d3be';
 const WALNUT_MAIN_HEX = '#7c5132';
 const WALNUT_TRIM_HEX = '#5a3921';
 const SEABED_HEX = '#162838';
+const SIDE_BACKDROP_HEX = '#1a212c';
 
 const FRAME_BOTTOM_Y = -2.0;
 const FRAME_TOP_Y = 7.2;
 const FRAME_CAP_HEIGHT = 0.6;
 const WATER_UNDERLAYER_Y = 1.2;
+// Side View: a dark wall this far behind the strip (big enough to fill any view), and the sea's front face
+const SIDE_BACKDROP_GAP = 16;
+const SIDE_BACKDROP_SIZE = 8192;
+const SIDE_WATER_FRONT_GAP = 0.5; // in front of the strip's front voxel faces, clear of z-fighting
+
+/** 'tabletop': the walnut-framed diorama. 'side' (Side View strips): no frame, a sea front face, a dark backdrop. */
+export type BoardStyle = 'tabletop' | 'side';
 
 const BASE_DIAG = Math.hypot(GRID_X, GRID_Z);
 
@@ -39,6 +47,7 @@ export class DioramaScene {
   private boardSizeX = GRID_X;
   private boardSizeY = GRID_Y;
   private boardSizeZ = GRID_Z;
+  private boardStyle: BoardStyle = 'tabletop';
   private baseWaterLevel = INITIAL_WATER_LEVEL;
   private builtFrameTopY = Math.max(FRAME_TOP_Y, INITIAL_WATER_LEVEL + 1.4);
 
@@ -157,12 +166,13 @@ export class DioramaScene {
     this.rimLight = rim;
   }
 
-  /** Returns the current tabletop board dimensions. */
-  getBoardSize(): { sizeX: number; sizeY: number; sizeZ: number } {
+  /** Returns the current board dimensions and style. */
+  getBoardSize(): { sizeX: number; sizeY: number; sizeZ: number; style: BoardStyle } {
     return {
       sizeX: this.boardSizeX,
       sizeY: this.boardSizeY,
       sizeZ: this.boardSizeZ,
+      style: this.boardStyle,
     };
   }
 
@@ -179,19 +189,26 @@ export class DioramaScene {
     this.baseWaterLevel = baseWaterLevel;
     const newFrameTop = this.computeFrameTopY(baseWaterLevel);
     if (Math.abs(newFrameTop - this.builtFrameTopY) > 0.05) {
-      this.resizeBoard(this.boardSizeX, this.boardSizeY, this.boardSizeZ, baseWaterLevel);
+      this.resizeBoard(this.boardSizeX, this.boardSizeY, this.boardSizeZ, baseWaterLevel, this.boardStyle);
     }
   }
 
   /**
-   * Rebuilds the tabletop frame, seabed slab, ocean plane, fog texture, camera far plane,
-   * studio fog bounds, and directional shadow frustum for a new board size (and optional
-   * base water level), disposing all replaced GPU geometries, materials, and textures.
+   * Rebuilds the tabletop frame (or the Side View backdrop), seabed slab, ocean plane, fog texture,
+   * camera far plane, studio fog bounds, and directional shadow frustum for a new board size (and
+   * optional base water level), disposing all replaced GPU geometries, materials, and textures.
    */
-  resizeBoard(sizeX: number, sizeY: number, sizeZ: number, baseWaterLevel?: number): void {
+  resizeBoard(
+    sizeX: number,
+    sizeY: number,
+    sizeZ: number,
+    baseWaterLevel?: number,
+    style: BoardStyle = 'tabletop',
+  ): void {
     if (baseWaterLevel !== undefined && Number.isFinite(baseWaterLevel)) {
       this.baseWaterLevel = baseWaterLevel;
     }
+    this.boardStyle = style;
     this.disposeBoardResources();
     this.rebuildBoardGeometry(sizeX, sizeY, sizeZ);
     this.fogTexture.resize(sizeX, sizeZ);
@@ -227,6 +244,18 @@ export class DioramaScene {
     this.rimLight.target.updateMatrixWorld();
   }
 
+  /** Sets the scene haze range (Side View sizes it per frame); the camera's far plane is kept at least `far`. */
+  setFogRange(near: number, far: number): void {
+    if (this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.near = near;
+      this.scene.fog.far = far;
+    }
+    if (this.camera.far < far) {
+      this.camera.far = far;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
   private disposeBoardResources(): void {
     for (const resource of this.boardDisposables) {
       resource.dispose();
@@ -249,7 +278,11 @@ export class DioramaScene {
     this.boardGroup = group;
     this.scene.add(group);
 
-    this.buildTabletopFrame(sizeX, sizeZ, group);
+    if (this.boardStyle === 'side') {
+      this.buildSideBackdrop(sizeX, sizeY, group);
+    } else {
+      this.buildTabletopFrame(sizeX, sizeZ, group);
+    }
 
     const ocean = this.buildOcean(sizeX, sizeZ, group);
     this.waterGeometry = ocean.waterGeometry;
@@ -332,6 +365,17 @@ export class DioramaScene {
     parent.add(frameGroup);
   }
 
+  /** Side View: a plain dark wall behind the strip (render only), so holes through the strip read as holes. */
+  private buildSideBackdrop(sizeX: number, sizeY: number, parent: THREE.Group): void {
+    const geo = new THREE.PlaneGeometry(SIDE_BACKDROP_SIZE, SIDE_BACKDROP_SIZE);
+    const mat = new THREE.MeshBasicMaterial({ color: SIDE_BACKDROP_HEX });
+    this.boardDisposables.push(geo, mat);
+    const backdrop = new THREE.Mesh(geo, mat);
+    backdrop.position.set(sizeX * 0.5, sizeY * 0.5, -SIDE_BACKDROP_GAP);
+    backdrop.name = 'side-backdrop';
+    parent.add(backdrop);
+  }
+
   private buildOcean(
     sizeX: number,
     sizeZ: number,
@@ -394,6 +438,19 @@ export class DioramaScene {
     waterMesh.renderOrder = 2;
     waterMesh.name = 'ocean-surface';
     parent.add(waterMesh);
+
+    if (this.boardStyle === 'side') {
+      // The surface is edge-on from the side camera, so the sea shows as a front face. It hangs from the
+      // surface (riding the water level as a child) down past the strip's bottom.
+      const frontGeo = new THREE.PlaneGeometry(sizeX, this.boardSizeY);
+      frontGeo.translate(0, -this.boardSizeY * 0.5, 0);
+      this.boardDisposables.push(frontGeo);
+      const front = new THREE.Mesh(frontGeo, waterMat);
+      front.position.set(0, 0, sizeZ * 0.5 + SIDE_WATER_FRONT_GAP);
+      front.renderOrder = 2;
+      front.name = 'ocean-front-face';
+      waterMesh.add(front);
+    }
 
     return { waterGeometry, waterMesh, baseX, baseZ };
   }

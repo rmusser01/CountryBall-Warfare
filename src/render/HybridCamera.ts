@@ -10,7 +10,7 @@ import {
 import { raycastVoxels } from '../sim/physics/VoxelRaycast';
 import type { VoxelGrid } from '../sim/voxel/VoxelGrid';
 
-export type CameraMode = 'tabletop' | 'behind' | 'fps';
+export type CameraMode = 'tabletop' | 'behind' | 'fps' | 'side';
 
 export interface CameraUpdateResult {
   activeUnitOpacity: number;
@@ -85,12 +85,29 @@ const EDITOR_FLY_SPEED = 26;
 const EDITOR_FLY_FAST_MULT = 2.2;
 const EDITOR_FLY_MARGIN = 16;
 
+// Side View: a narrow-FOV perspective camera square in front of the strip (nearly flat, no orthographic camera)
+const SIDE_FOV = 24;
+const SIDE_HALF_TAN = Math.tan((SIDE_FOV * Math.PI) / 360);
+const SIDE_MIN_VIEW_WIDTH = 24; // blocks across the screen at full zoom-in
+const SIDE_DEFAULT_DISTANCE = 80; // ~60 blocks across at 16:9
+const SIDE_EDGE_MARGIN = 2; // blocks the view may show past either strip end
+const SIDE_VIEW_FLOOR = -2;
+const SIDE_VIEW_HEADROOM = 16; // blocks of sky above the strip top the view may reach
+const SIDE_HOP_SLACK = 3; // a jump peaks ~2.9 blocks up: the camera height ignores it
+const SIDE_PAN_SENSITIVITY = 0.0005;
+const SIDE_ZOOM_RATE = 0.02;
+
 // world units the ball must move from where it stood at the pan to re-engage follow
 const FOLLOW_REENGAGE_DIST = 0.25;
 const EXPLOSION_HOLD_DURATION = 0.8;
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+/** Keeps a view centred at `v`, `half` wide each way, inside [lo, hi]; centres it when the view is wider. */
+function clampView(v: number, lo: number, hi: number, half: number): number {
+  return hi - lo <= 2 * half ? (lo + hi) * 0.5 : clamp(v, lo + half, hi - half);
 }
 
 function wrapAngle(a: number): number {
@@ -113,6 +130,7 @@ export interface OrbitView {
  * 2. Tabletop Orbit (default) that follows the active ball (a pan holds until your ball moves on your turn) & manual orbit/pan/zoom
  * 3. Behind-the-Ball Aim ([C] toggle) with padded voxel occlusion raycast & <3.0 opacity fade
  * 4. Automatic Action Follow-Cam during RESOLVING / CRATE_DROP with explosion hold & trauma shake
+ * 5. Side View ('side', via setSideBoard): square in front of a strip, the only mode while the strip is the board
  *
  * Strictly avoids Pointer Lock.
  */
@@ -135,6 +153,10 @@ export class HybridCamera {
   private minDistance = MIN_DISTANCE;
   private maxDistance = DEFAULT_MAX_DISTANCE;
   private setupDistance = DEFAULT_SETUP_DISTANCE;
+  /** Side View: `distance` runs from the camera to the strip's mid-plane; limits follow the screen shape. */
+  private sidePlaneZ = 0;
+  private sideMinDistance = MIN_DISTANCE;
+  private sideMaxDistance = DEFAULT_MAX_DISTANCE;
 
   private lastActiveUnitId: string | null = null;
   private lastPhase: TurnPhase | null = null;
@@ -179,6 +201,7 @@ export class HybridCamera {
     maxOrbitDistance?: number,
     setupOrbitDistance?: number,
   ): void {
+    if (this.mode === 'side') this.mode = this.lastNonFpsMode; // a new board ends Side View
     this.boardSizeX = sizeX;
     this.boardSizeY = sizeY;
     this.boardSizeZ = sizeZ;
@@ -190,6 +213,32 @@ export class HybridCamera {
     this.target.x = clamp(this.target.x, 0, this.boardSizeX);
     this.target.y = clamp(this.target.y, 2, Math.max(8, this.boardSizeY - 8));
     this.target.z = clamp(this.target.z, 0, this.boardSizeZ);
+  }
+
+  /**
+   * Enters Side View on a strip `sizeX` × `sizeY`, `2 * planeZ` deep: the camera sits on the +z side looking
+   * toward −z (yaw π, screen-right is +x). The other modes are refused until the next `setBoardSize`.
+   */
+  setSideBoard(sizeX: number, sizeY: number, planeZ: number): void {
+    this.boardSizeX = sizeX;
+    this.boardSizeY = sizeY;
+    this.boardSizeZ = planeZ * 2;
+    this.sidePlaneZ = planeZ;
+    this.mode = 'side';
+    this.cameraForwardYaw = Math.PI;
+    this.distance = SIDE_DEFAULT_DISTANCE;
+    this.preBarrageDistance = null;
+    this.target = { x: sizeX * 0.5, y: clamp(this.target.y, 2, sizeY), z: planeZ };
+    this.setSideAspect(16 / 9);
+  }
+
+  /** Side zoom limits for a screen shape: ~24 blocks across zoomed in, both strip ends (sea included) zoomed out. */
+  private setSideAspect(aspect: number): void {
+    const halfWidthPerDist = SIDE_HALF_TAN * aspect;
+    this.sideMinDistance = (SIDE_MIN_VIEW_WIDTH * 0.5) / halfWidthPerDist;
+    // the strip's front face is planeZ nearer the camera than its mid-plane, and shows widest
+    this.sideMaxDistance = (this.boardSizeX * 0.5 + SIDE_EDGE_MARGIN) / halfWidthPerDist + this.sidePlaneZ;
+    this.distance = clamp(this.distance, this.sideMinDistance, this.sideMaxDistance);
   }
 
   /** Sets the minimum tabletop orbit distance (clamped to `[8 .. 40]`, e.g. `14` for Editor mode). */
@@ -292,6 +341,7 @@ export class HybridCamera {
   }
 
   toggleMode(): CameraMode {
+    if (this.mode === 'side') return this.mode;
     if (this.mode === 'tabletop') {
       this.mode = 'behind';
       this.lastNonFpsMode = 'behind';
@@ -307,6 +357,7 @@ export class HybridCamera {
   }
 
   toggleFps(): CameraMode {
+    if (this.mode === 'side') return this.mode;
     if (this.mode === 'fps') {
       this.mode = this.lastNonFpsMode;
       if (this.mode === 'behind') {
@@ -330,7 +381,9 @@ export class HybridCamera {
     return this.mode;
   }
 
+  /** Switches between the 3D modes; Side View is entered only by `setSideBoard` and left only by `setBoardSize`. */
   setMode(mode: CameraMode): void {
+    if (this.mode === 'side' || mode === 'side') return;
     if (mode !== 'fps') {
       this.lastNonFpsMode = mode;
     } else {
@@ -368,6 +421,7 @@ export class HybridCamera {
    * Orbit camera yaw & pitch using pointer drag pixel deltas (no Pointer Lock).
    */
   orbit(dx: number, dy: number): void {
+    if (this.mode === 'side') return;
     this.yaw = wrapAngle(this.yaw - dx * ORBIT_SENSITIVITY);
     if (dy !== 0) {
       // fold the sight lift in so a vertical drag moves the view you see, not the hidden base pitch
@@ -380,6 +434,15 @@ export class HybridCamera {
    * Pan tabletop target on the XZ plane using pointer drag pixel deltas.
    */
   pan(dx: number, dy: number): void {
+    if (this.mode === 'side') {
+      // drag the strip: x along it, y up and down (update keeps the view inside the strip)
+      const sideScale = this.distance * SIDE_PAN_SENSITIVITY;
+      this.target.x = clamp(this.target.x - dx * sideScale, 0, this.boardSizeX);
+      this.target.y = clamp(this.target.y + dy * sideScale, SIDE_VIEW_FLOOR, this.boardSizeY + SIDE_VIEW_HEADROOM);
+      this.userControlledThisTurn = true;
+      this.panAnchor = null;
+      return;
+    }
     const scale = this.distance * PAN_SENSITIVITY;
     const rightX = Math.cos(this.yaw);
     const rightZ = -Math.sin(this.yaw);
@@ -480,6 +543,12 @@ export class HybridCamera {
       return;
     }
     this.preBarrageDistance = null;
+    if (this.mode === 'side') {
+      // multiplicative: the side range spans ~30 to several hundred blocks
+      const next = this.distance * Math.exp(delta * SIDE_ZOOM_RATE);
+      this.distance = clamp(next, this.sideMinDistance, this.sideMaxDistance);
+      return;
+    }
     this.distance = clamp(this.distance + delta, this.minDistance, this.maxDistance);
   }
 
@@ -618,24 +687,33 @@ export class HybridCamera {
       engine !== null &&
       engine.activeDisasters.some((d) => d.phase !== 'done' && d.kind === 'meteor_barrage');
 
+    const side = this.mode === 'side';
+    if (side) this.setSideAspect(camera.aspect);
+    const zoomMin = side ? this.sideMinDistance : this.minDistance;
+    const zoomMax = side ? this.sideMaxDistance : this.maxDistance;
+
     if (barrageActive) {
       if (this.preBarrageDistance === null) {
         this.preBarrageDistance = this.distance;
       }
       const desiredDist = Math.min(
-        this.maxDistance,
-        Math.max(this.distance, this.setupDistance * 0.95),
+        zoomMax,
+        Math.max(this.distance, side ? zoomMax : this.setupDistance * 0.95),
       );
       const distBlend = 1 - Math.exp(-3.5 * safeDt);
       this.distance += (desiredDist - this.distance) * distBlend;
     } else if (this.preBarrageDistance !== null) {
-      const restoreTarget = clamp(this.preBarrageDistance, this.minDistance, this.maxDistance);
+      const restoreTarget = clamp(this.preBarrageDistance, zoomMin, zoomMax);
       const distBlend = 1 - Math.exp(-3.5 * safeDt);
       this.distance += (restoreTarget - this.distance) * distBlend;
       if (Math.abs(this.distance - restoreTarget) <= 0.15) {
         this.distance = restoreTarget;
         this.preBarrageDistance = null;
       }
+    }
+
+    if (side) {
+      return this.updateSide(camera, engine, isActionPhase, safeDt, shakeOffsetX, shakeOffsetY);
     }
 
     if (isActionPhase && engine) {
@@ -879,6 +957,71 @@ export class HybridCamera {
 
     this.applyOrbitTransform(camera, grid, shakeOffsetX, shakeOffsetY, shakeOffsetZ, safeDt);
     return { activeUnitOpacity: 1.0, hideActiveIndicators: false, fpsActive: false };
+  }
+
+  /**
+   * Side View: follows the action, else a controlled critter, else your ball (until you pan) along x; its
+   * height moves only past a hop-sized slack. The view stays inside the strip and looks straight along −z.
+   */
+  private updateSide(
+    camera: THREE.PerspectiveCamera,
+    engine: MatchView | null,
+    isActionPhase: boolean,
+    dt: number,
+    shakeX: number,
+    shakeY: number,
+  ): CameraUpdateResult {
+    this.wasBehindMode = false;
+    this.wasHussarChase = false;
+    this.applyCameraFov(camera, SIDE_FOV);
+
+    let focus: Vec3 | null = null;
+    if (engine && isActionPhase) {
+      focus = this.resolveActionFocus(engine, dt);
+    } else {
+      this.hadActionObject = false;
+      this.explosionHoldTimer = Math.max(0, this.explosionHoldTimer - dt);
+      if (engine) focus = this.sideIdleFocus(engine);
+    }
+
+    // half the view at the strip's front face, which shows widest
+    const halfH = (this.distance - this.sidePlaneZ) * SIDE_HALF_TAN;
+    const halfW = halfH * camera.aspect;
+    if (focus) {
+      const blend = 1 - Math.exp(-(isActionPhase ? 7.0 : 5.5) * dt);
+      this.target.x += (focus.x - this.target.x) * blend;
+      const dy = focus.y - this.target.y;
+      const slack = Math.max(SIDE_HOP_SLACK, 0.3 * halfH);
+      this.target.y += Math.sign(dy) * Math.max(0, Math.abs(dy) - slack) * blend;
+    }
+    this.target.x = clampView(this.target.x, -SIDE_EDGE_MARGIN, this.boardSizeX + SIDE_EDGE_MARGIN, halfW);
+    this.target.y = clampView(this.target.y, SIDE_VIEW_FLOOR, this.boardSizeY + SIDE_VIEW_HEADROOM, halfH);
+    this.target.z = this.sidePlaneZ;
+
+    // shake translates the whole view, so it never tilts off −z
+    const x = this.target.x + shakeX;
+    const y = this.target.y + shakeY;
+    camera.position.set(x, y, this.sidePlaneZ + this.distance);
+    camera.lookAt(x, y, this.sidePlaneZ);
+    return { activeUnitOpacity: 1.0, hideActiveIndicators: false, fpsActive: false };
+  }
+
+  private sideIdleFocus(engine: MatchView): Vec3 | null {
+    const viewerTeam = engine.getViewerTeamIndex();
+    const controlled = engine.getControlledCritter();
+    if (
+      controlled &&
+      (viewerTeam === null ||
+        controlled.ownerTeamIndex === viewerTeam ||
+        engine.fog.isPointVisible(viewerTeam, controlled.pos))
+    ) {
+      return controlled.pos;
+    }
+    const active = engine.getActiveUnit();
+    if (active?.alive && !this.userControlledThisTurn && engine.fog.isUnitVisibleToTeam(viewerTeam, active)) {
+      return active.pos;
+    }
+    return null;
   }
 
   private applyCameraFov(camera: THREE.PerspectiveCamera, targetFov: number): void {

@@ -250,11 +250,15 @@ export const MAP_SIZE_PRESETS: Record<MapSizeId, MapSizePreset> = {
   },
 };
 
-/** Side View strip sizes (width x height x 8 deep). Orbit distances are placeholders until the camera task. */
+/**
+ * Side View strip sizes (width x height x 8 deep). The setup turntable (44° FOV) frames the whole strip broadside
+ * at 16:9; the max orbit keeps the 3D presets' ~1.48 ratio. In a match the side camera sets its own zoom
+ * limits from the strip width and screen shape (HybridCamera.setSideBoard).
+ */
 export const STRIP_SIZE_PRESETS: Record<MapSizeId, MapSizePreset> = {
-  small: { id: 'small', label: 'Small (192)', sizeX: 192, sizeY: 72, sizeZ: 8, initialWaterLevel: 6.0, fogVisionScale: 1.0, maxOrbitDistance: 135, setupOrbitDistance: 92 },
-  medium: { id: 'medium', label: 'Medium (256)', sizeX: 256, sizeY: 80, sizeZ: 8, initialWaterLevel: 7.0, fogVisionScale: 1.15, maxOrbitDistance: 195, setupOrbitDistance: 132 },
-  large: { id: 'large', label: 'Large (352)', sizeX: 352, sizeY: 96, sizeZ: 8, initialWaterLevel: 8.0, fogVisionScale: 1.3, maxOrbitDistance: 260, setupOrbitDistance: 175 },
+  small: { id: 'small', label: 'Small (192)', sizeX: 192, sizeY: 72, sizeZ: 8, initialWaterLevel: 6.0, fogVisionScale: 1.0, maxOrbitDistance: 200, setupOrbitDistance: 135 },
+  medium: { id: 'medium', label: 'Medium (256)', sizeX: 256, sizeY: 80, sizeZ: 8, initialWaterLevel: 7.0, fogVisionScale: 1.15, maxOrbitDistance: 265, setupOrbitDistance: 180 },
+  large: { id: 'large', label: 'Large (352)', sizeX: 352, sizeY: 96, sizeZ: 8, initialWaterLevel: 8.0, fogVisionScale: 1.3, maxOrbitDistance: 365, setupOrbitDistance: 245 },
 };
 
 /** The size preset for a match: strip sizes in Side View, the 3D presets otherwise. */

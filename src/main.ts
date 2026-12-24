@@ -691,9 +691,15 @@ function bootstrap(): void {
   const ensureBoardSize = (mapSize?: MapSizeId, baseWaterLevel?: number, gameMode?: GameMode) => {
     const preset = getBoardPreset(gameMode, mapSize);
     const targetWater = baseWaterLevel ?? preset.initialWaterLevel;
+    const style = gameMode === 'side' ? 'side' : 'tabletop';
     const cur = diorama.getBoardSize();
-    if (cur.sizeX !== preset.sizeX || cur.sizeY !== preset.sizeY || cur.sizeZ !== preset.sizeZ) {
-      diorama.resizeBoard(preset.sizeX, preset.sizeY, preset.sizeZ, targetWater);
+    if (
+      cur.sizeX !== preset.sizeX ||
+      cur.sizeY !== preset.sizeY ||
+      cur.sizeZ !== preset.sizeZ ||
+      cur.style !== style
+    ) {
+      diorama.resizeBoard(preset.sizeX, preset.sizeY, preset.sizeZ, targetWater, style);
     } else {
       diorama.setBaseWaterLevel(targetWater);
     }
@@ -2197,6 +2203,10 @@ function bootstrap(): void {
     hybridCamera.setSetupPreview(false);
     hybridCamera.setMode('tabletop');
     hybridCamera.resetOrbit();
+    if (view.grid.strip) {
+      // Side View offers only the side camera (until the next board)
+      hybridCamera.setSideBoard(view.grid.sizeX, view.grid.sizeY, view.grid.planeZ);
+    }
     const active = view.getActiveUnit();
     if (active && view.fog.isUnitVisibleToTeam(viewerTeam, active)) {
       hybridCamera.recenter(active.pos);
@@ -4371,6 +4381,26 @@ function bootstrap(): void {
     };
   };
 
+  // Side View haze starts at the board's farthest view depth from the camera, so the whole strip stays clear
+  // and only the backdrop behind it fades. Works for any camera: the side camera and the setup turntable.
+  const SIDE_FOG_SPAN = 64;
+  const fogLookDir = new THREE.Vector3();
+  const fitSideFog = (): void => {
+    const board = diorama.getBoardSize();
+    if (board.style !== 'side') return;
+    const cam = diorama.camera;
+    const d = cam.getWorldDirection(fogLookDir);
+    const p = cam.position;
+    const hx = board.sizeX * 0.5;
+    const hy = board.sizeY * 0.5;
+    const hz = board.sizeZ * 0.5;
+    const farDepth =
+      (hx - p.x) * d.x + hx * Math.abs(d.x) +
+      (hy - p.y) * d.y + hy * Math.abs(d.y) +
+      (hz - p.z) * d.z + hz * Math.abs(d.z);
+    diorama.setFogRange(farDepth, farDepth + SIDE_FOG_SPAN);
+  };
+
   // Fixed-timestep simulation + render loop
   const frame = (now: number): void => {
     requestAnimationFrame(frame);
@@ -4914,6 +4944,7 @@ function bootstrap(): void {
       hybridCamera.update(diorama.camera, null, previewGrid, frameDt);
     }
 
+    fitSideFog();
     diorama.update(elapsedTime, frameDt);
     diorama.render();
     renderInterp.restore();

@@ -266,6 +266,41 @@ describe('DioramaScene dynamic walnut frame water height', () => {
     // Cleanup headless fogTexture
     diorama.fogTexture.dispose();
   });
+
+  it('side style: no frame, a sea front face and a dark backdrop, kept through water changes', () => {
+    const diorama = createHeadlessDiorama();
+    const has = (name: string) => diorama.scene.getObjectByName(name) !== undefined;
+    expect(has('tabletop-border-frame')).toBe(true);
+    expect(has('side-backdrop')).toBe(false);
+
+    diorama.resizeBoard(192, 72, 8, 6, 'side');
+    expect(diorama.getBoardSize()).toEqual({ sizeX: 192, sizeY: 72, sizeZ: 8, style: 'side' });
+    expect(has('tabletop-border-frame')).toBe(false);
+    const front = diorama.scene.getObjectByName('ocean-front-face') as THREE.Mesh;
+    const backdrop = diorama.scene.getObjectByName('side-backdrop') as THREE.Mesh;
+    diorama.scene.updateMatrixWorld(true);
+    const frontBox = new THREE.Box3().setFromObject(front);
+    expect(frontBox.min.z).toBeGreaterThan(8 - 1e-9); // in front of the strip
+    expect(frontBox.max.y).toBeCloseTo(INITIAL_WATER_LEVEL, 3); // hangs from the surface
+    expect(frontBox.min.y).toBeLessThan(0);
+    expect(new THREE.Box3().setFromObject(backdrop).max.z).toBeLessThan(0);
+
+    diorama.setBaseWaterLevel(14);
+    expect(diorama.getBoardSize().style).toBe('side');
+    expect(has('tabletop-border-frame')).toBe(false);
+
+    diorama.setFogRange(120, 180);
+    const fog = diorama.scene.fog as THREE.Fog;
+    expect([fog.near, fog.far]).toEqual([120, 180]);
+    diorama.setFogRange(400, 1200);
+    expect(diorama.camera.far).toBeGreaterThanOrEqual(1200);
+
+    diorama.resizeBoard(128, 64, 128, 6);
+    expect(diorama.getBoardSize().style).toBe('tabletop');
+    expect(has('tabletop-border-frame')).toBe(true);
+    expect(has('side-backdrop')).toBe(false);
+    diorama.fogTexture.dispose();
+  });
 });
 
 describe('EditorRenderer 3D Fort markers, version-gated links, hover ghosts & GPU disposal', () => {

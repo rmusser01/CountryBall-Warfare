@@ -1,7 +1,7 @@
 import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../editor/CustomMapFormat';
 import { recomputeFortSlotNeighbors, validateCustomFortSlots } from '../editor/FortSlotGraph';
 import { applyExplosion } from '../physics/Explosion';
-import { applyKnockback, stepFallingObject, stepProjectile, stepUnitMovement } from '../physics/PhysicsStepper';
+import { applyKnockback, rangedPush, stepFallingObject, stepProjectile, stepUnitMovement } from '../physics/PhysicsStepper';
 import { raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import { resolveCountryMap } from '../voxel/CountryShapes';
 import {
@@ -2772,7 +2772,7 @@ export class MatchEngine implements MatchView {
         this.applyDirectDamage(unitHit.unit, def.maxDamage, active.teamIndex, 'smg');
         if (!unitHit.unit.frozen) {
           const kbDir = normalize3({ x: shotDir.x, y: shotDir.y + 0.25, z: shotDir.z });
-          applyKnockback(unitHit.unit, scale3(kbDir, def.knockbackStrength));
+          applyKnockback(unitHit.unit, scale3(kbDir, rangedPush(this.grid, def.knockbackStrength)));
         }
         this.triggerChainReactions(unitHit.point, def.blastRadius, active.teamIndex);
       } else if (voxelHit.hit) {
@@ -3366,7 +3366,7 @@ export class MatchEngine implements MatchView {
       this.applyDirectDamage(unitHit.unit, def.maxDamage, active.teamIndex, 'sniper');
       if (!unitHit.unit.frozen) {
         const kbDir = normalize3({ x: dir.x, y: dir.y + SHOTGUN_LIFT, z: dir.z });
-        applyKnockback(unitHit.unit, scale3(kbDir, def.knockbackStrength));
+        applyKnockback(unitHit.unit, scale3(kbDir, rangedPush(this.grid, def.knockbackStrength)));
       }
 
       const { rubble } = this.grid.carveCrater(
@@ -3441,7 +3441,7 @@ export class MatchEngine implements MatchView {
       this.applyDirectDamage(unitHit.unit, def.maxDamage, active.teamIndex, 'shotgun');
       if (!unitHit.unit.frozen) {
         const kbDir = normalize3({ x: dir.x, y: dir.y + SHOTGUN_LIFT, z: dir.z });
-        applyKnockback(unitHit.unit, scale3(kbDir, def.knockbackStrength));
+        applyKnockback(unitHit.unit, scale3(kbDir, rangedPush(this.grid, def.knockbackStrength)));
       }
 
       const { rubble } = this.grid.carveCrater(

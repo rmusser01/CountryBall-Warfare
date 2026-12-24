@@ -47,9 +47,17 @@ const PROJECTILE_ROLL_PROBE = 1.2;
 const PROJECTILE_RISER_MIN_LEAN = 0.15;
 /** Within this of the ground (the bounce nudge plus a margin) a rolling projectile is held to it; further up, it falls. */
 const PROJECTILE_ROLL_TOUCH = 0.15;
-/** Knocked balls skid with Coulomb friction at this angle: μ = tan 24° ≈ 0.445. */
+/** Knocked balls skid with Coulomb friction at this angle on a Side View strip: μ = tan 24° ≈ 0.445. */
 export const SKID_FRICTION_ANGLE_DEG = 24;
+/** In 3D the ball grips more: 50° (μ ≈ 1.19), so it stops on slopes that would send it into the sea. */
+export const SKID_FRICTION_ANGLE_3D_DEG = 50;
 const SKID_MU = Math.tan((SKID_FRICTION_ANGLE_DEG * Math.PI) / 180);
+const SKID_MU_3D = Math.tan((SKID_FRICTION_ANGLE_3D_DEG * Math.PI) / 180);
+/** Ranged hits (blasts and guns) push this much of their strength in 3D; Side View keeps the full push. */
+export const PUSH_SCALE_3D = 0.76;
+export function rangedPush(grid: VoxelGrid, strength: number): number {
+  return grid.strip ? strength : strength * PUSH_SCALE_3D;
+}
 /** A skidding ball that runs off a step keeps to ground up to this far below it (one block and a bit). */
 const SKID_SNAP_DIST = 1.1;
 const UP: Vec3 = { x: 0, y: 1, z: 0 };
@@ -303,13 +311,14 @@ function keepSkidOnGround(grid: VoxelGrid, unit: UnitState, radius: number): num
 /**
  * One tick of a grounded knocked ball's skid on ground of normal `n`: gravity along the slope, then
  * Coulomb friction against the horizontal motion. So it slows by g(μ cos θ − sin θ) going downhill and
- * g(μ cos θ + sin θ) going uphill, and friction holds it still where the slope is below 24°.
+ * g(μ cos θ + sin θ) going uphill, and friction holds it still where the slope is below the friction angle
+ * (24° on a strip, 50° in 3D).
  */
-function skid(unit: UnitState, n: Vec3, g: number, dt: number): void {
+function skid(unit: UnitState, n: Vec3, g: number, dt: number, mu: number): void {
   unit.vel.x += g * n.x * dt;
   unit.vel.z += g * n.z * dt;
   const speed = Math.hypot(unit.vel.x, unit.vel.z);
-  const slow = SKID_MU * g * n.y * dt;
+  const slow = mu * g * n.y * dt;
   const keep = speed > slow ? (speed - slow) / speed : 0;
   unit.vel.x *= keep;
   unit.vel.z *= keep;
@@ -335,7 +344,7 @@ export function stepUnitMovement(
   // Horizontal movement control. A knocked ball ignores walk input and skids on the ground.
   const moveMag = Math.hypot(moveDir.x, moveDir.z);
   if (unit.moveState === 'knocked') {
-    if (unit.grounded) skid(unit, groundNormalUnder(grid, unit.pos), GRAVITY * gravityScale, dt);
+    if (unit.grounded) skid(unit, groundNormalUnder(grid, unit.pos), GRAVITY * gravityScale, dt, grid.strip ? SKID_MU : SKID_MU_3D);
   } else if (unit.grounded) {
     if (moveMag > 0.01) {
       const targetVx = (moveDir.x / moveMag) * MOVE_SPEED;

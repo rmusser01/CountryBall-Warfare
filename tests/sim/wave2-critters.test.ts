@@ -239,8 +239,12 @@ describe('Wave 2 Critters MatchEngine Integration', () => {
     // Deploy wings
     stepTicks(engine, 1, { ...IDLE, fireHeld: true });
     // Pitch sharply downward into ground
-    const events = stepTicks(engine, 90, { ...IDLE, aimDeltaPitch: -0.15 });
-    expect(events.some((e) => e.type === 'EXPLOSION' && e.radius === 7.0)).toBe(true);
+    // The turn now ends soon after the blast, so look for it tick by tick.
+    let blasted = false;
+    for (let i = 0; i < 90 && !blasted; i++) {
+      blasted = stepTicks(engine, 1, { ...IDLE, aimDeltaPitch: -0.15 }).some((e) => e.type === 'EXPLOSION' && e.radius === 7.0);
+    }
+    expect(blasted).toBe(true);
     expect(engine.activeTool).toBeNull();
     expect(engine.phase).toBe('RESOLVING');
   });

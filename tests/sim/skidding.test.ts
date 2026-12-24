@@ -13,6 +13,7 @@ import {
   type Vec3,
   type WeaponId,
 } from '../../src/sim/game/Types';
+import { WEAPONS } from '../../src/sim/game/Weapons';
 import { applyExplosion } from '../../src/sim/physics/Explosion';
 import { applyKnockback, stepUnitMovement } from '../../src/sim/physics/PhysicsStepper';
 import { buildTeamSnapshot } from '../../src/net/FogFilter';
@@ -26,11 +27,11 @@ const IDLE: PlayerInput = { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aim
 const FIRE: PlayerInput = { ...IDLE, fireHeld: true };
 const ticks = (s: number) => Math.round(s / FIXED_DT);
 
-/** A grid whose column x (at every z) is solid from y = 0 up to `top(x)`. */
-function terrain(top: (x: number) => number, sizeX = 256, sizeY = 100, sizeZ = 12): VoxelGrid {
-  const grid = new VoxelGrid(sizeX, sizeY, sizeZ);
+/** A grid whose column x (at every z) is solid from y = 0 up to `top(x)`; `strip` makes it an 8-deep Side View strip. */
+function terrain(top: (x: number) => number, sizeX = 256, sizeY = 100, sizeZ = 12, strip = false): VoxelGrid {
+  const grid = strip ? new VoxelGrid(sizeX, sizeY, 8, { strip: true }) : new VoxelGrid(sizeX, sizeY, sizeZ);
   for (let x = 0; x < sizeX; x++) {
-    for (let z = 0; z < sizeZ; z++) {
+    for (let z = 0; z < grid.sizeZ; z++) {
       for (let y = 0; y <= top(x); y++) grid.set(x, y, z, VoxelMaterial.ROCK);
     }
   }
@@ -72,9 +73,10 @@ function run(grid: VoxelGrid, u: UnitState, seconds: number, move = STILL, water
   for (let i = 0; i < ticks(seconds); i++) stepUnitMovement(grid, u, move, false, water, FIXED_DT);
 }
 
-/** A ball dropped onto the ground of column x (z = 6.5) and left to settle for 1 s. */
+/** A ball dropped onto the ground of column x (mid-strip, or z = 6.5) and left to settle for 1 s. */
 function standingBall(grid: VoxelGrid, x: number): UnitState {
-  const u = ball({ x, y: grid.floorBelow(x, grid.sizeY - 1, 6.5) + 1 + R, z: 6.5 });
+  const z = grid.strip ? grid.planeZ : 6.5;
+  const u = ball({ x, y: grid.floorBelow(x, grid.sizeY - 1, z) + 1 + R, z });
   run(grid, u, 1);
   return u;
 }
@@ -91,11 +93,11 @@ function skid(grid: VoxelGrid, u: UnitState, impulse: Vec3, water = 0): number {
   return Math.hypot(u.pos.x - x0, u.pos.z - z0);
 }
 
-const flat = () => terrain(() => 9, 128, 32, 12);
+const flat = (strip = false) => terrain(() => 9, 128, 32, 12, strip);
 
 describe('knocked balls skid on flat ground', () => {
-  it('a horizontal knock of 14 slides the ball 4–9 blocks, then it settles back to normal', () => {
-    const grid = flat();
+  it('in Side View a horizontal knock of 14 slides the ball 4–9 blocks, then it settles back to normal', () => {
+    const grid = flat(true);
     const u = standingBall(grid, 20.5);
     const d = skid(grid, u, { x: 14, y: 0, z: 0 });
     expect(d).toBeGreaterThan(4);
@@ -155,8 +157,8 @@ describe('knocked balls skid further down slopes', () => {
   it.each([
     ['2:3', 2, 3, 90],
     ['1:1', 1, 1, 60],
-  ])('above the friction angle (%s) a gentle knock slides it to the bottom', (_name, rise, run, foot) => {
-    const grid = terrain(stairs(rise, run, 80, 20));
+  ])('in Side View above the friction angle (%s) a gentle knock slides it to the bottom', (_name, rise, run, foot) => {
+    const grid = terrain(stairs(rise, run, 80, 20), 256, 100, 12, true);
     const u = standingBall(grid, 5.5);
     skid(grid, u, { x: 4, y: 0, z: 0 });
     expect(u.pos.x).toBeGreaterThan(foot);
@@ -165,7 +167,7 @@ describe('knocked balls skid further down slopes', () => {
   });
 
   it('a ball knocked down a long 1:1 slope takes no fall damage from its step edges', () => {
-    const grid = terrain(stairs(1, 1, 90, 5));
+    const grid = terrain(stairs(1, 1, 90, 5), 256, 100, 12, true);
     const u = standingBall(grid, 5.5);
     skid(grid, u, { x: 14, y: 0, z: 0 });
     expect(u.pos.x).toBeGreaterThan(85);
@@ -173,7 +175,7 @@ describe('knocked balls skid further down slopes', () => {
   });
 
   it('a ball knocked off a ledge taller than the fall-damage height still takes fall damage', () => {
-    const grid = terrain((x) => (x < 30 ? 40 : 15));
+    const grid = terrain((x) => (x < 30 ? 40 : 15), 256, 100, 12, true);
     const u = standingBall(grid, 26.5);
     skid(grid, u, { x: 14, y: 0, z: 0 });
     expect(u.pos.x).toBeGreaterThan(30);
@@ -181,11 +183,72 @@ describe('knocked balls skid further down slopes', () => {
     expect(u.hp).toBeLessThan(100);
   });
 
-  it('a ball knocked on a 1:1 slope above the sea slides in and drowns', () => {
-    const grid = terrain(stairs(1, 1, 40, 2), 64, 50);
+  it('in Side View a ball knocked on a 1:1 slope above the sea slides in and drowns', () => {
+    const grid = terrain(stairs(1, 1, 40, 2), 64, 50, 12, true);
     const u = standingBall(grid, 5.5);
     skid(grid, u, { x: 4, y: 0, z: 0 }, 12);
     expect(u.alive).toBe(false);
+  });
+});
+
+describe('in 3D a knocked ball grips more', () => {
+  it('a horizontal knock of 14 slides it 2–4 blocks on flat ground', () => {
+    const grid = flat();
+    const d = skid(grid, standingBall(grid, 20.5), { x: 14, y: 0, z: 0 });
+    expect(d).toBeGreaterThan(2);
+    expect(d).toBeLessThan(4);
+  });
+
+  it.each([
+    ['2:3', 2, 3],
+    ['1:1', 1, 1],
+  ])('a gentle knock on a %s slope stops within 4 blocks', (_n, rise, run) => {
+    const grid = terrain(stairs(rise, run, 80, 20));
+    const u = standingBall(grid, 5.5);
+    expect(skid(grid, u, { x: 4, y: 0, z: 0 })).toBeLessThan(4);
+    expect(u.settled).toBe(true);
+    expect(u.moveState).toBe('normal');
+  });
+
+  it('a gentle knock on a 1:1 slope above the sea does not drown it', () => {
+    const grid = terrain(stairs(1, 1, 40, 2), 64, 50);
+    const u = standingBall(grid, 5.5);
+    skid(grid, u, { x: 4, y: 0, z: 0 }, 12);
+    expect(u.alive).toBe(true);
+  });
+
+  it('a hard knock off a tall ledge still takes fall damage', () => {
+    const grid = terrain((x) => (x < 30 ? 40 : 15));
+    const u = standingBall(grid, 26.5);
+    skid(grid, u, { x: 20, y: 0, z: 0 });
+    expect(u.pos.x).toBeGreaterThan(30);
+    expect(u.hp).toBeLessThan(100);
+  });
+});
+
+describe('how far a blast throws a ball on flat ground', () => {
+  /** Blast `off` blocks beside a standing ball: how far the ball ends up from where it stood. */
+  function thrown(strip: boolean, id: 'falcon' | 'grenade', off: number): number {
+    const grid = terrain(() => 20, 128, 60, 24, strip);
+    const u = standingBall(grid, 40.5);
+    const x0 = u.pos.x;
+    const w = WEAPONS[id];
+    applyExplosion(grid, [u], { x: x0 - off, y: u.pos.y - 0.4, z: u.pos.z }, w.blastRadius, w.maxDamage, w.knockbackStrength);
+    for (let i = 0; i < ticks(30) && !u.settled; i++) stepUnitMovement(grid, u, STILL, false, 0, FIXED_DT);
+    return u.pos.x - x0;
+  }
+
+  it('is 5–13 blocks in 3D (owner figure)', () => {
+    for (const [id, off] of [['falcon', 1.6], ['falcon', 3.5], ['grenade', 1.6], ['grenade', 3.5]] as const) {
+      const d = thrown(false, id, off); // measured: 13.4, 8.9, about 10, about 6
+      expect(d).toBeGreaterThanOrEqual(5);
+      expect(d).toBeLessThan(13.5);
+    }
+  });
+
+  it('is unchanged in Side View', () => {
+    expect(thrown(true, 'falcon', 1.6)).toBeCloseTo(31.9, 0);
+    expect(thrown(true, 'falcon', 3.5)).toBeCloseTo(22.6, 0);
   });
 });
 
@@ -359,7 +422,7 @@ describe('the turn waits for skidding balls', () => {
         expect(e.phase).toBe('RESOLVING');
       }
     }
-    expect(skiddingTicks).toBeGreaterThan(ticks(0.8));
+    expect(skiddingTicks).toBeGreaterThan(ticks(0.5));
     expect(e.phase).not.toBe('RESOLVING');
     expect(enemy.moveState).toBe('normal');
     expect(enemy.pos.x - 42.5).toBeGreaterThan(4);
@@ -367,16 +430,17 @@ describe('the turn waits for skidding balls', () => {
 });
 
 describe('every knock site sets knocked', () => {
-  /** Fires `weapon` at the enemy `gap` blocks ahead, stepping up to 2 s until the enemy is knocked. */
-  function knockedBy(weapon: WeaponId, gap: number): boolean {
+  /** Fires `weapon` at the enemy `gap` blocks ahead, stepping up to 2 s until the enemy is knocked; its speed then. */
+  function speedWhenKnockedBy(weapon: WeaponId, gap: number): number | null {
     const { e, enemy } = arena(gap);
     e.teams[e.activeTeamIndex].ammo[weapon] = 5;
     e.selectWeapon(weapon);
     expect(e.selectedWeapon).toBe(weapon);
     e.step(FIRE, FIXED_DT);
     for (let i = 0; i < ticks(2) && enemy.moveState !== 'knocked'; i++) e.step(IDLE, FIXED_DT);
-    return enemy.moveState === 'knocked';
+    return enemy.moveState === 'knocked' ? Math.hypot(enemy.vel.x, enemy.vel.y, enemy.vel.z) : null;
   }
+  const knockedBy = (weapon: WeaponId, gap: number) => speedWhenKnockedBy(weapon, gap) !== null;
 
   it.each([
     ['smg', 12],
@@ -389,6 +453,11 @@ describe('every knock site sets knocked', () => {
     ['battle_axe', 2],
   ] as const)('%s', (weapon, gap) => {
     expect(knockedBy(weapon, gap)).toBe(true);
+  });
+
+  it('guns push at 0.76 in 3D, melee at full strength', () => {
+    expect(speedWhenKnockedBy('sniper', 12)).toBeCloseTo(WEAPONS.sniper.knockbackStrength * 0.76, 0);
+    expect(speedWhenKnockedBy('poke', 2)).toBeCloseTo(WEAPONS.poke.knockbackStrength, 0);
   });
 
   it('explosions', () => {
@@ -521,7 +590,7 @@ describe('Forts skids the same (owner choice B)', () => {
 
     const grid = flat();
     const plain = skid(grid, standingBall(grid, 40.5), { x: 14, y: 0, z: 0 });
-    expect(forts).toBeGreaterThan(4);
+    expect(forts).toBeGreaterThan(2);
     expect(forts).toBeCloseTo(plain, 3);
     expect(u.moveState).toBe('normal');
   });

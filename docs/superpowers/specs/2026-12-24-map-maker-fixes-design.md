@@ -8,7 +8,7 @@ A hands-on try of the map maker found four things that get in the way of buildin
 
 ## Goals
 
-1. **See the whole map.** Opening the map maker, generating or loading a new map, and pressing H in orbit view pull the camera back far enough to show the whole board, from the usual angle. Returning from a playtest keeps the view you left. Fly mode does not change.
+1. **See the whole map.** Opening the map maker, generating or loading a new map, and pressing H in orbit view pull the camera back far enough to show the whole board, keeping the current viewing angle. Returning from a playtest keeps the view you left. Fly mode does not change.
 2. **Pins go where you click.** With the Spawn tool, clicking the side of a block places the pin on the first spot above it, in that column, that is a valid spawn (solid floor, 3 air blocks, dry, in bounds). Clicking a floor, including inside a cave, works as before. Underwater and too-close pins are still refused, and clicking an existing pin still removes it.
 3. **Pins you can find.** Pin flags grow as the camera zooms out, so they stay readable over the whole board. The pin list moves to the left rail, under "Spawn Team", and shows while the Spawn tool is picked.
 4. **No gaps when dragging.** A brush drag also applies at points between two mouse positions. Raise is unchanged (it builds while held).

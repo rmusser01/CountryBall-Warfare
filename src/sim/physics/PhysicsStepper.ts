@@ -638,23 +638,25 @@ export function stepProjectile(
           z: voxelHit.point.z + f.z * PROJECTILE_BOUNCE_NUDGE,
         };
 
-        if (n.y >= PROJECTILE_ROLL_MIN_NY && -vDotN * restitution < PROJECTILE_ROLL_SPEED) {
+        const gentle = -vDotN * restitution < PROJECTILE_ROLL_SPEED;
+        if (gentle && n.y >= PROJECTILE_ROLL_MIN_NY) {
           // Too little bounce left: stay on the ground and roll along it.
           if (vDotN < 0) {
             proj.vel.x -= vDotN * n.x;
             proj.vel.y -= vDotN * n.y;
             proj.vel.z -= vDotN * n.z;
           }
-          // A riser can't be rolled into: drop whatever still heads into it, so slopes can't pin us there.
-          const vDotF = dot(proj.vel, f);
-          if (f.y < 0.5 && vDotF < 0) {
-            proj.vel.x -= vDotF * f.x;
-            proj.vel.y -= vDotF * f.y;
-            proj.vel.z -= vDotF * f.z;
-          }
           proj.rolling = true;
           proj.contactVoxel = key;
           proj.contactNormal = n;
+          slideAlongFace(grid, proj.pos, dir, segLen - voxelHit.distance, f);
+        } else if (gentle && proj.rolling) {
+          // Rolled gently into a wall: stop against it, still on the ground.
+          if (vDotN < 0) {
+            proj.vel.x -= vDotN * n.x;
+            proj.vel.y -= vDotN * n.y;
+            proj.vel.z -= vDotN * n.z;
+          }
           slideAlongFace(grid, proj.pos, dir, segLen - voxelHit.distance, f);
         } else {
           // Reflect on the slope only if that still leaves through the face that was hit.

@@ -3,6 +3,7 @@ import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 import { FIXED_DT, VoxelMaterial, type ProjectileState, type Vec3 } from '../../src/sim/game/Types';
 import { GRAVITY, stepProjectile } from '../../src/sim/physics/PhysicsStepper';
 import { WEAPONS } from '../../src/sim/game/Weapons';
+import { estimateSurfaceNormal } from '../../src/sim/physics/SurfaceNormal';
 
 /**
  * Where the flat-ground throw below came to rest before slope-aware bounces and rolling
@@ -64,6 +65,28 @@ function dropGently(grid: VoxelGrid, x: number, groundY: number, z: number): Pro
   const proj = grenade({ x, y: groundY + 0.5, z }, { x: 0, y: 0, z: 0 }, 10);
   run(grid, proj, 3);
   return proj;
+}
+
+/** A grenade already rolling on ground `n` at `pos` with velocity `vel`. */
+function rollingGrenade(pos: Vec3, vel: Vec3, n: Vec3): ProjectileState {
+  const proj = grenade(pos, vel, 10);
+  proj.rolling = true;
+  proj.contactNormal = n;
+  return proj;
+}
+
+/** How far up a 1:k staircase (toward −x) a grenade rolling uphill at `speed` from mid-tread gets in 1.5 s. */
+function uphillReach(k: number, strip: boolean, speed: number): number {
+  const grid = staircase(k, strip);
+  const x0 = 20 * k + k / 2;
+  const z = strip ? grid.planeZ : 16.5;
+  const n = estimateSurfaceNormal(grid, { x: x0, y: stairTop(x0, k) + 1, z }, { x: 0, y: 1, z: 0 });
+  const proj = rollingGrenade({ x: x0, y: stairTop(x0, k) + 1.08, z }, { x: -n.y * speed, y: n.x * speed, z: 0 }, n);
+  let minX = x0;
+  run(grid, proj, 1.5, () => {
+    minX = Math.min(minX, proj.pos.x);
+  });
+  return x0 - minX;
 }
 
 function grenade(pos: Vec3, vel: Vec3, fuse = 5): ProjectileState {
@@ -281,6 +304,43 @@ describe('grenades rest by walls and on ledges', () => {
       const proj = dropGently(grid, 32, 21, z);
       expect(onPillar(Math.floor(proj.pos.x), Math.floor(proj.pos.z))).toBe(true);
       expect(proj.pos.y).toBeGreaterThan(21);
+    });
+  }
+});
+
+describe('grenades meet risers', () => {
+  for (const strip of [false, true]) {
+    const view = strip ? 'strip' : '3D';
+
+    it(`rolls up a 1:2 slope past its risers (${view})`, () => {
+      expect(uphillReach(2, strip, 15)).toBeGreaterThan(2);
+      expect(uphillReach(2, strip, 25)).toBeGreaterThan(5);
+    });
+
+    // A lone 1-block step at x = 36 (riser facing −x) on flat ground.
+    const loneStep = () => columns(strip, (x) => (x >= 36 ? 10 : 9));
+
+    it(`climbs or rebounds off a lone step when rolled into it fast (${view})`, () => {
+      const grid = loneStep();
+      const z = strip ? grid.planeZ : 16.5;
+      const proj = rollingGrenade({ x: 33, y: 10.08, z }, { x: 20, y: 0, z: 0 }, { x: 0, y: 1, z: 0 });
+      for (let t = 0; t < 60 && proj.pos.x < 36 && proj.vel.x > 0; t++) {
+        stepProjectile(grid, [], proj, NO_WIND, WATER_LEVEL, FIXED_DT);
+      }
+      if (proj.pos.x < 36) {
+        expect(proj.vel.x).toBeLessThan(0);
+        expect(speedOf(proj.vel)).toBeGreaterThan(3);
+      }
+    });
+
+    it(`stops against a lone step when rolled into it slowly (${view})`, () => {
+      const grid = loneStep();
+      const z = strip ? grid.planeZ : 16.5;
+      const proj = rollingGrenade({ x: 35, y: 10.08, z }, { x: 5, y: 0, z: 0 }, { x: 0, y: 1, z: 0 });
+      run(grid, proj, 3);
+      expect(proj.pos.x).toBeLessThan(36);
+      expect(36 - proj.pos.x).toBeLessThanOrEqual(1.2);
+      expect(speedOf(proj.vel)).toBeLessThan(0.5);
     });
   }
 });

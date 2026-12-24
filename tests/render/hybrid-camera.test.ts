@@ -801,6 +801,21 @@ describe('HybridCamera', () => {
       return { grid, engine, active, cam, hybrid };
     }
 
+    it('free target: stays put when the ball moves; follows again once it is off', () => {
+      const { grid, engine, active, cam, hybrid } = setup();
+      hybrid.panByInput(1, 0, 0.5);
+      hybrid.setFreeTarget(true);
+      const panned = hybrid.getTarget();
+      active.pos = { x: 67, y: 16, z: 64 };
+      for (let i = 0; i < 60; i++) hybrid.update(cam, engine, grid, 1 / 60);
+      expect(Math.abs(hybrid.getTarget().x - panned.x)).toBeLessThan(1e-6);
+      expect(Math.abs(hybrid.getTarget().z - panned.z)).toBeLessThan(1e-6);
+      hybrid.setFreeTarget(false);
+      for (let i = 0; i < 120; i++) hybrid.update(cam, engine, grid, 1 / 60);
+      expect(Math.abs(hybrid.getTarget().x - 67)).toBeLessThan(0.5);
+      expect(Math.abs(hybrid.getTarget().z - 64)).toBeLessThan(0.5);
+    });
+
     it('raises its pitch until terrain no longer hides your ball, keeps the zoom, holds still at rest', () => {
       const { grid, engine, cam, hybrid } = setup();
       const ridge = (m: VoxelMaterial) => { for (let x = 20; x < 108; x++) for (let z = 70; z <= 73; z++) for (let y = 15; y <= 24; y++) grid.set(x, y, z, m); };
@@ -1517,6 +1532,37 @@ describe('HybridCamera', () => {
     function run(hybrid: HybridCamera, cam: THREE.PerspectiveCamera, engine: MatchEngine | null, grid: VoxelGrid, frames: number) {
       for (let i = 0; i < frames; i++) hybrid.update(cam, engine, grid, 1 / 60);
     }
+
+    it('free target: panByInput moves up and along x inside the strip; following resumes smoothly', () => {
+      const { cam, hybrid, grid } = sideRig();
+      const engine = sideEngine();
+      const active = engine.getActiveUnit()!;
+      active.pos = { x: 80, y: 30, z: 4 };
+      engine.phase = 'ACTING';
+      hybrid.recenter(active.pos);
+      run(hybrid, cam, engine, grid, 60);
+      hybrid.setFreeTarget(true);
+      const y0 = hybrid.getTarget().y;
+      const x0 = hybrid.getTarget().x;
+      hybrid.panByInput(1, 0, 0.5);
+      hybrid.panByInput(0, 1, 0.5);
+      expect(hybrid.getTarget().y).toBeGreaterThan(y0);
+      expect(hybrid.getTarget().x).toBeGreaterThan(x0);
+      for (let i = 0; i < 600; i++) hybrid.panByInput(0, 1, 0.5);
+      run(hybrid, cam, engine, grid, 1);
+      expect(hybrid.getTarget().x).toBeLessThanOrEqual(SMALL.sizeX + 1e-9);
+      for (let i = 0; i < 600; i++) hybrid.panByInput(1, 0, 0.5);
+      run(hybrid, cam, engine, grid, 1);
+      expect(hybrid.getTarget().y).toBeLessThanOrEqual(SMALL.sizeY + 40);
+      const farX = hybrid.getTarget().x;
+      run(hybrid, cam, engine, grid, 30); // still free: no re-follow
+      expect(Math.abs(hybrid.getTarget().x - farX)).toBeLessThan(1e-6);
+      hybrid.setFreeTarget(false);
+      run(hybrid, cam, engine, grid, 1);
+      expect(Math.abs(hybrid.getTarget().x - farX)).toBeLessThan(0.15 * Math.abs(farX - 80)); // one blend step, no snap
+      run(hybrid, cam, engine, grid, 240);
+      expect(Math.abs(hybrid.getTarget().x - 80)).toBeLessThan(1);
+    });
 
     it('looks along -z with up +y from the +z side, so screen-right is +x, with a narrow field of view', () => {
       const { cam, hybrid, grid } = sideRig();

@@ -1,6 +1,12 @@
 import './style.css';
 import { lobbyPreviewKey, inferBoardSize } from './ui/lobbyPreview';
 import { mapSideViewKeys, clickToPlane, sideTeleportTarget } from './ui/sideControls';
+import {
+  edgePanInput,
+  isAwaitingTarget,
+  isSuperStrikeWeapon,
+  isTabletopForcedWeapon,
+} from './ui/targetPan';
 import { snapYawToPlane } from './sim/game/StripPlane';
 import * as THREE from 'three';
 import { SoundEngine } from './audio/SoundEngine';
@@ -261,27 +267,6 @@ interface PlacementRayHit {
   fromSeaPlane?: boolean;
 }
 
-function isSuperStrikeWeapon(
-  weaponId: WeaponId,
-): weaponId is 'obelisk' | 'orbital_laser' | 'bomb_500kg' {
-  return (
-    weaponId === 'obelisk' ||
-    weaponId === 'orbital_laser' ||
-    weaponId === 'bomb_500kg'
-  );
-}
-
-function isTabletopForcedWeapon(weaponId: WeaponId, sideView = false): boolean {
-  if (sideView) return false; // Side View has one camera
-  return (
-    weaponId === 'airstrike' ||
-    weaponId === 'napalm_strike' ||
-    weaponId === 'teleport' ||
-    weaponId === 'girder' ||
-    isSuperStrikeWeapon(weaponId)
-  );
-}
-
 const RANDOM_SEED_WORDS = [
   'clay',
   'plunger',
@@ -526,6 +511,17 @@ function bootstrap(): void {
       !endOverlay.isOpen() &&
       view.phase === 'ACTING' &&
       view.isLocalPlayerControllingTurn()
+    );
+  };
+
+  /** The local human's weapon is waiting for a picked target: the camera roams free, the ball stays put. */
+  const isAwaitingPick = (): boolean => {
+    const view = session?.view ?? null;
+    return (
+      view !== null &&
+      isHumanActing() &&
+      view.activeTool === null &&
+      isAwaitingTarget(view.selectedWeapon, view.homingTarget)
     );
   };
 
@@ -3683,6 +3679,7 @@ function bootstrap(): void {
     const sideAimDrag =
       hybridCamera.mode === 'side' &&
       placementMode === null &&
+      !isAwaitingPick() &&
       fortPlacement === null &&
       !dragState.shift &&
       !e.shiftKey &&
@@ -4282,6 +4279,7 @@ function bootstrap(): void {
       commitActiveEditorStroke();
     }
     wSprintActive = false;
+    pointerOverCanvas = false; // no edge scrolling while the window is unfocused
     if (session?.view.isCharging && isHumanControlling()) {
       session.cancelCharge();
     }
@@ -4341,13 +4339,39 @@ function bootstrap(): void {
       moveZ /= moveLen;
     }
 
-    const keyYawDelta = sideView
+    const awaitingPick = isAwaitingPick();
+    if (awaitingPick) {
+      // Picking a target: WASD and arrows pan the camera (and the pointer at a screen edge), not the ball
+      const has = (...c: string[]): number => (c.some((k) => heldKeys.has(k)) ? 1 : 0);
+      let panFwd = has('KeyW', 'ArrowUp') - has('KeyS', 'ArrowDown');
+      let panRight = has('KeyD', 'ArrowRight') - has('KeyA', 'ArrowLeft');
+      if (pointerOverCanvas && lastPointerClient) {
+        const r = diorama.canvas.getBoundingClientRect();
+        const edge = edgePanInput(
+          lastPointerClient.x - r.left,
+          lastPointerClient.y - r.top,
+          r.width,
+          r.height,
+        );
+        panFwd = clamp(panFwd + edge.forward, -1, 1);
+        panRight = clamp(panRight + edge.right, -1, 1);
+      }
+      hybridCamera.panByInput(panFwd, panRight, stepDt);
+      moveX = 0;
+      moveZ = 0;
+      pendingAimDeltaYaw = 0;
+      pendingAimDeltaPitch = 0;
+    }
+
+    const keyYawDelta = sideView || awaitingPick
       ? 0
       : ((heldKeys.has('ArrowLeft') ? 1 : 0) - (heldKeys.has('ArrowRight') ? 1 : 0)) *
         KEY_AIM_YAW_SPEED *
         stepDt;
     const keyPitchDelta =
-      (sideView
+      (awaitingPick
+        ? 0
+        : sideView
         ? sideKeys.aimPitchDir
         : (heldKeys.has('ArrowUp') ? 1 : 0) - (heldKeys.has('ArrowDown') ? 1 : 0)) *
       KEY_AIM_PITCH_SPEED *
@@ -4376,7 +4400,10 @@ function bootstrap(): void {
       aimDeltaPitch = 0;
     }
 
-    const jump = pendingJump || (view.activeTool?.kind === 'jetpack' && heldKeys.has('Space'));
+    // Space does nothing while picking a spot, so a stray press can't hop the ball
+    const jump =
+      !awaitingPick &&
+      (pendingJump || (view.activeTool?.kind === 'jetpack' && heldKeys.has('Space')));
     pendingJump = false;
 
     const fireHeld =
@@ -4517,6 +4544,7 @@ function bootstrap(): void {
         diorama.fogTexture.update(fogGrid, frameDt);
       }
 
+      hybridCamera.setFreeTarget(isAwaitingPick());
       const { activeUnitOpacity, hideActiveIndicators, fpsActive } = hybridCamera.update(
         diorama.camera,
         view,

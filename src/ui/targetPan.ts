@@ -1,0 +1,40 @@
+import type { Vec3, WeaponId } from '../sim/game/Types';
+
+export function isSuperStrikeWeapon(
+  weaponId: WeaponId,
+): weaponId is 'obelisk' | 'orbital_laser' | 'bomb_500kg' {
+  return weaponId === 'obelisk' || weaponId === 'orbital_laser' || weaponId === 'bomb_500kg';
+}
+
+export function isTabletopForcedWeapon(weaponId: WeaponId, sideView = false): boolean {
+  if (sideView) return false; // Side View has one camera
+  return (
+    weaponId === 'airstrike' ||
+    weaponId === 'napalm_strike' ||
+    weaponId === 'teleport' ||
+    weaponId === 'girder' ||
+    isSuperStrikeWeapon(weaponId)
+  );
+}
+
+/** True while the weapon needs a picked target, in either view (never the side-aware camera result). */
+export function isAwaitingTarget(
+  weaponId: WeaponId,
+  homingTarget: Vec3 | null | undefined,
+): boolean {
+  if (isTabletopForcedWeapon(weaponId)) return true;
+  return (weaponId === 'homing' || weaponId === 'falcon') && !homingTarget;
+}
+
+/** Edge scrolling: pointer within `margin` px of a screen edge pans that way. */
+export function edgePanInput(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  margin = 24,
+): { forward: -1 | 0 | 1; right: -1 | 0 | 1 } {
+  const right = x < margin ? -1 : x > width - margin ? 1 : 0;
+  const forward = y < margin ? 1 : y > height - margin ? -1 : 0;
+  return { forward, right };
+}

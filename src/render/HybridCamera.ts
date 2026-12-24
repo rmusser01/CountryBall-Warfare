@@ -162,6 +162,10 @@ export class HybridCamera {
   private lastActiveUnitId: string | null = null;
   private lastPhase: TurnPhase | null = null;
   private userControlledThisTurn = false;
+  /** A weapon is waiting for a picked target: never re-follow the active ball. */
+  private freeTarget = false;
+  /** Side View: following just resumed from a far pan, so the keep-in-frame clamp waits until it is back. */
+  private sideReturning = false;
   private panAnchor: Vec3 | null = null;
 
   private behindDist = BEHIND_ARM_DIST;
@@ -475,6 +479,17 @@ export class HybridCamera {
     this.panAnchor = null;
   }
 
+  /** While on, the camera never re-follows the active ball; turning it off follows again on the next update. */
+  setFreeTarget(on: boolean): void {
+    if (on === this.freeTarget) return;
+    this.freeTarget = on;
+    if (!on) {
+      this.userControlledThisTurn = false;
+      this.panAnchor = null;
+      this.sideReturning = true;
+    }
+  }
+
   private isLocalActingOrRetreat(engine: MatchView | null): boolean {
     return engine !== null && engine.isLocalPlayerControllingTurn() && (engine.phase === 'ACTING' || engine.phase === 'RETREAT');
   }
@@ -521,6 +536,19 @@ export class HybridCamera {
 
   /** WASD pan along the camera heading at a speed scaled by distance. */
   panByInput(forward: number, right: number, dt: number): void {
+    if (this.mode === 'side') {
+      const step = Math.max(8, 0.65 * this.distance * 0.5) * dt;
+      const len = Math.max(1, Math.hypot(forward, right));
+      this.target.x = clamp(this.target.x + (right / len) * step, 0, this.boardSizeX);
+      this.target.y = clamp(
+        this.target.y + (forward / len) * step,
+        SIDE_VIEW_FLOOR,
+        this.boardSizeY + SIDE_VIEW_HEADROOM,
+      );
+      this.userControlledThisTurn = true;
+      this.panAnchor = null;
+      return;
+    }
     const sinY = Math.sin(this.cameraForwardYaw);
     const cosY = Math.cos(this.cameraForwardYaw);
     let dx = sinY * forward - cosY * right;
@@ -650,6 +678,7 @@ export class HybridCamera {
       const tracked = engine.getActiveUnit();
       if (
         this.userControlledThisTurn &&
+        !this.freeTarget &&
         this.isLocalActingOrRetreat(engine) &&
         tracked?.alive
       ) {
@@ -982,7 +1011,7 @@ export class HybridCamera {
     } else {
       this.hadActionObject = false;
       this.explosionHoldTimer = Math.max(0, this.explosionHoldTimer - dt);
-      if (engine) focus = this.sideIdleFocus(engine);
+      if (engine && !this.freeTarget) focus = this.sideIdleFocus(engine);
     }
 
     // half the view at the strip's front face, which shows widest
@@ -997,8 +1026,17 @@ export class HybridCamera {
       // close in, lag alone would carry a fall, a knock or a fast shot off screen
       const keepX = SIDE_KEEP_IN_FRAME * halfW;
       const keepY = SIDE_KEEP_IN_FRAME * halfH;
-      this.target.x = clamp(this.target.x, focus.x - keepX, focus.x + keepX);
-      this.target.y = clamp(this.target.y, focus.y - keepY, focus.y + keepY);
+      if (
+        this.sideReturning &&
+        Math.abs(this.target.x - focus.x) <= keepX &&
+        Math.abs(this.target.y - focus.y) <= keepY
+      ) {
+        this.sideReturning = false;
+      }
+      if (!this.sideReturning) {
+        this.target.x = clamp(this.target.x, focus.x - keepX, focus.x + keepX);
+        this.target.y = clamp(this.target.y, focus.y - keepY, focus.y + keepY);
+      }
     }
     this.target.x = clampView(this.target.x, -SIDE_EDGE_MARGIN, this.boardSizeX + SIDE_EDGE_MARGIN, halfW);
     this.target.y = clampView(this.target.y, SIDE_VIEW_FLOOR, this.boardSizeY + SIDE_VIEW_HEADROOM, halfH);

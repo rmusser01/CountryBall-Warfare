@@ -500,10 +500,14 @@ export class SetupOverlay {
       blurTarget(e);
       this.clearSeedDebounce();
       this.clearCustomMapNotice();
-      // A custom map picked in Custom Match must not follow us onto the strip map.
+      // A custom map picked in Custom Match must not follow us onto the strip map; a fresh
+      // seed is what makes the random strip style (resolved from the seed) actually vary.
       const { customMapId, customMapName, customWaterLevel, ...base } = this.getCurrentConfig();
       this.callbacks.onStartMatch({
         ...base,
+        seed: generateRandomSeed(),
+        biome: this.biome,
+        mapSize: this.mapSize,
         gameMode: 'side',
         stripStyle: 'random',
         fogOfWar: false,

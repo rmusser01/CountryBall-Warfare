@@ -554,6 +554,13 @@ function bootstrap(): void {
     );
   };
 
+  // Strike weapons are only aimed from overhead; the camera may have been changed during another team's turn.
+  const forceTabletopIfNeeded = (view: MatchView): void => {
+    if (view.isLocalPlayerControllingTurn() && isTabletopForced(view) && hybridCamera.mode !== 'tabletop') {
+      hybridCamera.setMode('tabletop');
+    }
+  };
+
   const clearFortPlacement = (): void => {
     fortPlacement = null;
     hoveredFortBuildingId = null;
@@ -1653,6 +1660,7 @@ function bootstrap(): void {
         bridgeShapeIdx = 0;
         pendingAimDeltaYaw = 0;
         pendingAimDeltaPitch = 0;
+        if (view) forceTabletopIfNeeded(view);
         continue;
       }
 
@@ -2560,13 +2568,7 @@ function bootstrap(): void {
       if (drained.length > 0) {
         processSimEvents(drained);
       }
-      if (
-        onlineRemoteView.isLocalPlayerControllingTurn() &&
-        isTabletopForced(onlineRemoteView) &&
-        hybridCamera.mode !== 'tabletop'
-      ) {
-        hybridCamera.setMode('tabletop');
-      }
+      forceTabletopIfNeeded(onlineRemoteView);
     },
     onNotice: (text, level) => {
       if (appMode === 'match') {

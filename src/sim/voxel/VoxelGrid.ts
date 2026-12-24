@@ -157,6 +157,16 @@ export class VoxelGrid {
     return this.get(x, y, z) !== VoxelMaterial.AIR;
   }
 
+  /** Highest solid y at or below `floor(y)` with air directly above it, or -1 if none. */
+  floorBelow(x: number, y: number, z: number): number {
+    const ix = Math.floor(x);
+    const iz = Math.floor(z);
+    for (let iy = Math.min(Math.floor(y), this.sizeY - 1); iy >= 0; iy--) {
+      if (this.isSolid(ix, iy, iz) && !this.isSolid(ix, iy + 1, iz)) return iy;
+    }
+    return -1;
+  }
+
   /** Returns the highest solid `y` in `0..sizeY-1` for column `(x, z)`, or `-1` if empty. */
   getSurfaceY(x: number, z: number): number {
     const ix = Math.floor(x);

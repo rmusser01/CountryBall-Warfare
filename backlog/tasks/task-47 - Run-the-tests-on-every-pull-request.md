@@ -1,7 +1,7 @@
 ---
 id: TASK-47
 title: Run the tests on every pull request
-status: In Progress
+status: Done
 created_date: 2026-12-24 13:56
 labels:
 - tidy
@@ -17,7 +17,7 @@ Pull requests run no automatic checks. The default test limit is also 5 seconds,
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A GitHub workflow runs the typecheck, tests and build on each pull request
+- [x] #1 A GitHub workflow runs the typecheck, tests and build on each pull request
 - [x] #2 The default test limit is raised in vite.config.ts, and npm test passes on a busy machine
 <!-- AC:END -->
 
@@ -35,6 +35,7 @@ Workflow is `.github/workflows/ci.yml` (PR 30). A longer default alone was not e
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Every pull request now runs the build (typecheck first) and the tests on GitHub; the run passed on PR 30. A busy machine no longer fails the suite.
 <!-- SECTION:FINAL_SUMMARY:END -->
 
 ## Definition of Done

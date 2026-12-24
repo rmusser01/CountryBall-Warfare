@@ -16,6 +16,9 @@ export const DEATH_ANIM_SECONDS = 2.0;
 export const UNIT_MAX_HP = 150;
 export const AIM_PITCH_MIN = -Math.PI / 4;
 export const AIM_PITCH_MAX = (85 * Math.PI) / 180;
+/** The blowtorch climbs more steeply than it digs down. */
+export const BLOWTORCH_PITCH_MIN = (-32 * Math.PI) / 180;
+export const BLOWTORCH_PITCH_MAX = (60 * Math.PI) / 180;
 /** Side View aims from −85° to +85°; 3D keeps AIM_PITCH_MIN. */
 export const SIDE_AIM_PITCH_MIN = (-85 * Math.PI) / 180;
 

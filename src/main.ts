@@ -4382,6 +4382,7 @@ function bootstrap(): void {
       stepDt;
 
     let aimDeltaYaw = sideView ? 0 : keyYawDelta + pendingAimDeltaYaw;
+    let aimDeltaPitch = keyPitchDelta + pendingAimDeltaPitch;
     // 3D blowtorch: A/D and arrows turn it left/right of its own heading. Camera-relative
     // movement would stop at the pressed screen direction and never turn right round.
     if (view.activeTool?.kind === 'blowtorch' && !sideView) {
@@ -4389,10 +4390,14 @@ function bootstrap(): void {
         (heldKeys.has('KeyA') || heldKeys.has('ArrowLeft') ? 1 : 0) -
         (heldKeys.has('KeyD') || heldKeys.has('ArrowRight') ? 1 : 0);
       aimDeltaYaw = turn * TORCH_TURN_SPEED * stepDt + pendingAimDeltaYaw;
+      // W/S tilt it too, as they do in Side View
+      const tilt =
+        (heldKeys.has('KeyW') || heldKeys.has('ArrowUp') ? 1 : 0) -
+        (heldKeys.has('KeyS') || heldKeys.has('ArrowDown') ? 1 : 0);
+      aimDeltaPitch = tilt * KEY_AIM_PITCH_SPEED * stepDt + pendingAimDeltaPitch;
       moveX = 0;
       moveZ = 0;
     }
-    let aimDeltaPitch = keyPitchDelta + pendingAimDeltaPitch;
     pendingAimDeltaYaw = 0;
     pendingAimDeltaPitch = 0;
 

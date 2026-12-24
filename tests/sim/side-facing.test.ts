@@ -23,7 +23,8 @@ const IDLE: PlayerInput = { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aim
 const FIRE: PlayerInput = { ...IDLE, fireHeld: true };
 const LEFT = -Math.PI / 2;
 const RIGHT = Math.PI / 2;
-const BLOWTORCH_MAX_PITCH = (32 * Math.PI) / 180;
+const TORCH_UP = (60 * Math.PI) / 180;
+const TORCH_DOWN = (-32 * Math.PI) / 180;
 
 const team = (name: string): TeamConfig => ({
   name,
@@ -156,14 +157,16 @@ describe('Side View aim pitch', () => {
     }
   });
 
-  it('the blowtorch keeps its own ±32° limit and ignores aimDeltaYaw', () => {
+  it('the blowtorch keeps its own +60°/−32° limits and ignores aimDeltaYaw', () => {
     const e = engineFor('side');
     const a = arm(e, 'blowtorch');
     face(a, RIGHT);
     e.step(FIRE);
     expect(e.activeTool?.kind).toBe('blowtorch');
+    e.step({ ...IDLE, aimDeltaPitch: 10 });
+    expect(a.aimPitch).toBe(TORCH_UP);
     e.step({ ...IDLE, aimDeltaPitch: -10, aimDeltaYaw: 0.4 });
-    expect(a.aimPitch).toBe(-BLOWTORCH_MAX_PITCH);
+    expect(a.aimPitch).toBe(TORCH_DOWN);
     expect(a.yaw).toBe(RIGHT);
     expect(a.aimYaw).toBe(RIGHT);
   });

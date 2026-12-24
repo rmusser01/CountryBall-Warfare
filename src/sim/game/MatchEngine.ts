@@ -22,7 +22,7 @@ import { FORT_MAX_COLLAPSE_QUEUE, FortSystem, type FortDamageResult } from './Fo
 import { GAS_CLOUD_RADIUS, HazardSystem, type HazardStepCallbacks } from './HazardSystem';
 import { scanRadar } from './Radar';
 import { ballNames, pickQuip, resolveNation } from './Roster';
-import { holdOnPlane, snapYawToPlane } from './StripPlane';
+import { holdOnPlane, planarDir, snapYawToPlane } from './StripPlane';
 import {
   AIM_PITCH_MAX,
   aimPitchMinFor,
@@ -2732,9 +2732,13 @@ export class MatchEngine implements MatchView {
       };
       const jitterYaw = (this.rng() * 2 - 1) * SMG_SPREAD_RAD;
       const jitterPitch = (this.rng() * 2 - 1) * SMG_SPREAD_RAD;
-      const shotDir = getAimDirection(
-        active.aimYaw + jitterYaw,
-        clamp(active.aimPitch + jitterPitch, aimPitchMinFor(this.grid.strip), AIM_PITCH_MAX),
+      // Side View: the yaw jitter would drift the ray off the plane and miss balls it visibly crosses.
+      const shotDir = planarDir(
+        this.grid,
+        getAimDirection(
+          active.aimYaw + jitterYaw,
+          clamp(active.aimPitch + jitterPitch, aimPitchMinFor(this.grid.strip), AIM_PITCH_MAX),
+        ),
       );
 
       const voxelHit = raycastVoxels(this.grid, origin, shotDir, SMG_RANGE);

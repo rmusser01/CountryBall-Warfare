@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { computeBridgeVoxels, validateBridgePlacement } from '../../src/sim/game/BridgeBuilder';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
+import { raycastUnits, raycastVoxels } from '../../src/sim/physics/VoxelRaycast';
 import {
   AIM_PITCH_MIN,
   aimPitchMinFor,
   FIXED_DT,
   SIDE_AIM_PITCH_MIN,
+  UNIT_COLLISION_RADIUS,
+  VoxelMaterial,
   type GameMode,
   type MatchConfig,
   type PlayerInput,
@@ -190,27 +193,36 @@ describe('Side View action payloads stay on the strip', () => {
     expect(warning.pos.z).toBe(e.grid.planeZ);
   });
 
-  it('place_bridge with yaw 0.3 builds along ±x', () => {
-    const e = engineFor('side');
-    const a = arm(e, 'girder');
-    const planeZ = e.grid.planeZ;
-    let spot: Vec3 | null = null;
-    for (let dx = 8; dx < 60 && !spot; dx++) {
-      const x = a.pos.x + dx < e.grid.sizeX - 8 ? a.pos.x + dx : a.pos.x - dx;
-      const c = { x, y: e.grid.getSurfaceY(x, planeZ) + 4, z: planeZ };
-      if (validateBridgePlacement(c, 0, 'flat', e.grid, e.waterLevel, e.units, e.fog, a.teamIndex).valid) spot = c;
-    }
-    expect(spot).not.toBeNull();
-    e.drainEvents();
-    expect(e.placeSteelBridge({ ...spot!, z: 0 }, 0.3, 'flat')).toBe(true);
-    const [placed] = eventsOf(e, 'BRIDGE_PLACED');
-    expect(Math.cos(placed.yaw)).toBe(1);
-    expect(placed.pos.z).toBe(planeZ);
-    const voxels = computeBridgeVoxels(placed.pos, placed.yaw, 'flat');
-    expect(new Set(voxels.map((v) => v.x)).size).toBe(9);
-    expect(new Set(voxels.map((v) => v.z)).size).toBe(3);
-    for (const v of voxels) expect(e.grid.isSolid(v.x, v.y, v.z)).toBe(true);
-  });
+  // Bridge yaw 0 runs the span along +x. A wall at yaw 0 is thin in x and spans the strip's depth.
+  for (const [shape, yaw, snapped, span] of [
+    ['flat', 0.3, 0, { x: 9, z: 3 }],
+    ['ramp', Math.PI - 0.3, Math.PI, { x: 9, z: 3 }],
+    ['wall', 0.3, 0, { x: 2, z: 7 }],
+  ] as const) {
+    it(`place_bridge ${shape} at yaw ${yaw.toFixed(2)} places and builds along ±x`, () => {
+      const e = engineFor('side');
+      const a = arm(e, 'girder');
+      const planeZ = e.grid.planeZ;
+      let spot: Vec3 | null = null;
+      for (let dx = 8; dx < 60 && !spot; dx++) {
+        const x = a.pos.x + dx < e.grid.sizeX - 8 ? a.pos.x + dx : a.pos.x - dx;
+        const c = { x, y: e.grid.getSurfaceY(x, planeZ) + 4, z: planeZ };
+        if (validateBridgePlacement(c, snapped, shape, e.grid, e.waterLevel, e.units, e.fog, a.teamIndex).valid) {
+          spot = c;
+        }
+      }
+      expect(spot).not.toBeNull();
+      e.drainEvents();
+      expect(e.placeSteelBridge({ ...spot!, z: 0 }, yaw, shape)).toBe(true);
+      const [placed] = eventsOf(e, 'BRIDGE_PLACED');
+      expect(placed.yaw).toBe(snapped);
+      expect(placed.pos.z).toBe(planeZ);
+      const voxels = computeBridgeVoxels(placed.pos, placed.yaw, shape);
+      expect(new Set(voxels.map((v) => v.x)).size).toBe(span.x);
+      expect(new Set(voxels.map((v) => v.z)).size).toBe(span.z);
+      for (const v of voxels) expect(e.grid.isSolid(v.x, v.y, v.z)).toBe(true);
+    });
+  }
 
   it('a teleport with z = 0 lands on the plane', () => {
     const e = engineFor('side');
@@ -236,4 +248,50 @@ describe('Side View action payloads stay on the strip', () => {
       expect(e.homingTarget!.z).toBe(e.grid.planeZ);
     });
   }
+});
+
+describe('Side View SMG', () => {
+  it('every ray stays on the plane and hits as often as the same burst with planar jitter', () => {
+    const e = engineFor('side', { seed: 'smg-plane-6' });
+    const a = arm(e, 'smg');
+    const g = e.grid;
+    const floor = 20;
+    for (let x = 0; x < g.sizeX; x++) {
+      for (let y = 1; y < g.sizeY; y++) g.set(x, y, 0, y < floor ? VoxelMaterial.ROCK : VoxelMaterial.AIR);
+    }
+    const y = floor + UNIT_COLLISION_RADIUS;
+    const enemy = e.units.find((u) => u.teamIndex !== a.teamIndex)!;
+    e.units.forEach((u, i) => {
+      u.pos = { x: u === a ? 40.5 : u === enemy ? 70.5 : 150.5 + i * 6, y, z: g.planeZ };
+      u.vel = { x: 0, y: 0, z: 0 };
+    });
+    face(a, RIGHT);
+    a.aimPitch = 0;
+    e.drainEvents();
+    e.step(FIRE);
+    expect(e.activeTool?.kind).toBe('smg');
+
+    let rays = 0;
+    let hits = 0;
+    let planarHits = 0;
+    for (let t = 0; t < 120 && e.activeTool?.kind === 'smg'; t++) {
+      e.step(IDLE);
+      const events = e.drainEvents();
+      hits += events.filter((ev) => ev.type === 'UNIT_DAMAGED' && ev.source === 'smg').length;
+      for (const ev of events) {
+        if (ev.type !== 'SMG_TRACE') continue;
+        rays++;
+        const d = { x: ev.to.x - ev.from.x, y: ev.to.y - ev.from.y, z: ev.to.z - ev.from.z };
+        expect(Math.abs(d.z) / Math.hypot(d.x, d.y, d.z)).toBeLessThan(1e-9);
+        // The same ray with its z dropped, cast against this tick's world (one shot per tick).
+        const flat = { x: d.x, y: d.y, z: 0 };
+        const unitHit = raycastUnits(e.units, ev.from, flat, 55, a.id);
+        const voxelHit = raycastVoxels(g, ev.from, flat, 55);
+        if (unitHit && (!voxelHit.hit || unitHit.distance <= voxelHit.distance)) planarHits++;
+      }
+    }
+    expect(rays).toBe(10);
+    expect(planarHits).toBeGreaterThan(0);
+    expect(hits).toBe(planarHits);
+  });
 });

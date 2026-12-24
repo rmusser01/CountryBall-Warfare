@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CpuPlanner, getEdgeProximity, type CpuCommand } from '../../src/sim/ai/CpuPlanner';
+import {
+  CpuPlanner,
+  getEdgeProximity,
+  groundYAt,
+  hasCliffOrWaterNear,
+  isPathSafeForMove,
+  type CpuCommand,
+} from '../../src/sim/ai/CpuPlanner';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
   FIXED_DT,
@@ -107,59 +114,89 @@ function applyCpu(e: MatchEngine, cmd: CpuCommand): void {
   }
 }
 
-function stepMatch(e: MatchEngine, planner: CpuPlanner): void {
-  if (e.teams[e.activeTeamIndex]?.isCpu && (e.phase === 'ACTING' || e.phase === 'RETREAT')) {
-    applyCpu(e, planner.tick(e));
-  } else {
-    e.step(IDLE, FIXED_DT);
-  }
-}
-
 interface MatchLog {
   turns: number;
   turnEnds: number;
   forcedSettles: number;
+  /** Distinct projectiles and critters seen, and the ticks they were checked on. */
+  projectiles: number;
+  projectileTicks: number;
+  critters: number;
   offPlane: string[];
+  /** CPU ticks with walk input in MOVING or RETREAT (turn ticks in AIMING don't count). */
+  walkTicks: number;
   badDrowns: string[];
   aliveUnderwater: string[];
   drownings: number;
+  /** Balls drowned by a sudden-death rise itself. */
+  risenDrowns: number;
   startWater: number;
   endWater: number;
   over: boolean;
 }
 
-/** Plays an all-CPU match for `maxTurns` turns or until MATCH_OVER, recording what the brief checks. */
-function playCpuMatch(cfg: MatchConfig, maxTurns: number): MatchLog {
+/**
+ * Plays an all-CPU match for `maxTurns` turns or until MATCH_OVER, recording what the brief checks.
+ * `prepare` runs once on the new engine (loadouts, terrain).
+ */
+function playCpuMatch(cfg: MatchConfig, maxTurns: number, prepare?: (e: MatchEngine) => void): MatchLog {
   const e = new MatchEngine(cfg);
+  prepare?.(e);
   const planner = new CpuPlanner();
+  const stageOf = () => (planner as unknown as { stage: string }).stage;
   const settle = vi.spyOn(e as unknown as { forceSettleResolving(): void }, 'forceSettleResolving');
   const planeZ = e.grid.planeZ;
   const log: MatchLog = {
     turns: 0,
     turnEnds: 0,
     forcedSettles: 0,
+    projectiles: 0,
+    projectileTicks: 0,
+    critters: 0,
     offPlane: [],
+    walkTicks: 0,
     badDrowns: [],
     aliveUnderwater: [],
     drownings: 0,
+    risenDrowns: 0,
     startWater: e.waterLevel,
     endWater: e.waterLevel,
     over: false,
   };
+  const seen = new Set<string>();
   // Units knocked at any point in the current turn, read before each step (the drown resets moveState).
   const knocked = new Set<string>();
+  const onPlane = (what: string, pos: { z: number }, vel: { z: number }) => {
+    if (Math.abs(pos.z - planeZ) >= 1e-9 || Math.abs(vel.z) >= 1e-9) {
+      log.offPlane.push(`${what} z=${pos.z} vz=${vel.z}`);
+    }
+  };
 
   for (let tick = 0; tick < 200_000 && e.phase !== 'MATCH_OVER'; tick++) {
     const phase = e.phase;
     const activeId = e.activeUnitId;
     for (const u of e.units) if (u.moveState === 'knocked') knocked.add(u.id);
 
-    stepMatch(e, planner);
+    if (e.teams[e.activeTeamIndex]?.isCpu && (phase === 'ACTING' || phase === 'RETREAT')) {
+      const stage = stageOf();
+      const cmd = planner.tick(e);
+      const walking = Math.abs(cmd.moveX) > 0.01 || Math.abs(cmd.moveZ) > 0.01;
+      if (walking && (phase === 'RETREAT' || stage === 'MOVING')) log.walkTicks++;
+      applyCpu(e, cmd);
+    } else {
+      e.step(IDLE, FIXED_DT);
+    }
 
     for (const p of e.projectiles) {
-      if (Math.abs(p.pos.z - planeZ) >= 1e-9 || Math.abs(p.vel.z) >= 1e-9) {
-        log.offPlane.push(`${p.weaponId} z=${p.pos.z} vz=${p.vel.z}`);
-      }
+      if (!seen.has(p.id)) log.projectiles++;
+      seen.add(p.id);
+      log.projectileTicks++;
+      onPlane(p.weaponId, p.pos, p.vel);
+    }
+    for (const c of e.activeCritters) {
+      if (!seen.has(c.id)) log.critters++;
+      seen.add(c.id);
+      onPlane(c.kind, c.pos, c.vel);
     }
     for (const u of e.units) {
       if (u.alive && isUnderWaterline(u.pos, e.waterLevel)) log.aliveUnderwater.push(`${u.id}@${tick}`);
@@ -167,9 +204,12 @@ function playCpuMatch(cfg: MatchConfig, maxTurns: number): MatchLog {
     if (phase !== 'TURN_END' && e.phase === 'TURN_END') log.turnEnds++;
 
     let nextTurn = false;
+    let risen = false;
     for (const ev of e.drainEvents()) {
+      if (ev.type === 'SUDDEN_DEATH') risen = true;
       if (ev.type === 'UNIT_DROWNED') {
         log.drownings++;
+        if (risen) log.risenDrowns++;
         const ownTurn = ev.unitId === activeId && (phase === 'ACTING' || phase === 'RETREAT');
         if (ownTurn && !knocked.has(ev.unitId)) log.badDrowns.push(`${ev.unitId} in ${phase} at tick ${tick}`);
       }
@@ -223,6 +263,48 @@ describe('CPU in Side View', () => {
     const e = new MatchEngine(sideCfg({ seed: 'edge-1' }));
     paint(e, flatLand(20, 172));
     expect(getEdgeProximity(e, { x: 96.5, y: STAND_Y, z: e.grid.planeZ })).toBeGreaterThan(5);
+  });
+
+  describe('a 5-tall wall reads as ground, not a cliff', () => {
+    // Flat land, plus a wall 5 high (y 17..21) on x 98..100, 3 blocks past a target at x 95.5.
+    const walled = () => {
+      const e = new MatchEngine(sideCfg({ seed: 'wall-1' }));
+      paint(e, (x, y) =>
+        flatLand(20, 172)(x, y) ?? (x >= 98 && x <= 100 && y <= LAND_TOP + 5 ? VoxelMaterial.ROCK : undefined),
+      );
+      return e;
+    };
+
+    it('no hazard near the target and no water-drop poke', () => {
+      const e = walled();
+      const z = e.grid.planeZ;
+      const active = e.getActiveUnit()!;
+      const target = e.units.find((u) => u.teamIndex !== active.teamIndex)!;
+      place(active, 93.5, z, RIGHT);
+      place(target, 95.5, z);
+      expect(hasCliffOrWaterNear(e, target.pos, 5)).toBe(false);
+      const poke = (new CpuPlanner() as unknown as {
+        scorePokeCandidate(engine: MatchEngine, active: UnitState, aimYaw: number): number;
+      }).scorePokeCandidate(e, active, RIGHT);
+      expect(poke).not.toBe(82);
+    });
+
+    it('the ground under a girder is the floor, not the girder top', () => {
+      const e = new MatchEngine(sideCfg({ seed: 'girder-1' }));
+      // Steel girder at y 20 over x 90..110, three air blocks above the land.
+      paint(e, (x, y) =>
+        flatLand(20, 172)(x, y) ?? (x >= 90 && x <= 110 && y === 20 ? VoxelMaterial.STEEL : undefined),
+      );
+      expect(groundYAt(e, 100.5, e.grid.planeZ, LAND_TOP + 2)).toBe(LAND_TOP);
+    });
+
+    it('walking into the wall is still refused', () => {
+      const e = walled();
+      const z = e.grid.planeZ;
+      const from = { x: 95.5, y: STAND_Y, z };
+      expect(isPathSafeForMove(e, from, { x: 101.5, y: STAND_Y, z })).toBe(false);
+      expect(isPathSafeForMove(e, from, { x: 90.5, y: STAND_Y, z })).toBe(true);
+    });
   });
 
   it('gets at least 4 blocks clear of its dynamite along x', () => {
@@ -310,6 +392,42 @@ describe('CPU in Side View', () => {
     }
   });
 
+  it('falcon and hussar critters fly on the plane', () => {
+    for (const weapon of ['falcon', 'hussar'] as const) {
+      const e = new MatchEngine(sideCfg({ seed: `critter-${weapon}` }));
+      // The enemy stands by the sea edge at x = 103, where knocking it off is worth a critter.
+      paint(e, flatLand(20, 103));
+      const z = e.grid.planeZ;
+      const active = e.getActiveUnit()!;
+      const ally = e.units.find((u) => u.teamIndex === active.teamIndex && u !== active)!;
+      const [enemy, deadEnemy] = e.units.filter((u) => u.teamIndex !== active.teamIndex);
+      place(active, 60.5, z);
+      place(ally, 30.5, z);
+      place(enemy, 100.5, z);
+      place(deadEnemy, 40.5, z);
+      kill(deadEnemy);
+      toActing(e);
+      place(active, 60.5, z);
+      onlyAmmo(e, active.teamIndex, { [weapon]: 2 });
+      calm(e);
+
+      const planner = new CpuPlanner();
+      planner.resetForTurn(e);
+      let samples = 0;
+      for (let t = 0; t < 6000 && e.activeUnitId === active.id && e.phase !== 'TURN_END'; t++) {
+        if (e.phase === 'ACTING' || e.phase === 'RETREAT') applyCpu(e, planner.tick(e));
+        else e.step(IDLE, FIXED_DT);
+        e.drainEvents();
+        for (const c of e.activeCritters) {
+          samples++;
+          expect(Math.abs(c.pos.z - z), weapon).toBeLessThan(1e-9);
+          expect(Math.abs(c.vel.z), weapon).toBeLessThan(1e-9);
+        }
+      }
+      expect(samples, weapon).toBeGreaterThan(0);
+    }
+  });
+
   it('easy shots spread at least 1.3x wider in pitch and power than in 3D', () => {
     const N = 40;
     const sample = (side: boolean, seed: string) => {
@@ -374,12 +492,27 @@ function flat3dGrid(): VoxelGrid {
 
 const STYLES: StripStyleId[] = ['spires', 'construction', 'cavern'];
 
+/**
+ * Long-match setup: no super weapons (not even from crates), and a crate every turn so the CPU has
+ * something to walk to. `NO_OPENERS` takes away the openers that end a 2v2 within a few turns.
+ */
+const longMatch = (over: Partial<MatchConfig>) => sideCfg({ superWeapons: 'off', crateIntervalTurns: 1, ...over });
+const OPENERS: WeaponId[] = ['double_damage', 'falcon', 'hussar', 'airstrike', 'napalm_strike'];
+const NO_OPENERS = (e: MatchEngine) => {
+  for (const t of e.teams) for (const id of OPENERS) t.ammo[id] = 0;
+};
+
 describe('all-CPU Side View matches', () => {
+  // Summed over the six matches below, which run first (tests in a file run in order).
+  let walkTicks = 0;
+
   for (const style of STYLES) {
     for (const seed of ['m1', 'm2']) {
       it(`${style} ${seed}: 16 turns on plane, settled, no self-drowning`, () => {
-        const log = playCpuMatch(sideCfg({ seed: `${style}-${seed}`, stripStyle: style }), 16);
+        const log = playCpuMatch(longMatch({ seed: `${style}-${seed}`, stripStyle: style }), 16, NO_OPENERS);
+        walkTicks += log.walkTicks;
         expect(log.turns > 16 || log.over).toBe(true);
+        expect(log.projectiles).toBeGreaterThan(0);
         expect(log.offPlane).toEqual([]);
         expect(log.forcedSettles).toBe(0);
         expect(log.turnEnds).toBeGreaterThanOrEqual(log.over ? log.turns - 1 : 16);
@@ -388,11 +521,18 @@ describe('all-CPU Side View matches', () => {
     }
   }
 
+  it('the CPU walks in MOVING or RETREAT in those matches, not just turn ticks', () => {
+    expect(walkTicks).toBeGreaterThan(0);
+  });
+
   it('sudden death from round 1: the water rises and drowns the balls under it', () => {
-    const log = playCpuMatch(sideCfg({ seed: 'sd-1', stripStyle: 'spires', suddenDeathRound: 1 }), 12);
+    const cfg = longMatch({ seed: 'sd-1', stripStyle: 'construction', suddenDeathRound: 1 });
+    const log = playCpuMatch(cfg, 12, NO_OPENERS);
     expect(log.turns > 12 || log.over).toBe(true);
     expect(log.endWater).toBeGreaterThan(log.startWater);
+    expect(log.risenDrowns).toBeGreaterThan(0);
     expect(log.aliveUnderwater).toEqual([]);
+    expect(log.projectiles).toBeGreaterThan(0);
     expect(log.offPlane).toEqual([]);
     expect(log.forcedSettles).toBe(0);
     expect(log.badDrowns).toEqual([]);

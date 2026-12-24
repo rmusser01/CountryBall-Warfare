@@ -430,11 +430,17 @@ const STRIP_HEADINGS = [
 ];
 
 /**
- * Ground y at (x, z). On a strip: the floor at or below `fromY`, seeing past girders and ceilings.
- * Elsewhere: the column top.
+ * Ground y at (x, z). In 3D: the column top. On a strip: the floor at or below `fromY`, seeing past
+ * girders and ceilings overhead; but when `fromY` is inside solid (a wall), that wall's top, as in 3D.
+ * Walking stays blocked by the callers' `ground - prevFloor > 1` checks.
  */
-function groundYAt(engine: MatchEngine, x: number, z: number, fromY: number): number {
-  return engine.grid.strip ? engine.grid.floorBelow(x, fromY, z) : engine.grid.getSurfaceY(x, z);
+export function groundYAt(engine: MatchEngine, x: number, z: number, fromY: number): number {
+  const grid = engine.grid;
+  if (!grid.strip) return grid.getSurfaceY(x, z);
+  if (!grid.isSolid(x, fromY, z)) return grid.floorBelow(x, fromY, z);
+  let y = Math.floor(fromY);
+  while (grid.isSolid(x, y + 1, z)) y++;
+  return y;
 }
 
 function getUnitFloorY(engine: MatchEngine, pos: Vec3): number {
@@ -480,7 +486,7 @@ function hasArmedMineNear(
   return false;
 }
 
-function hasCliffOrWaterNear(engine: MatchEngine, pos: Vec3, radius = 5): boolean {
+export function hasCliffOrWaterNear(engine: MatchEngine, pos: Vec3, radius = 5): boolean {
   const refFloor = getUnitFloorY(engine, pos);
   for (const { x: dx, z: dz } of engine.grid.strip ? STRIP_HEADINGS : COMPASS_8) {
     for (const dist of [2.5, radius]) {
@@ -544,7 +550,7 @@ function isStepDirectionSafe(
   return true;
 }
 
-function isPathSafeForMove(engine: MatchEngine, fromPos: Vec3, toPos: Vec3): boolean {
+export function isPathSafeForMove(engine: MatchEngine, fromPos: Vec3, toPos: Vec3): boolean {
   const dx = toPos.x - fromPos.x;
   const dz = toPos.z - fromPos.z;
   const dist = Math.hypot(dx, dz);
@@ -1123,8 +1129,7 @@ function evaluateGroundCritterPath(
     if (px < 2 || px >= engine.grid.sizeX - 2 || offZ) {
       return { valid: false, clearFront5v: false };
     }
-    // From 3 up, so the 3-block sheer steps below still show as walls.
-    const sy = groundYAt(engine, px, pz, prevFloor + 3);
+    const sy = groundYAt(engine, px, pz, prevFloor + PROBE_RISE);
     if (sy <= engine.waterLevel) {
       return { valid: false, clearFront5v: false };
     }
@@ -1160,7 +1165,7 @@ function evaluateGroundCritterPath(
       if (px < 2 || px >= engine.grid.sizeX - 2 || offZ) {
         return { valid: false, clearFront5v: false };
       }
-      const sy = groundYAt(engine, px, pz, prevFloor + 3);
+      const sy = groundYAt(engine, px, pz, prevFloor + PROBE_RISE);
       if (sy <= engine.waterLevel) {
         return { valid: false, clearFront5v: false };
       }

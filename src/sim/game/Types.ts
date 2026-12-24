@@ -76,7 +76,7 @@ export const PROCEDURAL_PRESETS: readonly ProceduralPreset[] = [
 export type IslandPreset = ProceduralPreset | 'country';
 export const DEFAULT_ISLAND_PRESET: IslandPreset = 'shattered_archipelago';
 
-export type GameMode = 'classic' | 'forts';
+export type GameMode = 'classic' | 'forts' | 'side';
 export type FortTemplateId = 'twin_citadels' | 'siege_causeway' | 'highland_bastion';
 export type FortBuildingKind = 'keep' | 'watchtower' | 'turret' | 'depot' | 'bunker' | 'bridge' | 'wonder';
 export type ConstructibleFortKind = Exclude<FortBuildingKind, 'keep'>;
@@ -243,6 +243,18 @@ export const MAP_SIZE_PRESETS: Record<MapSizeId, MapSizePreset> = {
     setupOrbitDistance: 175,
   },
 };
+
+/** Side View strip sizes (width x height x 8 deep). Orbit distances are placeholders until the camera task. */
+export const STRIP_SIZE_PRESETS: Record<MapSizeId, MapSizePreset> = {
+  small: { id: 'small', label: 'Small (192)', sizeX: 192, sizeY: 72, sizeZ: 8, initialWaterLevel: 6.0, fogVisionScale: 1.0, maxOrbitDistance: 135, setupOrbitDistance: 92 },
+  medium: { id: 'medium', label: 'Medium (256)', sizeX: 256, sizeY: 80, sizeZ: 8, initialWaterLevel: 7.0, fogVisionScale: 1.15, maxOrbitDistance: 195, setupOrbitDistance: 132 },
+  large: { id: 'large', label: 'Large (352)', sizeX: 352, sizeY: 96, sizeZ: 8, initialWaterLevel: 8.0, fogVisionScale: 1.3, maxOrbitDistance: 260, setupOrbitDistance: 175 },
+};
+
+/** The size preset for a match: strip sizes in Side View, the 3D presets otherwise. */
+export function getBoardPreset(mode: GameMode | undefined, size?: MapSizeId): MapSizePreset {
+  return mode === 'side' ? (STRIP_SIZE_PRESETS[size ?? 'small'] ?? STRIP_SIZE_PRESETS.small) : getMapSizePreset(size);
+}
 
 /**
  * Resolve a map size preset by ID, defaulting to 'small' when omitted.
@@ -651,6 +663,7 @@ export interface MatchConfig {
   gameMode?: GameMode;
   fortTemplate?: FortTemplateId;
   mapSize?: MapSizeId;
+  stripStyle?: StripStyleChoice;
   countryMap?: CountryMapConfig;
   customWaterLevel?: number;
   customSpawns?: CustomSpawnPin[];

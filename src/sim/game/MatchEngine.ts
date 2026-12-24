@@ -12,6 +12,7 @@ import {
 import { generateIsland } from '../voxel/IslandGenerator';
 import { createRng } from '../voxel/Prng';
 import { findSpawnPoints } from '../voxel/SpawnValidator';
+import { generateStrip, resolveStripStyle, STRIP_SEA_MARGIN } from '../voxel/StripGenerator';
 import { VoxelGrid } from '../voxel/VoxelGrid';
 import { stampBridgeVoxels, validateBridgePlacement } from './BridgeBuilder';
 import { CritterSystem, type CritterStepCallbacks } from './CritterSystem';
@@ -25,7 +26,8 @@ import {
   AIM_PITCH_MAX,
   AIM_PITCH_MIN,
   FIXED_DT,
-  getMapSizePreset,
+  getBoardPreset,
+  type StripStyleId,
   INITIAL_WATER_LEVEL,
   isUnderWaterline,
   scaleBallSize,
@@ -455,6 +457,7 @@ export class MatchEngine implements MatchView {
   private activeUnitDamagedThisTurn = false;
   private turnSkippedThisTurn = false;
   private turnActingUnitId: string | null = null;
+  stripStyle: StripStyleId | null = null;
   private fortCollapseDepth = 0;
   private resolveIdleTimer = 0;
 
@@ -467,15 +470,16 @@ export class MatchEngine implements MatchView {
     this.turnTimer = config.turnSeconds;
     this.rng = createRng(`${config.seed}:match`);
     const isFortsMode = config.gameMode === 'forts';
+    const isSideMode = config.gameMode === 'side';
     this.resolvedCountryMap =
-      !isFortsMode && config.preset === 'country'
+      !isFortsMode && !isSideMode && config.preset === 'country'
         ? resolveCountryMap(config.countryMap, config.teams, config.seed)
         : null;
 
     const effectiveMapSize: MapSizeId | undefined = isFortsMode
       ? (config.mapSize ?? 'medium')
       : config.mapSize;
-    const mapPreset = getMapSizePreset(effectiveMapSize);
+    const mapPreset = getBoardPreset(config.gameMode, effectiveMapSize);
 
     let fortTeamSpawnAnchors: readonly Vec3[][] | undefined;
     let honorCustomSpawns = true;
@@ -590,6 +594,18 @@ export class MatchEngine implements MatchView {
           honorCustomSpawns = false;
         }
       }
+    } else if (isSideMode) {
+      // The strip is always built here; any passed grid is ignored.
+      this.countryOwnerMask = null;
+      this.waterLevel = mapPreset.initialWaterLevel;
+      this.stripStyle = resolveStripStyle(config.stripStyle, config.seed);
+      this.grid = new VoxelGrid(mapPreset.sizeX, mapPreset.sizeY, mapPreset.sizeZ, { strip: true });
+      generateStrip(this.grid, {
+        seed: config.seed,
+        style: this.stripStyle,
+        biome: config.biome,
+        waterLevel: this.waterLevel,
+      });
     } else {
       this.waterLevel =
         config.customWaterLevel !== undefined && Number.isFinite(config.customWaterLevel)
@@ -929,6 +945,13 @@ export class MatchEngine implements MatchView {
   }
 
   private fallbackSpawnPoint(index: number): Vec3 {
+    if (this.grid.strip) {
+      const lo = STRIP_SEA_MARGIN;
+      const hi = this.grid.sizeX - STRIP_SEA_MARGIN - 1;
+      const x = clamp(Math.floor(this.grid.sizeX * 0.5) + ((index % 9) - 4) * 4, lo, hi);
+      const sy = Math.max(Math.ceil(this.waterLevel + 2), this.grid.getSurfaceY(x, this.grid.planeZ));
+      return { x: x + 0.5, y: sy + 1, z: this.grid.planeZ };
+    }
     const x = clamp(Math.floor(this.grid.sizeX * 0.5) + ((index % 5) - 2) * 4, 8, this.grid.sizeX - 9);
     const z = clamp(Math.floor(this.grid.sizeZ * 0.5) + (Math.floor(index / 5) - 1) * 4, 8, this.grid.sizeZ - 9);
     const sy = Math.max(Math.ceil(this.waterLevel + 2), this.grid.getSurfaceY(x, z));
@@ -936,6 +959,12 @@ export class MatchEngine implements MatchView {
   }
 
   private rollWind(): void {
+    if (this.grid.strip) {
+      const sign = this.rng() < 0.5 ? -1 : 1;
+      const strength = this.rng() * MAX_WIND_STRENGTH;
+      this.wind = { x: sign * strength, z: 0, strength, angle: sign < 0 ? Math.PI : 0 };
+      return;
+    }
     const angle = this.rng() * Math.PI * 2;
     const strength = this.rng() * MAX_WIND_STRENGTH;
     this.wind = {
@@ -4139,8 +4168,19 @@ export class MatchEngine implements MatchView {
   }
 
   private spawnParachuteCrate(): boolean {
-    const spots = findSpawnPoints(this.grid, 1, this.waterLevel, this.rng);
+    let spots = findSpawnPoints(this.grid, this.grid.strip ? 24 : 1, this.waterLevel, this.rng);
     if (spots.length === 0) return false;
+    if (this.grid.strip) {
+      // Open sky only: nothing solid above the landing spot. Else drop on the highest column.
+      const g = this.grid;
+      const open = spots.filter((s) => g.getSurfaceY(Math.floor(s.x), g.planeZ) === Math.floor(s.y) - 1);
+      if (open.length > 0) spots = open;
+      else {
+        let bestX = 0;
+        for (let x = 0; x < g.sizeX; x++) if (g.getSurfaceY(x, g.planeZ) > g.getSurfaceY(bestX, g.planeZ)) bestX = x;
+        spots = [{ x: bestX + 0.5, y: g.getSurfaceY(bestX, g.planeZ) + 1, z: g.planeZ }];
+      }
+    }
     const sp = spots[0];
 
     const isHealth = this.rng() < 0.5;

@@ -342,13 +342,16 @@ export function decodeBase64(b64: string): Uint8Array | null {
  * - Materials `0..7`, short runs (`1..16`): 1 byte `((len - 1) << 3) | mat` (high bit `0`)
  * - Long runs (`17..65536`), and every run of a material above 7: 3 bytes
  *   `[0x80 | mat, (len - 1) & 0xff, ((len - 1) >> 8) & 0xff]`
- * Worst case is 3 bytes per voxel (alternating materials above 7).
+ * A run costs 1 byte if short and material <= BEDROCK, else 3 (<= its length when it is over 16 long), so the
+ * output never exceeds n + 2 * (voxels of material > BEDROCK).
  */
 export function encodeVoxelsRle(raw: Uint8Array): Uint8Array {
   const n = raw.length;
   if (n === 0) return new Uint8Array(0);
 
-  const out = new Uint8Array(3 * n);
+  let extra = 0;
+  for (let k = 0; k < n; k++) if (raw[k] > VoxelMaterial.BEDROCK) extra += 2;
+  const out = new Uint8Array(n + extra);
   let outIdx = 0;
   let i = 0;
 

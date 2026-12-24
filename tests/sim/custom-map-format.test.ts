@@ -457,6 +457,14 @@ describe('CustomMapFormat hybrid RLE, pure-TS Base64 & VoxelGrid.clone', () => {
       expect(Array.from(decodeVoxelsRle(encodeVoxelsRle(allSteel), 1000)!)).toEqual(Array.from(allSteel));
     });
 
+    it('round-trips an all-steel grid over 65536 and steel singles between air (buffer worst cases)', () => {
+      const all = new Uint8Array(70000).fill(S);
+      expect(decodeVoxelsRle(encodeVoxelsRle(all), all.length)).toEqual(all);
+      const alt = new Uint8Array(1001);
+      for (let i = 0; i < alt.length; i += 2) alt[i] = S;
+      expect(decodeVoxelsRle(encodeVoxelsRle(alt), alt.length)).toEqual(alt);
+    });
+
     it('decodes an encoding made before steel existed', () => {
       // 3x GRASS (short), 2x AIR (short), 20x ROCK (long), 1x BEDROCK (short)
       const old = Uint8Array.from([(2 << 3) | 1, (1 << 3) | 0, 0x80 | 3, 19, 0, 7]);

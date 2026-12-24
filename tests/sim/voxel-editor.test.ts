@@ -679,6 +679,16 @@ describe('EditorSession brushes, undo/redo, templates & spawn pins', () => {
     expect(s.spawns).toHaveLength(1);
   });
 
+  it('a pin at the foot of a cliff does not block a side click that lands on top', () => {
+    const s = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
+    const topY = s.grid.getSurfaceY(64, 64);
+    for (let y = topY + 1; y <= topY + 5; y++) s.grid.set(70, y, 64, VoxelMaterial.ROCK);
+    s.placeOrToggleSpawn({ x: 68.5, y: topY + 1, z: 64.5 }, { x: 0, y: 1, z: 0 });
+    const res = s.placeOrToggleSpawn({ x: 70, y: topY + 2.5, z: 64.5 }, { x: -1, y: 0, z: 0 });
+    expect(res.pin).toMatchObject({ x: 70.5, y: topY + 6, z: 64.5 });
+    expect(s.spawns).toHaveLength(2);
+  });
+
   it('a side click with no dry spot above, or a ceiling click, places nothing', () => {
     const s = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
     const topY = s.grid.getSurfaceY(64, 64);

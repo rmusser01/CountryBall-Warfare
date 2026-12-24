@@ -234,6 +234,18 @@ describe('DioramaScene dynamic walnut frame water height', () => {
     return [...resources];
   }
 
+  it('pushes the haze back for a far camera and restores it at 0', () => {
+    const diorama = createHeadlessDiorama();
+    const fog = diorama.scene.fog as THREE.Fog;
+    const normal = [fog.near, fog.far];
+    diorama.setFogForViewDistance(900);
+    expect(fog.near).toBe(900);
+    expect(fog.far).toBeGreaterThan(900 + fog.near * 0.2);
+    expect(diorama.camera.far).toBeGreaterThanOrEqual(fog.far);
+    diorama.setFogForViewDistance(0);
+    expect([fog.near, fog.far]).toEqual(normal);
+  });
+
   it('scales walnut frame height to Math.max(7.2, baseWaterLevel + 1.4) and disposes old GPU resources', () => {
     const diorama = createHeadlessDiorama();
 
@@ -561,6 +573,23 @@ describe('EditorRenderer 3D Fort markers, version-gated links, hover ghosts & GP
     expect(blockCursorGroup.visible).toBe(false);
 
     renderer.dispose();
+  });
+
+  it('picks the drawn pin under the cursor by its flag, but not through terrain', () => {
+    const r = new EditorRenderer();
+    const camera = new THREE.PerspectiveCamera(44, 1, 0.1, 2000);
+    camera.position.set(10.5, 14, 300);
+    camera.lookAt(10.5, 14, 10.5);
+    camera.updateMatrixWorld();
+    const pins = [{ id: 'a', x: 10.5, y: 8, z: 10.5, teamIndex: null }];
+    r.syncSpawnPins(pins, () => 'valid', null, 0, camera.position);
+    const root = r.group.getObjectByName('spawn-pin-a')!;
+    root.updateMatrixWorld();
+    const flag = root.localToWorld(new THREE.Vector3(0.5, 2.5, 0)).project(camera);
+    expect(r.pickSpawnPin(camera, flag.x, flag.y)).toBe('a');
+    expect(r.pickSpawnPin(camera, 0.9, 0.9)).toBeNull();
+    expect(r.pickSpawnPin(camera, flag.x, flag.y, 10)).toBeNull(); // terrain in front
+    r.dispose();
   });
 
   it('grows spawn pins with camera distance', () => {

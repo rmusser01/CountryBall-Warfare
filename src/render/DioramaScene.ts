@@ -248,6 +248,13 @@ export class DioramaScene {
     this.rimLight.target.updateMatrixWorld();
   }
 
+  /** Haze for a camera pulled `distance` back over the board; 0 restores the board's own range. */
+  setFogForViewDistance(distance: number): void {
+    const diag = Math.hypot(this.boardSizeX, this.boardSizeZ);
+    const near = Math.max(diag * 1.15, distance);
+    this.setFogRange(near, Math.max(diag * 2.25, near + diag * 1.1));
+  }
+
   /** Sets the scene haze range (Side View sizes it per frame); the camera's far plane is kept at least `far`. */
   setFogRange(near: number, far: number): void {
     if (this.scene.fog instanceof THREE.Fog) {

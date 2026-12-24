@@ -167,6 +167,29 @@ describe('Side View aim pitch', () => {
     expect(a.yaw).toBe(RIGHT);
     expect(a.aimYaw).toBe(RIGHT);
   });
+
+  it('A/D turns the blowtorch round mid-burn and keeps the tilt', () => {
+    const e = engineFor('side');
+    const a = arm(e, 'blowtorch');
+    face(a, RIGHT);
+    e.step(FIRE);
+    for (let i = 0; i < 30; i++) e.step(IDLE);
+    e.step({ ...IDLE, aimDeltaPitch: 0.2 });
+    const tilt = a.aimPitch;
+    const x0 = a.pos.x;
+
+    e.step({ ...IDLE, moveX: -1 });
+    for (let i = 0; i < 30; i++) e.step(IDLE);
+
+    expect(a.yaw).toBe(LEFT);
+    expect(a.aimYaw).toBe(LEFT);
+    expect(a.aimPitch).toBe(tilt);
+    expect(a.pos.x).toBeLessThan(x0);
+    expect(e.activeTool?.kind).toBe('blowtorch');
+
+    e.step({ ...IDLE, moveX: 1 });
+    expect(a.yaw).toBe(RIGHT);
+  });
 });
 
 describe('Side View action payloads stay on the strip', () => {

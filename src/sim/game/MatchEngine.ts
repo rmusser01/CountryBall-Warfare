@@ -2830,8 +2830,12 @@ export class MatchEngine implements MatchView {
     const rightDot =
       -Math.cos(active.aimYaw) * input.moveX + Math.sin(active.aimYaw) * input.moveZ;
     const steerYaw = input.aimDeltaYaw - rightDot * BLOWTORCH_TURN_RATE * dt;
-    // Side View: the torch holds its ±x heading.
-    if (steerYaw !== 0 && !this.grid.strip) {
+    if (this.grid.strip) {
+      // Side View: A/D turns the torch round to tunnel that way.
+      if (input.moveX !== 0) {
+        active.yaw = active.aimYaw = snapYawToPlane(input.moveX * (Math.PI / 2));
+      }
+    } else if (steerYaw !== 0) {
       active.aimYaw = wrapAngle(active.aimYaw + steerYaw);
       active.yaw = active.aimYaw;
     }

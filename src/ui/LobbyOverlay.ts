@@ -20,6 +20,7 @@ import {
 } from './teamIdentityLabels';
 import {
   MAP_SIZE_PRESETS,
+  getBoardPreset,
   type BiomeId,
   type CpuDifficulty,
   type FortTemplateId,
@@ -1271,7 +1272,7 @@ export class LobbyOverlay {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'pill-btn';
-      btn.textContent = MAP_SIZE_PRESETS[id].label;
+      btn.textContent = getBoardPreset(cfg.gameMode, id).label;
       btn.dataset.mapSize = id;
       btn.classList.toggle('active', cfg.mapSize === id);
       btn.disabled = isCustom;
@@ -1715,7 +1716,7 @@ export class LobbyOverlay {
       : [
           ...(isForts ? ([['Fort Arena', formatFortTemplateLabel(cfg.fortTemplate)]] as Array<[string, string]>) : []),
           ...(isSide ? ([['Strip Style', STRIP_STYLE_LABELS[cfg.stripStyle]]] as Array<[string, string]>) : []),
-          ['Map Size', MAP_SIZE_PRESETS[cfg.mapSize].label],
+          ['Map Size', getBoardPreset(cfg.gameMode, cfg.mapSize).label],
           ['Biome', formatBiomeLabel(cfg.biome)],
           ['Island Seed', cfg.seed],
         ];

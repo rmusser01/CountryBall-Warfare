@@ -307,6 +307,16 @@ describe('UI Overlays (Task 10)', () => {
         expect(setup.getCurrentConfig().fogOfWar).toBe(true);
       });
 
+      it('map size pills show the strip width in Side View and the 3D width otherwise', () => {
+        const { modeBtn, parent } = mk();
+        const medium = () => parent.find((el) => el.dataset.mapSize === 'medium')!.textContent;
+        expect(medium()).toContain('192');
+        modeBtn('side').click();
+        expect(medium()).toContain('256');
+        modeBtn('classic').click();
+        expect(medium()).toContain('192');
+      });
+
       it('carries gameMode side and stripStyle in params and config, and previews per style', () => {
         const { modeBtn, pills, setup, onPreviewChange } = mk();
         modeBtn('side').click();

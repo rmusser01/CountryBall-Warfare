@@ -7,6 +7,7 @@ import {
   GRAVE_STYLES,
   LOSER_SOUNDS,
   MAP_SIZE_PRESETS,
+  getBoardPreset,
   TEAM_COLORS,
   VICTORY_SOUNDS,
   type BiomeId,
@@ -792,7 +793,7 @@ export class SetupOverlay {
     mapSizeGroup.className = 'pill-group';
 
     for (const id of MAP_SIZE_ORDER) {
-      const def = MAP_SIZE_PRESETS[id];
+      const def = getBoardPreset(this.gameMode, id);
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'pill-btn';
@@ -1409,6 +1410,7 @@ export class SetupOverlay {
     this.mapSelector.setDisabled(isCustom);
     this.mapSelector.setResolvedTeamCountries(this.getResolvedTeamCountries());
     for (const [id, btn] of this.mapSizeButtons) {
+      btn.textContent = getBoardPreset(this.gameMode, id).label;
       btn.classList.toggle('active', id === this.mapSize);
       btn.disabled = isCustom;
     }

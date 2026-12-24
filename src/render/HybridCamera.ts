@@ -710,8 +710,17 @@ export class HybridCamera {
     }
 
     // 2. Action Follow-Cam (automatic during RESOLVING and CRATE_DROP)
+    // Also while an opponent retreats from a live shot, so you still see it go off (and the hold after).
+    const watchingRetreat =
+      engine !== null &&
+      engine.phase === 'RETREAT' &&
+      !engine.isLocalPlayerControllingTurn() &&
+      (this.hadActionObject ||
+        this.explosionHoldTimer > 0 ||
+        engine.projectiles.some((p) => p.weaponId !== 'dynamite'));
     const isActionPhase =
-      engine !== null && (engine.phase === 'RESOLVING' || engine.phase === 'CRATE_DROP');
+      engine !== null &&
+      (engine.phase === 'RESOLVING' || engine.phase === 'CRATE_DROP' || watchingRetreat);
     const barrageActive =
       isActionPhase &&
       engine !== null &&

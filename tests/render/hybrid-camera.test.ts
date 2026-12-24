@@ -209,6 +209,39 @@ describe('HybridCamera', () => {
     expect(postDecayB.distanceTo(postDecayA)).toBeLessThan(0.05);
   });
 
+  it.each([
+    ['follows an opponent\'s live grenade', true, 'grenade', true],
+    ['returns to your own ball after your grenade', false, 'grenade', false],
+    ['leaves dynamite alone, as before', true, 'dynamite', false],
+  ] as const)('during RETREAT it %s', (_name, cpu, weaponId, follows) => {
+    const grid = createFlatGrid(14);
+    const config = createTestConfig();
+    config.teams[0].isCpu = cpu;
+    const engine = new MatchEngine(config, grid);
+    engine.phase = 'RETREAT';
+    engine.getActiveUnit()!.pos = { x: 30, y: 16, z: 30 };
+    engine.projectiles.push({
+      id: 'proj_1',
+      weaponId,
+      ownerId: engine.getActiveUnit()!.id,
+      pos: { x: 90, y: 16, z: 90 },
+      vel: { x: 0, y: 0, z: 0 },
+      fuse: 3,
+      age: 1,
+      bounces: true,
+      windFactor: 0,
+      blastRadius: 4.5,
+      maxDamage: 45,
+    });
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const hybrid = new HybridCamera();
+    hybrid.recenter({ x: 30, y: 15, z: 30 });
+    hybrid.update(cam, engine, grid, 1 / 60);
+    const before = cam.position.clone();
+    for (let i = 0; i < 60; i++) hybrid.update(cam, engine, grid, 1 / 60);
+    expect(cam.position.distanceTo(before) > 10).toBe(follows);
+  });
+
   it('FPS Aim mode positions camera at eye center, hides active ball/indicators, zooms FOV, and falls back on CPU turns', () => {
     const grid = createFlatGrid(14);
     const config = createTestConfig();

@@ -466,6 +466,7 @@ export class MatchEngine implements MatchView {
   private retreatTaken = false;
   private shotLanded = false;
   private actingHp = 0;
+  private retreatLength = 0;
   private turnActingUnitId: string | null = null;
   stripStyle: StripStyleId | null = null;
   private fortCollapseDepth = 0;
@@ -1078,6 +1079,7 @@ export class MatchEngine implements MatchView {
     this.phase = 'RETREAT';
     this.retreatTaken = true;
     this.retreatTimer = seconds;
+    this.retreatLength = seconds;
     this.isCharging = false;
     this.chargeRatio = 0;
     this.activeTool = null;
@@ -1085,16 +1087,29 @@ export class MatchEngine implements MatchView {
 
   /** Any HP lost by the ball whose turn it is ends its movement for the turn. */
   private noteActingDamage(): void {
+    if (!this.config.retreatSeconds) return;
     const unit = this.units.find((u) => u.id === this.turnActingUnitId);
     if (!unit) return;
     if (!unit.alive || unit.hp < this.actingHp) this.activeUnitDamagedThisTurn = true;
     this.actingHp = unit.hp;
   }
 
+  /** Something a CPU ball should run from: a shot or triggered mine close by. Turret shells come later. */
+  private cpuThreatened(): boolean {
+    const unit = this.getActiveUnit();
+    if (!unit) return false;
+    return (
+      this.mines.some((m) => m.triggered) ||
+      this.projectiles.some(
+        (p) => !p.isTurretShell && distance3(p.pos, unit.pos) < Math.max(8.5, p.blastRadius + 3),
+      )
+    );
+  }
+
   private attackRetreatSeconds(): number {
     const own = WEAPONS[this.selectedWeapon].retreatSeconds;
-    // CPU balls only need the setting when something is still in the air to run from.
-    if (this.teams[this.activeTeamIndex]?.isCpu && this.projectiles.length === 0) return own;
+    // CPU balls only need the setting while something threatens them.
+    if (this.teams[this.activeTeamIndex]?.isCpu && !this.cpuThreatened()) return own;
     return Math.max(own, this.config.retreatSeconds ?? 0);
   }
 
@@ -3881,7 +3896,16 @@ export class MatchEngine implements MatchView {
       return;
     }
 
-    if (this.retreatTimer <= 0) {
+    // With the setting on, don't sit out a window nobody can use: the match is decided, or a CPU
+    // ball is clear (after whatever time the weapon itself always gave it).
+    const cpuClear =
+      Boolean(this.teams[this.activeTeamIndex]?.isCpu) &&
+      this.retreatLength - this.retreatTimer >= WEAPONS[this.selectedWeapon].retreatSeconds &&
+      !this.cpuThreatened();
+    const over =
+      Boolean(this.config.retreatSeconds) && (this.getAliveTeamIndices().length <= 1 || cpuClear);
+
+    if (this.retreatTimer <= 0 || over) {
       this.enterResolving();
     }
   }

@@ -298,3 +298,70 @@ describe('retreat: rules', () => {
     expect(outcome(lob)).toBe('RETREAT');
   });
 });
+
+describe('retreat: when the window has to close', () => {
+  const ticking = (engine: MatchEngine) => engine.phase === 'RETREAT';
+
+  it('the last enemy dying during the window ends it', () => {
+    const engine = setup('sniper', { retreatSeconds: 10 });
+    engine.step(FIRE, FIXED_DT);
+    expect(ticking(engine)).toBe(true);
+    const mine = engine.getActiveUnit()!.teamIndex;
+    for (const u of engine.units) if (u.teamIndex !== mine) u.alive = false;
+    engine.step(IDLE, FIXED_DT);
+    expect(engine.phase).not.toBe('RETREAT');
+  });
+
+  it('CPU does not run from a turret shell', () => {
+    const engine = setup('sniper', {}, true);
+    const active = engine.getActiveUnit()!;
+    engine.projectiles.push({
+      id: 'turret_1',
+      weaponId: 'mortar',
+      ownerId: '',
+      ownerTeamIndex: 1,
+      isTurretShell: true,
+      pos: { x: active.pos.x, y: active.pos.y + 6, z: active.pos.z },
+      vel: { x: 0, y: 0, z: 0 },
+      fuse: 8,
+      age: 0,
+      bounces: false,
+      windFactor: 0,
+      blastRadius: 3,
+      maxDamage: 30,
+    });
+    engine.step(FIRE, FIXED_DT);
+    expect(engine.phase).toBe('RESOLVING');
+  });
+
+  it('CPU skips the window when its grenade lands far away', () => {
+    const engine = setup('grenade', {}, true);
+    engine.getActiveUnit()!.aimPitch = 0.6;
+    fire(engine, 1.2);
+    expect(outcome(engine)).toBe('NONE');
+  });
+
+  it('CPU stops retreating once it is out of danger', () => {
+    const engine = setup('grenade', { retreatSeconds: 10 }, true);
+    fire(engine);
+    expect(outcome(engine)).toBe('RETREAT');
+    const active = engine.getActiveUnit()!;
+    active.pos.x -= 12;
+    engine.step(IDLE, FIXED_DT);
+    expect(engine.phase).not.toBe('RETREAT');
+  });
+
+  it('setting Off: fall damage between shotgun shells still allows the second shell', () => {
+    const engine = setup('shotgun', { retreatSeconds: 0 });
+    const active = engine.getActiveUnit()!;
+    active.pos.y += 14;
+    active.fallStartY = active.pos.y;
+    active.grounded = false;
+    active.settled = false;
+    active.aimPitch = 0.3;
+    engine.step(FIRE, FIXED_DT);
+    until(engine, () => engine.phase !== 'RESOLVING');
+    expect(active.hp).toBeLessThan(100);
+    expect(engine.phase).toBe('ACTING');
+  });
+});

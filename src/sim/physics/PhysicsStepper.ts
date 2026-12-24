@@ -40,9 +40,11 @@ const PROJECTILE_ROLL_FRICTION = 0.1;
 const PROJECTILE_ROLL_DRAG = 1;
 /**
  * A rolling projectile with no block this close under it (along its ground normal) is airborne.
- * Reaches across the gap below a 1:k staircase's step edge, so rolls follow the slope, not the steps.
+ * It reaches across the gap below a 1:k staircase's step edge, so friction keeps acting there.
  */
 const PROJECTILE_ROLL_PROBE = 1.2;
+/** Within this of the ground (the bounce nudge plus a margin) a rolling projectile is held to it; further up, it falls. */
+const PROJECTILE_ROLL_TOUCH = 0.15;
 
 export function isOutOfBoard(pos: Vec3, grid?: VoxelGrid): boolean {
   const maxX = grid ? grid.sizeX : GRID_X;
@@ -463,28 +465,35 @@ function voxelKey(grid: VoxelGrid, v: Vec3): number {
 
 /**
  * Probes under a rolling projectile and moves its contact to the block found there (a new block gets
- * a fresh normal; the same block keeps its cached one). False once no rollable ground is in reach.
+ * a fresh normal; the same block keeps its cached one). Returns the gap to that ground, or Infinity
+ * once no rollable ground is in reach.
  */
-function stayOnGround(grid: VoxelGrid, proj: ProjectileState): boolean {
+function groundGap(grid: VoxelGrid, proj: ProjectileState): number {
   const n = proj.contactNormal;
-  if (!n) return false;
+  if (!n) return Infinity;
   const probe = raycastVoxels(grid, proj.pos, { x: -n.x, y: -n.y, z: -n.z }, PROJECTILE_ROLL_PROBE);
-  if (!probe.hit) return false;
+  if (!probe.hit) return Infinity;
   const key = voxelKey(grid, probe.voxel);
-  if (key === proj.contactVoxel) return true;
-  const next = estimateSurfaceNormal(grid, probe.point, probe.normal);
-  if (next.y < PROJECTILE_ROLL_MIN_NY) return false;
-  proj.contactVoxel = key;
-  proj.contactNormal = next;
-  return true;
+  if (key !== proj.contactVoxel) {
+    const next = estimateSurfaceNormal(grid, probe.point, probe.normal);
+    if (next.y < PROJECTILE_ROLL_MIN_NY) return Infinity;
+    proj.contactVoxel = key;
+    proj.contactNormal = next;
+  }
+  return probe.distance;
 }
 
-/** Rolling on ground `n`: velocity stays in its plane (so gravity acts along the slope) and friction slows it. */
-function roll(vel: Vec3, n: Vec3, gravity: number, dt: number): void {
-  const vDotN = dot(vel, n);
-  vel.x -= vDotN * n.x;
-  vel.y -= vDotN * n.y;
-  vel.z -= vDotN * n.z;
+/**
+ * Rolling on ground `n`: friction slows it and, while `touching`, velocity stays in the ground's plane
+ * (so gravity acts along the slope). Over a gap, gravity pulls it down onto the ground.
+ */
+function roll(vel: Vec3, n: Vec3, gravity: number, dt: number, touching: boolean): void {
+  if (touching) {
+    const vDotN = dot(vel, n);
+    vel.x -= vDotN * n.x;
+    vel.y -= vDotN * n.y;
+    vel.z -= vDotN * n.z;
+  }
   const speed = Math.hypot(vel.x, vel.y, vel.z);
   const slow = (PROJECTILE_ROLL_FRICTION * gravity * n.y + PROJECTILE_ROLL_DRAG * speed) * dt;
   const keep = speed > slow ? 1 - slow / speed : 0;
@@ -540,7 +549,11 @@ export function stepProjectile(
   proj.fuse -= dt;
 
   // Leaving the ground ends rolling.
-  if (proj.rolling && !stayOnGround(grid, proj)) proj.rolling = false;
+  let gap = Infinity;
+  if (proj.rolling) {
+    gap = groundGap(grid, proj);
+    if (gap === Infinity) proj.rolling = false;
+  }
 
   // Gravity & wind
   const gravity = GRAVITY * (proj.gravityScale ?? 1);
@@ -548,7 +561,9 @@ export function stepProjectile(
   proj.vel.x += wind.x * proj.windFactor * dt;
   proj.vel.z += wind.z * proj.windFactor * dt;
   holdOnPlane(grid, proj.pos, proj.vel);
-  if (proj.rolling && proj.contactNormal) roll(proj.vel, proj.contactNormal, gravity, dt);
+  if (proj.rolling && proj.contactNormal) {
+    roll(proj.vel, proj.contactNormal, gravity, dt, gap <= PROJECTILE_ROLL_TOUCH);
+  }
 
   const ignoreUnitId = proj.age < PROJECTILE_OWNER_GRACE_SECONDS ? proj.ownerId : undefined;
   const speed = Math.hypot(proj.vel.x, proj.vel.y, proj.vel.z);
@@ -629,6 +644,13 @@ export function stepProjectile(
             proj.vel.x -= vDotN * n.x;
             proj.vel.y -= vDotN * n.y;
             proj.vel.z -= vDotN * n.z;
+          }
+          // A riser can't be rolled into: drop whatever still heads into it, so slopes can't pin us there.
+          const vDotF = dot(proj.vel, f);
+          if (f.y < 0.5 && vDotF < 0) {
+            proj.vel.x -= vDotF * f.x;
+            proj.vel.y -= vDotF * f.y;
+            proj.vel.z -= vDotF * f.z;
           }
           proj.rolling = true;
           proj.contactVoxel = key;

@@ -66,8 +66,8 @@ describe('estimateSurfaceNormal', () => {
         const n = estimateSurfaceNormal(grid, { x, y: stairTop(x, k) + 1, z: 16.3 }, UP);
         expect(Math.abs(tiltDeg(n) - expected)).toBeLessThan(10);
       }
-      // Risers face +x at every k-th column boundary.
-      for (let x = 16; x < 40; x += k) {
+      // Risers face +x at every k-th column boundary (18 is a multiple of 1, 2 and 3).
+      for (let x = 18; x < 40; x += k) {
         for (let fy = 0.1; fy < 1; fy += 0.2) {
           const p = { x, y: stairTop(x, k) + 1 + fy, z: 16.3 };
           const n = estimateSurfaceNormal(grid, p, { x: 1, y: 0, z: 0 });

@@ -36,6 +36,36 @@ function floor(withWall: boolean): VoxelGrid {
   return grid;
 }
 
+/** A 64-wide grid (32 deep, or an 8-deep strip) whose column (x, z) is solid up to `top(x, z)`. */
+function columns(strip: boolean, top: (x: number, z: number) => number): VoxelGrid {
+  const grid = strip ? new VoxelGrid(64, 32, 8, { strip: true }) : new VoxelGrid(64, 32, 32);
+  for (let x = 0; x < grid.sizeX; x++) {
+    for (let z = 0; z < grid.sizeZ; z++) {
+      for (let y = 0; y <= top(x, z); y++) grid.set(x, y, z, VoxelMaterial.ROCK);
+    }
+  }
+  return grid;
+}
+
+/** Height of `pos` above the ground directly under it. */
+function gapBelow(grid: VoxelGrid, pos: Vec3): number {
+  return pos.y - (grid.floorBelow(pos.x, pos.y, pos.z) + 1);
+}
+
+function run(grid: VoxelGrid, proj: ProjectileState, seconds: number, each?: () => void): void {
+  for (let i = 0; i < Math.round(seconds / FIXED_DT); i++) {
+    stepProjectile(grid, [], proj, NO_WIND, WATER_LEVEL, FIXED_DT);
+    each?.();
+  }
+}
+
+/** Drops a grenade from rest 0.5 above ground height `groundY` at (x, z) and lets it settle for 3 s. */
+function dropGently(grid: VoxelGrid, x: number, groundY: number, z: number): ProjectileState {
+  const proj = grenade({ x, y: groundY + 0.5, z }, { x: 0, y: 0, z: 0 }, 10);
+  run(grid, proj, 3);
+  return proj;
+}
+
 function grenade(pos: Vec3, vel: Vec3, fuse = 5): ProjectileState {
   const def = WEAPONS.grenade;
   return {
@@ -163,4 +193,94 @@ describe('slope-aware bounces and rolling grenades', () => {
     expect(rolledTicks).toBeGreaterThan(30);
     expect(proj.pos.x - 4.5).toBeGreaterThan(5);
   });
+});
+
+describe('rolling grenades follow the ground', () => {
+  const carvings: Array<[string, (grid: VoxelGrid, at: Vec3) => void]> = [
+    ['its contact block removed', (grid, at) => grid.set(at.x, 9, at.z, VoxelMaterial.AIR)],
+    [
+      'a wide 1-deep dig',
+      (grid) => {
+        for (let x = 10; x <= 40; x++) for (let z = 6; z <= 26; z++) grid.set(x, 9, z, VoxelMaterial.AIR);
+      },
+    ],
+    ['an r=2.6 crater 1 blocks away', (grid, at) => grid.carveCrater({ x: at.x + 1, y: 10, z: at.z }, 2.6)],
+    ['an r=2.6 crater 1.5 blocks away', (grid, at) => grid.carveCrater({ x: at.x + 1.5, y: 10, z: at.z }, 2.6)],
+    ['an r=2.6 crater 2 blocks away', (grid, at) => grid.carveCrater({ x: at.x + 2, y: 10, z: at.z }, 2.6)],
+  ];
+  for (const [label, carve] of carvings) {
+    it(`falls onto the new floor within 1 s after ${label}`, () => {
+      const grid = columns(false, () => 9);
+      const proj = dropGently(grid, 20.5, 10, 16.5);
+      expect(proj.rolling).toBe(true);
+      expect(gapBelow(grid, proj.pos)).toBeLessThanOrEqual(0.1);
+
+      carve(grid, { ...proj.pos });
+      expect(gapBelow(grid, proj.pos)).toBeGreaterThan(1);
+      let landed = false;
+      run(grid, proj, 1, () => {
+        if (gapBelow(grid, proj.pos) <= 0.1) landed = true;
+      });
+      expect(landed).toBe(true);
+      run(grid, proj, 3);
+      expect(gapBelow(grid, proj.pos)).toBeLessThanOrEqual(0.1);
+    });
+  }
+
+  for (const strip of [false, true]) {
+    const view = strip ? 'strip' : '3D';
+    it(`rests on the lower floor after rolling off a 1-block step (${view})`, () => {
+      const grid = columns(strip, (x) => (x < 30 ? 10 : 9));
+      const z = strip ? grid.planeZ : 16.5;
+      const proj = grenade({ x: 28.5, y: 11.08, z }, { x: 6, y: 0, z: 0 }, 10);
+      run(grid, proj, 3);
+      expect(proj.pos.x).toBeGreaterThan(30);
+      expect(gapBelow(grid, proj.pos)).toBeLessThanOrEqual(0.1);
+      expect(speedOf(proj.vel)).toBeLessThan(0.5);
+    });
+  }
+});
+
+describe('grenades rest by walls and on ledges', () => {
+  for (const strip of [false, true]) {
+    const view = strip ? 'strip' : '3D';
+
+    it(`rests where dropped at a wall foot (${view})`, () => {
+      const grid = columns(strip, (x) => (x >= 40 ? 25 : 9));
+      const z = strip ? grid.planeZ : 16.5;
+      for (const d of [0.2, 0.5, 1.0]) {
+        const proj = dropGently(grid, 40 - d, 10, z);
+        expect(Math.abs(proj.pos.x - (40 - d))).toBeLessThanOrEqual(0.6);
+        expect(Math.abs(proj.pos.z - z)).toBeLessThanOrEqual(0.6);
+      }
+    });
+
+    it(`stays on a 5-high plateau when dropped near its edge (${view})`, () => {
+      const grid = columns(strip, (x) => (x < 30 ? 14 : 9));
+      const z = strip ? grid.planeZ : 16.5;
+      for (const d of [0.5, 1.0]) {
+        const proj = dropGently(grid, 30 - d, 15, z);
+        expect(proj.pos.x).toBeLessThan(30);
+        expect(proj.pos.y).toBeGreaterThan(15);
+      }
+    });
+
+    it(`settles in a 1-wide pit beside a 1-block riser instead of pressing into it (${view})`, () => {
+      // Ground reads as a slope down into the riser at x = 42; found by fuzzing the spire strips.
+      const top = (x: number) => (x <= 38 ? 21 : x <= 40 ? 20 : x === 41 ? 19 : x === 42 ? 20 : 25);
+      const grid = columns(strip, top);
+      const proj = dropGently(grid, 41.5, 20, strip ? grid.planeZ : 16.5);
+      expect(speedOf(proj.vel)).toBeLessThan(1);
+      expect(Math.floor(proj.pos.x)).toBe(41);
+    });
+
+    it(`stays on a 3-wide pillar when dropped 0.5 off-centre (${view})`, () => {
+      const onPillar = (x: number, z: number) => x >= 30 && x <= 32 && (strip || (z >= 15 && z <= 17));
+      const grid = columns(strip, (x, z) => (onPillar(x, z) ? 20 : 9));
+      const z = strip ? grid.planeZ : 16.5;
+      const proj = dropGently(grid, 32, 21, z);
+      expect(onPillar(Math.floor(proj.pos.x), Math.floor(proj.pos.z))).toBe(true);
+      expect(proj.pos.y).toBeGreaterThan(21);
+    });
+  }
 });

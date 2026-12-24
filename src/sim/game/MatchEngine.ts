@@ -337,6 +337,8 @@ export class MatchEngine implements MatchView {
   activeTeamIndex = 0;
   activeUnitId: string | null = null;
   selectedWeapon: WeaponId = 'bazooka';
+  /** Each team's weapon when its last turn ended, so one team's pick never carries to another. */
+  private readonly lastWeaponByTeam = new Map<number, WeaponId>();
   fuseSeconds: number = WEAPONS.grenade.defaultFuse;
   turnTimer: number;
   retreatTimer = 0;
@@ -1061,10 +1063,6 @@ export class MatchEngine implements MatchView {
       this.turnTimer = this.config.turnSeconds;
       this.shotgunShotsLeft = WEAPONS.shotgun.shotsPerTurn;
       this.shotgunPendingSecondShot = false;
-      const team = this.teams[this.activeTeamIndex];
-      if (team && team.ammo[this.selectedWeapon] <= 0) {
-        this.selectedWeapon = 'bazooka';
-      }
     }
   }
 
@@ -1086,6 +1084,7 @@ export class MatchEngine implements MatchView {
 
   private enterTurnEnd(): void {
     this.phase = 'TURN_END';
+    this.lastWeaponByTeam.set(this.activeTeamIndex, this.selectedWeapon);
     // Fog on: fixed length every turn so timing never reveals a hidden death.
     this.phaseTimer = this.config.fogOfWar ? DEATH_ANIM_SECONDS : TURN_END_DURATION;
     this.isCharging = false;
@@ -4137,6 +4136,8 @@ export class MatchEngine implements MatchView {
     this.turnCount++;
     this.rollWind();
     this.activeUnitId = this.pickNextAliveUnit(this.activeTeamIndex);
+    const last = this.lastWeaponByTeam.get(this.activeTeamIndex) ?? 'bazooka';
+    this.selectedWeapon = this.teams[this.activeTeamIndex]?.ammo[last] > 0 ? last : 'bazooka';
     this.activeUnitDamagedThisTurn = false;
 
     if (

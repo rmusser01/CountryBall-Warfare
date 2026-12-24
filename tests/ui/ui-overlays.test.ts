@@ -1425,6 +1425,16 @@ describe('UI Overlays (Task 10)', () => {
         expect(down.angle.textContent).toBe('-10°');
       });
 
+      it('hides the angle while a placement weapon is selected, shows it for the bazooka', () => {
+        const pick = (w: string) =>
+          aimHud('tabletop', (e) => {
+            e.getActiveUnit()!.aimPitch = 0.3;
+            e.selectedWeapon = w as never;
+          }).angle;
+        expect(pick('airstrike').style.display).toBe('none');
+        expect(pick('bazooka').style.display).not.toBe('none');
+      });
+
       it('hides the angle while the turn is not the local player acting', () => {
         const r = aimHud('tabletop', (e) => {
           (e as unknown as { phase: string }).phase = 'RESOLVING';

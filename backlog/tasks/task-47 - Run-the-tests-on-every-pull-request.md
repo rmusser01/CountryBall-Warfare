@@ -1,7 +1,7 @@
 ---
 id: TASK-47
 title: Run the tests on every pull request
-status: To Do
+status: In Progress
 created_date: 2026-12-24 13:56
 labels:
 - tidy
@@ -18,12 +18,18 @@ Pull requests run no automatic checks. The default test limit is also 5 seconds,
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 A GitHub workflow runs the typecheck, tests and build on each pull request
-- [ ] #2 The default test limit is raised in vite.config.ts, and npm test passes on a busy machine
+- [x] #2 The default test limit is raised in vite.config.ts, and npm test passes on a busy machine
 <!-- AC:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
+Workflow is `.github/workflows/ci.yml` (PR 30). A longer default alone was not enough:
+- per-test timeouts below the default override it, so they are removed
+- speed budgets use `cpuMs()` from `tests/cpu-time.ts`; a 300 ms busy loop got 17.5 ms of CPU on a loaded machine
+- `tests/setup.ts` yields after each test, or vitest fails the run with `Timeout calling "onTaskUpdate"`
+
+`npm test` passed 1447/1447 on 2026-12-24 at load average 124-150 on 18 cores.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

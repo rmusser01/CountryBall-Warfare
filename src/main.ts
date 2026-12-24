@@ -3462,6 +3462,7 @@ function bootstrap(): void {
     sound.unlock();
     pointerOverCanvas = true;
     lastPointerClient = { x: e.clientX, y: e.clientY };
+    if (appMode !== 'editor') pointerOverCanvas = e.target === diorama.canvas;
 
     if (appMode === 'editor' && editorSession) {
       if (

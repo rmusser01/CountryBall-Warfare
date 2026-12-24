@@ -1285,7 +1285,8 @@ export class MatchHud {
 
     // Last-shot power mark: only visible with the meter, so it shows on the local player's turn.
     const lastShot = activeUnit?.lastShotPower;
-    this.chargeMarkEl.style.display = lastShot === undefined ? 'none' : '';
+    const chargeMode = localControlsTurn && activeTool?.kind !== 'jetpack' && activeTool?.kind !== 'blowtorch' && activeTool?.kind !== 'drill';
+    this.chargeMarkEl.style.display = lastShot === undefined || !chargeMode ? 'none' : '';
     if (lastShot !== undefined) this.chargeMarkEl.style.left = `${Math.round(clamp(lastShot, 0, 1) * 100)}%`;
 
     // Aim angle (pitch, up positive) for the local player while acting, in every camera mode

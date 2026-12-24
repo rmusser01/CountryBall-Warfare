@@ -1441,6 +1441,19 @@ describe('UI Overlays (Task 10)', () => {
         expect(aimHud('tabletop').mark.style.display).toBe('none');
       });
 
+      it('hides the mark on the fuel and dig meters', () => {
+        for (const tool of [
+          { kind: 'jetpack', fuel: 3, maxFuel: 6, thrusting: false },
+          { kind: 'drill', timeLeft: 2, maxTime: 4 },
+        ]) {
+          const r = aimHud('tabletop', (e) => {
+            e.getActiveUnit()!.lastShotPower = 0.6;
+            (e as unknown as { activeTool: object }).activeTool = tool;
+          });
+          expect(r.mark.style.display).toBe('none');
+        }
+      });
+
       it('side-view compass: opposite winds give arrows 180 degrees apart', () => {
         const rot = (x: number) => {
           const parent = new FakeElement('div');

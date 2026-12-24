@@ -579,6 +579,7 @@ export class EditorRenderer {
     validate: (pin: CustomSpawnPin) => SpawnPinStatus,
     hoveredPinId: string | null,
     time: number,
+    eye?: { x: number; y: number; z: number },
   ): void {
     if (this.disposed) return;
 
@@ -596,6 +597,9 @@ export class EditorRenderer {
       }
 
       visual.root.position.set(pin.x, pin.y, pin.z);
+      // Grow with distance so a pin stays readable over the whole board
+      const away = eye ? Math.hypot(eye.x - pin.x, eye.y - pin.y, eye.z - pin.z) : 0;
+      visual.root.scale.setScalar(Math.min(4, Math.max(1, away / 80)));
 
       const status = validate(pin);
       const isInvalid = status !== 'valid';

@@ -677,6 +677,20 @@ export class EditorOverlay {
 
     this.spawnTeamGroupEl.appendChild(spawnTeamLabel);
     this.spawnTeamGroupEl.appendChild(spawnTeamPills);
+
+    // Spawn Pins List
+    const spawnSec = document.createElement('div');
+    spawnSec.className = 'editor-rail-section editor-spawn-section';
+    this.spawnListHeadingEl = document.createElement('span');
+    this.spawnListHeadingEl.className = 'editor-section-label';
+    this.spawnListHeadingEl.textContent = 'Spawn Pins (0)';
+
+    this.spawnListEl = document.createElement('div');
+    this.spawnListEl.className = 'editor-spawn-list';
+
+    spawnSec.appendChild(this.spawnListHeadingEl);
+    spawnSec.appendChild(this.spawnListEl);
+    this.spawnTeamGroupEl.appendChild(spawnSec);
     rail.appendChild(this.spawnTeamGroupEl);
 
     // Contextual Fort Authoring Panel (shown when tool is fort_keep | fort_slot | fort_bridge)
@@ -1053,20 +1067,6 @@ export class EditorOverlay {
 
     tmplSec.appendChild(fortStarterWrap);
     this.rightBodyEl.appendChild(tmplSec);
-
-    // Spawn Pins List
-    const spawnSec = document.createElement('div');
-    spawnSec.className = 'editor-rail-section editor-spawn-section';
-    this.spawnListHeadingEl = document.createElement('span');
-    this.spawnListHeadingEl.className = 'editor-section-label';
-    this.spawnListHeadingEl.textContent = 'Spawn Pins (0)';
-
-    this.spawnListEl = document.createElement('div');
-    this.spawnListEl.className = 'editor-spawn-list';
-
-    spawnSec.appendChild(this.spawnListHeadingEl);
-    spawnSec.appendChild(this.spawnListEl);
-    this.rightBodyEl.appendChild(spawnSec);
 
     this.rightPanelEl.appendChild(this.rightBodyEl);
     return this.rightPanelEl;

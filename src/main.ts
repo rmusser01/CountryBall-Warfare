@@ -2158,6 +2158,7 @@ function bootstrap(): void {
       (pin) => activeEditor.validateSpawnPin(pin),
       null,
       elapsedTime,
+      diorama.camera.position,
     );
     editorRenderer.syncFortMarkers(
       activeEditor.fortSlots,
@@ -4956,6 +4957,7 @@ function bootstrap(): void {
         (pin) => sessionRef.validateSpawnPin(pin),
         hoveredPin?.id ?? null,
         elapsedTime,
+        diorama.camera.position,
       );
       editorRenderer.syncFortMarkers(
         sessionRef.fortSlots,

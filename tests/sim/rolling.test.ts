@@ -1,0 +1,166 @@
+import { describe, it, expect } from 'vitest';
+import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
+import { FIXED_DT, VoxelMaterial, type ProjectileState, type Vec3 } from '../../src/sim/game/Types';
+import { GRAVITY, stepProjectile } from '../../src/sim/physics/PhysicsStepper';
+import { WEAPONS } from '../../src/sim/game/Weapons';
+
+/**
+ * Where the flat-ground throw below came to rest before slope-aware bounces and rolling
+ * (measured on 1d65649: x = 31.8855 after the 5 s fuse).
+ */
+const BASELINE_REST_X = 31.89;
+const WATER_LEVEL = 2;
+const NO_WIND = { x: 0, z: 0 };
+
+function fill(grid: VoxelGrid, x: number, y0: number, y1: number): void {
+  for (let z = 0; z < grid.sizeZ; z++) {
+    for (let y = y0; y <= y1; y++) grid.set(x, y, z, VoxelMaterial.ROCK);
+  }
+}
+
+/** A 1:k staircase falling toward +x: column x is solid up to `stairTop(x, k)`. */
+function stairTop(x: number, k: number): number {
+  return Math.max(4, 56 - Math.floor(x / k));
+}
+
+function staircase(k: number, strip = false): VoxelGrid {
+  const grid = strip ? new VoxelGrid(96, 64, 8, { strip: true }) : new VoxelGrid(96, 64, 32);
+  for (let x = 0; x < grid.sizeX; x++) fill(grid, x, 0, stairTop(x, k));
+  return grid;
+}
+
+/** Flat floor (solid y ≤ 9), optionally with a wall (x ≥ 40, y 10..25) standing on it. */
+function floor(withWall: boolean): VoxelGrid {
+  const grid = new VoxelGrid(64, 32, 32);
+  for (let x = 0; x < 64; x++) fill(grid, x, 0, withWall && x >= 40 ? 25 : 9);
+  return grid;
+}
+
+function grenade(pos: Vec3, vel: Vec3, fuse = 5): ProjectileState {
+  const def = WEAPONS.grenade;
+  return {
+    id: 'g',
+    weaponId: 'grenade',
+    ownerId: 'nobody',
+    pos,
+    vel,
+    fuse,
+    age: 1,
+    bounces: def.bounces,
+    bounceRestitution: def.bounceRestitution,
+    windFactor: def.windFactor,
+    blastRadius: def.blastRadius,
+    maxDamage: def.maxDamage,
+    knockbackStrength: def.knockbackStrength,
+  };
+}
+
+/** A grenade's launch velocity at `pitchDeg` and `power` (0..1 charge), heading `yawDeg` off +x. */
+function launchVel(pitchDeg: number, power: number, yawDeg = 0): Vec3 {
+  const def = WEAPONS.grenade;
+  const speed = def.minSpeed + (def.maxSpeed - def.minSpeed) * power;
+  const p = (pitchDeg * Math.PI) / 180;
+  const y = (yawDeg * Math.PI) / 180;
+  return {
+    x: Math.cos(p) * Math.cos(y) * speed,
+    y: Math.sin(p) * speed,
+    z: Math.cos(p) * Math.sin(y) * speed,
+  };
+}
+
+function speedOf(v: Vec3): number {
+  return Math.hypot(v.x, v.y, v.z);
+}
+
+/** Releases a grenade at rest 1 block above the staircase and returns it after `seconds`. */
+function rollDown(grid: VoxelGrid, k: number, seconds: number): ProjectileState {
+  const x0 = 4.5;
+  const proj = grenade({ x: x0, y: stairTop(x0, k) + 2, z: grid.strip ? grid.planeZ : 16.5 }, { x: 0, y: 0, z: 0 }, 10);
+  const ticks = Math.round(seconds / FIXED_DT);
+  for (let i = 0; i < ticks; i++) stepProjectile(grid, [], proj, NO_WIND, WATER_LEVEL, FIXED_DT);
+  return proj;
+}
+
+describe('slope-aware bounces and rolling grenades', () => {
+  it('rolls further down steeper staircases: d(1:1) > d(1:2) > d(1:3) > 0 after 2 s', () => {
+    const d = [1, 2, 3].map((k) => rollDown(staircase(k), k, 2).pos.x - 4.5);
+    expect(d[0]).toBeGreaterThan(d[1]);
+    expect(d[1]).toBeGreaterThan(d[2]);
+    expect(d[2]).toBeGreaterThan(0);
+  });
+
+  it('rests within 1.5 blocks of the old flat-ground spot (20 deg, 40% power, fuse 5)', () => {
+    const grid = floor(false);
+    const proj = grenade({ x: 4.5, y: 11.5, z: 16.5 }, launchVel(20, 0.4));
+    for (let i = 0; i < Math.round(5 / FIXED_DT); i++) {
+      stepProjectile(grid, [], proj, NO_WIND, WATER_LEVEL, FIXED_DT);
+    }
+    expect(Math.abs(proj.pos.x - BASELINE_REST_X)).toBeLessThanOrEqual(1.5);
+    expect(speedOf(proj.vel)).toBeLessThan(0.5);
+  });
+
+  it('never boomerangs, sinks or sticks in an inside corner, from 12 angles', () => {
+    const grid = floor(true);
+    for (let i = 0; i < 12; i++) {
+      const pitch = -40 + i * 10;
+      const yaw = i % 2 === 0 ? 15 : -15;
+      const proj = grenade({ x: 30.5, y: 12.5, z: 16.5 }, launchVel(pitch, 0.4, yaw));
+      let anchor = { ...proj.pos };
+      let movingSince = 0;
+      for (let t = 0; t < Math.round(5 / FIXED_DT); t++) {
+        const res = stepProjectile(grid, [], proj, NO_WIND, WATER_LEVEL, FIXED_DT);
+        if (res.bounced) {
+          const f = res.normal!;
+          expect(proj.vel.x * f.x + proj.vel.y * f.y + proj.vel.z * f.z).toBeGreaterThan(0);
+        }
+        expect(grid.isSolid(proj.pos.x, proj.pos.y, proj.pos.z)).toBe(false);
+        const moved = Math.hypot(proj.pos.x - anchor.x, proj.pos.y - anchor.y, proj.pos.z - anchor.z);
+        if (speedOf(proj.vel) <= 1 || moved >= 0.5) {
+          anchor = { ...proj.pos };
+          movingSince = t;
+        }
+        // Stuck: faster than 1 block/s for over 3 s without getting 0.5 blocks anywhere.
+        expect((t - movingSince) * FIXED_DT).toBeLessThanOrEqual(3);
+      }
+    }
+  });
+
+  it('emits no more bounces than real impacts while rolling down a 1:2 slope', () => {
+    const grid = staircase(2);
+    const proj = grenade({ x: 4.5, y: stairTop(4.5, 2) + 2, z: 16.5 }, { x: 0, y: 0, z: 0 }, 10);
+    let bounces = 0;
+    let impacts = 0;
+    let rolledTicks = 0;
+    for (let t = 0; t < Math.round(3 / FIXED_DT); t++) {
+      const before = { ...proj.vel };
+      const res = stepProjectile(grid, [], proj, NO_WIND, WATER_LEVEL, FIXED_DT);
+      if (res.bounced) bounces++;
+      if (proj.rolling) rolledTicks++;
+      // A real impact changes velocity by more than 1 block/s beyond what free flight would.
+      const dv = Math.hypot(
+        proj.vel.x - before.x,
+        proj.vel.y - (before.y - GRAVITY * FIXED_DT),
+        proj.vel.z - before.z,
+      );
+      if (dv > 1) impacts++;
+    }
+    expect(rolledTicks).toBeGreaterThan(60);
+    expect(bounces).toBeLessThanOrEqual(impacts);
+    expect(proj.pos.x - 4.5).toBeGreaterThan(10);
+  });
+
+  it('keeps rolling normals and velocity on the strip plane (z = 0)', () => {
+    const grid = staircase(2, true);
+    const proj = grenade({ x: 4.5, y: stairTop(4.5, 2) + 2, z: grid.planeZ }, { x: 0, y: 0, z: 0 }, 10);
+    let rolledTicks = 0;
+    for (let t = 0; t < Math.round(2 / FIXED_DT); t++) {
+      stepProjectile(grid, [], proj, NO_WIND, WATER_LEVEL, FIXED_DT);
+      if (proj.contactNormal) expect(Math.abs(proj.contactNormal.z)).toBeLessThan(1e-9);
+      if (proj.rolling) rolledTicks++;
+      expect(Math.abs(proj.vel.z)).toBeLessThan(1e-9);
+      expect(Math.abs(proj.pos.z - grid.planeZ)).toBeLessThan(1e-9);
+    }
+    expect(rolledTicks).toBeGreaterThan(30);
+    expect(proj.pos.x - 4.5).toBeGreaterThan(5);
+  });
+});

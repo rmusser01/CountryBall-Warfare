@@ -548,6 +548,12 @@ export interface ProjectileState {
   age: number;
   bounces: boolean;
   bounceRestitution?: number;
+  /** A bouncing projectile resting or rolling on the ground rather than in flight. */
+  rolling?: boolean;
+  /** Grid index of the block last touched while rolling; `contactNormal` belongs to it. */
+  contactVoxel?: number;
+  /** Smoothed ground normal at `contactVoxel`, reused until the contact block changes. */
+  contactNormal?: Vec3;
   windFactor: number;
   blastRadius: number;
   maxDamage: number;

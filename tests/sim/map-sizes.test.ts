@@ -15,6 +15,7 @@ import { generateIsland } from '../../src/sim/voxel/IslandGenerator';
 import { createRng } from '../../src/sim/voxel/Prng';
 import { findSpawnPoints } from '../../src/sim/voxel/SpawnValidator';
 import { VoxelGrid, hasRoofOverhead } from '../../src/sim/voxel/VoxelGrid';
+import { cpuMs } from '../cpu-time';
 
 function makeConfig(mapSize?: MapSizeId): MatchConfig {
   return {
@@ -57,14 +58,14 @@ describe('Dynamic multi-size maps', () => {
 
     // 1. Procedural fjord_strait on Large 256x80x256
     const procGrid = new VoxelGrid(p.sizeX, p.sizeY, p.sizeZ);
-    const t0 = performance.now();
+    const t0 = cpuMs();
     generateIsland(procGrid, {
       seed: 'large-perf',
       preset: 'fjord_strait',
       biome: 'alpine',
       waterLevel: p.initialWaterLevel,
     });
-    const procElapsedMs = performance.now() - t0;
+    const procElapsedMs = cpuMs() - t0;
     expect(procElapsedMs).toBeLessThan(1000);
 
     // Border must be submerged below waterLevel
@@ -98,7 +99,7 @@ describe('Dynamic multi-size maps', () => {
 
     // 2. 4-country joined mix on Large 256x80x256
     const countryGrid = new VoxelGrid(p.sizeX, p.sizeY, p.sizeZ);
-    const t1 = performance.now();
+    const t1 = cpuMs();
     const countryRes = generateIsland(countryGrid, {
       seed: 'large-country-perf',
       preset: 'country',
@@ -109,7 +110,7 @@ describe('Dynamic multi-size maps', () => {
         countries: ['italy', 'japan', 'uk', 'france'],
       },
     });
-    const countryElapsedMs = performance.now() - t1;
+    const countryElapsedMs = cpuMs() - t1;
     expect(countryElapsedMs).toBeLessThan(1000);
     expect(countryRes.countryOwnerMask).not.toBeNull();
 

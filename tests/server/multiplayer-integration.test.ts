@@ -495,7 +495,7 @@ describe('Authoritative Multiplayer Server Integration', () => {
     expect(hostInit.config.teams[2].isCpu).toBe(true);
     expect(hostInit.config.teams[3].isCpu).toBe(true);
     expect(hostInit.terrain.kind).toBe('procedural');
-  }, 15_000);
+  });
 
   it('2. Real multi-turn combat over WebSocket: Player 1 aims/charges/fires Bazooka -> matching voxelDeltas & EXPLOSION -> turn hands off to Player 2 -> Player 2 fires cleanly', async () => {
     const srv = await startServer();
@@ -666,7 +666,7 @@ describe('Authoritative Multiplayer Server Integration', () => {
     ]);
 
     expect(p1P2Exp.voxelDeltas).toEqual(p2P2Exp.voxelDeltas);
-  }, 25_000);
+  });
 
   /** Player 1 charges a bazooka to the cap (server charge exactly 1), releases, and returns the shot's charge ratio. */
   async function shootAtFullCharge(opts: {
@@ -728,7 +728,7 @@ describe('Authoritative Multiplayer Server Integration', () => {
   it('15a. a release report within the window sets the shot power; a stale report never reaches a later shot', async () => {
     expect(await shootAtFullCharge({ releaseCharge: 0.95 })).toBeCloseTo(0.95, 2);
     expect(await shootAtFullCharge({ staleReport: 0.95 })).toBeCloseTo(1, 2);
-  }, 40_000);
+  });
 
   it('3. Wire-level Fog of War leak test: hidden Player 2 unit, holy_grenade selection, and JUMP event NEVER appear in Player 1 raw WS JSON', async () => {
     const srv = await startServer();
@@ -846,7 +846,7 @@ describe('Authoritative Multiplayer Server Integration', () => {
     expect(p1Latest?.selectedWeapon).toBe('bazooka');
     expect(p1Latest?.teams[1]?.ammo).toEqual({});
     expect(p1Latest?.units.every((u) => u.teamIndex === 0)).toBe(true);
-  }, 20_000);
+  });
 
   it('4. Custom .cbmap upload & sync: room_state carries only customMapSummary (no raw voxels) and Guest match_init decodes to bit-identical VoxelGrid', async () => {
     const srv = await startServer();
@@ -921,7 +921,7 @@ describe('Authoritative Multiplayer Server Integration', () => {
     const decoded = decodeVoxelsRle(rleBytes!, expectedLen);
     expect(decoded).not.toBeNull();
     expect(Buffer.compare(Buffer.from(decoded!), Buffer.from(uploadedGrid.rawData()))).toBe(0);
-  }, 15_000);
+  });
 
   it('5a. Unexpected mid-match drop cancels charge, caps turnTimer <= 10, starts grace; reconnect within grace restores RLE terrain (with crater) & state', async () => {
     const srv = await startServer({ graceMs: 3_000 });
@@ -1088,7 +1088,7 @@ describe('Authoritative Multiplayer Server Integration', () => {
       p1IdxBeforeRejoin,
     );
     expect(restoredRoom.players.find((p) => p.playerId === s2.playerId)?.cpuTakeover).toBe(false);
-  }, 25_000);
+  });
 
   it('5b. Grace expiry flips team to Normal CPU & migrates Host; mid-turn reconnect sets pendingHumanReclaim and reclaims cleanly at TURN_END', async () => {
     const srv = await startServer({ graceMs: 250 });
@@ -1194,7 +1194,7 @@ describe('Authoritative Multiplayer Server Integration', () => {
       Extract<ServerMessage, { type: 'match_tick' }>
     >((m) => m.type === 'match_tick' && m.snapshot.teams[0]?.isCpu === false, 5_000);
     expect(humanRestoredTick.snapshot.teams[0].isCpu).toBe(false);
-  }, 25_000);
+  });
 
   it('5c. Intentional leave_room immediately hands team to Normal CPU without waiting for grace timeout', async () => {
     const srv = await startServer({ graceMs: 60_000 });
@@ -1233,7 +1233,7 @@ describe('Authoritative Multiplayer Server Integration', () => {
     const elapsed = Date.now() - t0;
     expect(cpuTick.snapshot.teams[1].isCpu).toBe(true);
     expect(elapsed).toBeLessThan(3_000); // Well below 60_000ms graceMs!
-  }, 15_000);
+  });
 
   it('6. MATCH_OVER full Fog reveal + Host rematch back to LOBBY + static HTTP traversal returns 404', async () => {
     // Prepare a temp distDir with an index.html and a disallowed .env file
@@ -1351,7 +1351,7 @@ describe('Authoritative Multiplayer Server Integration', () => {
     expect(p1Lobby.players).toHaveLength(2);
     expect(p2Lobby.players).toHaveLength(2);
     expect(p1Lobby.players.every((p) => p.connected && !p.ready)).toBe(true);
-  }, 20_000);
+  });
 
   it('7. Caps, rate limits, ping/pong, invalid token, empty lobby eviction, and all-offline grace expiry cleanup', async () => {
     const srv = await startServer({
@@ -1432,7 +1432,7 @@ describe('Authoritative Multiplayer Server Integration', () => {
     c3.terminate();
     await new Promise((r) => setTimeout(r, 300));
     expect(srv.roomManager.getRoomCount()).toBe(0);
-  }, 15_000);
+  });
 
   it('8a. Opponent reconnect while active player is charging does NOT prematurely release active player weapon', async () => {
     const srv = await startServer({ graceMs: 5_000 });
@@ -1551,7 +1551,7 @@ describe('Authoritative Multiplayer Server Integration', () => {
       p1IdxBeforeRelease,
     );
     expect(firedTick.events.some((e) => e.type === 'WEAPON_FIRED')).toBe(true);
-  }, 15_000);
+  });
 
   it('8b. Reconnecting during MATCH_OVER does NOT cancel finishedRoomTimer eviction', async () => {
     const srv = await startServer({ finishedRoomMs: 400 });
@@ -1625,7 +1625,7 @@ describe('Authoritative Multiplayer Server Integration', () => {
     // finishedRoomTimer (400ms) must STILL evict the room!
     await new Promise((r) => setTimeout(r, 550));
     expect(srv.roomManager.getRoomCount()).toBe(0);
-  }, 15_000);
+  });
 
   // ---- Side View online ----
   type RoomStateMsg = Extract<ServerMessage, { type: 'room_state' }>;
@@ -1757,7 +1757,7 @@ describe('Authoritative Multiplayer Server Integration', () => {
     expect(steel(re.grid)).toBe(steel(pristine.grid));
     expect(steel(re.grid)).toBeGreaterThan(0);
     expect(sameGrid(re.grid.rawData(), room.engine.grid.rawData())).toBe(true);
-  }, 60_000);
+  });
 
   it('10. Switching to Side View turns fog off and clears a custom map; custom maps are refused in Side View', async () => {
     const srv = await startServer();
@@ -1807,7 +1807,7 @@ describe('Authoritative Multiplayer Server Integration', () => {
       before,
     );
     expect(startErr.code).toBe('INVALID_CONFIG');
-  }, 20_000);
+  });
 
   it('11. Fog-on Side View: the snapshot hides out-of-range enemies while every ball is still named', async () => {
     const srv = await startServer();
@@ -1830,5 +1830,5 @@ describe('Authoritative Multiplayer Server Integration', () => {
     }
     const roster = p1.latestRoomState()!.teamSlots.map((t) => t.ballNames);
     expect(roster).toEqual([['Alpha1', 'Alpha2'], ['Bravo1', 'Bravo2']]);
-  }, 20_000);
+  });
 });

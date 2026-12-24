@@ -40,5 +40,9 @@ export default defineConfig(({ command }) => ({
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts'],
+    // Simulation tests take seconds each and several times longer on a busy machine or CI runner.
+    testTimeout: 180_000,
+    hookTimeout: 180_000,
+    setupFiles: ['tests/setup.ts'],
   },
 }));

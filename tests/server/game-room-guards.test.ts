@@ -4,6 +4,7 @@ import { GameRoom } from '../../server/GameRoom';
 import { parseServerMessage, type ServerMessage } from '../../src/net/Protocol';
 import { serializeCustomMap } from '../../src/sim/editor/CustomMapFormat';
 import { DEFAULT_ISLAND_PRESET, VoxelMaterial, type FortSlotDef } from '../../src/sim/game/Types';
+import { WEAPONS } from '../../src/sim/game/Weapons';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 
 class FakeServerSocket {
@@ -187,6 +188,56 @@ describe('GameRoom final-fix guards', () => {
     expect(cleared.configSummary.countryMap).toEqual({ layout: 'single', countries: ['japan'] });
 
     room.close();
+  });
+
+  it('a release report is not lost when another input arrives before the next tick', () => {
+    const room = new GameRoom({ roomCode: 'CD45EG' });
+    const hostId = room.addHostPlayer(new FakeServerSocket().asWs(), 'Host');
+    room.handleMessage(hostId, {
+      type: 'update_room_config',
+      teamSlots: [{ kind: 'human' }, { kind: 'cpu', cpuDifficulty: 'normal' }],
+    });
+    room.handleMessage(hostId, { type: 'start_match' });
+    const internal = room as unknown as { stepSimulationOnce: () => void };
+    const engine = (
+      room as unknown as {
+        engine: {
+          phase: string;
+          chargeRatio: number;
+          projectiles: { vel: { x: number; y: number; z: number } }[];
+        };
+      }
+    ).engine;
+    for (let i = 0; i < 120 && engine.phase !== 'ACTING'; i++) internal.stepSimulationOnce();
+    expect(engine.phase).toBe('ACTING');
+
+    room.handleMessage(hostId, { type: 'action', kind: 'select_weapon', weaponId: 'bazooka' });
+    const input = (seq: number, fire: boolean, extra: { releaseCharge?: number } = {}) =>
+      room.handleMessage(hostId, {
+        type: 'input',
+        seq,
+        moveX: 0,
+        moveZ: 0,
+        jumpPressed: false,
+        jumpHeld: false,
+        firePressed: fire,
+        fireHeld: fire,
+        aimMode: 'absolute',
+        aimYaw: 0,
+        aimPitch: 0,
+        ...extra,
+      });
+    input(1, true);
+    for (let i = 0; i < 30; i++) internal.stepSimulationOnce();
+    const report = engine.chargeRatio + 0.02;
+    input(2, false, { releaseCharge: report });
+    input(3, false); // no report: must not wipe the latched one
+    internal.stepSimulationOnce();
+
+    const v = engine.projectiles[0].vel;
+    const def = WEAPONS.bazooka;
+    const ratio = (Math.hypot(v.x, v.y, v.z) - def.minSpeed) / (def.maxSpeed - def.minSpeed);
+    expect(ratio).toBeCloseTo(report, 3);
   });
 
   it('applies absolute aim once (allowing walk-heading to turn smoothly) and drops duplicate seq <= lastSeq', () => {

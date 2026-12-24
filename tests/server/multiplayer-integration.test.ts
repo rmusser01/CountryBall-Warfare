@@ -727,7 +727,7 @@ describe('Authoritative Multiplayer Server Integration', () => {
 
   it('15a. a release report within the window sets the shot power; a stale report never reaches a later shot', async () => {
     expect(await shootAtFullCharge({ releaseCharge: 0.95 })).toBeCloseTo(0.95, 2);
-    expect(await shootAtFullCharge({ staleReport: 0.5 })).toBeCloseTo(1, 2);
+    expect(await shootAtFullCharge({ staleReport: 0.95 })).toBeCloseTo(1, 2);
   }, 40_000);
 
   it('3. Wire-level Fog of War leak test: hidden Player 2 unit, holy_grenade selection, and JUMP event NEVER appear in Player 1 raw WS JSON', async () => {

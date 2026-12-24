@@ -40,6 +40,8 @@ import {
   TEAM_COLORS,
   UNIT_COLLISION_RADIUS,
   VoxelMaterial,
+  getBoardPreset,
+  type GameMode,
   getMapSizePreset,
   type BiomeId,
   type BridgeShape,
@@ -60,6 +62,7 @@ import { QUICK_BAR_WEAPONS, WEAPONS } from './sim/game/Weapons';
 import { raycastUnits, raycastVoxels } from './sim/physics/VoxelRaycast';
 import { countryMapKey, resolveCountryMap } from './sim/voxel/CountryShapes';
 import { generateFortArena } from './sim/voxel/FortMapGenerator';
+import { generateStrip, resolveStripStyle } from './sim/voxel/StripGenerator';
 import { generateIsland } from './sim/voxel/IslandGenerator';
 import { hasRoofOverhead, VoxelGrid } from './sim/voxel/VoxelGrid';
 import { CustomMapStore, generateMapId, slugifyMapName } from './storage/CustomMapStore';
@@ -681,8 +684,8 @@ function bootstrap(): void {
     deathAnims.clear();
   };
 
-  const ensureBoardSize = (mapSize?: MapSizeId, baseWaterLevel?: number) => {
-    const preset = getMapSizePreset(mapSize);
+  const ensureBoardSize = (mapSize?: MapSizeId, baseWaterLevel?: number, gameMode?: GameMode) => {
+    const preset = getBoardPreset(gameMode, mapSize);
     const targetWater = baseWaterLevel ?? preset.initialWaterLevel;
     const cur = diorama.getBoardSize();
     if (cur.sizeX !== preset.sizeX || cur.sizeY !== preset.sizeY || cur.sizeZ !== preset.sizeZ) {
@@ -809,6 +812,7 @@ function bootstrap(): void {
       gameMode: params.gameMode,
       fortTemplate: params.fortTemplate,
       teamCount: params.teamCount,
+      ...(params.stripStyle ? { stripStyle: params.stripStyle } : {}),
       ...(params.countryMap
         ? {
             countryMap: {
@@ -858,10 +862,20 @@ function bootstrap(): void {
       return;
     }
 
-    const preset = ensureBoardSize(params.mapSize);
+    const preset = ensureBoardSize(params.mapSize, undefined, params.gameMode);
     diorama.mesher.setBiome(params.biome);
     let waterLevel = preset.initialWaterLevel;
-    if (params.gameMode === 'forts') {
+    if (params.gameMode === 'side') {
+      // Same seed and resolved style as MatchEngine will use at match start.
+      previewGrid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ, { strip: true });
+      generateStrip(previewGrid, {
+        seed: params.seed,
+        style: resolveStripStyle(params.stripStyle, params.seed),
+        biome: params.biome,
+        waterLevel,
+      });
+      previewCountryOwnerMask = null;
+    } else if (params.gameMode === 'forts') {
       const teamCount = clamp(Math.round(params.teamCount || 2), 2, 4);
       const arena = generateFortArena(
         params.seed,
@@ -2232,9 +2246,9 @@ function bootstrap(): void {
     preloadTeamClips(safeConfig.teams);
 
     // Board & voxel grid handoff (custom map clone vs Forts arena vs zero-stutter Setup preview reuse)
-    const preset = ensureBoardSize(safeConfig.mapSize, safeConfig.customWaterLevel);
+    const preset = ensureBoardSize(safeConfig.mapSize, safeConfig.customWaterLevel, safeConfig.gameMode);
 
-    if (safeConfig.gameMode === 'forts' && !customGrid) {
+    if ((safeConfig.gameMode === 'forts' || safeConfig.gameMode === 'side') && !customGrid) {
       const localEngine = new MatchEngine(safeConfig);
       diorama.mesher.setBiome(safeConfig.biome);
       localEngine.grid.markAllDirty();
@@ -2245,9 +2259,10 @@ function bootstrap(): void {
         preset: safeConfig.preset,
         biome: safeConfig.biome,
         mapSize: preset.id,
-        gameMode: 'forts',
+        gameMode: safeConfig.gameMode,
         fortTemplate: safeConfig.fortTemplate ?? 'twin_citadels',
         teamCount: safeConfig.teams.length,
+        ...(safeConfig.stripStyle ? { stripStyle: safeConfig.stripStyle } : {}),
       };
       previewGridDirty = true;
       session = new LocalMatchSession(localEngine);

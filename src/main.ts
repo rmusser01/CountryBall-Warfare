@@ -799,7 +799,7 @@ function bootstrap(): void {
       hybridCamera.update(diorama.camera, null, editorSession.grid, 0);
       hybridCamera.setEditorFlyMode(true, editorSession.grid);
     } else {
-      hybridCamera.recenter(center);
+      hybridCamera.frameBoard(center, diorama.camera.aspect, diorama.camera.fov);
     }
   };
 
@@ -2135,10 +2135,10 @@ function bootstrap(): void {
     hybridCamera.setEditorFlyMode(false);
     hybridCamera.setMode('tabletop');
     hybridCamera.setMinDistance(EDITOR_MIN_CAMERA_DIST);
+    // Frame first: it raises the zoom limit a saved zoomed-out view needs
+    recenterEditorCamera(editorHomeTarget());
     if (editorReturnView?.session === activeEditor) {
       hybridCamera.setOrbitView(editorReturnView.view);
-    } else {
-      hybridCamera.recenter(editorHomeTarget());
     }
     editorReturnView = null;
 
@@ -3056,6 +3056,7 @@ function bootstrap(): void {
       diorama.mesher.setBiome(editorSession.biome);
       editorSession.grid.markAllDirty();
       diorama.mesher.syncDirtyChunks(editorSession.grid);
+      if (!editorCreativeFly) recenterEditorCamera(editorHomeTarget());
       editorOverlay.showToast(
         template === 'ocean'
           ? 'Applied Blank Ocean (Ctrl+Z to undo)'
@@ -3092,6 +3093,7 @@ function bootstrap(): void {
       diorama.mesher.setBiome(editorSession.biome);
       editorSession.grid.markAllDirty();
       diorama.mesher.syncDirtyChunks(editorSession.grid);
+      if (!editorCreativeFly) recenterEditorCamera(editorHomeTarget());
       const summary = formatMapSummary(preset, countryMap);
       editorOverlay.showToast(`Rolled ${summary} (Ctrl+Z to undo)`);
     },

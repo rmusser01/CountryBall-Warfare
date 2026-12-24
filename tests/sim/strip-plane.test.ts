@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DisasterSystem, EARTHQUAKE_JOLT_MIN } from '../../src/sim/game/DisasterSystem';
+import { HazardSystem } from '../../src/sim/game/HazardSystem';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import { holdOnPlane, planarDir, snapYawToPlane } from '../../src/sim/game/StripPlane';
 import {
@@ -58,6 +59,8 @@ function bodies(e: MatchEngine): [string, Body][] {
 /** Steps the engine, checking every moving body after every tick. Records the kinds seen. */
 class Run {
   readonly seen = new Set<string>();
+  /** Each projectile's velocity at the end of the tick it appeared. */
+  readonly launch = new Map<string, Vec3>();
   offPlane: string | null = null;
   private tick = 0;
   constructor(readonly e: MatchEngine) {}
@@ -68,6 +71,7 @@ class Run {
       this.e.step(input, FIXED_DT);
       this.e.drainEvents();
       this.tick++;
+      for (const p of this.e.projectiles) if (!this.launch.has(p.id)) this.launch.set(p.id, { ...p.vel });
       for (const [kind, b] of bodies(this.e)) {
         this.seen.add(kind);
         if (this.offPlane === null && (Math.abs(b.pos.z - planeZ) >= 1e-9 || Math.abs(b.vel.z) >= 1e-9)) {
@@ -146,8 +150,29 @@ describe('Side View holds everything on the centre plane', () => {
     expectOnPlane(new Run(sideEngine()).shoot('grenade').step(ticks(6)), 'grenade');
   });
 
-  it('cluster and its fragments', () => {
-    expectOnPlane(new Run(sideEngine()).shoot('cluster').step(ticks(8)), 'cluster', 'fragment');
+  it('cluster and its fragments, fanned along the strip', () => {
+    const r = new Run(sideEngine()).shoot('cluster').step(ticks(8));
+    expectOnPlane(r, 'cluster', 'fragment');
+    const vx = [...r.launch].filter(([id]) => id.startsWith('bomblet')).map(([, v]) => Math.abs(v.x));
+    expect(new Set(vx).size).toBeGreaterThanOrEqual(3);
+    expect(Math.min(...vx)).toBeLessThan(0.5 * Math.max(...vx));
+    // Slower than any all-±x launch (pitch ≤ 75°, speed ≥ 11): some fragment heads near the middle.
+    expect(Math.min(...vx)).toBeLessThan(Math.cos((75 * Math.PI) / 180) * 11);
+  });
+
+  it('a fire burst fans along the strip: each ember keeps its 3D x speed', () => {
+    const strip = sideEngine().grid;
+    const centre = { x: 40, y: 30, z: strip.planeZ + 1 };
+    const side = new HazardSystem();
+    side.spawnFireBurst(centre, 12, 0, createRng('fan'), strip);
+    const solid = new HazardSystem();
+    solid.spawnFireBurst(centre, 12, 0, createRng('fan'));
+    side.fireEmbers.forEach((e, i) => {
+      expect(e.vel.x).toBe(solid.fireEmbers[i].vel.x);
+      expect(Math.abs(e.vel.z)).toBeLessThan(1e-9);
+      expect(Math.abs(e.pos.z - strip.planeZ)).toBeLessThan(1e-9);
+    });
+    expect(new Set(side.fireEmbers.map((e) => Math.abs(e.vel.x))).size).toBeGreaterThan(1);
   });
 
   it('molotov and its embers', () => {

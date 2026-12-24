@@ -8,7 +8,7 @@ import {
 } from './Types';
 import { isOutOfBoard } from '../physics/PhysicsStepper';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
-import { holdOnPlane, planarDir } from './StripPlane';
+import { holdOnPlane } from './StripPlane';
 
 export type Rng = () => number;
 
@@ -108,7 +108,7 @@ export class HazardSystem {
 
   /**
    * Spawn a radial burst of burning fire embers, enforcing `MAX_ACTIVE_FIRE_EMBERS` via FIFO eviction.
-   * On a strip `grid` the burst spreads along ±x instead of a full circle.
+   * On a strip `grid` each ember keeps its 3D x speed and loses z, so the ring fans along the strip.
    */
   spawnFireBurst(center: Vec3, count: number, ownerTeamIndex: number, rng: Rng, grid?: VoxelGrid): void {
     const safeCount = Math.max(0, Math.floor(count));
@@ -122,18 +122,15 @@ export class HazardSystem {
       const horizSpeed = 4 + rng() * 7; // 4..11 v/s
       const vertSpeed = 4 + rng() * 5; // 4..9 v/s
       const life = FIRE_EMBER_LIFETIME + (rng() * 2 - 1) * EMBER_LIFETIME_JITTER; // 6.0 ± 0.35s
-      const ring = { x: Math.cos(angle), y: 0, z: Math.sin(angle) };
-      const h = grid ? planarDir(grid, ring) : ring;
+      const pos = { x: center.x, y: center.y, z: center.z };
+      const vel = { x: Math.cos(angle) * horizSpeed, y: vertSpeed, z: Math.sin(angle) * horizSpeed };
+      if (grid) holdOnPlane(grid, pos, vel);
 
       this.fireEmbers.push({
         id: `ember_${this.nextIdCounter++}`,
         ownerTeamIndex,
-        pos: { x: center.x, y: center.y, z: center.z },
-        vel: {
-          x: h.x * horizSpeed,
-          y: vertSpeed,
-          z: h.z * horizSpeed,
-        },
+        pos,
+        vel,
         life,
         maxLife: life,
         grounded: false,

@@ -693,6 +693,8 @@ export interface MatchConfig {
   customMapId?: string;
   customMapName?: string;
   turnSeconds: number;
+  /** Seconds to move after attacking; absent or 0 is off. */
+  retreatSeconds?: number;
   suddenDeathRound: number;
   suddenDeathOneHp: boolean;
   crateIntervalTurns: number;

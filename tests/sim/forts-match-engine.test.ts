@@ -166,6 +166,62 @@ function getTeamKeep(engine: MatchEngine, teamIndex: number): FortBuildingState 
   return keep;
 }
 
+/** Team 0's ball stands in the open in front of a Team 1 turret, with Team 0 to act. */
+function setupTurretAmbush(overrides: Partial<MatchConfig> = {}) {
+  const engine = new MatchEngine(makeFortsConfig({ fogOfWar: false, ...overrides }));
+  advanceToActing(engine);
+
+  // Skip Team 0 Turn 1 -> Team 1 builds an Artillery Turret on a connected slot
+  skipAndAdvanceToNextActing(engine);
+  expect(engine.activeTeamIndex).toBe(1);
+  const turretSlot = findOpenConnectedSlot(engine, 1);
+  expect(engine.fortActionBuild(turretSlot.id, 'turret')).toBe(true);
+  const turret = engine.forts!.buildings.find((b) => b.slotId === turretSlot.id)!;
+
+  // Move Team 1's units far away from the target area so friendly-fire check passes
+  const keep1 = getTeamKeep(engine, 1);
+  for (const u of engine.units.filter((u) => u.teamIndex === 1)) {
+    u.pos = { x: keep1.pos.x + 8, y: keep1.pos.y + 2, z: keep1.pos.z };
+  }
+
+  // Advance to Team 0's turn
+  skipAndAdvanceToNextActing(engine);
+  expect(engine.activeTeamIndex).toBe(0);
+
+  // Place Team 0's active unit on open flat ground ~16v in front of Team 1's turret (clear LOS, within 32v range, > blastRadius+2 away from turret & Team 1 units)
+  const active0 = engine.getActiveUnit()!;
+  const targetX = Math.max(8, Math.min(engine.grid.sizeX - 9, Math.floor(turret.pos.x) - 16));
+  const targetZ = Math.floor(turret.pos.z);
+  // Ensure a solid dry platform at targetX, targetZ and clear sky along the arc
+  const platY = Math.max(Math.ceil(engine.waterLevel) + 4, turretSlot.y - 1);
+  for (let dz = -2; dz <= 2; dz++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      for (let y = 1; y <= platY; y++) {
+        engine.grid.set(targetX + dx, y, targetZ + dz, VoxelMaterial.ROCK);
+      }
+      for (let y = platY + 1; y < engine.grid.sizeY; y++) {
+        engine.grid.set(targetX + dx, y, targetZ + dz, VoxelMaterial.AIR);
+      }
+    }
+  }
+  // Clear any intervening voxels above platY + 1 between turret muzzle and target
+  const minClearX = Math.min(targetX, turretSlot.x - 3);
+  const maxClearX = Math.max(targetX, turretSlot.x - 3);
+  for (let x = minClearX; x <= maxClearX; x++) {
+    for (let z = targetZ - 2; z <= targetZ + 2; z++) {
+      for (let y = platY + 1; y < engine.grid.sizeY; y++) {
+        engine.grid.set(x, y, z, VoxelMaterial.AIR);
+      }
+    }
+  }
+
+  active0.pos = { x: targetX + 0.5, y: platY + 1 + UNIT_COLLISION_RADIUS, z: targetZ + 0.5 };
+  active0.vel = { x: 0, y: 0, z: 0 };
+  active0.grounded = true;
+  active0.settled = true;
+  return { engine, active0 };
+}
+
 describe('MatchEngine — Forts Mode Integration', () => {
   it('keeps Classic Skirmish completely unaffected (engine.forts === null and classic starter ammo)', () => {
     const classicDefault = new MatchEngine(
@@ -810,58 +866,32 @@ describe('MatchEngine — Forts Mode Integration', () => {
     expect(coreAfter).toBeLessThan(coreBefore);
   });
 
+  it('holds Turret overwatch until the retreat window is over', () => {
+    const { engine } = setupTurretAmbush({ retreatSeconds: 5 });
+    engine.selectWeapon('airstrike');
+    engine.teams[0].ammo.airstrike = 1;
+    engine.selectWeapon('airstrike');
+    engine.drainEvents();
+    expect(engine.fireAirstrike({ x: 8, y: engine.waterLevel, z: 8 }, 0)).toBe(true);
+
+    let turretFiredBeforeWindow = false;
+    for (let i = 0; i < 900 && engine.phase === 'RESOLVING'; i++) {
+      engine.step(IDLE_INPUT, FIXED_DT);
+      turretFiredBeforeWindow ||= engine.drainEvents().some((e) => e.type === 'FORT_TURRET_FIRE');
+    }
+    expect(engine.phase).toBe('RETREAT');
+    expect(turretFiredBeforeWindow).toBe(false);
+
+    const events: SimEvent[] = [];
+    for (let i = 0; i < 900 && engine.phase !== 'TURN_END'; i++) {
+      engine.step(IDLE_INPUT, FIXED_DT);
+      events.push(...engine.drainEvents());
+    }
+    expect(events.some((e) => e.type === 'FORT_TURRET_FIRE')).toBe(true);
+  });
+
   it('fires real Turret overwatch shell with isTurretShell and ownerTeamIndex during RESOLVING and credits totalDamageByTeam', () => {
-    const engine = new MatchEngine(makeFortsConfig({ fogOfWar: false }));
-    advanceToActing(engine);
-
-    // Skip Team 0 Turn 1 -> Team 1 builds an Artillery Turret on a connected slot
-    skipAndAdvanceToNextActing(engine);
-    expect(engine.activeTeamIndex).toBe(1);
-    const turretSlot = findOpenConnectedSlot(engine, 1);
-    expect(engine.fortActionBuild(turretSlot.id, 'turret')).toBe(true);
-    const turret = engine.forts!.buildings.find((b) => b.slotId === turretSlot.id)!;
-
-    // Move Team 1's units far away from the target area so friendly-fire check passes
-    const keep1 = getTeamKeep(engine, 1);
-    for (const u of engine.units.filter((u) => u.teamIndex === 1)) {
-      u.pos = { x: keep1.pos.x + 8, y: keep1.pos.y + 2, z: keep1.pos.z };
-    }
-
-    // Advance to Team 0's turn
-    skipAndAdvanceToNextActing(engine);
-    expect(engine.activeTeamIndex).toBe(0);
-
-    // Place Team 0's active unit on open flat ground ~16v in front of Team 1's turret (clear LOS, within 32v range, > blastRadius+2 away from turret & Team 1 units)
-    const active0 = engine.getActiveUnit()!;
-    const targetX = Math.max(8, Math.min(engine.grid.sizeX - 9, Math.floor(turret.pos.x) - 16));
-    const targetZ = Math.floor(turret.pos.z);
-    // Ensure a solid dry platform at targetX, targetZ and clear sky along the arc
-    const platY = Math.max(Math.ceil(engine.waterLevel) + 4, turretSlot.y - 1);
-    for (let dz = -2; dz <= 2; dz++) {
-      for (let dx = -2; dx <= 2; dx++) {
-        for (let y = 1; y <= platY; y++) {
-          engine.grid.set(targetX + dx, y, targetZ + dz, VoxelMaterial.ROCK);
-        }
-        for (let y = platY + 1; y < engine.grid.sizeY; y++) {
-          engine.grid.set(targetX + dx, y, targetZ + dz, VoxelMaterial.AIR);
-        }
-      }
-    }
-    // Clear any intervening voxels above platY + 1 between turret muzzle and target
-    const minClearX = Math.min(targetX, turretSlot.x - 3);
-    const maxClearX = Math.max(targetX, turretSlot.x - 3);
-    for (let x = minClearX; x <= maxClearX; x++) {
-      for (let z = targetZ - 2; z <= targetZ + 2; z++) {
-        for (let y = platY + 1; y < engine.grid.sizeY; y++) {
-          engine.grid.set(x, y, z, VoxelMaterial.AIR);
-        }
-      }
-    }
-
-    active0.pos = { x: targetX + 0.5, y: platY + 1 + UNIT_COLLISION_RADIUS, z: targetZ + 0.5 };
-    active0.vel = { x: 0, y: 0, z: 0 };
-    active0.grounded = true;
-    active0.settled = true;
+    const { engine, active0 } = setupTurretAmbush();
 
     const hpBefore = active0.hp;
     const dmgStatBefore = engine.stats.totalDamageByTeam[1];

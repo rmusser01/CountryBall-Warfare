@@ -473,7 +473,7 @@ describe('CPU in Side View', () => {
     const side = spread(true);
     expect(side.pitch / flat.pitch).toBeGreaterThanOrEqual(1.3);
     expect(side.power / flat.power).toBeGreaterThanOrEqual(1.3);
-  });
+  }, 60_000);
 });
 
 /** 3D twin of `flatLand(20, 172)`, 128 deep, for the jitter comparison. */

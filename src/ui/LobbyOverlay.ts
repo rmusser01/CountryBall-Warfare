@@ -26,6 +26,8 @@ import {
   type GameMode,
   type MapSizeId,
   type NationShape,
+  type StripStyleChoice,
+  STRIP_STYLE_LABELS,
   type SuperWeaponMode,
   GRAVE_STYLES,
   LOSER_SOUNDS,
@@ -85,7 +87,10 @@ const COPY_RESET_MS = 1500;
 const GAME_MODES: ReadonlyArray<{ id: GameMode; label: string }> = [
   { id: 'classic', label: 'Classic Skirmish' },
   { id: 'forts', label: 'Forts Siege' },
+  { id: 'side', label: 'Side View' },
 ];
+
+const STRIP_STYLES = Object.keys(STRIP_STYLE_LABELS) as StripStyleChoice[];
 
 const FORT_TEMPLATES: ReadonlyArray<{ id: FortTemplateId; label: string }> = [
   { id: 'twin_citadels', label: 'Twin Citadels' },
@@ -1017,6 +1022,7 @@ export class LobbyOverlay {
     const isCustom = room.customMapSummary !== null;
     const customFortCount = room.customMapSummary?.fortTeamCount ?? 0;
     const isForts = cfg.gameMode === 'forts';
+    const isSide = cfg.gameMode === 'side';
     const isFortCustom = isForts && isCustom && customFortCount >= 2;
 
     // Game Mode selector (Classic Skirmish vs Forts Siege)
@@ -1182,7 +1188,8 @@ export class LobbyOverlay {
       customField.appendChild(badge);
     }
 
-    section.appendChild(customField);
+    // The server refuses custom maps in Side View
+    if (!isSide) section.appendChild(customField);
 
     // Procedural fields
     const procFields = document.createElement('div');
@@ -1190,7 +1197,32 @@ export class LobbyOverlay {
     procFields.classList.toggle('procedural-disabled', isCustom);
 
     // Fort Template (Forts Siege) or Terrain & Country Map Selector (Classic)
-    if (isForts) {
+    if (isSide) {
+      const styleField = document.createElement('div');
+      styleField.className = 'setup-field';
+      const styleLabel = document.createElement('span');
+      styleLabel.className = 'setup-label';
+      styleLabel.textContent = 'Strip Style';
+      const styleGroup = document.createElement('div');
+      styleGroup.className = 'pill-group';
+      for (const id of STRIP_STYLES) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pill-btn';
+        btn.textContent = STRIP_STYLE_LABELS[id];
+        btn.dataset.stripStyle = id;
+        btn.classList.toggle('active', cfg.stripStyle === id);
+        btn.addEventListener('click', (e) => {
+          blurTarget(e);
+          if (cfg.stripStyle === id) return;
+          this.callbacks.onUpdateConfig({ stripStyle: id });
+        });
+        styleGroup.appendChild(btn);
+      }
+      styleField.appendChild(styleLabel);
+      styleField.appendChild(styleGroup);
+      procFields.appendChild(styleField);
+    } else if (isForts) {
       const fortField = document.createElement('div');
       fortField.className = 'setup-field';
       const fortLabel = document.createElement('span');
@@ -1609,6 +1641,7 @@ export class LobbyOverlay {
     summary.className = 'lobby-summary-list';
 
     const isForts = cfg.gameMode === 'forts';
+    const isSide = cfg.gameMode === 'side';
     const modeRow = document.createElement('div');
     modeRow.className = 'lobby-summary-row';
     const modeKey = document.createElement('span');
@@ -1616,12 +1649,12 @@ export class LobbyOverlay {
     modeKey.textContent = 'Game Mode';
     const modeVal = document.createElement('span');
     modeVal.className = 'lobby-summary-val';
-    modeVal.textContent = isForts ? 'Forts Siege' : 'Classic Skirmish';
+    modeVal.textContent = GAME_MODES.find((m) => m.id === cfg.gameMode)?.label ?? 'Classic Skirmish';
     modeRow.appendChild(modeKey);
     modeRow.appendChild(modeVal);
     summary.appendChild(modeRow);
 
-    if (room.customMapSummary === null && !isForts) {
+    if (room.customMapSummary === null && !isForts && !isSide) {
       const resolved =
         cfg.preset === 'country'
           ? resolveCountryMap(cfg.countryMap, room.teamSlots, cfg.seed)
@@ -1681,6 +1714,7 @@ export class LobbyOverlay {
         ]
       : [
           ...(isForts ? ([['Fort Arena', formatFortTemplateLabel(cfg.fortTemplate)]] as Array<[string, string]>) : []),
+          ...(isSide ? ([['Strip Style', STRIP_STYLE_LABELS[cfg.stripStyle]]] as Array<[string, string]>) : []),
           ['Map Size', MAP_SIZE_PRESETS[cfg.mapSize].label],
           ['Biome', formatBiomeLabel(cfg.biome)],
           ['Island Seed', cfg.seed],

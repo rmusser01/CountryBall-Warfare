@@ -1806,7 +1806,8 @@ function bootstrap(): void {
         cfg.gameMode !== 'forts' && cfg.preset === 'country'
           ? resolveCountryMap(cfg.countryMap, room.teamSlots, cfg.seed)
           : undefined;
-      const key = `proc:${cfg.gameMode}|${cfg.fortTemplate}|${teamCount}|${cfg.preset}|${cfg.biome}|${cfg.mapSize}|${cfg.seed}|${countryMapKey(resolvedCountryMap)}`;
+      const stripKey = cfg.gameMode === 'side' ? cfg.stripStyle : '';
+      const key = `proc:${cfg.gameMode}|${stripKey}|${cfg.fortTemplate}|${teamCount}|${cfg.preset}|${cfg.biome}|${cfg.mapSize}|${cfg.seed}|${countryMapKey(resolvedCountryMap)}`;
       if (key === lastLobbyPreviewKey) return;
       lastLobbyPreviewKey = key;
       buildPreviewIsland({
@@ -1817,6 +1818,7 @@ function bootstrap(): void {
         gameMode: cfg.gameMode,
         fortTemplate: cfg.fortTemplate,
         teamCount,
+        ...(cfg.gameMode === 'side' ? { stripStyle: cfg.stripStyle } : {}),
         ...(cfg.countryMap ? { countryMap: cfg.countryMap } : {}),
         ...(resolvedCountryMap ? { resolvedCountryMap } : {}),
       });
@@ -2385,20 +2387,19 @@ function bootstrap(): void {
     onlineRemoteView = remoteView;
     session = new OnlineMatchSession(networkClient, remoteView);
 
+    const terrain = init.terrain;
     const inferredMapSize: MapSizeId | undefined =
       init.config.mapSize ??
-      (init.terrain.kind === 'procedural'
-        ? init.terrain.mapSize
-        : init.terrain.sizeX === 128
-          ? 'small'
-          : init.terrain.sizeX === 256
-            ? 'large'
-            : 'medium');
+      (terrain.kind === 'procedural'
+        ? terrain.mapSize
+        : (['small', 'medium', 'large'] as const).find(
+            (id) => getBoardPreset(init.config.gameMode, id).sizeX === terrain.sizeX,
+          ) ?? 'medium');
     const baseWater =
       init.config.customWaterLevel ??
       (init.terrain.kind === 'procedural' ? init.terrain.waterLevel : undefined);
 
-    ensureBoardSize(inferredMapSize, baseWater);
+    ensureBoardSize(inferredMapSize, baseWater, init.config.gameMode);
     diorama.mesher.setBiome(init.config.biome);
     remoteView.grid.markAllDirty();
     diorama.mesher.syncDirtyChunks(remoteView.grid);

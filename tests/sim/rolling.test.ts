@@ -317,29 +317,39 @@ describe('grenades meet risers', () => {
       expect(uphillReach(2, strip, 25)).toBeGreaterThan(5);
     });
 
-    // A lone 1-block step at x = 36 (riser facing −x) on flat ground.
-    const loneStep = () => columns(strip, (x) => (x >= 36 ? 10 : 9));
-
-    it(`climbs or rebounds off a lone step when rolled into it fast (${view})`, () => {
-      const grid = loneStep();
-      const z = strip ? grid.planeZ : 16.5;
-      const proj = rollingGrenade({ x: 33, y: 10.08, z }, { x: 20, y: 0, z: 0 }, { x: 0, y: 1, z: 0 });
-      for (let t = 0; t < 60 && proj.pos.x < 36 && proj.vel.x > 0; t++) {
-        stepProjectile(grid, [], proj, NO_WIND, WATER_LEVEL, FIXED_DT);
-      }
-      if (proj.pos.x < 36) {
-        expect(proj.vel.x).toBeLessThan(0);
-        expect(speedOf(proj.vel)).toBeGreaterThan(3);
-      }
-    });
+    // Flat ground (top 9) meeting a 1-block riser at x = 36 that faces −x.
+    const risers: Array<[string, (x: number) => number]> = [
+      ['a lone step', (x) => (x >= 36 ? 10 : 9)],
+      ['a 1-wide bump', (x) => (x === 36 ? 10 : 9)],
+      ['the far side of a 2-wide trench', (x) => (x === 34 || x === 35 ? 8 : 9)],
+      ['the foot of a 1:2 staircase', (x) => (x >= 36 ? 10 + Math.floor((x - 36) / 2) : 9)],
+    ];
+    for (const [label, top] of risers) {
+      it(`climbs or rebounds when rolled fast into ${label} (${view})`, () => {
+        for (const speed of [15, 20, 25]) {
+          const grid = columns(strip, top);
+          const z = strip ? grid.planeZ : 16.5;
+          const proj = rollingGrenade({ x: 33, y: top(33) + 1.08, z }, { x: speed, y: 0, z: 0 }, { x: 0, y: 1, z: 0 });
+          let climbed = false;
+          let awaySpeed: number | null = null;
+          run(grid, proj, 3, () => {
+            if (proj.pos.x >= 36.5 && proj.pos.y > top(36) + 1) climbed = true;
+            if (awaySpeed === null && proj.vel.x < 0) awaySpeed = speedOf(proj.vel);
+          });
+          if (!climbed) expect(awaySpeed ?? 0).toBeGreaterThan(3);
+          // It never dies at the riser foot. (A 2-wide trench is a pit: after rebounding it may settle against either wall.)
+          if (!label.includes('trench')) expect(proj.pos.x <= 35.8 || proj.pos.x >= 36).toBe(true);
+        }
+      });
+    }
 
     it(`stops against a lone step when rolled into it slowly (${view})`, () => {
-      const grid = loneStep();
+      const grid = columns(strip, (x) => (x >= 36 ? 10 : 9));
       const z = strip ? grid.planeZ : 16.5;
-      const proj = rollingGrenade({ x: 35, y: 10.08, z }, { x: 5, y: 0, z: 0 }, { x: 0, y: 1, z: 0 });
+      const proj = rollingGrenade({ x: 33, y: 10.08, z }, { x: 10, y: 0, z: 0 }, { x: 0, y: 1, z: 0 });
       run(grid, proj, 3);
+      expect(proj.pos.x).toBeGreaterThanOrEqual(35.8);
       expect(proj.pos.x).toBeLessThan(36);
-      expect(36 - proj.pos.x).toBeLessThanOrEqual(1.2);
       expect(speedOf(proj.vel)).toBeLessThan(0.5);
     });
   }

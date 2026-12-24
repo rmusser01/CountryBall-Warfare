@@ -43,6 +43,8 @@ const PROJECTILE_ROLL_DRAG = 1;
  * It reaches across the gap below a 1:k staircase's step edge, so friction keeps acting there.
  */
 const PROJECTILE_ROLL_PROBE = 1.2;
+/** A riser whose fitted slope leans out of it less than this (n · face, ~9°) is a bump, not a staircase step. */
+const PROJECTILE_RISER_MIN_LEAN = 0.15;
 /** Within this of the ground (the bounce nudge plus a margin) a rolling projectile is held to it; further up, it falls. */
 const PROJECTILE_ROLL_TOUCH = 0.15;
 
@@ -502,6 +504,22 @@ function roll(vel: Vec3, n: Vec3, gravity: number, dt: number, touching: boolean
   vel.z *= keep;
 }
 
+/**
+ * A projectile rolling into a 1-block staircase riser (face `f`, slope `n`) with `rise` left to its
+ * top: if the slope leans out enough and the roll has the energy, returns its velocity once on top
+ * (along the slope, slowed by the climb). Null means the riser is a wall.
+ */
+function climbRiser(vel: Vec3, n: Vec3, f: Vec3, rise: number, gravity: number): Vec3 | null {
+  if (dot(n, f) < PROJECTILE_RISER_MIN_LEAN) return null;
+  const vDotN = Math.min(0, dot(vel, n));
+  const along = { x: vel.x - vDotN * n.x, y: vel.y - vDotN * n.y, z: vel.z - vDotN * n.z };
+  const speedSq = dot(along, along);
+  const climbSq = 2 * gravity * rise;
+  if (speedSq <= climbSq) return null;
+  const keep = Math.sqrt(1 - climbSq / speedSq);
+  return { x: along.x * keep, y: along.y * keep, z: along.z * keep };
+}
+
 /** Carries `pos` the rest (`dist`) of a move along `dir` that hit face `f`, within that face's plane. */
 function slideAlongFace(grid: VoxelGrid, pos: Vec3, dir: Vec3, dist: number, f: Vec3): void {
   const along = dot(dir, f);
@@ -625,12 +643,35 @@ export function stepProjectile(
         const f = voxelHit.normal;
         const v = voxelHit.voxel;
         const key = voxelKey(grid, v);
-        const n =
+        let n =
           proj.rolling && proj.contactVoxel === key && proj.contactNormal
             ? proj.contactNormal
             : estimateSurfaceNormal(grid, voxelHit.point, f);
         const restitution = proj.bounceRestitution ?? DEFAULT_BOUNCE_RESTITUTION;
-        const vDotN = dot(proj.vel, n);
+        let vDotN = dot(proj.vel, n);
+        if (f.y === 0 && n.y >= PROJECTILE_ROLL_MIN_NY && -vDotN * restitution < PROJECTILE_ROLL_SPEED) {
+          // Rolling into a staircase riser: roll up onto it if we can, otherwise it is a wall.
+          const top = {
+            x: voxelHit.point.x + f.x * PROJECTILE_BOUNCE_NUDGE,
+            y: v.y + 1 + PROJECTILE_BOUNCE_NUDGE,
+            z: voxelHit.point.z + f.z * PROJECTILE_BOUNCE_NUDGE,
+          };
+          const onTop = grid.isSolid(top.x, top.y, top.z)
+            ? null
+            : climbRiser(proj.vel, n, f, top.y - voxelHit.point.y, gravity);
+          if (onTop) {
+            proj.vel.x = onTop.x;
+            proj.vel.y = onTop.y;
+            proj.vel.z = onTop.z;
+            proj.pos = top;
+            proj.rolling = true;
+            proj.contactVoxel = key;
+            proj.contactNormal = n;
+            continue;
+          }
+          n = f;
+          vDotN = dot(proj.vel, n);
+        }
 
         proj.pos = {
           x: voxelHit.point.x + f.x * PROJECTILE_BOUNCE_NUDGE,

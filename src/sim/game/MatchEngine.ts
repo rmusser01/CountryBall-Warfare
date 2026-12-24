@@ -25,6 +25,8 @@ import { ballNames, pickQuip, resolveNation } from './Roster';
 import { holdOnPlane, planarDir, snapYawToPlane } from './StripPlane';
 import {
   AIM_PITCH_MAX,
+  BLOWTORCH_PITCH_MAX,
+  BLOWTORCH_PITCH_MIN,
   aimPitchMinFor,
   FIXED_DT,
   getBoardPreset,
@@ -110,7 +112,6 @@ const BLOWTORCH_DURATION = 2.6;
 const BLOWTORCH_SPEED = 6.5;
 const BLOWTORCH_RADIUS = 2.0;
 const BLOWTORCH_CARVE_STEP = 0.75;
-const BLOWTORCH_MAX_PITCH = (32 * Math.PI) / 180;
 const BLOWTORCH_BURN_RANGE = 3.0;
 const BLOWTORCH_BURN_COOLDOWN = 0.55;
 const BLOWTORCH_NOZZLE_OFFSET = 1.15;
@@ -1956,8 +1957,8 @@ export class MatchEngine implements MatchView {
     active.aimYaw = wrappedYaw;
     active.yaw = wrappedYaw;
     const minPitch =
-      this.activeTool?.kind === 'blowtorch' ? -BLOWTORCH_MAX_PITCH : aimPitchMinFor(this.grid.strip);
-    const maxPitch = this.activeTool?.kind === 'blowtorch' ? BLOWTORCH_MAX_PITCH : AIM_PITCH_MAX;
+      this.activeTool?.kind === 'blowtorch' ? BLOWTORCH_PITCH_MIN : aimPitchMinFor(this.grid.strip);
+    const maxPitch = this.activeTool?.kind === 'blowtorch' ? BLOWTORCH_PITCH_MAX : AIM_PITCH_MAX;
     active.aimPitch = clamp(pitch, minPitch, maxPitch);
   }
 
@@ -2295,7 +2296,7 @@ export class MatchEngine implements MatchView {
         if (Number.isFinite(team.ammo.blowtorch)) {
           team.ammo.blowtorch--;
         }
-        active.aimPitch = clamp(active.aimPitch, -BLOWTORCH_MAX_PITCH, BLOWTORCH_MAX_PITCH);
+        active.aimPitch = clamp(active.aimPitch, BLOWTORCH_PITCH_MIN, BLOWTORCH_PITCH_MAX);
         this.activeTool = {
           kind: 'blowtorch',
           timeLeft: BLOWTORCH_DURATION,
@@ -2889,19 +2890,23 @@ export class MatchEngine implements MatchView {
       return;
     }
 
-    // Steer yaw via aimDeltaYaw + lateral input projected onto aimYaw's right vector (-cos(yaw), sin(yaw)); clamp pitch strictly to ±32°
+    // Steer yaw via aimDeltaYaw + lateral input projected onto aimYaw's right vector (-cos(yaw), sin(yaw)); clamp pitch to the torch's own limits
     const rightDot =
       -Math.cos(active.aimYaw) * input.moveX + Math.sin(active.aimYaw) * input.moveZ;
     const steerYaw = input.aimDeltaYaw - rightDot * BLOWTORCH_TURN_RATE * dt;
-    // Side View: the torch holds its ±x heading.
-    if (steerYaw !== 0 && !this.grid.strip) {
+    if (this.grid.strip) {
+      // Side View: A/D turns the torch round to tunnel that way.
+      if (input.moveX !== 0) {
+        active.yaw = active.aimYaw = snapYawToPlane(input.moveX * (Math.PI / 2));
+      }
+    } else if (steerYaw !== 0) {
       active.aimYaw = wrapAngle(active.aimYaw + steerYaw);
       active.yaw = active.aimYaw;
     }
     active.aimPitch = clamp(
       active.aimPitch + input.aimDeltaPitch,
-      -BLOWTORCH_MAX_PITCH,
-      BLOWTORCH_MAX_PITCH,
+      BLOWTORCH_PITCH_MIN,
+      BLOWTORCH_PITCH_MAX,
     );
 
     const dir = getAimDirection(active.aimYaw, active.aimPitch);

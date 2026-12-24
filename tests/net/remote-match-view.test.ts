@@ -759,8 +759,8 @@ describe('RemoteMatchView', () => {
     view.setLocalAim(0.8, steepPitch);
     expect(view.getActiveUnit()!.aimPitch).toBeCloseTo(steepPitch, 5);
 
-    // Server activates blowtorch on next tick (blowtorch max pitch is 32 deg)
-    const blowtorchMaxPitch = (32 * Math.PI) / 180;
+    // Server activates blowtorch on next tick (blowtorch max pitch is 60 deg)
+    const blowtorchMaxPitch = (60 * Math.PI) / 180;
     view.applyTick({
       type: 'match_tick',
       tick: 15,

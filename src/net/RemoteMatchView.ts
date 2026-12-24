@@ -2,6 +2,8 @@ import { decodeBase64, decodeVoxelsRle } from '../sim/editor/CustomMapFormat';
 import { DEFAULT_FOG_VISION_RADIUS, FogOfWar } from '../sim/game/FogOfWar';
 import {
   AIM_PITCH_MAX,
+  BLOWTORCH_PITCH_MAX,
+  BLOWTORCH_PITCH_MIN,
   aimPitchMinFor,
   DEFAULT_ISLAND_PRESET,
   getBoardPreset,
@@ -40,7 +42,6 @@ import type { FilteredMatchSnapshot, ServerMessage, TeamSnapshot, WindState } fr
 
 const INTERP_DURATION_SECONDS = 0.055;
 const SNAP_DISTANCE_VOXELS = 6.0;
-const BLOWTORCH_MAX_PITCH = (32 * Math.PI) / 180;
 const FORT_TURRET_FOCUS_SECONDS = 0.45;
 
 interface InterpTrack {
@@ -472,8 +473,8 @@ export class RemoteMatchView implements MatchView {
     // Side View: as on the server, client yaw is ignored and the unit turns only by walking.
     const wrappedYaw = this.grid.strip ? snapYawToPlane(active.yaw) : wrapAngle(yaw);
     const minPitch =
-      this.activeTool?.kind === 'blowtorch' ? -BLOWTORCH_MAX_PITCH : aimPitchMinFor(this.grid.strip);
-    const maxPitch = this.activeTool?.kind === 'blowtorch' ? BLOWTORCH_MAX_PITCH : AIM_PITCH_MAX;
+      this.activeTool?.kind === 'blowtorch' ? BLOWTORCH_PITCH_MIN : aimPitchMinFor(this.grid.strip);
+    const maxPitch = this.activeTool?.kind === 'blowtorch' ? BLOWTORCH_PITCH_MAX : AIM_PITCH_MAX;
     const clampedPitch = clamp(pitch, minPitch, maxPitch);
 
     active.aimYaw = wrappedYaw;
@@ -704,10 +705,10 @@ export class RemoteMatchView implements MatchView {
       if (active && active.alive) {
         const minPitch =
           this.activeTool?.kind === 'blowtorch'
-            ? -BLOWTORCH_MAX_PITCH
+            ? BLOWTORCH_PITCH_MIN
             : aimPitchMinFor(this.grid.strip);
         const maxPitch =
-          this.activeTool?.kind === 'blowtorch' ? BLOWTORCH_MAX_PITCH : AIM_PITCH_MAX;
+          this.activeTool?.kind === 'blowtorch' ? BLOWTORCH_PITCH_MAX : AIM_PITCH_MAX;
         const clampedPitch = clamp(this.localAimOverride.pitch, minPitch, maxPitch);
         this.localAimOverride.pitch = clampedPitch;
         // Side View keeps the server's facing: only walking turns the unit, and the override is stale then.

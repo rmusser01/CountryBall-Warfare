@@ -667,6 +667,29 @@ describe('EditorSession brushes, undo/redo, templates & spawn pins', () => {
     });
     expect(JSON.stringify(s.toCustomMapData('cap')).length).toBeLessThan(MAX_CBMAP_BYTES);
   });
+
+  it('a side-face click puts the pin on the first valid spot above that column, once', () => {
+    const s = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
+    const topY = s.grid.getSurfaceY(64, 64);
+    const side = { x: 65, y: topY - 2.5, z: 64.5 };
+    const res = s.placeOrToggleSpawn(side, { x: 1, y: 0, z: 0 });
+    expect(res.action).toBe('placed');
+    expect(res.pin).toMatchObject({ x: 64.5, y: topY + 1, z: 64.5 });
+    expect(s.placeOrToggleSpawn(side, { x: 1, y: 0, z: 0 }).action).toBe('rejected');
+    expect(s.spawns).toHaveLength(1);
+  });
+
+  it('a side click with no dry spot above, or a ceiling click, places nothing', () => {
+    const s = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
+    const topY = s.grid.getSurfaceY(64, 64);
+    expect(
+      s.placeOrToggleSpawn({ x: 64.5, y: topY - 2, z: 64.5 }, { x: 0, y: -1, z: 0 }).action,
+    ).toBe('rejected');
+    s.applyBlankOceanTemplate();
+    const res = s.placeOrToggleSpawn({ x: 65, y: 0.5, z: 64.5 }, { x: 1, y: 0, z: 0 });
+    expect(res).toMatchObject({ action: 'rejected', reason: 'No room for a spawn pin above that block.' });
+    expect(s.spawns).toHaveLength(0);
+  });
 });
 
 function createFlatFortGrid(sizeX = 128, sizeY = 64, sizeZ = 128, topY = 14): VoxelGrid {

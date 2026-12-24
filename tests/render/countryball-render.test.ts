@@ -777,3 +777,19 @@ describe('custom country flags', () => {
     mesh.dispose();
   });
 });
+
+describe('CountryballMesh facing flip', () => {
+  it('eases the drawn yaw over several frames after a +pi/2 to -pi/2 snap', () => {
+    const mesh = new CountryballMesh('poland', '#ffffff', BALL_SCALE);
+    mesh.sync(makeUnitState('poland', { yaw: Math.PI / 2 }), false, 0, 1);
+    const body = mesh.root.getObjectByName('body-group')!;
+    const start = body.rotation.y;
+    mesh.sync(makeUnitState('poland', { yaw: -Math.PI / 2 }), false, 0.016, 1);
+    const first = body.rotation.y;
+    expect(first).not.toBeCloseTo(-Math.PI / 2, 1);
+    expect(first).not.toBeCloseTo(start, 3);
+    for (let i = 0; i < 3; i++) mesh.sync(makeUnitState('poland', { yaw: -Math.PI / 2 }), false, 0.016 * (i + 2), 1);
+    expect(body.rotation.y).not.toBeCloseTo(-Math.PI / 2, 1);
+    mesh.dispose();
+  });
+});

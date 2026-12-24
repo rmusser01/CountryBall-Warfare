@@ -1,5 +1,7 @@
 import './style.css';
 import { lobbyPreviewKey, inferBoardSize } from './ui/lobbyPreview';
+import { mapSideViewKeys, clickToPlane, sideTeleportTarget } from './ui/sideControls';
+import { snapYawToPlane } from './sim/game/StripPlane';
 import * as THREE from 'three';
 import { SoundEngine } from './audio/SoundEngine';
 import {
@@ -269,7 +271,8 @@ function isSuperStrikeWeapon(
   );
 }
 
-function isTabletopForcedWeapon(weaponId: WeaponId): boolean {
+function isTabletopForcedWeapon(weaponId: WeaponId, sideView = false): boolean {
+  if (sideView) return false; // Side View has one camera
   return (
     weaponId === 'airstrike' ||
     weaponId === 'napalm_strike' ||
@@ -477,6 +480,9 @@ function bootstrap(): void {
 
   let airstrikeSweepYaw = 0;
   let bridgeYaw = 0;
+  /** The sweep yaw as drawn and sent: Side View runs it along x. */
+  const sweepYawFor = (grid: VoxelGrid): number =>
+    grid.strip ? snapYawToPlane(airstrikeSweepYaw) : airstrikeSweepYaw;
   let bridgeShapeIdx = 0;
   const getCurrentBridgeShape = (): BridgeShape => BRIDGE_SHAPE_ORDER[bridgeShapeIdx];
   let placementHoverHit: PlacementRayHit | null = null;
@@ -546,7 +552,7 @@ function bootstrap(): void {
     return (
       fortPlacement !== null ||
       matchHud.isFortBuildTrayOpen() ||
-      isTabletopForcedWeapon(view.selectedWeapon)
+      isTabletopForcedWeapon(view.selectedWeapon, view.grid.strip)
     );
   };
 
@@ -1102,6 +1108,16 @@ function bootstrap(): void {
       z: raycaster.ray.direction.z,
     };
 
+    if (view.grid.strip) {
+      // Side View: every click target is a point on the strip's play plane
+      const planePoint = clickToPlane(origin, dir, view.grid.planeZ);
+      if (!planePoint) return null;
+      if (getPlacementMode() === 'teleport') {
+        return sideTeleportTarget(view.grid, planePoint);
+      }
+      return { point: planePoint, normal: { x: 0, y: 1, z: 0 } };
+    }
+
     const voxelHit = raycastVoxels(view.grid, origin, dir, PLACEMENT_RAY_MAX_DIST);
 
     if (includeUnits) {
@@ -1497,7 +1513,7 @@ function bootstrap(): void {
     const view = session?.view ?? null;
     if (!view) return;
     const targetWeapon = weaponId ?? view.selectedWeapon;
-    if (isTabletopForcedWeapon(targetWeapon)) {
+    if (isTabletopForcedWeapon(targetWeapon, view.grid.strip)) {
       hybridCamera.setMode('tabletop');
       if (lastPointerClient) {
         placementHoverHit = raycastPlacementSurface(
@@ -3664,14 +3680,21 @@ function bootstrap(): void {
       shiftDragged = true;
     }
 
-    if (hybridCamera.mode === 'behind' || hybridCamera.mode === 'fps') {
+    const sideAimDrag =
+      hybridCamera.mode === 'side' &&
+      placementMode === null &&
+      fortPlacement === null &&
+      !dragState.shift &&
+      !e.shiftKey &&
+      dragState.button !== 1;
+    if (hybridCamera.mode === 'behind' || hybridCamera.mode === 'fps' || sideAimDrag) {
       // Behind-the-Ball & FPS Aim: Left-drag or Right-drag directly steers aim yaw & pitch (no Pointer Lock)
       if ((dragState.button === 0 || dragState.button === 2) && isHumanControlling()) {
         const yawSens =
           hybridCamera.mode === 'fps' ? FPS_DRAG_YAW_SENSITIVITY : BEHIND_DRAG_YAW_SENSITIVITY;
         const pitchSens =
           hybridCamera.mode === 'fps' ? FPS_DRAG_PITCH_SENSITIVITY : BEHIND_DRAG_PITCH_SENSITIVITY;
-        const deltaYaw = -dx * yawSens;
+        const deltaYaw = sideAimDrag ? 0 : -dx * yawSens; // Side View: only vertical motion aims
         const deltaPitch = -dy * pitchSens;
         if (
           session.mode === 'online' &&
@@ -3826,14 +3849,14 @@ function bootstrap(): void {
         if (placementMode === 'airstrike' || placementMode === 'napalm_strike') {
           const isNapalm = placementMode === 'napalm_strike';
           const fired = isNapalm
-            ? session.fireNapalmStrike(hit.point, airstrikeSweepYaw)
-            : session.fireAirstrike(hit.point, airstrikeSweepYaw);
+            ? session.fireNapalmStrike(hit.point, sweepYawFor(view.grid))
+            : session.fireAirstrike(hit.point, sweepYawFor(view.grid));
           if (fired) {
             placementHoverHit = null;
             effects.setAirstrikePreview(
               false,
               null,
-              airstrikeSweepYaw,
+              sweepYawFor(view.grid),
               view.grid,
               view.waterLevel,
               isNapalm,
@@ -4202,12 +4225,17 @@ function bootstrap(): void {
     }
     if (e.code === 'KeyR') {
       const mode = getPlacementMode();
+      const onStrip = view.grid.strip;
       if (mode === 'airstrike' || mode === 'napalm_strike') {
-        airstrikeSweepYaw += AIRSTRIKE_ROTATE_STEP;
+        // Side View: the run is along x, so R flips its direction
+        airstrikeSweepYaw = onStrip
+          ? -snapYawToPlane(airstrikeSweepYaw)
+          : airstrikeSweepYaw + AIRSTRIKE_ROTATE_STEP;
         return;
       }
       if (mode === 'girder') {
-        bridgeYaw += AIRSTRIKE_ROTATE_STEP;
+        // Side View: the span lies along +x (0) or -x (pi)
+        bridgeYaw = onStrip ? (Math.cos(bridgeYaw) >= 0 ? Math.PI : 0) : bridgeYaw + AIRSTRIKE_ROTATE_STEP;
         return;
       }
     }
@@ -4291,6 +4319,8 @@ function bootstrap(): void {
     // Behind/FPS: movement is relative to the ball's aim, so it must strafe rather than turn
     const aimRelative = (hybridCamera.mode === 'behind' || hybridCamera.mode === 'fps') && active;
     const refYaw = aimRelative ? active.aimYaw : hybridCamera.getCameraYaw();
+    const sideView = view.grid.strip;
+    const sideKeys = mapSideViewKeys(heldKeys);
 
     const forwardInput = (heldKeys.has('KeyW') ? 1 : 0) - (heldKeys.has('KeyS') ? 1 : 0);
     const rightInput = (heldKeys.has('KeyD') ? 1 : 0) - (heldKeys.has('KeyA') ? 1 : 0);
@@ -4300,22 +4330,30 @@ function bootstrap(): void {
     const cosY = Math.cos(refYaw);
     let moveX = sinY * forwardInput - cosY * rightInput;
     let moveZ = cosY * forwardInput + sinY * rightInput;
+    if (sideView) {
+      // Side View: A/D walk along x, W/S tilt the aim; no z movement
+      moveX = sideKeys.moveX;
+      moveZ = 0;
+    }
     const moveLen = Math.hypot(moveX, moveZ);
     if (moveLen > 1) {
       moveX /= moveLen;
       moveZ /= moveLen;
     }
 
-    const keyYawDelta =
-      ((heldKeys.has('ArrowLeft') ? 1 : 0) - (heldKeys.has('ArrowRight') ? 1 : 0)) *
-      KEY_AIM_YAW_SPEED *
-      stepDt;
+    const keyYawDelta = sideView
+      ? 0
+      : ((heldKeys.has('ArrowLeft') ? 1 : 0) - (heldKeys.has('ArrowRight') ? 1 : 0)) *
+        KEY_AIM_YAW_SPEED *
+        stepDt;
     const keyPitchDelta =
-      ((heldKeys.has('ArrowUp') ? 1 : 0) - (heldKeys.has('ArrowDown') ? 1 : 0)) *
+      (sideView
+        ? sideKeys.aimPitchDir
+        : (heldKeys.has('ArrowUp') ? 1 : 0) - (heldKeys.has('ArrowDown') ? 1 : 0)) *
       KEY_AIM_PITCH_SPEED *
       stepDt;
 
-    let aimDeltaYaw = keyYawDelta + pendingAimDeltaYaw;
+    let aimDeltaYaw = sideView ? 0 : keyYawDelta + pendingAimDeltaYaw;
     let aimDeltaPitch = keyPitchDelta + pendingAimDeltaPitch;
     pendingAimDeltaYaw = 0;
     pendingAimDeltaPitch = 0;
@@ -4558,7 +4596,7 @@ function bootstrap(): void {
         effects.setAirstrikePreview(
           placementHoverHit !== null,
           placementHoverHit?.point ?? null,
-          airstrikeSweepYaw,
+          sweepYawFor(view.grid),
           view.grid,
           view.waterLevel,
           placementMode === 'napalm_strike',
@@ -4567,7 +4605,7 @@ function bootstrap(): void {
         effects.setAirstrikePreview(
           false,
           null,
-          airstrikeSweepYaw,
+          sweepYawFor(view.grid),
           view.grid,
           view.waterLevel,
           false,

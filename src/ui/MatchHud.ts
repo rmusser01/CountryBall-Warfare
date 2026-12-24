@@ -1529,7 +1529,10 @@ export class MatchHud {
       }
     }
 
-    // Action buttons
+    // Action buttons (Side View has a single camera, so neither button does anything there)
+    const noCamButtons = camMode === 'side' ? 'none' : '';
+    this.camAction.btn.style.display = noCamButtons;
+    this.fpsAction.btn.style.display = noCamButtons;
     this.camAction.label.textContent =
       camMode === 'fps' ? 'FPS' : camMode === 'behind' ? 'Behind' : 'Tabletop';
     this.fpsAction.btn.classList.toggle('active', camMode === 'fps');

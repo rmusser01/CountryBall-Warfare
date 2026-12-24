@@ -1052,6 +1052,8 @@ describe('reported release charge', () => {
     expect(CHARGE_REPORT_WINDOW_SECONDS).toBe(0.08);
     expect(shoot(ticks, server + 0.03)[1]).toBeCloseTo(server + 0.03, 3);
     expect(shoot(ticks, server + 0.12)[1]).toBeCloseTo(server, 3);
+    // the window is hold-seconds: 0.075 in ratio is 0.0825 s (> 0.08 s), so it is rejected
+    expect(shoot(ticks, server + 0.075)[1]).toBeCloseTo(server, 3);
     expect(shoot(ticks)[1]).toBeCloseTo(server, 3);
   });
 });

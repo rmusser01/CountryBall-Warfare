@@ -17,6 +17,7 @@ import {
   type UnitState,
 } from '../../src/sim/game/Types';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
+import { cpuMs } from '../cpu-time';
 
 const IDLE_INPUT: PlayerInput = {
   moveX: 0,
@@ -330,10 +331,10 @@ describe('MatchEngine MatchView & setActiveAim', () => {
     }
     const unit = engine.getActiveUnit()!;
 
-    const t0 = performance.now();
+    const t0 = cpuMs();
     engine.setActiveAim(1e20, 0);
     engine.setActiveAim(-1e20, 0.25);
-    const elapsedMs = performance.now() - t0;
+    const elapsedMs = cpuMs() - t0;
 
     expect(elapsedMs).toBeLessThan(100);
     expect(Number.isFinite(unit.aimYaw)).toBe(true);

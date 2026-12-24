@@ -485,7 +485,6 @@ describe('Country maps end-to-end voxel generation & MatchEngine homeland spawns
       expect(typedArraysEqual(g1.rawData(), g2.rawData())).toBe(true);
       expect(typedArraysEqual(r1.countryOwnerMask, r2.countryOwnerMask)).toBe(true);
     },
-    15_000,
   );
 
   it('generates representative single countries cleanly on Medium 192x72x192 and Large 256x80x256', () => {
@@ -506,7 +505,7 @@ describe('Country maps end-to-end voxel generation & MatchEngine homeland spawns
         assertBorderAndSpawns(grid, res.countryOwnerMask, p.initialWaterLevel, `sp-${sizeId}-${id}`, `${sizeId}-${id}`);
       }
     }
-  }, 15_000);
+  });
 
   it('supports worst-case skinny 4-country mixes (israel, italy, japan, sweden) in islands and joined on Small 128x64x128', () => {
     for (const layout of ['islands', 'joined'] as const) {

@@ -2692,7 +2692,9 @@ function bootstrap(): void {
       returnToEditorAfterMatch = false;
       setHiddenCustomFlags([]);
       config.customNations = countryLibrary.customNationsFor(config.teams.flatMap((t) => t.nations));
-      const targetCustomId = selectedSetupCustomMapId ?? config.customMapId ?? null;
+      // Side View is a strip map: a custom map picked in Custom Match must not win.
+      const targetCustomId =
+        config.gameMode === 'side' ? null : (selectedSetupCustomMapId ?? config.customMapId ?? null);
       if (targetCustomId !== null) {
         if (!activeCustomGridTemplate || activeCustomMapId !== targetCustomId) {
           if (!loadSetupCustomMapPreview(targetCustomId)) {

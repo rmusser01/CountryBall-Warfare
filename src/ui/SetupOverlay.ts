@@ -491,6 +491,26 @@ export class SetupOverlay {
       });
     });
 
+    const sideViewBtn = menuButton(
+      'setup-sideview-btn',
+      '⛰ Side View',
+      'You vs CPU · Seen from the side, 4 on 4',
+    );
+    sideViewBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      this.clearSeedDebounce();
+      this.clearCustomMapNotice();
+      // A custom map picked in Custom Match must not follow us onto the strip map.
+      const { customMapId, customMapName, customWaterLevel, ...base } = this.getCurrentConfig();
+      this.callbacks.onStartMatch({
+        ...base,
+        gameMode: 'side',
+        stripStyle: 'random',
+        fogOfWar: false,
+        teams: createQuickPlayTeams(),
+      });
+    });
+
     const customBtn = menuButton(
       'setup-custom-btn',
       '⚔ Custom Match',

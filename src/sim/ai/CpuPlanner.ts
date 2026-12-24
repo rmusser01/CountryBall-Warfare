@@ -11,7 +11,7 @@ import { GAS_CLOUD_RADIUS } from '../game/HazardSystem';
 import { AIM_ORIGIN_HEIGHT, HOMING_CLIMB_SECONDS, MatchEngine, MUZZLE_OFFSET } from '../game/MatchEngine';
 import {
   AIM_PITCH_MAX,
-  AIM_PITCH_MIN,
+  aimPitchMinFor,
   FIXED_DT,
   UNIT_COLLISION_RADIUS,
   type ConstructibleFortKind,
@@ -2157,7 +2157,7 @@ export class CpuPlanner {
       const directYaw = Math.atan2(dx, dz);
       const directPitch = clamp(
         Math.atan2(dy, Math.max(0.05, horizDist)),
-        AIM_PITCH_MIN,
+        aimPitchMinFor(engine.grid.strip),
         AIM_PITCH_MAX,
       );
 
@@ -3394,7 +3394,7 @@ export class CpuPlanner {
     const dir: Vec3 = { x: dx / dist, y: dy / dist, z: dz / dist };
     const aimYaw = Math.atan2(dir.x, dir.z);
     const aimPitch = Math.asin(clamp(dir.y, -1, 1));
-    if (aimPitch < AIM_PITCH_MIN || aimPitch > AIM_PITCH_MAX) return null;
+    if (aimPitch < aimPitchMinFor(engine.grid.strip) || aimPitch > AIM_PITCH_MAX) return null;
 
     const voxelHit = raycastVoxels(engine.grid, origin, dir, SHOTGUN_LOS_DIST);
     const unitHit = raycastUnits(engine.units, origin, dir, SHOTGUN_LOS_DIST, active.id);
@@ -3458,7 +3458,7 @@ export class CpuPlanner {
     const dir: Vec3 = { x: dx / dist, y: dy / dist, z: dz / dist };
     const aimYaw = Math.atan2(dir.x, dir.z);
     const aimPitch = Math.asin(clamp(dir.y, -1, 1));
-    if (aimPitch < AIM_PITCH_MIN || aimPitch > AIM_PITCH_MAX) return null;
+    if (aimPitch < aimPitchMinFor(engine.grid.strip) || aimPitch > AIM_PITCH_MAX) return null;
 
     const voxelHit = raycastVoxels(engine.grid, origin, dir, SMG_LOS_DIST);
     const unitHit = raycastUnits(engine.units, origin, dir, SMG_LOS_DIST, active.id);
@@ -3526,7 +3526,7 @@ export class CpuPlanner {
     const dir: Vec3 = { x: dx / dist, y: dy / dist, z: dz / dist };
     const aimYaw = Math.atan2(dir.x, dir.z);
     const aimPitch = Math.asin(clamp(dir.y, -1, 1));
-    if (aimPitch < AIM_PITCH_MIN || aimPitch > AIM_PITCH_MAX) return null;
+    if (aimPitch < aimPitchMinFor(engine.grid.strip) || aimPitch > AIM_PITCH_MAX) return null;
 
     const voxelHit = raycastVoxels(engine.grid, origin, dir, SNIPER_RANGE);
     const unitHit = raycastUnits(engine.units, origin, dir, SNIPER_RANGE, active.id);
@@ -3606,7 +3606,7 @@ export class CpuPlanner {
       const dir: Vec3 = { x: dx / dist, y: dy / dist, z: dz / dist };
       const aimYaw = Math.atan2(dir.x, dir.z);
       const aimPitch = Math.asin(clamp(dir.y, -1, 1));
-      if (aimPitch < AIM_PITCH_MIN || aimPitch > AIM_PITCH_MAX) continue;
+      if (aimPitch < aimPitchMinFor(engine.grid.strip) || aimPitch > AIM_PITCH_MAX) continue;
 
       const voxelHit = raycastVoxels(engine.grid, origin, dir, maxRange);
       const unitHit = raycastUnits(engine.units, origin, dir, maxRange, active.id);
@@ -4323,7 +4323,7 @@ export class CpuPlanner {
     const powerJitter = (this.rng() * 2 - 1) * jitter.power;
 
     let aimYaw = wrapAngle(selected.aimYaw + yawJitter);
-    let aimPitch = clamp(selected.aimPitch + pitchJitter, AIM_PITCH_MIN, AIM_PITCH_MAX);
+    let aimPitch = clamp(selected.aimPitch + pitchJitter, aimPitchMinFor(engine.grid.strip), AIM_PITCH_MAX);
     const power = clamp(selected.power + powerJitter, 0.12, 0.98);
 
     // Prevent hitscan jitter from accidentally clipping the hilltop lip directly in front of the CPU
@@ -4751,7 +4751,7 @@ export class CpuPlanner {
     this.aimTicks++;
 
     const targetYaw = this.chosenPlan.aimYaw;
-    const targetPitch = clamp(this.chosenPlan.aimPitch, AIM_PITCH_MIN, AIM_PITCH_MAX);
+    const targetPitch = clamp(this.chosenPlan.aimPitch, aimPitchMinFor(engine.grid.strip), AIM_PITCH_MAX);
     const yawDiff = wrapAngle(targetYaw - active.aimYaw);
     const pitchDiff = targetPitch - active.aimPitch;
 
@@ -5021,7 +5021,7 @@ export class CpuPlanner {
     const baseYaw = chosen ? chosen.aimYaw : Math.atan2(dx, dz);
     const basePitch = chosen
       ? chosen.aimPitch
-      : clamp(Math.atan2(dy, Math.max(0.05, horiz)), AIM_PITCH_MIN, AIM_PITCH_MAX);
+      : clamp(Math.atan2(dy, Math.max(0.05, horiz)), aimPitchMinFor(engine.grid.strip), AIM_PITCH_MAX);
 
     const difficulty: CpuDifficulty =
       engine.teams[active.teamIndex]?.cpuDifficulty ?? 'normal';
@@ -5033,7 +5033,7 @@ export class CpuPlanner {
       aimYaw: wrapAngle(baseYaw + (this.rng() * 2 - 1) * jitter.angleRad),
       aimPitch: clamp(
         basePitch + (this.rng() * 2 - 1) * jitter.angleRad,
-        AIM_PITCH_MIN,
+        aimPitchMinFor(engine.grid.strip),
         AIM_PITCH_MAX,
       ),
       power: 0,

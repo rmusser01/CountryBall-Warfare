@@ -16,6 +16,12 @@ export const DEATH_ANIM_SECONDS = 2.0;
 export const UNIT_MAX_HP = 150;
 export const AIM_PITCH_MIN = -Math.PI / 4;
 export const AIM_PITCH_MAX = (85 * Math.PI) / 180;
+/** Side View aims from −85° to +85°; 3D keeps AIM_PITCH_MIN. */
+export const SIDE_AIM_PITCH_MIN = (-85 * Math.PI) / 180;
+
+export function aimPitchMinFor(strip: boolean): number {
+  return strip ? SIDE_AIM_PITCH_MIN : AIM_PITCH_MIN;
+}
 
 export const TEAM_COLORS = ['#e63946', '#3a86ff', '#ffb703', '#2ec4b6'] as const;
 export type TeamColor = (typeof TEAM_COLORS)[number];

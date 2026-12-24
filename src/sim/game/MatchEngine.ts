@@ -22,10 +22,10 @@ import { FORT_MAX_COLLAPSE_QUEUE, FortSystem, type FortDamageResult } from './Fo
 import { GAS_CLOUD_RADIUS, HazardSystem, type HazardStepCallbacks } from './HazardSystem';
 import { scanRadar } from './Radar';
 import { ballNames, pickQuip, resolveNation } from './Roster';
-import { holdOnPlane } from './StripPlane';
+import { holdOnPlane, snapYawToPlane } from './StripPlane';
 import {
   AIM_PITCH_MAX,
-  AIM_PITCH_MIN,
+  aimPitchMinFor,
   FIXED_DT,
   getBoardPreset,
   type StripStyleId,
@@ -693,6 +693,11 @@ export class MatchEngine implements MatchView {
     this.projectiles.push(p);
   }
 
+  /** Side View: a client target moved onto the centre plane. Off strips it is returned untouched. */
+  private onPlane(v: Vec3): Vec3 {
+    return this.grid.strip ? { ...v, z: this.grid.planeZ } : v;
+  }
+
   private isInsideKeepSpawnExclusion(gx: number, gz: number): boolean {
     if (!this.fortSystem) return false;
     for (const s of this.fortSystem.getSnapshot().slots) {
@@ -1244,7 +1249,8 @@ export class MatchEngine implements MatchView {
     ) {
       return false;
     }
-    this.homingTarget = { x: target.x, y: target.y, z: target.z };
+    const { x, y, z } = this.onPlane(target);
+    this.homingTarget = { x, y, z };
     return true;
   }
 
@@ -1309,6 +1315,11 @@ export class MatchEngine implements MatchView {
     if (!active || !active.alive || !team || team.ammo.girder <= 0) {
       return false;
     }
+    if (this.grid.strip) {
+      // Bridge yaw 0 lays the span along +x (BridgeBuilder's frame), so Side View keeps 0 or π.
+      hitPoint = this.onPlane(hitPoint);
+      yaw = Math.cos(yaw) >= 0 ? 0 : Math.PI;
+    }
 
     const check = validateBridgePlacement(
       hitPoint,
@@ -1353,11 +1364,11 @@ export class MatchEngine implements MatchView {
   ): { valid: boolean; landingPos: Vec3 } {
     const gx = Math.floor(hitPoint.x);
     const gy = Math.round(hitPoint.y);
-    const gz = Math.floor(hitPoint.z);
+    const gz = Math.floor(this.grid.strip ? this.grid.planeZ : hitPoint.z);
     const landingPos: Vec3 = {
       x: gx + 0.5,
       y: gy + UNIT_COLLISION_RADIUS,
-      z: gz + 0.5,
+      z: this.grid.strip ? this.grid.planeZ : gz + 0.5,
     };
 
     if (hitNormal.y <= 0.5) return { valid: false, landingPos };
@@ -1441,6 +1452,7 @@ export class MatchEngine implements MatchView {
 
     team.ammo.airstrike--;
     const def = WEAPONS.airstrike;
+    if (this.grid.strip) sweepYaw = snapYawToPlane(sweepYaw);
     const sx = Math.sin(sweepYaw);
     const sz = Math.cos(sweepYaw);
     const half = (AIRSTRIKE_BOMB_COUNT - 1) * 0.5;
@@ -1506,6 +1518,7 @@ export class MatchEngine implements MatchView {
       team.ammo.napalm_strike--;
     }
     const def = WEAPONS.napalm_strike;
+    if (this.grid.strip) sweepYaw = snapYawToPlane(sweepYaw);
     const sx = Math.sin(sweepYaw);
     const sz = Math.cos(sweepYaw);
     const half = (AIRSTRIKE_BOMB_COUNT - 1) * 0.5;
@@ -1872,10 +1885,12 @@ export class MatchEngine implements MatchView {
     const active = this.getActiveUnit();
     if (!active || !active.alive) return;
 
-    const wrappedYaw = wrapAngle(yaw);
+    // Side View ignores client yaw: the unit turns round only by walking.
+    const wrappedYaw = this.grid.strip ? snapYawToPlane(active.yaw) : wrapAngle(yaw);
     active.aimYaw = wrappedYaw;
     active.yaw = wrappedYaw;
-    const minPitch = this.activeTool?.kind === 'blowtorch' ? -BLOWTORCH_MAX_PITCH : AIM_PITCH_MIN;
+    const minPitch =
+      this.activeTool?.kind === 'blowtorch' ? -BLOWTORCH_MAX_PITCH : aimPitchMinFor(this.grid.strip);
     const maxPitch = this.activeTool?.kind === 'blowtorch' ? BLOWTORCH_MAX_PITCH : AIM_PITCH_MAX;
     active.aimPitch = clamp(pitch, minPitch, maxPitch);
   }
@@ -1884,6 +1899,7 @@ export class MatchEngine implements MatchView {
     if (this.phase === 'MATCH_OVER' || dt <= 0) {
       return;
     }
+    if (this.grid.strip && input.moveZ !== 0) input = { ...input, moveZ: 0 };
     this.deathHoldTimer = Math.max(0, this.deathHoldTimer - dt);
 
     if (!input.fireHeld) {
@@ -2104,22 +2120,30 @@ export class MatchEngine implements MatchView {
     dt: number,
     allowMoveHeading: boolean,
   ): void {
-    if (allowMoveHeading && !input.strafe && Math.hypot(input.moveX, input.moveZ) > 0.01) {
-      const targetYaw = Math.atan2(input.moveX, input.moveZ);
-      const blend = Math.min(1, 12 * dt);
-      unit.yaw = wrapAngle(unit.yaw + wrapAngle(targetYaw - unit.yaw) * blend);
-      unit.aimYaw = wrapAngle(unit.aimYaw + wrapAngle(targetYaw - unit.aimYaw) * blend);
-    }
-
-    if (input.aimDeltaYaw !== 0) {
-      unit.aimYaw = wrapAngle(unit.aimYaw + input.aimDeltaYaw);
-      unit.yaw = unit.aimYaw;
-    }
-
-    if (input.aimDeltaPitch !== 0) {
-      unit.aimPitch = clamp(unit.aimPitch + input.aimDeltaPitch, AIM_PITCH_MIN, AIM_PITCH_MAX);
+    if (this.grid.strip) {
+      // Side View: walking turns the unit straight round to ±x; yaw input and strafe are ignored.
+      const walking = allowMoveHeading && Math.abs(input.moveX) > 0.01;
+      unit.yaw = snapYawToPlane(walking ? Math.atan2(input.moveX, 0) : unit.yaw);
+      unit.aimYaw = unit.yaw;
     } else {
-      unit.aimPitch = clamp(unit.aimPitch, AIM_PITCH_MIN, AIM_PITCH_MAX);
+      if (allowMoveHeading && !input.strafe && Math.hypot(input.moveX, input.moveZ) > 0.01) {
+        const targetYaw = Math.atan2(input.moveX, input.moveZ);
+        const blend = Math.min(1, 12 * dt);
+        unit.yaw = wrapAngle(unit.yaw + wrapAngle(targetYaw - unit.yaw) * blend);
+        unit.aimYaw = wrapAngle(unit.aimYaw + wrapAngle(targetYaw - unit.aimYaw) * blend);
+      }
+
+      if (input.aimDeltaYaw !== 0) {
+        unit.aimYaw = wrapAngle(unit.aimYaw + input.aimDeltaYaw);
+        unit.yaw = unit.aimYaw;
+      }
+    }
+
+    const minPitch = aimPitchMinFor(this.grid.strip);
+    if (input.aimDeltaPitch !== 0) {
+      unit.aimPitch = clamp(unit.aimPitch + input.aimDeltaPitch, minPitch, AIM_PITCH_MAX);
+    } else {
+      unit.aimPitch = clamp(unit.aimPitch, minPitch, AIM_PITCH_MAX);
     }
   }
 
@@ -2487,6 +2511,7 @@ export class MatchEngine implements MatchView {
   }
 
   private launchDisaster(kind: DisasterKind, active: UnitState, target: Vec3): void {
+    target = this.onPlane(target);
     this.disasters.start(kind, active, target, this.grid, this.waterLevel, this.rng);
     this.stats.shotsFired++;
     this.events.push({
@@ -2657,7 +2682,7 @@ export class MatchEngine implements MatchView {
     const firePressed = input.fireHeld && !this.prevFireHeld;
     this.critters.applyControlInput(
       tool.critterId,
-      input.aimDeltaYaw,
+      this.grid.strip ? 0 : input.aimDeltaYaw,
       input.aimDeltaPitch,
       firePressed,
       this.critterCallbacks,
@@ -2709,7 +2734,7 @@ export class MatchEngine implements MatchView {
       const jitterPitch = (this.rng() * 2 - 1) * SMG_SPREAD_RAD;
       const shotDir = getAimDirection(
         active.aimYaw + jitterYaw,
-        clamp(active.aimPitch + jitterPitch, AIM_PITCH_MIN, AIM_PITCH_MAX),
+        clamp(active.aimPitch + jitterPitch, aimPitchMinFor(this.grid.strip), AIM_PITCH_MAX),
       );
 
       const voxelHit = raycastVoxels(this.grid, origin, shotDir, SMG_RANGE);
@@ -2753,7 +2778,11 @@ export class MatchEngine implements MatchView {
         this.triggerChainReactions(voxelHit.point, def.blastRadius, active.teamIndex);
       }
 
-      active.aimPitch = clamp(active.aimPitch + SMG_RECOIL_PITCH, AIM_PITCH_MIN, AIM_PITCH_MAX);
+      active.aimPitch = clamp(
+        active.aimPitch + SMG_RECOIL_PITCH,
+        aimPitchMinFor(this.grid.strip),
+        AIM_PITCH_MAX,
+      );
       tool.shotsRemaining--;
       tool.shotsFired++;
       tool.shotCooldown += SMG_SHOT_INTERVAL;
@@ -2789,7 +2818,8 @@ export class MatchEngine implements MatchView {
     const rightDot =
       -Math.cos(active.aimYaw) * input.moveX + Math.sin(active.aimYaw) * input.moveZ;
     const steerYaw = input.aimDeltaYaw - rightDot * BLOWTORCH_TURN_RATE * dt;
-    if (steerYaw !== 0) {
+    // Side View: the torch holds its ±x heading.
+    if (steerYaw !== 0 && !this.grid.strip) {
       active.aimYaw = wrapAngle(active.aimYaw + steerYaw);
       active.yaw = active.aimYaw;
     }

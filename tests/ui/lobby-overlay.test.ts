@@ -231,6 +231,7 @@ function makeRoomState(overrides: Partial<RoomStatePayload> = {}): RoomStatePayl
     hostPlayerId: 'p1',
     configSummary: {
       gameMode: 'classic',
+      stripStyle: 'random',
       fortTemplate: 'twin_citadels',
       preset: 'shattered_archipelago',
       biome: 'temperate',

@@ -15,6 +15,7 @@ import {
   type CustomSpawnPin,
   type SimEvent,
 } from '../../src/sim/game/Types';
+import { RemoteMatchView } from '../../src/net/RemoteMatchView';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 import {
   parseServerMessage,
@@ -1562,4 +1563,209 @@ describe('Authoritative Multiplayer Server Integration', () => {
     await new Promise((r) => setTimeout(r, 550));
     expect(srv.roomManager.getRoomCount()).toBe(0);
   }, 15_000);
+
+  // ---- Side View online ----
+  type RoomStateMsg = Extract<ServerMessage, { type: 'room_state' }>;
+  type MatchInitMsg = Extract<ServerMessage, { type: 'match_init' }>;
+
+  async function openSideRoom(
+    srv: TestServerHandle,
+    config: Record<string, unknown> = {},
+    rosters = false,
+  ) {
+    const p1 = await connectClient(srv.port);
+    const p2 = await connectClient(srv.port);
+    p1.send({ type: 'create_room', playerName: 'SideHost' });
+    const s1 = await p1.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+    p2.send({ type: 'join_room', roomCode: s1.roomCode, playerName: 'SideGuest' });
+    const s2 = await p2.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+    p1.send({ type: 'update_room_config', gameMode: 'side', seed: 'side-online-1' });
+    await p2.waitForNext((m) => m.type === 'room_state' && m.configSummary.gameMode === 'side');
+    if (Object.keys(config).length > 0) {
+      p1.send({ type: 'update_room_config', ...config });
+      await p2.waitForNext((m) => m.type === 'room_state' && m.configSummary.fogOfWar === config.fogOfWar);
+    }
+    p1.send({
+      type: 'update_team_roster',
+      nations: ['poland', 'usa'],
+      ...(rosters ? { ballNames: ['Alpha1', 'Alpha2'] } : {}),
+    });
+    p2.send({
+      type: 'update_team_roster',
+      nations: ['usa', 'poland'],
+      ...(rosters ? { ballNames: ['Bravo1', 'Bravo2'] } : {}),
+    });
+    p2.send({ type: 'set_ready', ready: true });
+    await p1.waitForNext((m) => m.type === 'room_state' && m.players.some((p) => !p.isHost && p.ready));
+    return { p1, p2, s1, s2 };
+  }
+
+  const replay = (init: MatchInitMsg, msgs: ServerMessage[]): RemoteMatchView => {
+    const view = new RemoteMatchView();
+    view.applyMatchInit(init);
+    for (const m of msgs) if (m.type === 'match_tick') view.applyTick(m);
+    return view;
+  };
+
+  const sameGrid = (a: Uint8Array, b: Uint8Array) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
+
+  it('9. Side View room: config and style travel, strip RLE init, shot deltas keep both clients equal to the server, reconnect restores the strip', async () => {
+    const srv = await startServer({ graceMs: 5_000 });
+    const { p1, p2, s1, s2 } = await openSideRoom(srv);
+    p1.send({ type: 'update_room_config', stripStyle: 'cavern' });
+    const rs = await p2.waitForNext<RoomStateMsg>(
+      (m) => m.type === 'room_state' && m.configSummary.stripStyle === 'cavern',
+    );
+    expect(rs.configSummary.gameMode).toBe('side');
+    await p1.waitFor((m) => m.type === 'room_state' && m.configSummary.stripStyle === 'cavern');
+    p2.send({ type: 'set_ready', ready: true });
+    await p1.waitForNext((m) => m.type === 'room_state' && m.players.some((p) => !p.isHost && p.ready));
+
+    p1.send({ type: 'start_match' });
+    const [init1, init2] = await Promise.all([
+      p1.waitFor<MatchInitMsg>((m) => m.type === 'match_init'),
+      p2.waitFor<MatchInitMsg>((m) => m.type === 'match_init'),
+    ]);
+    expect(init1.config.gameMode).toBe('side');
+    expect(init1.config.stripStyle).toBe('cavern');
+    expect(init1.terrain.kind).toBe('rle');
+    if (init1.terrain.kind !== 'rle') throw new Error('Expected RLE');
+    expect(init1.terrain.sizeZ).toBe(8);
+    const decoded = decodeVoxelsRle(
+      decodeBase64(init1.terrain.voxelsRle)!,
+      init1.terrain.sizeX * init1.terrain.sizeY * init1.terrain.sizeZ,
+    )!;
+    expect(decoded).not.toBeNull();
+    const pristine = replay(init1, []);
+    expect(pristine.grid.strip).toBeTruthy();
+    expect(sameGrid(pristine.grid.rawData(), decoded)).toBe(true);
+
+    await p1.waitFor(
+      (m) => m.type === 'match_tick' && m.snapshot.phase === 'ACTING' && m.snapshot.activeTeamIndex === 0,
+      6_000,
+    );
+    const input = (seq: number, fire: boolean) =>
+      ({
+        type: 'input', seq, moveX: 0, moveZ: 0, jumpPressed: false, jumpHeld: false,
+        firePressed: fire, fireHeld: fire, aimMode: 'absolute', aimYaw: Math.PI / 2, aimPitch: -0.5,
+      }) as const;
+    p1.send({ type: 'action', kind: 'select_weapon', weaponId: 'bazooka' });
+    p1.send(input(1, true));
+    await p1.waitForNext((m) => m.type === 'match_tick' && m.snapshot.isCharging, 8_000);
+    p1.send(input(2, false));
+    await p1.waitFor(
+      (m) => m.type === 'match_tick' && Array.isArray(m.voxelDeltas) && m.voxelDeltas.length > 0,
+      10_000,
+    );
+    await p2.waitFor(
+      (m) => m.type === 'match_tick' && m.snapshot.phase === 'ACTING' && m.snapshot.activeTeamIndex === 1,
+      15_000,
+    );
+
+    const room = srv.roomManager.getRoom(s1.roomCode) as unknown as { engine: { grid: VoxelGrid } };
+    let v1 = replay(init1, p1.messages);
+    let v2 = replay(init2, p2.messages);
+    for (let i = 0; i < 30 && !sameGrid(v1.grid.rawData(), room.engine.grid.rawData()); i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      v1 = replay(init1, p1.messages);
+      v2 = replay(init2, p2.messages);
+    }
+    expect(sameGrid(v1.grid.rawData(), pristine.grid.rawData())).toBe(false);
+    expect(sameGrid(v1.grid.rawData(), v2.grid.rawData())).toBe(true);
+    expect(sameGrid(v1.grid.rawData(), room.engine.grid.rawData())).toBe(true);
+
+    // Reconnect (Review Focus 2): P2 gets the current strip, steel intact.
+    p2.terminate();
+    await p1.waitForNext(
+      (m) => m.type === 'room_state' && m.players.some((p) => p.playerId === s2.playerId && !p.connected),
+    );
+    const p2b = await connectClient(srv.port);
+    p2b.send({ type: 'join_room', roomCode: s1.roomCode, playerName: 'SideGuest', reconnectToken: s2.reconnectToken });
+    const reInit = await p2b.waitFor<MatchInitMsg>((m) => m.type === 'match_init');
+    expect(reInit.terrain.kind).toBe('rle');
+    expect(reInit.config.gameMode).toBe('side');
+    const re = replay(reInit, []);
+    expect(re.grid.strip).toBeTruthy();
+    const steel = (g: VoxelGrid) => g.rawData().reduce((n, v) => n + (v === VoxelMaterial.STEEL ? 1 : 0), 0);
+    expect(steel(re.grid)).toBe(steel(pristine.grid));
+    expect(steel(re.grid)).toBeGreaterThan(0);
+    expect(sameGrid(re.grid.rawData(), room.engine.grid.rawData())).toBe(true);
+  }, 60_000);
+
+  it('10. Switching to Side View turns fog off and clears a custom map; custom maps are refused in Side View', async () => {
+    const srv = await startServer();
+    const host = await connectClient(srv.port);
+    host.send({ type: 'create_room', playerName: 'H' });
+    const s = await host.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+    const guest = await connectClient(srv.port);
+    guest.send({ type: 'join_room', roomCode: s.roomCode, playerName: 'G' });
+    await guest.waitFor((m) => m.type === 'session_assigned');
+    guest.send({ type: 'set_ready', ready: true });
+    const { mapJson } = buildTwoIslandCustomMap({});
+    host.send({ type: 'update_room_config', fogOfWar: true });
+    host.send({ type: 'set_custom_map', mapJson });
+    await host.waitForNext((m) => m.type === 'room_state' && m.customMapSummary !== null);
+    expect(host.latestRoomState()!.configSummary.fogOfWar).toBe(true);
+
+    host.send({ type: 'update_room_config', gameMode: 'side' });
+    const side = await host.waitForNext<RoomStateMsg>(
+      (m) => m.type === 'room_state' && m.configSummary.gameMode === 'side',
+    );
+    expect(side.configSummary.fogOfWar).toBe(false);
+    expect(side.customMapSummary).toBeNull();
+
+    // A custom map while in Side View is refused with the existing INVALID_CONFIG error.
+    host.send({ type: 'set_custom_map', mapJson });
+    const err = await host.waitForNext<Extract<ServerMessage, { type: 'error' }>>((m) => m.type === 'error');
+    expect(err.code).toBe('INVALID_CONFIG');
+    expect(host.latestRoomState()!.customMapSummary).toBeNull();
+
+    // Fog may be turned on again while already in Side View.
+    host.send({ type: 'update_room_config', fogOfWar: true });
+    await host.waitForNext((m) => m.type === 'room_state' && m.configSummary.fogOfWar === true);
+    expect(host.latestRoomState()!.configSummary.gameMode).toBe('side');
+
+    // A start request that still combines them is refused (state forced; the handlers prevent it).
+    const room = srv.roomManager.getRoom(s.roomCode) as unknown as { customMapSummary: unknown };
+    room.customMapSummary = { name: 'x', mapSize: 'small', biome: 'temperate', waterLevel: 6, spawnCount: 2, byteSize: 1 };
+    guest.send({ type: 'set_ready', ready: true });
+    await host.waitForNext((m) => m.type === 'room_state' && m.players.some((p) => !p.isHost && p.ready));
+    const before = host.messages.length;
+    host.send({ type: 'start_match' });
+    const startErr = await host.waitFor<Extract<ServerMessage, { type: 'error' }>>(
+      (m) => m.type === 'error',
+      4_000,
+      before,
+    );
+    expect(startErr.code).toBe('INVALID_CONFIG');
+  }, 20_000);
+
+  it('11. Fog-on Side View: the snapshot hides out-of-range enemies while every ball is still named', async () => {
+    const srv = await startServer();
+    const { p1, p2 } = await openSideRoom(srv, { fogOfWar: true, fogVisionRadius: 10 }, true);
+    expect(p1.latestRoomState()!.configSummary.fogOfWar).toBe(true);
+    p1.send({ type: 'start_match' });
+    const [init1, init2] = await Promise.all([
+      p1.waitFor<MatchInitMsg>((m) => m.type === 'match_init'),
+      p2.waitFor<MatchInitMsg>((m) => m.type === 'match_init'),
+    ]);
+    expect(init1.fogRle).toBeTruthy();
+    expect(init1.snapshot.units.length).toBeGreaterThan(0);
+    expect(init1.snapshot.units.every((u) => u.teamIndex === 0)).toBe(true);
+    expect(init2.snapshot.units.every((u) => u.teamIndex === 1)).toBe(true);
+    for (const init of [init1, init2]) {
+      expect(init.config.teams.map((t) => t.ballNames)).toEqual([
+        ['Alpha1', 'Alpha2'],
+        ['Bravo1', 'Bravo2'],
+      ]);
+    }
+    const roster = p1.latestRoomState()!.teamSlots.map((t) => t.ballNames);
+    expect(roster).toEqual([['Alpha1', 'Alpha2'], ['Bravo1', 'Bravo2']]);
+  }, 20_000);
 });

@@ -256,6 +256,7 @@ export class GameRoom {
 
   private configSummary: RoomConfigSummary = {
     gameMode: 'classic',
+    stripStyle: 'random',
     fortTemplate: 'twin_citadels',
     preset: DEFAULT_ISLAND_PRESET,
     biome: 'temperate',
@@ -795,7 +796,15 @@ export class GameRoom {
     }
 
     if (patch.gameMode !== undefined) {
+      const enteringSide = patch.gameMode === 'side' && this.configSummary.gameMode !== 'side';
       this.configSummary.gameMode = patch.gameMode;
+      if (patch.gameMode === 'side') {
+        // Side View is never combined with a custom map; fog starts off on entering it.
+        this.customGrid = null;
+        this.customMapData = null;
+        this.customMapSummary = null;
+        if (enteringSide) this.configSummary.fogOfWar = false;
+      }
       if (
         patch.gameMode === 'forts' &&
         this.customMapSummary !== null &&
@@ -806,6 +815,7 @@ export class GameRoom {
         this.customMapSummary = null;
       }
     }
+    if (patch.stripStyle !== undefined) this.configSummary.stripStyle = patch.stripStyle;
     if (patch.fortTemplate !== undefined) {
       this.configSummary.fortTemplate = patch.fortTemplate;
     }
@@ -854,6 +864,15 @@ export class GameRoom {
       this.customMapSummary = null;
       this.resetNonHostReady();
       this.broadcastRoomState();
+      return;
+    }
+
+    if (this.configSummary.gameMode === 'side') {
+      sendJson(player.socket, {
+        type: 'error',
+        code: 'INVALID_CONFIG',
+        message: 'Side View cannot use a custom map — switch to another mode first.',
+      });
       return;
     }
 
@@ -1193,6 +1212,15 @@ export class GameRoom {
       }
     }
 
+    if (this.configSummary.gameMode === 'side' && this.customMapSummary !== null) {
+      sendJson(host.socket, {
+        type: 'error',
+        code: 'INVALID_CONFIG',
+        message: 'Side View cannot use a custom map.',
+      });
+      return;
+    }
+
     const isCustom = this.customGrid !== null && this.customMapData !== null;
     const isCustomForts =
       isCustom &&
@@ -1205,6 +1233,7 @@ export class GameRoom {
       biome: isCustom ? this.customMapData!.biome : this.configSummary.biome,
       gameMode: isCustom ? (isCustomForts ? 'forts' : 'classic') : this.configSummary.gameMode,
       fortTemplate: this.configSummary.fortTemplate,
+      ...(this.configSummary.gameMode === 'side' ? { stripStyle: this.configSummary.stripStyle } : {}),
       mapSize: isCustom ? this.customMapData!.mapSize : this.configSummary.mapSize,
       ...(isCustom
         ? {
@@ -1279,7 +1308,7 @@ export class GameRoom {
     this.broadcastRoomState();
 
     const terrainInit: MatchTerrainInit =
-      isCustom || matchConfig.gameMode === 'forts'
+      isCustom || matchConfig.gameMode === 'forts' || matchConfig.gameMode === 'side'
         ? this.buildRleTerrainInit(this.engine.grid)
         : {
             kind: 'procedural',

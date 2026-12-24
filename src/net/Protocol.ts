@@ -29,6 +29,7 @@ import {
   type FortStateView,
   type FortTemplateId,
   type GameMode,
+  type StripStyleChoice,
   type GasCloudState,
   type GraveStyle,
   type IslandPreset,
@@ -94,6 +95,7 @@ export interface RoomTeamSlotConfig {
 
 export interface RoomConfigPatch {
   gameMode?: GameMode;
+  stripStyle?: StripStyleChoice;
   fortTemplate?: FortTemplateId;
   preset?: IslandPreset;
   countryMap?: CountryMapConfig;
@@ -112,6 +114,7 @@ export interface RoomConfigPatch {
 
 export interface RoomConfigSummary {
   gameMode: GameMode;
+  stripStyle: StripStyleChoice;
   fortTemplate: FortTemplateId;
   preset: IslandPreset;
   countryMap?: CountryMapConfig;
@@ -336,7 +339,8 @@ export type ServerMessage =
   | { type: 'pong'; clientTime: number };
 
 const ROOM_CODE_CHARS = new Set(ROOM_CODE_ALPHABET);
-const VALID_GAME_MODES = new Set<string>(['classic', 'forts']);
+const VALID_GAME_MODES = new Set<string>(['classic', 'forts', 'side']);
+const VALID_STRIP_STYLES = new Set<string>(['random', 'spires', 'construction', 'cavern']);
 const VALID_FORT_TEMPLATES = new Set<string>([
   'twin_citadels',
   'siege_causeway',
@@ -590,6 +594,10 @@ function isGameMode(v: unknown): v is GameMode {
   return typeof v === 'string' && VALID_GAME_MODES.has(v);
 }
 
+function isStripStyle(v: unknown): v is StripStyleChoice {
+  return typeof v === 'string' && VALID_STRIP_STYLES.has(v);
+}
+
 function isFortTemplate(v: unknown): v is FortTemplateId {
   return typeof v === 'string' && VALID_FORT_TEMPLATES.has(v);
 }
@@ -650,6 +658,10 @@ function parseRoomConfigPatch(
   if (obj.gameMode !== undefined) {
     if (!isGameMode(obj.gameMode)) return { ok: false, error: 'Invalid gameMode' };
     patch.gameMode = obj.gameMode;
+  }
+  if (obj.stripStyle !== undefined) {
+    if (!isStripStyle(obj.stripStyle)) return { ok: false, error: 'Invalid stripStyle' };
+    patch.stripStyle = obj.stripStyle;
   }
   if (obj.fortTemplate !== undefined) {
     if (!isFortTemplate(obj.fortTemplate)) return { ok: false, error: 'Invalid fortTemplate' };
@@ -1098,6 +1110,7 @@ function validateRoomStatePayload(obj: Record<string, unknown>): obj is Record<s
   if (
     !isRecord(cfg) ||
     !isGameMode(cfg.gameMode) ||
+    !isStripStyle(cfg.stripStyle) ||
     !isFortTemplate(cfg.fortTemplate) ||
     !isPreset(cfg.preset) ||
     !isBiome(cfg.biome) ||
@@ -1200,6 +1213,7 @@ function validateMatchConfig(raw: unknown): raw is MatchConfig {
     return false;
   }
   if (raw.gameMode !== undefined && !isGameMode(raw.gameMode)) return false;
+  if (raw.stripStyle !== undefined && !isStripStyle(raw.stripStyle)) return false;
   if (raw.fortTemplate !== undefined && !isFortTemplate(raw.fortTemplate)) return false;
   if (raw.countryMap !== undefined) {
     const res = parseCountryMapConfig(raw.countryMap);

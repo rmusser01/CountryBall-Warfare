@@ -4,6 +4,7 @@ import {
   AIM_PITCH_MAX,
   aimPitchMinFor,
   DEFAULT_ISLAND_PRESET,
+  getBoardPreset,
   getMapSizePreset,
   INITIAL_WATER_LEVEL,
   UNIT_COLLISION_RADIUS,
@@ -355,7 +356,7 @@ export class RemoteMatchView implements MatchView {
       this.grid = grid;
     } else {
       const { sizeX, sizeY, sizeZ, voxelsRle } = init.terrain;
-      const grid = new VoxelGrid(sizeX, sizeY, sizeZ);
+      const grid = new VoxelGrid(sizeX, sizeY, sizeZ, { strip: init.config.gameMode === 'side' });
       const encodedBytes = decodeBase64(voxelsRle);
       if (encodedBytes) {
         const decoded = decodeVoxelsRle(encodedBytes, sizeX * sizeY * sizeZ);
@@ -367,7 +368,7 @@ export class RemoteMatchView implements MatchView {
       this.grid = grid;
     }
 
-    const mapPreset = getMapSizePreset(init.config.mapSize);
+    const mapPreset = getBoardPreset(init.config.gameMode, init.config.mapSize);
     const teamCount = Math.max(init.snapshot.teams.length, init.config.teams.length);
     const visionRadius =
       (init.config.fogVisionRadius ?? DEFAULT_FOG_VISION_RADIUS) * mapPreset.fogVisionScale;

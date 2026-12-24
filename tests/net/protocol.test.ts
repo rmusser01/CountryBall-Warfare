@@ -134,6 +134,7 @@ function makeRoomStatePayload(overrides: Partial<RoomStatePayload> = {}): RoomSt
     hostPlayerId: 'p1',
     configSummary: {
       gameMode: 'classic',
+      stripStyle: 'random',
       fortTemplate: 'twin_citadels',
       preset: 'shattered_archipelago',
       biome: 'temperate',
@@ -2090,5 +2091,27 @@ describe('build-id check', () => {
         });
       }
     }
+  });
+});
+
+describe('Side View config', () => {
+  const patch = (extra: Record<string, unknown>) =>
+    parseClientMessage(JSON.stringify({ type: 'update_room_config', ...extra }));
+
+  it('accepts gameMode side and every strip style, rejects an unknown one', () => {
+    expect(patch({ gameMode: 'side' }).ok).toBe(true);
+    for (const stripStyle of ['random', 'spires', 'construction', 'cavern']) {
+      const res = patch({ gameMode: 'side', stripStyle });
+      expect(res.ok && res.msg.type === 'update_room_config' && res.msg.stripStyle).toBe(stripStyle);
+    }
+    expect(patch({ stripStyle: 'lava' }).ok).toBe(false);
+  });
+
+  it('validates a side room_state and rejects a bad stripStyle', () => {
+    const payload = makeRoomStatePayload();
+    payload.configSummary = { ...payload.configSummary, gameMode: 'side', stripStyle: 'cavern' };
+    expect(parseServerMessage(JSON.stringify({ type: 'room_state', ...payload })).ok).toBe(true);
+    const bad = { ...payload, configSummary: { ...payload.configSummary, stripStyle: 'lava' } };
+    expect(parseServerMessage(JSON.stringify({ type: 'room_state', ...bad })).ok).toBe(false);
   });
 });

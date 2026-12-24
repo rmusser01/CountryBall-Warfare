@@ -316,6 +316,20 @@ describe('Side View strip ends (Review Focus 1)', () => {
   });
 });
 
+describe('a knocked ball resting on a block edge', () => {
+  it('settles instead of sinking and being lifted back every tick (3D)', () => {
+    // Found by replaying real blasts (about 1 in 200 left a ball like this): the ball balances on one block's corner.
+    const grid = new VoxelGrid(32, 32, 32);
+    grid.set(17, 16, 17, VoxelMaterial.ROCK);
+    const u = ball({ x: 16.2, y: 17.1, z: 16.6 });
+    u.grounded = true;
+    u.moveState = 'knocked';
+    for (let i = 0; i < ticks(3) && !u.settled; i++) stepUnitMovement(grid, u, STILL, false, 0, FIXED_DT);
+    expect(u.settled).toBe(true);
+    expect(u.moveState).toBe('normal');
+  });
+});
+
 describe('balls that were not knocked do not skid', () => {
   it('a jump landing at 9.5 sideways stops as today', () => {
     const grid = terrain(() => 9, 64, 32, 12);

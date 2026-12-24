@@ -511,7 +511,9 @@ export function stepUnitMovement(
   }
 
   // Sleep / settle check
-  const finalSpeed = Math.hypot(unit.vel.x, unit.vel.y, unit.vel.z);
+  // A grounded ball's downward speed is only gravity pressing it on the ground (on a block edge it is
+  // lifted back each tick), so it must not keep the ball awake.
+  const finalSpeed = Math.hypot(unit.vel.x, unit.grounded ? 0 : unit.vel.y, unit.vel.z);
   if (unit.grounded && finalSpeed < SLEEP_SPEED_THRESHOLD) {
     unit.sleepTimer += dt;
     if (unit.sleepTimer >= SLEEP_TIME_THRESHOLD) {

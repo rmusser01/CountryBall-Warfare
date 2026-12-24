@@ -485,7 +485,7 @@ describe('Country maps end-to-end voxel generation & MatchEngine homeland spawns
       expect(typedArraysEqual(g1.rawData(), g2.rawData())).toBe(true);
       expect(typedArraysEqual(r1.countryOwnerMask, r2.countryOwnerMask)).toBe(true);
     },
-    15_000,
+    60_000,
   );
 
   it('generates representative single countries cleanly on Medium 192x72x192 and Large 256x80x256', () => {

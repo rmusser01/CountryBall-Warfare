@@ -1113,6 +1113,12 @@ export class MatchEngine implements MatchView {
     return Math.max(own, this.config.retreatSeconds ?? 0);
   }
 
+  /** A mine tripped mid-attack still owes the attack's window; tripped before one, it is just the fuse. */
+  private mineRetreatSeconds(attacking: boolean): number {
+    if (!attacking || !this.config.retreatSeconds) return MINE_FUSE_TIME;
+    return Math.max(MINE_FUSE_TIME, this.attackRetreatSeconds());
+  }
+
   private canRetreat(): boolean {
     this.noteActingDamage();
     return (
@@ -2120,7 +2126,7 @@ export class MatchEngine implements MatchView {
     if (mineTriggered) {
       this.shotgunPendingSecondShot = false;
       this.cancelCharge();
-      this.enterRetreat(MINE_FUSE_TIME);
+      this.enterRetreat(this.mineRetreatSeconds(this.shotgunShotsLeft < WEAPONS.shotgun.shotsPerTurn));
       return;
     }
 
@@ -3020,7 +3026,7 @@ export class MatchEngine implements MatchView {
 
     if (mineTriggered) {
       this.activeTool = null;
-      this.enterRetreat(MINE_FUSE_TIME);
+      this.enterRetreat(this.mineRetreatSeconds(true));
       return;
     }
 
@@ -3134,7 +3140,7 @@ export class MatchEngine implements MatchView {
 
     if (mineTriggered) {
       this.activeTool = null;
-      this.enterRetreat(MINE_FUSE_TIME);
+      this.enterRetreat(this.mineRetreatSeconds(true));
       return;
     }
 

@@ -182,12 +182,11 @@ describe('retreat: watched weapons move after they finish', () => {
 
   it('earthquake', () => {
     const engine = setup('earthquake');
+    engine.getActiveUnit()!.frozen = true; // the quake can't hurt its caster, so the window must open
     engine.step(FIRE, FIXED_DT);
     expect(engine.phase).toBe('RESOLVING');
     until(engine, () => engine.phase !== 'RESOLVING');
-    // the quake may hurt the caster, which forfeits the window
-    const hurt = engine.getActiveUnit()!.hp < 100;
-    expect(engine.phase).toBe(hurt ? 'TURN_END' : 'RETREAT');
+    expect(engine.phase).toBe('RETREAT');
   });
 
   it('ram: steered first, then the window', () => {
@@ -363,5 +362,53 @@ describe('retreat: when the window has to close', () => {
     until(engine, () => engine.phase !== 'RESOLVING');
     expect(active.hp).toBeLessThan(100);
     expect(engine.phase).toBe('ACTING');
+  });
+});
+
+describe('retreat: tripping a mine', () => {
+  /** An armed mine right beside the active ball; the next step trips it. */
+  const mineBeside = (engine: MatchEngine) => {
+    const { pos } = engine.getActiveUnit()!;
+    engine.mines.push({
+      id: 'trap',
+      ownerId: 'enemy',
+      pos: { x: pos.x + 1.2, y: 17.55, z: pos.z },
+      vel: { x: 0, y: 0, z: 0 },
+      armed: true,
+      armTimer: 0,
+      triggered: false,
+      fuseTimer: 1.5,
+      grounded: true,
+    });
+    engine.step(IDLE, FIXED_DT);
+    expect(engine.phase).toBe('RETREAT');
+  };
+
+  it.each(['blowtorch', 'drill'] as WeaponId[])('while using the %s keeps the full window', (weapon) => {
+    const engine = setup(weapon, { retreatSeconds: 10 });
+    engine.step(FIRE, FIXED_DT);
+    mineBeside(engine);
+    expect(engine.retreatTimer).toBeCloseTo(10, 1);
+  });
+
+  it('between shotgun shells keeps the full window', () => {
+    const engine = setup('shotgun');
+    engine.step(FIRE, FIXED_DT);
+    until(engine, () => engine.phase === 'ACTING');
+    mineBeside(engine);
+    expect(engine.retreatTimer).toBeCloseTo(5, 1);
+  });
+
+  it('before attacking is still only the fuse', () => {
+    const engine = setup('drill');
+    mineBeside(engine);
+    expect(engine.retreatTimer).toBeCloseTo(1.5, 1);
+  });
+
+  it('with the setting Off is only the fuse, as before', () => {
+    const engine = setup('drill', { retreatSeconds: 0 });
+    engine.step(FIRE, FIXED_DT);
+    mineBeside(engine);
+    expect(engine.retreatTimer).toBeCloseTo(1.5, 1);
   });
 });

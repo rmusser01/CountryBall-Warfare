@@ -1,6 +1,6 @@
 import type { UnitState, Vec3 } from '../game/Types';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
-import { applyKnockback } from './PhysicsStepper';
+import { applyKnockback, rangedPush } from './PhysicsStepper';
 import { distanceToUnitCapsule } from './VoxelRaycast';
 
 const UPWARD_KNOCKBACK_BIAS = 0.45;
@@ -117,7 +117,7 @@ export function applyExplosion(
       kz = 0;
     }
 
-    const kbMag = (1 - KNOCKBACK_FALLOFF_FACTOR * falloffRatio) * knockbackStrength;
+    const kbMag = (1 - KNOCKBACK_FALLOFF_FACTOR * falloffRatio) * rangedPush(grid, knockbackStrength);
     applyKnockback(unit, { x: kx * kbMag, y: ky * kbMag, z: kz * kbMag });
 
     hits.push({ unitId: unit.id, damage, killed });

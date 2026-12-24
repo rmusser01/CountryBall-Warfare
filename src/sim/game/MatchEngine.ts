@@ -1,7 +1,7 @@
 import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../editor/CustomMapFormat';
 import { recomputeFortSlotNeighbors, validateCustomFortSlots } from '../editor/FortSlotGraph';
 import { applyExplosion } from '../physics/Explosion';
-import { applyKnockback, stepFallingObject, stepProjectile, stepUnitMovement } from '../physics/PhysicsStepper';
+import { applyKnockback, rangedPush, stepFallingObject, stepProjectile, stepUnitMovement } from '../physics/PhysicsStepper';
 import { raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import { resolveCountryMap } from '../voxel/CountryShapes';
 import {
@@ -337,6 +337,8 @@ export class MatchEngine implements MatchView {
   activeTeamIndex = 0;
   activeUnitId: string | null = null;
   selectedWeapon: WeaponId = 'bazooka';
+  /** Each team's weapon when its last turn ended, so one team's pick never carries to another. */
+  private readonly lastWeaponByTeam = new Map<number, WeaponId>();
   fuseSeconds: number = WEAPONS.grenade.defaultFuse;
   turnTimer: number;
   retreatTimer = 0;
@@ -1061,10 +1063,6 @@ export class MatchEngine implements MatchView {
       this.turnTimer = this.config.turnSeconds;
       this.shotgunShotsLeft = WEAPONS.shotgun.shotsPerTurn;
       this.shotgunPendingSecondShot = false;
-      const team = this.teams[this.activeTeamIndex];
-      if (team && team.ammo[this.selectedWeapon] <= 0) {
-        this.selectedWeapon = 'bazooka';
-      }
     }
   }
 
@@ -1086,6 +1084,7 @@ export class MatchEngine implements MatchView {
 
   private enterTurnEnd(): void {
     this.phase = 'TURN_END';
+    this.lastWeaponByTeam.set(this.activeTeamIndex, this.selectedWeapon);
     // Fog on: fixed length every turn so timing never reveals a hidden death.
     this.phaseTimer = this.config.fogOfWar ? DEATH_ANIM_SECONDS : TURN_END_DURATION;
     this.isCharging = false;
@@ -2772,7 +2771,7 @@ export class MatchEngine implements MatchView {
         this.applyDirectDamage(unitHit.unit, def.maxDamage, active.teamIndex, 'smg');
         if (!unitHit.unit.frozen) {
           const kbDir = normalize3({ x: shotDir.x, y: shotDir.y + 0.25, z: shotDir.z });
-          applyKnockback(unitHit.unit, scale3(kbDir, def.knockbackStrength));
+          applyKnockback(unitHit.unit, scale3(kbDir, rangedPush(this.grid, def.knockbackStrength)));
         }
         this.triggerChainReactions(unitHit.point, def.blastRadius, active.teamIndex);
       } else if (voxelHit.hit) {
@@ -3366,7 +3365,7 @@ export class MatchEngine implements MatchView {
       this.applyDirectDamage(unitHit.unit, def.maxDamage, active.teamIndex, 'sniper');
       if (!unitHit.unit.frozen) {
         const kbDir = normalize3({ x: dir.x, y: dir.y + SHOTGUN_LIFT, z: dir.z });
-        applyKnockback(unitHit.unit, scale3(kbDir, def.knockbackStrength));
+        applyKnockback(unitHit.unit, scale3(kbDir, rangedPush(this.grid, def.knockbackStrength)));
       }
 
       const { rubble } = this.grid.carveCrater(
@@ -3441,7 +3440,7 @@ export class MatchEngine implements MatchView {
       this.applyDirectDamage(unitHit.unit, def.maxDamage, active.teamIndex, 'shotgun');
       if (!unitHit.unit.frozen) {
         const kbDir = normalize3({ x: dir.x, y: dir.y + SHOTGUN_LIFT, z: dir.z });
-        applyKnockback(unitHit.unit, scale3(kbDir, def.knockbackStrength));
+        applyKnockback(unitHit.unit, scale3(kbDir, rangedPush(this.grid, def.knockbackStrength)));
       }
 
       const { rubble } = this.grid.carveCrater(
@@ -4137,6 +4136,8 @@ export class MatchEngine implements MatchView {
     this.turnCount++;
     this.rollWind();
     this.activeUnitId = this.pickNextAliveUnit(this.activeTeamIndex);
+    const last = this.lastWeaponByTeam.get(this.activeTeamIndex) ?? 'bazooka';
+    this.selectedWeapon = this.teams[this.activeTeamIndex]?.ammo[last] > 0 ? last : 'bazooka';
     this.activeUnitDamagedThisTurn = false;
 
     if (

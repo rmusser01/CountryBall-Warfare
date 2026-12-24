@@ -94,6 +94,7 @@ const SIDE_EDGE_MARGIN = 2; // blocks the view may show past either strip end
 const SIDE_VIEW_FLOOR = -2;
 const SIDE_VIEW_HEADROOM = 16; // blocks of sky above the strip top the view may reach
 const SIDE_HOP_SLACK = 3; // a jump peaks ~2.9 blocks up: the camera height ignores it
+const SIDE_KEEP_IN_FRAME = 0.7; // the followed point never lags past this share of the view's half-extent
 const SIDE_PAN_SENSITIVITY = 0.0005;
 const SIDE_ZOOM_RATE = 0.02;
 
@@ -993,6 +994,11 @@ export class HybridCamera {
       const dy = focus.y - this.target.y;
       const slack = Math.max(SIDE_HOP_SLACK, 0.3 * halfH);
       this.target.y += Math.sign(dy) * Math.max(0, Math.abs(dy) - slack) * blend;
+      // close in, lag alone would carry a fall, a knock or a fast shot off screen
+      const keepX = SIDE_KEEP_IN_FRAME * halfW;
+      const keepY = SIDE_KEEP_IN_FRAME * halfH;
+      this.target.x = clamp(this.target.x, focus.x - keepX, focus.x + keepX);
+      this.target.y = clamp(this.target.y, focus.y - keepY, focus.y + keepY);
     }
     this.target.x = clampView(this.target.x, -SIDE_EDGE_MARGIN, this.boardSizeX + SIDE_EDGE_MARGIN, halfW);
     this.target.y = clampView(this.target.y, SIDE_VIEW_FLOOR, this.boardSizeY + SIDE_VIEW_HEADROOM, halfH);

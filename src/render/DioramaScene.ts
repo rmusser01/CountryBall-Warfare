@@ -19,6 +19,9 @@ const WATER_UNDERLAYER_Y = 1.2;
 const SIDE_BACKDROP_GAP = 16;
 const SIDE_BACKDROP_SIZE = 8192;
 const SIDE_WATER_FRONT_GAP = 0.5; // in front of the strip's front voxel faces, clear of z-fighting
+const SIDE_FOG_SPAN = 64; // haze depth past the board: the backdrop, SIDE_BACKDROP_GAP behind, is ~25% hazed
+const CAMERA_NEAR = 0.15;
+const tmpLookDir = new THREE.Vector3();
 
 /** 'tabletop': the walnut-framed diorama. 'side' (Side View strips): no frame, a sea front face, a dark backdrop. */
 export type BoardStyle = 'tabletop' | 'side';
@@ -92,7 +95,7 @@ export class DioramaScene {
 
     // Camera with clean default tabletop diorama vantage
     const { width, height } = this.measureContainer();
-    this.camera = new THREE.PerspectiveCamera(44, width / height, 0.15, 500);
+    this.camera = new THREE.PerspectiveCamera(44, width / height, CAMERA_NEAR, 500);
     this.camera.position.set(148, 78, 148);
     this.camera.lookAt(GRID_X * 0.5, 10, GRID_Z * 0.5);
     this.renderer.setSize(width, height, false);
@@ -214,6 +217,7 @@ export class DioramaScene {
     this.fogTexture.resize(sizeX, sizeZ);
 
     const diag = Math.hypot(sizeX, sizeZ);
+    this.camera.near = CAMERA_NEAR; // Side View's fitSideFog raises it
     this.camera.far = Math.max(500, diag * 2.4);
     this.camera.updateProjectionMatrix();
 
@@ -252,6 +256,28 @@ export class DioramaScene {
     }
     if (this.camera.far < far) {
       this.camera.far = far;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  /**
+   * Side View, every frame, for any camera (the side camera or the setup turntable): the haze starts at the
+   * board's farthest view depth, so the whole strip stays clear and only the backdrop fades; the near plane sits at
+   * half the board's nearest view depth, for depth precision when far out. A tabletop board is left alone.
+   */
+  fitSideFog(): void {
+    if (this.boardStyle !== 'side') return;
+    const d = this.camera.getWorldDirection(tmpLookDir);
+    const p = this.camera.position;
+    const hx = this.boardSizeX * 0.5;
+    const hy = this.boardSizeY * 0.5;
+    const hz = this.boardSizeZ * 0.5;
+    const centreDepth = (hx - p.x) * d.x + (hy - p.y) * d.y + (hz - p.z) * d.z;
+    const reach = hx * Math.abs(d.x) + hy * Math.abs(d.y) + hz * Math.abs(d.z);
+    this.setFogRange(centreDepth + reach, centreDepth + reach + SIDE_FOG_SPAN);
+    const near = Math.max(CAMERA_NEAR, (centreDepth - reach) * 0.5);
+    if (Math.abs(near - this.camera.near) > 1e-3) {
+      this.camera.near = near;
       this.camera.updateProjectionMatrix();
     }
   }

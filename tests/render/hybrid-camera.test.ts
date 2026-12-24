@@ -1583,23 +1583,127 @@ describe('HybridCamera', () => {
       expect(Math.abs(dir.z + 1)).toBeLessThan(1e-9);
     });
 
-    it('holds its height through a hop but follows a real climb', () => {
-      const engine = sideEngine();
-      const grid = engine.grid;
-      const { cam, hybrid } = sideRig();
-      const active = engine.getActiveUnit()!;
-      active.pos = { x: 80, y: 30, z: 4 };
-      hybrid.recenter(active.pos);
-      run(hybrid, cam, engine, grid, 60);
-      const restY = cam.position.y;
+    it('holds its height through a hop but follows a real climb, at the default zoom and fully zoomed in', () => {
+      for (const zoomIn of [false, true]) {
+        const engine = sideEngine();
+        const grid = engine.grid;
+        const { cam, hybrid } = sideRig();
+        const active = engine.getActiveUnit()!;
+        active.pos = { x: 80, y: 30, z: 4 };
+        hybrid.recenter(active.pos);
+        run(hybrid, cam, engine, grid, 1);
+        if (zoomIn) hybrid.zoom(-1e6);
+        run(hybrid, cam, engine, grid, 60);
+        const restY = cam.position.y;
 
-      active.pos = { x: 80, y: 32.9, z: 4 }; // a jump peaks ~2.9 blocks up
-      run(hybrid, cam, engine, grid, 20);
-      expect(Math.abs(cam.position.y - restY)).toBeLessThan(1e-6);
+        active.pos = { x: 80, y: 32.9, z: 4 }; // a jump peaks ~2.9 blocks up
+        run(hybrid, cam, engine, grid, 20);
+        expect(Math.abs(cam.position.y - restY)).toBeLessThan(1e-6);
 
-      active.pos = { x: 80, y: 52, z: 4 };
-      run(hybrid, cam, engine, grid, 120);
-      expect(cam.position.y).toBeGreaterThan(restY + 10);
+        active.pos = { x: 80, y: 52, z: 4 };
+        run(hybrid, cam, engine, grid, 120);
+        expect(cam.position.y).toBeGreaterThan(restY + 10);
+      }
+    });
+
+    describe('fully zoomed in, keeps the followed point within |NDC| 0.8 on every frame', () => {
+      const DT = 1 / 60;
+
+      /** Moves the followed point each frame, updates the camera, and returns the point's peak |NDC| on either axis. */
+      function peakNdc(
+        hybrid: HybridCamera,
+        cam: THREE.PerspectiveCamera,
+        engine: MatchEngine,
+        frames: number,
+        move: () => { x: number; y: number; z: number },
+      ): number {
+        let peak = 0;
+        for (let i = 0; i < frames; i++) {
+          const p = move();
+          hybrid.update(cam, engine, engine.grid, DT);
+          const s = onScreen(cam, p);
+          peak = Math.max(peak, Math.abs(s.x), Math.abs(s.y));
+        }
+        return peak;
+      }
+
+      function zoomedInRig(engine: MatchEngine, at: { x: number; y: number; z: number }) {
+        const { cam, hybrid } = sideRig();
+        hybrid.recenter(at);
+        hybrid.update(cam, engine, engine.grid, DT);
+        hybrid.zoom(-1e6);
+        run(hybrid, cam, engine, engine.grid, 30);
+        return { cam, hybrid };
+      }
+
+      it('a 24-block fall while acting', () => {
+        const engine = sideEngine();
+        engine.phase = 'ACTING';
+        const active = engine.getActiveUnit()!;
+        active.pos = { x: 96, y: 44, z: 4 };
+        const { cam, hybrid } = zoomedInRig(engine, active.pos);
+        let vy = 0;
+        const peak = peakNdc(hybrid, cam, engine, 120, () => {
+          vy -= 32 * DT;
+          active.pos = { x: 96, y: Math.max(20, active.pos.y + vy * DT), z: 4 };
+          return active.pos;
+        });
+        expect(active.pos.y).toBe(20);
+        expect(peak).toBeLessThanOrEqual(0.8);
+      });
+
+      it('a 24 b/s knock while resolving', () => {
+        const engine = sideEngine();
+        engine.phase = 'RESOLVING';
+        for (const u of engine.units) {
+          u.settled = true;
+          u.vel = { x: 0, y: 0, z: 0 };
+        }
+        const knocked = engine.units[0];
+        knocked.pos = { x: 60, y: 40, z: 4 };
+        const { cam, hybrid } = zoomedInRig(engine, knocked.pos);
+        knocked.settled = false;
+        knocked.vel = { x: 17, y: 17, z: 0 }; // 24 b/s at 45°
+        const peak = peakNdc(hybrid, cam, engine, 120, () => {
+          knocked.vel.y -= 32 * DT;
+          knocked.pos = {
+            x: knocked.pos.x + knocked.vel.x * DT,
+            y: knocked.pos.y + knocked.vel.y * DT,
+            z: 4,
+          };
+          return knocked.pos;
+        });
+        expect(knocked.pos.y).toBeLessThan(15); // fell well past its start
+        expect(peak).toBeLessThanOrEqual(0.8);
+      });
+
+      it('a 95 b/s horizontal projectile', () => {
+        const engine = sideEngine();
+        const active = engine.getActiveUnit()!;
+        active.pos = { x: 20, y: 30, z: 4 };
+        const { cam, hybrid } = zoomedInRig(engine, active.pos);
+        engine.phase = 'RESOLVING';
+        const shot = {
+          id: 'rocket',
+          weaponId: 'bazooka' as const,
+          ownerId: active.id,
+          pos: { x: 20, y: 30, z: 4 },
+          vel: { x: 95, y: 0, z: 0 },
+          fuse: 8,
+          age: 0,
+          bounces: false,
+          windFactor: 0,
+          blastRadius: 3,
+          maxDamage: 40,
+        };
+        engine.projectiles.push(shot);
+        const peak = peakNdc(hybrid, cam, engine, 90, () => {
+          shot.pos = { x: shot.pos.x + 95 * DT, y: 30, z: 4 };
+          return shot.pos;
+        });
+        expect(shot.pos.x).toBeGreaterThan(160);
+        expect(peak).toBeLessThanOrEqual(0.8);
+      });
     });
 
     it('fully zoomed out, shows both strip ends (sea included) on every strip size and screen shape', () => {

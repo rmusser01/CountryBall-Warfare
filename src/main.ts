@@ -4381,26 +4381,6 @@ function bootstrap(): void {
     };
   };
 
-  // Side View haze starts at the board's farthest view depth from the camera, so the whole strip stays clear
-  // and only the backdrop behind it fades. Works for any camera: the side camera and the setup turntable.
-  const SIDE_FOG_SPAN = 64;
-  const fogLookDir = new THREE.Vector3();
-  const fitSideFog = (): void => {
-    const board = diorama.getBoardSize();
-    if (board.style !== 'side') return;
-    const cam = diorama.camera;
-    const d = cam.getWorldDirection(fogLookDir);
-    const p = cam.position;
-    const hx = board.sizeX * 0.5;
-    const hy = board.sizeY * 0.5;
-    const hz = board.sizeZ * 0.5;
-    const farDepth =
-      (hx - p.x) * d.x + hx * Math.abs(d.x) +
-      (hy - p.y) * d.y + hy * Math.abs(d.y) +
-      (hz - p.z) * d.z + hz * Math.abs(d.z);
-    diorama.setFogRange(farDepth, farDepth + SIDE_FOG_SPAN);
-  };
-
   // Fixed-timestep simulation + render loop
   const frame = (now: number): void => {
     requestAnimationFrame(frame);
@@ -4944,7 +4924,7 @@ function bootstrap(): void {
       hybridCamera.update(diorama.camera, null, previewGrid, frameDt);
     }
 
-    fitSideFog();
+    diorama.fitSideFog(); // Side View: haze and near/far planes from the camera's distance to the strip
     diorama.update(elapsedTime, frameDt);
     diorama.render();
     renderInterp.restore();

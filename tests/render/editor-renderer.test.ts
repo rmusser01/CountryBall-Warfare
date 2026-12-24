@@ -2,6 +2,8 @@ import { describe, it, expect, vi } from 'vitest';
 import * as THREE from 'three';
 import { DioramaScene } from '../../src/render/DioramaScene';
 import { EditorRenderer } from '../../src/render/EditorRenderer';
+import { HybridCamera } from '../../src/render/HybridCamera';
+import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 import { FogTextureController } from '../../src/render/FogShader';
 import {
   GRID_X,
@@ -299,6 +301,35 @@ describe('DioramaScene dynamic walnut frame water height', () => {
     expect(diorama.getBoardSize().style).toBe('tabletop');
     expect(has('tabletop-border-frame')).toBe(true);
     expect(has('side-backdrop')).toBe(false);
+    diorama.fogTexture.dispose();
+  });
+
+  it('side style fits the haze and the near/far planes to the side camera; tabletop resets them', () => {
+    const diorama = createHeadlessDiorama();
+    diorama.resizeBoard(352, 96, 8, 8, 'side');
+    const cam = diorama.camera;
+    cam.aspect = 9 / 16; // portrait, fully zoomed out: the worst depth precision
+    cam.updateProjectionMatrix();
+    const hybrid = new HybridCamera();
+    hybrid.setSideBoard(352, 96, 4);
+    const grid = new VoxelGrid(352, 96, 8, { strip: true });
+    hybrid.update(cam, null, grid, 1 / 60);
+    hybrid.zoom(1e6);
+    hybrid.update(cam, null, grid, 1 / 60);
+
+    diorama.fitSideFog();
+    const nearestStripDepth = cam.position.z - 8.5; // the sea's front face, just in front of the strip
+    expect(cam.near).toBeGreaterThan(0.15);
+    expect(cam.near).toBeLessThan(nearestStripDepth);
+    const fog = diorama.scene.fog as THREE.Fog;
+    expect(fog.near).toBeCloseTo(cam.position.z, 6); // the strip's back face: the whole strip is clear
+    expect(fog.far).toBeGreaterThan(cam.position.z + 16); // the backdrop, 16 behind, only partly hazed
+    expect(cam.far).toBeGreaterThanOrEqual(fog.far);
+
+    diorama.resizeBoard(128, 64, 128, 6);
+    expect(cam.near).toBe(0.15);
+    diorama.fitSideFog(); // a tabletop board is left alone
+    expect(cam.near).toBe(0.15);
     diorama.fogTexture.dispose();
   });
 });

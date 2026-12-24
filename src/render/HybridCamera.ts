@@ -68,6 +68,8 @@ const BEHIND_FADE_THRESHOLD = 3.0;
 const BEHIND_FADE_OPACITY = 0.35;
 
 const DEFAULT_FOV = 44;
+/** Editor cursor reach: past the far corner of a Large map framed in a narrow window. */
+export const EDITOR_RAY_MAX_DIST = 2000;
 const FPS_DEFAULT_FOV = 55;
 const FPS_MIN_FOV = 28;
 const FPS_MAX_FOV = 65;
@@ -413,7 +415,7 @@ export class HybridCamera {
    * `recenter`, then back off until all four board corners are on screen, keeping yaw and pitch.
    * Raises the zoom limit to suit; `setBoardSize` resets it.
    */
-  frameBoard(target: Vec3, aspect: number, fovDeg: number): void {
+  frameBoard(target: Vec3, aspect: number, fovDeg = DEFAULT_FOV): void {
     this.recenter(target);
     const tanV = Math.tan((fovDeg * Math.PI) / 360);
     const sinY = Math.sin(this.yaw);
@@ -534,6 +536,12 @@ export class HybridCamera {
     this.orbitLift = 0;
     this.sightLift = 0;
     this.userControlledThisTurn = false;
+  }
+
+  /** `setOrbitView` for a view saved earlier: a match resets the zoom limit, so raise it first. */
+  restoreOrbitView(view: OrbitView): void {
+    this.maxDistance = Math.max(this.maxDistance, view.distance);
+    this.setOrbitView(view);
   }
 
   getTarget(): Vec3 {

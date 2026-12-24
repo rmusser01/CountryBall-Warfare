@@ -2856,8 +2856,21 @@ button.tp-head {
   color: #e2e8f0;
 }
 
+/* The left rail is narrow: a "Blocked" row must still show its remove button */
+.editor-left-rail .editor-spawn-row {
+  gap: 3px;
+  padding: 3px;
+  font-size: 0.64rem;
+}
+
+.editor-left-rail .editor-spawn-badge {
+  padding: 1px 3px;
+  font-size: 0.56rem;
+}
+
 .editor-spawn-coords {
   flex: 1;
+  min-width: 0;
   color: #cbd5e1;
   font-variant-numeric: tabular-nums;
 }

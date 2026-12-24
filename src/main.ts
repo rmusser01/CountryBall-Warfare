@@ -31,7 +31,7 @@ import { EffectsRenderer } from './render/EffectsRenderer';
 import { getFlagPalette } from './render/FlagCanvas';
 import { FortRenderer } from './render/FortRenderer';
 import { DEATH_EYES_SECONDS, GraveField, type GraveLook } from './render/GraveField';
-import { HybridCamera, type OrbitView } from './render/HybridCamera';
+import { HybridCamera, type OrbitView, EDITOR_RAY_MAX_DIST } from './render/HybridCamera';
 import { RenderInterpolator } from './render/RenderInterpolator';
 import { NameplateSprite, nameplateScale } from './render/NameplateSprite';
 import { EditorSession } from './sim/editor/EditorSession';
@@ -108,7 +108,6 @@ const MAX_FRAME_DT = 0.1;
 const MAX_ACCUMULATOR = FIXED_DT * 6;
 const PLACEMENT_CLICK_DRAG_PX = 6;
 const PLACEMENT_RAY_MAX_DIST = 420;
-const EDITOR_RAY_MAX_DIST = 480;
 const CREATIVE_BLOCK_REACH = 48;
 const CREATIVE_BRUSH_REACH = 72;
 const CREATIVE_REPEAT_INTERVAL = 0.16;
@@ -782,6 +781,7 @@ function bootstrap(): void {
       editorRenderer.updateBlockCursor(false, null, null, editorSession.material);
     }
     editorHoverHit = null;
+    diorama.setFogForViewDistance(enabled ? 0 : hybridCamera.getOrbitView().distance);
   };
 
   /** Pivot on the ground at the map centre. */
@@ -800,7 +800,8 @@ function bootstrap(): void {
       hybridCamera.update(diorama.camera, null, editorSession.grid, 0);
       hybridCamera.setEditorFlyMode(true, editorSession.grid);
     } else {
-      hybridCamera.frameBoard(center, diorama.camera.aspect, diorama.camera.fov);
+      hybridCamera.frameBoard(center, diorama.camera.aspect);
+      diorama.setFogForViewDistance(hybridCamera.getOrbitView().distance);
     }
   };
 
@@ -819,6 +820,7 @@ function bootstrap(): void {
     editorOverlay.setFortHoverHint(null);
     editorOverlay.hide();
     hybridCamera.setMinDistance(DEFAULT_MIN_CAMERA_DIST);
+    diorama.setFogForViewDistance(0);
     diorama.fogTexture.setCutaway(false);
   };
 
@@ -1260,6 +1262,23 @@ function bootstrap(): void {
       editorSession.tool === 'raise' ||
       editorSession.tool === 'flatten';
     return raycastEditorFromNdc(ndcX, ndcY, EDITOR_RAY_MAX_DIST, supportsSeaLevelPlane);
+  };
+
+  /** The Spawn pin drawn under the pointer (Tabletop orbit only). */
+  const drawnEditorPin = (clientX: number, clientY: number, hit: PlacementRayHit | null) => {
+    if (!editorSession || editorCreativeFly) return null;
+    const rect = diorama.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const eye = diorama.camera.position;
+    const id = editorRenderer.pickSpawnPin(
+      diorama.camera,
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+      hit && !hit.fromSeaPlane
+        ? Math.hypot(hit.point.x - eye.x, hit.point.y - eye.y, hit.point.z - eye.z) + 0.5
+        : Infinity,
+    );
+    return editorSession.spawns.find((pin) => pin.id === id) ?? null;
   };
 
   const raycastEditorCenter = (): PlacementRayHit | null => {
@@ -2139,7 +2158,8 @@ function bootstrap(): void {
     // Frame first: it raises the zoom limit a saved zoomed-out view needs
     recenterEditorCamera(editorHomeTarget());
     if (editorReturnView?.session === activeEditor) {
-      hybridCamera.setOrbitView(editorReturnView.view);
+      hybridCamera.restoreOrbitView(editorReturnView.view);
+      diorama.setFogForViewDistance(editorReturnView.view.distance);
     }
     editorReturnView = null;
 
@@ -3547,7 +3567,11 @@ function bootstrap(): void {
       if (e.button === 0 && !e.shiftKey) {
         const hit = raycastEditorCursor(e.clientX, e.clientY);
         editorHoverHit = hit;
-        if (hit) {
+        const drawnPin =
+          editorSession.tool === 'spawn' ? drawnEditorPin(e.clientX, e.clientY, hit) : null;
+        if (drawnPin) {
+          editorSession.removeSpawnById(drawnPin.id);
+        } else if (hit) {
           if (editorSession.tool === 'spawn') {
             const res = editorSession.placeOrToggleSpawn(hit.point, hit.normal);
             if (res.action === 'rejected' && res.reason) {
@@ -4069,9 +4093,13 @@ function bootstrap(): void {
           }
           break;
         case 'deletePin': {
-          const hovered = editorHoverHit
-            ? editorSession.findNearestSpawn(editorHoverHit.point, SPAWN_HOVER_RADIUS)
-            : null;
+          const hovered =
+            (pointerOverCanvas && lastPointerClient
+              ? drawnEditorPin(lastPointerClient.x, lastPointerClient.y, editorHoverHit)
+              : null) ??
+            (editorHoverHit
+              ? editorSession.findNearestSpawn(editorHoverHit.point, SPAWN_HOVER_RADIUS)
+              : null);
           if (hovered) {
             editorSession.removeSpawnById(hovered.id);
           }
@@ -4954,9 +4982,12 @@ function bootstrap(): void {
       }
 
       const hoveredPin =
-        editorHoverHit !== null
+        (pointerOverCanvas && lastPointerClient
+          ? drawnEditorPin(lastPointerClient.x, lastPointerClient.y, editorHoverHit)
+          : null) ??
+        (editorHoverHit !== null
           ? editorSession.findNearestSpawn(editorHoverHit.point, SPAWN_HOVER_RADIUS)
-          : null;
+          : null);
       const sessionRef = editorSession;
       editorRenderer.syncSpawnPins(
         sessionRef.spawns,

@@ -767,7 +767,7 @@ export class EditorSession {
   /**
    * Places a Spawn Pin on a valid dry top surface, or removes an existing pin within `<= 1.8` voxels.
    * Rejects placements within `< 2.5` voxels of another pin, above `MAX_CUSTOM_SPAWNS` (20),
-   * on non-top faces (`hitNormal.y <= 0.5`), underwater, or without 3 clear `AIR` voxels of headroom.
+   * on ceilings (a side click snaps up its column instead), underwater, or without 3 clear `AIR` voxels of headroom.
    */
   placeOrToggleSpawn(hitPoint: Vec3, hitNormal: Vec3): SpawnToggleResult {
     const existing = this.findNearestSpawn(hitPoint, SPAWN_TOGGLE_RADIUS);
@@ -779,7 +779,8 @@ export class EditorSession {
       return { action: 'removed', pin: existing };
     }
 
-    if (this.hasPinCloserThan(hitPoint, SPAWN_MIN_SPACING)) {
+    // A side click lands elsewhere, so only the landing spot (checked below) counts for it
+    if (hitNormal.y > 0.5 && this.hasPinCloserThan(hitPoint, SPAWN_MIN_SPACING)) {
       return {
         action: 'rejected',
         reason: 'Too close to another spawn pin (minimum 2.5 voxels).',

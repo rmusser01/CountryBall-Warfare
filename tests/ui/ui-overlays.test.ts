@@ -1387,6 +1387,84 @@ describe('UI Overlays (Task 10)', () => {
       });
     });
 
+    describe('aim angle and last-shot mark', () => {
+      function aimHud(mode: 'tabletop' | 'fps' | 'side', setup?: (e: MatchEngine) => void) {
+        const parent = new FakeElement('div');
+        const hud = new MatchHud(parent as unknown as HTMLElement, {
+          onSelectWeapon: vi.fn(),
+          onToggleCamera: vi.fn(),
+          onToggleFps: vi.fn(),
+          onSkipTurn: vi.fn(),
+          onOpenPause: vi.fn(),
+          onToggleMute: vi.fn(),
+        });
+        const engine = new MatchEngine(makeTestConfig());
+        for (let i = 0; i < 120 && engine.phase !== 'ACTING'; i++) {
+          engine.step(
+            { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false },
+            1 / 60,
+          );
+        }
+        setup?.(engine);
+        hud.show();
+        hud.update(engine, mode, false);
+        const angle = parent.find((el) => el.classList.contains('hud-aim-angle'))!;
+        const mark = parent.find((el) => el.classList.contains('charge-bar-mark'))!;
+        return { angle, mark };
+      }
+
+      it.each(['tabletop', 'fps', 'side'] as const)('shows the pitch in signed degrees in %s', (mode) => {
+        const up = aimHud(mode, (e) => {
+          e.getActiveUnit()!.aimPitch = (32 * Math.PI) / 180;
+        });
+        expect(up.angle.style.display).not.toBe('none');
+        expect(up.angle.textContent).toBe('+32°');
+        const down = aimHud(mode, (e) => {
+          e.getActiveUnit()!.aimPitch = (-10 * Math.PI) / 180;
+        });
+        expect(down.angle.textContent).toBe('-10°');
+      });
+
+      it('hides the angle while the turn is not the local player acting', () => {
+        const r = aimHud('tabletop', (e) => {
+          (e as unknown as { phase: string }).phase = 'RESOLVING';
+        });
+        expect(r.angle.style.display).toBe('none');
+      });
+
+      it('puts the mark at the active unit lastShotPower and hides it without one', () => {
+        const withMark = aimHud('tabletop', (e) => {
+          e.getActiveUnit()!.lastShotPower = 0.6;
+        });
+        expect(withMark.mark.style.display).not.toBe('none');
+        expect(withMark.mark.style.left).toBe('60%');
+        expect(aimHud('tabletop').mark.style.display).toBe('none');
+      });
+
+      it('side-view compass: opposite winds give arrows 180 degrees apart', () => {
+        const rot = (x: number) => {
+          const parent = new FakeElement('div');
+          const hud = new MatchHud(parent as unknown as HTMLElement, {
+            onSelectWeapon: vi.fn(),
+            onToggleCamera: vi.fn(),
+            onToggleFps: vi.fn(),
+            onSkipTurn: vi.fn(),
+            onOpenPause: vi.fn(),
+            onToggleMute: vi.fn(),
+          });
+          const engine = new MatchEngine(makeTestConfig());
+          (engine as unknown as { wind: object }).wind = { x, z: 0, strength: 5 };
+          hud.setViewYaw(Math.PI);
+          hud.show();
+          hud.update(engine, 'side', false);
+          return parent.find((el) => el.classList.contains('hud-wind-arrow'))!.style.transform;
+        };
+        // At view yaw pi world +x is screen-right, which is the dial's rotate(0deg).
+        expect(rot(5)).toBe('rotate(0deg)');
+        expect(rot(-5)).toBe('rotate(180deg)');
+      });
+    });
+
     it('reuses button DOM nodes across updates and blurs every clickable button on click', () => {
       const parent = new FakeElement('div');
       const onSelectWeapon = vi.fn();

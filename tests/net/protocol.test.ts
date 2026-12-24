@@ -2142,3 +2142,24 @@ describe('parseClientMessage — releaseCharge', () => {
     for (const bad of [-0.1, 1.1, 'x', null]) expect(input({ releaseCharge: bad }).ok).toBe(false);
   });
 });
+
+describe('unit lastShotPower', () => {
+  const parse = (lastShotPower?: unknown) =>
+    parseServerMessage(
+      JSON.stringify({
+        type: 'match_init',
+        snapshotTick: 0,
+        localTeamIndex: 0,
+        config: makeMatchConfig(),
+        terrain: { kind: 'procedural', seed: 's', preset: 'shattered_archipelago', biome: 'temperate', mapSize: 'small', waterLevel: 6 },
+        snapshot: makeSnapshot({ units: [makeUnit({ lastShotPower } as Partial<UnitState>)] }),
+        fogRle: null,
+      }),
+    ).ok;
+
+  it('accepts a missing or 0..1 value and rejects anything else', () => {
+    expect(parse()).toBe(true);
+    expect(parse(0.6)).toBe(true);
+    for (const bad of [-0.1, 1.1, 'x', null]) expect(parse(bad)).toBe(false);
+  });
+});

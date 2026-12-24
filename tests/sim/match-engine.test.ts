@@ -1055,3 +1055,46 @@ describe('reported release charge', () => {
     expect(shoot(ticks)[1]).toBeCloseTo(server, 3);
   });
 });
+
+describe('lastShotPower', () => {
+  function actingEngine() {
+    const engine = new MatchEngine(makeConfig(), makeFlatIslandGrid(16));
+    stepUntil(engine, () => engine.phase === 'ACTING', 3);
+    const active = engine.getActiveUnit()!;
+    active.pos = { x: 50, y: 17 + UNIT_COLLISION_RADIUS, z: 50 };
+    active.aimPitch = 0;
+    return { engine, active };
+  }
+
+  it('records the charge a bazooka actually fired at, and keeps it', () => {
+    const { engine, active } = actingEngine();
+    expect(active.lastShotPower).toBeUndefined();
+    engine.selectWeapon('bazooka');
+    const ticks = Math.round((0.6 * CHARGE_DURATION) / FIXED_DT);
+    for (let i = 0; i < ticks; i++) engine.step({ ...IDLE_INPUT, fireHeld: true }, FIXED_DT);
+    const server = engine.chargeRatio;
+    engine.step({ ...IDLE_INPUT, fireHeld: false, releaseCharge: server + 0.03 }, FIXED_DT);
+    expect(active.lastShotPower).toBeCloseTo(server + 0.03, 6);
+  });
+
+  it('records the server charge when the turn timer forces the release', () => {
+    const { engine, active } = actingEngine();
+    engine.selectWeapon('bazooka');
+    for (let i = 0; i < 20; i++) engine.step({ ...IDLE_INPUT, fireHeld: true }, FIXED_DT);
+    const charge = engine.chargeRatio;
+    (engine as unknown as { turnTimer: number }).turnTimer = 0;
+    engine.step({ ...IDLE_INPUT, fireHeld: true }, FIXED_DT);
+    expect(active.lastShotPower).toBeGreaterThanOrEqual(charge);
+    expect(active.lastShotPower).toBeLessThanOrEqual(1);
+  });
+
+  it('is left unchanged by a non-chargeable weapon', () => {
+    const { engine, active } = actingEngine();
+    active.lastShotPower = 0.4;
+    engine.selectWeapon('dynamite');
+    const before = engine.teams[engine.activeTeamIndex].ammo.dynamite;
+    engine.step({ ...IDLE_INPUT, fireHeld: true }, FIXED_DT);
+    expect(engine.teams[engine.activeTeamIndex].ammo.dynamite).toBeLessThan(before);
+    expect(active.lastShotPower).toBe(0.4);
+  });
+});

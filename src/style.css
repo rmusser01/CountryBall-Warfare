@@ -1608,6 +1608,25 @@ button.tp-head {
   transition: opacity 0.1s ease;
 }
 
+.charge-bar-wrap {
+  position: relative;
+}
+
+.charge-bar-mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  margin-left: -1px;
+  background: #fff;
+}
+
+.hud-aim-angle {
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.6);
+}
+
 .charge-bar-wrap.hidden-meter {
   opacity: 0;
   visibility: hidden;

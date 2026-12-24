@@ -540,6 +540,8 @@ export interface UnitState {
   fallStartY: number;
   /** 'knocked' from a knock until the ball settles: it skids and ignores walk input. Undefined means 'normal'. */
   moveState?: 'normal' | 'knocked';
+  /** Charge ratio (0-1) of this unit's last charged shot; persists across turns. Undefined until it fires one. */
+  lastShotPower?: number;
   eyeState: EyeState;
   hurtTimer: number;
   capsuleRadius: number;

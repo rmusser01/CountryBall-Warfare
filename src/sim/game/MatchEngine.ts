@@ -3197,6 +3197,7 @@ export class MatchEngine implements MatchView {
     if (Number.isFinite(team.ammo[weaponId])) {
       team.ammo[weaponId]--;
     }
+    if (def.chargeable) active.lastShotPower = clamp(this.chargeRatio, 0, 1);
 
     if (weaponId === 'poland_rocket') {
       const dist = def.minSpeed + (def.maxSpeed - def.minSpeed) * clamp(this.chargeRatio, 0, 1);

@@ -89,6 +89,7 @@ import { assetUrl } from './net/TeamLibraryFormat';
 import { EditorDraftStore, UNSAVED_DRAFT_ID } from './storage/EditorDraftStore';
 import { EditorOverlay } from './ui/EditorOverlay';
 import { editorKeyAction } from './ui/editorKeys';
+import { strokeSamples } from './ui/strokeSamples';
 import { createEditorSaveFlow } from './ui/editorSaveFlow';
 import { EndOverlay } from './ui/EndOverlay';
 import { LobbyOverlay } from './ui/LobbyOverlay';
@@ -3639,13 +3640,18 @@ function bootstrap(): void {
 
       const dx = e.clientX - dragState.lastX;
       const dy = e.clientY - dragState.lastY;
+      const from = { x: dragState.lastX, y: dragState.lastY };
       dragState.lastX = e.clientX;
       dragState.lastY = e.clientY;
       dragState.totalDist += Math.hypot(dx, dy);
 
       if (editorSculpting) {
-        if (editorHoverHit && editorSession.tool !== 'raise') {
-          applyEditorDabAtHit(editorSession, editorHoverHit, false);
+        if (editorSession.tool !== 'raise') {
+          // Pointer events skip pixels on a fast drag: brush the points in between too
+          for (const p of strokeSamples(from, { x: e.clientX, y: e.clientY })) {
+            const hit = raycastEditorCursor(p.x, p.y);
+            if (hit) applyEditorDabAtHit(editorSession, hit, false);
+          }
           diorama.mesher.syncDirtyChunks(editorSession.grid);
         }
         return;

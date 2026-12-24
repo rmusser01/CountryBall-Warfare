@@ -562,4 +562,19 @@ describe('EditorRenderer 3D Fort markers, version-gated links, hover ghosts & GP
 
     renderer.dispose();
   });
+
+  it('grows spawn pins with camera distance', () => {
+    const r = new EditorRenderer();
+    const pins = [{ id: 'a', x: 10.5, y: 8, z: 10.5, teamIndex: null }];
+    const scale = (away?: number) => {
+      const eye = away === undefined ? undefined : { x: 10.5, y: 8, z: 10.5 + away };
+      r.syncSpawnPins(pins, () => 'valid', null, 0, eye);
+      return r.group.getObjectByName('spawn-pin-a')!.scale.x;
+    };
+    expect(scale(20)).toBe(1);
+    expect(scale(240)).toBeCloseTo(3);
+    expect(scale(10000)).toBe(4);
+    expect(scale()).toBe(1);
+    r.dispose();
+  });
 });

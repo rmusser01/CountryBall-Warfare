@@ -562,6 +562,15 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     overlay.dispose();
   });
 
+  it('lists spawn pins in the left rail, not the right panel', () => {
+    const root = new FakeEl('DIV');
+    new EditorOverlay(root as unknown as HTMLElement, makeCallbacks());
+    const find = (el: FakeEl, cls: string): FakeEl | undefined =>
+      el.classList.contains(cls) ? el : el.children.map((c) => find(c, cls)).find(Boolean);
+    expect(find(find(root, 'editor-left-rail')!, 'editor-spawn-section')).toBeDefined();
+    expect(find(find(root, 'editor-right-panel')!, 'editor-spawn-section')).toBeUndefined();
+  });
+
   describe('Generate panel', () => {
     const build = () => {
       const root = new FakeEl('DIV');

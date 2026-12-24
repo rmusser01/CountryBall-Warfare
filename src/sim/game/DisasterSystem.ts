@@ -1,5 +1,6 @@
 import type { DisasterKind, DisasterState, SimEvent, UnitState, Vec3 } from './Types';
 import { getExplosionDamageRadius } from '../physics/Explosion';
+import { applyKnockback } from '../physics/PhysicsStepper';
 import { distanceToUnitCapsule, raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import { findSpawnPoints } from '../voxel/SpawnValidator';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
@@ -361,13 +362,7 @@ export class DisasterSystem {
         const angle = rng() * Math.PI * 2;
         const mag = EARTHQUAKE_JOLT_MIN + rng() * (EARTHQUAKE_JOLT_MAX - EARTHQUAKE_JOLT_MIN);
         const jolt = planarDir(grid, { x: Math.cos(angle), y: 0, z: Math.sin(angle) });
-        u.vel.x += jolt.x * mag;
-        u.vel.z += jolt.z * mag;
-        u.vel.y += EARTHQUAKE_JOLT_VY;
-        u.settled = false;
-        u.sleepTimer = 0;
-        u.grounded = false;
-        u.fallStartY = u.pos.y;
+        applyKnockback(u, { x: jolt.x * mag, y: EARTHQUAKE_JOLT_VY, z: jolt.z * mag });
       }
       callbacks.emit({ type: 'EARTHQUAKE_TICK', intensity: 1 });
     }
@@ -486,12 +481,7 @@ export class DisasterSystem {
 
       const nx = horiz > 1e-6 ? dx / horiz : 1;
       const nz = horiz > 1e-6 ? dz / horiz : 0;
-      u.vel.x += nx * LASER_KNOCKBACK;
-      u.vel.z += nz * LASER_KNOCKBACK;
-      u.grounded = false;
-      u.settled = false;
-      u.sleepTimer = 0;
-      u.fallStartY = u.pos.y;
+      applyKnockback(u, { x: nx * LASER_KNOCKBACK, y: 0, z: nz * LASER_KNOCKBACK });
     }
   }
 

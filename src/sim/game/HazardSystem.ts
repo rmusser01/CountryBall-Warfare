@@ -6,7 +6,7 @@ import {
   type UnitState,
   type Vec3,
 } from './Types';
-import { isOutOfBoard } from '../physics/PhysicsStepper';
+import { applyKnockback, isOutOfBoard } from '../physics/PhysicsStepper';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
 import { holdOnPlane } from './StripPlane';
 
@@ -383,13 +383,11 @@ export class HazardSystem {
           }
         }
 
-        unit.vel.x += nx * FIRE_EMBER_SLIDE_KNOCKBACK;
-        unit.vel.z += nz * FIRE_EMBER_SLIDE_KNOCKBACK;
-        unit.vel.y += EMBER_BURN_UPWARD_IMPULSE;
-        unit.grounded = false;
-        unit.settled = false;
-        unit.sleepTimer = 0;
-        unit.fallStartY = unit.pos.y;
+        applyKnockback(unit, {
+          x: nx * FIRE_EMBER_SLIDE_KNOCKBACK,
+          y: EMBER_BURN_UPWARD_IMPULSE,
+          z: nz * FIRE_EMBER_SLIDE_KNOCKBACK,
+        });
 
         callbacks.onFireDamage(unit, FIRE_EMBER_BURN_DAMAGE, { ...ember.pos }, ember.ownerTeamIndex);
       }

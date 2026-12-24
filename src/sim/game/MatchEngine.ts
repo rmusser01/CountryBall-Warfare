@@ -1,7 +1,7 @@
 import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../editor/CustomMapFormat';
 import { recomputeFortSlotNeighbors, validateCustomFortSlots } from '../editor/FortSlotGraph';
 import { applyExplosion } from '../physics/Explosion';
-import { stepFallingObject, stepProjectile, stepUnitMovement } from '../physics/PhysicsStepper';
+import { applyKnockback, stepFallingObject, stepProjectile, stepUnitMovement } from '../physics/PhysicsStepper';
 import { raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import { resolveCountryMap } from '../voxel/CountryShapes';
 import {
@@ -242,6 +242,10 @@ function wrapAngle(a: number): number {
   const twoPi = Math.PI * 2;
   const r = ((((a + Math.PI) % twoPi) + twoPi) % twoPi) - Math.PI;
   return r === -Math.PI ? Math.PI : r;
+}
+
+function scale3(v: Vec3, k: number): Vec3 {
+  return { x: v.x * k, y: v.y * k, z: v.z * k };
 }
 
 function normalize3(v: Vec3): Vec3 {
@@ -2758,13 +2762,7 @@ export class MatchEngine implements MatchView {
         this.applyDirectDamage(unitHit.unit, def.maxDamage, active.teamIndex, 'smg');
         if (!unitHit.unit.frozen) {
           const kbDir = normalize3({ x: shotDir.x, y: shotDir.y + 0.25, z: shotDir.z });
-          unitHit.unit.vel.x += kbDir.x * def.knockbackStrength;
-          unitHit.unit.vel.y += kbDir.y * def.knockbackStrength;
-          unitHit.unit.vel.z += kbDir.z * def.knockbackStrength;
-          unitHit.unit.grounded = false;
-          unitHit.unit.settled = false;
-          unitHit.unit.sleepTimer = 0;
-          unitHit.unit.fallStartY = unitHit.unit.pos.y;
+          applyKnockback(unitHit.unit, scale3(kbDir, def.knockbackStrength));
         }
         this.triggerChainReactions(unitHit.point, def.blastRadius, active.teamIndex);
       } else if (voxelHit.hit) {
@@ -2919,13 +2917,7 @@ export class MatchEngine implements MatchView {
       this.applyDirectDamage(target, WEAPONS.blowtorch.maxDamage, active.teamIndex, 'blowtorch');
       if (!target.frozen) {
         const pushDir = normalize3({ x: dir.x, y: dir.y + 0.35, z: dir.z });
-        target.vel.x += pushDir.x * WEAPONS.blowtorch.knockbackStrength;
-        target.vel.y += pushDir.y * WEAPONS.blowtorch.knockbackStrength;
-        target.vel.z += pushDir.z * WEAPONS.blowtorch.knockbackStrength;
-        target.grounded = false;
-        target.settled = false;
-        target.sleepTimer = 0;
-        target.fallStartY = target.pos.y;
+        applyKnockback(target, scale3(pushDir, WEAPONS.blowtorch.knockbackStrength));
       }
       tool.burnCooldowns[target.id] = BLOWTORCH_BURN_COOLDOWN;
     }
@@ -3363,13 +3355,7 @@ export class MatchEngine implements MatchView {
       this.applyDirectDamage(unitHit.unit, def.maxDamage, active.teamIndex, 'sniper');
       if (!unitHit.unit.frozen) {
         const kbDir = normalize3({ x: dir.x, y: dir.y + SHOTGUN_LIFT, z: dir.z });
-        unitHit.unit.vel.x += kbDir.x * def.knockbackStrength;
-        unitHit.unit.vel.y += kbDir.y * def.knockbackStrength;
-        unitHit.unit.vel.z += kbDir.z * def.knockbackStrength;
-        unitHit.unit.grounded = false;
-        unitHit.unit.settled = false;
-        unitHit.unit.sleepTimer = 0;
-        unitHit.unit.fallStartY = unitHit.unit.pos.y;
+        applyKnockback(unitHit.unit, scale3(kbDir, def.knockbackStrength));
       }
 
       const { rubble } = this.grid.carveCrater(
@@ -3444,13 +3430,7 @@ export class MatchEngine implements MatchView {
       this.applyDirectDamage(unitHit.unit, def.maxDamage, active.teamIndex, 'shotgun');
       if (!unitHit.unit.frozen) {
         const kbDir = normalize3({ x: dir.x, y: dir.y + SHOTGUN_LIFT, z: dir.z });
-        unitHit.unit.vel.x += kbDir.x * def.knockbackStrength;
-        unitHit.unit.vel.y += kbDir.y * def.knockbackStrength;
-        unitHit.unit.vel.z += kbDir.z * def.knockbackStrength;
-        unitHit.unit.grounded = false;
-        unitHit.unit.settled = false;
-        unitHit.unit.sleepTimer = 0;
-        unitHit.unit.fallStartY = unitHit.unit.pos.y;
+        applyKnockback(unitHit.unit, scale3(kbDir, def.knockbackStrength));
       }
 
       const { rubble } = this.grid.carveCrater(
@@ -3589,13 +3569,7 @@ export class MatchEngine implements MatchView {
 
       this.applyDirectDamage(target, def.maxDamage, active.teamIndex, 'bat');
       if (!target.frozen) {
-        target.vel.x += launchDir.x * def.knockbackStrength;
-        target.vel.y += launchDir.y * def.knockbackStrength;
-        target.vel.z += launchDir.z * def.knockbackStrength;
-        target.grounded = false;
-        target.settled = false;
-        target.sleepTimer = 0;
-        target.fallStartY = target.pos.y;
+        applyKnockback(target, scale3(launchDir, def.knockbackStrength));
       }
     }
 
@@ -3689,13 +3663,7 @@ export class MatchEngine implements MatchView {
       }
       this.applyDirectDamage(target, def.maxDamage, active.teamIndex, 'uppercut');
       if (!target.frozen) {
-        target.vel.x += launchDir.x * def.knockbackStrength;
-        target.vel.y += launchDir.y * def.knockbackStrength;
-        target.vel.z += launchDir.z * def.knockbackStrength;
-        target.grounded = false;
-        target.settled = false;
-        target.sleepTimer = 0;
-        target.fallStartY = target.pos.y;
+        applyKnockback(target, scale3(launchDir, def.knockbackStrength));
       }
     }
 
@@ -3759,13 +3727,7 @@ export class MatchEngine implements MatchView {
 
     if (target && !target.frozen) {
       const pushDir = normalize3({ x: fwd.x, y: 0.25, z: fwd.z });
-      target.vel.x += pushDir.x * def.knockbackStrength;
-      target.vel.y += pushDir.y * def.knockbackStrength;
-      target.vel.z += pushDir.z * def.knockbackStrength;
-      target.grounded = false;
-      target.settled = false;
-      target.sleepTimer = 0;
-      target.fallStartY = target.pos.y;
+      applyKnockback(target, scale3(pushDir, def.knockbackStrength));
     }
 
     this.stats.shotsFired++;
@@ -3805,13 +3767,7 @@ export class MatchEngine implements MatchView {
       this.applyDirectDamage(target, dmg, active.teamIndex, 'battle_axe');
       if (!target.frozen) {
         const kbDir = normalize3({ x: fwd.x, y: 0.3, z: fwd.z });
-        target.vel.x += kbDir.x * def.knockbackStrength;
-        target.vel.y += kbDir.y * def.knockbackStrength;
-        target.vel.z += kbDir.z * def.knockbackStrength;
-        target.grounded = false;
-        target.settled = false;
-        target.sleepTimer = 0;
-        target.fallStartY = target.pos.y;
+        applyKnockback(target, scale3(kbDir, def.knockbackStrength));
       }
     }
 
@@ -4065,6 +4021,7 @@ export class MatchEngine implements MatchView {
       if (!unit.alive) continue;
       unit.vel = { x: 0, y: 0, z: 0 };
       unit.settled = true;
+      unit.moveState = 'normal';
     }
   }
 

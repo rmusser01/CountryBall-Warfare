@@ -1333,6 +1333,7 @@ function validateUnitState(raw: unknown): raw is UnitState {
     typeof raw.settled === 'boolean' &&
     isFiniteNumber(raw.sleepTimer) &&
     isFiniteNumber(raw.fallStartY) &&
+    (raw.moveState === undefined || raw.moveState === 'normal' || raw.moveState === 'knocked') &&
     typeof raw.eyeState === 'string' &&
     VALID_EYE_STATES.has(raw.eyeState) &&
     isFiniteNumber(raw.hurtTimer) &&

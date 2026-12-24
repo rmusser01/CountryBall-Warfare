@@ -901,7 +901,13 @@ describe('MatchEngine — Forts Mode Integration', () => {
     expect(sawTurretProjectile).toBe(true);
     expect(observedOwnerTeam).toBe(1);
     expect(active0.hp).toBeLessThan(hpBefore);
-    const dealt = hpBefore - active0.hp;
+    // The knocked ball skids off its small platform into the sea afterwards; only the shell's hit is credited.
+    const turretHits = resolveEvents.filter(
+      (e): e is Extract<SimEvent, { type: 'UNIT_DAMAGED' }> =>
+        e.type === 'UNIT_DAMAGED' && e.unitId === active0.id && e.source === 'fort_turret',
+    );
+    expect(turretHits.length).toBeGreaterThan(0);
+    const dealt = turretHits.reduce((sum, e) => sum + e.damage, 0);
     expect(engine.stats.totalDamageByTeam[1]).toBe(dmgStatBefore + dealt);
   });
 

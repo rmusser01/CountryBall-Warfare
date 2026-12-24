@@ -890,7 +890,8 @@ describe('Authoritative Multiplayer Server Integration', () => {
       p2.waitFor((m) => m.type === 'match_init'),
     ]);
 
-    // Turn 1: P1 fires bazooka to carve a crater (aimed shallow enough that the blast leaves P1 on its island)
+    // Turn 1: P1 fires bazooka to carve a crater. It aims away from the bridge, so the blast knocks P1
+    // along the bridge (where its skid stays on land) rather than off the island's far edge into the sea.
     await p1.waitFor(
       (m) => m.type === 'match_tick' && m.snapshot.phase === 'ACTING' && m.snapshot.activeTeamIndex === 0,
       6_000,
@@ -905,7 +906,7 @@ describe('Authoritative Multiplayer Server Integration', () => {
       firePressed: true,
       fireHeld: true,
       aimMode: 'absolute',
-      aimYaw: Math.PI / 2,
+      aimYaw: -Math.PI / 2,
       aimPitch: -0.2,
     });
     await p1.waitForNext((m) => m.type === 'match_tick' && m.snapshot.isCharging, 4_000);
@@ -919,7 +920,7 @@ describe('Authoritative Multiplayer Server Integration', () => {
       firePressed: false,
       fireHeld: false,
       aimMode: 'absolute',
-      aimYaw: Math.PI / 2,
+      aimYaw: -Math.PI / 2,
       aimPitch: -0.2,
     });
 

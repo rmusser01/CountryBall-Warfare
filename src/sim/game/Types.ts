@@ -532,6 +532,8 @@ export interface UnitState {
   settled: boolean;
   sleepTimer: number;
   fallStartY: number;
+  /** 'knocked' from a knock until the ball settles: it skids and ignores walk input. Undefined means 'normal'. */
+  moveState?: 'normal' | 'knocked';
   eyeState: EyeState;
   hurtTimer: number;
   capsuleRadius: number;

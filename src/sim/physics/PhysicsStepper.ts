@@ -47,6 +47,12 @@ const PROJECTILE_ROLL_PROBE = 1.2;
 const PROJECTILE_RISER_MIN_LEAN = 0.15;
 /** Within this of the ground (the bounce nudge plus a margin) a rolling projectile is held to it; further up, it falls. */
 const PROJECTILE_ROLL_TOUCH = 0.15;
+/** Knocked balls skid with Coulomb friction at this angle: μ = tan 24° ≈ 0.445. */
+export const SKID_FRICTION_ANGLE_DEG = 24;
+const SKID_MU = Math.tan((SKID_FRICTION_ANGLE_DEG * Math.PI) / 180);
+/** A skidding ball that runs off a step keeps to ground up to this far below it (one block and a bit). */
+const SKID_SNAP_DIST = 1.1;
+const UP: Vec3 = { x: 0, y: 1, z: 0 };
 
 export function isOutOfBoard(pos: Vec3, grid?: VoxelGrid): boolean {
   const maxX = grid ? grid.sizeX : GRID_X;
@@ -258,6 +264,56 @@ function resolveCeilingY(
   return prevY;
 }
 
+/** The single way to push a unit: adds `impulse` and wakes it, knocked until it settles. */
+export function applyKnockback(unit: UnitState, impulse: Vec3): void {
+  unit.vel.x += impulse.x;
+  unit.vel.y += impulse.y;
+  unit.vel.z += impulse.z;
+  unit.grounded = false;
+  unit.settled = false;
+  unit.sleepTimer = 0;
+  unit.fallStartY = unit.pos.y;
+  unit.moveState = 'knocked';
+}
+
+/** The smoothed ground normal of the column under a ball's centre (its ground may be below a step edge). */
+function groundNormalUnder(grid: VoxelGrid, pos: Vec3): Vec3 {
+  const top = grid.floorBelow(pos.x, pos.y - UNIT_COLLISION_RADIUS, pos.z) + 1;
+  return estimateSurfaceNormal(grid, { x: pos.x, y: top, z: pos.z }, UP);
+}
+
+/**
+ * A knocked ball touching the ground that has just lost its footing stays on the ground if there is
+ * ground within `SKID_SNAP_DIST` below: it rolls over step edges and down staircases instead of hopping
+ * off each one (no friction-free hops, no fall damage). Over a cliff or ledge it falls as usual.
+ * True if it snapped.
+ */
+function keepSkidOnGround(grid: VoxelGrid, unit: UnitState, radius: number): boolean {
+  if (unit.moveState !== 'knocked') return false;
+  const y = resolveLandingY(grid, unit.pos.x, unit.pos.y, unit.pos.y - SKID_SNAP_DIST, unit.pos.z, radius);
+  if (y === null || y >= unit.pos.y) return false;
+  unit.pos.y = y;
+  unit.vel.y = 0;
+  unit.grounded = true;
+  unit.fallStartY = y;
+  return true;
+}
+
+/**
+ * One tick of a grounded knocked ball's skid on ground of normal `n`: gravity along the slope, then
+ * Coulomb friction against the horizontal motion. So it slows by g(μ cos θ − sin θ) going downhill and
+ * g(μ cos θ + sin θ) going uphill, and friction holds it still where the slope is below 24°.
+ */
+function skid(unit: UnitState, n: Vec3, g: number, dt: number): void {
+  unit.vel.x += g * n.x * dt;
+  unit.vel.z += g * n.z * dt;
+  const speed = Math.hypot(unit.vel.x, unit.vel.z);
+  const slow = SKID_MU * g * n.y * dt;
+  const keep = speed > slow ? (speed - slow) / speed : 0;
+  unit.vel.x *= keep;
+  unit.vel.z *= keep;
+}
+
 export function stepUnitMovement(
   grid: VoxelGrid,
   unit: UnitState,
@@ -275,9 +331,11 @@ export function stepUnitMovement(
   const wasGrounded = unit.grounded;
   let jumped = false;
 
-  // Horizontal movement control
+  // Horizontal movement control. A knocked ball ignores walk input and skids on the ground.
   const moveMag = Math.hypot(moveDir.x, moveDir.z);
-  if (unit.grounded) {
+  if (unit.moveState === 'knocked') {
+    if (unit.grounded) skid(unit, groundNormalUnder(grid, unit.pos), GRAVITY * gravityScale, dt);
+  } else if (unit.grounded) {
     if (moveMag > 0.01) {
       const targetVx = (moveDir.x / moveMag) * MOVE_SPEED;
       const targetVz = (moveDir.z / moveMag) * MOVE_SPEED;
@@ -373,7 +431,10 @@ export function stepUnitMovement(
       } else {
         unit.pos.y = nextY;
         // 3. Re-check ground support slightly below feet
-        if (!overlapsSolid(grid, unit.pos.x, unit.pos.y - GROUND_PROBE_DIST, unit.pos.z, radius)) {
+        if (
+          !overlapsSolid(grid, unit.pos.x, unit.pos.y - GROUND_PROBE_DIST, unit.pos.z, radius) &&
+          !(canStepUp && keepSkidOnGround(grid, unit, radius))
+        ) {
           if (unit.grounded) {
             unit.fallStartY = prevY;
           }
@@ -399,6 +460,7 @@ export function stepUnitMovement(
       unit.hp = 0;
       unit.alive = false;
       unit.settled = true;
+      unit.moveState = 'normal';
       unit.grounded = false;
       unit.vel.x = 0;
       unit.vel.y = 0;
@@ -408,7 +470,11 @@ export function stepUnitMovement(
   }
 
   // Final ground support check (ensures carved ground under a stationary ball wakes it immediately)
-  if (unit.grounded && !overlapsSolid(grid, unit.pos.x, unit.pos.y - GROUND_PROBE_DIST, unit.pos.z, radius)) {
+  if (
+    unit.grounded &&
+    !overlapsSolid(grid, unit.pos.x, unit.pos.y - GROUND_PROBE_DIST, unit.pos.z, radius) &&
+    !keepSkidOnGround(grid, unit, radius)
+  ) {
     unit.grounded = false;
     unit.fallStartY = unit.pos.y;
   }
@@ -437,6 +503,7 @@ export function stepUnitMovement(
       unit.vel.y = 0;
       unit.vel.z = 0;
       unit.settled = true;
+      unit.moveState = 'normal';
     }
   } else {
     unit.sleepTimer = 0;

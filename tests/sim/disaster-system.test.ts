@@ -310,7 +310,7 @@ describe('DisasterSystem — Tectonic Tremor', () => {
 });
 
 describe('DisasterSystem — Meteor Barrage', () => {
-  it('uses the per-map-size meteor counts with targets above the water line', { timeout: 20000 }, () => {
+  it('uses the per-map-size meteor counts with targets above the water line', () => {
     const cases: Array<[number, number, number]> = [
       [128, 64, METEOR_COUNTS.small],
       [192, 72, METEOR_COUNTS.medium],

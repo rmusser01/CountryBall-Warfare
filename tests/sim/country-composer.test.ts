@@ -7,6 +7,7 @@ import {
   type CountryComposeContext,
   type CountryComposeResult,
 } from '../../src/sim/voxel/CountryComposer';
+import { cpuMs } from '../cpu-time';
 
 function makeContext(size: 128 | 192 | 256 = 128): CountryComposeContext {
   const sizeY = size === 256 ? 80 : size === 192 ? 72 : 64;
@@ -478,13 +479,13 @@ describe('CountryComposer', () => {
       // Warm up projected shapes & JIT
       runCompose({ layout: 'islands', countries }, 'perf-warmup', 128);
 
-      const t0 = performance.now();
+      const t0 = cpuMs();
       const isl = runCompose({ layout: 'islands', countries }, 'perf-islands-256', 256);
-      const islMs = performance.now() - t0;
+      const islMs = cpuMs() - t0;
 
-      const t1 = performance.now();
+      const t1 = cpuMs();
       const join = runCompose({ layout: 'joined', countries }, 'perf-joined-256', 256);
-      const joinMs = performance.now() - t1;
+      const joinMs = cpuMs() - t1;
 
       expect(isl.res.heights.length).toBe(256 * 256);
       expect(join.res.heights.length).toBe(256 * 256);

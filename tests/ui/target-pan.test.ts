@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isAwaitingTarget, edgePanInput } from '../../src/ui/targetPan';
+import { isAwaitingTarget, edgePanInput, isFreeTargetCamera } from '../../src/ui/targetPan';
 
 describe('isAwaitingTarget', () => {
   it('is true for picked-target weapons, false for bazooka', () => {
@@ -24,5 +24,14 @@ describe('edgePanInput', () => {
     expect(edgePanInput(400, 5, 800, 600)).toEqual({ forward: 1, right: 0 });
     expect(edgePanInput(400, 595, 800, 600)).toEqual({ forward: -1, right: 0 });
     expect(edgePanInput(400, 300, 800, 600)).toEqual({ forward: 0, right: 0 });
+  });
+});
+
+describe('isFreeTargetCamera', () => {
+  it('is only the tabletop and side cameras', () => {
+    expect(isFreeTargetCamera('tabletop')).toBe(true);
+    expect(isFreeTargetCamera('side')).toBe(true);
+    expect(isFreeTargetCamera('behind')).toBe(false);
+    expect(isFreeTargetCamera('fps')).toBe(false);
   });
 });

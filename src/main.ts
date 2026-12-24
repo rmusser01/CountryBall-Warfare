@@ -4,6 +4,7 @@ import { mapSideViewKeys, clickToPlane, sideTeleportTarget } from './ui/sideCont
 import {
   edgePanInput,
   isAwaitingTarget,
+  isFreeTargetCamera,
   isSuperStrikeWeapon,
   isTabletopForcedWeapon,
 } from './ui/targetPan';
@@ -521,6 +522,7 @@ function bootstrap(): void {
       view !== null &&
       isHumanActing() &&
       view.activeTool === null &&
+      isFreeTargetCamera(hybridCamera.mode) &&
       isAwaitingTarget(view.selectedWeapon, view.homingTarget)
     );
   };

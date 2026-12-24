@@ -38,3 +38,8 @@ export function edgePanInput(
   const forward = y < margin ? 1 : y > height - margin ? -1 : 0;
   return { forward, right };
 }
+
+/** Only these cameras can roam free; behind and FPS stay glued to the ball. */
+export function isFreeTargetCamera(mode: 'tabletop' | 'behind' | 'fps' | 'side'): boolean {
+  return mode === 'tabletop' || mode === 'side';
+}

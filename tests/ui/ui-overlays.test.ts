@@ -448,6 +448,92 @@ describe('UI Overlays (Task 10)', () => {
       setup.dispose();
     });
 
+    it('starts Side View from the title screen whatever Custom Match is set to', () => {
+      const parent = new FakeElement('div');
+      const onStartMatch = vi.fn();
+      const setup = new SetupOverlay(parent as unknown as HTMLElement, {
+        onPreviewChange: vi.fn(),
+        onStartMatch,
+      });
+      const sideBtn = parent.find((el) => el.classList.contains('setup-sideview-btn'))!;
+      const expectSideView = () => {
+        sideBtn.click();
+        const config = onStartMatch.mock.lastCall![0] as MatchConfig;
+        expect(config).toEqual(
+          expect.objectContaining({ gameMode: 'side', stripStyle: 'random', fogOfWar: false }),
+        );
+        expect(config.teams[0].nations).toEqual(['poland', 'uk', 'usa', 'israel']);
+        expect(config.teams[1].nations).toEqual(['germany', 'russia', 'nepal', 'reichtangle']);
+        expect(config.teams[0].isCpu).toBe(false);
+        expect(config.teams[1].isCpu).toBe(true);
+        expect(config.teams[1].cpuDifficulty).toBe('normal');
+        expect(config.customMapId).toBeUndefined();
+        expect(config.customMapName).toBeUndefined();
+        expect(config.customWaterLevel).toBeUndefined();
+      };
+
+      expectSideView();
+
+      parent.find((el) => el.dataset.gameMode === 'forts')!.click();
+      expectSideView();
+      expect(setup.getCurrentConfig().gameMode).toBe('forts');
+
+      setup.setCustomMaps(
+        [
+          {
+            id: 'map-1',
+            name: 'My Arena',
+            mapSize: 'medium',
+            biome: 'temperate',
+            waterLevel: 5,
+            spawnCount: 4,
+            updatedAt: 1,
+          },
+        ],
+        null,
+      );
+      parent.find((el) => el.dataset.customMapId === 'map-1')!.click();
+      expect(setup.getCurrentConfig().customMapId).toBe('map-1');
+      expectSideView();
+      expect(setup.getCurrentConfig().customMapId).toBe('map-1');
+
+      setup.dispose();
+    });
+
+    it('starts Side View on a fresh seed and the setup biome and size, leaving Custom Match alone', () => {
+      const parent = new FakeElement('div');
+      const onStartMatch = vi.fn();
+      const setup = new SetupOverlay(parent as unknown as HTMLElement, {
+        onPreviewChange: vi.fn(),
+        onStartMatch,
+      });
+      const before = setup.getCurrentConfig();
+      setup.setCustomMaps(
+        [
+          {
+            id: 'map-1',
+            name: 'Big Volcano',
+            mapSize: 'large',
+            biome: 'volcanic',
+            waterLevel: 5,
+            spawnCount: 4,
+            updatedAt: 1,
+          },
+        ],
+        null,
+      );
+      parent.find((el) => el.dataset.customMapId === 'map-1')!.click();
+      const sideBtn = parent.find((el) => el.classList.contains('setup-sideview-btn'))!;
+      sideBtn.click();
+      sideBtn.click();
+      const [first, second] = onStartMatch.mock.calls.map((c) => c[0] as MatchConfig);
+      expect(first.seed).not.toBe(before.seed);
+      expect(second.seed).not.toBe(first.seed);
+      expect(first.biome).toBe(before.biome);
+      expect(first.mapSize).toBe(before.mapSize);
+      expect(setup.getCurrentConfig().seed).toBe(before.seed);
+    });
+
     it('launches curated Allies vs Axis on Quick Play and enforces 2-4 teams & 1-8 countryballs (6 with 4 teams)', () => {
       const parent = new FakeElement('div');
       const onStartMatch = vi.fn();

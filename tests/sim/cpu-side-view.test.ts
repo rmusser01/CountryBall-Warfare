@@ -473,7 +473,7 @@ describe('CPU in Side View', () => {
     const side = spread(true);
     expect(side.pitch / flat.pitch).toBeGreaterThanOrEqual(1.3);
     expect(side.power / flat.power).toBeGreaterThanOrEqual(1.3);
-  }, 180_000);
+  });
 });
 
 /** 3D twin of `flatLand(20, 172)`, 128 deep, for the jitter comparison. */
@@ -517,7 +517,7 @@ describe('all-CPU Side View matches', () => {
         expect(log.forcedSettles).toBe(0);
         expect(log.turnEnds).toBeGreaterThanOrEqual(log.over ? log.turns - 1 : 16);
         expect(log.badDrowns).toEqual([]);
-      }, 180_000);
+      });
     }
   }
 
@@ -536,5 +536,5 @@ describe('all-CPU Side View matches', () => {
     expect(log.offPlane).toEqual([]);
     expect(log.forcedSettles).toBe(0);
     expect(log.badDrowns).toEqual([]);
-  }, 180_000);
+  });
 });

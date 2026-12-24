@@ -9,6 +9,7 @@ import {
   polygonSignedArea,
   hasSelfIntersection,
 } from '../../src/sim/voxel/PolygonRasterizer';
+import { cpuMs } from '../cpu-time';
 
 describe('PolygonRasterizer', () => {
   describe('rasterizePolygonsIntoMask', () => {
@@ -224,9 +225,9 @@ describe('PolygonRasterizer', () => {
       // Warm up JIT once
       computeSignedDistanceField(mask, width, height);
 
-      const t0 = performance.now();
+      const t0 = cpuMs();
       const sdf = computeSignedDistanceField(mask, width, height);
-      const elapsedMs = performance.now() - t0;
+      const elapsedMs = cpuMs() - t0;
 
       expect(sdf.length).toBe(width * height);
       expect(elapsedMs).toBeLessThan(200);

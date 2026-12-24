@@ -37,6 +37,7 @@ import {
 } from '../../src/sim/game/Types';
 import { generateIsland } from '../../src/sim/voxel/IslandGenerator';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
+import { cpuMs } from '../cpu-time';
 
 function makeFlatGrid(sizeX = 64, sizeY = 32, sizeZ = 64, surfaceY = 12): VoxelGrid {
   const grid = new VoxelGrid(sizeX, sizeY, sizeZ);
@@ -803,10 +804,10 @@ describe('RemoteMatchView', () => {
     const view = new RemoteMatchView();
     view.applyMatchInit(makeRleMatchInit(grid, makeSnapshot(), { localTeamIndex: 0 }));
 
-    const t0 = performance.now();
+    const t0 = cpuMs();
     view.setLocalAim(1e20, 0);
     view.setLocalAim(-1e20, 0.2);
-    expect(performance.now() - t0).toBeLessThan(100);
+    expect(cpuMs() - t0).toBeLessThan(100);
     expect(Number.isFinite(view.getActiveUnit()!.aimYaw)).toBe(true);
     expect(view.getActiveUnit()!.aimYaw).toBeGreaterThanOrEqual(-Math.PI);
     expect(view.getActiveUnit()!.aimYaw).toBeLessThanOrEqual(Math.PI);

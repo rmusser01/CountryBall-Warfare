@@ -1100,3 +1100,83 @@ describe('lastShotPower', () => {
     expect(active.lastShotPower).toBe(0.4);
   });
 });
+
+describe('each team keeps its own weapon', () => {
+  const team = (name: string, nation: string) => ({
+    name,
+    color: '#ffffff',
+    isCpu: false,
+    cpuDifficulty: 'normal' as const,
+    nations: [nation],
+  });
+
+  function started(overrides: Partial<MatchConfig> = {}) {
+    const engine = new MatchEngine(makeConfig(overrides), makeFlatIslandGrid(16));
+    stepUntil(engine, () => engine.phase === 'ACTING', 3);
+    return engine;
+  }
+
+  // Ends the active team's turn and steps to the next team's ACTING phase.
+  function skipToNextTurn(engine: MatchEngine) {
+    engine.skipTurn();
+    stepUntil(engine, () => engine.phase === 'ACTING', 20);
+  }
+
+  it('a team never starts on the other team\'s weapon', () => {
+    const engine = started();
+    expect(engine.selectedWeapon).toBe('bazooka');
+    engine.selectWeapon('mortar');
+    skipToNextTurn(engine);
+    expect(engine.activeTeamIndex).toBe(1);
+    expect(engine.selectedWeapon).toBe('bazooka');
+    engine.selectWeapon('hussar');
+    skipToNextTurn(engine);
+    expect(engine.activeTeamIndex).toBe(0);
+    expect(engine.selectedWeapon).toBe('mortar');
+    skipToNextTurn(engine);
+    expect(engine.selectedWeapon).toBe('hussar');
+  });
+
+  it('a weapon that ran out falls back to the bazooka', () => {
+    const engine = started();
+    engine.selectWeapon('mortar');
+    engine.teams[0].ammo.mortar = 0;
+    skipToNextTurn(engine);
+    skipToNextTurn(engine);
+    expect(engine.activeTeamIndex).toBe(0);
+    expect(engine.selectedWeapon).toBe('bazooka');
+  });
+
+  it('the new team\'s weapon already shows while a crate drops', () => {
+    const engine = started({ crateIntervalTurns: 1 });
+    engine.selectWeapon('mortar');
+    engine.skipTurn();
+    stepUntil(engine, () => engine.phase === 'CRATE_DROP', 20);
+    expect(engine.phase).toBe('CRATE_DROP');
+    expect(engine.selectedWeapon).toBe('bazooka');
+  });
+
+  it('with three teams, an eliminated team does not shift the others\' weapons', () => {
+    const engine = started({
+      teams: [team('Red', 'poland'), team('Blue', 'uk'), team('Gold', 'germany')],
+    });
+    for (const weapon of ['mortar', 'cluster', 'sniper'] as const) {
+      engine.selectWeapon(weapon);
+      skipToNextTurn(engine);
+    }
+    expect(engine.activeTeamIndex).toBe(0);
+    engine.selectWeapon('mortar');
+    for (const u of engine.units) {
+      if (u.teamIndex === 1) {
+        u.hp = 0;
+        u.alive = false;
+      }
+    }
+    skipToNextTurn(engine);
+    expect(engine.activeTeamIndex).toBe(2);
+    expect(engine.selectedWeapon).toBe('sniper');
+    skipToNextTurn(engine);
+    expect(engine.activeTeamIndex).toBe(0);
+    expect(engine.selectedWeapon).toBe('mortar');
+  });
+});

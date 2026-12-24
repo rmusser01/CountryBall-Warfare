@@ -15,6 +15,7 @@ import {
   ridgedFbm2D,
   superEllipseMask,
 } from '../../src/sim/voxel/ProceduralLandforms';
+import { cpuMs } from '../cpu-time';
 
 function makeContext(sizeX: number, sizeY: number, sizeZ: number, waterLevel?: number): ProceduralLandformContext {
   const wl = waterLevel ?? (sizeX >= 256 ? 8.0 : sizeX >= 192 ? 7.0 : INITIAL_WATER_LEVEL);
@@ -552,9 +553,9 @@ describe('ProceduralLandforms 256x256 performance budget', () => {
       // Warm up JIT once
       generateField(preset, ctx256, 'perf-warmup');
 
-      const t0 = performance.now();
+      const t0 = cpuMs();
       const heights = generateField(preset, ctx256, 'perf-bench');
-      const elapsedMs = performance.now() - t0;
+      const elapsedMs = cpuMs() - t0;
 
       expect(heights.length).toBe(256 * 256);
       expect(elapsedMs).toBeLessThan(600);

@@ -148,7 +148,6 @@ describe('IslandGenerator & SpawnValidator', () => {
         }
       }
     },
-    15_000,
   );
 
   it('uses graceful fallback when strict 3x3 flat pads are scarce', () => {

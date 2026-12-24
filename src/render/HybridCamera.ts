@@ -410,6 +410,30 @@ export class HybridCamera {
   }
 
   /**
+   * `recenter`, then back off until all four board corners are on screen, keeping yaw and pitch.
+   * Raises the zoom limit to suit; `setBoardSize` resets it.
+   */
+  frameBoard(target: Vec3, aspect: number, fovDeg: number): void {
+    this.recenter(target);
+    const tanV = Math.tan((fovDeg * Math.PI) / 360);
+    const sinY = Math.sin(this.yaw);
+    const cosY = Math.cos(this.yaw);
+    let distance = 0;
+    for (const x of [0, this.boardSizeX]) {
+      for (const z of [0, this.boardSizeZ]) {
+        const dx = x - this.target.x;
+        const dz = z - this.target.z;
+        const toEye = dx * sinY + dz * cosY;
+        const across = Math.abs(dx * cosY - dz * sinY) / (tanV * aspect * 0.8);
+        const upDown = (Math.abs(toEye) * Math.sin(this.pitch)) / (tanV * 0.9);
+        distance = Math.max(distance, Math.max(across, upDown) + toEye * Math.cos(this.pitch));
+      }
+    }
+    this.maxDistance = Math.max(this.maxDistance, distance);
+    this.distance = Math.max(this.minDistance, distance);
+  }
+
+  /**
    * Restores default Tabletop Orbit framing (yaw, pitch, distance) when starting a fresh match.
    */
   resetOrbit(): void {

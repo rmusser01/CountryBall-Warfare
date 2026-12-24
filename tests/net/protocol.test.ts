@@ -2115,3 +2115,30 @@ describe('Side View config', () => {
     expect(parseServerMessage(JSON.stringify({ type: 'room_state', ...bad })).ok).toBe(false);
   });
 });
+
+describe('parseClientMessage — releaseCharge', () => {
+  const input = (extra: Record<string, unknown>) =>
+    parseClientMessage(
+      JSON.stringify({
+        type: 'input',
+        seq: 1,
+        moveX: 0,
+        moveZ: 0,
+        jumpPressed: false,
+        jumpHeld: false,
+        firePressed: false,
+        fireHeld: false,
+        aimMode: 'delta',
+        aimYaw: 0,
+        aimPitch: 0,
+        ...extra,
+      }),
+    );
+  it('passes a value in 0..1 through and rejects anything else', () => {
+    const ok = input({ releaseCharge: 0.4 });
+    expect(ok.ok && ok.msg.type === 'input' && ok.msg.releaseCharge).toBe(0.4);
+    const none = input({});
+    expect(none.ok && none.msg.type === 'input' && none.msg.releaseCharge).toBeUndefined();
+    for (const bad of [-0.1, 1.1, 'x', null]) expect(input({ releaseCharge: bad }).ok).toBe(false);
+  });
+});

@@ -15,6 +15,7 @@ import {
   type CustomSpawnPin,
   type SimEvent,
 } from '../../src/sim/game/Types';
+import { WEAPONS } from '../../src/sim/game/Weapons';
 import { RemoteMatchView } from '../../src/net/RemoteMatchView';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 import {
@@ -666,6 +667,68 @@ describe('Authoritative Multiplayer Server Integration', () => {
 
     expect(p1P2Exp.voxelDeltas).toEqual(p2P2Exp.voxelDeltas);
   }, 25_000);
+
+  /** Player 1 charges a bazooka to the cap (server charge exactly 1), releases, and returns the shot's charge ratio. */
+  async function shootAtFullCharge(opts: {
+    staleReport?: number;
+    releaseCharge?: number;
+  }): Promise<number> {
+    const srv = await startServer();
+    const p1 = await connectClient(srv.port);
+    const p2 = await connectClient(srv.port);
+    p1.send({ type: 'create_room', playerName: 'Alpha' });
+    const s1 = await p1.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+    p2.send({ type: 'join_room', roomCode: s1.roomCode, playerName: 'Bravo' });
+    await p2.waitFor((m) => m.type === 'session_assigned');
+    const { mapJson } = buildTwoIslandCustomMap({ bridge: true });
+    p1.send({ type: 'set_custom_map', mapJson });
+    await p2.waitForNext((m) => m.type === 'room_state' && m.customMapSummary !== null);
+    p1.send({ type: 'update_team_roster', nations: ['poland'] });
+    p2.send({ type: 'update_team_roster', nations: ['usa'] });
+    p2.send({ type: 'set_ready', ready: true });
+    await p1.waitForNext((m) => m.type === 'room_state' && m.players.some((p) => !p.isHost && p.ready));
+    p1.send({ type: 'start_match' });
+    await p1.waitFor(
+      (m) => m.type === 'match_tick' && m.snapshot.phase === 'ACTING' && m.snapshot.activeTeamIndex === 0,
+      6_000,
+    );
+    p1.send({ type: 'action', kind: 'select_weapon', weaponId: 'bazooka' });
+    const base = {
+      type: 'input' as const,
+      moveX: 0,
+      moveZ: 0,
+      jumpPressed: false,
+      jumpHeld: false,
+      aimMode: 'absolute' as const,
+      aimYaw: Math.PI / 2,
+      aimPitch: 0.6,
+    };
+    let seq = 0;
+    if (opts.staleReport !== undefined) {
+      // A report with no shot to apply to must not survive into the next shot.
+      p1.send({ ...base, seq: ++seq, firePressed: false, fireHeld: false, releaseCharge: opts.staleReport });
+    }
+    p1.send({ ...base, seq: ++seq, firePressed: true, fireHeld: true });
+    await p1.waitForNext((m) => m.type === 'match_tick' && m.snapshot.isCharging && m.snapshot.chargeRatio >= 1, 8_000);
+    const idx = p1.messages.length;
+    p1.send({ ...base, seq: ++seq, firePressed: false, fireHeld: false, releaseCharge: opts.releaseCharge });
+    const tick = await p1.waitFor<Extract<ServerMessage, { type: 'match_tick' }>>(
+      (m) => m.type === 'match_tick' && m.snapshot.projectiles.length > 0,
+      8_000,
+      idx,
+    );
+    const def = WEAPONS.bazooka;
+    // Gravity only touches y, and the aim is due +X, so vel.x / cos(pitch) is the launch speed.
+    const speed = tick.snapshot.projectiles[0].vel.x / Math.cos(0.6);
+    return (speed - def.minSpeed) / (def.maxSpeed - def.minSpeed);
+  }
+
+  it('15a. a release report within the window sets the shot power; a stale report never reaches a later shot', async () => {
+    expect(await shootAtFullCharge({ releaseCharge: 0.95 })).toBeCloseTo(0.95, 2);
+    expect(await shootAtFullCharge({ staleReport: 0.5 })).toBeCloseTo(1, 2);
+  }, 40_000);
 
   it('3. Wire-level Fog of War leak test: hidden Player 2 unit, holy_grenade selection, and JUMP event NEVER appear in Player 1 raw WS JSON', async () => {
     const srv = await startServer();

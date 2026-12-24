@@ -495,6 +495,8 @@ export interface PlayerInput {
   aimDeltaYaw: number;
   aimDeltaPitch: number;
   fireHeld: boolean;
+  /** Online only: charge ratio the player held, sent on the release input; the engine range-checks it. */
+  releaseCharge?: number;
   /**
    * Movement is relative to the unit's own aim (Behind/FPS cameras): move without
    * auto-turning to face the movement direction, or strafing feeds back into a spin.

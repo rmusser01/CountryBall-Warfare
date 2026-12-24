@@ -70,7 +70,9 @@ import { createFortsTeamAmmo, createInitialTeamAmmo, SUPER_WEAPONS, WEAPON_ORDER
 
 const TURN_INTRO_DURATION = 1.2;
 const TURN_END_DURATION = 1.2;
-const CHARGE_DURATION = 1.1;
+export const CHARGE_DURATION = 1.1;
+/** Online: a client-reported release charge counts only within this much hold time of the server's. */
+export const CHARGE_REPORT_WINDOW_SECONDS = 0.08;
 const SHOTGUN_RANGE = 45;
 const SHOTGUN_LIFT = 0.35;
 const BAT_RANGE = 4.4;
@@ -2170,6 +2172,14 @@ export class MatchEngine implements MatchView {
         this.isCharging = true;
         this.chargeRatio = Math.min(1, this.chargeRatio + dt / CHARGE_DURATION);
       } else if (this.isCharging && !input.fireHeld) {
+        const reported = input.releaseCharge;
+        // Window is in seconds of hold time, so scale the ratio gap by the charge duration.
+        if (
+          reported !== undefined &&
+          Math.abs(reported - this.chargeRatio) * CHARGE_DURATION <= CHARGE_REPORT_WINDOW_SECONDS
+        ) {
+          this.chargeRatio = reported;
+        }
         this.releaseChargedWeapon(active);
       }
       return;

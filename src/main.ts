@@ -33,7 +33,7 @@ import {
 import type { EditorToolId } from './sim/editor/VoxelBrush';
 import { BRIDGE_SHAPE_ORDER, validateBridgePlacement } from './sim/game/BridgeBuilder';
 import { FortSystem } from './sim/game/FortSystem';
-import { MatchEngine } from './sim/game/MatchEngine';
+import { CHARGE_DURATION, MatchEngine } from './sim/game/MatchEngine';
 import {
   BALL_SCALE,
   DEFAULT_ISLAND_PRESET,
@@ -469,6 +469,9 @@ function bootstrap(): void {
   let pendingJump = false;
   let shiftDragged = false;
   let fireReleaseSuppressed = false;
+  // Online hold timing for `releaseCharge` (see buildHumanInput)
+  let onlineHoldStartMs: number | null = null;
+  let onlineHoldKey = '';
   let pendingAimDeltaYaw = 0;
   let pendingAimDeltaPitch = 0;
 
@@ -4339,6 +4342,23 @@ function bootstrap(): void {
       view.selectedWeapon !== 'girder' &&
       !isSuperStrikeWeapon(view.selectedWeapon);
 
+    // Online: time the hold locally so the release can report the charge the player actually saw.
+    let releaseCharge: number | undefined;
+    if (activeSession.mode === 'online') {
+      const holdKey = `${view.phase}:${view.activeUnitId}`;
+      if (holdKey !== onlineHoldKey) {
+        onlineHoldKey = holdKey;
+        onlineHoldStartMs = null;
+      }
+      if (fireHeld && onlineHoldStartMs === null) {
+        onlineHoldStartMs = performance.now();
+      } else if (!fireHeld && onlineHoldStartMs !== null) {
+        const heldSeconds = (performance.now() - onlineHoldStartMs) / 1000;
+        releaseCharge = clamp(heldSeconds / CHARGE_DURATION, 0, 1);
+        onlineHoldStartMs = null;
+      }
+    }
+
     return {
       moveX,
       moveZ,
@@ -4346,6 +4366,7 @@ function bootstrap(): void {
       aimDeltaYaw,
       aimDeltaPitch,
       fireHeld,
+      releaseCharge,
       strafe: Boolean(aimRelative),
     };
   };
@@ -4418,6 +4439,7 @@ function bootstrap(): void {
         const canControl = isHumanControlling();
         const humanInput = canControl ? buildHumanInput(activeSession, frameDt) : null;
         if (!canControl) {
+          onlineHoldStartMs = null;
           pendingJump = false;
           pendingAimDeltaYaw = 0;
           pendingAimDeltaPitch = 0;

@@ -264,6 +264,8 @@ export interface ClientInputPayload {
   jumpHeld: boolean;
   firePressed: boolean;
   fireHeld: boolean;
+  /** See `PlayerInput.releaseCharge`; only on the input where fire goes from held to released. */
+  releaseCharge?: number;
   aimMode: 'absolute' | 'delta';
   aimYaw: number;
   aimPitch: number;
@@ -1059,7 +1061,8 @@ export function parseClientMessage(
         Math.abs(obj.aimYaw) > 100 ||
         !isFiniteNumber(obj.aimPitch) ||
         Math.abs(obj.aimPitch) > 100 ||
-        (obj.strafe !== undefined && typeof obj.strafe !== 'boolean')
+        (obj.strafe !== undefined && typeof obj.strafe !== 'boolean') ||
+        (obj.releaseCharge !== undefined && !isFiniteInRange(obj.releaseCharge, 0, 1))
       ) {
         return { ok: false, error: 'Invalid input payload' };
       }
@@ -1078,6 +1081,7 @@ export function parseClientMessage(
           aimYaw: obj.aimYaw,
           aimPitch: obj.aimPitch,
           strafe: obj.strafe === true,
+          ...(obj.releaseCharge !== undefined && { releaseCharge: obj.releaseCharge }),
         },
       };
     }

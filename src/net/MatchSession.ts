@@ -407,6 +407,7 @@ export class OnlineMatchSession implements ActiveMatchSession {
         jumpHeld,
         firePressed: this.pendingFirePressed,
         fireHeld,
+        ...(!fireHeld && input.releaseCharge !== undefined && { releaseCharge: input.releaseCharge }),
         aimMode,
         aimYaw,
         aimPitch,

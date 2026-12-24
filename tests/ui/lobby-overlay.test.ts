@@ -238,6 +238,7 @@ function makeRoomState(overrides: Partial<RoomStatePayload> = {}): RoomStatePayl
       mapSize: 'medium',
       seed: 'clay-1914',
       turnSeconds: 45,
+      retreatSeconds: 5,
       suddenDeathRound: 10,
       suddenDeathOneHp: false,
       crateIntervalTurns: 2,
@@ -516,6 +517,9 @@ describe('LobbyOverlay', () => {
     const timer60Btn = parent.find((el) => el.dataset.turnSeconds === '60')!;
     timer60Btn.click();
     expect(cbs.onUpdateConfig).toHaveBeenCalledWith({ turnSeconds: 60 });
+
+    parent.find((el) => el.dataset.retreatSeconds === '10')!.click();
+    expect(cbs.onUpdateConfig).toHaveBeenCalledWith({ retreatSeconds: 10 });
 
     const teams3Btn = parent.find((el) => el.dataset.teamCount === '3')!;
     teams3Btn.click();

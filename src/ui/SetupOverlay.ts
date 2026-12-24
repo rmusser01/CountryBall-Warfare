@@ -122,6 +122,7 @@ const BIOMES: ReadonlyArray<{ id: BiomeId; label: string }> = [
 ];
 
 const TURN_TIMERS = [30, 45, 60] as const;
+const RETREAT_TIMES = [0, 3, 5, 10] as const;
 
 const SUDDEN_DEATH_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
   { value: 6, label: '6' },
@@ -290,6 +291,7 @@ export class SetupOverlay {
   private mapSize: MapSizeId = 'medium';
   private biome: BiomeId = 'temperate';
   private turnSeconds = 45;
+  private retreatSeconds = 5;
   private suddenDeathRound = 10;
   private suddenDeathOneHp = false;
   private fogOfWar = true;
@@ -320,6 +322,7 @@ export class SetupOverlay {
   private readonly mapSizeButtons = new Map<MapSizeId, HTMLButtonElement>();
   private readonly biomeButtons = new Map<BiomeId, HTMLButtonElement>();
   private readonly timerButtons = new Map<number, HTMLButtonElement>();
+  private readonly retreatButtons = new Map<number, HTMLButtonElement>();
   private readonly sdButtons = new Map<number, HTMLButtonElement>();
   private readonly fogVisionButtons = new Map<number, HTMLButtonElement>();
   private readonly superWeaponButtons = new Map<SuperWeaponMode, HTMLButtonElement>();
@@ -922,6 +925,32 @@ export class SetupOverlay {
     timerField.appendChild(timerLabel);
     timerField.appendChild(timerGroup);
 
+    const retreatField = document.createElement('div');
+    retreatField.className = 'setup-field';
+    const retreatLabel = document.createElement('span');
+    retreatLabel.className = 'setup-label';
+    retreatLabel.textContent = 'Retreat Time';
+    const retreatGroup = document.createElement('div');
+    retreatGroup.className = 'pill-group';
+
+    for (const sec of RETREAT_TIMES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.textContent = sec ? `${sec}s` : 'Off';
+      btn.dataset.retreatSeconds = String(sec);
+      btn.addEventListener('click', (e) => {
+        blurTarget(e);
+        this.retreatSeconds = sec;
+        this.syncMapAndRulesDom();
+      });
+      this.retreatButtons.set(sec, btn);
+      retreatGroup.appendChild(btn);
+    }
+
+    retreatField.appendChild(retreatLabel);
+    retreatField.appendChild(retreatGroup);
+
     const sdField = document.createElement('div');
     sdField.className = 'setup-field';
     const sdLabel = document.createElement('span');
@@ -949,6 +978,7 @@ export class SetupOverlay {
     sdField.appendChild(sdGroup);
 
     rulesRow.appendChild(timerField);
+    rulesRow.appendChild(retreatField);
     rulesRow.appendChild(sdField);
     section.appendChild(rulesRow);
 
@@ -1438,6 +1468,9 @@ export class SetupOverlay {
     }
     this.updateFortTeamGuard();
 
+    for (const [sec, btn] of this.retreatButtons) {
+      btn.classList.toggle('active', sec === this.retreatSeconds);
+    }
     for (const [sec, btn] of this.timerButtons) {
       btn.classList.toggle('active', sec === this.turnSeconds);
     }
@@ -2198,6 +2231,7 @@ export class SetupOverlay {
           }
         : {}),
       turnSeconds: this.turnSeconds,
+      retreatSeconds: this.retreatSeconds,
       suddenDeathRound: this.suddenDeathRound,
       suddenDeathOneHp: this.suddenDeathOneHp,
       crateIntervalTurns: DEFAULT_CRATE_INTERVAL_TURNS,

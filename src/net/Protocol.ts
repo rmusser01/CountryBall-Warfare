@@ -103,6 +103,7 @@ export interface RoomConfigPatch {
   mapSize?: MapSizeId;
   seed?: string;
   turnSeconds?: number;
+  retreatSeconds?: number;
   suddenDeathRound?: number;
   suddenDeathOneHp?: boolean;
   crateIntervalTurns?: number;
@@ -122,6 +123,7 @@ export interface RoomConfigSummary {
   mapSize: MapSizeId;
   seed: string;
   turnSeconds: number;
+  retreatSeconds: number;
   suddenDeathRound: number;
   suddenDeathOneHp: boolean;
   crateIntervalTurns: number;
@@ -698,6 +700,12 @@ function parseRoomConfigPatch(
     }
     patch.turnSeconds = obj.turnSeconds;
   }
+  if (obj.retreatSeconds !== undefined) {
+    if (!isFiniteInRange(obj.retreatSeconds, 0, 10)) {
+      return { ok: false, error: 'Invalid retreatSeconds' };
+    }
+    patch.retreatSeconds = obj.retreatSeconds;
+  }
   if (obj.suddenDeathRound !== undefined) {
     if (!isIntInRange(obj.suddenDeathRound, 0, 50)) {
       return { ok: false, error: 'Invalid suddenDeathRound' };
@@ -1121,6 +1129,7 @@ function validateRoomStatePayload(obj: Record<string, unknown>): obj is Record<s
     !isMapSize(cfg.mapSize) ||
     typeof cfg.seed !== 'string' ||
     !isFiniteNumber(cfg.turnSeconds) ||
+    !isFiniteNumber(cfg.retreatSeconds) ||
     !isFiniteNumber(cfg.suddenDeathRound) ||
     typeof cfg.suddenDeathOneHp !== 'boolean' ||
     !isFiniteNumber(cfg.crateIntervalTurns) ||
@@ -1216,6 +1225,7 @@ function validateMatchConfig(raw: unknown): raw is MatchConfig {
   ) {
     return false;
   }
+  if (raw.retreatSeconds !== undefined && !isFiniteNumber(raw.retreatSeconds)) return false;
   if (raw.gameMode !== undefined && !isGameMode(raw.gameMode)) return false;
   if (raw.stripStyle !== undefined && !isStripStyle(raw.stripStyle)) return false;
   if (raw.fortTemplate !== undefined && !isFortTemplate(raw.fortTemplate)) return false;

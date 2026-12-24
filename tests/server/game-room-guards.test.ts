@@ -190,6 +190,22 @@ describe('GameRoom final-fix guards', () => {
     room.close();
   });
 
+  it('starts matches with a 5s retreat by default and passes the host setting through', () => {
+    for (const [patch, expected] of [[undefined, 5], [3, 3], [0, 0]] as const) {
+      const room = new GameRoom({ roomCode: 'CD45EG' });
+      const hostId = room.addHostPlayer(new FakeServerSocket().asWs(), 'Host');
+      room.handleMessage(hostId, {
+        type: 'update_room_config',
+        teamSlots: [{ kind: 'human' }, { kind: 'cpu', cpuDifficulty: 'normal' }],
+        ...(patch === undefined ? {} : { retreatSeconds: patch }),
+      });
+      room.handleMessage(hostId, { type: 'start_match' });
+      const engine = (room as unknown as { engine: { config: { retreatSeconds?: number } } }).engine;
+      expect(engine.config.retreatSeconds).toBe(expected);
+      room.close();
+    }
+  });
+
   it('a release report is not lost when another input arrives before the next tick', () => {
     const room = new GameRoom({ roomCode: 'CD45EG' });
     const hostId = room.addHostPlayer(new FakeServerSocket().asWs(), 'Host');

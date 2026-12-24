@@ -68,7 +68,7 @@ import {
   type Vec3,
   type WeaponId,
 } from './Types';
-import { createFortsTeamAmmo, createInitialTeamAmmo, SUPER_WEAPONS, WEAPON_ORDER, WEAPONS } from './Weapons';
+import { createFortsTeamAmmo, createInitialTeamAmmo, SUPER_WEAPONS, WEAPON_ORDER, RETREAT_TIMING, WEAPONS } from './Weapons';
 
 const TURN_INTRO_DURATION = 1.2;
 const TURN_END_DURATION = 1.2;
@@ -466,6 +466,10 @@ export class MatchEngine implements MatchView {
   private shotgunPendingSecondShot = false;
   private activeUnitDamagedThisTurn = false;
   private turnSkippedThisTurn = false;
+  private retreatTaken = false;
+  private shotLanded = false;
+  private actingHp = 0;
+  private retreatLength = 0;
   private turnActingUnitId: string | null = null;
   stripStyle: StripStyleId | null = null;
   private fortCollapseDepth = 0;
@@ -1021,6 +1025,9 @@ export class MatchEngine implements MatchView {
     this.activeUnitDamagedThisTurn = false;
     this.turnSkippedThisTurn = false;
     this.turnActingUnitId = this.activeUnitId;
+    this.retreatTaken = false;
+    this.shotLanded = false;
+    this.actingHp = this.getActiveUnit()?.hp ?? 0;
     this.chargeSuppressed = false;
     this.activeTool = null;
     this.jetpackUsedThisTurn = false;
@@ -1069,13 +1076,67 @@ export class MatchEngine implements MatchView {
 
   private enterRetreat(seconds: number): void {
     this.phase = 'RETREAT';
+    this.retreatTaken = true;
     this.retreatTimer = seconds;
+    this.retreatLength = seconds;
     this.isCharging = false;
     this.chargeRatio = 0;
     this.activeTool = null;
   }
 
+  /** Any HP lost by the ball whose turn it is ends its movement for the turn. */
+  private noteActingDamage(): void {
+    if (!this.config.retreatSeconds) return;
+    const unit = this.units.find((u) => u.id === this.turnActingUnitId);
+    if (!unit) return;
+    if (!unit.alive || unit.hp < this.actingHp) this.activeUnitDamagedThisTurn = true;
+    this.actingHp = unit.hp;
+  }
+
+  /** Something a CPU ball should run from: a shot or triggered mine close by. Turret shells come later. */
+  private cpuThreatened(): boolean {
+    const unit = this.getActiveUnit();
+    if (!unit) return false;
+    return (
+      this.mines.some((m) => m.triggered) ||
+      this.projectiles.some(
+        (p) => !p.isTurretShell && distance3(p.pos, unit.pos) < Math.max(8.5, p.blastRadius + 3),
+      )
+    );
+  }
+
+  private attackRetreatSeconds(): number {
+    const own = WEAPONS[this.selectedWeapon].retreatSeconds;
+    // CPU balls only need the setting while something threatens them.
+    if (this.teams[this.activeTeamIndex]?.isCpu && !this.cpuThreatened()) return own;
+    return Math.max(own, this.config.retreatSeconds ?? 0);
+  }
+
+  /** A mine tripped mid-attack still owes the attack's window; tripped before one, it is just the fuse. */
+  private mineRetreatSeconds(attacking: boolean): number {
+    if (!attacking || !this.config.retreatSeconds) return MINE_FUSE_TIME;
+    return Math.max(MINE_FUSE_TIME, this.attackRetreatSeconds());
+  }
+
+  private canRetreat(): boolean {
+    this.noteActingDamage();
+    return (
+      Boolean(this.config.retreatSeconds) &&
+      RETREAT_TIMING[this.selectedWeapon] !== undefined &&
+      !this.retreatTaken &&
+      !this.activeUnitDamagedThisTurn &&
+      !(this.shotgunPendingSecondShot && this.turnTimer > 0) &&
+      Boolean(this.getActiveUnit()?.alive) &&
+      this.getAliveTeamIndices().length > 1 &&
+      this.attackRetreatSeconds() > 0
+    );
+  }
+
   private enterResolving(): void {
+    if (RETREAT_TIMING[this.selectedWeapon] === 'fire' && this.canRetreat()) {
+      this.enterRetreat(this.attackRetreatSeconds());
+      return;
+    }
     this.phase = 'RESOLVING';
     this.isCharging = false;
     this.chargeRatio = 0;
@@ -1934,6 +1995,7 @@ export class MatchEngine implements MatchView {
     }
 
     this.hazards.stepGasClouds(dt, this.units, this.wind, this.hazardCallbacks());
+    this.noteActingDamage();
 
     this.updateUnitEyes(dt);
     this.updateFog(dt);
@@ -2064,7 +2126,7 @@ export class MatchEngine implements MatchView {
     if (mineTriggered) {
       this.shotgunPendingSecondShot = false;
       this.cancelCharge();
-      this.enterRetreat(MINE_FUSE_TIME);
+      this.enterRetreat(this.mineRetreatSeconds(this.shotgunShotsLeft < WEAPONS.shotgun.shotsPerTurn));
       return;
     }
 
@@ -2074,7 +2136,9 @@ export class MatchEngine implements MatchView {
         this.releaseChargedWeapon(active);
       } else {
         this.shotgunPendingSecondShot = false;
-        this.enterTurnEnd();
+        const shellFired = this.shotgunShotsLeft < WEAPONS.shotgun.shotsPerTurn;
+        if (shellFired && this.config.retreatSeconds) this.enterResolving();
+        else this.enterTurnEnd();
       }
       return;
     }
@@ -2822,7 +2886,7 @@ export class MatchEngine implements MatchView {
     // Early stop on second edge-triggered fire press
     if (input.fireHeld && !this.prevFireHeld) {
       this.activeTool = null;
-      this.enterRetreat(WEAPONS.blowtorch.retreatSeconds);
+      this.enterRetreat(this.attackRetreatSeconds());
       return;
     }
 
@@ -2966,20 +3030,21 @@ export class MatchEngine implements MatchView {
 
     if (mineTriggered) {
       this.activeTool = null;
-      this.enterRetreat(MINE_FUSE_TIME);
+      this.enterRetreat(this.mineRetreatSeconds(true));
       return;
     }
 
     tool.timeLeft = Math.max(0, tool.timeLeft - dt);
     if (tool.timeLeft <= 0) {
       this.activeTool = null;
-      this.enterRetreat(WEAPONS.blowtorch.retreatSeconds);
+      this.enterRetreat(this.attackRetreatSeconds());
       return;
     }
 
     if (this.turnTimer <= 0) {
       this.activeTool = null;
-      this.enterTurnEnd();
+      if (this.config.retreatSeconds) this.enterResolving();
+      else this.enterTurnEnd();
     }
   }
 
@@ -2992,7 +3057,7 @@ export class MatchEngine implements MatchView {
     // Early stop on second edge-triggered fire press
     if (input.fireHeld && !this.prevFireHeld) {
       this.activeTool = null;
-      this.enterRetreat(WEAPONS.drill.retreatSeconds);
+      this.enterRetreat(this.attackRetreatSeconds());
       return;
     }
 
@@ -3010,7 +3075,7 @@ export class MatchEngine implements MatchView {
       active.pos.y = minSafeY;
       active.fallStartY = active.pos.y;
       this.activeTool = null;
-      this.enterRetreat(WEAPONS.drill.retreatSeconds);
+      this.enterRetreat(this.attackRetreatSeconds());
       return;
     }
 
@@ -3079,20 +3144,21 @@ export class MatchEngine implements MatchView {
 
     if (mineTriggered) {
       this.activeTool = null;
-      this.enterRetreat(MINE_FUSE_TIME);
+      this.enterRetreat(this.mineRetreatSeconds(true));
       return;
     }
 
     tool.timeLeft = Math.max(0, tool.timeLeft - dt);
     if (tool.timeLeft <= 0) {
       this.activeTool = null;
-      this.enterRetreat(WEAPONS.drill.retreatSeconds);
+      this.enterRetreat(this.attackRetreatSeconds());
       return;
     }
 
     if (this.turnTimer <= 0) {
       this.activeTool = null;
-      this.enterTurnEnd();
+      if (this.config.retreatSeconds) this.enterResolving();
+      else this.enterTurnEnd();
     }
   }
 
@@ -3526,11 +3592,10 @@ export class MatchEngine implements MatchView {
       pos: { ...dropPos },
     });
     this.emitQuip(active, 'fire');
-    this.enterRetreat(def.retreatSeconds);
+    this.enterRetreat(this.attackRetreatSeconds());
   }
 
   private dropMine(active: UnitState, team: TeamState): void {
-    const def = WEAPONS.mine;
     if (Number.isFinite(team.ammo.mine)) {
       team.ammo.mine--;
     }
@@ -3561,7 +3626,7 @@ export class MatchEngine implements MatchView {
       pos: { ...dropPos },
     });
     this.emitQuip(active, 'fire');
-    this.enterRetreat(def.retreatSeconds);
+    this.enterRetreat(this.attackRetreatSeconds());
   }
 
   private swingBat(active: UnitState): void {
@@ -3826,6 +3891,7 @@ export class MatchEngine implements MatchView {
 
     const unitStep = this.stepAllUnits({ x: input.moveX, z: input.moveZ }, input.jump, dt);
     this.stepProjectiles(dt);
+    this.stepHazards(dt);
     this.stepMines(dt, true);
     this.stepCrates(dt);
     this.checkCratePickups();
@@ -3840,7 +3906,16 @@ export class MatchEngine implements MatchView {
       return;
     }
 
-    if (this.retreatTimer <= 0) {
+    // With the setting on, don't sit out a window nobody can use: the match is decided, or a CPU
+    // ball is clear (after whatever time the weapon itself always gave it).
+    const cpuClear =
+      Boolean(this.teams[this.activeTeamIndex]?.isCpu) &&
+      this.retreatLength - this.retreatTimer >= WEAPONS[this.selectedWeapon].retreatSeconds &&
+      !this.cpuThreatened();
+    const over =
+      Boolean(this.config.retreatSeconds) && (this.getAliveTeamIndices().length <= 1 || cpuClear);
+
+    if (this.retreatTimer <= 0 || over) {
       this.enterResolving();
     }
   }
@@ -3857,6 +3932,11 @@ export class MatchEngine implements MatchView {
     this.stepAllUnits({ x: 0, z: 0 }, false, dt);
     this.checkCratePickups();
 
+    if (this.shotLanded && RETREAT_TIMING[this.selectedWeapon] === 'land' && this.canRetreat()) {
+      this.enterRetreat(this.attackRetreatSeconds());
+      return;
+    }
+
     if (this.resolveIdleTimer >= RESOLVING_SAFETY_TIMEOUT) {
       this.forceSettleResolving();
       this.finishResolving();
@@ -3866,6 +3946,7 @@ export class MatchEngine implements MatchView {
     let overwatchActive = false;
     if (
       this.fortSystem &&
+      !this.canRetreat() &&
       this.projectiles.length === 0 &&
       !this.disasters.hasActiveDisasters() &&
       !this.critters.hasActiveCritters() &&
@@ -4059,6 +4140,10 @@ export class MatchEngine implements MatchView {
     }
 
     this.shotgunPendingSecondShot = false;
+    if (this.canRetreat()) {
+      this.enterRetreat(this.attackRetreatSeconds());
+      return;
+    }
     this.enterTurnEnd();
   }
 
@@ -4460,6 +4545,7 @@ export class MatchEngine implements MatchView {
       }
 
       const res = stepProjectile(this.grid, this.units, proj, this.wind, this.waterLevel, dt);
+      if (res.hit || res.bounced || res.drowned || proj.rolling) this.shotLanded = true;
       if (res.bounced) {
         this.events.push({ type: 'BOUNCE', pos: { ...proj.pos } });
       }
@@ -4569,6 +4655,7 @@ export class MatchEngine implements MatchView {
   }
 
   private detonateProjectile(proj: ProjectileState, newlySpawned: ProjectileState[]): void {
+    this.shotLanded = true;
     const owner = this.units.find((u) => u.id === proj.ownerId);
     const attackerTeam =
       proj.ownerTeamIndex !== undefined ? proj.ownerTeamIndex : owner ? owner.teamIndex : null;

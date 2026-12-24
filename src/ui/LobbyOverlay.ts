@@ -108,6 +108,7 @@ const BIOMES: ReadonlyArray<{ id: BiomeId; label: string }> = [
 ];
 
 const TURN_TIMERS = [30, 45, 60] as const;
+const RETREAT_TIMES = [0, 3, 5, 10] as const;
 
 const SUDDEN_DEATH_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
   { value: 6, label: '6' },
@@ -1397,6 +1398,30 @@ export class LobbyOverlay {
     timerField.appendChild(timerLabel);
     timerField.appendChild(timerGroup);
 
+    const retreatField = document.createElement('div');
+    retreatField.className = 'setup-field';
+    const retreatLabel = document.createElement('span');
+    retreatLabel.className = 'setup-label';
+    retreatLabel.textContent = 'Retreat Time';
+    const retreatGroup = document.createElement('div');
+    retreatGroup.className = 'pill-group';
+    for (const sec of RETREAT_TIMES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.textContent = sec ? `${sec}s` : 'Off';
+      btn.dataset.retreatSeconds = String(sec);
+      btn.classList.toggle('active', cfg.retreatSeconds === sec);
+      btn.addEventListener('click', (e) => {
+        blurTarget(e);
+        if (cfg.retreatSeconds === sec) return;
+        this.callbacks.onUpdateConfig({ retreatSeconds: sec });
+      });
+      retreatGroup.appendChild(btn);
+    }
+    retreatField.appendChild(retreatLabel);
+    retreatField.appendChild(retreatGroup);
+
     const sdField = document.createElement('div');
     sdField.className = 'setup-field';
     const sdLabel = document.createElement('span');
@@ -1422,6 +1447,7 @@ export class LobbyOverlay {
     sdField.appendChild(sdGroup);
 
     rulesRow.appendChild(timerField);
+    rulesRow.appendChild(retreatField);
     rulesRow.appendChild(sdField);
     section.appendChild(rulesRow);
 
@@ -1723,6 +1749,7 @@ export class LobbyOverlay {
 
     rows.push(
       ['Turn Timer', `${cfg.turnSeconds}s`],
+      ['Retreat Time', cfg.retreatSeconds ? `${cfg.retreatSeconds}s` : 'Off'],
       [
         'Sudden Death',
         cfg.suddenDeathRound > 0

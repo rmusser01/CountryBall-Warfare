@@ -141,6 +141,7 @@ function makeRoomStatePayload(overrides: Partial<RoomStatePayload> = {}): RoomSt
       mapSize: 'small',
       seed: 'seed-1',
       turnSeconds: 45,
+      retreatSeconds: 5,
       suddenDeathRound: 8,
       suddenDeathOneHp: false,
       crateIntervalTurns: 2,
@@ -875,6 +876,15 @@ describe('parseClientMessage — rejections', () => {
       ).ok,
     ).toBe(false);
 
+    for (const bad of [-1, 11]) {
+      expect(
+        parseClientMessage(JSON.stringify({ type: 'update_room_config', retreatSeconds: bad })).ok,
+      ).toBe(false);
+    }
+    expect(parseClientMessage(JSON.stringify({ type: 'update_room_config', retreatSeconds: 0 }))).toMatchObject({
+      ok: true,
+      msg: { retreatSeconds: 0 },
+    });
     expect(
       parseClientMessage(JSON.stringify({ type: 'update_room_config', turnSeconds: 9 })).ok,
     ).toBe(false);

@@ -1004,3 +1004,13 @@ export function createFortsTeamAmmo(superWeapons: SuperWeaponMode = 'crates'): R
   }
   return ammo;
 }
+
+/**
+ * When an attack's retreat window opens: at once, when the shot first lands, or once everything it
+ * set off has finished. Weapons not listed are not attacks and give no window.
+ */
+export const RETREAT_TIMING: Partial<Record<WeaponId, 'fire' | 'land' | 'done'>> = {
+  shotgun: 'fire', sniper: 'fire', smg: 'fire', bat: 'fire', uppercut: 'fire', poke: 'fire', battle_axe: 'fire', dynamite: 'fire', mine: 'fire', blowtorch: 'fire', drill: 'fire',
+  bazooka: 'land', mortar: 'land', grenade: 'land', cluster: 'land', banana: 'land', holy_grenade: 'land', poland_rocket: 'land', molotov: 'land', mustard_gas: 'land', sticky_clay: 'land',
+  homing: 'done', falcon: 'done', airstrike: 'done', napalm_strike: 'done', obelisk: 'done', orbital_laser: 'done', bomb_500kg: 'done', earthquake: 'done', meteor_barrage: 'done', nuke: 'done', ram: 'done', hussar: 'done', babushka: 'done', bison: 'done',
+};

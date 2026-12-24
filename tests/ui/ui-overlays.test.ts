@@ -357,6 +357,19 @@ describe('UI Overlays (Task 10)', () => {
       });
     });
 
+    it('offers Retreat Time and starts the match with it, 5s unless changed', () => {
+      const parent = new FakeElement('div');
+      const onStartMatch = vi.fn();
+      new SetupOverlay(parent as unknown as HTMLElement, { onPreviewChange: vi.fn(), onStartMatch });
+      const pill = (sec: string) => parent.find((el) => el.dataset.retreatSeconds === sec)!;
+      expect(pill('0').textContent).toBe('Off');
+      expect(pill('5').classList.contains('active')).toBe(true);
+      pill('10').click();
+      expect(pill('10').classList.contains('active')).toBe(true);
+      parent.find((el) => el.classList.contains('setup-start-btn'))!.click();
+      expect(onStartMatch.mock.calls[0][0].retreatSeconds).toBe(10);
+    });
+
     it('debounces seed input by 250ms while Preset/Biome/Randomize trigger instant preview', () => {
       vi.useFakeTimers();
       const parent = new FakeElement('div');

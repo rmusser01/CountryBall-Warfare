@@ -1203,6 +1203,7 @@ describe('NetworkClient', () => {
         mapSize: 'small',
         seed: 'seed',
         turnSeconds: 45,
+        retreatSeconds: 5,
         suddenDeathRound: 0,
         suddenDeathOneHp: false,
         crateIntervalTurns: 0,

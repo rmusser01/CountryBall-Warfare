@@ -266,6 +266,7 @@ export class GameRoom {
     mapSize: 'small',
     seed: crypto.randomBytes(4).toString('hex'),
     turnSeconds: 45,
+    retreatSeconds: 5,
     suddenDeathRound: 10,
     suddenDeathOneHp: false,
     crateIntervalTurns: 3,
@@ -836,6 +837,7 @@ export class GameRoom {
     }
     if (patch.seed !== undefined) this.configSummary.seed = patch.seed;
     if (patch.turnSeconds !== undefined) this.configSummary.turnSeconds = patch.turnSeconds;
+    if (patch.retreatSeconds !== undefined) this.configSummary.retreatSeconds = patch.retreatSeconds;
     if (patch.suddenDeathRound !== undefined) {
       this.configSummary.suddenDeathRound = patch.suddenDeathRound;
     }
@@ -1257,6 +1259,7 @@ export class GameRoom {
           ? { countryMap: cloneCountryMapConfig(this.configSummary.countryMap) }
           : {}),
       turnSeconds: this.configSummary.turnSeconds,
+      retreatSeconds: this.configSummary.retreatSeconds,
       suddenDeathRound: this.configSummary.suddenDeathRound,
       suddenDeathOneHp: this.configSummary.suddenDeathOneHp,
       crateIntervalTurns: this.configSummary.crateIntervalTurns,

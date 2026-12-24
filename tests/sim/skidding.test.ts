@@ -411,16 +411,6 @@ describe('every knock site sets knocked', () => {
     emit: () => {},
   };
 
-  it('the earthquake', () => {
-    const grid = flat();
-    const u = standingBall(grid, 20.5);
-    const rng = createRng('quake');
-    const quake = new DisasterSystem();
-    quake.start('earthquake', u, { x: 0, y: 0, z: 0 }, grid, 0, rng);
-    quake.step(FIXED_DT, grid, [u], 0, rng, 1, disasterCallbacks);
-    expect(u.moveState).toBe('knocked');
-  });
-
   it('the orbital laser', () => {
     const grid = flat();
     const u = standingBall(grid, 20.5);
@@ -428,6 +418,62 @@ describe('every knock site sets knocked', () => {
     const laser = new DisasterSystem();
     laser.start('orbital_laser', u, { x: 19.5, y: 10, z: 6.5 }, grid, 0, rng);
     for (let i = 0; i < ticks(LASER_LOCK + 0.1); i++) laser.step(FIXED_DT, grid, [u], 0, rng, 1, disasterCallbacks);
+    expect(u.moveState).toBe('knocked');
+  });
+});
+
+describe('earthquake jolts push as before and never start a skid', () => {
+  const none = () => {};
+  const callbacks: DisasterCallbacks = { explode: none, directDamage: none, spawnMeteor: none, emit: none };
+
+  /** Open flat ground, solid up to y = 9: a 3D board or an 8-deep strip. */
+  function openGround(strip: boolean): VoxelGrid {
+    const grid = strip ? new VoxelGrid(256, 32, 8, { strip: true }) : new VoxelGrid(256, 32, 256);
+    for (let x = 0; x < grid.sizeX; x++) {
+      for (let z = 0; z < grid.sizeZ; z++) {
+        for (let y = 0; y <= 9; y++) grid.set(x, y, z, VoxelMaterial.ROCK);
+      }
+    }
+    return grid;
+  }
+
+  it.each([
+    ['3D', false],
+    ['a strip', true],
+  ])('in %s a whole quake leaves no ball knocked and pushes it as far as today', (_name, strip) => {
+    const grid = openGround(strip);
+    const z = strip ? grid.planeZ : 128.5;
+    const pushes: number[] = [];
+    for (let seed = 0; seed < 20; seed++) {
+      const u = ball({ x: 128.5, y: 10 + R, z });
+      run(grid, u, 1);
+      const start = { ...u.pos };
+      const rng = createRng(`quake-${seed}`);
+      const quake = new DisasterSystem();
+      quake.start('earthquake', u, { x: 0, y: 0, z: 0 }, grid, 0, rng);
+      for (let i = 0; i < ticks(4); i++) {
+        quake.step(FIXED_DT, grid, [u], 0, rng, 1, callbacks);
+        stepUnitMovement(grid, u, STILL, false, 0, FIXED_DT);
+        expect(u.moveState).not.toBe('knocked');
+      }
+      expect(quake.hasActiveDisasters()).toBe(false);
+      run(grid, u, 3);
+      expect(u.settled).toBe(true);
+      pushes.push(Math.hypot(u.pos.x - start.x, u.pos.z - start.z));
+    }
+    pushes.sort((a, b) => a - b);
+    // About 20 blocks before skidding existed; with a skid on every jolt it was about 122.
+    expect(pushes[10]).toBeLessThan(30);
+  });
+
+  it('leaves a ball that something else knocked still knocked', () => {
+    const grid = flat();
+    const u = standingBall(grid, 20.5);
+    applyKnockback(u, { x: 5, y: 0, z: 0 });
+    const rng = createRng('quake');
+    const quake = new DisasterSystem();
+    quake.start('earthquake', u, { x: 0, y: 0, z: 0 }, grid, 0, rng);
+    quake.step(FIXED_DT, grid, [u], 0, rng, 1, callbacks);
     expect(u.moveState).toBe('knocked');
   });
 });

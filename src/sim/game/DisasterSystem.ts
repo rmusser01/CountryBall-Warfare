@@ -362,7 +362,15 @@ export class DisasterSystem {
         const angle = rng() * Math.PI * 2;
         const mag = EARTHQUAKE_JOLT_MIN + rng() * (EARTHQUAKE_JOLT_MAX - EARTHQUAKE_JOLT_MIN);
         const jolt = planarDir(grid, { x: Math.cos(angle), y: 0, z: Math.sin(angle) });
-        applyKnockback(u, { x: jolt.x * mag, y: EARTHQUAKE_JOLT_VY, z: jolt.z * mag });
+        // A tremor shakes, it doesn't knock: 20 jolts that each started a skid would add up to over
+        // 100 blocks, so the quake pushes directly and leaves moveState alone.
+        u.vel.x += jolt.x * mag;
+        u.vel.z += jolt.z * mag;
+        u.vel.y += EARTHQUAKE_JOLT_VY;
+        u.settled = false;
+        u.sleepTimer = 0;
+        u.grounded = false;
+        u.fallStartY = u.pos.y;
       }
       callbacks.emit({ type: 'EARTHQUAKE_TICK', intensity: 1 });
     }

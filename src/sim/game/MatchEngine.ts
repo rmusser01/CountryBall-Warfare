@@ -22,6 +22,7 @@ import { FORT_MAX_COLLAPSE_QUEUE, FortSystem, type FortDamageResult } from './Fo
 import { GAS_CLOUD_RADIUS, HazardSystem, type HazardStepCallbacks } from './HazardSystem';
 import { scanRadar } from './Radar';
 import { ballNames, pickQuip, resolveNation } from './Roster';
+import { holdOnPlane, planarDir } from './StripPlane';
 import {
   AIM_PITCH_MAX,
   AIM_PITCH_MIN,
@@ -417,7 +418,7 @@ export class MatchEngine implements MatchView {
     },
     spawnMeteor: (origin, vel, ownerId) => {
       this.resolveIdleTimer = 0;
-      this.projectiles.push({
+      this.addProjectile({
         id: this.nextId('meteor'),
         weaponId: 'meteor_barrage',
         ownerId,
@@ -684,6 +685,19 @@ export class MatchEngine implements MatchView {
     const id = `${prefix}_${this.nextEntitySeq}`;
     this.nextEntitySeq++;
     return id;
+  }
+
+  /** The one way a projectile enters the match. Side View pins it to the plane from its spawn tick. */
+  private addProjectile(p: ProjectileState): void {
+    holdOnPlane(this.grid, p.pos, p.vel);
+    this.projectiles.push(p);
+  }
+
+  /** Launch velocity of a split fragment. Side View keeps its heading on the plane (±x). */
+  private fragmentVel(azimuth: number, pitch: number, speed: number): Vec3 {
+    const h = planarDir(this.grid, { x: Math.cos(azimuth), y: 0, z: Math.sin(azimuth) });
+    const cosP = Math.cos(pitch);
+    return { x: h.x * cosP * speed, y: Math.sin(pitch) * speed, z: h.z * cosP * speed };
   }
 
   private isInsideKeepSpawnExclusion(gx: number, gz: number): boolean {
@@ -1440,7 +1454,7 @@ export class MatchEngine implements MatchView {
 
     for (let i = 0; i < AIRSTRIKE_BOMB_COUNT; i++) {
       const offset = (i - half) * AIRSTRIKE_SPACING;
-      this.projectiles.push({
+      this.addProjectile({
         id: this.nextId('air'),
         weaponId: 'airstrike',
         ownerId: active.id,
@@ -1505,7 +1519,7 @@ export class MatchEngine implements MatchView {
 
     for (let i = 0; i < AIRSTRIKE_BOMB_COUNT; i++) {
       const offset = (i - half) * AIRSTRIKE_SPACING;
-      this.projectiles.push({
+      this.addProjectile({
         id: this.nextId('napalm'),
         weaponId: 'napalm_strike',
         ownerId: active.id,
@@ -3177,7 +3191,7 @@ export class MatchEngine implements MatchView {
         z: active.pos.z,
       };
 
-      this.projectiles.push({
+      this.addProjectile({
         id: this.nextId('proj'),
         weaponId,
         ownerId: active.id,
@@ -3241,7 +3255,7 @@ export class MatchEngine implements MatchView {
       this.homingTarget = null;
     }
 
-    this.projectiles.push({
+    this.addProjectile({
       id: this.nextId('proj'),
       weaponId,
       ownerId: active.id,
@@ -3466,7 +3480,7 @@ export class MatchEngine implements MatchView {
       z: active.pos.z,
     };
 
-    this.projectiles.push({
+    this.addProjectile({
       id: this.nextId('dyn'),
       weaponId: 'dynamite',
       ownerId: active.id,
@@ -3886,7 +3900,7 @@ export class MatchEngine implements MatchView {
         }
         if (ow.firedShell) {
           const shell = ow.firedShell;
-          this.projectiles.push({
+          this.addProjectile({
             id: this.nextId('turret'),
             weaponId: 'mortar',
             ownerId: '',
@@ -4563,7 +4577,7 @@ export class MatchEngine implements MatchView {
         pos: { ...proj.pos },
         count: MOLOTOV_EMBER_COUNT,
       });
-      this.hazards.spawnFireBurst(proj.pos, MOLOTOV_EMBER_COUNT, ownerTeamIndex, this.rng);
+      this.hazards.spawnFireBurst(proj.pos, MOLOTOV_EMBER_COUNT, ownerTeamIndex, this.rng, this.grid);
       this.triggerExplosion(proj.pos, 1.8, 10, 10, attackerTeam, 'molotov');
       return;
     }
@@ -4574,7 +4588,7 @@ export class MatchEngine implements MatchView {
         pos: { ...proj.pos },
         count: NAPALM_EMBER_COUNT,
       });
-      this.hazards.spawnFireBurst(proj.pos, NAPALM_EMBER_COUNT, ownerTeamIndex, this.rng);
+      this.hazards.spawnFireBurst(proj.pos, NAPALM_EMBER_COUNT, ownerTeamIndex, this.rng, this.grid);
       this.triggerExplosion(proj.pos, 2.0, 12, 10, attackerTeam, 'napalm_strike');
       return;
     }
@@ -4588,7 +4602,7 @@ export class MatchEngine implements MatchView {
         attackerTeam,
         'meteor_barrage',
       );
-      this.hazards.spawnFireBurst(proj.pos, METEOR_EMBER_COUNT, ownerTeamIndex, this.rng);
+      this.hazards.spawnFireBurst(proj.pos, METEOR_EMBER_COUNT, ownerTeamIndex, this.rng, this.grid);
       return;
     }
 
@@ -4623,18 +4637,13 @@ export class MatchEngine implements MatchView {
         const pitchDeg = 50 + this.rng() * 25;
         const pitch = (pitchDeg * Math.PI) / 180;
         const speed = 11 + this.rng() * 4;
-        const cosP = Math.cos(pitch);
 
         newlySpawned.push({
           id: this.nextId('bomblet'),
           weaponId: 'cluster',
           ownerId: proj.ownerId,
           pos: { x: proj.pos.x, y: proj.pos.y + 0.8, z: proj.pos.z },
-          vel: {
-            x: Math.cos(azimuth) * cosP * speed,
-            y: Math.sin(pitch) * speed,
-            z: Math.sin(azimuth) * cosP * speed,
-          },
+          vel: this.fragmentVel(azimuth, pitch, speed),
           fuse: DEFAULT_SAFETY_FUSE,
           age: 0,
           bounces: false,
@@ -4657,18 +4666,13 @@ export class MatchEngine implements MatchView {
         const pitchDeg = 55 + this.rng() * 17;
         const pitch = (pitchDeg * Math.PI) / 180;
         const speed = 10 + this.rng() * 4;
-        const cosP = Math.cos(pitch);
 
         newlySpawned.push({
           id: this.nextId('shrapnel'),
           weaponId: 'mortar',
           ownerId: proj.ownerId,
           pos: { x: proj.pos.x, y: proj.pos.y + 0.8, z: proj.pos.z },
-          vel: {
-            x: Math.cos(azimuth) * cosP * speed,
-            y: Math.sin(pitch) * speed,
-            z: Math.sin(azimuth) * cosP * speed,
-          },
+          vel: this.fragmentVel(azimuth, pitch, speed),
           fuse: DEFAULT_SAFETY_FUSE,
           age: 0,
           bounces: false,
@@ -4691,18 +4695,13 @@ export class MatchEngine implements MatchView {
         const pitchDeg = 48 + this.rng() * 22;
         const pitch = (pitchDeg * Math.PI) / 180;
         const speed = 11 + this.rng() * 5;
-        const cosP = Math.cos(pitch);
 
         newlySpawned.push({
           id: this.nextId('minibanana'),
           weaponId: 'banana',
           ownerId: proj.ownerId,
           pos: { x: proj.pos.x, y: proj.pos.y + 0.8, z: proj.pos.z },
-          vel: {
-            x: Math.cos(azimuth) * cosP * speed,
-            y: Math.sin(pitch) * speed,
-            z: Math.sin(azimuth) * cosP * speed,
-          },
+          vel: this.fragmentVel(azimuth, pitch, speed),
           fuse: 0.6 + i * 0.14,
           age: 0,
           bounces: true,

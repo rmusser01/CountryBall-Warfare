@@ -3,6 +3,7 @@ import { getExplosionDamageRadius } from '../physics/Explosion';
 import { distanceToUnitCapsule, raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import { findSpawnPoints } from '../voxel/SpawnValidator';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
+import { planarDir } from './StripPlane';
 
 export type Rng = () => number;
 
@@ -173,7 +174,7 @@ export class DisasterSystem {
         d.meteorTargets = this.pickMeteorTargets(grid, waterLevel, rng);
         d.meteorsLeft = d.meteorTargets.length;
         const azimuth = rng() * Math.PI * 2;
-        d.vel = { x: Math.cos(azimuth), y: 0, z: Math.sin(azimuth) };
+        d.vel = planarDir(grid, { x: Math.cos(azimuth), y: 0, z: Math.sin(azimuth) });
         break;
       }
       case 'orbital_laser':
@@ -185,6 +186,8 @@ export class DisasterSystem {
         d.timer = BOMB_BEACON;
         break;
     }
+    // Side View: every strike lands on the strip's centre plane, whatever z it was aimed at.
+    if (grid.strip) d.pos.z = d.target.z = grid.planeZ;
 
     this.disasters.push(d);
     return d;
@@ -207,7 +210,7 @@ export class DisasterSystem {
           this.stepObelisk(d, dt, grid, units, waterLevel, damageMultiplier, callbacks);
           break;
         case 'earthquake':
-          this.stepEarthquake(d, dt, units, rng, callbacks);
+          this.stepEarthquake(d, dt, grid, units, rng, callbacks);
           break;
         case 'meteor_barrage':
           this.stepMeteors(d, dt, grid, callbacks);
@@ -344,6 +347,7 @@ export class DisasterSystem {
   private stepEarthquake(
     d: DisasterState,
     dt: number,
+    grid: VoxelGrid,
     units: readonly UnitState[],
     rng: Rng,
     callbacks: DisasterCallbacks,
@@ -356,8 +360,9 @@ export class DisasterSystem {
         if (!u.alive || u.frozen) continue;
         const angle = rng() * Math.PI * 2;
         const mag = EARTHQUAKE_JOLT_MIN + rng() * (EARTHQUAKE_JOLT_MAX - EARTHQUAKE_JOLT_MIN);
-        u.vel.x += Math.cos(angle) * mag;
-        u.vel.z += Math.sin(angle) * mag;
+        const jolt = planarDir(grid, { x: Math.cos(angle), y: 0, z: Math.sin(angle) });
+        u.vel.x += jolt.x * mag;
+        u.vel.z += jolt.z * mag;
         u.vel.y += EARTHQUAKE_JOLT_VY;
         u.settled = false;
         u.sleepTimer = 0;
@@ -383,7 +388,7 @@ export class DisasterSystem {
         const z = 2 + Math.floor(rng() * Math.max(1, grid.sizeZ - 4));
         const sy = grid.getSurfaceY(x, z);
         if (sy >= waterLevel + 1) {
-          targets.push({ x: x + 0.5, y: sy + 1, z: z + 0.5 });
+          targets.push({ x: x + 0.5, y: sy + 1, z: grid.strip ? grid.planeZ : z + 0.5 });
           break;
         }
       }
@@ -559,11 +564,12 @@ export class DisasterSystem {
   private beginBombDive(d: DisasterState, grid: VoxelGrid, rng: Rng): void {
     const startY = grid.sizeY + BOMB_START_ABOVE;
     const yaw = rng() * Math.PI * 2;
+    const from = planarDir(grid, { x: Math.cos(yaw), y: 0, z: Math.sin(yaw) });
     const back = Math.max(0, startY - d.target.y) / Math.tan(BOMB_DIVE_ANGLE);
     d.pos = {
-      x: clamp(d.target.x + Math.cos(yaw) * back, 2, grid.sizeX - 3),
+      x: clamp(d.target.x + from.x * back, 2, grid.sizeX - 3),
       y: startY,
-      z: clamp(d.target.z + Math.sin(yaw) * back, 2, grid.sizeZ - 3),
+      z: clamp(d.target.z + from.z * back, 2, grid.sizeZ - 3),
     };
     d.vel = aimVelocity(d.pos, d.target, BOMB_SPEED);
     d.phase = 'falling';

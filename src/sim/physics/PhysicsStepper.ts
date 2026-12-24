@@ -7,6 +7,7 @@ import {
   type UnitState,
   type Vec3,
 } from '../game/Types';
+import { holdOnPlane } from '../game/StripPlane';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
 import { raycastUnits, raycastVoxels } from './VoxelRaycast';
 
@@ -293,6 +294,7 @@ export function stepUnitMovement(
 
   // Gravity
   unit.vel.y -= GRAVITY * gravityScale * dt;
+  holdOnPlane(grid, unit.pos, unit.vel);
 
   // Swept substeps (max displacement <= 0.35 <= 0.4 voxels per substep)
   const speed = Math.hypot(unit.vel.x, unit.vel.y, unit.vel.z);
@@ -451,6 +453,7 @@ export function stepProjectile(
   proj.vel.y -= GRAVITY * gravScale * dt;
   proj.vel.x += wind.x * proj.windFactor * dt;
   proj.vel.z += wind.z * proj.windFactor * dt;
+  holdOnPlane(grid, proj.pos, proj.vel);
 
   const ignoreUnitId = proj.age < PROJECTILE_OWNER_GRACE_SECONDS ? proj.ownerId : undefined;
   const speed = Math.hypot(proj.vel.x, proj.vel.y, proj.vel.z);
@@ -573,6 +576,7 @@ export function stepFallingObject(
   waterLevel: number,
   dt: number,
 ): { grounded: boolean; drowned: boolean } {
+  holdOnPlane(grid, pos, vel);
   if (pos.y < waterLevel || isOutOfBoard(pos, grid)) {
     return { grounded: false, drowned: true };
   }

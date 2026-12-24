@@ -121,6 +121,24 @@ describe('knocked balls skid on flat ground', () => {
   });
 });
 
+describe('jumping while knocked', () => {
+  it('jump input every tick never lifts a knocked ball; it settles in the normal skid distance', () => {
+    const grid = flat();
+    const u = standingBall(grid, 20.5);
+    const y0 = u.pos.y;
+    const x0 = u.pos.x;
+    applyKnockback(u, { x: 12, y: 0, z: 0 });
+    for (let i = 0; i < ticks(30) && !u.settled; i++) {
+      stepUnitMovement(grid, u, STILL, true, 0, FIXED_DT);
+      expect(u.vel.y).toBeLessThanOrEqual(0);
+      expect(u.pos.y).toBeLessThanOrEqual(y0 + 1e-6);
+    }
+    expect(u.settled).toBe(true);
+    expect(u.moveState).toBe('normal');
+    expect(u.pos.x - x0).toBeLessThan(9);
+  });
+});
+
 describe('knocked balls skid further down slopes', () => {
   // The slope fit reads 1:6 staircases as flat on most treads, so 1:4 stands in for 1:6.
   it('below the friction angle (flat, 1:4, 1:3) the same downhill knock goes further, smoothly', () => {

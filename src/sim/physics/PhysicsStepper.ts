@@ -286,17 +286,18 @@ function groundNormalUnder(grid: VoxelGrid, pos: Vec3): Vec3 {
  * A knocked ball touching the ground that has just lost its footing stays on the ground if there is
  * ground within `SKID_SNAP_DIST` below: it rolls over step edges and down staircases instead of hopping
  * off each one (no friction-free hops, no fall damage). Over a cliff or ledge it falls as usual.
- * True if it snapped.
+ * Returns the fall distance recorded since `fallStartY` if it snapped, else null.
  */
-function keepSkidOnGround(grid: VoxelGrid, unit: UnitState, radius: number): boolean {
-  if (unit.moveState !== 'knocked') return false;
+function keepSkidOnGround(grid: VoxelGrid, unit: UnitState, radius: number): number | null {
+  if (unit.moveState !== 'knocked') return null;
   const y = resolveLandingY(grid, unit.pos.x, unit.pos.y, unit.pos.y - SKID_SNAP_DIST, unit.pos.z, radius);
-  if (y === null || y >= unit.pos.y) return false;
+  if (y === null || y >= unit.pos.y) return null;
+  const fall = Math.max(0, unit.fallStartY - y);
   unit.pos.y = y;
   unit.vel.y = 0;
   unit.grounded = true;
   unit.fallStartY = y;
-  return true;
+  return fall;
 }
 
 /**
@@ -358,7 +359,7 @@ export function stepUnitMovement(
   }
 
   // Jump
-  if (jump && unit.grounded) {
+  if (jump && unit.grounded && unit.moveState !== 'knocked') {
     unit.vel.y = JUMP_SPEED;
     unit.grounded = false;
     unit.settled = false;
@@ -431,9 +432,14 @@ export function stepUnitMovement(
       } else {
         unit.pos.y = nextY;
         // 3. Re-check ground support slightly below feet
-        if (
-          !overlapsSolid(grid, unit.pos.x, unit.pos.y - GROUND_PROBE_DIST, unit.pos.z, radius) &&
-          !(canStepUp && keepSkidOnGround(grid, unit, radius))
+        const skidFall =
+          !overlapsSolid(grid, unit.pos.x, unit.pos.y - GROUND_PROBE_DIST, unit.pos.z, radius) && canStepUp
+            ? keepSkidOnGround(grid, unit, radius)
+            : null;
+        if (skidFall !== null) {
+          landedFallDist = Math.max(landedFallDist, skidFall);
+        } else if (
+          !overlapsSolid(grid, unit.pos.x, unit.pos.y - GROUND_PROBE_DIST, unit.pos.z, radius)
         ) {
           if (unit.grounded) {
             unit.fallStartY = prevY;
@@ -470,13 +476,14 @@ export function stepUnitMovement(
   }
 
   // Final ground support check (ensures carved ground under a stationary ball wakes it immediately)
-  if (
-    unit.grounded &&
-    !overlapsSolid(grid, unit.pos.x, unit.pos.y - GROUND_PROBE_DIST, unit.pos.z, radius) &&
-    !keepSkidOnGround(grid, unit, radius)
-  ) {
-    unit.grounded = false;
-    unit.fallStartY = unit.pos.y;
+  if (unit.grounded && !overlapsSolid(grid, unit.pos.x, unit.pos.y - GROUND_PROBE_DIST, unit.pos.z, radius)) {
+    const skidFall = keepSkidOnGround(grid, unit, radius);
+    if (skidFall !== null) {
+      landedFallDist = Math.max(landedFallDist, skidFall);
+    } else {
+      unit.grounded = false;
+      unit.fallStartY = unit.pos.y;
+    }
   }
 
   // Fall damage

@@ -129,6 +129,8 @@ interface HumanInputState {
   fireHeld: boolean;
   latchedJumpPressed: boolean;
   latchedFirePressed: boolean;
+  /** Client-reported charge from a release input, held until the next tick consumes it. */
+  latchedReleaseCharge: number | undefined;
   aimMode: 'absolute' | 'delta';
   aimYaw: number;
   aimPitch: number;
@@ -163,6 +165,7 @@ function createEmptyHumanInput(): HumanInputState {
     fireHeld: false,
     latchedJumpPressed: false,
     latchedFirePressed: false,
+    latchedReleaseCharge: undefined,
     aimMode: 'absolute',
     aimYaw: 0,
     aimPitch: 0,
@@ -256,6 +259,7 @@ export class GameRoom {
 
   private configSummary: RoomConfigSummary = {
     gameMode: 'classic',
+    stripStyle: 'random',
     fortTemplate: 'twin_citadels',
     preset: DEFAULT_ISLAND_PRESET,
     biome: 'temperate',
@@ -795,7 +799,15 @@ export class GameRoom {
     }
 
     if (patch.gameMode !== undefined) {
+      const enteringSide = patch.gameMode === 'side' && this.configSummary.gameMode !== 'side';
       this.configSummary.gameMode = patch.gameMode;
+      if (patch.gameMode === 'side') {
+        // Side View is never combined with a custom map; fog starts off on entering it.
+        this.customGrid = null;
+        this.customMapData = null;
+        this.customMapSummary = null;
+        if (enteringSide) this.configSummary.fogOfWar = false;
+      }
       if (
         patch.gameMode === 'forts' &&
         this.customMapSummary !== null &&
@@ -806,6 +818,7 @@ export class GameRoom {
         this.customMapSummary = null;
       }
     }
+    if (patch.stripStyle !== undefined) this.configSummary.stripStyle = patch.stripStyle;
     if (patch.fortTemplate !== undefined) {
       this.configSummary.fortTemplate = patch.fortTemplate;
     }
@@ -854,6 +867,15 @@ export class GameRoom {
       this.customMapSummary = null;
       this.resetNonHostReady();
       this.broadcastRoomState();
+      return;
+    }
+
+    if (this.configSummary.gameMode === 'side') {
+      sendJson(player.socket, {
+        type: 'error',
+        code: 'INVALID_CONFIG',
+        message: 'Side View cannot use a custom map — switch to another mode first.',
+      });
       return;
     }
 
@@ -1193,6 +1215,15 @@ export class GameRoom {
       }
     }
 
+    if (this.configSummary.gameMode === 'side' && this.customMapSummary !== null) {
+      sendJson(host.socket, {
+        type: 'error',
+        code: 'INVALID_CONFIG',
+        message: 'Side View cannot use a custom map.',
+      });
+      return;
+    }
+
     const isCustom = this.customGrid !== null && this.customMapData !== null;
     const isCustomForts =
       isCustom &&
@@ -1205,6 +1236,7 @@ export class GameRoom {
       biome: isCustom ? this.customMapData!.biome : this.configSummary.biome,
       gameMode: isCustom ? (isCustomForts ? 'forts' : 'classic') : this.configSummary.gameMode,
       fortTemplate: this.configSummary.fortTemplate,
+      ...(this.configSummary.gameMode === 'side' ? { stripStyle: this.configSummary.stripStyle } : {}),
       mapSize: isCustom ? this.customMapData!.mapSize : this.configSummary.mapSize,
       ...(isCustom
         ? {
@@ -1279,7 +1311,7 @@ export class GameRoom {
     this.broadcastRoomState();
 
     const terrainInit: MatchTerrainInit =
-      isCustom || matchConfig.gameMode === 'forts'
+      isCustom || matchConfig.gameMode === 'forts' || matchConfig.gameMode === 'side'
         ? this.buildRleTerrainInit(this.engine.grid)
         : {
             kind: 'procedural',
@@ -1371,6 +1403,9 @@ export class GameRoom {
     }
     if (msg.firePressed) {
       this.humanInput.latchedFirePressed = true;
+    }
+    if (msg.releaseCharge !== undefined && !msg.fireHeld) {
+      this.humanInput.latchedReleaseCharge = msg.releaseCharge;
     }
 
     if (msg.aimMode === 'absolute') {
@@ -1674,6 +1709,9 @@ export class GameRoom {
     const fireHeld = this.humanInput.fireHeld || this.humanInput.latchedFirePressed;
     this.humanInput.latchedJumpPressed = false;
     this.humanInput.latchedFirePressed = false;
+    // Only meaningful on the tick that sees the release; cleared either way so it can't reach a later shot.
+    const releaseCharge = fireHeld ? undefined : this.humanInput.latchedReleaseCharge;
+    this.humanInput.latchedReleaseCharge = undefined;
 
     return {
       moveX: this.humanInput.moveX,
@@ -1682,6 +1720,7 @@ export class GameRoom {
       aimDeltaYaw,
       aimDeltaPitch,
       fireHeld,
+      releaseCharge,
       strafe: this.humanInput.strafe,
     };
   }

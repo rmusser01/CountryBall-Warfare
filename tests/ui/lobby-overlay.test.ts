@@ -231,6 +231,7 @@ function makeRoomState(overrides: Partial<RoomStatePayload> = {}): RoomStatePayl
     hostPlayerId: 'p1',
     configSummary: {
       gameMode: 'classic',
+      stripStyle: 'random',
       fortTemplate: 'twin_citadels',
       preset: 'shattered_archipelago',
       biome: 'temperate',
@@ -1470,6 +1471,39 @@ describe('LobbyOverlay', () => {
         'Classic Skirmish',
       );
       expect(parent.find((el) => el.classList.contains('lobby-summary-row-map'))).toBeDefined();
+
+      lobby.dispose();
+    });
+
+    it('offers Side View with strip styles: host patches mode and style, hides Forts/preset/custom fields; guests see a read-only summary', () => {
+      const parent = new FakeElement('div');
+      const cbs = makeCallbacks();
+      const lobby = new LobbyOverlay(parent as unknown as HTMLElement, cbs);
+      lobby.show();
+
+      lobby.syncRoomState(makeRoomState(), 'p1');
+      const sideBtn = parent.find((el) => el.dataset.gameMode === 'side')!;
+      expect(sideBtn.textContent).toBe('Side View');
+      expect(parent.find((el) => el.dataset.stripStyle === 'cavern')).toBeUndefined();
+      sideBtn.click();
+      expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({ gameMode: 'side' });
+
+      const sideRoom = makeRoomState({
+        configSummary: { ...makeRoomState().configSummary, gameMode: 'side', stripStyle: 'cavern' },
+      });
+      lobby.syncRoomState(sideRoom, 'p1');
+      expect(parent.find((el) => el.dataset.preset === 'shattered_archipelago')).toBeUndefined();
+      expect(parent.find((el) => el.dataset.fortTemplate === 'twin_citadels')).toBeUndefined();
+      expect(parent.find((el) => el.classList.contains('setup-custom-maps'))).toBeUndefined();
+      expect(parent.find((el) => el.dataset.stripStyle === 'cavern')!.classList.contains('active')).toBe(true);
+      parent.find((el) => el.dataset.stripStyle === 'spires')!.click();
+      expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({ stripStyle: 'spires' });
+
+      lobby.syncRoomState(sideRoom, 'p2');
+      expect(parent.find((el) => el.dataset.stripStyle !== undefined)).toBeUndefined();
+      const rows = parent.findAll((el) => el.classList.contains('lobby-summary-row'));
+      expect(rows.find((r) => r.textContent.includes('Game Mode'))?.textContent).toContain('Side View');
+      expect(rows.find((r) => r.textContent.includes('Strip Style'))?.textContent).toContain('Cavern');
 
       lobby.dispose();
     });

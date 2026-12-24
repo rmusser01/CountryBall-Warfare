@@ -16,6 +16,7 @@ import {
 } from '../sim/game/Types';
 import { QUICK_BAR_WEAPONS, WEAPON_CATEGORIES, WEAPON_ORDER, WEAPONS } from '../sim/game/Weapons';
 import { TeamPanel } from './TeamPanel';
+import { isTabletopForcedWeapon } from './targetPan';
 
 export interface MatchHudNetStatus {
   roomCode: string;
@@ -290,6 +291,8 @@ export class MatchHud {
   private parachuteActiveNow = false;
   private chargeWrapEl!: HTMLDivElement;
   private chargeFillEl!: HTMLDivElement;
+  private chargeMarkEl!: HTMLDivElement;
+  private aimAngleEl!: HTMLDivElement;
   private bottomCenterEl!: HTMLDivElement;
   private readonly weaponSlots = new Map<WeaponId, WeaponSlotNodes>();
   private readonly arsenalItems = new Map<WeaponId, WeaponSlotNodes>();
@@ -721,7 +724,10 @@ export class MatchHud {
     // Hold-to-charge power / Fuel / Dig Timer meter
     this.chargeWrapEl = el('div', 'charge-bar-wrap hidden-meter');
     this.chargeFillEl = el('div', 'charge-bar-fill');
+    this.chargeMarkEl = el('div', 'charge-bar-mark');
     this.chargeWrapEl.appendChild(this.chargeFillEl);
+    this.chargeWrapEl.appendChild(this.chargeMarkEl);
+    this.aimAngleEl = el('div', 'hud-aim-angle');
 
     // Equipped weapon card: icon + name/ammo + one-line tip
     const weaponCard = el('div', 'hud-weapon-card');
@@ -767,6 +773,7 @@ export class MatchHud {
 
     bottomCenter.appendChild(this.arsenalDrawerEl);
     bottomCenter.appendChild(this.fortTrayEl);
+    bottomCenter.appendChild(this.aimAngleEl);
     bottomCenter.appendChild(this.chargeWrapEl);
     bottomCenter.appendChild(weaponCard);
     bottomCenter.appendChild(hotbar);
@@ -1256,6 +1263,7 @@ export class MatchHud {
 
     // Charge power / Fuel / Dig Timer meter
     this.chargeFillEl.classList.remove('fuel-mode', 'dig-mode');
+    let chargeMode = false;
     if (!localControlsTurn) {
       this.chargeWrapEl.classList.add('hidden-meter');
       this.chargeFillEl.style.width = '0%';
@@ -1271,10 +1279,29 @@ export class MatchHud {
       this.chargeFillEl.classList.add('dig-mode');
       this.chargeFillEl.style.width = `${Math.round(digRatio * 100)}%`;
     } else {
+      chargeMode = true;
       const showCharge = engine.isCharging || engine.chargeRatio > 0;
       this.chargeWrapEl.classList.toggle('hidden-meter', !showCharge);
       const chargePct = Math.round(clamp(engine.chargeRatio, 0, 1) * 100);
       this.chargeFillEl.style.width = `${chargePct}%`;
+    }
+
+    // Last-shot power mark: only visible with the meter, so it shows on the local player's turn.
+    const lastShot = activeUnit?.lastShotPower;
+    this.chargeMarkEl.style.display = lastShot === undefined || !chargeMode ? 'none' : '';
+    if (lastShot !== undefined) this.chargeMarkEl.style.left = `${Math.round(clamp(lastShot, 0, 1) * 100)}%`;
+
+    // Aim angle (pitch, up positive) for the local player while acting, in every camera mode
+    const showAngle =
+      localControlsTurn &&
+      engine.phase === 'ACTING' &&
+      activeUnit !== null &&
+      activeUnit !== undefined &&
+      !isTabletopForcedWeapon(engine.selectedWeapon);
+    this.aimAngleEl.style.display = showAngle ? '' : 'none';
+    if (showAngle) {
+      const deg = Math.round((activeUnit.aimPitch * 180) / Math.PI);
+      this.aimAngleEl.textContent = `${deg >= 0 ? '+' : ''}${deg}°`;
     }
 
     // Auto-close Arsenal drawer when turn transitions away from human planning
@@ -1529,7 +1556,10 @@ export class MatchHud {
       }
     }
 
-    // Action buttons
+    // Action buttons (Side View has a single camera, so neither button does anything there)
+    const noCamButtons = camMode === 'side' ? 'none' : '';
+    this.camAction.btn.style.display = noCamButtons;
+    this.fpsAction.btn.style.display = noCamButtons;
     this.camAction.label.textContent =
       camMode === 'fps' ? 'FPS' : camMode === 'behind' ? 'Behind' : 'Tabletop';
     this.fpsAction.btn.classList.toggle('active', camMode === 'fps');

@@ -2,8 +2,9 @@ import { decodeBase64, decodeVoxelsRle } from '../sim/editor/CustomMapFormat';
 import { DEFAULT_FOG_VISION_RADIUS, FogOfWar } from '../sim/game/FogOfWar';
 import {
   AIM_PITCH_MAX,
-  AIM_PITCH_MIN,
+  aimPitchMinFor,
   DEFAULT_ISLAND_PRESET,
+  getBoardPreset,
   getMapSizePreset,
   INITIAL_WATER_LEVEL,
   UNIT_COLLISION_RADIUS,
@@ -30,6 +31,7 @@ import {
   type WeaponId,
 } from '../sim/game/Types';
 import { hazardFocusPoint } from '../sim/game/HazardSystem';
+import { snapYawToPlane } from '../sim/game/StripPlane';
 import { WEAPON_ORDER, WEAPONS } from '../sim/game/Weapons';
 import { generateIsland } from '../sim/voxel/IslandGenerator';
 import { VoxelGrid } from '../sim/voxel/VoxelGrid';
@@ -354,7 +356,7 @@ export class RemoteMatchView implements MatchView {
       this.grid = grid;
     } else {
       const { sizeX, sizeY, sizeZ, voxelsRle } = init.terrain;
-      const grid = new VoxelGrid(sizeX, sizeY, sizeZ);
+      const grid = new VoxelGrid(sizeX, sizeY, sizeZ, { strip: init.config.gameMode === 'side' });
       const encodedBytes = decodeBase64(voxelsRle);
       if (encodedBytes) {
         const decoded = decodeVoxelsRle(encodedBytes, sizeX * sizeY * sizeZ);
@@ -366,7 +368,7 @@ export class RemoteMatchView implements MatchView {
       this.grid = grid;
     }
 
-    const mapPreset = getMapSizePreset(init.config.mapSize);
+    const mapPreset = getBoardPreset(init.config.gameMode, init.config.mapSize);
     const teamCount = Math.max(init.snapshot.teams.length, init.config.teams.length);
     const visionRadius =
       (init.config.fogVisionRadius ?? DEFAULT_FOG_VISION_RADIUS) * mapPreset.fogVisionScale;
@@ -467,8 +469,10 @@ export class RemoteMatchView implements MatchView {
     const active = this.getActiveUnit();
     if (!active || !active.alive) return;
 
-    const wrappedYaw = wrapAngle(yaw);
-    const minPitch = this.activeTool?.kind === 'blowtorch' ? -BLOWTORCH_MAX_PITCH : AIM_PITCH_MIN;
+    // Side View: as on the server, client yaw is ignored and the unit turns only by walking.
+    const wrappedYaw = this.grid.strip ? snapYawToPlane(active.yaw) : wrapAngle(yaw);
+    const minPitch =
+      this.activeTool?.kind === 'blowtorch' ? -BLOWTORCH_MAX_PITCH : aimPitchMinFor(this.grid.strip);
     const maxPitch = this.activeTool?.kind === 'blowtorch' ? BLOWTORCH_MAX_PITCH : AIM_PITCH_MAX;
     const clampedPitch = clamp(pitch, minPitch, maxPitch);
 
@@ -699,13 +703,17 @@ export class RemoteMatchView implements MatchView {
       const active = this.getActiveUnit();
       if (active && active.alive) {
         const minPitch =
-          this.activeTool?.kind === 'blowtorch' ? -BLOWTORCH_MAX_PITCH : AIM_PITCH_MIN;
+          this.activeTool?.kind === 'blowtorch'
+            ? -BLOWTORCH_MAX_PITCH
+            : aimPitchMinFor(this.grid.strip);
         const maxPitch =
           this.activeTool?.kind === 'blowtorch' ? BLOWTORCH_MAX_PITCH : AIM_PITCH_MAX;
         const clampedPitch = clamp(this.localAimOverride.pitch, minPitch, maxPitch);
         this.localAimOverride.pitch = clampedPitch;
-        active.aimYaw = this.localAimOverride.yaw;
-        active.yaw = this.localAimOverride.yaw;
+        // Side View keeps the server's facing: only walking turns the unit, and the override is stale then.
+        const yaw = this.grid.strip ? snapYawToPlane(active.yaw) : this.localAimOverride.yaw;
+        active.aimYaw = yaw;
+        active.yaw = yaw;
         active.aimPitch = clampedPitch;
       } else {
         this.localAimOverride = null;

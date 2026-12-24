@@ -16,6 +16,12 @@ export const DEATH_ANIM_SECONDS = 2.0;
 export const UNIT_MAX_HP = 150;
 export const AIM_PITCH_MIN = -Math.PI / 4;
 export const AIM_PITCH_MAX = (85 * Math.PI) / 180;
+/** Side View aims from −85° to +85°; 3D keeps AIM_PITCH_MIN. */
+export const SIDE_AIM_PITCH_MIN = (-85 * Math.PI) / 180;
+
+export function aimPitchMinFor(strip: boolean): number {
+  return strip ? SIDE_AIM_PITCH_MIN : AIM_PITCH_MIN;
+}
 
 export const TEAM_COLORS = ['#e63946', '#3a86ff', '#ffb703', '#2ec4b6'] as const;
 export type TeamColor = (typeof TEAM_COLORS)[number];
@@ -52,7 +58,11 @@ export enum VoxelMaterial {
   SNOW = 5,
   CHARRED = 6,
   BEDROCK = 7,
+  STEEL = 8,
 }
+
+/** Highest valid voxel material id; decoders reject anything above. */
+export const MAX_VOXEL_MATERIAL = VoxelMaterial.STEEL;
 
 export type ProceduralPreset =
   | 'shattered_archipelago'
@@ -72,7 +82,7 @@ export const PROCEDURAL_PRESETS: readonly ProceduralPreset[] = [
 export type IslandPreset = ProceduralPreset | 'country';
 export const DEFAULT_ISLAND_PRESET: IslandPreset = 'shattered_archipelago';
 
-export type GameMode = 'classic' | 'forts';
+export type GameMode = 'classic' | 'forts' | 'side';
 export type FortTemplateId = 'twin_citadels' | 'siege_causeway' | 'highland_bastion';
 export type FortBuildingKind = 'keep' | 'watchtower' | 'turret' | 'depot' | 'bunker' | 'bridge' | 'wonder';
 export type ConstructibleFortKind = Exclude<FortBuildingKind, 'keep'>;
@@ -136,6 +146,14 @@ export type FortActionCommand =
   | { action: 'repair'; buildingId: string };
 export type BiomeId = 'temperate' | 'alpine' | 'desert' | 'volcanic';
 export type MapSizeId = 'small' | 'medium' | 'large';
+export type StripStyleId = 'spires' | 'construction' | 'cavern';
+export type StripStyleChoice = StripStyleId | 'random';
+export const STRIP_STYLE_LABELS: Record<StripStyleChoice, string> = {
+  random: 'Random',
+  spires: 'Spire field',
+  construction: 'Construction site',
+  cavern: 'Cavern',
+};
 
 export const COUNTRY_MAP_IDS = [
   'poland',
@@ -231,6 +249,22 @@ export const MAP_SIZE_PRESETS: Record<MapSizeId, MapSizePreset> = {
     setupOrbitDistance: 175,
   },
 };
+
+/**
+ * Side View strip sizes (width x height x 8 deep). The setup turntable (44° FOV) frames the whole strip broadside
+ * at 16:9; the max orbit keeps the 3D presets' ~1.48 ratio. In a match the side camera sets its own zoom
+ * limits from the strip width and screen shape (HybridCamera.setSideBoard).
+ */
+export const STRIP_SIZE_PRESETS: Record<MapSizeId, MapSizePreset> = {
+  small: { id: 'small', label: 'Small (192)', sizeX: 192, sizeY: 72, sizeZ: 8, initialWaterLevel: 6.0, fogVisionScale: 1.0, maxOrbitDistance: 200, setupOrbitDistance: 135 },
+  medium: { id: 'medium', label: 'Medium (256)', sizeX: 256, sizeY: 80, sizeZ: 8, initialWaterLevel: 7.0, fogVisionScale: 1.15, maxOrbitDistance: 265, setupOrbitDistance: 180 },
+  large: { id: 'large', label: 'Large (352)', sizeX: 352, sizeY: 96, sizeZ: 8, initialWaterLevel: 8.0, fogVisionScale: 1.3, maxOrbitDistance: 365, setupOrbitDistance: 245 },
+};
+
+/** The size preset for a match: strip sizes in Side View, the 3D presets otherwise. */
+export function getBoardPreset(mode: GameMode | undefined, size?: MapSizeId): MapSizePreset {
+  return mode === 'side' ? (STRIP_SIZE_PRESETS[size ?? 'small'] ?? STRIP_SIZE_PRESETS.small) : getMapSizePreset(size);
+}
 
 /**
  * Resolve a map size preset by ID, defaulting to 'small' when omitted.
@@ -465,6 +499,8 @@ export interface PlayerInput {
   aimDeltaYaw: number;
   aimDeltaPitch: number;
   fireHeld: boolean;
+  /** Online only: charge ratio the player held, sent on the release input; the engine range-checks it. */
+  releaseCharge?: number;
   /**
    * Movement is relative to the unit's own aim (Behind/FPS cameras): move without
    * auto-turning to face the movement direction, or strafing feeds back into a spin.
@@ -502,6 +538,10 @@ export interface UnitState {
   settled: boolean;
   sleepTimer: number;
   fallStartY: number;
+  /** 'knocked' from a knock until the ball settles: it skids and ignores walk input. Undefined means 'normal'. */
+  moveState?: 'normal' | 'knocked';
+  /** Charge ratio (0-1) of this unit's last charged shot; persists across turns. Undefined until it fires one. */
+  lastShotPower?: number;
   eyeState: EyeState;
   hurtTimer: number;
   capsuleRadius: number;
@@ -518,6 +558,12 @@ export interface ProjectileState {
   age: number;
   bounces: boolean;
   bounceRestitution?: number;
+  /** A bouncing projectile resting or rolling on the ground rather than in flight. */
+  rolling?: boolean;
+  /** Grid index of the block last touched while rolling; `contactNormal` belongs to it. */
+  contactVoxel?: number;
+  /** Smoothed ground normal at `contactVoxel`, reused until the contact block changes. */
+  contactNormal?: Vec3;
   windFactor: number;
   blastRadius: number;
   maxDamage: number;
@@ -639,6 +685,7 @@ export interface MatchConfig {
   gameMode?: GameMode;
   fortTemplate?: FortTemplateId;
   mapSize?: MapSizeId;
+  stripStyle?: StripStyleChoice;
   countryMap?: CountryMapConfig;
   customWaterLevel?: number;
   customSpawns?: CustomSpawnPin[];

@@ -9,9 +9,10 @@ import {
 } from '../game/FortSystem';
 import { GAS_CLOUD_RADIUS } from '../game/HazardSystem';
 import { AIM_ORIGIN_HEIGHT, HOMING_CLIMB_SECONDS, MatchEngine, MUZZLE_OFFSET } from '../game/MatchEngine';
+import { snapYawToPlane } from '../game/StripPlane';
 import {
   AIM_PITCH_MAX,
-  AIM_PITCH_MIN,
+  aimPitchMinFor,
   FIXED_DT,
   UNIT_COLLISION_RADIUS,
   type ConstructibleFortKind,
@@ -408,9 +409,43 @@ function getAimDirection(yaw: number, pitch: number): Vec3 {
   };
 }
 
+/**
+ * Ground probes start this far above the reference floor. A ball (1.8 tall) can't pass under
+ * anything lower, and on a strip a girder or ceiling any higher must not pass for the ground.
+ */
+const PROBE_RISE = 2;
+
+/** Probe headings: the 8 compass points in 3D, only ±x on a Side View strip. */
+const COMPASS_8 = Array.from({ length: 8 }, (_, i) => {
+  const angle = (i * Math.PI) / 4;
+  return { x: Math.cos(angle), z: Math.sin(angle) };
+});
+const COMPASS_16 = Array.from({ length: 16 }, (_, i) => {
+  const angle = (i * Math.PI * 2) / 16;
+  return { x: Math.cos(angle), z: Math.sin(angle) };
+});
+const STRIP_HEADINGS = [
+  { x: 1, z: 0 },
+  { x: -1, z: 0 },
+];
+
+/**
+ * Ground y at (x, z). In 3D: the column top. On a strip: the floor at or below `fromY`, seeing past
+ * girders and ceilings overhead; but when `fromY` is inside solid (a wall), that wall's top, as in 3D.
+ * Walking stays blocked by the callers' `ground - prevFloor > 1` checks.
+ */
+export function groundYAt(engine: MatchEngine, x: number, z: number, fromY: number): number {
+  const grid = engine.grid;
+  if (!grid.strip) return grid.getSurfaceY(x, z);
+  if (!grid.isSolid(x, fromY, z)) return grid.floorBelow(x, fromY, z);
+  let y = Math.floor(fromY);
+  while (grid.isSolid(x, y + 1, z)) y++;
+  return y;
+}
+
 function getUnitFloorY(engine: MatchEngine, pos: Vec3): number {
   const footY = Math.floor(pos.y - UNIT_COLLISION_RADIUS - 0.1);
-  const surfY = engine.grid.getSurfaceY(pos.x, pos.z);
+  const surfY = groundYAt(engine, pos.x, pos.z, footY);
   if (surfY < 0) return footY;
   return Math.min(surfY, footY);
 }
@@ -421,10 +456,11 @@ function isTileDryAndSafe(
   z: number,
   referenceFloorY: number,
 ): boolean {
-  if (x < 2 || x >= engine.grid.sizeX - 2 || z < 2 || z >= engine.grid.sizeZ - 2) {
+  const offZ = !engine.grid.strip && (z < 2 || z >= engine.grid.sizeZ - 2);
+  if (x < 2 || x >= engine.grid.sizeX - 2 || offZ) {
     return false;
   }
-  const surfaceY = engine.grid.getSurfaceY(x, z);
+  const surfaceY = groundYAt(engine, x, z, referenceFloorY + PROBE_RISE);
   if (surfaceY < 0 || surfaceY < engine.waterLevel + 1) {
     return false;
   }
@@ -450,12 +486,9 @@ function hasArmedMineNear(
   return false;
 }
 
-function hasCliffOrWaterNear(engine: MatchEngine, pos: Vec3, radius = 5): boolean {
+export function hasCliffOrWaterNear(engine: MatchEngine, pos: Vec3, radius = 5): boolean {
   const refFloor = getUnitFloorY(engine, pos);
-  for (let i = 0; i < 8; i++) {
-    const angle = (i * Math.PI) / 4;
-    const dx = Math.cos(angle);
-    const dz = Math.sin(angle);
+  for (const { x: dx, z: dz } of engine.grid.strip ? STRIP_HEADINGS : COMPASS_8) {
     for (const dist of [2.5, radius]) {
       const sx = pos.x + dx * dist;
       const sz = pos.z + dz * dist;
@@ -507,7 +540,7 @@ function isStepDirectionSafe(
       return false;
     }
     if (checkMines) {
-      const sy = engine.grid.getSurfaceY(px, pz);
+      const sy = groundYAt(engine, px, pz, refFloor + PROBE_RISE);
       const probePos: Vec3 = { x: px, y: sy + 1 + UNIT_COLLISION_RADIUS, z: pz };
       if (hasArmedMineNear(engine, probePos, MINE_AVOID_DIST)) {
         return false;
@@ -517,7 +550,7 @@ function isStepDirectionSafe(
   return true;
 }
 
-function isPathSafeForMove(engine: MatchEngine, fromPos: Vec3, toPos: Vec3): boolean {
+export function isPathSafeForMove(engine: MatchEngine, fromPos: Vec3, toPos: Vec3): boolean {
   const dx = toPos.x - fromPos.x;
   const dz = toPos.z - fromPos.z;
   const dist = Math.hypot(dx, dz);
@@ -534,7 +567,7 @@ function isPathSafeForMove(engine: MatchEngine, fromPos: Vec3, toPos: Vec3): boo
     if (!isTileDryAndSafe(engine, px, pz, prevFloor)) {
       return false;
     }
-    const surfY = engine.grid.getSurfaceY(px, pz);
+    const surfY = groundYAt(engine, px, pz, prevFloor + PROBE_RISE);
     if (surfY - prevFloor > 1) {
       return false;
     }
@@ -549,17 +582,14 @@ function isPathSafeForMove(engine: MatchEngine, fromPos: Vec3, toPos: Vec3): boo
 
 function hasSafeRetreatPath(engine: MatchEngine, origin: Vec3): boolean {
   const refFloor = getUnitFloorY(engine, origin);
-  for (let i = 0; i < 8; i++) {
-    const angle = (i * Math.PI) / 4;
-    const dx = Math.cos(angle);
-    const dz = Math.sin(angle);
+  for (const { x: dx, z: dz } of engine.grid.strip ? STRIP_HEADINGS : COMPASS_8) {
     let safeSteps = 0;
     let prevFloor = refFloor;
     for (let step = 1; step <= 7; step++) {
       const px = origin.x + dx * step;
       const pz = origin.z + dz * step;
       if (!isTileDryAndSafe(engine, px, pz, prevFloor)) break;
-      const sy = engine.grid.getSurfaceY(px, pz);
+      const sy = groundYAt(engine, px, pz, prevFloor + PROBE_RISE);
       if (sy - prevFloor > 1) break;
       const probePos: Vec3 = { x: px, y: sy + 1 + UNIT_COLLISION_RADIUS, z: pz };
       if (hasArmedMineNear(engine, probePos, MINE_AVOID_DIST)) break;
@@ -921,14 +951,14 @@ function scoreExplosionImpact(
 
 /**
  * Horizontal distance from a unit to the nearest ledge (surface ≥ 4v below its feet) or water,
- * sampled in 8 directions at 1v steps up to 12v. Returns 12 when no edge is found.
+ * sampled in 8 directions (±x on a strip) at 1v steps up to 12v. Returns 12 when no edge is found.
  */
-function getEdgeProximity(engine: MatchEngine, pos: Vec3): number {
+export function getEdgeProximity(engine: MatchEngine, pos: Vec3): number {
   const feetY = getUnitFloorY(engine, pos);
+  const headings = engine.grid.strip ? STRIP_HEADINGS : COMPASS_8;
   for (let step = 1; step <= TREMOR_EDGE_MAX_DIST; step++) {
-    for (let i = 0; i < 8; i++) {
-      const angle = (i * Math.PI) / 4;
-      const surfY = engine.grid.getSurfaceY(pos.x + Math.cos(angle) * step, pos.z + Math.sin(angle) * step);
+    for (const h of headings) {
+      const surfY = groundYAt(engine, pos.x + h.x * step, pos.z + h.z * step, feetY + PROBE_RISE);
       if (surfY < 0 || surfY <= engine.waterLevel || feetY - surfY >= TREMOR_EDGE_DROP) {
         return step;
       }
@@ -1000,15 +1030,21 @@ function isSteepTerrainAt(engine: MatchEngine, pos: Vec3): boolean {
   if (hasCliffOrWaterNear(engine, pos, 4)) {
     return true;
   }
-  const s0 = engine.grid.getSurfaceY(pos.x, pos.z);
-  const offsets: ReadonlyArray<[number, number]> = [
-    [2, 0],
-    [-2, 0],
-    [0, 2],
-    [0, -2],
-  ];
+  const fromY = pos.y + PROBE_RISE;
+  const s0 = groundYAt(engine, pos.x, pos.z, fromY);
+  const offsets: ReadonlyArray<[number, number]> = engine.grid.strip
+    ? [
+        [2, 0],
+        [-2, 0],
+      ]
+    : [
+        [2, 0],
+        [-2, 0],
+        [0, 2],
+        [0, -2],
+      ];
   for (const [ox, oz] of offsets) {
-    const sy = engine.grid.getSurfaceY(pos.x + ox, pos.z + oz);
+    const sy = groundYAt(engine, pos.x + ox, pos.z + oz, fromY);
     if (sy < 0 || Math.abs(sy - s0) >= 3) {
       return true;
     }
@@ -1089,10 +1125,11 @@ function evaluateGroundCritterPath(
     if (probeDist > horizDist) break;
     const px = active.pos.x + dirX * probeDist;
     const pz = active.pos.z + dirZ * probeDist;
-    if (px < 2 || px >= engine.grid.sizeX - 2 || pz < 2 || pz >= engine.grid.sizeZ - 2) {
+    const offZ = !engine.grid.strip && (pz < 2 || pz >= engine.grid.sizeZ - 2);
+    if (px < 2 || px >= engine.grid.sizeX - 2 || offZ) {
       return { valid: false, clearFront5v: false };
     }
-    const sy = engine.grid.getSurfaceY(px, pz);
+    const sy = groundYAt(engine, px, pz, prevFloor + PROBE_RISE);
     if (sy <= engine.waterLevel) {
       return { valid: false, clearFront5v: false };
     }
@@ -1124,10 +1161,11 @@ function evaluateGroundCritterPath(
       const d = remStart + ((remEnd - remStart) * i) / samples;
       const px = active.pos.x + dirX * d;
       const pz = active.pos.z + dirZ * d;
-      if (px < 2 || px >= engine.grid.sizeX - 2 || pz < 2 || pz >= engine.grid.sizeZ - 2) {
+      const offZ = !engine.grid.strip && (pz < 2 || pz >= engine.grid.sizeZ - 2);
+      if (px < 2 || px >= engine.grid.sizeX - 2 || offZ) {
         return { valid: false, clearFront5v: false };
       }
-      const sy = engine.grid.getSurfaceY(px, pz);
+      const sy = groundYAt(engine, px, pz, prevFloor + PROBE_RISE);
       if (sy <= engine.waterLevel) {
         return { valid: false, clearFront5v: false };
       }
@@ -2157,7 +2195,7 @@ export class CpuPlanner {
       const directYaw = Math.atan2(dx, dz);
       const directPitch = clamp(
         Math.atan2(dy, Math.max(0.05, horizDist)),
-        AIM_PITCH_MIN,
+        aimPitchMinFor(engine.grid.strip),
         AIM_PITCH_MAX,
       );
 
@@ -2383,9 +2421,11 @@ export class CpuPlanner {
         };
         const fwdDir: Vec3 = { x: Math.sin(directYaw), y: 0, z: Math.cos(directYaw) };
         const fwdClear = !raycastVoxels(engine.grid, fwdOrigin, fwdDir, HUSSAR_FWD_CLEARANCE).hit;
-        const launchSurfY = engine.grid.getSurfaceY(
+        const launchSurfY = groundYAt(
+          engine,
           active.pos.x + fwdDir.x * 2.0,
           active.pos.z + fwdDir.z * 2.0,
+          getUnitFloorY(engine, active.pos) + PROBE_RISE,
         );
         if (fwdClear && launchSurfY > engine.waterLevel) {
           const hussarImpact = scoreExplosionImpact(
@@ -3252,17 +3292,19 @@ export class CpuPlanner {
 
     const fwdX = Math.sin(aimYaw);
     const fwdZ = Math.cos(aimYaw);
+    const targetFloor = getUnitFloorY(engine, target.pos);
     let hasWaterDrop = false;
     let hasCliffDrop = false;
 
     for (const d of [2.5, 3.5, 4.5]) {
       const px = target.pos.x + fwdX * d;
       const pz = target.pos.z + fwdZ * d;
-      if (px < 1 || px >= engine.grid.sizeX - 1 || pz < 1 || pz >= engine.grid.sizeZ - 1) {
+      const offZ = !engine.grid.strip && (pz < 1 || pz >= engine.grid.sizeZ - 1);
+      if (px < 1 || px >= engine.grid.sizeX - 1 || offZ) {
         hasWaterDrop = true;
         break;
       }
-      const surfaceY = engine.grid.getSurfaceY(px, pz);
+      const surfaceY = groundYAt(engine, px, pz, targetFloor + PROBE_RISE);
       if (surfaceY < 0 || surfaceY <= engine.waterLevel) {
         hasWaterDrop = true;
         break;
@@ -3394,7 +3436,7 @@ export class CpuPlanner {
     const dir: Vec3 = { x: dx / dist, y: dy / dist, z: dz / dist };
     const aimYaw = Math.atan2(dir.x, dir.z);
     const aimPitch = Math.asin(clamp(dir.y, -1, 1));
-    if (aimPitch < AIM_PITCH_MIN || aimPitch > AIM_PITCH_MAX) return null;
+    if (aimPitch < aimPitchMinFor(engine.grid.strip) || aimPitch > AIM_PITCH_MAX) return null;
 
     const voxelHit = raycastVoxels(engine.grid, origin, dir, SHOTGUN_LOS_DIST);
     const unitHit = raycastUnits(engine.units, origin, dir, SHOTGUN_LOS_DIST, active.id);
@@ -3458,7 +3500,7 @@ export class CpuPlanner {
     const dir: Vec3 = { x: dx / dist, y: dy / dist, z: dz / dist };
     const aimYaw = Math.atan2(dir.x, dir.z);
     const aimPitch = Math.asin(clamp(dir.y, -1, 1));
-    if (aimPitch < AIM_PITCH_MIN || aimPitch > AIM_PITCH_MAX) return null;
+    if (aimPitch < aimPitchMinFor(engine.grid.strip) || aimPitch > AIM_PITCH_MAX) return null;
 
     const voxelHit = raycastVoxels(engine.grid, origin, dir, SMG_LOS_DIST);
     const unitHit = raycastUnits(engine.units, origin, dir, SMG_LOS_DIST, active.id);
@@ -3526,7 +3568,7 @@ export class CpuPlanner {
     const dir: Vec3 = { x: dx / dist, y: dy / dist, z: dz / dist };
     const aimYaw = Math.atan2(dir.x, dir.z);
     const aimPitch = Math.asin(clamp(dir.y, -1, 1));
-    if (aimPitch < AIM_PITCH_MIN || aimPitch > AIM_PITCH_MAX) return null;
+    if (aimPitch < aimPitchMinFor(engine.grid.strip) || aimPitch > AIM_PITCH_MAX) return null;
 
     const voxelHit = raycastVoxels(engine.grid, origin, dir, SNIPER_RANGE);
     const unitHit = raycastUnits(engine.units, origin, dir, SNIPER_RANGE, active.id);
@@ -3606,7 +3648,7 @@ export class CpuPlanner {
       const dir: Vec3 = { x: dx / dist, y: dy / dist, z: dz / dist };
       const aimYaw = Math.atan2(dir.x, dir.z);
       const aimPitch = Math.asin(clamp(dir.y, -1, 1));
-      if (aimPitch < AIM_PITCH_MIN || aimPitch > AIM_PITCH_MAX) continue;
+      if (aimPitch < aimPitchMinFor(engine.grid.strip) || aimPitch > AIM_PITCH_MAX) continue;
 
       const voxelHit = raycastVoxels(engine.grid, origin, dir, maxRange);
       const unitHit = raycastUnits(engine.units, origin, dir, maxRange, active.id);
@@ -4318,12 +4360,16 @@ export class CpuPlanner {
         : selected.weaponId === 'shotgun' || selected.weaponId === 'smg'
           ? 0.35
           : 1.0;
+    // Side View has no yaw to miss by, so pitch and power carry 1.5x the spread instead.
+    // The yaw roll is still drawn so both views use the same rng stream.
+    const strip = engine.grid.strip;
+    const sideScale = strip ? 1.5 : 1;
     const yawJitter = (this.rng() * 2 - 1) * jitter.angleRad * angleJitterScale;
-    const pitchJitter = (this.rng() * 2 - 1) * jitter.angleRad * angleJitterScale;
-    const powerJitter = (this.rng() * 2 - 1) * jitter.power;
+    const pitchJitter = (this.rng() * 2 - 1) * jitter.angleRad * angleJitterScale * sideScale;
+    const powerJitter = (this.rng() * 2 - 1) * jitter.power * sideScale;
 
-    let aimYaw = wrapAngle(selected.aimYaw + yawJitter);
-    let aimPitch = clamp(selected.aimPitch + pitchJitter, AIM_PITCH_MIN, AIM_PITCH_MAX);
+    let aimYaw = strip ? selected.aimYaw : wrapAngle(selected.aimYaw + yawJitter);
+    let aimPitch = clamp(selected.aimPitch + pitchJitter, aimPitchMinFor(engine.grid.strip), AIM_PITCH_MAX);
     const power = clamp(selected.power + powerJitter, 0.12, 0.98);
 
     // Prevent hitscan jitter from accidentally clipping the hilltop lip directly in front of the CPU
@@ -4522,7 +4568,11 @@ export class CpuPlanner {
     // 3. Otherwise probe the best unexplored dry landmass cell in mid/long range
     if (!scoutTarget) {
       let bestScore = -Infinity;
-      for (let z = 12; z < engine.grid.sizeZ - 12; z += 8) {
+      // Side View: the plane's one row of cells.
+      const strip = engine.grid.strip;
+      const zFirst = strip ? Math.floor(engine.grid.planeZ) : 12;
+      const zEnd = strip ? zFirst + 1 : engine.grid.sizeZ - 12;
+      for (let z = zFirst; z < zEnd; z += 8) {
         for (let x = 12; x < engine.grid.sizeX - 12; x += 8) {
           if (engine.fog.getCellState(active.teamIndex, x, z) !== FOG_UNEXPLORED) continue;
           const sy = engine.grid.getSurfaceY(x, z);
@@ -4534,7 +4584,7 @@ export class CpuPlanner {
           const score = distScore + sy * 0.6 + this.rng() * 12;
           if (score > bestScore) {
             bestScore = score;
-            scoutTarget = { x: x + 0.5, y: sy + 1.5, z: z + 0.5 };
+            scoutTarget = { x: x + 0.5, y: sy + 1.5, z: strip ? engine.grid.planeZ : z + 0.5 };
           }
         }
       }
@@ -4748,11 +4798,19 @@ export class CpuPlanner {
       this.weaponSelectedForAim = true;
     }
 
+    const strip = engine.grid.strip;
+    const targetYaw = this.chosenPlan.aimYaw;
+    // Side View ignores yaw input: turn round with one tick of walk input, on the first aim tick only.
+    // `>= 0` matches snapYawToPlane, so a yaw with sin 0 still turns to +x.
+    if (strip && this.aimTicks === 0 && snapYawToPlane(targetYaw) !== active.yaw) {
+      this.aimTicks++;
+      return { ...makeIdleCommand(), moveX: Math.sin(targetYaw) >= 0 ? 1 : -1 };
+    }
+
     this.aimTicks++;
 
-    const targetYaw = this.chosenPlan.aimYaw;
-    const targetPitch = clamp(this.chosenPlan.aimPitch, AIM_PITCH_MIN, AIM_PITCH_MAX);
-    const yawDiff = wrapAngle(targetYaw - active.aimYaw);
+    const targetPitch = clamp(this.chosenPlan.aimPitch, aimPitchMinFor(strip), AIM_PITCH_MAX);
+    const yawDiff = strip ? 0 : wrapAngle(targetYaw - active.aimYaw);
     const pitchDiff = targetPitch - active.aimPitch;
 
     let yawStep: number;
@@ -5021,7 +5079,7 @@ export class CpuPlanner {
     const baseYaw = chosen ? chosen.aimYaw : Math.atan2(dx, dz);
     const basePitch = chosen
       ? chosen.aimPitch
-      : clamp(Math.atan2(dy, Math.max(0.05, horiz)), AIM_PITCH_MIN, AIM_PITCH_MAX);
+      : clamp(Math.atan2(dy, Math.max(0.05, horiz)), aimPitchMinFor(engine.grid.strip), AIM_PITCH_MAX);
 
     const difficulty: CpuDifficulty =
       engine.teams[active.teamIndex]?.cpuDifficulty ?? 'normal';
@@ -5033,7 +5091,7 @@ export class CpuPlanner {
       aimYaw: wrapAngle(baseYaw + (this.rng() * 2 - 1) * jitter.angleRad),
       aimPitch: clamp(
         basePitch + (this.rng() * 2 - 1) * jitter.angleRad,
-        AIM_PITCH_MIN,
+        aimPitchMinFor(engine.grid.strip),
         AIM_PITCH_MAX,
       ),
       power: 0,
@@ -5092,11 +5150,7 @@ export class CpuPlanner {
     let bestDir: { x: number; z: number } | null = null;
     let bestScore = -Infinity;
 
-    for (let i = 0; i < 16; i++) {
-      const angle = (i * Math.PI * 2) / 16;
-      const dx = Math.cos(angle);
-      const dz = Math.sin(angle);
-
+    for (const { x: dx, z: dz } of engine.grid.strip ? STRIP_HEADINGS : COMPASS_16) {
       // Must have dry ground (surfaceY >= waterLevel + 1) and no sheer drop (> 4) at 1..2.6 voxels ahead
       if (!isStepDirectionSafe(engine, active.pos, dx, dz, false)) {
         continue;
@@ -5104,7 +5158,7 @@ export class CpuPlanner {
 
       const probeX = active.pos.x + dx * 2.5;
       const probeZ = active.pos.z + dz * 2.5;
-      const probeSurf = engine.grid.getSurfaceY(probeX, probeZ);
+      const probeSurf = groundYAt(engine, probeX, probeZ, refFloor + PROBE_RISE);
       const probePos: Vec3 = { x: probeX, y: probeSurf + 1 + UNIT_COLLISION_RADIUS, z: probeZ };
 
       // Check armed/triggered OTHER mines so we don't run into another mine
@@ -5120,7 +5174,8 @@ export class CpuPlanner {
       }
 
       // Check wall climb obstruction at 1.2 voxels ahead
-      const nearSurf = engine.grid.getSurfaceY(active.pos.x + dx * 1.2, active.pos.z + dz * 1.2);
+      const nearX = active.pos.x + dx * 1.2;
+      const nearSurf = groundYAt(engine, nearX, active.pos.z + dz * 1.2, refFloor + PROBE_RISE);
       const wallPenalty = nearSurf - refFloor > 1 ? 25 : 0;
 
       // Primary reward: distance gained away from nearest active hazard

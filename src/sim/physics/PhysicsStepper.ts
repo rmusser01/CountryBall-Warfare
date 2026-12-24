@@ -7,7 +7,9 @@ import {
   type UnitState,
   type Vec3,
 } from '../game/Types';
+import { holdOnPlane } from '../game/StripPlane';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
+import { estimateSurfaceNormal } from './SurfaceNormal';
 import { raycastUnits, raycastVoxels } from './VoxelRaycast';
 
 export const GRAVITY = 32;
@@ -29,6 +31,28 @@ const PROJECTILE_OWNER_GRACE_SECONDS = 0.15;
 const PROJECTILE_BOUNCE_NUDGE = 0.08;
 const PROJECTILE_TANGENTIAL_DAMP = 0.82;
 const DEFAULT_BOUNCE_RESTITUTION = 0.55;
+/** A bounce that would leave less normal speed than this (blocks/s) rolls instead. */
+const PROJECTILE_ROLL_SPEED = 4;
+/** Ground steeper than 60° (normal y below this) is bounced off, never rolled on. */
+const PROJECTILE_ROLL_MIN_NY = 0.5;
+/** Rolling friction: a Coulomb part (× the ground's push) plus a speed-proportional drag (1/s). */
+const PROJECTILE_ROLL_FRICTION = 0.1;
+const PROJECTILE_ROLL_DRAG = 1;
+/**
+ * A rolling projectile with no block this close under it (along its ground normal) is airborne.
+ * It reaches across the gap below a 1:k staircase's step edge, so friction keeps acting there.
+ */
+const PROJECTILE_ROLL_PROBE = 1.2;
+/** A riser whose fitted slope leans out of it less than this (n · face, ~9°) is a bump, not a staircase step. */
+const PROJECTILE_RISER_MIN_LEAN = 0.15;
+/** Within this of the ground (the bounce nudge plus a margin) a rolling projectile is held to it; further up, it falls. */
+const PROJECTILE_ROLL_TOUCH = 0.15;
+/** Knocked balls skid with Coulomb friction at this angle: μ = tan 24° ≈ 0.445. */
+export const SKID_FRICTION_ANGLE_DEG = 24;
+const SKID_MU = Math.tan((SKID_FRICTION_ANGLE_DEG * Math.PI) / 180);
+/** A skidding ball that runs off a step keeps to ground up to this far below it (one block and a bit). */
+const SKID_SNAP_DIST = 1.1;
+const UP: Vec3 = { x: 0, y: 1, z: 0 };
 
 export function isOutOfBoard(pos: Vec3, grid?: VoxelGrid): boolean {
   const maxX = grid ? grid.sizeX : GRID_X;
@@ -240,6 +264,57 @@ function resolveCeilingY(
   return prevY;
 }
 
+/** The single way to push a unit: adds `impulse` and wakes it, knocked until it settles. */
+export function applyKnockback(unit: UnitState, impulse: Vec3): void {
+  unit.vel.x += impulse.x;
+  unit.vel.y += impulse.y;
+  unit.vel.z += impulse.z;
+  unit.grounded = false;
+  unit.settled = false;
+  unit.sleepTimer = 0;
+  unit.fallStartY = unit.pos.y;
+  unit.moveState = 'knocked';
+}
+
+/** The smoothed ground normal of the column under a ball's centre (its ground may be below a step edge). */
+function groundNormalUnder(grid: VoxelGrid, pos: Vec3): Vec3 {
+  const top = grid.floorBelow(pos.x, pos.y - UNIT_COLLISION_RADIUS, pos.z) + 1;
+  return estimateSurfaceNormal(grid, { x: pos.x, y: top, z: pos.z }, UP);
+}
+
+/**
+ * A knocked ball touching the ground that has just lost its footing stays on the ground if there is
+ * ground within `SKID_SNAP_DIST` below: it rolls over step edges and down staircases instead of hopping
+ * off each one (no friction-free hops, no fall damage). Over a cliff or ledge it falls as usual.
+ * Returns the fall distance recorded since `fallStartY` if it snapped, else null.
+ */
+function keepSkidOnGround(grid: VoxelGrid, unit: UnitState, radius: number): number | null {
+  if (unit.moveState !== 'knocked') return null;
+  const y = resolveLandingY(grid, unit.pos.x, unit.pos.y, unit.pos.y - SKID_SNAP_DIST, unit.pos.z, radius);
+  if (y === null || y >= unit.pos.y) return null;
+  const fall = Math.max(0, unit.fallStartY - y);
+  unit.pos.y = y;
+  unit.vel.y = 0;
+  unit.grounded = true;
+  unit.fallStartY = y;
+  return fall;
+}
+
+/**
+ * One tick of a grounded knocked ball's skid on ground of normal `n`: gravity along the slope, then
+ * Coulomb friction against the horizontal motion. So it slows by g(μ cos θ − sin θ) going downhill and
+ * g(μ cos θ + sin θ) going uphill, and friction holds it still where the slope is below 24°.
+ */
+function skid(unit: UnitState, n: Vec3, g: number, dt: number): void {
+  unit.vel.x += g * n.x * dt;
+  unit.vel.z += g * n.z * dt;
+  const speed = Math.hypot(unit.vel.x, unit.vel.z);
+  const slow = SKID_MU * g * n.y * dt;
+  const keep = speed > slow ? (speed - slow) / speed : 0;
+  unit.vel.x *= keep;
+  unit.vel.z *= keep;
+}
+
 export function stepUnitMovement(
   grid: VoxelGrid,
   unit: UnitState,
@@ -257,9 +332,11 @@ export function stepUnitMovement(
   const wasGrounded = unit.grounded;
   let jumped = false;
 
-  // Horizontal movement control
+  // Horizontal movement control. A knocked ball ignores walk input and skids on the ground.
   const moveMag = Math.hypot(moveDir.x, moveDir.z);
-  if (unit.grounded) {
+  if (unit.moveState === 'knocked') {
+    if (unit.grounded) skid(unit, groundNormalUnder(grid, unit.pos), GRAVITY * gravityScale, dt);
+  } else if (unit.grounded) {
     if (moveMag > 0.01) {
       const targetVx = (moveDir.x / moveMag) * MOVE_SPEED;
       const targetVz = (moveDir.z / moveMag) * MOVE_SPEED;
@@ -282,7 +359,7 @@ export function stepUnitMovement(
   }
 
   // Jump
-  if (jump && unit.grounded) {
+  if (jump && unit.grounded && unit.moveState !== 'knocked') {
     unit.vel.y = JUMP_SPEED;
     unit.grounded = false;
     unit.settled = false;
@@ -293,6 +370,7 @@ export function stepUnitMovement(
 
   // Gravity
   unit.vel.y -= GRAVITY * gravityScale * dt;
+  holdOnPlane(grid, unit.pos, unit.vel);
 
   // Swept substeps (max displacement <= 0.35 <= 0.4 voxels per substep)
   const speed = Math.hypot(unit.vel.x, unit.vel.y, unit.vel.z);
@@ -354,7 +432,15 @@ export function stepUnitMovement(
       } else {
         unit.pos.y = nextY;
         // 3. Re-check ground support slightly below feet
-        if (!overlapsSolid(grid, unit.pos.x, unit.pos.y - GROUND_PROBE_DIST, unit.pos.z, radius)) {
+        const skidFall =
+          !overlapsSolid(grid, unit.pos.x, unit.pos.y - GROUND_PROBE_DIST, unit.pos.z, radius) && canStepUp
+            ? keepSkidOnGround(grid, unit, radius)
+            : null;
+        if (skidFall !== null) {
+          landedFallDist = Math.max(landedFallDist, skidFall);
+        } else if (
+          !overlapsSolid(grid, unit.pos.x, unit.pos.y - GROUND_PROBE_DIST, unit.pos.z, radius)
+        ) {
           if (unit.grounded) {
             unit.fallStartY = prevY;
           }
@@ -380,6 +466,7 @@ export function stepUnitMovement(
       unit.hp = 0;
       unit.alive = false;
       unit.settled = true;
+      unit.moveState = 'normal';
       unit.grounded = false;
       unit.vel.x = 0;
       unit.vel.y = 0;
@@ -390,8 +477,13 @@ export function stepUnitMovement(
 
   // Final ground support check (ensures carved ground under a stationary ball wakes it immediately)
   if (unit.grounded && !overlapsSolid(grid, unit.pos.x, unit.pos.y - GROUND_PROBE_DIST, unit.pos.z, radius)) {
-    unit.grounded = false;
-    unit.fallStartY = unit.pos.y;
+    const skidFall = keepSkidOnGround(grid, unit, radius);
+    if (skidFall !== null) {
+      landedFallDist = Math.max(landedFallDist, skidFall);
+    } else {
+      unit.grounded = false;
+      unit.fallStartY = unit.pos.y;
+    }
   }
 
   // Fall damage
@@ -418,6 +510,7 @@ export function stepUnitMovement(
       unit.vel.y = 0;
       unit.vel.z = 0;
       unit.settled = true;
+      unit.moveState = 'normal';
     }
   } else {
     unit.sleepTimer = 0;
@@ -427,6 +520,107 @@ export function stepUnitMovement(
   return { landedFallDist, fallDamage, drowned: false, jumped };
 }
 
+function dot(a: Vec3, b: Vec3): number {
+  return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+/** `vel` bounced off a surface with normal `n`: damped along it, reflected by `restitution` across it. */
+function reflect(vel: Vec3, n: Vec3, restitution: number): Vec3 {
+  const vDotN = dot(vel, n);
+  const keepN = vDotN < 0 ? -restitution : 0;
+  return {
+    x: (vel.x - vDotN * n.x) * PROJECTILE_TANGENTIAL_DAMP + vDotN * n.x * keepN,
+    y: (vel.y - vDotN * n.y) * PROJECTILE_TANGENTIAL_DAMP + vDotN * n.y * keepN,
+    z: (vel.z - vDotN * n.z) * PROJECTILE_TANGENTIAL_DAMP + vDotN * n.z * keepN,
+  };
+}
+
+function voxelKey(grid: VoxelGrid, v: Vec3): number {
+  return (v.y * grid.sizeZ + v.z) * grid.sizeX + v.x;
+}
+
+/**
+ * Probes under a rolling projectile and moves its contact to the block found there (a new block gets
+ * a fresh normal; the same block keeps its cached one). Returns the gap to that ground, or Infinity
+ * once no rollable ground is in reach.
+ */
+function groundGap(grid: VoxelGrid, proj: ProjectileState): number {
+  const n = proj.contactNormal;
+  if (!n) return Infinity;
+  const probe = raycastVoxels(grid, proj.pos, { x: -n.x, y: -n.y, z: -n.z }, PROJECTILE_ROLL_PROBE);
+  if (!probe.hit) return Infinity;
+  const key = voxelKey(grid, probe.voxel);
+  if (key !== proj.contactVoxel) {
+    const next = estimateSurfaceNormal(grid, probe.point, probe.normal);
+    if (next.y < PROJECTILE_ROLL_MIN_NY) return Infinity;
+    proj.contactVoxel = key;
+    proj.contactNormal = next;
+  }
+  return probe.distance;
+}
+
+/**
+ * Rolling on ground `n`: friction slows it and, while `touching`, velocity stays in the ground's plane
+ * (so gravity acts along the slope). Over a gap, gravity pulls it down onto the ground.
+ */
+function roll(vel: Vec3, n: Vec3, gravity: number, dt: number, touching: boolean): void {
+  if (touching) {
+    const vDotN = dot(vel, n);
+    vel.x -= vDotN * n.x;
+    vel.y -= vDotN * n.y;
+    vel.z -= vDotN * n.z;
+  }
+  const speed = Math.hypot(vel.x, vel.y, vel.z);
+  const slow = (PROJECTILE_ROLL_FRICTION * gravity * n.y + PROJECTILE_ROLL_DRAG * speed) * dt;
+  const keep = speed > slow ? 1 - slow / speed : 0;
+  vel.x *= keep;
+  vel.y *= keep;
+  vel.z *= keep;
+}
+
+/**
+ * A projectile rolling into a 1-block staircase riser (face `f`, slope `n`) with `rise` left to its
+ * top: if the slope leans out enough and the roll has the energy, returns its velocity once on top
+ * (along the slope, slowed by the climb). Null means the riser is a wall.
+ */
+function climbRiser(vel: Vec3, n: Vec3, f: Vec3, rise: number, gravity: number): Vec3 | null {
+  if (dot(n, f) < PROJECTILE_RISER_MIN_LEAN) return null;
+  const vDotN = Math.min(0, dot(vel, n));
+  const along = { x: vel.x - vDotN * n.x, y: vel.y - vDotN * n.y, z: vel.z - vDotN * n.z };
+  const speedSq = dot(along, along);
+  const climbSq = 2 * gravity * rise;
+  if (speedSq <= climbSq) return null;
+  const keep = Math.sqrt(1 - climbSq / speedSq);
+  return { x: along.x * keep, y: along.y * keep, z: along.z * keep };
+}
+
+/** Carries `pos` the rest (`dist`) of a move along `dir` that hit face `f`, within that face's plane. */
+function slideAlongFace(grid: VoxelGrid, pos: Vec3, dir: Vec3, dist: number, f: Vec3): void {
+  const along = dot(dir, f);
+  const sx = dir.x - along * f.x;
+  const sy = dir.y - along * f.y;
+  const sz = dir.z - along * f.z;
+  const len = Math.hypot(sx, sy, sz);
+  const d = dist * len;
+  if (d <= 1e-9) return;
+  const slideDir = { x: sx / len, y: sy / len, z: sz / len };
+  const hit = raycastVoxels(grid, pos, slideDir, d);
+  if (hit.hit) {
+    pos.x = hit.point.x + hit.normal.x * PROJECTILE_BOUNCE_NUDGE;
+    pos.y = hit.point.y + hit.normal.y * PROJECTILE_BOUNCE_NUDGE;
+    pos.z = hit.point.z + hit.normal.z * PROJECTILE_BOUNCE_NUDGE;
+  } else {
+    pos.x += slideDir.x * d;
+    pos.y += slideDir.y * d;
+    pos.z += slideDir.z * d;
+  }
+}
+
+/**
+ * One tick of projectile flight. Bouncing projectiles bounce off the smoothed ground normal and,
+ * once a bounce leaves too little speed, roll along the ground (`rolling`); `bounced` is true only
+ * for real bounces, with `normal` the face last bounced off. A hit reports the face hit in `normal`.
+ */
 export function stepProjectile(
   grid: VoxelGrid,
   units: readonly UnitState[],
@@ -446,11 +640,22 @@ export function stepProjectile(
   proj.age += dt;
   proj.fuse -= dt;
 
+  // Leaving the ground ends rolling.
+  let gap = Infinity;
+  if (proj.rolling) {
+    gap = groundGap(grid, proj);
+    if (gap === Infinity) proj.rolling = false;
+  }
+
   // Gravity & wind
-  const gravScale = proj.gravityScale ?? 1;
-  proj.vel.y -= GRAVITY * gravScale * dt;
+  const gravity = GRAVITY * (proj.gravityScale ?? 1);
+  proj.vel.y -= gravity * dt;
   proj.vel.x += wind.x * proj.windFactor * dt;
   proj.vel.z += wind.z * proj.windFactor * dt;
+  holdOnPlane(grid, proj.pos, proj.vel);
+  if (proj.rolling && proj.contactNormal) {
+    roll(proj.vel, proj.contactNormal, gravity, dt, gap <= PROJECTILE_ROLL_TOUCH);
+  }
 
   const ignoreUnitId = proj.age < PROJECTILE_OWNER_GRACE_SECONDS ? proj.ownerId : undefined;
   const speed = Math.hypot(proj.vel.x, proj.vel.y, proj.vel.z);
@@ -458,6 +663,7 @@ export function stepProjectile(
   const subDt = dt / steps;
 
   let bounced = false;
+  let bounceNormal: Vec3 | undefined;
 
   for (let s = 0; s < steps; s++) {
     if (proj.pos.y < waterLevel || isOutOfBoard(proj.pos, grid)) {
@@ -491,6 +697,7 @@ export function stepProjectile(
         return { hit: false, bounced, drowned: true };
       }
       proj.pos = { ...unitHit.point };
+      if (proj.rolling) proj.rolling = false;
       return {
         hit: true,
         hitPoint: unitHit.point,
@@ -507,34 +714,76 @@ export function stepProjectile(
       }
 
       if (proj.bounces) {
-        const n = voxelHit.normal;
-        const vDotN = proj.vel.x * n.x + proj.vel.y * n.y + proj.vel.z * n.z;
+        const f = voxelHit.normal;
+        const v = voxelHit.voxel;
+        const key = voxelKey(grid, v);
+        let n =
+          proj.rolling && proj.contactVoxel === key && proj.contactNormal
+            ? proj.contactNormal
+            : estimateSurfaceNormal(grid, voxelHit.point, f);
         const restitution = proj.bounceRestitution ?? DEFAULT_BOUNCE_RESTITUTION;
-
-        const vnX = vDotN * n.x;
-        const vnY = vDotN * n.y;
-        const vnZ = vDotN * n.z;
-
-        const vtX = proj.vel.x - vnX;
-        const vtY = proj.vel.y - vnY;
-        const vtZ = proj.vel.z - vnZ;
-
-        if (vDotN < 0) {
-          proj.vel.x = vtX * PROJECTILE_TANGENTIAL_DAMP - vnX * restitution;
-          proj.vel.y = vtY * PROJECTILE_TANGENTIAL_DAMP - vnY * restitution;
-          proj.vel.z = vtZ * PROJECTILE_TANGENTIAL_DAMP - vnZ * restitution;
-        } else {
-          proj.vel.x = vtX * PROJECTILE_TANGENTIAL_DAMP;
-          proj.vel.y = vtY * PROJECTILE_TANGENTIAL_DAMP;
-          proj.vel.z = vtZ * PROJECTILE_TANGENTIAL_DAMP;
+        let vDotN = dot(proj.vel, n);
+        if (f.y === 0 && n.y >= PROJECTILE_ROLL_MIN_NY && -vDotN * restitution < PROJECTILE_ROLL_SPEED) {
+          // Rolling into a staircase riser: roll up onto it if we can, otherwise it is a wall.
+          const top = {
+            x: voxelHit.point.x + f.x * PROJECTILE_BOUNCE_NUDGE,
+            y: v.y + 1 + PROJECTILE_BOUNCE_NUDGE,
+            z: voxelHit.point.z + f.z * PROJECTILE_BOUNCE_NUDGE,
+          };
+          const onTop = grid.isSolid(top.x, top.y, top.z)
+            ? null
+            : climbRiser(proj.vel, n, f, top.y - voxelHit.point.y, gravity);
+          if (onTop) {
+            proj.vel.x = onTop.x;
+            proj.vel.y = onTop.y;
+            proj.vel.z = onTop.z;
+            proj.pos = top;
+            proj.rolling = true;
+            proj.contactVoxel = key;
+            proj.contactNormal = n;
+            continue;
+          }
+          n = f;
+          vDotN = dot(proj.vel, n);
         }
 
         proj.pos = {
-          x: voxelHit.point.x + n.x * PROJECTILE_BOUNCE_NUDGE,
-          y: voxelHit.point.y + n.y * PROJECTILE_BOUNCE_NUDGE,
-          z: voxelHit.point.z + n.z * PROJECTILE_BOUNCE_NUDGE,
+          x: voxelHit.point.x + f.x * PROJECTILE_BOUNCE_NUDGE,
+          y: voxelHit.point.y + f.y * PROJECTILE_BOUNCE_NUDGE,
+          z: voxelHit.point.z + f.z * PROJECTILE_BOUNCE_NUDGE,
         };
-        bounced = true;
+
+        const gentle = -vDotN * restitution < PROJECTILE_ROLL_SPEED;
+        if (gentle && n.y >= PROJECTILE_ROLL_MIN_NY) {
+          // Too little bounce left: stay on the ground and roll along it.
+          if (vDotN < 0) {
+            proj.vel.x -= vDotN * n.x;
+            proj.vel.y -= vDotN * n.y;
+            proj.vel.z -= vDotN * n.z;
+          }
+          proj.rolling = true;
+          proj.contactVoxel = key;
+          proj.contactNormal = n;
+          slideAlongFace(grid, proj.pos, dir, segLen - voxelHit.distance, f);
+        } else if (gentle && proj.rolling) {
+          // Rolled gently into a wall: stop against it, still on the ground.
+          if (vDotN < 0) {
+            proj.vel.x -= vDotN * n.x;
+            proj.vel.y -= vDotN * n.y;
+            proj.vel.z -= vDotN * n.z;
+          }
+          slideAlongFace(grid, proj.pos, dir, segLen - voxelHit.distance, f);
+        } else {
+          // Reflect on the slope only if that still leaves through the face that was hit.
+          let out = reflect(proj.vel, n, restitution);
+          if (dot(out, f) <= 0) out = reflect(proj.vel, f, restitution);
+          proj.vel.x = out.x;
+          proj.vel.y = out.y;
+          proj.vel.z = out.z;
+          proj.rolling = false;
+          bounced = true;
+          bounceNormal = f;
+        }
 
         if (proj.pos.y < waterLevel || isOutOfBoard(proj.pos, grid)) {
           return { hit: false, bounced, drowned: true };
@@ -562,7 +811,7 @@ export function stepProjectile(
     }
   }
 
-  return { hit: false, bounced, drowned: false };
+  return { hit: false, bounced, normal: bounceNormal, drowned: false };
 }
 
 export function stepFallingObject(
@@ -573,6 +822,7 @@ export function stepFallingObject(
   waterLevel: number,
   dt: number,
 ): { grounded: boolean; drowned: boolean } {
+  holdOnPlane(grid, pos, vel);
   if (pos.y < waterLevel || isOutOfBoard(pos, grid)) {
     return { grounded: false, drowned: true };
   }

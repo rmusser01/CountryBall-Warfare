@@ -7,6 +7,7 @@ import {
   GRAVE_STYLES,
   LOSER_SOUNDS,
   MAP_SIZE_PRESETS,
+  getBoardPreset,
   TEAM_COLORS,
   VICTORY_SOUNDS,
   type BiomeId,
@@ -22,6 +23,8 @@ import {
   type MatchConfig,
   type NationShape,
   type ResolvedCountryMap,
+  STRIP_STYLE_LABELS,
+  type StripStyleChoice,
   type SuperWeaponMode,
   type TeamConfig,
   type VictorySoundId,
@@ -46,6 +49,8 @@ export interface PreviewParams {
   gameMode: GameMode;
   fortTemplate: FortTemplateId;
   teamCount: number;
+  /** Side View only. */
+  stripStyle?: StripStyleChoice;
   countryMap?: CountryMapConfig;
   resolvedCountryMap?: ResolvedCountryMap;
 }
@@ -97,7 +102,10 @@ const DEFAULT_CRATE_INTERVAL_TURNS = 2;
 const GAME_MODES: ReadonlyArray<{ id: GameMode; label: string }> = [
   { id: 'classic', label: 'Classic Skirmish' },
   { id: 'forts', label: 'Forts Siege' },
+  { id: 'side', label: 'Side View' },
 ];
+
+const STRIP_STYLES = Object.keys(STRIP_STYLE_LABELS) as StripStyleChoice[];
 
 const FORT_TEMPLATES: ReadonlyArray<{ id: FortTemplateId; label: string }> = [
   { id: 'twin_citadels', label: 'Twin Citadels' },
@@ -285,6 +293,7 @@ export class SetupOverlay {
   private suddenDeathRound = 10;
   private suddenDeathOneHp = false;
   private fogOfWar = true;
+  private stripStyle: StripStyleChoice = 'random';
   private fogVisionRadius = 30;
   private superWeapons: SuperWeaponMode = 'crates';
   private teams: TeamConfig[] = createQuickPlayTeams();
@@ -316,6 +325,9 @@ export class SetupOverlay {
   private readonly superWeaponButtons = new Map<SuperWeaponMode, HTMLButtonElement>();
   private presetFieldEl!: HTMLDivElement;
   private fortTemplateFieldEl!: HTMLDivElement;
+  private stripStyleFieldEl!: HTMLDivElement;
+  private customMapsFieldEl!: HTMLDivElement;
+  private readonly stripStyleButtons = new Map<StripStyleChoice, HTMLButtonElement>();
   private fortsCustomMapNoteEl!: HTMLDivElement;
   private customMapsListEl!: HTMLDivElement;
   private customMapNoticeEl!: HTMLDivElement;
@@ -583,7 +595,14 @@ export class SetupOverlay {
         this.gameMode = item.id;
         let clearedCustomMap = false;
         const selected = this.getSelectedCustomMap();
-        if (item.id === 'forts') {
+        if (item.id === 'side') {
+          this.fogOfWar = false; // only on entering; the player can turn it back on
+          if (selected !== null) {
+            this.selectedCustomMapId = null;
+            clearedCustomMap = true;
+            this.renderCustomMaps();
+          }
+        } else if (item.id === 'forts') {
           if (selected !== null) {
             if ((selected.fortTeamCount ?? 0) < 2) {
               this.selectedCustomMapId = null;
@@ -618,6 +637,7 @@ export class SetupOverlay {
     // Custom Maps library (Procedural Island pill + saved custom map chips + Import .cbmap)
     const customMapsField = document.createElement('div');
     customMapsField.className = 'setup-field setup-custom-maps';
+    this.customMapsFieldEl = customMapsField;
 
     const customHead = document.createElement('div');
     customHead.className = 'custom-maps-head';
@@ -734,6 +754,35 @@ export class SetupOverlay {
     fortTemplateField.appendChild(fortTemplateGroup);
     this.proceduralFieldsEl.appendChild(fortTemplateField);
 
+    // Strip style (Side View)
+    const stripStyleField = document.createElement('div');
+    stripStyleField.className = 'setup-field';
+    this.stripStyleFieldEl = stripStyleField;
+    const stripStyleLabel = document.createElement('span');
+    stripStyleLabel.className = 'setup-label';
+    stripStyleLabel.textContent = 'Strip Style';
+    const stripStyleGroup = document.createElement('div');
+    stripStyleGroup.className = 'pill-group';
+    for (const id of STRIP_STYLES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.textContent = STRIP_STYLE_LABELS[id];
+      btn.dataset.stripStyle = id;
+      btn.addEventListener('click', (e) => {
+        blurTarget(e);
+        if (this.stripStyle === id) return;
+        this.stripStyle = id;
+        this.syncMapAndRulesDom();
+        this.emitPreviewImmediate();
+      });
+      this.stripStyleButtons.set(id, btn);
+      stripStyleGroup.appendChild(btn);
+    }
+    stripStyleField.appendChild(stripStyleLabel);
+    stripStyleField.appendChild(stripStyleGroup);
+    this.proceduralFieldsEl.appendChild(stripStyleField);
+
     // Map Size
     const mapSizeField = document.createElement('div');
     mapSizeField.className = 'setup-field';
@@ -744,7 +793,7 @@ export class SetupOverlay {
     mapSizeGroup.className = 'pill-group';
 
     for (const id of MAP_SIZE_ORDER) {
-      const def = MAP_SIZE_PRESETS[id];
+      const def = getBoardPreset(this.gameMode, id);
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'pill-btn';
@@ -1337,6 +1386,7 @@ export class SetupOverlay {
     const selected = this.getSelectedCustomMap();
     const isCustom = selected !== null;
     const isForts = this.gameMode === 'forts';
+    const isSide = this.gameMode === 'side';
     const isFortCustom = isForts && isCustom && (selected.fortTeamCount ?? 0) >= 2;
     this.proceduralFieldsEl.classList.toggle('procedural-disabled', isCustom);
     this.proceduralFieldsEl.style.display = isFortCustom ? 'none' : '';
@@ -1344,9 +1394,14 @@ export class SetupOverlay {
     for (const [id, btn] of this.gameModeButtons) {
       btn.classList.toggle('active', id === this.gameMode);
     }
-    this.presetFieldEl.style.display = isForts ? 'none' : '';
+    this.presetFieldEl.style.display = isForts || isSide ? 'none' : '';
     this.fortTemplateFieldEl.style.display = isForts ? '' : 'none';
+    this.stripStyleFieldEl.style.display = isSide ? '' : 'none';
+    this.customMapsFieldEl.style.display = isSide ? 'none' : '';
     this.fortsCustomMapNoteEl.style.display = isForts && !isFortCustom ? 'block' : 'none';
+    for (const [id, btn] of this.stripStyleButtons) {
+      btn.classList.toggle('active', id === this.stripStyle);
+    }
 
     for (const [id, btn] of this.fortTemplateButtons) {
       btn.classList.toggle('active', id === this.fortTemplate);
@@ -1355,6 +1410,7 @@ export class SetupOverlay {
     this.mapSelector.setDisabled(isCustom);
     this.mapSelector.setResolvedTeamCountries(this.getResolvedTeamCountries());
     for (const [id, btn] of this.mapSizeButtons) {
+      btn.textContent = getBoardPreset(this.gameMode, id).label;
       btn.classList.toggle('active', id === this.mapSize);
       btn.disabled = isCustom;
     }
@@ -1372,6 +1428,8 @@ export class SetupOverlay {
       this.footerHintEl.textContent = selected
         ? `Custom map "${selected.name}" selected — switch to Procedural Island to edit seed or preset.`
         : 'Custom map selected.';
+    } else if (isSide) {
+      this.footerHintEl.textContent = 'Live strip preview updates as you change style, biome, or seed.';
     } else if (isForts) {
       this.footerHintEl.textContent =
         'Live 3D fort arena updates as you change template, biome, seed, or team count.';
@@ -2028,11 +2086,15 @@ export class SetupOverlay {
 
   private computePreviewKey(params: PreviewParams): string {
     const resolvedKey =
-      params.gameMode !== 'forts' && params.preset === 'country'
+      params.gameMode === 'classic' && params.preset === 'country'
         ? countryMapKey(params.resolvedCountryMap)
         : '';
     const modeKey =
-      params.gameMode === 'forts' ? `forts|${params.fortTemplate}|${params.teamCount}` : 'classic';
+      params.gameMode === 'forts'
+        ? `forts|${params.fortTemplate}|${params.teamCount}`
+        : params.gameMode === 'side'
+          ? `side|${params.stripStyle}`
+          : 'classic';
     return `${params.seed}|${modeKey}|${params.preset}|${params.biome}|${params.mapSize}|${resolvedKey}`;
   }
 
@@ -2078,6 +2140,7 @@ export class SetupOverlay {
 
   getPreviewParams(): PreviewParams {
     const seed = this.seed.trim() || 'clay-1914';
+    const strip = this.gameMode === 'side' ? { stripStyle: this.stripStyle } : {};
     if (this.preset !== 'country') {
       return {
         seed,
@@ -2087,6 +2150,7 @@ export class SetupOverlay {
         gameMode: this.gameMode,
         fortTemplate: this.fortTemplate,
         teamCount: this.teams.length,
+        ...strip,
       };
     }
     const countryMap: CountryMapConfig = this.countryMap
@@ -2104,6 +2168,7 @@ export class SetupOverlay {
       gameMode: this.gameMode,
       fortTemplate: this.fortTemplate,
       teamCount: this.teams.length,
+      ...strip,
       countryMap,
       resolvedCountryMap,
     };
@@ -2120,6 +2185,7 @@ export class SetupOverlay {
       seed: preview.seed,
       gameMode: this.gameMode,
       fortTemplate: this.fortTemplate,
+      ...(this.gameMode === 'side' ? { stripStyle: this.stripStyle } : {}),
       preset: preview.preset,
       biome: selectedCustom ? selectedCustom.biome : preview.biome,
       mapSize: selectedCustom ? selectedCustom.mapSize : preview.mapSize,

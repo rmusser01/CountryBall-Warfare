@@ -1,7 +1,7 @@
 import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../editor/CustomMapFormat';
 import { recomputeFortSlotNeighbors, validateCustomFortSlots } from '../editor/FortSlotGraph';
 import { applyExplosion } from '../physics/Explosion';
-import { stepFallingObject, stepProjectile, stepUnitMovement } from '../physics/PhysicsStepper';
+import { applyKnockback, stepFallingObject, stepProjectile, stepUnitMovement } from '../physics/PhysicsStepper';
 import { raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import { resolveCountryMap } from '../voxel/CountryShapes';
 import {
@@ -12,6 +12,7 @@ import {
 import { generateIsland } from '../voxel/IslandGenerator';
 import { createRng } from '../voxel/Prng';
 import { findSpawnPoints } from '../voxel/SpawnValidator';
+import { generateStrip, resolveStripStyle, STRIP_SEA_MARGIN } from '../voxel/StripGenerator';
 import { VoxelGrid } from '../voxel/VoxelGrid';
 import { stampBridgeVoxels, validateBridgePlacement } from './BridgeBuilder';
 import { CritterSystem, type CritterStepCallbacks } from './CritterSystem';
@@ -21,11 +22,13 @@ import { FORT_MAX_COLLAPSE_QUEUE, FortSystem, type FortDamageResult } from './Fo
 import { GAS_CLOUD_RADIUS, HazardSystem, type HazardStepCallbacks } from './HazardSystem';
 import { scanRadar } from './Radar';
 import { ballNames, pickQuip, resolveNation } from './Roster';
+import { holdOnPlane, planarDir, snapYawToPlane } from './StripPlane';
 import {
   AIM_PITCH_MAX,
-  AIM_PITCH_MIN,
+  aimPitchMinFor,
   FIXED_DT,
-  getMapSizePreset,
+  getBoardPreset,
+  type StripStyleId,
   INITIAL_WATER_LEVEL,
   isUnderWaterline,
   scaleBallSize,
@@ -67,7 +70,9 @@ import { createFortsTeamAmmo, createInitialTeamAmmo, SUPER_WEAPONS, WEAPON_ORDER
 
 const TURN_INTRO_DURATION = 1.2;
 const TURN_END_DURATION = 1.2;
-const CHARGE_DURATION = 1.1;
+export const CHARGE_DURATION = 1.1;
+/** Online: a client-reported release charge counts only within this much hold time of the server's. */
+export const CHARGE_REPORT_WINDOW_SECONDS = 0.08;
 const SHOTGUN_RANGE = 45;
 const SHOTGUN_LIFT = 0.35;
 const BAT_RANGE = 4.4;
@@ -239,6 +244,10 @@ function wrapAngle(a: number): number {
   const twoPi = Math.PI * 2;
   const r = ((((a + Math.PI) % twoPi) + twoPi) % twoPi) - Math.PI;
   return r === -Math.PI ? Math.PI : r;
+}
+
+function scale3(v: Vec3, k: number): Vec3 {
+  return { x: v.x * k, y: v.y * k, z: v.z * k };
 }
 
 function normalize3(v: Vec3): Vec3 {
@@ -415,7 +424,7 @@ export class MatchEngine implements MatchView {
     },
     spawnMeteor: (origin, vel, ownerId) => {
       this.resolveIdleTimer = 0;
-      this.projectiles.push({
+      this.addProjectile({
         id: this.nextId('meteor'),
         weaponId: 'meteor_barrage',
         ownerId,
@@ -455,6 +464,7 @@ export class MatchEngine implements MatchView {
   private activeUnitDamagedThisTurn = false;
   private turnSkippedThisTurn = false;
   private turnActingUnitId: string | null = null;
+  stripStyle: StripStyleId | null = null;
   private fortCollapseDepth = 0;
   private resolveIdleTimer = 0;
 
@@ -467,15 +477,16 @@ export class MatchEngine implements MatchView {
     this.turnTimer = config.turnSeconds;
     this.rng = createRng(`${config.seed}:match`);
     const isFortsMode = config.gameMode === 'forts';
+    const isSideMode = config.gameMode === 'side';
     this.resolvedCountryMap =
-      !isFortsMode && config.preset === 'country'
+      !isFortsMode && !isSideMode && config.preset === 'country'
         ? resolveCountryMap(config.countryMap, config.teams, config.seed)
         : null;
 
     const effectiveMapSize: MapSizeId | undefined = isFortsMode
       ? (config.mapSize ?? 'medium')
       : config.mapSize;
-    const mapPreset = getMapSizePreset(effectiveMapSize);
+    const mapPreset = getBoardPreset(config.gameMode, effectiveMapSize);
 
     let fortTeamSpawnAnchors: readonly Vec3[][] | undefined;
     let honorCustomSpawns = true;
@@ -590,6 +601,18 @@ export class MatchEngine implements MatchView {
           honorCustomSpawns = false;
         }
       }
+    } else if (isSideMode) {
+      // The strip is always built here; any passed grid is ignored.
+      this.countryOwnerMask = null;
+      this.waterLevel = mapPreset.initialWaterLevel;
+      this.stripStyle = resolveStripStyle(config.stripStyle, config.seed);
+      this.grid = new VoxelGrid(mapPreset.sizeX, mapPreset.sizeY, mapPreset.sizeZ, { strip: true });
+      generateStrip(this.grid, {
+        seed: config.seed,
+        style: this.stripStyle,
+        biome: config.biome,
+        waterLevel: this.waterLevel,
+      });
     } else {
       this.waterLevel =
         config.customWaterLevel !== undefined && Number.isFinite(config.customWaterLevel)
@@ -668,6 +691,17 @@ export class MatchEngine implements MatchView {
     const id = `${prefix}_${this.nextEntitySeq}`;
     this.nextEntitySeq++;
     return id;
+  }
+
+  /** The one way a projectile enters the match. Side View pins it to the plane from its spawn tick. */
+  private addProjectile(p: ProjectileState): void {
+    holdOnPlane(this.grid, p.pos, p.vel);
+    this.projectiles.push(p);
+  }
+
+  /** Side View: a client target moved onto the centre plane. Off strips it is returned untouched. */
+  private onPlane(v: Vec3): Vec3 {
+    return this.grid.strip ? { ...v, z: this.grid.planeZ } : v;
   }
 
   private isInsideKeepSpawnExclusion(gx: number, gz: number): boolean {
@@ -929,6 +963,13 @@ export class MatchEngine implements MatchView {
   }
 
   private fallbackSpawnPoint(index: number): Vec3 {
+    if (this.grid.strip) {
+      const lo = STRIP_SEA_MARGIN;
+      const hi = this.grid.sizeX - STRIP_SEA_MARGIN - 1;
+      const x = clamp(Math.floor(this.grid.sizeX * 0.5) + ((index % 9) - 4) * 4, lo, hi);
+      const sy = Math.max(Math.ceil(this.waterLevel + 2), this.grid.getSurfaceY(x, this.grid.planeZ));
+      return { x: x + 0.5, y: sy + 1, z: this.grid.planeZ };
+    }
     const x = clamp(Math.floor(this.grid.sizeX * 0.5) + ((index % 5) - 2) * 4, 8, this.grid.sizeX - 9);
     const z = clamp(Math.floor(this.grid.sizeZ * 0.5) + (Math.floor(index / 5) - 1) * 4, 8, this.grid.sizeZ - 9);
     const sy = Math.max(Math.ceil(this.waterLevel + 2), this.grid.getSurfaceY(x, z));
@@ -936,6 +977,12 @@ export class MatchEngine implements MatchView {
   }
 
   private rollWind(): void {
+    if (this.grid.strip) {
+      const sign = this.rng() < 0.5 ? -1 : 1;
+      const strength = this.rng() * MAX_WIND_STRENGTH;
+      this.wind = { x: sign * strength, z: 0, strength, angle: sign < 0 ? Math.PI : 0 };
+      return;
+    }
     const angle = this.rng() * Math.PI * 2;
     const strength = this.rng() * MAX_WIND_STRENGTH;
     this.wind = {
@@ -1208,7 +1255,8 @@ export class MatchEngine implements MatchView {
     ) {
       return false;
     }
-    this.homingTarget = { x: target.x, y: target.y, z: target.z };
+    const { x, y, z } = this.onPlane(target);
+    this.homingTarget = { x, y, z };
     return true;
   }
 
@@ -1273,6 +1321,11 @@ export class MatchEngine implements MatchView {
     if (!active || !active.alive || !team || team.ammo.girder <= 0) {
       return false;
     }
+    if (this.grid.strip) {
+      // Bridge yaw 0 lays the span along +x (BridgeBuilder's frame), so Side View keeps 0 or π.
+      hitPoint = this.onPlane(hitPoint);
+      yaw = Math.cos(yaw) >= 0 ? 0 : Math.PI;
+    }
 
     const check = validateBridgePlacement(
       hitPoint,
@@ -1317,11 +1370,11 @@ export class MatchEngine implements MatchView {
   ): { valid: boolean; landingPos: Vec3 } {
     const gx = Math.floor(hitPoint.x);
     const gy = Math.round(hitPoint.y);
-    const gz = Math.floor(hitPoint.z);
+    const gz = Math.floor(this.grid.strip ? this.grid.planeZ : hitPoint.z);
     const landingPos: Vec3 = {
       x: gx + 0.5,
       y: gy + UNIT_COLLISION_RADIUS,
-      z: gz + 0.5,
+      z: this.grid.strip ? this.grid.planeZ : gz + 0.5,
     };
 
     if (hitNormal.y <= 0.5) return { valid: false, landingPos };
@@ -1405,13 +1458,14 @@ export class MatchEngine implements MatchView {
 
     team.ammo.airstrike--;
     const def = WEAPONS.airstrike;
+    if (this.grid.strip) sweepYaw = snapYawToPlane(sweepYaw);
     const sx = Math.sin(sweepYaw);
     const sz = Math.cos(sweepYaw);
     const half = (AIRSTRIKE_BOMB_COUNT - 1) * 0.5;
 
     for (let i = 0; i < AIRSTRIKE_BOMB_COUNT; i++) {
       const offset = (i - half) * AIRSTRIKE_SPACING;
-      this.projectiles.push({
+      this.addProjectile({
         id: this.nextId('air'),
         weaponId: 'airstrike',
         ownerId: active.id,
@@ -1470,13 +1524,14 @@ export class MatchEngine implements MatchView {
       team.ammo.napalm_strike--;
     }
     const def = WEAPONS.napalm_strike;
+    if (this.grid.strip) sweepYaw = snapYawToPlane(sweepYaw);
     const sx = Math.sin(sweepYaw);
     const sz = Math.cos(sweepYaw);
     const half = (AIRSTRIKE_BOMB_COUNT - 1) * 0.5;
 
     for (let i = 0; i < AIRSTRIKE_BOMB_COUNT; i++) {
       const offset = (i - half) * AIRSTRIKE_SPACING;
-      this.projectiles.push({
+      this.addProjectile({
         id: this.nextId('napalm'),
         weaponId: 'napalm_strike',
         ownerId: active.id,
@@ -1836,10 +1891,12 @@ export class MatchEngine implements MatchView {
     const active = this.getActiveUnit();
     if (!active || !active.alive) return;
 
-    const wrappedYaw = wrapAngle(yaw);
+    // Side View ignores client yaw: the unit turns round only by walking.
+    const wrappedYaw = this.grid.strip ? snapYawToPlane(active.yaw) : wrapAngle(yaw);
     active.aimYaw = wrappedYaw;
     active.yaw = wrappedYaw;
-    const minPitch = this.activeTool?.kind === 'blowtorch' ? -BLOWTORCH_MAX_PITCH : AIM_PITCH_MIN;
+    const minPitch =
+      this.activeTool?.kind === 'blowtorch' ? -BLOWTORCH_MAX_PITCH : aimPitchMinFor(this.grid.strip);
     const maxPitch = this.activeTool?.kind === 'blowtorch' ? BLOWTORCH_MAX_PITCH : AIM_PITCH_MAX;
     active.aimPitch = clamp(pitch, minPitch, maxPitch);
   }
@@ -1848,6 +1905,7 @@ export class MatchEngine implements MatchView {
     if (this.phase === 'MATCH_OVER' || dt <= 0) {
       return;
     }
+    if (this.grid.strip && input.moveZ !== 0) input = { ...input, moveZ: 0 };
     this.deathHoldTimer = Math.max(0, this.deathHoldTimer - dt);
 
     if (!input.fireHeld) {
@@ -2068,22 +2126,30 @@ export class MatchEngine implements MatchView {
     dt: number,
     allowMoveHeading: boolean,
   ): void {
-    if (allowMoveHeading && !input.strafe && Math.hypot(input.moveX, input.moveZ) > 0.01) {
-      const targetYaw = Math.atan2(input.moveX, input.moveZ);
-      const blend = Math.min(1, 12 * dt);
-      unit.yaw = wrapAngle(unit.yaw + wrapAngle(targetYaw - unit.yaw) * blend);
-      unit.aimYaw = wrapAngle(unit.aimYaw + wrapAngle(targetYaw - unit.aimYaw) * blend);
-    }
-
-    if (input.aimDeltaYaw !== 0) {
-      unit.aimYaw = wrapAngle(unit.aimYaw + input.aimDeltaYaw);
-      unit.yaw = unit.aimYaw;
-    }
-
-    if (input.aimDeltaPitch !== 0) {
-      unit.aimPitch = clamp(unit.aimPitch + input.aimDeltaPitch, AIM_PITCH_MIN, AIM_PITCH_MAX);
+    if (this.grid.strip) {
+      // Side View: walking turns the unit straight round to ±x; yaw input and strafe are ignored.
+      const walking = allowMoveHeading && Math.abs(input.moveX) > 0.01;
+      unit.yaw = snapYawToPlane(walking ? Math.atan2(input.moveX, 0) : unit.yaw);
+      unit.aimYaw = unit.yaw;
     } else {
-      unit.aimPitch = clamp(unit.aimPitch, AIM_PITCH_MIN, AIM_PITCH_MAX);
+      if (allowMoveHeading && !input.strafe && Math.hypot(input.moveX, input.moveZ) > 0.01) {
+        const targetYaw = Math.atan2(input.moveX, input.moveZ);
+        const blend = Math.min(1, 12 * dt);
+        unit.yaw = wrapAngle(unit.yaw + wrapAngle(targetYaw - unit.yaw) * blend);
+        unit.aimYaw = wrapAngle(unit.aimYaw + wrapAngle(targetYaw - unit.aimYaw) * blend);
+      }
+
+      if (input.aimDeltaYaw !== 0) {
+        unit.aimYaw = wrapAngle(unit.aimYaw + input.aimDeltaYaw);
+        unit.yaw = unit.aimYaw;
+      }
+    }
+
+    const minPitch = aimPitchMinFor(this.grid.strip);
+    if (input.aimDeltaPitch !== 0) {
+      unit.aimPitch = clamp(unit.aimPitch + input.aimDeltaPitch, minPitch, AIM_PITCH_MAX);
+    } else {
+      unit.aimPitch = clamp(unit.aimPitch, minPitch, AIM_PITCH_MAX);
     }
   }
 
@@ -2106,6 +2172,14 @@ export class MatchEngine implements MatchView {
         this.isCharging = true;
         this.chargeRatio = Math.min(1, this.chargeRatio + dt / CHARGE_DURATION);
       } else if (this.isCharging && !input.fireHeld) {
+        const reported = input.releaseCharge;
+        // Window is in seconds of hold time, so scale the ratio gap by the charge duration.
+        if (
+          reported !== undefined &&
+          Math.abs(reported - this.chargeRatio) * CHARGE_DURATION <= CHARGE_REPORT_WINDOW_SECONDS
+        ) {
+          this.chargeRatio = reported;
+        }
         this.releaseChargedWeapon(active);
       }
       return;
@@ -2451,6 +2525,7 @@ export class MatchEngine implements MatchView {
   }
 
   private launchDisaster(kind: DisasterKind, active: UnitState, target: Vec3): void {
+    target = this.onPlane(target);
     this.disasters.start(kind, active, target, this.grid, this.waterLevel, this.rng);
     this.stats.shotsFired++;
     this.events.push({
@@ -2621,7 +2696,7 @@ export class MatchEngine implements MatchView {
     const firePressed = input.fireHeld && !this.prevFireHeld;
     this.critters.applyControlInput(
       tool.critterId,
-      input.aimDeltaYaw,
+      this.grid.strip ? 0 : input.aimDeltaYaw,
       input.aimDeltaPitch,
       firePressed,
       this.critterCallbacks,
@@ -2671,9 +2746,13 @@ export class MatchEngine implements MatchView {
       };
       const jitterYaw = (this.rng() * 2 - 1) * SMG_SPREAD_RAD;
       const jitterPitch = (this.rng() * 2 - 1) * SMG_SPREAD_RAD;
-      const shotDir = getAimDirection(
-        active.aimYaw + jitterYaw,
-        clamp(active.aimPitch + jitterPitch, AIM_PITCH_MIN, AIM_PITCH_MAX),
+      // Side View: the yaw jitter would drift the ray off the plane and miss balls it visibly crosses.
+      const shotDir = planarDir(
+        this.grid,
+        getAimDirection(
+          active.aimYaw + jitterYaw,
+          clamp(active.aimPitch + jitterPitch, aimPitchMinFor(this.grid.strip), AIM_PITCH_MAX),
+        ),
       );
 
       const voxelHit = raycastVoxels(this.grid, origin, shotDir, SMG_RANGE);
@@ -2693,13 +2772,7 @@ export class MatchEngine implements MatchView {
         this.applyDirectDamage(unitHit.unit, def.maxDamage, active.teamIndex, 'smg');
         if (!unitHit.unit.frozen) {
           const kbDir = normalize3({ x: shotDir.x, y: shotDir.y + 0.25, z: shotDir.z });
-          unitHit.unit.vel.x += kbDir.x * def.knockbackStrength;
-          unitHit.unit.vel.y += kbDir.y * def.knockbackStrength;
-          unitHit.unit.vel.z += kbDir.z * def.knockbackStrength;
-          unitHit.unit.grounded = false;
-          unitHit.unit.settled = false;
-          unitHit.unit.sleepTimer = 0;
-          unitHit.unit.fallStartY = unitHit.unit.pos.y;
+          applyKnockback(unitHit.unit, scale3(kbDir, def.knockbackStrength));
         }
         this.triggerChainReactions(unitHit.point, def.blastRadius, active.teamIndex);
       } else if (voxelHit.hit) {
@@ -2717,7 +2790,11 @@ export class MatchEngine implements MatchView {
         this.triggerChainReactions(voxelHit.point, def.blastRadius, active.teamIndex);
       }
 
-      active.aimPitch = clamp(active.aimPitch + SMG_RECOIL_PITCH, AIM_PITCH_MIN, AIM_PITCH_MAX);
+      active.aimPitch = clamp(
+        active.aimPitch + SMG_RECOIL_PITCH,
+        aimPitchMinFor(this.grid.strip),
+        AIM_PITCH_MAX,
+      );
       tool.shotsRemaining--;
       tool.shotsFired++;
       tool.shotCooldown += SMG_SHOT_INTERVAL;
@@ -2753,7 +2830,8 @@ export class MatchEngine implements MatchView {
     const rightDot =
       -Math.cos(active.aimYaw) * input.moveX + Math.sin(active.aimYaw) * input.moveZ;
     const steerYaw = input.aimDeltaYaw - rightDot * BLOWTORCH_TURN_RATE * dt;
-    if (steerYaw !== 0) {
+    // Side View: the torch holds its ±x heading.
+    if (steerYaw !== 0 && !this.grid.strip) {
       active.aimYaw = wrapAngle(active.aimYaw + steerYaw);
       active.yaw = active.aimYaw;
     }
@@ -2849,13 +2927,7 @@ export class MatchEngine implements MatchView {
       this.applyDirectDamage(target, WEAPONS.blowtorch.maxDamage, active.teamIndex, 'blowtorch');
       if (!target.frozen) {
         const pushDir = normalize3({ x: dir.x, y: dir.y + 0.35, z: dir.z });
-        target.vel.x += pushDir.x * WEAPONS.blowtorch.knockbackStrength;
-        target.vel.y += pushDir.y * WEAPONS.blowtorch.knockbackStrength;
-        target.vel.z += pushDir.z * WEAPONS.blowtorch.knockbackStrength;
-        target.grounded = false;
-        target.settled = false;
-        target.sleepTimer = 0;
-        target.fallStartY = target.pos.y;
+        applyKnockback(target, scale3(pushDir, WEAPONS.blowtorch.knockbackStrength));
       }
       tool.burnCooldowns[target.id] = BLOWTORCH_BURN_COOLDOWN;
     }
@@ -3125,6 +3197,7 @@ export class MatchEngine implements MatchView {
     if (Number.isFinite(team.ammo[weaponId])) {
       team.ammo[weaponId]--;
     }
+    if (def.chargeable) active.lastShotPower = clamp(this.chargeRatio, 0, 1);
 
     if (weaponId === 'poland_rocket') {
       const dist = def.minSpeed + (def.maxSpeed - def.minSpeed) * clamp(this.chargeRatio, 0, 1);
@@ -3148,7 +3221,7 @@ export class MatchEngine implements MatchView {
         z: active.pos.z,
       };
 
-      this.projectiles.push({
+      this.addProjectile({
         id: this.nextId('proj'),
         weaponId,
         ownerId: active.id,
@@ -3212,7 +3285,7 @@ export class MatchEngine implements MatchView {
       this.homingTarget = null;
     }
 
-    this.projectiles.push({
+    this.addProjectile({
       id: this.nextId('proj'),
       weaponId,
       ownerId: active.id,
@@ -3293,13 +3366,7 @@ export class MatchEngine implements MatchView {
       this.applyDirectDamage(unitHit.unit, def.maxDamage, active.teamIndex, 'sniper');
       if (!unitHit.unit.frozen) {
         const kbDir = normalize3({ x: dir.x, y: dir.y + SHOTGUN_LIFT, z: dir.z });
-        unitHit.unit.vel.x += kbDir.x * def.knockbackStrength;
-        unitHit.unit.vel.y += kbDir.y * def.knockbackStrength;
-        unitHit.unit.vel.z += kbDir.z * def.knockbackStrength;
-        unitHit.unit.grounded = false;
-        unitHit.unit.settled = false;
-        unitHit.unit.sleepTimer = 0;
-        unitHit.unit.fallStartY = unitHit.unit.pos.y;
+        applyKnockback(unitHit.unit, scale3(kbDir, def.knockbackStrength));
       }
 
       const { rubble } = this.grid.carveCrater(
@@ -3374,13 +3441,7 @@ export class MatchEngine implements MatchView {
       this.applyDirectDamage(unitHit.unit, def.maxDamage, active.teamIndex, 'shotgun');
       if (!unitHit.unit.frozen) {
         const kbDir = normalize3({ x: dir.x, y: dir.y + SHOTGUN_LIFT, z: dir.z });
-        unitHit.unit.vel.x += kbDir.x * def.knockbackStrength;
-        unitHit.unit.vel.y += kbDir.y * def.knockbackStrength;
-        unitHit.unit.vel.z += kbDir.z * def.knockbackStrength;
-        unitHit.unit.grounded = false;
-        unitHit.unit.settled = false;
-        unitHit.unit.sleepTimer = 0;
-        unitHit.unit.fallStartY = unitHit.unit.pos.y;
+        applyKnockback(unitHit.unit, scale3(kbDir, def.knockbackStrength));
       }
 
       const { rubble } = this.grid.carveCrater(
@@ -3437,7 +3498,7 @@ export class MatchEngine implements MatchView {
       z: active.pos.z,
     };
 
-    this.projectiles.push({
+    this.addProjectile({
       id: this.nextId('dyn'),
       weaponId: 'dynamite',
       ownerId: active.id,
@@ -3519,13 +3580,7 @@ export class MatchEngine implements MatchView {
 
       this.applyDirectDamage(target, def.maxDamage, active.teamIndex, 'bat');
       if (!target.frozen) {
-        target.vel.x += launchDir.x * def.knockbackStrength;
-        target.vel.y += launchDir.y * def.knockbackStrength;
-        target.vel.z += launchDir.z * def.knockbackStrength;
-        target.grounded = false;
-        target.settled = false;
-        target.sleepTimer = 0;
-        target.fallStartY = target.pos.y;
+        applyKnockback(target, scale3(launchDir, def.knockbackStrength));
       }
     }
 
@@ -3619,13 +3674,7 @@ export class MatchEngine implements MatchView {
       }
       this.applyDirectDamage(target, def.maxDamage, active.teamIndex, 'uppercut');
       if (!target.frozen) {
-        target.vel.x += launchDir.x * def.knockbackStrength;
-        target.vel.y += launchDir.y * def.knockbackStrength;
-        target.vel.z += launchDir.z * def.knockbackStrength;
-        target.grounded = false;
-        target.settled = false;
-        target.sleepTimer = 0;
-        target.fallStartY = target.pos.y;
+        applyKnockback(target, scale3(launchDir, def.knockbackStrength));
       }
     }
 
@@ -3689,13 +3738,7 @@ export class MatchEngine implements MatchView {
 
     if (target && !target.frozen) {
       const pushDir = normalize3({ x: fwd.x, y: 0.25, z: fwd.z });
-      target.vel.x += pushDir.x * def.knockbackStrength;
-      target.vel.y += pushDir.y * def.knockbackStrength;
-      target.vel.z += pushDir.z * def.knockbackStrength;
-      target.grounded = false;
-      target.settled = false;
-      target.sleepTimer = 0;
-      target.fallStartY = target.pos.y;
+      applyKnockback(target, scale3(pushDir, def.knockbackStrength));
     }
 
     this.stats.shotsFired++;
@@ -3735,13 +3778,7 @@ export class MatchEngine implements MatchView {
       this.applyDirectDamage(target, dmg, active.teamIndex, 'battle_axe');
       if (!target.frozen) {
         const kbDir = normalize3({ x: fwd.x, y: 0.3, z: fwd.z });
-        target.vel.x += kbDir.x * def.knockbackStrength;
-        target.vel.y += kbDir.y * def.knockbackStrength;
-        target.vel.z += kbDir.z * def.knockbackStrength;
-        target.grounded = false;
-        target.settled = false;
-        target.sleepTimer = 0;
-        target.fallStartY = target.pos.y;
+        applyKnockback(target, scale3(kbDir, def.knockbackStrength));
       }
     }
 
@@ -3857,7 +3894,7 @@ export class MatchEngine implements MatchView {
         }
         if (ow.firedShell) {
           const shell = ow.firedShell;
-          this.projectiles.push({
+          this.addProjectile({
             id: this.nextId('turret'),
             weaponId: 'mortar',
             ownerId: '',
@@ -3995,6 +4032,7 @@ export class MatchEngine implements MatchView {
       if (!unit.alive) continue;
       unit.vel = { x: 0, y: 0, z: 0 };
       unit.settled = true;
+      unit.moveState = 'normal';
     }
   }
 
@@ -4139,8 +4177,19 @@ export class MatchEngine implements MatchView {
   }
 
   private spawnParachuteCrate(): boolean {
-    const spots = findSpawnPoints(this.grid, 1, this.waterLevel, this.rng);
+    let spots = findSpawnPoints(this.grid, this.grid.strip ? 24 : 1, this.waterLevel, this.rng);
     if (spots.length === 0) return false;
+    if (this.grid.strip) {
+      // Open sky only: nothing solid above the landing spot. Else drop on the highest column.
+      const g = this.grid;
+      const open = spots.filter((s) => g.getSurfaceY(Math.floor(s.x), g.planeZ) === Math.floor(s.y) - 1);
+      if (open.length > 0) spots = open;
+      else {
+        let bestX = 0;
+        for (let x = 0; x < g.sizeX; x++) if (g.getSurfaceY(x, g.planeZ) > g.getSurfaceY(bestX, g.planeZ)) bestX = x;
+        spots = [{ x: bestX + 0.5, y: g.getSurfaceY(bestX, g.planeZ) + 1, z: g.planeZ }];
+      }
+    }
     const sp = spots[0];
 
     const isHealth = this.rng() < 0.5;
@@ -4508,7 +4557,9 @@ export class MatchEngine implements MatchView {
       remaining.push(proj);
     }
 
-    this.projectiles = remaining.concat(newlySpawned);
+    this.projectiles = remaining;
+    // Side View: the hold keeps each fragment's 3D x speed, so a full-circle split fans along the strip.
+    for (const p of newlySpawned) this.addProjectile(p);
   }
 
   private detonateProjectile(proj: ProjectileState, newlySpawned: ProjectileState[]): void {
@@ -4523,7 +4574,7 @@ export class MatchEngine implements MatchView {
         pos: { ...proj.pos },
         count: MOLOTOV_EMBER_COUNT,
       });
-      this.hazards.spawnFireBurst(proj.pos, MOLOTOV_EMBER_COUNT, ownerTeamIndex, this.rng);
+      this.hazards.spawnFireBurst(proj.pos, MOLOTOV_EMBER_COUNT, ownerTeamIndex, this.rng, this.grid);
       this.triggerExplosion(proj.pos, 1.8, 10, 10, attackerTeam, 'molotov');
       return;
     }
@@ -4534,7 +4585,7 @@ export class MatchEngine implements MatchView {
         pos: { ...proj.pos },
         count: NAPALM_EMBER_COUNT,
       });
-      this.hazards.spawnFireBurst(proj.pos, NAPALM_EMBER_COUNT, ownerTeamIndex, this.rng);
+      this.hazards.spawnFireBurst(proj.pos, NAPALM_EMBER_COUNT, ownerTeamIndex, this.rng, this.grid);
       this.triggerExplosion(proj.pos, 2.0, 12, 10, attackerTeam, 'napalm_strike');
       return;
     }
@@ -4548,7 +4599,7 @@ export class MatchEngine implements MatchView {
         attackerTeam,
         'meteor_barrage',
       );
-      this.hazards.spawnFireBurst(proj.pos, METEOR_EMBER_COUNT, ownerTeamIndex, this.rng);
+      this.hazards.spawnFireBurst(proj.pos, METEOR_EMBER_COUNT, ownerTeamIndex, this.rng, this.grid);
       return;
     }
 

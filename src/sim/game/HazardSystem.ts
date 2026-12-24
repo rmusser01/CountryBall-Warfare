@@ -6,8 +6,9 @@ import {
   type UnitState,
   type Vec3,
 } from './Types';
-import { isOutOfBoard } from '../physics/PhysicsStepper';
+import { applyKnockback, isOutOfBoard } from '../physics/PhysicsStepper';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
+import { holdOnPlane } from './StripPlane';
 
 export type Rng = () => number;
 
@@ -107,8 +108,9 @@ export class HazardSystem {
 
   /**
    * Spawn a radial burst of burning fire embers, enforcing `MAX_ACTIVE_FIRE_EMBERS` via FIFO eviction.
+   * On a strip `grid` each ember keeps its 3D x speed and loses z, so the ring fans along the strip.
    */
-  spawnFireBurst(center: Vec3, count: number, ownerTeamIndex: number, rng: Rng): void {
+  spawnFireBurst(center: Vec3, count: number, ownerTeamIndex: number, rng: Rng, grid?: VoxelGrid): void {
     const safeCount = Math.max(0, Math.floor(count));
     for (let i = 0; i < safeCount; i++) {
       while (this.fireEmbers.length >= MAX_ACTIVE_FIRE_EMBERS) {
@@ -120,16 +122,15 @@ export class HazardSystem {
       const horizSpeed = 4 + rng() * 7; // 4..11 v/s
       const vertSpeed = 4 + rng() * 5; // 4..9 v/s
       const life = FIRE_EMBER_LIFETIME + (rng() * 2 - 1) * EMBER_LIFETIME_JITTER; // 6.0 ± 0.35s
+      const pos = { x: center.x, y: center.y, z: center.z };
+      const vel = { x: Math.cos(angle) * horizSpeed, y: vertSpeed, z: Math.sin(angle) * horizSpeed };
+      if (grid) holdOnPlane(grid, pos, vel);
 
       this.fireEmbers.push({
         id: `ember_${this.nextIdCounter++}`,
         ownerTeamIndex,
-        pos: { x: center.x, y: center.y, z: center.z },
-        vel: {
-          x: Math.cos(angle) * horizSpeed,
-          y: vertSpeed,
-          z: Math.sin(angle) * horizSpeed,
-        },
+        pos,
+        vel,
         life,
         maxLife: life,
         grounded: false,
@@ -249,6 +250,7 @@ export class HazardSystem {
         continue;
       }
 
+      holdOnPlane(grid, ember.pos, ember.vel);
       if (ember.pos.y <= waterLevel + EMBER_WATER_MARGIN || isOutOfBoard(ember.pos, grid)) {
         continue;
       }
@@ -381,13 +383,11 @@ export class HazardSystem {
           }
         }
 
-        unit.vel.x += nx * FIRE_EMBER_SLIDE_KNOCKBACK;
-        unit.vel.z += nz * FIRE_EMBER_SLIDE_KNOCKBACK;
-        unit.vel.y += EMBER_BURN_UPWARD_IMPULSE;
-        unit.grounded = false;
-        unit.settled = false;
-        unit.sleepTimer = 0;
-        unit.fallStartY = unit.pos.y;
+        applyKnockback(unit, {
+          x: nx * FIRE_EMBER_SLIDE_KNOCKBACK,
+          y: EMBER_BURN_UPWARD_IMPULSE,
+          z: nz * FIRE_EMBER_SLIDE_KNOCKBACK,
+        });
 
         callbacks.onFireDamage(unit, FIRE_EMBER_BURN_DAMAGE, { ...ember.pos }, ember.ownerTeamIndex);
       }

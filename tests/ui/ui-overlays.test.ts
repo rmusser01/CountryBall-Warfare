@@ -245,6 +245,118 @@ describe('UI Overlays (Task 10)', () => {
   });
 
   describe('SetupOverlay', () => {
+    describe('Side View', () => {
+      const mk = (cb: Partial<ConstructorParameters<typeof SetupOverlay>[1]> = {}) => {
+        const parent = new FakeElement('div');
+        const onPreviewChange = vi.fn();
+        const setup = new SetupOverlay(parent as unknown as HTMLElement, {
+          onPreviewChange,
+          onStartMatch: vi.fn(),
+          ...cb,
+        });
+        const modeBtn = (id: string) => parent.find((el) => el.dataset.gameMode === id)!;
+        const field = (label: string) =>
+          parent.find((el) => el.classList.contains('setup-field') && el.textContent.startsWith(label))!;
+        const pills = () => parent.findAll((el) => el.dataset.stripStyle !== undefined);
+        const fogBox = () =>
+          parent.find((el) => el.classList.contains('setup-checkbox-row') && el.textContent.includes('Fog of War'))!
+            .children[0];
+        return { parent, setup, onPreviewChange, modeBtn, field, pills, fogBox };
+      };
+
+      it('lists three modes and shows style pills with Random active only in Side View', () => {
+        const { parent, modeBtn, pills, setup } = mk();
+        expect(parent.findAll((el) => el.dataset.gameMode !== undefined).map((b) => b.textContent)).toEqual([
+          'Classic Skirmish',
+          'Forts Siege',
+          'Side View',
+        ]);
+        expect(pills()).toHaveLength(4);
+        expect(pills().every((p) => p.parentNode!.parentNode!.style.display === 'none')).toBe(true);
+        modeBtn('side').click();
+        expect(pills().map((p) => p.textContent)).toEqual(['Random', 'Spire field', 'Construction site', 'Cavern']);
+        expect(pills()[0].parentNode!.parentNode!.style.display).not.toBe('none');
+        expect(pills().map((p) => p.classList.contains('active'))).toEqual([true, false, false, false]);
+        pills()[3].click();
+        expect(setup.getCurrentConfig().stripStyle).toBe('cavern');
+        expect(setup.getPreviewParams().stripStyle).toBe('cavern');
+      });
+
+      it('hides the 3D map and Forts choices, keeps map size, and restores them on Classic', () => {
+        const { modeBtn, field, parent } = mk();
+        modeBtn('side').click();
+        expect(field('Terrain').style.display).toBe('none');
+        expect(field('Fort Template').style.display).toBe('none');
+        expect(parent.find((el) => el.classList.contains('setup-custom-maps'))!.style.display).toBe('none');
+        expect(field('Map Size').style.display).not.toBe('none');
+        modeBtn('classic').click();
+        expect(field('Terrain').style.display).not.toBe('none');
+        expect(parent.find((el) => el.classList.contains('setup-custom-maps'))!.style.display).not.toBe('none');
+      });
+
+      it('turns fog off on entry and lets the player turn it back on', () => {
+        const { modeBtn, fogBox, setup } = mk();
+        expect(setup.getCurrentConfig().fogOfWar).toBe(true);
+        modeBtn('side').click();
+        expect(setup.getCurrentConfig().fogOfWar).toBe(false);
+        expect(fogBox().checked).toBe(false);
+        fogBox().checked = true;
+        fogBox().dispatch('change');
+        expect(setup.getCurrentConfig().fogOfWar).toBe(true);
+        modeBtn('side').click(); // already side: no change
+        expect(setup.getCurrentConfig().fogOfWar).toBe(true);
+      });
+
+      it('map size pills show the strip width in Side View and the 3D width otherwise', () => {
+        const { modeBtn, parent } = mk();
+        const medium = () => parent.find((el) => el.dataset.mapSize === 'medium')!.textContent;
+        expect(medium()).toContain('192');
+        modeBtn('side').click();
+        expect(medium()).toContain('256');
+        modeBtn('classic').click();
+        expect(medium()).toContain('192');
+      });
+
+      it('carries gameMode side and stripStyle in params and config, and previews per style', () => {
+        const { modeBtn, pills, setup, onPreviewChange } = mk();
+        modeBtn('side').click();
+        expect(setup.getPreviewParams()).toMatchObject({ gameMode: 'side', stripStyle: 'random' });
+        expect(setup.getCurrentConfig()).toMatchObject({ gameMode: 'side', stripStyle: 'random' });
+        const n = onPreviewChange.mock.calls.length;
+        pills()[1].click();
+        expect(onPreviewChange).toHaveBeenCalledTimes(n + 1);
+        expect(onPreviewChange).toHaveBeenLastCalledWith(expect.objectContaining({ stripStyle: 'spires' }));
+        modeBtn('classic').click();
+        expect(setup.getCurrentConfig().stripStyle).toBeUndefined();
+      });
+
+      it('clears a selected custom map when Side View is chosen', () => {
+        const onSelectCustomMap = vi.fn();
+        const { setup, modeBtn } = mk({ onSelectCustomMap });
+        setup.setCustomMaps(
+          [{ id: 'm1', name: 'Bunker', mapSize: 'small', biome: 'alpine', waterLevel: 6, spawnCount: 4, updatedAt: 1 }],
+          'm1',
+        );
+        expect(setup.getCurrentConfig().customMapId).toBe('m1');
+        modeBtn('side').click();
+        expect(onSelectCustomMap).toHaveBeenLastCalledWith(null);
+        setup.setCustomMaps([], null);
+        expect(setup.getCurrentConfig().customMapId).toBeUndefined();
+      });
+
+      it('emits a different preview for side vs classic (via the preview callback) and between styles', () => {
+        const { modeBtn, pills, onPreviewChange } = mk();
+        modeBtn('side').click();
+        const a = onPreviewChange.mock.calls.length;
+        expect(a).toBeGreaterThan(0);
+        pills()[1].click();
+        pills()[2].click();
+        expect(onPreviewChange.mock.calls.length).toBe(a + 2);
+        pills()[2].click(); // same style again: no new preview
+        expect(onPreviewChange.mock.calls.length).toBe(a + 2);
+      });
+    });
+
     it('debounces seed input by 250ms while Preset/Biome/Randomize trigger instant preview', () => {
       vi.useFakeTimers();
       const parent = new FakeElement('div');
@@ -1282,6 +1394,107 @@ describe('UI Overlays (Task 10)', () => {
 
       it('the wind text shows strength and compass label without an arrow', () => {
         expect(windHud({ x: 0, z: -1, strength: 10 }).text).toBe('100% N');
+      });
+    });
+
+    describe('aim angle and last-shot mark', () => {
+      function aimHud(mode: 'tabletop' | 'fps' | 'side', setup?: (e: MatchEngine) => void) {
+        const parent = new FakeElement('div');
+        const hud = new MatchHud(parent as unknown as HTMLElement, {
+          onSelectWeapon: vi.fn(),
+          onToggleCamera: vi.fn(),
+          onToggleFps: vi.fn(),
+          onSkipTurn: vi.fn(),
+          onOpenPause: vi.fn(),
+          onToggleMute: vi.fn(),
+        });
+        const engine = new MatchEngine(makeTestConfig());
+        for (let i = 0; i < 120 && engine.phase !== 'ACTING'; i++) {
+          engine.step(
+            { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false },
+            1 / 60,
+          );
+        }
+        setup?.(engine);
+        hud.show();
+        hud.update(engine, mode, false);
+        const angle = parent.find((el) => el.classList.contains('hud-aim-angle'))!;
+        const mark = parent.find((el) => el.classList.contains('charge-bar-mark'))!;
+        return { angle, mark };
+      }
+
+      it.each(['tabletop', 'fps', 'side'] as const)('shows the pitch in signed degrees in %s', (mode) => {
+        const up = aimHud(mode, (e) => {
+          e.getActiveUnit()!.aimPitch = (32 * Math.PI) / 180;
+        });
+        expect(up.angle.style.display).not.toBe('none');
+        expect(up.angle.textContent).toBe('+32°');
+        const down = aimHud(mode, (e) => {
+          e.getActiveUnit()!.aimPitch = (-10 * Math.PI) / 180;
+        });
+        expect(down.angle.textContent).toBe('-10°');
+      });
+
+      it('hides the angle while a placement weapon is selected, shows it for the bazooka', () => {
+        const pick = (w: string) =>
+          aimHud('tabletop', (e) => {
+            e.getActiveUnit()!.aimPitch = 0.3;
+            e.selectedWeapon = w as never;
+          }).angle;
+        expect(pick('airstrike').style.display).toBe('none');
+        expect(pick('bazooka').style.display).not.toBe('none');
+      });
+
+      it('hides the angle while the turn is not the local player acting', () => {
+        const r = aimHud('tabletop', (e) => {
+          (e as unknown as { phase: string }).phase = 'RESOLVING';
+        });
+        expect(r.angle.style.display).toBe('none');
+      });
+
+      it('puts the mark at the active unit lastShotPower and hides it without one', () => {
+        const withMark = aimHud('tabletop', (e) => {
+          e.getActiveUnit()!.lastShotPower = 0.6;
+        });
+        expect(withMark.mark.style.display).not.toBe('none');
+        expect(withMark.mark.style.left).toBe('60%');
+        expect(aimHud('tabletop').mark.style.display).toBe('none');
+      });
+
+      it('hides the mark on the fuel and dig meters', () => {
+        for (const tool of [
+          { kind: 'jetpack', fuel: 3, maxFuel: 6, thrusting: false },
+          { kind: 'drill', timeLeft: 2, maxTime: 4 },
+        ]) {
+          const r = aimHud('tabletop', (e) => {
+            e.getActiveUnit()!.lastShotPower = 0.6;
+            (e as unknown as { activeTool: object }).activeTool = tool;
+          });
+          expect(r.mark.style.display).toBe('none');
+        }
+      });
+
+      it('side-view compass: opposite winds give arrows 180 degrees apart', () => {
+        const rot = (x: number) => {
+          const parent = new FakeElement('div');
+          const hud = new MatchHud(parent as unknown as HTMLElement, {
+            onSelectWeapon: vi.fn(),
+            onToggleCamera: vi.fn(),
+            onToggleFps: vi.fn(),
+            onSkipTurn: vi.fn(),
+            onOpenPause: vi.fn(),
+            onToggleMute: vi.fn(),
+          });
+          const engine = new MatchEngine(makeTestConfig());
+          (engine as unknown as { wind: object }).wind = { x, z: 0, strength: 5 };
+          hud.setViewYaw(Math.PI);
+          hud.show();
+          hud.update(engine, 'side', false);
+          return parent.find((el) => el.classList.contains('hud-wind-arrow'))!.style.transform;
+        };
+        // At view yaw pi world +x is screen-right, which is the dial's rotate(0deg).
+        expect(rot(5)).toBe('rotate(0deg)');
+        expect(rot(-5)).toBe('rotate(180deg)');
       });
     });
 

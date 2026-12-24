@@ -30,6 +30,12 @@ Things the automated checks could not judge, collected from PRs #10, #11 and #12
 - [ ] #12 Fog: terrain outlines in unexplored areas, flat mist in Forts Mode; no buildings or balls show
 - [ ] #13 CPU under fog: it hunts where it last saw you, never where it can't see
 - [ ] #14 Smaller balls: aiming, climbing, nameplates and the roof cutaway feel right
+- [ ] #15 Side View feel: walking, aiming, the camera, the sea at the ends
+- [ ] #16 Grenades bounce off slopes and roll downhill; bank shots feel learnable
+- [ ] #17 Knocked balls skid, in 3D and Forts too. Is the balance right?
+- [ ] #18 Online shots land where the same local shot does
+- [ ] #19 The aim angle in degrees and the last-shot mark help
+- [ ] #20 Picking a target: the camera moves freely with the keys and screen edges, then returns to the ball
 <!-- AC:END -->
 
 ## Implementation Notes

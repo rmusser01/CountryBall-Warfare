@@ -14,12 +14,23 @@ export class VoxelGrid {
   readonly chunkSize = CHUNK_SIZE;
   readonly chunksX: number;
   readonly chunksZ: number;
+  /** Side View strip: every z slice is identical, so the grid behaves as a 2D x–y map. */
+  readonly strip: boolean;
+  /** World-space z of the strip's mid-plane (the boundary between the two middle cells). */
+  readonly planeZ: number;
 
   private readonly data: Uint8Array;
   private readonly dirtyChunks: Uint8Array;
   private deltaMap: Map<number, number> | null = null;
 
-  constructor(sizeX: number = GRID_X, sizeY: number = GRID_Y, sizeZ: number = GRID_Z) {
+  constructor(
+    sizeX: number = GRID_X,
+    sizeY: number = GRID_Y,
+    sizeZ: number = GRID_Z,
+    options: { strip?: boolean } = {},
+  ) {
+    this.strip = options.strip === true;
+    this.planeZ = sizeZ / 2;
     this.sizeX = sizeX;
     this.sizeY = sizeY;
     this.sizeZ = sizeZ;
@@ -130,6 +141,13 @@ export class VoxelGrid {
       return;
     }
 
+    if (this.strip) {
+      for (let z = 0; z < this.sizeZ; z++) {
+        this.writeVoxel(this.index(ix, iy, z), mat);
+        this.markVoxelBorderDirty(ix, z);
+      }
+      return;
+    }
     this.writeVoxel(this.index(ix, iy, iz), mat);
     this.markVoxelBorderDirty(ix, iz);
   }
@@ -137,6 +155,16 @@ export class VoxelGrid {
   /** Returns true when `(x, y, z)` contains a non-air voxel. */
   isSolid(x: number, y: number, z: number): boolean {
     return this.get(x, y, z) !== VoxelMaterial.AIR;
+  }
+
+  /** Highest solid y at or below `floor(y)` with air directly above it, or -1 if none. */
+  floorBelow(x: number, y: number, z: number): number {
+    const ix = Math.floor(x);
+    const iz = Math.floor(z);
+    for (let iy = Math.min(Math.floor(y), this.sizeY - 1); iy >= 0; iy--) {
+      if (this.isSolid(ix, iy, iz) && !this.isSolid(ix, iy + 1, iz)) return iy;
+    }
+    return -1;
   }
 
   /** Returns the highest solid `y` in `0..sizeY-1` for column `(x, z)`, or `-1` if empty. */
@@ -161,8 +189,10 @@ export class VoxelGrid {
     if (this.isSolid(x + 1, y, z)) count++;
     if (this.isSolid(x, y - 1, z)) count++;
     if (this.isSolid(x, y + 1, z)) count++;
-    if (this.isSolid(x, y, z - 1)) count++;
-    if (this.isSolid(x, y, z + 1)) count++;
+    if (!this.strip) {
+      if (this.isSolid(x, y, z - 1)) count++;
+      if (this.isSolid(x, y, z + 1)) count++;
+    }
     return count;
   }
 
@@ -182,8 +212,8 @@ export class VoxelGrid {
     const maxX = Math.min(this.sizeX - 1, Math.ceil(center.x + radius + 2));
     const minY = Math.max(1, Math.floor(center.y - radius - 2));
     const maxY = Math.min(this.sizeY - 1, Math.ceil(center.y + radius + 2));
-    const minZ = Math.max(0, Math.floor(center.z - radius - 2));
-    const maxZ = Math.min(this.sizeZ - 1, Math.ceil(center.z + radius + 2));
+    const minZ = this.strip ? 0 : Math.max(0, Math.floor(center.z - radius - 2));
+    const maxZ = this.strip ? this.sizeZ - 1 : Math.min(this.sizeZ - 1, Math.ceil(center.z + radius + 2));
 
     const charRadius = radius + 1.15;
     let carvedCount = 0;
@@ -204,13 +234,13 @@ export class VoxelGrid {
           const dx = x + 0.5 - center.x;
           const dy = y + 0.5 - center.y;
           const dz = z + 0.5 - center.z;
-          const d = Math.hypot(dx, dy, dz);
+          const d = this.strip ? Math.hypot(dx, dy) : Math.hypot(dx, dy, dz);
 
           if (d <= radius) {
             this.writeVoxel(idx, VoxelMaterial.AIR);
             carvedCount++;
             carvedPositions.push({ x: x + 0.5, y: y + 0.5, z: z + 0.5 });
-          } else if (d <= charRadius) {
+          } else if (d <= charRadius && mat !== VoxelMaterial.STEEL) {
             this.writeVoxel(idx, VoxelMaterial.CHARRED);
           }
         }
@@ -232,8 +262,10 @@ export class VoxelGrid {
     const pruneMaxX = Math.min(this.sizeX - 1, Math.ceil(center.x + radius + 3));
     const pruneMinY = Math.max(1, Math.floor(center.y - radius - 3));
     const pruneMaxY = Math.min(this.sizeY - 1, Math.ceil(center.y + radius + 3));
-    const pruneMinZ = Math.max(0, Math.floor(center.z - radius - 3));
-    const pruneMaxZ = Math.min(this.sizeZ - 1, Math.ceil(center.z + radius + 3));
+    const pruneMinZ = this.strip ? 0 : Math.max(0, Math.floor(center.z - radius - 3));
+    const pruneMaxZ = this.strip
+      ? this.sizeZ - 1
+      : Math.min(this.sizeZ - 1, Math.ceil(center.z + radius + 3));
 
     for (let pass = 0; pass < SPECK_PRUNE_PASSES; pass++) {
       const toPrune: Array<{ x: number; y: number; z: number; idx: number }> = [];
@@ -243,7 +275,11 @@ export class VoxelGrid {
           for (let x = pruneMinX; x <= pruneMaxX; x++) {
             const idx = this.index(x, y, z);
             const mat = this.data[idx] as VoxelMaterial;
-            if (mat === VoxelMaterial.AIR || mat === VoxelMaterial.BEDROCK) {
+            if (
+              mat === VoxelMaterial.AIR ||
+              mat === VoxelMaterial.BEDROCK ||
+              mat === VoxelMaterial.STEEL
+            ) {
               continue;
             }
             if (isProtectedVoxel && isProtectedVoxel(x, y, z)) {
@@ -320,7 +356,7 @@ export class VoxelGrid {
 
   /** Returns an isolated deep copy of this grid with all chunks marked dirty. */
   clone(): VoxelGrid {
-    const copy = new VoxelGrid(this.sizeX, this.sizeY, this.sizeZ);
+    const copy = new VoxelGrid(this.sizeX, this.sizeY, this.sizeZ, { strip: this.strip });
     copy.data.set(this.data);
     copy.markAllDirty();
     return copy;

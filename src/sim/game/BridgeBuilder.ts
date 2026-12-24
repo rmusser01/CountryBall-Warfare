@@ -118,8 +118,8 @@ export function validateBridgePlacement(
     if (
       gx < 1 ||
       gx >= grid.sizeX - 1 ||
-      gz < 1 ||
-      gz >= grid.sizeZ - 1 ||
+      // A strip has no z border: every slice is the same and stamps fill them all.
+      (!grid.strip && (gz < 1 || gz >= grid.sizeZ - 1)) ||
       gy < 1 ||
       gy >= grid.sizeY - 2 ||
       gy < minWaterY

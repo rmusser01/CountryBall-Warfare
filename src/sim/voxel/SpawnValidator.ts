@@ -78,6 +78,52 @@ function selectFarthestNext(
   return bestCappedIdx !== -1 ? bestCappedIdx : bestUncappedIdx;
 }
 
+/** Air cells of the strip's centre plane reachable from the top row (4-neighbour), as `[y * sizeX + x]`. */
+function skyAir(grid: VoxelGrid, z: number): Uint8Array {
+  const { sizeX, sizeY } = grid;
+  const seen = new Uint8Array(sizeX * sizeY);
+  const stack: number[] = [];
+  const visit = (x: number, y: number) => {
+    if (x < 0 || x >= sizeX || y < 0 || y >= sizeY) return;
+    const i = y * sizeX + x;
+    if (seen[i] !== 0 || grid.isSolid(x, y, z)) return;
+    seen[i] = 1;
+    stack.push(i);
+  };
+  for (let x = 0; x < sizeX; x++) visit(x, sizeY - 1);
+  while (stack.length > 0) {
+    const i = stack.pop()!;
+    const x = i % sizeX;
+    const y = (i - x) / sizeX;
+    visit(x - 1, y);
+    visit(x + 1, y);
+    visit(x, y - 1);
+    visit(x, y + 1);
+  }
+  return seen;
+}
+
+/** Strip candidates: any floor on the centre plane (cave, deck, islet) with a 3-wide pad, head room and open sky access. */
+function stripCandidates(grid: VoxelGrid, minX: number, maxX: number, waterLevel: number): SpawnCandidate[] {
+  const z = Math.floor(grid.planeZ);
+  const sky = skyAir(grid, z);
+  const out: SpawnCandidate[] = [];
+  for (let x = minX; x <= maxX; x++) {
+    for (let y = waterLevel + 2; y <= grid.sizeY - 8; y++) {
+      if (!grid.isSolid(x - 1, y, z) || !grid.isSolid(x, y, z) || !grid.isSolid(x + 1, y, z)) continue;
+      if (sky[(y + 1) * grid.sizeX + x] === 0) continue;
+      let clear = true;
+      for (let hy = y + 1; hy <= y + 4 && clear; hy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (grid.isSolid(x + dx, hy, z)) { clear = false; break; }
+        }
+      }
+      if (clear) out.push({ x, y, z: grid.planeZ - 0.5 });
+    }
+  }
+  return out;
+}
+
 export interface SpawnOwnerFilter {
   ownerMask: Int8Array;
   requiredOwner: number;
@@ -106,11 +152,11 @@ export function findSpawnPoints(
   const maxSurfaceY = grid.sizeY - 8;
   const maxSpread = Math.min(grid.sizeX * 0.72, 165);
 
-  const strict: SpawnCandidate[] = [];
+  const strict: SpawnCandidate[] = grid.strip ? stripCandidates(grid, minX, maxX, waterLevel) : [];
   const fallback: SpawnCandidate[] = [];
 
   const sizeX = grid.sizeX;
-  for (let z = minZ; z <= maxZ; z++) {
+  for (let z = minZ; !grid.strip && z <= maxZ; z++) {
     const rowOffset = z * sizeX;
     for (let x = minX; x <= maxX; x++) {
       if (ownerFilter && ownerFilter.ownerMask[rowOffset + x] !== ownerFilter.requiredOwner) {
@@ -166,6 +212,6 @@ export function findSpawnPoints(
   return selected.map((c) => ({
     x: c.x + 0.5,
     y: c.y + 1,
-    z: c.z + 0.5,
+    z: grid.strip ? grid.planeZ : c.z + 0.5,
   }));
 }

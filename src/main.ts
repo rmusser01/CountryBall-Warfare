@@ -1,4 +1,14 @@
 import './style.css';
+import { lobbyPreviewKey, inferBoardSize } from './ui/lobbyPreview';
+import { mapSideViewKeys, clickToPlane, sideTeleportTarget } from './ui/sideControls';
+import {
+  edgePanInput,
+  isAwaitingTarget,
+  isFreeTargetCamera,
+  isSuperStrikeWeapon,
+  isTabletopForcedWeapon,
+} from './ui/targetPan';
+import { snapYawToPlane } from './sim/game/StripPlane';
 import * as THREE from 'three';
 import { SoundEngine } from './audio/SoundEngine';
 import {
@@ -32,7 +42,7 @@ import {
 import type { EditorToolId } from './sim/editor/VoxelBrush';
 import { BRIDGE_SHAPE_ORDER, validateBridgePlacement } from './sim/game/BridgeBuilder';
 import { FortSystem } from './sim/game/FortSystem';
-import { MatchEngine } from './sim/game/MatchEngine';
+import { CHARGE_DURATION, MatchEngine } from './sim/game/MatchEngine';
 import {
   BALL_SCALE,
   DEFAULT_ISLAND_PRESET,
@@ -40,6 +50,8 @@ import {
   TEAM_COLORS,
   UNIT_COLLISION_RADIUS,
   VoxelMaterial,
+  getBoardPreset,
+  type GameMode,
   getMapSizePreset,
   type BiomeId,
   type BridgeShape,
@@ -60,6 +72,7 @@ import { QUICK_BAR_WEAPONS, WEAPONS } from './sim/game/Weapons';
 import { raycastUnits, raycastVoxels } from './sim/physics/VoxelRaycast';
 import { countryMapKey, resolveCountryMap } from './sim/voxel/CountryShapes';
 import { generateFortArena } from './sim/voxel/FortMapGenerator';
+import { generateStrip, resolveStripStyle } from './sim/voxel/StripGenerator';
 import { generateIsland } from './sim/voxel/IslandGenerator';
 import { hasRoofOverhead, VoxelGrid } from './sim/voxel/VoxelGrid';
 import { CustomMapStore, generateMapId, slugifyMapName } from './storage/CustomMapStore';
@@ -255,26 +268,6 @@ interface PlacementRayHit {
   fromSeaPlane?: boolean;
 }
 
-function isSuperStrikeWeapon(
-  weaponId: WeaponId,
-): weaponId is 'obelisk' | 'orbital_laser' | 'bomb_500kg' {
-  return (
-    weaponId === 'obelisk' ||
-    weaponId === 'orbital_laser' ||
-    weaponId === 'bomb_500kg'
-  );
-}
-
-function isTabletopForcedWeapon(weaponId: WeaponId): boolean {
-  return (
-    weaponId === 'airstrike' ||
-    weaponId === 'napalm_strike' ||
-    weaponId === 'teleport' ||
-    weaponId === 'girder' ||
-    isSuperStrikeWeapon(weaponId)
-  );
-}
-
 const RANDOM_SEED_WORDS = [
   'clay',
   'plunger',
@@ -465,11 +458,17 @@ function bootstrap(): void {
   let pendingJump = false;
   let shiftDragged = false;
   let fireReleaseSuppressed = false;
+  // Online hold timing for `releaseCharge` (see buildHumanInput)
+  let onlineHoldStartMs: number | null = null;
+  let onlineHoldKey = '';
   let pendingAimDeltaYaw = 0;
   let pendingAimDeltaPitch = 0;
 
   let airstrikeSweepYaw = 0;
   let bridgeYaw = 0;
+  /** The sweep yaw as drawn and sent: Side View runs it along x. */
+  const sweepYawFor = (grid: VoxelGrid): number =>
+    grid.strip ? snapYawToPlane(airstrikeSweepYaw) : airstrikeSweepYaw;
   let bridgeShapeIdx = 0;
   const getCurrentBridgeShape = (): BridgeShape => BRIDGE_SHAPE_ORDER[bridgeShapeIdx];
   let placementHoverHit: PlacementRayHit | null = null;
@@ -516,6 +515,18 @@ function bootstrap(): void {
     );
   };
 
+  /** The local human's weapon is waiting for a picked target: the camera roams free, the ball stays put. */
+  const isAwaitingPick = (): boolean => {
+    const view = session?.view ?? null;
+    return (
+      view !== null &&
+      isHumanActing() &&
+      view.activeTool === null &&
+      isFreeTargetCamera(hybridCamera.mode) &&
+      isAwaitingTarget(view.selectedWeapon, view.homingTarget)
+    );
+  };
+
   const isHumanControlling = (): boolean => {
     const view = session?.view ?? null;
     return (
@@ -539,7 +550,7 @@ function bootstrap(): void {
     return (
       fortPlacement !== null ||
       matchHud.isFortBuildTrayOpen() ||
-      isTabletopForcedWeapon(view.selectedWeapon)
+      isTabletopForcedWeapon(view.selectedWeapon, view.grid.strip)
     );
   };
 
@@ -681,12 +692,18 @@ function bootstrap(): void {
     deathAnims.clear();
   };
 
-  const ensureBoardSize = (mapSize?: MapSizeId, baseWaterLevel?: number) => {
-    const preset = getMapSizePreset(mapSize);
+  const ensureBoardSize = (mapSize?: MapSizeId, baseWaterLevel?: number, gameMode?: GameMode) => {
+    const preset = getBoardPreset(gameMode, mapSize);
     const targetWater = baseWaterLevel ?? preset.initialWaterLevel;
+    const style = gameMode === 'side' ? 'side' : 'tabletop';
     const cur = diorama.getBoardSize();
-    if (cur.sizeX !== preset.sizeX || cur.sizeY !== preset.sizeY || cur.sizeZ !== preset.sizeZ) {
-      diorama.resizeBoard(preset.sizeX, preset.sizeY, preset.sizeZ, targetWater);
+    if (
+      cur.sizeX !== preset.sizeX ||
+      cur.sizeY !== preset.sizeY ||
+      cur.sizeZ !== preset.sizeZ ||
+      cur.style !== style
+    ) {
+      diorama.resizeBoard(preset.sizeX, preset.sizeY, preset.sizeZ, targetWater, style);
     } else {
       diorama.setBaseWaterLevel(targetWater);
     }
@@ -809,6 +826,7 @@ function bootstrap(): void {
       gameMode: params.gameMode,
       fortTemplate: params.fortTemplate,
       teamCount: params.teamCount,
+      ...(params.stripStyle ? { stripStyle: params.stripStyle } : {}),
       ...(params.countryMap
         ? {
             countryMap: {
@@ -858,10 +876,20 @@ function bootstrap(): void {
       return;
     }
 
-    const preset = ensureBoardSize(params.mapSize);
+    const preset = ensureBoardSize(params.mapSize, undefined, params.gameMode);
     diorama.mesher.setBiome(params.biome);
     let waterLevel = preset.initialWaterLevel;
-    if (params.gameMode === 'forts') {
+    if (params.gameMode === 'side') {
+      // Same seed and resolved style as MatchEngine will use at match start.
+      previewGrid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ, { strip: true });
+      generateStrip(previewGrid, {
+        seed: params.seed,
+        style: resolveStripStyle(params.stripStyle, params.seed),
+        biome: params.biome,
+        waterLevel,
+      });
+      previewCountryOwnerMask = null;
+    } else if (params.gameMode === 'forts') {
       const teamCount = clamp(Math.round(params.teamCount || 2), 2, 4);
       const arena = generateFortArena(
         params.seed,
@@ -1077,6 +1105,16 @@ function bootstrap(): void {
       y: raycaster.ray.direction.y,
       z: raycaster.ray.direction.z,
     };
+
+    if (view.grid.strip) {
+      // Side View: every click target is a point on the strip's play plane
+      const planePoint = clickToPlane(origin, dir, view.grid.planeZ);
+      if (!planePoint) return null;
+      if (getPlacementMode() === 'teleport') {
+        return sideTeleportTarget(view.grid, planePoint);
+      }
+      return { point: planePoint, normal: { x: 0, y: 1, z: 0 } };
+    }
 
     const voxelHit = raycastVoxels(view.grid, origin, dir, PLACEMENT_RAY_MAX_DIST);
 
@@ -1473,7 +1511,7 @@ function bootstrap(): void {
     const view = session?.view ?? null;
     if (!view) return;
     const targetWeapon = weaponId ?? view.selectedWeapon;
-    if (isTabletopForcedWeapon(targetWeapon)) {
+    if (isTabletopForcedWeapon(targetWeapon, view.grid.strip)) {
       hybridCamera.setMode('tabletop');
       if (lastPointerClient) {
         placementHoverHit = raycastPlacementSurface(
@@ -1792,7 +1830,7 @@ function bootstrap(): void {
         cfg.gameMode !== 'forts' && cfg.preset === 'country'
           ? resolveCountryMap(cfg.countryMap, room.teamSlots, cfg.seed)
           : undefined;
-      const key = `proc:${cfg.gameMode}|${cfg.fortTemplate}|${teamCount}|${cfg.preset}|${cfg.biome}|${cfg.mapSize}|${cfg.seed}|${countryMapKey(resolvedCountryMap)}`;
+      const key = lobbyPreviewKey(cfg, teamCount, countryMapKey(resolvedCountryMap));
       if (key === lastLobbyPreviewKey) return;
       lastLobbyPreviewKey = key;
       buildPreviewIsland({
@@ -1803,6 +1841,7 @@ function bootstrap(): void {
         gameMode: cfg.gameMode,
         fortTemplate: cfg.fortTemplate,
         teamCount,
+        ...(cfg.gameMode === 'side' ? { stripStyle: cfg.stripStyle } : {}),
         ...(cfg.countryMap ? { countryMap: cfg.countryMap } : {}),
         ...(resolvedCountryMap ? { resolvedCountryMap } : {}),
       });
@@ -2178,6 +2217,10 @@ function bootstrap(): void {
     hybridCamera.setSetupPreview(false);
     hybridCamera.setMode('tabletop');
     hybridCamera.resetOrbit();
+    if (view.grid.strip) {
+      // Side View offers only the side camera (until the next board)
+      hybridCamera.setSideBoard(view.grid.sizeX, view.grid.sizeY, view.grid.planeZ);
+    }
     const active = view.getActiveUnit();
     if (active && view.fog.isUnitVisibleToTeam(viewerTeam, active)) {
       hybridCamera.recenter(active.pos);
@@ -2232,9 +2275,9 @@ function bootstrap(): void {
     preloadTeamClips(safeConfig.teams);
 
     // Board & voxel grid handoff (custom map clone vs Forts arena vs zero-stutter Setup preview reuse)
-    const preset = ensureBoardSize(safeConfig.mapSize, safeConfig.customWaterLevel);
+    const preset = ensureBoardSize(safeConfig.mapSize, safeConfig.customWaterLevel, safeConfig.gameMode);
 
-    if (safeConfig.gameMode === 'forts' && !customGrid) {
+    if ((safeConfig.gameMode === 'forts' || safeConfig.gameMode === 'side') && !customGrid) {
       const localEngine = new MatchEngine(safeConfig);
       diorama.mesher.setBiome(safeConfig.biome);
       localEngine.grid.markAllDirty();
@@ -2245,9 +2288,10 @@ function bootstrap(): void {
         preset: safeConfig.preset,
         biome: safeConfig.biome,
         mapSize: preset.id,
-        gameMode: 'forts',
+        gameMode: safeConfig.gameMode,
         fortTemplate: safeConfig.fortTemplate ?? 'twin_citadels',
         teamCount: safeConfig.teams.length,
+        ...(safeConfig.stripStyle ? { stripStyle: safeConfig.stripStyle } : {}),
       };
       previewGridDirty = true;
       session = new LocalMatchSession(localEngine);
@@ -2371,19 +2415,14 @@ function bootstrap(): void {
     session = new OnlineMatchSession(networkClient, remoteView);
 
     const inferredMapSize: MapSizeId | undefined =
-      init.config.mapSize ??
-      (init.terrain.kind === 'procedural'
-        ? init.terrain.mapSize
-        : init.terrain.sizeX === 128
-          ? 'small'
-          : init.terrain.sizeX === 256
-            ? 'large'
-            : 'medium');
+      init.terrain.kind === 'procedural'
+        ? (init.config.mapSize ?? init.terrain.mapSize)
+        : inferBoardSize(init.config.gameMode, init.terrain.sizeX, init.config.mapSize);
     const baseWater =
       init.config.customWaterLevel ??
       (init.terrain.kind === 'procedural' ? init.terrain.waterLevel : undefined);
 
-    ensureBoardSize(inferredMapSize, baseWater);
+    ensureBoardSize(inferredMapSize, baseWater, init.config.gameMode);
     diorama.mesher.setBiome(init.config.biome);
     remoteView.grid.markAllDirty();
     diorama.mesher.syncDirtyChunks(remoteView.grid);
@@ -3562,6 +3601,7 @@ function bootstrap(): void {
 
   window.addEventListener('pointermove', (e) => {
     lastPointerClient = { x: e.clientX, y: e.clientY };
+    if (appMode !== 'editor') pointerOverCanvas = e.target === diorama.canvas;
 
     if (appMode === 'editor' && editorSession) {
       if (editorCreativeFly) {
@@ -3639,14 +3679,22 @@ function bootstrap(): void {
       shiftDragged = true;
     }
 
-    if (hybridCamera.mode === 'behind' || hybridCamera.mode === 'fps') {
+    const sideAimDrag =
+      hybridCamera.mode === 'side' &&
+      placementMode === null &&
+      !isAwaitingPick() &&
+      fortPlacement === null &&
+      !dragState.shift &&
+      !e.shiftKey &&
+      dragState.button !== 1;
+    if (hybridCamera.mode === 'behind' || hybridCamera.mode === 'fps' || sideAimDrag) {
       // Behind-the-Ball & FPS Aim: Left-drag or Right-drag directly steers aim yaw & pitch (no Pointer Lock)
       if ((dragState.button === 0 || dragState.button === 2) && isHumanControlling()) {
         const yawSens =
           hybridCamera.mode === 'fps' ? FPS_DRAG_YAW_SENSITIVITY : BEHIND_DRAG_YAW_SENSITIVITY;
         const pitchSens =
           hybridCamera.mode === 'fps' ? FPS_DRAG_PITCH_SENSITIVITY : BEHIND_DRAG_PITCH_SENSITIVITY;
-        const deltaYaw = -dx * yawSens;
+        const deltaYaw = sideAimDrag ? 0 : -dx * yawSens; // Side View: only vertical motion aims
         const deltaPitch = -dy * pitchSens;
         if (
           session.mode === 'online' &&
@@ -3801,14 +3849,14 @@ function bootstrap(): void {
         if (placementMode === 'airstrike' || placementMode === 'napalm_strike') {
           const isNapalm = placementMode === 'napalm_strike';
           const fired = isNapalm
-            ? session.fireNapalmStrike(hit.point, airstrikeSweepYaw)
-            : session.fireAirstrike(hit.point, airstrikeSweepYaw);
+            ? session.fireNapalmStrike(hit.point, sweepYawFor(view.grid))
+            : session.fireAirstrike(hit.point, sweepYawFor(view.grid));
           if (fired) {
             placementHoverHit = null;
             effects.setAirstrikePreview(
               false,
               null,
-              airstrikeSweepYaw,
+              sweepYawFor(view.grid),
               view.grid,
               view.waterLevel,
               isNapalm,
@@ -4177,12 +4225,17 @@ function bootstrap(): void {
     }
     if (e.code === 'KeyR') {
       const mode = getPlacementMode();
+      const onStrip = view.grid.strip;
       if (mode === 'airstrike' || mode === 'napalm_strike') {
-        airstrikeSweepYaw += AIRSTRIKE_ROTATE_STEP;
+        // Side View: the run is along x, so R flips its direction
+        airstrikeSweepYaw = onStrip
+          ? -snapYawToPlane(airstrikeSweepYaw)
+          : airstrikeSweepYaw + AIRSTRIKE_ROTATE_STEP;
         return;
       }
       if (mode === 'girder') {
-        bridgeYaw += AIRSTRIKE_ROTATE_STEP;
+        // Side View: the span lies along +x (0) or -x (pi)
+        bridgeYaw = onStrip ? (Math.cos(bridgeYaw) >= 0 ? Math.PI : 0) : bridgeYaw + AIRSTRIKE_ROTATE_STEP;
         return;
       }
     }
@@ -4229,6 +4282,7 @@ function bootstrap(): void {
       commitActiveEditorStroke();
     }
     wSprintActive = false;
+    pointerOverCanvas = false; // no edge scrolling while the window is unfocused
     if (session?.view.isCharging && isHumanControlling()) {
       session.cancelCharge();
     }
@@ -4266,6 +4320,8 @@ function bootstrap(): void {
     // Behind/FPS: movement is relative to the ball's aim, so it must strafe rather than turn
     const aimRelative = (hybridCamera.mode === 'behind' || hybridCamera.mode === 'fps') && active;
     const refYaw = aimRelative ? active.aimYaw : hybridCamera.getCameraYaw();
+    const sideView = view.grid.strip;
+    const sideKeys = mapSideViewKeys(heldKeys);
 
     const forwardInput = (heldKeys.has('KeyW') ? 1 : 0) - (heldKeys.has('KeyS') ? 1 : 0);
     const rightInput = (heldKeys.has('KeyD') ? 1 : 0) - (heldKeys.has('KeyA') ? 1 : 0);
@@ -4275,22 +4331,56 @@ function bootstrap(): void {
     const cosY = Math.cos(refYaw);
     let moveX = sinY * forwardInput - cosY * rightInput;
     let moveZ = cosY * forwardInput + sinY * rightInput;
+    if (sideView) {
+      // Side View: A/D walk along x, W/S tilt the aim; no z movement
+      moveX = sideKeys.moveX;
+      moveZ = 0;
+    }
     const moveLen = Math.hypot(moveX, moveZ);
     if (moveLen > 1) {
       moveX /= moveLen;
       moveZ /= moveLen;
     }
 
-    const keyYawDelta =
-      ((heldKeys.has('ArrowLeft') ? 1 : 0) - (heldKeys.has('ArrowRight') ? 1 : 0)) *
-      KEY_AIM_YAW_SPEED *
-      stepDt;
+    const awaitingPick = isAwaitingPick();
+    if (awaitingPick) {
+      // Picking a target: WASD and arrows pan the camera (and the pointer at a screen edge), not the ball
+      const has = (...c: string[]): number => (c.some((k) => heldKeys.has(k)) ? 1 : 0);
+      let panFwd = has('KeyW', 'ArrowUp') - has('KeyS', 'ArrowDown');
+      let panRight = has('KeyD', 'ArrowRight') - has('KeyA', 'ArrowLeft');
+      if (pointerOverCanvas && lastPointerClient) {
+        const r = diorama.canvas.getBoundingClientRect();
+        const edge = edgePanInput(
+          lastPointerClient.x - r.left,
+          lastPointerClient.y - r.top,
+          r.width,
+          r.height,
+        );
+        panFwd = clamp(panFwd + edge.forward, -1, 1);
+        panRight = clamp(panRight + edge.right, -1, 1);
+      }
+      hybridCamera.panByInput(panFwd, panRight, stepDt);
+      moveX = 0;
+      moveZ = 0;
+      pendingAimDeltaYaw = 0;
+      pendingAimDeltaPitch = 0;
+    }
+
+    const keyYawDelta = sideView || awaitingPick
+      ? 0
+      : ((heldKeys.has('ArrowLeft') ? 1 : 0) - (heldKeys.has('ArrowRight') ? 1 : 0)) *
+        KEY_AIM_YAW_SPEED *
+        stepDt;
     const keyPitchDelta =
-      ((heldKeys.has('ArrowUp') ? 1 : 0) - (heldKeys.has('ArrowDown') ? 1 : 0)) *
+      (awaitingPick
+        ? 0
+        : sideView
+        ? sideKeys.aimPitchDir
+        : (heldKeys.has('ArrowUp') ? 1 : 0) - (heldKeys.has('ArrowDown') ? 1 : 0)) *
       KEY_AIM_PITCH_SPEED *
       stepDt;
 
-    let aimDeltaYaw = keyYawDelta + pendingAimDeltaYaw;
+    let aimDeltaYaw = sideView ? 0 : keyYawDelta + pendingAimDeltaYaw;
     let aimDeltaPitch = keyPitchDelta + pendingAimDeltaPitch;
     pendingAimDeltaYaw = 0;
     pendingAimDeltaPitch = 0;
@@ -4313,7 +4403,10 @@ function bootstrap(): void {
       aimDeltaPitch = 0;
     }
 
-    const jump = pendingJump || (view.activeTool?.kind === 'jetpack' && heldKeys.has('Space'));
+    // Space does nothing while picking a spot, so a stray press can't hop the ball
+    const jump =
+      !awaitingPick &&
+      (pendingJump || (view.activeTool?.kind === 'jetpack' && heldKeys.has('Space')));
     pendingJump = false;
 
     const fireHeld =
@@ -4327,6 +4420,23 @@ function bootstrap(): void {
       view.selectedWeapon !== 'girder' &&
       !isSuperStrikeWeapon(view.selectedWeapon);
 
+    // Online: time the hold locally so the release can report the charge the player actually saw.
+    let releaseCharge: number | undefined;
+    if (activeSession.mode === 'online') {
+      const holdKey = `${view.phase}:${view.activeUnitId}`;
+      if (holdKey !== onlineHoldKey) {
+        onlineHoldKey = holdKey;
+        onlineHoldStartMs = null;
+      }
+      if (fireHeld && onlineHoldStartMs === null) {
+        onlineHoldStartMs = performance.now();
+      } else if (!fireHeld && onlineHoldStartMs !== null) {
+        const heldSeconds = (performance.now() - onlineHoldStartMs) / 1000;
+        releaseCharge = clamp(heldSeconds / CHARGE_DURATION, 0, 1);
+        onlineHoldStartMs = null;
+      }
+    }
+
     return {
       moveX,
       moveZ,
@@ -4334,6 +4444,7 @@ function bootstrap(): void {
       aimDeltaYaw,
       aimDeltaPitch,
       fireHeld,
+      releaseCharge,
       strafe: Boolean(aimRelative),
     };
   };
@@ -4406,6 +4517,7 @@ function bootstrap(): void {
         const canControl = isHumanControlling();
         const humanInput = canControl ? buildHumanInput(activeSession, frameDt) : null;
         if (!canControl) {
+          onlineHoldStartMs = null;
           pendingJump = false;
           pendingAimDeltaYaw = 0;
           pendingAimDeltaPitch = 0;
@@ -4435,6 +4547,7 @@ function bootstrap(): void {
         diorama.fogTexture.update(fogGrid, frameDt);
       }
 
+      hybridCamera.setFreeTarget(isAwaitingPick());
       const { activeUnitOpacity, hideActiveIndicators, fpsActive } = hybridCamera.update(
         diorama.camera,
         view,
@@ -4514,7 +4627,7 @@ function bootstrap(): void {
         effects.setAirstrikePreview(
           placementHoverHit !== null,
           placementHoverHit?.point ?? null,
-          airstrikeSweepYaw,
+          sweepYawFor(view.grid),
           view.grid,
           view.waterLevel,
           placementMode === 'napalm_strike',
@@ -4523,7 +4636,7 @@ function bootstrap(): void {
         effects.setAirstrikePreview(
           false,
           null,
-          airstrikeSweepYaw,
+          sweepYawFor(view.grid),
           view.grid,
           view.waterLevel,
           false,
@@ -4880,6 +4993,7 @@ function bootstrap(): void {
       hybridCamera.update(diorama.camera, null, previewGrid, frameDt);
     }
 
+    diorama.fitSideFog(); // Side View: haze and near/far planes from the camera's distance to the strip
     diorama.update(elapsedTime, frameDt);
     diorama.render();
     renderInterp.restore();

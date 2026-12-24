@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MatchEngine } from '../../src/sim/game/MatchEngine';
+import { CHARGE_DURATION, CHARGE_REPORT_WINDOW_SECONDS, MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
   AIM_PITCH_MAX,
   AIM_PITCH_MIN,
@@ -14,6 +14,7 @@ import {
   type PlayerInput,
   type SimEvent,
 } from '../../src/sim/game/Types';
+import { WEAPONS } from '../../src/sim/game/Weapons';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 
 const IDLE_INPUT: PlayerInput = {
@@ -1024,5 +1025,78 @@ describe('death animation hold', () => {
       elapsed += FIXED_DT;
     }
     expect(elapsed).toBeCloseTo(DEATH_ANIM_SECONDS, 1);
+  });
+});
+
+describe('reported release charge', () => {
+  /** Charge a bazooka for `ticks`, release with `report`, return [serverCharge, shotSpeedRatio]. */
+  function shoot(ticks: number, report?: number): [number, number] {
+    const engine = new MatchEngine(makeConfig(), makeFlatIslandGrid(16));
+    stepUntil(engine, () => engine.phase === 'ACTING', 3);
+    const active = engine.getActiveUnit()!;
+    active.pos = { x: 50, y: 17 + UNIT_COLLISION_RADIUS, z: 50 };
+    active.aimPitch = 0;
+    engine.selectWeapon('bazooka');
+    for (let i = 0; i < ticks; i++) engine.step({ ...IDLE_INPUT, fireHeld: true }, FIXED_DT);
+    const server = engine.chargeRatio;
+    engine.step({ ...IDLE_INPUT, fireHeld: false, releaseCharge: report }, FIXED_DT);
+    const p = engine.projectiles[0];
+    const def = WEAPONS.bazooka;
+    const speed = Math.hypot(p.vel.x, p.vel.y, p.vel.z);
+    return [server, (speed - def.minSpeed) / (def.maxSpeed - def.minSpeed)];
+  }
+  const ticks = Math.round((0.5 * CHARGE_DURATION) / FIXED_DT);
+
+  it('uses a report within the window, ignores one outside it, and none means the server charge', () => {
+    const [server] = shoot(ticks);
+    expect(CHARGE_REPORT_WINDOW_SECONDS).toBe(0.08);
+    expect(shoot(ticks, server + 0.03)[1]).toBeCloseTo(server + 0.03, 3);
+    expect(shoot(ticks, server + 0.12)[1]).toBeCloseTo(server, 3);
+    // the window is hold-seconds: 0.075 in ratio is 0.0825 s (> 0.08 s), so it is rejected
+    expect(shoot(ticks, server + 0.075)[1]).toBeCloseTo(server, 3);
+    expect(shoot(ticks)[1]).toBeCloseTo(server, 3);
+  });
+});
+
+describe('lastShotPower', () => {
+  function actingEngine() {
+    const engine = new MatchEngine(makeConfig(), makeFlatIslandGrid(16));
+    stepUntil(engine, () => engine.phase === 'ACTING', 3);
+    const active = engine.getActiveUnit()!;
+    active.pos = { x: 50, y: 17 + UNIT_COLLISION_RADIUS, z: 50 };
+    active.aimPitch = 0;
+    return { engine, active };
+  }
+
+  it('records the charge a bazooka actually fired at, and keeps it', () => {
+    const { engine, active } = actingEngine();
+    expect(active.lastShotPower).toBeUndefined();
+    engine.selectWeapon('bazooka');
+    const ticks = Math.round((0.6 * CHARGE_DURATION) / FIXED_DT);
+    for (let i = 0; i < ticks; i++) engine.step({ ...IDLE_INPUT, fireHeld: true }, FIXED_DT);
+    const server = engine.chargeRatio;
+    engine.step({ ...IDLE_INPUT, fireHeld: false, releaseCharge: server + 0.03 }, FIXED_DT);
+    expect(active.lastShotPower).toBeCloseTo(server + 0.03, 6);
+  });
+
+  it('records the server charge when the turn timer forces the release', () => {
+    const { engine, active } = actingEngine();
+    engine.selectWeapon('bazooka');
+    for (let i = 0; i < 20; i++) engine.step({ ...IDLE_INPUT, fireHeld: true }, FIXED_DT);
+    const charge = engine.chargeRatio;
+    (engine as unknown as { turnTimer: number }).turnTimer = 0;
+    engine.step({ ...IDLE_INPUT, fireHeld: true }, FIXED_DT);
+    expect(active.lastShotPower).toBeGreaterThanOrEqual(charge);
+    expect(active.lastShotPower).toBeLessThanOrEqual(1);
+  });
+
+  it('is left unchanged by a non-chargeable weapon', () => {
+    const { engine, active } = actingEngine();
+    active.lastShotPower = 0.4;
+    engine.selectWeapon('dynamite');
+    const before = engine.teams[engine.activeTeamIndex].ammo.dynamite;
+    engine.step({ ...IDLE_INPUT, fireHeld: true }, FIXED_DT);
+    expect(engine.teams[engine.activeTeamIndex].ammo.dynamite).toBeLessThan(before);
+    expect(active.lastShotPower).toBe(0.4);
   });
 });

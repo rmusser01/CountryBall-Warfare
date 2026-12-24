@@ -1195,6 +1195,7 @@ describe('NetworkClient', () => {
       hostPlayerId: 'p1',
       configSummary: {
         gameMode: 'classic',
+        stripStyle: 'random',
         fortTemplate: 'twin_citadels',
         preset: 'shattered_archipelago',
         biome: 'temperate',
@@ -2001,6 +2002,21 @@ describe('LocalMatchSession', () => {
     view.applyMatchInit(makeRleMatchInit(grid, makeSnapshot({ forts: null } as never), { snapshotTick: 0 }));
     expect(view.forts).toBeNull();
     expect(view.getFortFocusPoint()).toBeNull();
+  });
+
+  it('builds a strip grid from RLE terrain for a Side View match, steel intact', () => {
+    const grid = new VoxelGrid(192, 72, 8, { strip: true });
+    grid.set(10, 5, 4, VoxelMaterial.STEEL);
+    grid.set(11, 5, 4, VoxelMaterial.DIRT);
+    const view = new RemoteMatchView();
+    view.applyMatchInit(
+      makeRleMatchInit(grid, makeSnapshot(), {
+        config: makeTestConfig({ gameMode: 'side', mapSize: 'small', fogOfWar: false }),
+      }),
+    );
+    expect(view.grid.strip).toBeTruthy();
+    expect(view.grid.get(10, 5, 4)).toBe(VoxelMaterial.STEEL);
+    expect(Buffer.compare(Buffer.from(view.grid.rawData()), Buffer.from(grid.rawData()))).toBe(0);
   });
 
 });

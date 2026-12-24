@@ -134,6 +134,7 @@ function makeRoomStatePayload(overrides: Partial<RoomStatePayload> = {}): RoomSt
     hostPlayerId: 'p1',
     configSummary: {
       gameMode: 'classic',
+      stripStyle: 'random',
       fortTemplate: 'twin_citadels',
       preset: 'shattered_archipelago',
       biome: 'temperate',
@@ -2090,5 +2091,75 @@ describe('build-id check', () => {
         });
       }
     }
+  });
+});
+
+describe('Side View config', () => {
+  const patch = (extra: Record<string, unknown>) =>
+    parseClientMessage(JSON.stringify({ type: 'update_room_config', ...extra }));
+
+  it('accepts gameMode side and every strip style, rejects an unknown one', () => {
+    expect(patch({ gameMode: 'side' }).ok).toBe(true);
+    for (const stripStyle of ['random', 'spires', 'construction', 'cavern']) {
+      const res = patch({ gameMode: 'side', stripStyle });
+      expect(res.ok && res.msg.type === 'update_room_config' && res.msg.stripStyle).toBe(stripStyle);
+    }
+    expect(patch({ stripStyle: 'lava' }).ok).toBe(false);
+  });
+
+  it('validates a side room_state and rejects a bad stripStyle', () => {
+    const payload = makeRoomStatePayload();
+    payload.configSummary = { ...payload.configSummary, gameMode: 'side', stripStyle: 'cavern' };
+    expect(parseServerMessage(JSON.stringify({ type: 'room_state', ...payload })).ok).toBe(true);
+    const bad = { ...payload, configSummary: { ...payload.configSummary, stripStyle: 'lava' } };
+    expect(parseServerMessage(JSON.stringify({ type: 'room_state', ...bad })).ok).toBe(false);
+  });
+});
+
+describe('parseClientMessage — releaseCharge', () => {
+  const input = (extra: Record<string, unknown>) =>
+    parseClientMessage(
+      JSON.stringify({
+        type: 'input',
+        seq: 1,
+        moveX: 0,
+        moveZ: 0,
+        jumpPressed: false,
+        jumpHeld: false,
+        firePressed: false,
+        fireHeld: false,
+        aimMode: 'delta',
+        aimYaw: 0,
+        aimPitch: 0,
+        ...extra,
+      }),
+    );
+  it('passes a value in 0..1 through and rejects anything else', () => {
+    const ok = input({ releaseCharge: 0.4 });
+    expect(ok.ok && ok.msg.type === 'input' && ok.msg.releaseCharge).toBe(0.4);
+    const none = input({});
+    expect(none.ok && none.msg.type === 'input' && none.msg.releaseCharge).toBeUndefined();
+    for (const bad of [-0.1, 1.1, 'x', null]) expect(input({ releaseCharge: bad }).ok).toBe(false);
+  });
+});
+
+describe('unit lastShotPower', () => {
+  const parse = (lastShotPower?: unknown) =>
+    parseServerMessage(
+      JSON.stringify({
+        type: 'match_init',
+        snapshotTick: 0,
+        localTeamIndex: 0,
+        config: makeMatchConfig(),
+        terrain: { kind: 'procedural', seed: 's', preset: 'shattered_archipelago', biome: 'temperate', mapSize: 'small', waterLevel: 6 },
+        snapshot: makeSnapshot({ units: [makeUnit({ lastShotPower } as Partial<UnitState>)] }),
+        fogRle: null,
+      }),
+    ).ok;
+
+  it('accepts a missing or 0..1 value and rejects anything else', () => {
+    expect(parse()).toBe(true);
+    expect(parse(0.6)).toBe(true);
+    for (const bad of [-0.1, 1.1, 'x', null]) expect(parse(bad)).toBe(false);
   });
 });

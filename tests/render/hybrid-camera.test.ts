@@ -5,6 +5,7 @@ import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
   GRID_X,
   GRID_Z,
+  STRIP_SIZE_PRESETS,
   VoxelMaterial,
   type DisasterState,
   type MatchConfig,
@@ -800,6 +801,21 @@ describe('HybridCamera', () => {
       return { grid, engine, active, cam, hybrid };
     }
 
+    it('free target: stays put when the ball moves; follows again once it is off', () => {
+      const { grid, engine, active, cam, hybrid } = setup();
+      hybrid.panByInput(1, 0, 0.5);
+      hybrid.setFreeTarget(true);
+      const panned = hybrid.getTarget();
+      active.pos = { x: 67, y: 16, z: 64 };
+      for (let i = 0; i < 60; i++) hybrid.update(cam, engine, grid, 1 / 60);
+      expect(Math.abs(hybrid.getTarget().x - panned.x)).toBeLessThan(1e-6);
+      expect(Math.abs(hybrid.getTarget().z - panned.z)).toBeLessThan(1e-6);
+      hybrid.setFreeTarget(false);
+      for (let i = 0; i < 120; i++) hybrid.update(cam, engine, grid, 1 / 60);
+      expect(Math.abs(hybrid.getTarget().x - 67)).toBeLessThan(0.5);
+      expect(Math.abs(hybrid.getTarget().z - 64)).toBeLessThan(0.5);
+    });
+
     it('raises its pitch until terrain no longer hides your ball, keeps the zoom, holds still at rest', () => {
       const { grid, engine, cam, hybrid } = setup();
       const ridge = (m: VoxelMaterial) => { for (let x = 20; x < 108; x++) for (let z = 70; z <= 73; z++) for (let y = 15; y <= 24; y++) grid.set(x, y, z, m); };
@@ -1488,6 +1504,357 @@ describe('HybridCamera', () => {
         hybridFriendly.update(camFriendly, friendlyTurretView, grid, 1 / 60);
       }
       expect(camFriendly.position.distanceTo(startFriendly)).toBeGreaterThan(25);
+    });
+  });
+
+  describe('Side View camera', () => {
+    const SMALL = STRIP_SIZE_PRESETS.small;
+
+    function sideRig(aspect = 16 / 9, preset = SMALL) {
+      // far plane well out: in game DioramaScene.setFogRange pushes it past the fog
+      const cam = new THREE.PerspectiveCamera(44, aspect, 0.15, 5000);
+      const hybrid = new HybridCamera();
+      hybrid.setSideBoard(preset.sizeX, preset.sizeY, preset.sizeZ / 2);
+      const grid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ, { strip: true });
+      return { cam, hybrid, grid };
+    }
+
+    function inFrustum(cam: THREE.PerspectiveCamera, p: { x: number; y: number; z: number }): boolean {
+      cam.updateMatrixWorld();
+      const m = new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+      return new THREE.Frustum().setFromProjectionMatrix(m).containsPoint(new THREE.Vector3(p.x, p.y, p.z));
+    }
+
+    function sideEngine(): MatchEngine {
+      return new MatchEngine({ ...createTestConfig(), gameMode: 'side', mapSize: 'small' });
+    }
+
+    function run(hybrid: HybridCamera, cam: THREE.PerspectiveCamera, engine: MatchEngine | null, grid: VoxelGrid, frames: number) {
+      for (let i = 0; i < frames; i++) hybrid.update(cam, engine, grid, 1 / 60);
+    }
+
+    it('free target: panByInput moves up and along x inside the strip; following resumes smoothly', () => {
+      const { cam, hybrid, grid } = sideRig();
+      const engine = sideEngine();
+      const active = engine.getActiveUnit()!;
+      active.pos = { x: 80, y: 30, z: 4 };
+      engine.phase = 'ACTING';
+      hybrid.recenter(active.pos);
+      run(hybrid, cam, engine, grid, 60);
+      hybrid.setFreeTarget(true);
+      const y0 = hybrid.getTarget().y;
+      const x0 = hybrid.getTarget().x;
+      hybrid.panByInput(1, 0, 0.5);
+      hybrid.panByInput(0, 1, 0.5);
+      expect(hybrid.getTarget().y).toBeGreaterThan(y0);
+      expect(hybrid.getTarget().x).toBeGreaterThan(x0);
+      for (let i = 0; i < 600; i++) hybrid.panByInput(0, 1, 0.5);
+      run(hybrid, cam, engine, grid, 1);
+      expect(hybrid.getTarget().x).toBeLessThanOrEqual(SMALL.sizeX + 1e-9);
+      for (let i = 0; i < 600; i++) hybrid.panByInput(1, 0, 0.5);
+      run(hybrid, cam, engine, grid, 1);
+      expect(hybrid.getTarget().y).toBeLessThanOrEqual(SMALL.sizeY + 40);
+      const farX = hybrid.getTarget().x;
+      run(hybrid, cam, engine, grid, 30); // still free: no re-follow
+      expect(Math.abs(hybrid.getTarget().x - farX)).toBeLessThan(1e-6);
+      hybrid.setFreeTarget(false);
+      run(hybrid, cam, engine, grid, 1);
+      expect(Math.abs(hybrid.getTarget().x - farX)).toBeLessThan(0.15 * Math.abs(farX - 80)); // one blend step, no snap
+      run(hybrid, cam, engine, grid, 240);
+      expect(Math.abs(hybrid.getTarget().x - 80)).toBeLessThan(1);
+    });
+
+    it('looks along -z with up +y from the +z side, so screen-right is +x, with a narrow field of view', () => {
+      const { cam, hybrid, grid } = sideRig();
+      hybrid.recenter({ x: 96, y: 30, z: 4 });
+      hybrid.update(cam, null, grid, 1 / 60);
+
+      expect(hybrid.mode).toBe('side');
+      expect(hybrid.getCameraYaw()).toBe(Math.PI);
+      const dir = cam.getWorldDirection(new THREE.Vector3());
+      expect(Math.abs(dir.x)).toBeLessThan(1e-9);
+      expect(Math.abs(dir.y)).toBeLessThan(1e-9);
+      expect(Math.abs(dir.z + 1)).toBeLessThan(1e-9);
+      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
+      expect(Math.abs(up.y - 1)).toBeLessThan(1e-9);
+      expect(cam.position.z).toBeGreaterThan(SMALL.sizeZ);
+      expect(cam.fov).toBeLessThanOrEqual(30);
+      expect(onScreen(cam, { x: 100, y: 30, z: 4 }).x).toBeGreaterThan(onScreen(cam, { x: 96, y: 30, z: 4 }).x);
+    });
+
+    it('offers only the side camera until a new board is set', () => {
+      const { hybrid } = sideRig();
+      hybrid.setMode('tabletop');
+      expect(hybrid.mode).toBe('side');
+      expect(hybrid.toggleMode()).toBe('side');
+      expect(hybrid.toggleFps()).toBe('side');
+      expect(hybrid.exitFps()).toBe('side');
+
+      hybrid.setBoardSize(128, 64, 128);
+      expect(hybrid.mode).toBe('tabletop');
+      expect(hybrid.toggleMode()).toBe('behind');
+    });
+
+    it('follows the active ball along x, and then its projectile', () => {
+      const engine = sideEngine();
+      const grid = engine.grid;
+      const { cam, hybrid } = sideRig();
+      const active = engine.getActiveUnit()!;
+      active.pos = { x: 60, y: 30, z: 4 };
+      hybrid.recenter(active.pos);
+      run(hybrid, cam, engine, grid, 120);
+      expect(Math.abs(cam.position.x - 60)).toBeLessThan(0.5);
+
+      active.pos = { x: 140, y: 30, z: 4 };
+      run(hybrid, cam, engine, grid, 120);
+      expect(Math.abs(cam.position.x - 140)).toBeLessThan(0.5);
+
+      engine.phase = 'RESOLVING';
+      engine.projectiles.push({
+        id: 'p1',
+        weaponId: 'bazooka',
+        ownerId: active.id,
+        pos: { x: 90, y: 34, z: 4 },
+        vel: { x: -20, y: 0, z: 0 },
+        fuse: 8,
+        age: 0.1,
+        bounces: false,
+        windFactor: 1,
+        blastRadius: 3,
+        maxDamage: 40,
+      });
+      run(hybrid, cam, engine, grid, 120);
+      expect(Math.abs(cam.position.x - 90)).toBeLessThan(0.5);
+      const dir = cam.getWorldDirection(new THREE.Vector3());
+      expect(Math.abs(dir.z + 1)).toBeLessThan(1e-9);
+    });
+
+    it('holds its height through a hop but follows a real climb, at the default zoom and fully zoomed in', () => {
+      for (const zoomIn of [false, true]) {
+        const engine = sideEngine();
+        const grid = engine.grid;
+        const { cam, hybrid } = sideRig();
+        const active = engine.getActiveUnit()!;
+        active.pos = { x: 80, y: 30, z: 4 };
+        hybrid.recenter(active.pos);
+        run(hybrid, cam, engine, grid, 1);
+        if (zoomIn) hybrid.zoom(-1e6);
+        run(hybrid, cam, engine, grid, 60);
+        const restY = cam.position.y;
+
+        active.pos = { x: 80, y: 32.9, z: 4 }; // a jump peaks ~2.9 blocks up
+        run(hybrid, cam, engine, grid, 20);
+        expect(Math.abs(cam.position.y - restY)).toBeLessThan(1e-6);
+
+        active.pos = { x: 80, y: 52, z: 4 };
+        run(hybrid, cam, engine, grid, 120);
+        expect(cam.position.y).toBeGreaterThan(restY + 10);
+      }
+    });
+
+    describe('fully zoomed in, keeps the followed point within |NDC| 0.8 on every frame', () => {
+      const DT = 1 / 60;
+
+      /** Moves the followed point each frame, updates the camera, and returns the point's peak |NDC| on either axis. */
+      function peakNdc(
+        hybrid: HybridCamera,
+        cam: THREE.PerspectiveCamera,
+        engine: MatchEngine,
+        frames: number,
+        move: () => { x: number; y: number; z: number },
+      ): number {
+        let peak = 0;
+        for (let i = 0; i < frames; i++) {
+          const p = move();
+          hybrid.update(cam, engine, engine.grid, DT);
+          const s = onScreen(cam, p);
+          peak = Math.max(peak, Math.abs(s.x), Math.abs(s.y));
+        }
+        return peak;
+      }
+
+      function zoomedInRig(engine: MatchEngine, at: { x: number; y: number; z: number }) {
+        const { cam, hybrid } = sideRig();
+        hybrid.recenter(at);
+        hybrid.update(cam, engine, engine.grid, DT);
+        hybrid.zoom(-1e6);
+        run(hybrid, cam, engine, engine.grid, 30);
+        return { cam, hybrid };
+      }
+
+      it('a 24-block fall while acting', () => {
+        const engine = sideEngine();
+        engine.phase = 'ACTING';
+        const active = engine.getActiveUnit()!;
+        active.pos = { x: 96, y: 44, z: 4 };
+        const { cam, hybrid } = zoomedInRig(engine, active.pos);
+        let vy = 0;
+        const peak = peakNdc(hybrid, cam, engine, 120, () => {
+          vy -= 32 * DT;
+          active.pos = { x: 96, y: Math.max(20, active.pos.y + vy * DT), z: 4 };
+          return active.pos;
+        });
+        expect(active.pos.y).toBe(20);
+        expect(peak).toBeLessThanOrEqual(0.8);
+      });
+
+      it('a 24 b/s knock while resolving', () => {
+        const engine = sideEngine();
+        engine.phase = 'RESOLVING';
+        for (const u of engine.units) {
+          u.settled = true;
+          u.vel = { x: 0, y: 0, z: 0 };
+        }
+        const knocked = engine.units[0];
+        knocked.pos = { x: 60, y: 40, z: 4 };
+        const { cam, hybrid } = zoomedInRig(engine, knocked.pos);
+        knocked.settled = false;
+        knocked.vel = { x: 17, y: 17, z: 0 }; // 24 b/s at 45°
+        const peak = peakNdc(hybrid, cam, engine, 120, () => {
+          knocked.vel.y -= 32 * DT;
+          knocked.pos = {
+            x: knocked.pos.x + knocked.vel.x * DT,
+            y: knocked.pos.y + knocked.vel.y * DT,
+            z: 4,
+          };
+          return knocked.pos;
+        });
+        expect(knocked.pos.y).toBeLessThan(15); // fell well past its start
+        expect(peak).toBeLessThanOrEqual(0.8);
+      });
+
+      it('a 95 b/s horizontal projectile', () => {
+        const engine = sideEngine();
+        const active = engine.getActiveUnit()!;
+        active.pos = { x: 20, y: 30, z: 4 };
+        const { cam, hybrid } = zoomedInRig(engine, active.pos);
+        engine.phase = 'RESOLVING';
+        const shot = {
+          id: 'rocket',
+          weaponId: 'bazooka' as const,
+          ownerId: active.id,
+          pos: { x: 20, y: 30, z: 4 },
+          vel: { x: 95, y: 0, z: 0 },
+          fuse: 8,
+          age: 0,
+          bounces: false,
+          windFactor: 0,
+          blastRadius: 3,
+          maxDamage: 40,
+        };
+        engine.projectiles.push(shot);
+        const peak = peakNdc(hybrid, cam, engine, 90, () => {
+          shot.pos = { x: shot.pos.x + 95 * DT, y: 30, z: 4 };
+          return shot.pos;
+        });
+        expect(shot.pos.x).toBeGreaterThan(160);
+        expect(peak).toBeLessThanOrEqual(0.8);
+      });
+    });
+
+    it('fully zoomed out, shows both strip ends (sea included) on every strip size and screen shape', () => {
+      for (const preset of [STRIP_SIZE_PRESETS.small, STRIP_SIZE_PRESETS.medium, STRIP_SIZE_PRESETS.large]) {
+        for (const aspect of [16 / 9, 4 / 3, 1]) {
+          const { cam, hybrid, grid } = sideRig(aspect, preset);
+          hybrid.recenter({ x: 20, y: 30, z: 4 });
+          run(hybrid, cam, null, grid, 1); // as in game, a frame tells the zoom limits the screen shape
+          hybrid.zoom(1e6);
+          run(hybrid, cam, null, grid, 2);
+          for (const x of [0, preset.sizeX]) {
+            for (const z of [0, preset.sizeZ]) {
+              for (const y of [0, preset.sizeY]) {
+                expect(inFrustum(cam, { x, y, z }), `${preset.id} ${aspect.toFixed(2)} (${x},${y},${z})`).toBe(true);
+              }
+            }
+          }
+          // ...and the strip fills the width rather than sitting small in the middle
+          expect(onScreen(cam, { x: 0, y: 30, z: preset.sizeZ }).x).toBeLessThan(-0.9);
+        }
+      }
+    });
+
+    it('limits zoom-in so 20-30 blocks of width stay in view', () => {
+      for (const aspect of [16 / 9, 4 / 3]) {
+        const { cam, hybrid, grid } = sideRig(aspect);
+        hybrid.recenter({ x: 96, y: 30, z: 4 });
+        run(hybrid, cam, null, grid, 1);
+        hybrid.zoom(-1e6);
+        run(hybrid, cam, null, grid, 2);
+        const t = hybrid.getTarget();
+        const perBlock = onScreen(cam, { x: t.x + 1, y: t.y, z: 4 }).x - onScreen(cam, { x: t.x, y: t.y, z: 4 }).x;
+        const widthBlocks = 2 / perBlock;
+        expect(widthBlocks).toBeGreaterThanOrEqual(20);
+        expect(widthBlocks).toBeLessThanOrEqual(30);
+      }
+    });
+
+    it('pans in x and y but never past the strip', () => {
+      const { cam, hybrid, grid } = sideRig();
+      hybrid.recenter({ x: 96, y: 30, z: 4 });
+      run(hybrid, cam, null, grid, 1);
+
+      hybrid.pan(-200, 0); // drag left: the view moves right
+      run(hybrid, cam, null, grid, 1);
+      expect(cam.position.x).toBeGreaterThan(96);
+
+      hybrid.pan(1e6, 0);
+      run(hybrid, cam, null, grid, 1);
+      expect(cam.position.x).toBeGreaterThan(0);
+      expect(onScreen(cam, { x: -3, y: cam.position.y, z: SMALL.sizeZ }).x).toBeLessThan(-1);
+
+      hybrid.pan(-1e6, 0);
+      run(hybrid, cam, null, grid, 1);
+      expect(cam.position.x).toBeLessThan(SMALL.sizeX);
+      expect(onScreen(cam, { x: SMALL.sizeX + 3, y: cam.position.y, z: SMALL.sizeZ }).x).toBeGreaterThan(1);
+
+      hybrid.pan(0, 1e6); // drag down: the view moves up
+      run(hybrid, cam, null, grid, 1);
+      expect(onScreen(cam, { x: cam.position.x, y: SMALL.sizeY + 17, z: SMALL.sizeZ }).y).toBeGreaterThan(1);
+
+      hybrid.pan(0, -1e6);
+      run(hybrid, cam, null, grid, 1);
+      expect(onScreen(cam, { x: cam.position.x, y: -3, z: SMALL.sizeZ }).y).toBeLessThan(-1);
+    });
+
+    it('never orbits', () => {
+      const { cam, hybrid, grid } = sideRig();
+      hybrid.recenter({ x: 96, y: 30, z: 4 });
+      hybrid.orbit(400, 300);
+      run(hybrid, cam, null, grid, 1);
+      const dir = cam.getWorldDirection(new THREE.Vector3());
+      expect(Math.abs(dir.z + 1)).toBeLessThan(1e-9);
+      expect(hybrid.getCameraYaw()).toBe(Math.PI);
+    });
+
+    it('zooms out to the whole strip during a meteor barrage', () => {
+      const engine = sideEngine();
+      const grid = engine.grid;
+      const { cam, hybrid } = sideRig();
+      hybrid.recenter({ x: 96, y: 30, z: 4 });
+      hybrid.zoom(-1e6);
+      engine.phase = 'RESOLVING';
+      (engine.activeDisasters as unknown as DisasterState[]).push({
+        id: 'd_barrage',
+        kind: 'meteor_barrage',
+        ownerId: 't0_u0',
+        ownerTeamIndex: 0,
+        phase: 'barrage',
+        timer: 0,
+        age: 0.1,
+        target: { x: 96, y: 30, z: 4 },
+        pos: { x: 96, y: 30, z: 4 },
+        vel: { x: 0, y: 0, z: 0 },
+        slamsLeft: 0,
+        tickTimer: 0,
+        meteorsLeft: 8,
+        meteorTargets: [],
+        remainingCap: {},
+        burnCooldowns: {},
+        carveFloorY: 0,
+      });
+      run(hybrid, cam, engine, grid, 240);
+      expect(inFrustum(cam, { x: 0, y: 10, z: SMALL.sizeZ })).toBe(true);
+      expect(inFrustum(cam, { x: SMALL.sizeX, y: 10, z: SMALL.sizeZ })).toBe(true);
     });
   });
 });

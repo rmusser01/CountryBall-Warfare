@@ -8,6 +8,7 @@ import {
 import { WEAPONS } from './Weapons';
 import { raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
+import { holdOnPlane, planarDir } from './StripPlane';
 
 export const CRITTER_RADIUS = 0.85;
 export const CRITTER_GRAVITY = 30;
@@ -95,12 +96,19 @@ function normalize3(v: Vec3): Vec3 {
   return { x: v.x / len, y: v.y / len, z: v.z / len };
 }
 
-function getAimDirection(yaw: number, pitch: number): Vec3 {
+/** Horizontal unit heading for `yaw`; on a strip `grid` it is ±x. */
+function heading(yaw: number, grid?: VoxelGrid): Vec3 {
+  const h = { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) };
+  return grid ? planarDir(grid, h) : h;
+}
+
+function getAimDirection(yaw: number, pitch: number, grid?: VoxelGrid): Vec3 {
+  const h = heading(yaw, grid);
   const cosP = Math.cos(pitch);
   return {
-    x: Math.sin(yaw) * cosP,
+    x: h.x * cosP,
     y: Math.sin(pitch),
-    z: Math.cos(yaw) * cosP,
+    z: h.z * cosP,
   };
 }
 
@@ -345,8 +353,7 @@ function resolveCeilingY(
 }
 
 function computeSpawnPos(origin: Vec3, yaw: number, grid: VoxelGrid): Vec3 {
-  const fx = Math.sin(yaw);
-  const fz = Math.cos(yaw);
+  const { x: fx, z: fz } = heading(yaw, grid);
   const midX = origin.x + fx * (CRITTER_SPAWN_FORWARD * 0.5);
   const midZ = origin.z + fz * (CRITTER_SPAWN_FORWARD * 0.5);
   const candX = origin.x + fx * CRITTER_SPAWN_FORWARD;
@@ -569,7 +576,7 @@ export class CritterSystem {
 
     let vel: Vec3;
     if (isFalcon) {
-      const dir = getAimDirection(yaw, pitch);
+      const dir = getAimDirection(yaw, pitch, grid);
       vel = {
         x: dir.x * FALCON_SPEED,
         y: dir.y * FALCON_SPEED,
@@ -578,10 +585,11 @@ export class CritterSystem {
       this.falconStartY.set(id, pos.y);
     } else {
       const speed = getGroundSpeed(kind);
+      const h = heading(yaw, grid);
       vel = {
-        x: Math.sin(yaw) * speed,
+        x: h.x * speed,
         y: 0,
-        z: Math.cos(yaw) * speed,
+        z: h.z * speed,
       };
     }
 
@@ -727,9 +735,11 @@ export class CritterSystem {
       }
     }
 
-    critter.vel.x = Math.sin(critter.yaw) * forwardSpeed;
-    critter.vel.z = Math.cos(critter.yaw) * forwardSpeed;
+    const h = heading(critter.yaw, grid);
+    critter.vel.x = h.x * forwardSpeed;
+    critter.vel.z = h.z * forwardSpeed;
     critter.vel.y -= CRITTER_GRAVITY * dt;
+    holdOnPlane(grid, critter.pos, critter.vel);
 
     const speed = Math.hypot(critter.vel.x, critter.vel.y, critter.vel.z);
     const steps = Math.max(1, Math.ceil((speed * dt) / MAX_SUBSTEP_DIST));
@@ -754,8 +764,9 @@ export class CritterSystem {
           if (critter.wallBounceCooldown <= 0) {
             critter.yaw = wrapAngle(critter.yaw + Math.PI);
             critter.wallBounceCooldown = CRITTER_WALL_COOLDOWN;
-            critter.vel.x = Math.sin(critter.yaw) * forwardSpeed;
-            critter.vel.z = Math.cos(critter.yaw) * forwardSpeed;
+            const back = heading(critter.yaw, grid);
+            critter.vel.x = back.x * forwardSpeed;
+            critter.vel.z = back.z * forwardSpeed;
           }
         }
       }
@@ -850,10 +861,11 @@ export class CritterSystem {
       critter.pitch = 0;
     }
 
-    const dir = getAimDirection(critter.yaw, critter.pitch);
+    const dir = getAimDirection(critter.yaw, critter.pitch, grid);
     critter.vel.x = dir.x * HUSSAR_FLIGHT_SPEED;
     critter.vel.y = dir.y * HUSSAR_FLIGHT_SPEED;
     critter.vel.z = dir.z * HUSSAR_FLIGHT_SPEED;
+    holdOnPlane(grid, critter.pos, critter.vel);
 
     const segLen = HUSSAR_FLIGHT_SPEED * dt;
     const ignoreUnitId = critter.age < CRITTER_OWNER_GRACE ? critter.ownerId : undefined;
@@ -938,7 +950,7 @@ export class CritterSystem {
       const curDir = normalize3(
         Math.hypot(critter.vel.x, critter.vel.y, critter.vel.z) > 1e-4
           ? critter.vel
-          : getAimDirection(critter.yaw, critter.pitch),
+          : getAimDirection(critter.yaw, critter.pitch, grid),
       );
 
       let phase = critter.falconPhase ?? 'climb';
@@ -968,7 +980,7 @@ export class CritterSystem {
 
       if (phase === 'climb') {
         const climbYaw = horizDist > 0.1 ? Math.atan2(horizDx, horizDz) : critter.yaw;
-        desiredDir = getAimDirection(climbYaw, FALCON_INITIAL_PITCH);
+        desiredDir = getAimDirection(climbYaw, FALCON_INITIAL_PITCH, grid);
       } else if (phase === 'cruise') {
         const hx = horizDist > 1e-4 ? horizDx / horizDist : Math.sin(critter.yaw);
         const hz = horizDist > 1e-4 ? horizDz / horizDist : Math.cos(critter.yaw);
@@ -1003,18 +1015,19 @@ export class CritterSystem {
         maxTurnAngle = FALCON_TURN_RATE * 1.6 * dt;
       }
 
-      const nextDir = rotateDirectionToward(curDir, desiredDir, maxTurnAngle);
+      const nextDir = planarDir(grid, rotateDirectionToward(curDir, desiredDir, maxTurnAngle));
       critter.vel.x = nextDir.x * FALCON_SPEED;
       critter.vel.y = nextDir.y * FALCON_SPEED;
       critter.vel.z = nextDir.z * FALCON_SPEED;
       critter.yaw = wrapAngle(Math.atan2(nextDir.x, nextDir.z));
       critter.pitch = Math.asin(clamp(nextDir.y, -1, 1));
     } else {
-      const dir = getAimDirection(critter.yaw, critter.pitch);
+      const dir = getAimDirection(critter.yaw, critter.pitch, grid);
       critter.vel.x = dir.x * FALCON_SPEED;
       critter.vel.y = dir.y * FALCON_SPEED;
       critter.vel.z = dir.z * FALCON_SPEED;
     }
+    holdOnPlane(grid, critter.pos, critter.vel);
 
     const dir = normalize3(critter.vel);
     const segLen = FALCON_SPEED * dt;

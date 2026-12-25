@@ -2803,7 +2803,11 @@ function bootstrap(): void {
         code === 'ROOM_CLOSED' ||
         code === 'VERSION_MISMATCH' ||
         (appMode === 'match' &&
-          (code === 'INVALID_TOKEN' || code === 'ROOM_NOT_FOUND' || code === 'SESSION_EXPIRED'));
+          (code === 'INVALID_TOKEN' ||
+            code === 'ROOM_NOT_FOUND' ||
+            code === 'SESSION_EXPIRED' ||
+            code === 'WATCH_UNAVAILABLE' ||
+            code === 'ROOM_FULL'));
 
       if (isTerminalExitError) {
         lobbyRoomActive = false;

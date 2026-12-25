@@ -675,6 +675,7 @@ function bootstrap(): void {
     session?.dispose();
     session = null;
     onlineRemoteView = null;
+    shotGhost.reset(); // or its dots hang over the title screen
   };
 
   const isLocalHost = (): boolean => {
@@ -1829,6 +1830,10 @@ function bootstrap(): void {
               viewer: viewerTeam, // the viewer who saw the kill; the poof lands 0.3 s later, possibly after the turn switched
             });
           }
+          break;
+        }
+        case 'WEAPON_FIRED': {
+          if (view) shotGhost.fired(ev.unitId, ev.weaponId, view.turnCount);
           break;
         }
         case 'SPEECH': {

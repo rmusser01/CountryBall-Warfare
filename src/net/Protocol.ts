@@ -183,6 +183,8 @@ export interface RoomPlayerPublicState {
   graceEndsAt: number | null;
   cpuTakeover: boolean;
   pendingHumanReclaim: boolean;
+  /** Looking on from outside: no team, cannot act. */
+  watching?: boolean;
 }
 
 export interface RoomStatePayload {
@@ -314,7 +316,9 @@ export type ClientActionPayload =
 
 export type ClientMessage =
   | { type: 'create_room'; playerName: string; buildId?: string }
-  | { type: 'join_room'; roomCode: string; playerName: string; reconnectToken?: string; buildId?: string }
+  | { type: 'join_room'; roomCode: string; playerName: string; reconnectToken?: string;
+      /** Join a running match as a spectator. */
+      watch?: boolean; buildId?: string }
   | { type: 'leave_room' }
   | ({ type: 'update_room_config' } & RoomConfigPatch)
   | { type: 'set_custom_map'; mapJson: string | null }
@@ -979,6 +983,7 @@ export function parseClientMessage(
           roomCode,
           playerName,
           ...(obj.reconnectToken !== undefined && { reconnectToken: obj.reconnectToken }),
+          ...(obj.watch === true && { watch: true }),
           ...(obj.buildId !== undefined && { buildId: obj.buildId }),
         },
       };
@@ -1965,7 +1970,7 @@ export function parseServerMessage(
     case 'match_init': {
       if (
         !isIntInRange(obj.snapshotTick, 0, Number.MAX_SAFE_INTEGER) ||
-        !isIntInRange(obj.localTeamIndex, 0, 3) ||
+        !isIntInRange(obj.localTeamIndex, -1, 3) || // -1: watching
         !validateMatchConfig(obj.config) ||
         !validateTerrainInit(obj.terrain) ||
         !validateSnapshot(obj.snapshot) ||

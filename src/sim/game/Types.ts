@@ -714,6 +714,8 @@ export interface TeamState {
   ammo: Record<WeaponId, number>;
   /** -1 on a fogged client means unknown (enemy team); the sim never produces -1. */
   nextUnitCursor: number;
+  /** Gun game: how far up the ladder the team is. Absent otherwise. */
+  gunStep?: number;
 }
 
 export interface CustomSpawnPin {
@@ -745,6 +747,8 @@ export interface MatchConfig {
   retreatSeconds?: number;
   /** The team may pick which ball to use, until it moves or attacks; absent is off. */
   ballSelect?: boolean;
+  /** Gun game: teams climb a weapon ladder by beating balls, and beaten balls come back. */
+  gunGame?: boolean;
   /** Health every ball starts on; absent is `UNIT_START_HP`. */
   startHp?: number;
   /** Ammo that differs from each weapon's usual count; `-1` is unlimited. */

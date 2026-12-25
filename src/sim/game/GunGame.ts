@@ -1,0 +1,24 @@
+import type { WeaponId } from './Types';
+
+/** Gun game: each team holds one weapon at a time and works up this list by beating balls. */
+export const GUN_LADDER: readonly WeaponId[] = [
+  'bazooka', 'grenade', 'shotgun', 'mortar', 'sticky_clay', 'sniper', 'dynamite', 'bat',
+];
+/** What a team keeps whatever its step, to get about. */
+const GUN_TOOLS: readonly WeaponId[] = ['blowtorch', 'drill', 'jetpack', 'rope', 'teleport', 'girder', 'parachute'];
+/** Health the setup screens offer with gun game: two good hits beat a ball. */
+export const GUN_GAME_HP = 50;
+
+export function gunAmmo(step: number, usual: Record<WeaponId, number>): Record<WeaponId, number> {
+  const ammo = {} as Record<WeaponId, number>;
+  for (const id of Object.keys(usual) as WeaponId[]) ammo[id] = GUN_TOOLS.includes(id) ? usual[id] : 0;
+  ammo[GUN_LADDER[step]] = Infinity;
+  return ammo;
+}
+
+/** A team's step after its turn. One step at most, so no weapon is skipped. */
+export function scoreTurn(step: number, beatEnemy: boolean, lostOwn: boolean): { step: number; won: boolean } {
+  if (beatEnemy && step === GUN_LADDER.length - 1) return { step, won: true };
+  const next = step + (beatEnemy ? 1 : 0) - (lostOwn ? 1 : 0);
+  return { step: Math.max(0, next), won: false };
+}

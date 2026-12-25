@@ -165,7 +165,7 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     overlay.sync(session, false, { x: 64, y: 12, z: 64 });
 
     const toolBtns = findAll(root, (e) => Boolean(e.dataset.editorTool));
-    expect(toolBtns).toHaveLength(11);
+    expect(toolBtns).toHaveLength(12);
     toolBtns[2].click(); // tunnel
     expect(onSelectTool).toHaveBeenCalledWith('tunnel');
     expect(toolBtns[2].blurCount).toBeGreaterThan(0);
@@ -482,6 +482,7 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
       'fort_slot',
       'fort_bridge',
       'box',
+      'objects',
     ]);
     const keepToolBtn = toolBtns.find((b) => b.dataset.editorTool === 'fort_keep')!;
     const slotToolBtn = toolBtns.find((b) => b.dataset.editorTool === 'fort_slot')!;
@@ -706,5 +707,117 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
       expect(cbs.onApplyTemplate).toHaveBeenCalledWith('flat');
       overlay.dispose();
     });
+  });
+});
+
+describe('EditorOverlay saved objects and map mirror', () => {
+  beforeEach(() => {
+    vi.stubGlobal('document', { createElement: (tag: string) => new FakeEl(tag.toUpperCase()) });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const object = (id: string, name: string) => ({ id, name, w: 1, h: 1, d: 1, voxels: Uint8Array.from([9]) });
+
+  const setup = () => {
+    const root = new FakeEl('DIV');
+    const cbs = makeCallbacks({
+      onNewObject: vi.fn(),
+      onPickObject: vi.fn(),
+      onRenameObject: vi.fn(),
+      onDeleteObject: vi.fn(),
+      onTurnObject: vi.fn(),
+      onFlipObject: vi.fn(),
+      onMirrorMap: vi.fn(),
+    });
+    const overlay = new EditorOverlay(root as unknown as HTMLElement, cbs);
+    const session = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
+    overlay.show();
+    const all = (cls: string) => findAll(root, (e) => e.classList.contains(cls));
+    const find = (cls: string) => all(cls)[0];
+    return { root, cbs, overlay, session, all, find };
+  };
+
+  it('shows the Objects group only for the Objects tool', () => {
+    const { root, cbs, overlay, session, find } = setup();
+    findAll(root, (e) => e.dataset.editorTool === 'objects')[0].click();
+    expect(cbs.onSelectTool).toHaveBeenCalledWith('objects');
+    overlay.sync(session, false, null);
+    expect(find('editor-objects-group').style.display).toBe('none');
+    session.tool = 'objects';
+    overlay.sync(session, false, null);
+    expect(find('editor-objects-group').style.display).toBe('flex');
+    expect(find('editor-shape-group').style.display).toBe('none');
+    expect(find('editor-size-group').style.display).toBe('none');
+  });
+
+  it('says how to start when there are no objects', () => {
+    const { overlay, find } = setup();
+    overlay.setObjects([]);
+    expect(find('editor-object-list').textContent).toBe(
+      'No objects yet. Press New object, then drag around something you built.',
+    );
+  });
+
+  it('New, Turn, Flip and Mirror call back, and show their state', () => {
+    const { cbs, overlay, session, find } = setup();
+    session.tool = 'objects';
+    overlay.sync(session, false, null);
+    expect(find('editor-object-turn').disabled).toBe(true);
+    find('editor-object-new').click();
+    expect(cbs.onNewObject).toHaveBeenCalled();
+    session.startObjectCapture();
+    overlay.sync(session, false, null);
+    expect(find('editor-object-new').classList.contains('active')).toBe(true);
+    session.stampShape = object('a', 'House');
+    overlay.sync(session, false, null);
+    find('editor-object-turn').click();
+    find('editor-object-flip').click();
+    expect(cbs.onTurnObject).toHaveBeenCalled();
+    expect(cbs.onFlipObject).toHaveBeenCalled();
+    find('editor-mirror-btn').click();
+    expect(cbs.onMirrorMap).toHaveBeenCalled();
+    session.mirrorPicking = true;
+    overlay.sync(session, false, null);
+    expect(find('editor-mirror-btn').classList.contains('active')).toBe(true);
+  });
+
+  it('lists objects; Use and rename report the id, and the picked one is marked', () => {
+    const { cbs, overlay, session, all } = setup();
+    overlay.setObjects([object('a', 'House'), object('b', 'Tower')]);
+    const names = all('editor-object-name');
+    expect(names.map((n) => n.value)).toEqual(['House', 'Tower']);
+    all('editor-object-use')[1].click();
+    expect(cbs.onPickObject).toHaveBeenCalledWith('b');
+    names[0].value = 'Cottage';
+    names[0].dispatch('change');
+    expect(cbs.onRenameObject).toHaveBeenCalledWith('a', 'Cottage');
+    session.tool = 'objects';
+    session.stampShape = object('b', 'Tower');
+    overlay.sync(session, false, null);
+    expect(all('editor-object-use').map((u) => u.classList.contains('active'))).toEqual([false, true]);
+  });
+
+  it('Delete needs a second click', () => {
+    const { cbs, overlay, all } = setup();
+    overlay.setObjects([object('a', 'House')]);
+    const del = all('editor-object-delete')[0];
+    del.click();
+    expect(del.textContent).toBe('Sure?');
+    expect(cbs.onDeleteObject).not.toHaveBeenCalled();
+    del.click();
+    expect(cbs.onDeleteObject).toHaveBeenCalledWith('a');
+  });
+
+  it('sync leaves the name boxes alone while you type', () => {
+    const { overlay, session, all } = setup();
+    overlay.setObjects([object('a', 'House')]);
+    const name = all('editor-object-name')[0];
+    name.value = 'Cott';
+    session.tool = 'objects';
+    overlay.sync(session, false, null);
+    expect(all('editor-object-name')[0]).toBe(name);
+    expect(name.value).toBe('Cott');
   });
 });

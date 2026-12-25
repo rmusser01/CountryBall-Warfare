@@ -2659,6 +2659,33 @@ button.tp-head {
   gap: 5px;
 }
 
+/* Saved objects: a row per object, name first */
+.editor-object-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.editor-object-row {
+  display: flex;
+  gap: 4px;
+}
+
+.editor-object-row > .editor-object-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.editor-object-row > .pill-btn {
+  padding-inline: 6px;
+}
+
+.editor-object-row > .editor-object-turn,
+.editor-object-row > .editor-object-flip {
+  flex: 1;
+}
+
 .editor-section-label {
   font-size: 0.7rem;
   font-weight: 800;

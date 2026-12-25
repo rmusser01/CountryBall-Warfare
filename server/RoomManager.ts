@@ -410,6 +410,9 @@ export class RoomManager {
       return;
     }
 
+    // watching sends a whole map, so it counts against the same per-minute limit as a failed join
+    if (result.watching) this.recordFailedJoin(session);
+
     if (result.replacedSocket) {
       const oldSession = this.sessions.get(result.replacedSocket);
       if (oldSession) {

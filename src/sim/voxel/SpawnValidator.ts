@@ -162,6 +162,7 @@ export function findSpawnPoints(
       if (ownerFilter && ownerFilter.ownerMask[rowOffset + x] !== ownerFilter.requiredOwner) {
         continue;
       }
+      if (grid.structureColumns?.[rowOffset + x]) continue;
       const y = grid.getSurfaceY(x, z);
       if (y < 0 || y > maxSurfaceY) continue;
 

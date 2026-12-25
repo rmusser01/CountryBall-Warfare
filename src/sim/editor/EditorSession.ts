@@ -123,6 +123,7 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 }
 
 function fillBlankOcean(grid: VoxelGrid): void {
+  grid.structureColumns = null;
   const data = grid.rawData();
   data.fill(VoxelMaterial.AIR);
   const layerSize = grid.sizeX * grid.sizeZ;
@@ -168,6 +169,7 @@ function fillFlatIsland(grid: VoxelGrid, biome: BiomeId, waterLevel: number): vo
   const sizeX = grid.sizeX;
   const sizeY = grid.sizeY;
   const sizeZ = grid.sizeZ;
+  grid.structureColumns = null;
   const data = grid.rawData();
   data.fill(VoxelMaterial.AIR);
 

@@ -1,6 +1,8 @@
 import { resolveDefaultStorage, type StorageLike } from '../storage/CustomMapStore';
 import type { CameraMode } from '../render/HybridCamera';
-import type { MatchView } from '../sim/game/Types';
+import type { MatchView, WeaponId } from '../sim/game/Types';
+import { WEAPONS } from '../sim/game/Weapons';
+import { isSuperStrikeWeapon } from './targetPan';
 
 export const FIRST_HINTS_KEY = 'cbw:first-hints-seen:v1';
 
@@ -11,12 +13,25 @@ export interface HintView {
   selectedWeapon: MatchView['selectedWeapon'];
   isCharging: boolean;
   isLocalPlayerControllingTurn(): boolean;
-  getActiveUnit(): { pos: { x: number; z: number }; aimYaw: number; aimPitch: number } | null;
+  getActiveUnit(): { pos: { x: number; z: number }; aimYaw: number; aimPitch: number; hp: number } | null;
 }
 
 type Hint = 'move' | 'aim' | 'weapon' | 'fire';
 
-function hintText(hint: Hint, mode: CameraMode): string {
+/** How the chosen weapon is used: not all of them charge, or even use F. */
+function fireText(weapon: WeaponId): string {
+  if (
+    weapon === 'airstrike' || weapon === 'napalm_strike' || weapon === 'teleport' ||
+    weapon === 'girder' || isSuperStrikeWeapon(weapon)
+  ) {
+    return 'Click the island to use it';
+  }
+  if (weapon === 'homing') return 'Click a target, then hold F to charge and let go';
+  if (weapon === 'falcon') return 'Click a target, then press F';
+  return WEAPONS[weapon].chargeable ? 'Hold F to charge your shot, let go to fire' : 'Press F to use it';
+}
+
+function hintText(hint: Hint, mode: CameraMode, weapon: WeaponId): string {
   switch (hint) {
     case 'move':
       return mode === 'side' ? 'Roll with A and D, jump with Space' : 'Roll with W A S D, jump with Space';
@@ -26,7 +41,7 @@ function hintText(hint: Hint, mode: CameraMode): string {
     case 'weapon':
       return 'Pick a weapon with the number keys, or press T for all of them';
     case 'fire':
-      return 'Hold F to charge your shot, let go to fire';
+      return fireText(weapon);
   }
 }
 
@@ -38,6 +53,7 @@ interface Baseline {
   yaw: number;
   pitch: number;
   weapon: string;
+  hp: number;
 }
 
 /** A first-time player's prompts, one at a time, each gone once they have done it. */
@@ -91,7 +107,7 @@ export class FirstHints {
     const hint = mine && view.phase === 'ACTING' ? this.left[0] : undefined;
     this.root.style.display = hint ? 'flex' : 'none';
     if (!hint) return;
-    const words = hintText(hint, mode);
+    const words = hintText(hint, mode, view.selectedWeapon);
     if (this.text.textContent !== words) this.text.textContent = words;
     this.markSeen();
   }
@@ -103,7 +119,7 @@ export class FirstHints {
     if (!b || b.turn !== view.turnCount || b.unit !== view.activeUnitId) {
       this.base = {
         turn: view.turnCount, unit: view.activeUnitId!, x, z,
-        yaw: unit.aimYaw, pitch: unit.aimPitch, weapon: view.selectedWeapon,
+        yaw: unit.aimYaw, pitch: unit.aimPitch, weapon: view.selectedWeapon, hp: unit.hp,
       };
       this.last = { x, z };
       return;
@@ -112,10 +128,13 @@ export class FirstHints {
     const still = this.last !== null && Math.hypot(x - this.last.x, z - this.last.z) < 0.01;
     this.last = { x, z };
     if (!still) b.yaw = unit.aimYaw;
-    if (Math.hypot(x - b.x, z - b.z) > 0.8) this.done('move');
+    // only on your own feet: a blast that throws you is not walking
+    if (view.phase === 'ACTING' && Math.hypot(x - b.x, z - b.z) > 0.8) this.done('move');
     if (Math.abs(unit.aimPitch - b.pitch) > 0.08 || Math.abs(unit.aimYaw - b.yaw) > 0.08) this.done('aim');
     if (view.selectedWeapon !== b.weapon) this.done('weapon');
-    if (view.isCharging || view.phase === 'RETREAT' || view.phase === 'RESOLVING') this.done('fire');
+    // a turn that ends with you hurt ended by a fall or a mine, not by you firing
+    const ended = view.phase === 'RETREAT' || view.phase === 'RESOLVING';
+    if (view.isCharging || (ended && unit.hp >= b.hp)) this.done('fire');
   }
 
   private done(hint: Hint): void {

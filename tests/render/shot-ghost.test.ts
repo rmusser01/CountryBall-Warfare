@@ -17,7 +17,7 @@ function fakeView() {
 function fire(ghost: ShotGhost, view: ReturnType<typeof fakeView>, owner = view.activeUnitId!) {
   view.phase = 'RESOLVING';
   for (let x = 0; x <= 10; x += 2) {
-    view.projectiles = [{ id: `s${view.turnCount}`, ownerId: owner, pos: { x, y: 20, z: 4 } }];
+    view.projectiles = [{ id: `s${view.turnCount}`, ownerId: owner, pos: { x, y: 20, z: 4 }, weaponId: 'bazooka' }];
     ghost.update(view, true);
   }
   view.projectiles = [];
@@ -75,5 +75,53 @@ describe('ghost of your last shot', () => {
     ghost.reset();
     ghost.update(view, true);
     expect(shown(ghost)).toBe(0);
+  });
+});
+
+describe('shot ghost after other weapons', () => {
+  const setup = () => {
+    const ghost = new ShotGhost();
+    const view = fakeView();
+    fire(ghost, view);
+    nextTurn(view, 'mine');
+    ghost.update(view, true);
+    expect(shown(ghost)).toBeGreaterThan(0);
+    return { ghost, view };
+  };
+
+  it('hides as soon as you shoot, and forgets a path that a shot without one replaced', () => {
+    for (const weapon of ['shotgun', 'sniper', 'airstrike'] as const) {
+      const { ghost, view } = setup();
+      ghost.fired('mine', weapon, view.turnCount);
+      ghost.update(view, true); // still ACTING: a second shotgun shell, say
+      expect(shown(ghost)).toBe(0);
+      nextTurn(view, 'mine');
+      ghost.update(view, true);
+      expect(shown(ghost)).toBe(0);
+    }
+  });
+
+  it('keeps the path when you only use a tool', () => {
+    const { ghost, view } = setup();
+    ghost.fired('mine', 'jetpack', view.turnCount);
+    ghost.update(view, true);
+    expect(shown(ghost)).toBeGreaterThan(0);
+  });
+
+  it('does not record things that fall from the sky', () => {
+    const ghost = new ShotGhost();
+    const view = fakeView();
+    ghost.fired('mine', 'airstrike', view.turnCount);
+    view.phase = 'RESOLVING';
+    view.projectiles = [{ id: 'bomb', ownerId: 'mine', pos: { x: 1, y: 40, z: 1 }, weaponId: 'airstrike' }];
+    ghost.update(view, true);
+    nextTurn(view, 'mine');
+    ghost.update(view, true);
+    expect(shown(ghost)).toBe(0);
+  });
+
+  it('draws dots the same size on screen however close the camera is', () => {
+    const material = new ShotGhost().points.material as import('three').PointsMaterial;
+    expect(material.sizeAttenuation).toBe(false);
   });
 });

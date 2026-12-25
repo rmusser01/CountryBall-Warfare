@@ -1,11 +1,17 @@
 import * as THREE from 'three';
-import type { MatchView } from '../sim/game/Types';
+import type { MatchView, WeaponId } from '../sim/game/Types';
+import { WEAPONS } from '../sim/game/Weapons';
 
 export interface GhostView {
   phase: MatchView['phase'];
   turnCount: number;
   activeUnitId: string | null;
-  projectiles: ReadonlyArray<{ id: string; ownerId: string; pos: { x: number; y: number; z: number } }>;
+  projectiles: ReadonlyArray<{
+    id: string;
+    ownerId: string;
+    weaponId: WeaponId;
+    pos: { x: number; y: number; z: number };
+  }>;
   isLocalPlayerControllingTurn(): boolean;
 }
 
@@ -34,15 +40,21 @@ function dotTexture(): THREE.DataTexture {
  */
 export class ShotGhost {
   readonly points: THREE.Points;
-  private readonly trails = new Map<string, { turn: number; shot: string; dots: number[] }>();
+  private readonly trails = new Map<string, { turn: number; shot: string | null; dots: number[] }>();
   private drawn: number[] | null = null;
   private drawnLength = -1;
 
   constructor() {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX_DOTS * 3), 3));
-    // Gold dots with a dark rim: plain white squares were lost against the sky and the table
-    const material = new THREE.PointsMaterial({ map: dotTexture(), size: 0.9, alphaTest: 0.5 });
+    // Gold dots with a dark rim: plain white squares were lost against the sky and the table.
+    // A fixed size in pixels, so a dot by the FPS camera cannot cover the crosshair.
+    const material = new THREE.PointsMaterial({
+      map: dotTexture(),
+      size: 11,
+      sizeAttenuation: false,
+      alphaTest: 0.5,
+    });
     this.points = new THREE.Points(geometry, material);
     this.points.frustumCulled = false; // the buffer changes under the cached bounds
     this.points.visible = false;
@@ -59,6 +71,20 @@ export class ShotGhost {
     if (show) this.draw(trail.dots);
   }
 
+  /** A ball used a weapon: unless it was a tool, its older path is no longer its last shot. */
+  fired(unit: string, weapon: WeaponId, turn: number): void {
+    if (WEAPONS[weapon].category !== 'utility') this.trailFor(unit, turn);
+  }
+
+  private trailFor(unit: string, turn: number): { turn: number; shot: string | null; dots: number[] } {
+    let trail = this.trails.get(unit);
+    if (!trail || trail.turn !== turn) {
+      trail = { turn, shot: null, dots: [] };
+      this.trails.set(unit, trail);
+    }
+    return trail;
+  }
+
   reset(): void {
     this.trails.clear();
     this.drawn = null;
@@ -68,12 +94,10 @@ export class ShotGhost {
   /** Follows the first projectile the ball fires in a turn; clusters and later shots are left out. */
   private record(view: GhostView, unit: string): void {
     for (const p of view.projectiles) {
-      if (p.ownerId !== unit) continue;
-      let trail = this.trails.get(unit);
-      if (!trail || trail.turn !== view.turnCount) {
-        trail = { turn: view.turnCount, shot: p.id, dots: [] };
-        this.trails.set(unit, trail);
-      }
+      // only what you aim and launch yourself: not bombs or meteors dropped from the sky
+      if (p.ownerId !== unit || !WEAPONS[p.weaponId].chargeable) continue;
+      const trail = this.trailFor(unit, view.turnCount);
+      trail.shot ??= p.id;
       if (p.id !== trail.shot || trail.dots.length >= MAX_DOTS * 3) continue;
       const d = trail.dots;
       const n = d.length;

@@ -20,7 +20,7 @@ export const BOARD_OUT_MARGIN = 12;
 
 const MAX_SUBSTEP_DIST = 0.35;
 const OVERLAP_EPS = 1e-3;
-const GROUND_PROBE_DIST = 0.08;
+export const GROUND_PROBE_DIST = 0.08;
 const NEAR_GROUND_PROBE_DIST = 0.15;
 const STEP_UP_MAX_HEIGHT = 1.15;
 const SLEEP_SPEED_THRESHOLD = 0.08;
@@ -79,7 +79,7 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
-function overlapsSolid(
+export function overlapsSolid(
   grid: VoxelGrid,
   cx: number,
   cy: number,

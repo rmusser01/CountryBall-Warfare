@@ -12,9 +12,9 @@ interface PreviewKeyCfg {
   seed: string;
 }
 
-/** Cache key for the lobby's procedural preview; style and rope anchors only count in Side View. */
+/** Cache key for the lobby's procedural preview; style only counts in Side View. */
 export function lobbyPreviewKey(cfg: PreviewKeyCfg, teamCount: number, countryKey: string): string {
-  const style = cfg.gameMode === 'side' ? `${cfg.stripStyle}|${cfg.ropeAnchors ? 'ropes|' : ''}` : '';
+  const style = (cfg.gameMode === 'side' ? `${cfg.stripStyle}|` : '') + (cfg.ropeAnchors ? 'ropes|' : '');
   return `proc:${cfg.gameMode}|${style}${cfg.fortTemplate}|${teamCount}|${cfg.preset}|${cfg.biome}|${cfg.mapSize}|${cfg.seed}|${countryKey}`;
 }
 

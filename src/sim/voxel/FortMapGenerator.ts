@@ -8,6 +8,7 @@ import {
   VoxelMaterial,
 } from '../game/Types';
 import { createNoise2D, createRng } from './Prng';
+import { addRopeAnchors3D } from './RopeAnchors';
 import { placeStructures3D } from './Structures3D';
 import { recomputeFortSlotNeighbors } from '../editor/FortSlotGraph';
 import { VoxelGrid } from './VoxelGrid';
@@ -390,6 +391,7 @@ export function generateFortArena(
   biome: BiomeId,
   mapSize: MapSizeId,
   teamCount: number,
+  ropeAnchors?: boolean,
 ): GeneratedFortArena {
   const preset = MAP_SIZE_PRESETS[mapSize] ?? MAP_SIZE_PRESETS.medium;
   const teams = clamp(Math.floor(teamCount), 2, 4);
@@ -855,11 +857,15 @@ export function generateFortArena(
   }
 
   // 8. Structures go last, well away from anything Forts needs
-  placeStructures3D(grid, createRng(`${seed}:structures:${template}:${biome}:${mapSize}:${teams}`), {
+  const clearOf = {
     waterLevel,
     keepClear: fortKeepClear(grid, allSlots, teamSpawnAnchors.flat(), waterLevel),
     mirrorX: mirrorTwoTeam,
-  });
+  };
+  placeStructures3D(grid, createRng(`${seed}:structures:${template}:${biome}:${mapSize}:${teams}`), clearOf);
+  if (ropeAnchors) {
+    addRopeAnchors3D(grid, createRng(`${seed}:rope-anchors:${template}:${biome}:${mapSize}:${teams}`), clearOf);
+  }
 
   grid.markAllDirty();
 

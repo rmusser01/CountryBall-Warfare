@@ -1339,7 +1339,9 @@ export class GameRoom {
       fortTemplate: this.configSummary.fortTemplate,
       ...(this.configSummary.gameMode === 'side'
         ? { stripStyle: this.configSummary.stripStyle, ropeAnchors: this.configSummary.ropeAnchors }
-        : {}),
+        : !isCustom && this.configSummary.ropeAnchors
+          ? { ropeAnchors: true }
+          : {}),
       mapSize: isCustom ? this.customMapData!.mapSize : this.configSummary.mapSize,
       ...(isCustom
         ? {
@@ -1418,7 +1420,9 @@ export class GameRoom {
     this.broadcastRoomState();
 
     const terrainInit: MatchTerrainInit =
-      isCustom || matchConfig.gameMode === 'forts' || matchConfig.gameMode === 'side'
+      isCustom || matchConfig.gameMode === 'forts' || matchConfig.gameMode === 'side' ||
+      // rocks are placed by ray maths, which browsers need not round alike: send the map itself
+      matchConfig.ropeAnchors
         ? this.buildRleTerrainInit(this.engine.grid)
         : {
             kind: 'procedural',

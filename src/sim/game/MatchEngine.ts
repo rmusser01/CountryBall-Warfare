@@ -616,6 +616,7 @@ export class MatchEngine implements MatchView {
           config.biome,
           mapPreset.id,
           config.teams.length,
+          config.ropeAnchors,
         );
         this.grid = arena.grid;
         this.waterLevel =
@@ -676,6 +677,7 @@ export class MatchEngine implements MatchView {
           biome: config.biome,
           waterLevel: this.waterLevel,
           countryMap: this.resolvedCountryMap ?? undefined,
+          ropeAnchors: config.ropeAnchors,
         });
         this.countryOwnerMask = genResult.countryOwnerMask;
       }

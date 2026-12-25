@@ -1031,7 +1031,8 @@ function bootstrap(): void {
       gameMode: params.gameMode,
       fortTemplate: params.fortTemplate,
       teamCount: params.teamCount,
-      ...(params.stripStyle ? { stripStyle: params.stripStyle, ropeAnchors: params.ropeAnchors } : {}),
+      ...(params.stripStyle ? { stripStyle: params.stripStyle } : {}),
+      ropeAnchors: params.ropeAnchors,
       ...(params.countryMap
         ? {
             countryMap: {
@@ -1107,6 +1108,7 @@ function bootstrap(): void {
         params.biome,
         params.mapSize,
         teamCount,
+        params.ropeAnchors,
       );
       const fortPreviewSystem = new FortSystem(arena.slots, teamCount);
       fortPreviewSystem.initializeKeeps(arena.grid, arena.waterLevel);
@@ -1121,6 +1123,7 @@ function bootstrap(): void {
         biome: params.biome,
         waterLevel: preset.initialWaterLevel,
         countryMap: resolvedCountryMap,
+        ropeAnchors: params.ropeAnchors,
       });
       previewCountryOwnerMask = genRes.countryOwnerMask;
     }
@@ -2135,7 +2138,8 @@ function bootstrap(): void {
         gameMode: cfg.gameMode,
         fortTemplate: cfg.fortTemplate,
         teamCount,
-        ...(cfg.gameMode === 'side' ? { stripStyle: cfg.stripStyle, ropeAnchors: cfg.ropeAnchors } : {}),
+        ...(cfg.gameMode === 'side' ? { stripStyle: cfg.stripStyle } : {}),
+        ropeAnchors: cfg.ropeAnchors,
         ...(cfg.countryMap ? { countryMap: cfg.countryMap } : {}),
         ...(resolvedCountryMap ? { resolvedCountryMap } : {}),
       });
@@ -2604,9 +2608,8 @@ function bootstrap(): void {
         gameMode: safeConfig.gameMode,
         fortTemplate: safeConfig.fortTemplate ?? 'twin_citadels',
         teamCount: safeConfig.teams.length,
-        ...(safeConfig.stripStyle
-          ? { stripStyle: safeConfig.stripStyle, ropeAnchors: safeConfig.ropeAnchors }
-          : {}),
+        ...(safeConfig.stripStyle ? { stripStyle: safeConfig.stripStyle } : {}),
+        ropeAnchors: safeConfig.ropeAnchors,
       };
       previewGridDirty = true;
       session = new LocalMatchSession(localEngine);
@@ -2640,6 +2643,7 @@ function bootstrap(): void {
         previewParams.preset === safeConfig.preset &&
         previewParams.biome === safeConfig.biome &&
         previewParams.mapSize === preset.id &&
+        Boolean(previewParams.ropeAnchors) === Boolean(safeConfig.ropeAnchors) &&
         countryMapKey(previewResolvedCountry) === countryMapKey(targetResolvedCountry);
 
       if (canReusePreview) {
@@ -2655,6 +2659,7 @@ function bootstrap(): void {
           biome: safeConfig.biome,
           waterLevel: preset.initialWaterLevel,
           countryMap: targetResolvedCountry ?? undefined,
+          ropeAnchors: safeConfig.ropeAnchors,
         });
         matchOwnerMask = genRes.countryOwnerMask;
         diorama.mesher.syncDirtyChunks(matchGrid);
@@ -2668,6 +2673,7 @@ function bootstrap(): void {
           gameMode: 'classic',
           fortTemplate: safeConfig.fortTemplate ?? 'twin_citadels',
           teamCount: safeConfig.teams.length,
+          ropeAnchors: safeConfig.ropeAnchors,
           ...(safeConfig.countryMap
             ? {
                 countryMap: {

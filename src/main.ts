@@ -1,6 +1,7 @@
 import './style.css';
 import { lobbyPreviewKey, inferBoardSize } from './ui/lobbyPreview';
 import { mapSideViewKeys, clickToPlane, sideTeleportTarget } from './ui/sideControls';
+import { fastForwardFactor } from './ui/fastForward';
 import {
   edgePanInput,
   isAwaitingTarget,
@@ -31,7 +32,7 @@ import { EffectsRenderer } from './render/EffectsRenderer';
 import { getFlagPalette } from './render/FlagCanvas';
 import { FortRenderer } from './render/FortRenderer';
 import { DEATH_EYES_SECONDS, GraveField, type GraveLook } from './render/GraveField';
-import { HybridCamera, type OrbitView } from './render/HybridCamera';
+import { HybridCamera, type OrbitView, EDITOR_RAY_MAX_DIST } from './render/HybridCamera';
 import { RenderInterpolator } from './render/RenderInterpolator';
 import { NameplateSprite, nameplateScale } from './render/NameplateSprite';
 import { EditorSession } from './sim/editor/EditorSession';
@@ -80,6 +81,7 @@ import { MapLibrary } from './storage/MapLibrary';
 import { TeamLibrary } from './storage/TeamLibrary';
 import { CountryLibrary } from './storage/CountryLibrary';
 import { registerCustomNations, setHiddenCustomFlags } from './sim/game/Roster';
+import { loadAudio, saveAudio } from './storage/SetupPrefs';
 import { prepareClip, recordClip, canRecord } from './audio/ClipPrep';
 import { preparePicture } from './ui/PicturePrep';
 import { loadPlayerName } from './storage/PlayerName';
@@ -89,6 +91,7 @@ import { assetUrl } from './net/TeamLibraryFormat';
 import { EditorDraftStore, UNSAVED_DRAFT_ID } from './storage/EditorDraftStore';
 import { EditorOverlay } from './ui/EditorOverlay';
 import { editorKeyAction } from './ui/editorKeys';
+import { strokeSamples } from './ui/strokeSamples';
 import { createEditorSaveFlow } from './ui/editorSaveFlow';
 import { EndOverlay } from './ui/EndOverlay';
 import { LobbyOverlay } from './ui/LobbyOverlay';
@@ -107,7 +110,6 @@ const MAX_FRAME_DT = 0.1;
 const MAX_ACCUMULATOR = FIXED_DT * 6;
 const PLACEMENT_CLICK_DRAG_PX = 6;
 const PLACEMENT_RAY_MAX_DIST = 420;
-const EDITOR_RAY_MAX_DIST = 480;
 const CREATIVE_BLOCK_REACH = 48;
 const CREATIVE_BRUSH_REACH = 72;
 const CREATIVE_REPEAT_INTERVAL = 0.16;
@@ -376,6 +378,12 @@ function bootstrap(): void {
 
   const hybridCamera = new HybridCamera();
   const sound = new SoundEngine();
+  const savedAudio = loadAudio();
+  if (savedAudio) {
+    sound.setVolume(savedAudio.volume);
+    sound.setMuted(savedAudio.muted);
+  }
+  const rememberAudio = (): void => saveAudio({ volume: sound.getVolume(), muted: sound.isMuted() });
   const speechBubbles = new SpeechBubbles(appRoot);
   const radarOverlay = new RadarOverlay(appRoot);
   const customMapStore = new CustomMapStore();
@@ -781,6 +789,7 @@ function bootstrap(): void {
       editorRenderer.updateBlockCursor(false, null, null, editorSession.material);
     }
     editorHoverHit = null;
+    diorama.setFogForViewDistance(enabled ? 0 : hybridCamera.getOrbitView().distance);
   };
 
   /** Pivot on the ground at the map centre. */
@@ -799,7 +808,8 @@ function bootstrap(): void {
       hybridCamera.update(diorama.camera, null, editorSession.grid, 0);
       hybridCamera.setEditorFlyMode(true, editorSession.grid);
     } else {
-      hybridCamera.recenter(center);
+      hybridCamera.frameBoard(center, diorama.camera.aspect);
+      diorama.setFogForViewDistance(hybridCamera.getOrbitView().distance);
     }
   };
 
@@ -818,6 +828,7 @@ function bootstrap(): void {
     editorOverlay.setFortHoverHint(null);
     editorOverlay.hide();
     hybridCamera.setMinDistance(DEFAULT_MIN_CAMERA_DIST);
+    diorama.setFogForViewDistance(0);
     diorama.fogTexture.setCutaway(false);
   };
 
@@ -1259,6 +1270,23 @@ function bootstrap(): void {
       editorSession.tool === 'raise' ||
       editorSession.tool === 'flatten';
     return raycastEditorFromNdc(ndcX, ndcY, EDITOR_RAY_MAX_DIST, supportsSeaLevelPlane);
+  };
+
+  /** The Spawn pin drawn under the pointer (Tabletop orbit only). */
+  const drawnEditorPin = (clientX: number, clientY: number, hit: PlacementRayHit | null) => {
+    if (!editorSession || editorCreativeFly) return null;
+    const rect = diorama.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const eye = diorama.camera.position;
+    const id = editorRenderer.pickSpawnPin(
+      diorama.camera,
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+      hit && !hit.fromSeaPlane
+        ? Math.hypot(hit.point.x - eye.x, hit.point.y - eye.y, hit.point.z - eye.z) + 0.5
+        : Infinity,
+    );
+    return editorSession.spawns.find((pin) => pin.id === id) ?? null;
   };
 
   const raycastEditorCenter = (): PlacementRayHit | null => {
@@ -2135,10 +2163,11 @@ function bootstrap(): void {
     hybridCamera.setEditorFlyMode(false);
     hybridCamera.setMode('tabletop');
     hybridCamera.setMinDistance(EDITOR_MIN_CAMERA_DIST);
+    // Frame first: it raises the zoom limit a saved zoomed-out view needs
+    recenterEditorCamera(editorHomeTarget());
     if (editorReturnView?.session === activeEditor) {
-      hybridCamera.setOrbitView(editorReturnView.view);
-    } else {
-      hybridCamera.recenter(editorHomeTarget());
+      hybridCamera.restoreOrbitView(editorReturnView.view);
+      diorama.setFogForViewDistance(editorReturnView.view.distance);
     }
     editorReturnView = null;
 
@@ -2158,6 +2187,7 @@ function bootstrap(): void {
       (pin) => activeEditor.validateSpawnPin(pin),
       null,
       elapsedTime,
+      diorama.camera.position,
     );
     editorRenderer.syncFortMarkers(
       activeEditor.fortSlots,
@@ -3056,6 +3086,7 @@ function bootstrap(): void {
       diorama.mesher.setBiome(editorSession.biome);
       editorSession.grid.markAllDirty();
       diorama.mesher.syncDirtyChunks(editorSession.grid);
+      if (!editorCreativeFly) recenterEditorCamera(editorHomeTarget());
       editorOverlay.showToast(
         template === 'ocean'
           ? 'Applied Blank Ocean (Ctrl+Z to undo)'
@@ -3092,6 +3123,7 @@ function bootstrap(): void {
       diorama.mesher.setBiome(editorSession.biome);
       editorSession.grid.markAllDirty();
       diorama.mesher.syncDirtyChunks(editorSession.grid);
+      if (!editorCreativeFly) recenterEditorCamera(editorHomeTarget());
       const summary = formatMapSummary(preset, countryMap);
       editorOverlay.showToast(`Rolled ${summary} (Ctrl+Z to undo)`);
     },
@@ -3265,6 +3297,7 @@ function bootstrap(): void {
     onToggleMute: () => {
       sound.unlock();
       sound.setMuted(!sound.isMuted());
+      rememberAudio();
     },
     onDetachJetpack: () => {
       sound.unlock();
@@ -3398,10 +3431,12 @@ function bootstrap(): void {
     onVolumeChange: (v) => {
       sound.unlock();
       sound.setVolume(v);
+      rememberAudio();
     },
     onMuteToggle: () => {
       sound.unlock();
       sound.setMuted(!sound.isMuted());
+      rememberAudio();
     },
   });
 
@@ -3543,7 +3578,11 @@ function bootstrap(): void {
       if (e.button === 0 && !e.shiftKey) {
         const hit = raycastEditorCursor(e.clientX, e.clientY);
         editorHoverHit = hit;
-        if (hit) {
+        const drawnPin =
+          editorSession.tool === 'spawn' ? drawnEditorPin(e.clientX, e.clientY, hit) : null;
+        if (drawnPin) {
+          editorSession.removeSpawnById(drawnPin.id);
+        } else if (hit) {
           if (editorSession.tool === 'spawn') {
             const res = editorSession.placeOrToggleSpawn(hit.point, hit.normal);
             if (res.action === 'rejected' && res.reason) {
@@ -3636,13 +3675,18 @@ function bootstrap(): void {
 
       const dx = e.clientX - dragState.lastX;
       const dy = e.clientY - dragState.lastY;
+      const from = { x: dragState.lastX, y: dragState.lastY };
       dragState.lastX = e.clientX;
       dragState.lastY = e.clientY;
       dragState.totalDist += Math.hypot(dx, dy);
 
       if (editorSculpting) {
-        if (editorHoverHit && editorSession.tool !== 'raise') {
-          applyEditorDabAtHit(editorSession, editorHoverHit, false);
+        if (editorSession.tool !== 'raise') {
+          // Pointer events skip pixels on a fast drag: brush the points in between too
+          for (const p of strokeSamples(from, { x: e.clientX, y: e.clientY })) {
+            const hit = raycastEditorCursor(p.x, p.y);
+            if (hit) applyEditorDabAtHit(editorSession, hit, false);
+          }
           diorama.mesher.syncDirtyChunks(editorSession.grid);
         }
         return;
@@ -4060,9 +4104,13 @@ function bootstrap(): void {
           }
           break;
         case 'deletePin': {
-          const hovered = editorHoverHit
-            ? editorSession.findNearestSpawn(editorHoverHit.point, SPAWN_HOVER_RADIUS)
-            : null;
+          const hovered =
+            (pointerOverCanvas && lastPointerClient
+              ? drawnEditorPin(lastPointerClient.x, lastPointerClient.y, editorHoverHit)
+              : null) ??
+            (editorHoverHit
+              ? editorSession.findNearestSpawn(editorHoverHit.point, SPAWN_HOVER_RADIUS)
+              : null);
           if (hovered) {
             editorSession.removeSpawnById(hovered.id);
           }
@@ -4489,7 +4537,9 @@ function bootstrap(): void {
         const simRunning = !paused && !endOverlay.isOpen() && view.phase !== 'MATCH_OVER';
 
         if (simRunning) {
-          simAccumulator = Math.min(simAccumulator + frameDt, MAX_ACCUMULATOR);
+          // Fast-forward takes more of the same fixed steps, so a CPU turn plays out identically.
+          const speed = fastForwardFactor(view, heldKeys.has('Space'));
+          simAccumulator = Math.min(simAccumulator + frameDt * speed, MAX_ACCUMULATOR * speed);
 
           while (simAccumulator >= FIXED_DT) {
             simAccumulator -= FIXED_DT;
@@ -4525,6 +4575,11 @@ function bootstrap(): void {
             processSimEvents(events);
 
             if (activeSession.view.phase === 'MATCH_OVER') {
+              break;
+            }
+            // A human's turn starts at normal speed, not with the rest of the fast frame.
+            if (speed > 1 && fastForwardFactor(view, true) === 1) {
+              simAccumulator %= FIXED_DT;
               break;
             }
           }
@@ -4945,15 +5000,19 @@ function bootstrap(): void {
       }
 
       const hoveredPin =
-        editorHoverHit !== null
+        (pointerOverCanvas && lastPointerClient
+          ? drawnEditorPin(lastPointerClient.x, lastPointerClient.y, editorHoverHit)
+          : null) ??
+        (editorHoverHit !== null
           ? editorSession.findNearestSpawn(editorHoverHit.point, SPAWN_HOVER_RADIUS)
-          : null;
+          : null);
       const sessionRef = editorSession;
       editorRenderer.syncSpawnPins(
         sessionRef.spawns,
         (pin) => sessionRef.validateSpawnPin(pin),
         hoveredPin?.id ?? null,
         elapsedTime,
+        diorama.camera.position,
       );
       editorRenderer.syncFortMarkers(
         sessionRef.fortSlots,

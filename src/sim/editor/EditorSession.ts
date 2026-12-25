@@ -767,7 +767,7 @@ export class EditorSession {
   /**
    * Places a Spawn Pin on a valid dry top surface, or removes an existing pin within `<= 1.8` voxels.
    * Rejects placements within `< 2.5` voxels of another pin, above `MAX_CUSTOM_SPAWNS` (20),
-   * on non-top faces (`hitNormal.y <= 0.5`), underwater, or without 3 clear `AIR` voxels of headroom.
+   * on ceilings (a side click snaps up its column instead), underwater, or without 3 clear `AIR` voxels of headroom.
    */
   placeOrToggleSpawn(hitPoint: Vec3, hitNormal: Vec3): SpawnToggleResult {
     const existing = this.findNearestSpawn(hitPoint, SPAWN_TOGGLE_RADIUS);
@@ -779,7 +779,8 @@ export class EditorSession {
       return { action: 'removed', pin: existing };
     }
 
-    if (this.hasPinCloserThan(hitPoint, SPAWN_MIN_SPACING)) {
+    // A side click lands elsewhere, so only the landing spot (checked below) counts for it
+    if (hitNormal.y > 0.5 && this.hasPinCloserThan(hitPoint, SPAWN_MIN_SPACING)) {
       return {
         action: 'rejected',
         reason: 'Too close to another spawn pin (minimum 2.5 voxels).',
@@ -793,16 +794,27 @@ export class EditorSession {
       };
     }
 
+    let gx = Math.floor(hitPoint.x);
+    let gy = Math.round(hitPoint.y);
+    let gz = Math.floor(hitPoint.z);
     if (hitNormal.y <= 0.5) {
-      return {
-        action: 'rejected',
-        reason: 'Spawn pins must be placed on a top surface.',
-      };
+      // A side click snaps up the clicked block's column; ceilings and thin air are refused
+      gx = Math.floor(hitPoint.x - hitNormal.x * 0.5);
+      gz = Math.floor(hitPoint.z - hitNormal.z * 0.5);
+      const clicked = Math.floor(hitPoint.y - hitNormal.y * 0.5);
+      if (hitNormal.y < -0.5 || !this.grid.isSolid(gx, clicked, gz)) {
+        return {
+          action: 'rejected',
+          reason: 'Spawn pins must be placed on a top surface.',
+        };
+      }
+      const above = this.firstSpawnHeightAbove(gx, clicked, gz);
+      if (above === null) {
+        return { action: 'rejected', reason: 'No room for a spawn pin above that block.' };
+      }
+      gy = above;
     }
 
-    const gx = Math.floor(hitPoint.x);
-    const gy = Math.round(hitPoint.y);
-    const gz = Math.floor(hitPoint.z);
     const candidate: CustomSpawnPin = {
       id: `spawn_${this.spawnSeq}`,
       x: gx + 0.5,
@@ -838,6 +850,15 @@ export class EditorSession {
     this.history.pushSpawns(before, this.spawns);
     this.dirty = true;
     return { action: 'placed', pin: candidate };
+  }
+
+  /** Lowest valid spawn height above block `y` in this column, or null. */
+  private firstSpawnHeightAbove(x: number, y: number, z: number): number | null {
+    for (let gy = y + 1; gy < this.grid.sizeY; gy++) {
+      const pin = { id: '', x: x + 0.5, y: gy, z: z + 0.5, teamIndex: null };
+      if (this.validateSpawnPin(pin) === 'valid') return gy;
+    }
+    return null;
   }
 
   /** Removes a Spawn Pin by ID and pushes an undoable spawn history entry. */

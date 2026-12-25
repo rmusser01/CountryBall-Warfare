@@ -82,6 +82,7 @@ function createStaticRequestHandler(
   library: LibraryStore,
   basePrefix: string,
   libraryAuth: LibraryAuthOptions,
+  liveMatchCount: () => number,
 ): http.RequestListener {
   const distRoot = path.resolve(distDir);
 
@@ -105,7 +106,8 @@ function createStaticRequestHandler(
         res.end('Method Not Allowed');
         return;
       }
-      const body = JSON.stringify({ ok: true });
+      // deploy.sh reads `matches` before it restarts the server.
+      const body = JSON.stringify({ ok: true, matches: liveMatchCount() });
       res.writeHead(200, {
         'Content-Type': 'application/json; charset=utf-8',
         'Content-Length': Buffer.byteLength(body),
@@ -245,7 +247,9 @@ export function createGameServer(options: GameServerOptions = {}): Promise<GameS
   });
 
   const server = http.createServer(
-    createStaticRequestHandler(distDir, library, basePrefix, libraryAuth),
+    createStaticRequestHandler(distDir, library, basePrefix, libraryAuth, () =>
+      roomManager.getLiveMatchCount(),
+    ),
   );
   const wss = new WebSocketServer({
     noServer: true,
@@ -297,6 +301,26 @@ export function createGameServer(options: GameServerOptions = {}): Promise<GameS
   });
 }
 
+export const RESTART_WARNING_MS = 30_000;
+
+/** Closes at once when nobody is playing; otherwise warns players first. */
+export async function closeAfterWarning(
+  handle: GameServerHandle,
+  warningMs = RESTART_WARNING_MS,
+): Promise<void> {
+  if (handle.roomManager.getLiveMatchCount() > 0) {
+    const warn = async (leftMs: number, waitMs: number) => {
+      const seconds = Math.ceil(leftMs / 1000);
+      handle.roomManager.announce(`The server restarts in ${seconds} seconds. This match will end.`);
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+    };
+    // Said twice: the client's notice banner fades after a few seconds.
+    await warn(warningMs, (warningMs * 2) / 3);
+    await warn(warningMs / 3, warningMs / 3);
+  }
+  await handle.close();
+}
+
 function isDirectCliEntry(): boolean {
   try {
     if (!process.argv[1]) return false;
@@ -325,13 +349,14 @@ if (isDirectCliEntry()) {
         `Library data: ${path.resolve(resolveDataDir())} (${readOnly ? 'read-only public' : 'read-write'})`,
       );
 
-      const shutdown = () => {
-        void handle.close().finally(() => {
+      const exit = (closing: Promise<void>) => {
+        void closing.finally(() => {
           process.exit(0);
         });
       };
-      process.once('SIGINT', shutdown);
-      process.once('SIGTERM', shutdown);
+      // Ctrl-C stops at once; SIGTERM is what `systemctl restart` sends on a deploy.
+      process.once('SIGINT', () => exit(handle.close()));
+      process.once('SIGTERM', () => exit(closeAfterWarning(handle)));
     })
     .catch((err) => {
       console.error('Failed to start CountryBall Warfare server:', err);

@@ -613,11 +613,11 @@ describe('read-only library and subpath hosting', () => {
 
     const healthRoot = await fetch(`${base}/healthz`);
     expect(healthRoot.status).toBe(200);
-    expect(await healthRoot.json()).toEqual({ ok: true });
+    expect(await healthRoot.json()).toEqual({ ok: true, matches: 0 });
 
     const healthSub = await fetch(`${base}/game/polandball/healthz`);
     expect(healthSub.status).toBe(200);
-    expect(await healthSub.json()).toEqual({ ok: true });
+    expect(await healthSub.json()).toEqual({ ok: true, matches: 0 });
 
     const apiSub = await fetch(`${base}/game/polandball/api/library/maps`);
     expect(apiSub.status).toBe(200);

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import * as THREE from 'three';
-import { HybridCamera } from '../../src/render/HybridCamera';
+import { EDITOR_RAY_MAX_DIST, HybridCamera } from '../../src/render/HybridCamera';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
   GRID_X,
@@ -1889,5 +1889,56 @@ describe('HybridCamera', () => {
       expect(inFrustum(cam, { x: 0, y: 10, z: SMALL.sizeZ })).toBe(true);
       expect(inFrustum(cam, { x: SMALL.sizeX, y: 10, z: SMALL.sizeZ })).toBe(true);
     });
+  });
+
+  it('frameBoard shows the whole board, keeps the angle, and survives a saved-view round trip', () => {
+    const cam = new HybridCamera();
+    const grid = new VoxelGrid(192, 72, 192);
+    for (const aspect of [1.5, 0.7]) {
+      const three = new THREE.PerspectiveCamera(44, aspect, 0.15, 3000);
+      cam.setBoardSize(192, 72, 192);
+      const before = cam.getOrbitView();
+      cam.frameBoard({ x: 96, y: 14, z: 96 }, aspect, 44);
+      cam.update(three, null, grid, 0.016);
+      three.updateMatrixWorld();
+      const fill = [[0, 0], [192, 0], [0, 192], [192, 192]].map(([x, z]) => {
+        const p = new THREE.Vector3(x, 14, z).project(three);
+        return Math.max(Math.abs(p.x) / 0.8, Math.abs(p.y) / 0.9);
+      });
+      expect(Math.max(...fill)).toBeLessThanOrEqual(1.01);
+      expect(Math.max(...fill)).toBeGreaterThan(0.97); // not needlessly far
+      const view = cam.getOrbitView();
+      expect(view.yaw).toBe(before.yaw);
+      expect(view.pitch).toBe(before.pitch);
+      cam.setOrbitView(view);
+      expect(cam.getOrbitView().distance).toBeCloseTo(view.distance, 5);
+    }
+  });
+
+  it('editor cursor rays reach the far corners of a framed Large map, even in a narrow window', () => {
+    const cam = new HybridCamera();
+    const grid = new VoxelGrid(256, 80, 256);
+    for (const aspect of [16 / 9, 0.5]) {
+      const three = new THREE.PerspectiveCamera(44, aspect, 0.15, 5000);
+      cam.setBoardSize(256, 80, 256);
+      cam.frameBoard({ x: 128, y: 14, z: 128 }, aspect, 44);
+      cam.update(three, null, grid, 0.016);
+      for (const [x, z] of [[0, 0], [256, 0], [0, 256], [256, 256]]) {
+        expect(three.position.distanceTo(new THREE.Vector3(x, 0, z))).toBeLessThan(EDITOR_RAY_MAX_DIST);
+      }
+    }
+  });
+
+  it('a saved zoomed-out view keeps its distance after a match seen from another angle', () => {
+    const cam = new HybridCamera();
+    const target = { x: 64, y: 14, z: 64 };
+    cam.setBoardSize(128, 64, 128);
+    cam.frameBoard(target, 16 / 9, 44);
+    const view = cam.getOrbitView();
+    cam.setBoardSize(128, 64, 128); // the match resets the zoom limit
+    cam.setOrbitView({ ...view, yaw: 0, pitch: 1.2, distance: 50 });
+    cam.frameBoard(target, 16 / 9, 55);
+    cam.restoreOrbitView(view);
+    expect(cam.getOrbitView().distance).toBeCloseTo(view.distance, 5);
   });
 });

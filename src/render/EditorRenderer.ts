@@ -579,6 +579,7 @@ export class EditorRenderer {
     validate: (pin: CustomSpawnPin) => SpawnPinStatus,
     hoveredPinId: string | null,
     time: number,
+    eye?: { x: number; y: number; z: number },
   ): void {
     if (this.disposed) return;
 
@@ -596,6 +597,9 @@ export class EditorRenderer {
       }
 
       visual.root.position.set(pin.x, pin.y, pin.z);
+      // Grow with distance so a pin stays readable over the whole board
+      const away = eye ? Math.hypot(eye.x - pin.x, eye.y - pin.y, eye.z - pin.z) : 0;
+      visual.root.scale.setScalar(Math.min(4, Math.max(1, away / 80)));
 
       const status = validate(pin);
       const isInvalid = status !== 'valid';
@@ -635,6 +639,29 @@ export class EditorRenderer {
         this.pinVisuals.delete(id);
       }
     }
+  }
+
+  /**
+   * The pin drawn under this screen point (flag, pole or ring), or null. `maxDistance` is the
+   * terrain hit there, so a pin hidden behind a hill is not picked.
+   */
+  pickSpawnPin(
+    camera: THREE.Camera,
+    ndcX: number,
+    ndcY: number,
+    maxDistance = Infinity,
+  ): string | null {
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
+    this.spawnPinsGroup.updateMatrixWorld(true);
+    const hit = ray.intersectObject(this.spawnPinsGroup, true)[0];
+    if (!hit || hit.distance > maxDistance) return null;
+    for (const [id, visual] of this.pinVisuals) {
+      for (let o: THREE.Object3D | null = hit.object; o; o = o.parent) {
+        if (o === visual.root) return id;
+      }
+    }
+    return null;
   }
 
   private createPinVisual(id: string): SpawnPinVisual {

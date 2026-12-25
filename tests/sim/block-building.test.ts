@@ -148,3 +148,50 @@ describe('brush sizes counted in blocks', () => {
     expect(cellsOf(s, VoxelMaterial.BRICK)).toEqual({ count: 1, min: [64, 1, 64], max: [64, 1, 64] });
   });
 });
+
+describe('cube drags stay on the first plane', () => {
+  const locked = () => {
+    const s = brush(2);
+    s.beginStroke();
+    s.lockStrokePlane({ point: { x: 64.5, y: 2, z: 64.5 }, normal: UP });
+    return s;
+  };
+
+  it('returns hits on the plane of the first click until the stroke ends', () => {
+    const s = locked();
+    expect(s.strokePlaneLocked).toBe(true);
+    const down = { x: 0, y: -1, z: 0 };
+    expect(s.strokePlaneHit({ x: 70.5, y: 30, z: 70.5 }, down)).toEqual({
+      point: { x: 70.5, y: 2, z: 70.5 },
+      normal: UP,
+      voxel: { x: 70, y: 1, z: 70 },
+    });
+    expect(s.strokePlaneHit({ x: 70.5, y: 30, z: 70.5 }, { x: 1, y: 0, z: 0 })).toBeNull();
+    expect(s.strokePlaneHit({ x: 70.5, y: 30, z: 70.5 }, UP)).toBeNull();
+    s.commitStroke();
+    expect(s.strokePlaneLocked).toBe(false);
+  });
+
+  it('lays one flat layer even when the pointer crosses the blocks just placed', () => {
+    const s = locked();
+    const first = { x: 64.5, y: 2, z: 64.5 };
+    s.applyDab(s.brushCenter(first, UP), UP, LOOK, true);
+    // A slanted ray that goes through the new blocks still lands on the floor plane
+    const hit = s.strokePlaneHit({ x: 58.5, y: 14, z: 64.5 }, { x: 0.5, y: -1, z: 0 })!;
+    expect(hit.point.y).toBe(2);
+    s.applyDab(s.brushCenter(hit.point, hit.normal), hit.normal, LOOK, false);
+    s.commitStroke();
+    const c = cellsOf(s, VoxelMaterial.BRICK);
+    expect([c.min[1], c.max[1]]).toEqual([2, 3]);
+  });
+
+  it.each([
+    ['sphere', 'add'],
+    ['cube', 'paint'],
+  ] as const)('does not lock for %s %s', (shape, tool) => {
+    const s = brush(4, tool, shape);
+    s.beginStroke();
+    s.lockStrokePlane({ point: { x: 64.5, y: 2, z: 64.5 }, normal: UP });
+    expect(s.strokePlaneLocked).toBe(false);
+  });
+});

@@ -440,6 +440,37 @@ export class EditorSession {
     return point;
   }
 
+  /** Axis plane of the current cube stroke's first click. */
+  private strokePlane: { axis: 'x' | 'y' | 'z'; value: number; normal: Vec3 } | null = null;
+
+  /** Call after `beginStroke`: a cube Add/Carve drag then stays on the clicked face's plane. */
+  lockStrokePlane(hit: { point: Vec3; normal: Vec3 }): void {
+    if (this.shape !== 'cube' || (this.tool !== 'add' && this.tool !== 'carve')) return;
+    const axis = hit.normal.x !== 0 ? 'x' : hit.normal.y !== 0 ? 'y' : 'z';
+    this.strokePlane = { axis, value: hit.point[axis], normal: { ...hit.normal } };
+  }
+
+  get strokePlaneLocked(): boolean {
+    return this.strokePlane !== null;
+  }
+
+  /** Where a pointer ray meets the locked plane; null when it runs along it or points away. */
+  strokePlaneHit(origin: Vec3, dir: Vec3): { point: Vec3; normal: Vec3; voxel: Vec3 } | null {
+    const plane = this.strokePlane;
+    if (!plane || Math.abs(dir[plane.axis]) < 1e-6) return null;
+    const t = (plane.value - origin[plane.axis]) / dir[plane.axis];
+    if (t <= 0) return null;
+    const point = { x: origin.x + dir.x * t, y: origin.y + dir.y * t, z: origin.z + dir.z * t };
+    point[plane.axis] = plane.value;
+    const normal = { ...plane.normal };
+    const voxel = {
+      x: Math.floor(point.x - 0.5 * normal.x),
+      y: Math.floor(point.y - 0.5 * normal.y),
+      z: Math.floor(point.z - 0.5 * normal.z),
+    };
+    return { point, normal, voxel };
+  }
+
   /**
    * Centre of a cube of exactly Size blocks a side, lined up with the grid: flush on the clicked
    * face for Add, straight into it for Carve and Paint.
@@ -468,6 +499,7 @@ export class EditorSession {
     }
     this.strokeActive = true;
     this.strokeDeltas.clear();
+    this.strokePlane = null;
     this.lastDabCenter = null;
     this.strokeFlattenY = flattenY;
     this.raiseClock = 0;
@@ -706,6 +738,7 @@ export class EditorSession {
     this.strokeActive = false;
     this.lastDabCenter = null;
     this.strokeFlattenY = undefined;
+    this.strokePlane = null;
 
     const count = this.strokeDeltas.size;
     if (count === 0) {

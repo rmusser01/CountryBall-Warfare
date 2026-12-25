@@ -1238,6 +1238,12 @@ function bootstrap(): void {
       z: raycaster.ray.direction.z,
     };
 
+    // A cube drag stays on the plane of its first click and never falls back to the surface
+    if (editorSession.strokePlaneLocked) {
+      const planeHit = editorSession.strokePlaneHit(origin, dir);
+      return planeHit ? editableOrNull(planeHit) : null;
+    }
+
     // Locked horizontal plane while actively dragging Flatten
     if (editorSession.tool === 'flatten' && editorFlattenY !== null) {
       return intersectHorizontalPlane(origin, dir, editorFlattenY, editorSession.grid, true, maxDist);
@@ -3620,6 +3626,7 @@ function bootstrap(): void {
             } else {
               editorFlattenY = null;
               editorSession.beginStroke();
+              editorSession.lockStrokePlane(hit);
             }
             applyEditorDabAtHit(editorSession, hit, true);
             diorama.mesher.syncDirtyChunks(editorSession.grid);

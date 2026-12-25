@@ -1659,6 +1659,7 @@ export class SetupOverlay {
     }
     for (const [on, btn] of this.ropeAnchorsButtons) {
       btn.classList.toggle('active', on === this.ropeAnchors);
+      btn.disabled = isCustom; // a saved map plays as drawn
     }
 
     for (const [id, btn] of this.fortTemplateButtons) {

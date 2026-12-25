@@ -72,6 +72,13 @@ describe('a match on a saved side view map', () => {
     }
   });
 
+  it('plays as drawn with Rope Anchors on: the option only adds to generated strips', () => {
+    const drawn = new EditorSession({ mapSize: 'small', biome: 'temperate', view: 'side', starter: 'flat' });
+    const before = drawn.grid.rawData().slice();
+    const config = cfg({ seed: 'anchors', ropeAnchors: true });
+    expect(new MatchEngine(config, drawn.grid).grid.rawData()).toEqual(before);
+  });
+
   it('a CPU turn runs on it', () => {
     const e = new MatchEngine(cfg({}, true), saved());
     const planner = new CpuPlanner();

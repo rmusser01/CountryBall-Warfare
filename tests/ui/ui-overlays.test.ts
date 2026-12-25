@@ -402,6 +402,7 @@ describe('UI Overlays (Task 10)', () => {
         expect(onSelectCustomMap).toHaveBeenLastCalledWith('strip');
         const config = setup.getCurrentConfig();
         expect([config.gameMode, config.customMapId, config.mapSize]).toEqual(['side', 'strip', 'small']);
+        expect(parent.findAll((el) => el.dataset.ropeAnchors !== undefined).map((b) => b.disabled)).toEqual([true, true]);
 
         modeBtn('forts').click();
         expect(onSelectCustomMap).toHaveBeenLastCalledWith(null);

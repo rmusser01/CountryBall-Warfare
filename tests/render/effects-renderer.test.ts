@@ -1697,6 +1697,27 @@ describe('EffectsRenderer', () => {
       fx.dispose();
     });
 
+    it('in Side View the ring faces the viewer, wholly clear of the block face', () => {
+      const grid = new VoxelGrid(96, 64, 8, { strip: true });
+      for (let x = 0; x < 96; x++) {
+        for (let z = 0; z < 8; z++) for (let y = 0; y <= 14; y++) grid.set(x, y, z, VoxelMaterial.ROCK);
+      }
+      const engine = new MatchEngine(createTestConfig(), grid);
+      const active = engine.getActiveUnit()!;
+      active.pos = { x: 40, y: 22, z: 4 };
+      active.aimYaw = 0;
+      active.aimPitch = -Math.PI / 2; // straight down at the rock, whose top is y = 15
+      engine.phase = 'ACTING';
+      engine.selectedWeapon = 'rope';
+      const fx = new EffectsRenderer();
+      fx.syncEntities(engine, 0, false, null);
+      const ring = fx.group.getObjectByName('rope-ring')!;
+      expect(ring.visible).toBe(true);
+      expectAt(new THREE.Vector3(0, 0, 1).applyQuaternion(ring.quaternion), { x: 0, y: 0, z: 1 });
+      expectAt(ring.position, { x: 40, y: 15 + 0.53, z: 4 });
+      fx.dispose();
+    });
+
     it('a ball hidden in fog draws no rope', () => {
       const config = createTestConfig();
       config.fogOfWar = true;

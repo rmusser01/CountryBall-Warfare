@@ -1160,9 +1160,12 @@ export class EffectsRenderer {
     this.ropeRing.visible = hold !== null;
     if (!hold) return;
     const { point, normal } = hold;
-    // A little off the face, so it doesn't flicker against it.
-    this.ropeRing.position.set(point.x + normal.x * 0.1, point.y + normal.y * 0.1, point.z + normal.z * 0.1);
-    this.ropeRing.quaternion.setFromUnitVectors(Z_AXIS, this.tmpDir.set(normal.x, normal.y, normal.z));
+    // Side View sees a face edge-on: there the ring faces the viewer, its whole width off the face.
+    // Elsewhere it lies on the face, a little off it so it doesn't flicker against it.
+    const strip = engine.grid.strip;
+    const off = strip ? 0.45 + 0.08 : 0.1;
+    this.ropeRing.position.set(point.x + normal.x * off, point.y + normal.y * off, point.z + normal.z * off);
+    this.ropeRing.quaternion.setFromUnitVectors(Z_AXIS, strip ? Z_AXIS : this.tmpDir.set(normal.x, normal.y, normal.z));
   }
 
   private syncHazards(

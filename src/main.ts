@@ -59,6 +59,7 @@ import {
   getBoardPreset,
   type GameMode,
   getMapSizePreset,
+  STRIP_STYLE_LABELS,
   type BiomeId,
   type BridgeShape,
   type CustomSpawnPin,
@@ -846,6 +847,7 @@ function bootstrap(): void {
   const setEditorCreativeMode = (enabled: boolean): void => {
     if (!editorSession || appMode !== 'editor') return;
     if (editorCreativeFly === enabled) return;
+    if (enabled && editorSession.grid.strip) return; // a side view map is edited side on
 
     commitActiveEditorStroke();
     editorFastFly = false;
@@ -878,6 +880,14 @@ function bootstrap(): void {
 
   const recenterEditorCamera = (center: Vec3): void => {
     if (!editorSession) return;
+    const { grid } = editorSession;
+    if (grid.strip) {
+      hybridCamera.setSideBoard(grid.sizeX, grid.sizeY, grid.planeZ);
+      hybridCamera.setSideInset(0);
+      hybridCamera.recenter(center);
+      diorama.setFogForViewDistance(hybridCamera.getOrbitView().distance);
+      return;
+    }
     if (editorCreativeFly) {
       hybridCamera.setEditorFlyMode(false);
       hybridCamera.recenter(center);
@@ -1301,6 +1311,8 @@ function bootstrap(): void {
       z: raycaster.ray.direction.z,
     };
 
+    if (editorSession.grid.strip) return editorSession.planeHit(origin, dir);
+
     // A cube drag stays on the plane of its first click and never falls back to the surface
     if (editorSession.strokePlaneLocked) {
       const planeHit = editorSession.strokePlaneHit(origin, dir, maxDist);
@@ -1554,10 +1566,19 @@ function bootstrap(): void {
     }
   };
 
+  /** The board for the editor's map: a side view map has its own sizes and backdrop. */
+  const ensureEditorBoard = (s: EditorSession) =>
+    ensureBoardSize(s.mapSize, s.waterLevel, s.grid.strip ? 'side' : undefined);
+
   /** Rebuilds the board for the session's current size and recentres the camera. */
   const refreshEditorBoard = () => {
     const session = editorSession!;
-    const preset = ensureBoardSize(session.mapSize, session.waterLevel);
+    if (session.grid.strip) {
+      setEditorCreativeMode(false);
+      editorXrayEnabled = false;
+      diorama.fogTexture.setCutaway(false);
+    }
+    const preset = ensureEditorBoard(session);
     diorama.mesher.setBiome(session.biome);
     session.grid.markAllDirty();
     diorama.mesher.syncDirtyChunks(session.grid);
@@ -2276,7 +2297,7 @@ function bootstrap(): void {
     creativeHoldButton = null;
     creativeRepeatTimer = 0;
 
-    ensureBoardSize(activeEditor.mapSize, activeEditor.waterLevel);
+    ensureEditorBoard(activeEditor);
     diorama.mesher.setBiome(activeEditor.biome);
     activeEditor.grid.markAllDirty();
     diorama.mesher.syncDirtyChunks(activeEditor.grid);
@@ -3289,7 +3310,7 @@ function bootstrap(): void {
     onLoadFortTemplate: (template, teamCount) => {
       if (!editorSession) return;
       editorSession.loadFortTemplate(template, teamCount);
-      const preset = ensureBoardSize(editorSession.mapSize, editorSession.waterLevel);
+      const preset = ensureEditorBoard(editorSession);
       diorama.mesher.setBiome(editorSession.biome);
       editorSession.grid.markAllDirty();
       diorama.mesher.syncDirtyChunks(editorSession.grid);
@@ -3320,6 +3341,21 @@ function bootstrap(): void {
       if (!editorCreativeFly) recenterEditorCamera(editorHomeTarget());
       const summary = formatMapSummary(preset, countryMap);
       editorOverlay.showToast(`Rolled ${summary} (Ctrl+Z to undo)`);
+    },
+    onSelectView: (view) => {
+      if (!editorSession || (view === 'side') === editorSession.grid.strip) return;
+      commitActiveEditorStroke();
+      cancelEditorModes();
+      setEditorCreativeMode(false);
+      editorSession.setView(view, generateRandomSeed());
+      refreshEditorBoard();
+      editorOverlay.showToast(`New ${view === 'side' ? 'Side View' : '3D'} map (Ctrl+Z to undo)`);
+    },
+    onRollStrip: (style) => {
+      if (!editorSession) return;
+      editorSession.applyStripTemplate(style, generateRandomSeed());
+      refreshEditorBoard();
+      editorOverlay.showToast(`Rolled ${STRIP_STYLE_LABELS[style]} (Ctrl+Z to undo)`);
     },
     onRemoveSpawn: (spawnId) => {
       if (!editorSession) return;
@@ -3393,7 +3429,7 @@ function bootstrap(): void {
       setHiddenCustomFlags([]);
       const matchConfig: MatchConfig = {
         ...baseConfig,
-        gameMode: 'classic',
+        gameMode: editorSession.grid.strip ? 'side' : 'classic',
         biome: editorSession.biome,
         mapSize: editorSession.mapSize,
         customWaterLevel: editorSession.waterLevel,
@@ -4246,8 +4282,12 @@ function bootstrap(): void {
       const zoomScale = e.ctrlKey ? 0.28 : 0.06;
       const wheel = clamp(rawDelta * zoomScale, -16, 16);
       if (appMode === 'editor' && editorSession) {
-        const hit = raycastEditorCursor(e.clientX, e.clientY);
-        hybridCamera.zoomToward(Math.exp(wheel * 0.02), hit?.point ?? null);
+        if (editorSession.grid.strip) {
+          hybridCamera.zoom(wheel);
+        } else {
+          const hit = raycastEditorCursor(e.clientX, e.clientY);
+          hybridCamera.zoomToward(Math.exp(wheel * 0.02), hit?.point ?? null);
+        }
       } else {
         hybridCamera.zoom(wheel);
       }
@@ -4352,6 +4392,7 @@ function bootstrap(): void {
           pickEditorBlockUnderCrosshair();
           break;
         case 'xray':
+          if (editorSession.grid.strip) break;
           editorXrayEnabled = !editorXrayEnabled;
           if (!editorXrayEnabled) {
             diorama.fogTexture.setCutaway(false);
@@ -5277,7 +5318,7 @@ function bootstrap(): void {
           }
         }
 
-        if (!editorSculpting) {
+        if (!editorSculpting && !editorSession.grid.strip) {
           hybridCamera.followGround(editorSession.grid, editorSession.waterLevel, frameDt);
         }
         diorama.mesher.syncDirtyChunks(editorSession.grid);
@@ -5304,6 +5345,9 @@ function bootstrap(): void {
         editorHoverHit?.point,
       );
 
+      // Side on, the cursors are drawn on the front face, where the pointer is read
+      const { strip, sizeZ } = editorSession.grid;
+      const onFront = (p: Vec3 | null, z: number): Vec3 | null => (p && strip ? { ...p, z } : p);
       const useBlockCursor =
         !editorSession.mirrorPicking &&
         editorSession.singleBlock &&
@@ -5316,8 +5360,8 @@ function bootstrap(): void {
         );
         editorRenderer.updateBlockCursor(
           breakVoxel !== null || placeVoxel !== null,
-          breakVoxel,
-          placeVoxel,
+          onFront(breakVoxel, sizeZ - 1),
+          onFront(placeVoxel, sizeZ - 1),
           editorSession.material,
         );
       } else {
@@ -5332,7 +5376,7 @@ function bootstrap(): void {
             : null;
         editorRenderer.updateBrushCursor(
           brushPos !== null,
-          brushPos,
+          onFront(brushPos, sizeZ),
           editorSession.shape,
           editorSession.dabRadius,
           editorSession.tool,
@@ -5406,7 +5450,8 @@ function bootstrap(): void {
       let boxRange = sessionRef.boxPreview;
       if (boxRange) {
         const { min, max } = boxRange;
-        editorOverlay.setFortHoverHint(`${max.x - min.x + 1} × ${max.y - min.y + 1} × ${max.z - min.z + 1}`);
+        const across = `${max.x - min.x + 1} × ${max.y - min.y + 1}`;
+        editorOverlay.setFortHoverHint(strip ? across : `${across} × ${max.z - min.z + 1}`);
       } else if ((sessionRef.tool === 'box' || sessionRef.capturingObject) && !editorCreativeFly && !sessionRef.mirrorPicking && editorHoverHit) {
         boxRange = sessionRef.boxHover(editorHoverHit);
       }
@@ -5414,7 +5459,7 @@ function bootstrap(): void {
 
       const stampHit = sessionRef.tool === 'objects' && !sessionRef.mirrorPicking ? editorHoverHit : null;
       editorRenderer.updateObjectPreview(
-        stampHit ? sessionRef.stampShape : null,
+        stampHit ? sessionRef.placedShape : null,
         stampHit ? sessionRef.stampOrigin(stampHit) : null,
         sessionRef.biome,
       );

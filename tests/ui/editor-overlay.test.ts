@@ -85,6 +85,8 @@ function makeCallbacks(overrides: Partial<EditorOverlayCallbacks> = {}): EditorO
     onWaterCommit: vi.fn(),
     onApplyTemplate: vi.fn(),
     onRoll: vi.fn(),
+    onSelectView: vi.fn(),
+    onRollStrip: vi.fn(),
     onRemoveSpawn: vi.fn(),
     onUndo: vi.fn(),
     onRedo: vi.fn(),
@@ -140,6 +142,48 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     session.tool = 'add';
     overlay.sync(session, false, null);
     expect([group.style.display, shapeGroup.style.display, sizeGroup.style.display]).toEqual(['none', 'flex', 'flex']);
+    overlay.dispose();
+  });
+
+  it('offers 3D / Side View, and on a side view map strip styles in place of the 3D-only controls', () => {
+    const root = new FakeEl('DIV');
+    const onSelectView = vi.fn();
+    const onRollStrip = vi.fn();
+    const onRoll = vi.fn();
+    const overlay = new EditorOverlay(root as unknown as HTMLElement, makeCallbacks({ onSelectView, onRollStrip, onRoll }));
+    overlay.show();
+    const all = (pred: (e: FakeEl) => boolean) => findAll(root, pred);
+    const one = (cls: string) => all((e) => e.className.split(' ').includes(cls))[0];
+    const view = (id: string) => all((e) => e.dataset.editorView === id)[0];
+    const shown = (e: FakeEl) => e.style.display !== 'none';
+    const tool = (id: string) => all((e) => e.dataset.editorTool === id)[0];
+
+    const threeD = new EditorSession({ mapSize: 'small', biome: 'temperate' });
+    overlay.sync(threeD, false, null);
+    expect(view('3d').classList.contains('active')).toBe(true);
+    expect(shown(one('editor-strip-styles'))).toBe(false);
+    view('side').click();
+    expect(onSelectView).toHaveBeenCalledWith('side');
+
+    const side = new EditorSession({ mapSize: 'small', biome: 'temperate', view: 'side' });
+    side.tool = 'box';
+    overlay.sync(side, false, null);
+    expect(view('side').classList.contains('active')).toBe(true);
+    for (const id of ['tunnel', 'fort_keep', 'fort_slot', 'fort_bridge']) expect([id, shown(tool(id))]).toEqual([id, false]);
+    for (const cls of ['editor-fort-starter', 'editor-playtest-forts-btn', 'editor-fly-btn', 'editor-xray-section', 'editor-box-height'])
+      expect([cls, shown(one(cls))]).toEqual([cls, false]);
+    expect([shown(one('editor-box-hollow-btn')), shown(one('editor-strip-styles'))]).toEqual([true, true]);
+    expect(all((e) => e.dataset.editorMapSize === 'small')[0].title).toBe('Small (192)');
+
+    all((e) => e.dataset.editorStripStyle === 'cavern')[0].click();
+    one('editor-roll-btn').click();
+    expect(onRollStrip).toHaveBeenLastCalledWith('cavern');
+    one('editor-surprise-btn').click();
+    expect(onRollStrip).toHaveBeenLastCalledWith('random');
+    expect(onRoll).not.toHaveBeenCalled();
+
+    overlay.sync(threeD, false, null);
+    expect([shown(tool('tunnel')), shown(one('editor-fort-starter')), shown(one('editor-box-height'))]).toEqual([true, true, true]);
     overlay.dispose();
   });
 

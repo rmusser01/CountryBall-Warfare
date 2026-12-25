@@ -5,7 +5,7 @@ import { ROPE_REACH } from '../../src/sim/physics/RopePhysics';
 import { createRng } from '../../src/sim/voxel/Prng';
 import { addRopeAnchors, groundWithoutAnchor } from '../../src/sim/voxel/RopeAnchors';
 import { findSpawnPoints } from '../../src/sim/voxel/SpawnValidator';
-import { generateStrip, STRIP_SEA_MARGIN } from '../../src/sim/voxel/StripGenerator';
+import { drawStripTerrain, generateStrip, STRIP_SEA_MARGIN } from '../../src/sim/voxel/StripGenerator';
 import type { PlacedStructure } from '../../src/sim/voxel/Structures';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 import { cpuMs } from '../cpu-time';
@@ -40,16 +40,16 @@ function make(style: StripStyleId, size: MapSizeId, seed: string, ropeAnchors?: 
   const preset = getBoardPreset('side', size);
   const grid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ, { strip: true });
   const waterLevel = preset.initialWaterLevel;
-  const { structures } = generateStrip(grid, { seed, style, biome: 'temperate', waterLevel, ropeAnchors });
-  return { grid, structures, waterLevel, label: `${style} ${size} ${seed}` };
+  const opts = { seed, style, biome: 'temperate' as const, waterLevel };
+  const { structures } = generateStrip(grid, { ...opts, ropeAnchors });
+  const { plane } = drawStripTerrain(preset.sizeX, preset.sizeY, opts);
+  const isLand = (x: number, y: number) => plane[y * preset.sizeX + x] !== 0;
+  return { grid, structures, isLand, waterLevel, label: `${style} ${size} ${seed}` };
 }
 
 let cache: ReturnType<typeof make>[] | undefined;
 const anchored = () =>
-  (cache ??= [
-    ...STYLES.flatMap((style) => SIZES.flatMap((size) => SEEDS.map((seed) => make(style, size, seed, true)))),
-    make('cavern', 'medium', 's17', true), // random rocks alone leave a spot here
-  ]);
+  (cache ??= STYLES.flatMap((style) => SIZES.flatMap((size) => SEEDS.map((seed) => make(style, size, seed, true)))));
 
 /** 4 clear rows beneath the rock, and nothing solid beside it or on top. */
 function expectClearAround(grid: VoxelGrid, r: PlacedStructure, label: string): void {
@@ -74,8 +74,9 @@ describe('groundWithoutAnchor on a hand-made strip', () => {
   function fill(g: VoxelGrid, x0: number, x1: number, y0: number, y1: number): void {
     for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) g.set(x, y, 4, VoxelMaterial.ROCK);
   }
-  const listed = (g: VoxelGrid, x: number, y = GROUND, structures: PlacedStructure[] = []) =>
-    groundWithoutAnchor(g, WATER, structures).some((s) => s.x === x && s.y === y);
+  const everything = () => true;
+  const listed = (g: VoxelGrid, x: number, y = GROUND, isLand: (x: number, y: number) => boolean = everything) =>
+    groundWithoutAnchor(g, WATER, isLand).some((s) => s.x === x && s.y === y);
 
   it('lists open ground, and not ground with a block overhead', () => {
     const g = flat();
@@ -110,13 +111,21 @@ describe('groundWithoutAnchor on a hand-made strip', () => {
     expect(listed(mouth, 45)).toBe(true);
   });
 
-  it('skips structures, the sea margins, water and ground near the top', () => {
+  it('counts the land under a structure, and not the top of the structure', () => {
     const g = flat();
-    expect(listed(g, 70, GROUND, [{ kind: 'girder', x0: 69, y0: GROUND - 1, width: 3, height: 1 }])).toBe(false);
+    fill(g, 40, 40, GROUND, GROUND + 2); // a post
+    fill(g, 40, 45, GROUND + 2, GROUND + 2); // with an arm, too low and short to hold a rope from below
+    const isLand = (_x: number, y: number) => y < GROUND;
+    expect(listed(g, 45, GROUND, isLand)).toBe(true);
+    expect(listed(g, 43, GROUND + 3, isLand)).toBe(false);
+  });
+
+  it('skips the sea margins, water and ground near the top', () => {
+    const g = flat();
     expect(listed(g, STRIP_SEA_MARGIN - 1)).toBe(false);
     expect(listed(g, STRIP_SEA_MARGIN)).toBe(true);
     expect(listed(g, 96 - STRIP_SEA_MARGIN)).toBe(false);
-    expect(groundWithoutAnchor(g, GROUND + 1, [])).toEqual([]);
+    expect(groundWithoutAnchor(g, GROUND + 1, everything)).toEqual([]);
     fill(g, 30, 30, GROUND, 42); // top at row 43: 21 below the top of the map
     fill(g, 80, 80, GROUND, 43); // top at row 44: 20 below
     expect(listed(g, 30, 43)).toBe(true);
@@ -136,7 +145,7 @@ describe('rope anchors', () => {
   });
 
   it('with anchors on, no walkable ground is out of reach', () => {
-    for (const c of anchored()) expect(groundWithoutAnchor(c.grid, c.waterLevel, c.structures), c.label).toEqual([]);
+    for (const c of anchored()) expect(groundWithoutAnchor(c.grid, c.waterLevel, c.isLand), c.label).toEqual([]);
   });
 
   it('the same seed gives the same map', () => {
@@ -162,6 +171,8 @@ describe('rope anchors', () => {
         expect(r.width, c.label).toBeGreaterThanOrEqual(5);
         expect(r.width, c.label).toBeLessThanOrEqual(7);
         for (let x = r.x0; x < r.x0 + r.width; x++) columns.add(x);
+        expect(r.x0, c.label).toBeGreaterThanOrEqual(0);
+        expect(r.x0 + r.width, c.label).toBeLessThanOrEqual(c.grid.sizeX);
         // The top 3 rows of the map stay empty.
         expect(r.y0 + r.height, c.label).toBeLessThanOrEqual(c.grid.sizeY - 3);
         expectClearAround(c.grid, r, c.label);
@@ -184,11 +195,38 @@ describe('rope anchors', () => {
     expect(total).toBeGreaterThan(0);
   });
 
+  /** A map with anchors on, and the rocks they added. */
+  const withRocks = (style: StripStyleId, size: MapSizeId, seed: string) => {
+    const on = make(style, size, seed, true);
+    const rocks = on.structures.slice(make(style, size, seed).structures.length);
+    expect(rocks.length, on.label).toBeGreaterThan(0);
+    const overSea = rocks.filter((r) => r.x0 < STRIP_SEA_MARGIN || r.x0 + r.width > on.grid.sizeX - STRIP_SEA_MARGIN);
+    return { ...on, rocks, overSea };
+  };
+
+  it('hangs a rock over the sea where nothing over land can serve', () => {
+    // Land at the left end of this map has nothing else in reach.
+    const { overSea } = withRocks('spires', 'small', 'anchor-0');
+    expect(overSea.length).toBeGreaterThan(0);
+    for (const r of overSea) expect(r.x0).toBeGreaterThanOrEqual(0);
+  });
+
+  it('keeps the sea clear where a rock over land can serve', () => {
+    // On the first map a random try, and on the second the fallback scan, would reach over the sea if allowed to.
+    expect(withRocks('spires', 'small', 's0').overSea).toEqual([]);
+    expect(withRocks('cavern', 'medium', 's1').overSea).toEqual([]);
+  });
+
+  it('judges the fallback rock by the real rays, not by its centre', () => {
+    // On this map a spot is only held by a rock whose centre no rope from there would meet.
+    const on = withRocks('spires', 'large', 's69');
+    expect(groundWithoutAnchor(on.grid, on.waterLevel, on.isLand)).toEqual([]);
+  });
+
   it('never puts a later rock close under an earlier one', () => {
     // On this map the best rock for a later spot would sit right under one already placed.
-    const on = make('cavern', 'medium', 's60', true);
-    const rocks = on.structures.slice(make('cavern', 'medium', 's60').structures.length);
-    for (const r of rocks) expectClearAround(on.grid, r, on.label);
+    const on = withRocks('construction', 'small', 's1');
+    for (const r of on.rocks) expectClearAround(on.grid, r, on.label);
   });
 
   it('stops at the cover limit, even when a wider rock would fit', () => {
@@ -196,7 +234,7 @@ describe('rope anchors', () => {
     for (let seed = 0; seed < 20; seed++) {
       const grid = new VoxelGrid(34, 64, 8, { strip: true });
       for (let x = 0; x < 34; x++) for (let y = 0; y < 10; y++) grid.set(x, y, 4, VoxelMaterial.ROCK);
-      const rocks = addRopeAnchors(grid, createRng(seed), 4, []);
+      const rocks = addRopeAnchors(grid, createRng(seed), 4, (_x, y) => y < 10);
       const columns = new Set(rocks.flatMap((r) => Array.from({ length: r.width }, (_, i) => r.x0 + i)));
       expect(rocks.length, `seed ${seed}`).toBeGreaterThan(0);
       expect(columns.size, `seed ${seed}`).toBeLessThanOrEqual(6);

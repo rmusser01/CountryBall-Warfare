@@ -2,7 +2,7 @@
  * The "Rope Anchors" setting for Side View strips: adds small floating rocks until every stretch of
  * walkable ground has a block to rope to.
  */
-import { UNIT_COLLISION_RADIUS, type Vec3 } from '../game/Types';
+import { UNIT_COLLISION_RADIUS, VoxelMaterial, type Vec3 } from '../game/Types';
 import type { Rng } from '../game/HazardSystem';
 import { ROPE_REACH } from '../physics/RopePhysics';
 import { raycastVoxels } from '../physics/VoxelRaycast';
@@ -23,7 +23,7 @@ const MAX_ROCK_WIDTH = 7;
 const MAX_COVER = 0.2;
 /** Random rocks tried for a spot, `up` rows above it and at most `aside` columns to either side. */
 const RANDOM = { tries: 60, minUp: 10, maxUp: 24, aside: 14, clearBelow: 8 };
-/** The fallback: every position in a wider box, with the smallest rock. */
+/** The fallback: every position in a wider box, sea margins included, with the smallest rock. */
 const SCAN = { minUp: 4, maxUp: 24, aside: 22, clearBelow: 4 };
 
 /** A walkable place: column `x`, with its ground's top at height `y`. */
@@ -62,16 +62,17 @@ function isOutOfReach(grid: VoxelGrid, spot: Spot): boolean {
   return anyFree;
 }
 
-/** Dry walkable ground between the sea margins that has no block to rope to. Structures' cells are exempt. */
-export function groundWithoutAnchor(grid: VoxelGrid, waterLevel: number, structures: readonly PlacedStructure[]): Spot[] {
+/** Whether the block at `(x, y)` is the map's own land, not part of a structure or an added rock. */
+type IsLand = (x: number, y: number) => boolean;
+
+/** Dry walkable land between the sea margins that has no block to rope to. The tops of everything else are exempt. */
+export function groundWithoutAnchor(grid: VoxelGrid, waterLevel: number, isLand: IsLand): Spot[] {
   const z = Math.floor(grid.planeZ);
-  const onStructure = (x: number, y: number) =>
-    structures.some((s) => x >= s.x0 && x < s.x0 + s.width && y >= s.y0 && y < s.y0 + s.height);
   const out: Spot[] = [];
   for (let x = STRIP_SEA_MARGIN; x < grid.sizeX - STRIP_SEA_MARGIN; x++)
     for (let y = Math.max(1, Math.ceil(waterLevel)); y < grid.sizeY - EXEMPT_ROWS_BELOW_TOP; y++) {
       const walkable = grid.isSolid(x, y - 1, z) && !grid.isSolid(x, y, z) && !grid.isSolid(x, y + 1, z);
-      if (walkable && !onStructure(x, y - 1) && isOutOfReach(grid, { x, y })) out.push({ x, y });
+      if (walkable && isLand(x, y - 1) && isOutOfReach(grid, { x, y })) out.push({ x, y });
     }
   return out;
 }
@@ -87,13 +88,13 @@ function serves(grid: VoxelGrid, { profile, x0, y0 }: Rock, spot: Spot): boolean
 
 /**
  * Adds floating rocks (5 to 7 wide) until no ground is left out of reach, or nothing more fits.
- * Returns them; the caller's `structures` are not changed.
+ * Returns them.
  */
 export function addRopeAnchors(
   grid: VoxelGrid,
   rng: Rng,
   waterLevel: number,
-  structures: readonly PlacedStructure[],
+  isLand: IsLand,
 ): PlacedStructure[] {
   const z = Math.floor(grid.planeZ);
   const rocks: PlacedStructure[] = [];
@@ -101,9 +102,12 @@ export function addRopeAnchors(
   const maxCovered = Math.floor(grid.sizeX * MAX_COVER);
   const randomInt = (lo: number, hi: number) => lo + Math.floor(rng() * (hi - lo + 1));
 
-  /** Inside the margins and under the top rows, touching nothing, and within the cover limit. */
+  const betweenMargins = ({ profile, x0 }: Rock) =>
+    x0 >= STRIP_SEA_MARGIN && x0 + profile.width <= grid.sizeX - STRIP_SEA_MARGIN;
+
+  /** On the map and under the top rows, touching nothing, and within the cover limit. */
   const fits = ({ profile: { width, height }, x0, y0 }: Rock, clearBelow: number): boolean => {
-    if (x0 < STRIP_SEA_MARGIN || x0 + width > grid.sizeX - STRIP_SEA_MARGIN) return false;
+    if (x0 < 0 || x0 + width > grid.sizeX) return false;
     if (y0 + height > grid.sizeY - EMPTY_TOP_ROWS) return false;
     let newColumns = 0;
     for (let x = x0; x < x0 + width; x++) if (!covered.has(x)) newColumns++;
@@ -124,25 +128,43 @@ export function addRopeAnchors(
       const profile = floatingProfile(rng, randomInt(MIN_ROCK_WIDTH, MAX_ROCK_WIDTH));
       const x0 = target.x + randomInt(-RANDOM.aside, RANDOM.aside) - Math.floor(profile.width / 2);
       const rock = { profile, x0, y0: target.y + randomInt(RANDOM.minUp, RANDOM.maxUp) };
-      if (!fits(rock, RANDOM.clearBelow) || !serves(grid, rock, target)) continue;
+      if (!betweenMargins(rock) || !fits(rock, RANDOM.clearBelow) || !serves(grid, rock, target)) continue;
       const count = pending.filter((s) => serves(grid, rock, s)).length;
       if (count > bestCount) [best, bestCount] = [rock, count];
     }
     return best;
   };
 
-  /** The lowest, leftmost position where the smallest rock fits and serves `target`. */
+  /** Whether the rock, once there, would give `spot` a hold by the real rays. Leaves the grid as it was. */
+  const wouldHold = ({ profile, x0, y0 }: Rock, spot: Spot): boolean => {
+    stampProfile(grid, profile, x0, y0);
+    const holds = !isOutOfReach(grid, spot);
+    // `fits` saw only air there, so clearing the profile's cells restores the grid.
+    for (let y = 0; y < profile.height; y++)
+      for (let x = 0; x < profile.width; x++)
+        if (profile.cells[y * profile.width + x]) grid.set(x0 + x, y0 + y, z, VoxelMaterial.AIR);
+    return holds;
+  };
+
+  /**
+   * The lowest, leftmost position where the smallest rock fits and holds `target`, between the margins if any does.
+   * Only then over a sea margin: land at the ends of the strip has nothing else in reach.
+   */
   const scannedRock = (target: Spot): Rock | undefined => {
     const profile = floatingProfile(rng, MIN_ROCK_WIDTH);
+    let overSea: Rock | undefined;
     for (let up = SCAN.minUp; up <= SCAN.maxUp; up++)
       for (let aside = -SCAN.aside; aside <= SCAN.aside; aside++) {
         const rock = { profile, x0: target.x + aside - Math.floor(profile.width / 2), y0: target.y + up };
-        if (fits(rock, SCAN.clearBelow) && serves(grid, rock, target)) return rock;
+        const overLand = betweenMargins(rock);
+        if ((!overLand && overSea) || !fits(rock, SCAN.clearBelow) || !wouldHold(rock, target)) continue;
+        if (overLand) return rock;
+        overSea = rock;
       }
-    return undefined;
+    return overSea;
   };
 
-  let pending = groundWithoutAnchor(grid, waterLevel, structures);
+  let pending = groundWithoutAnchor(grid, waterLevel, isLand);
   while (pending.length > 0) {
     const rock = randomRock(pending[0], pending) ?? scannedRock(pending[0]);
     if (!rock) {

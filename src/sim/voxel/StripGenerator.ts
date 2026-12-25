@@ -135,7 +135,7 @@ export function generateStrip(grid: VoxelGrid, opts: StripOptions): { structures
   if (opts.ropeAnchors) {
     // Its own random stream, drawn after everything else: with the setting off, maps are as they were.
     const anchorRng = createRng(`${opts.seed}:rope-anchors:${style}`);
-    structures = [...structures, ...addRopeAnchors(grid, anchorRng, water, structures)];
+    structures = [...structures, ...addRopeAnchors(grid, anchorRng, water, (x, y) => plane[y * W + x] !== 0)];
   }
   grid.markAllDirty();
   return { structures };

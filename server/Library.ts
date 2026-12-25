@@ -96,6 +96,7 @@ function validLibraryData(kind: LibraryKind, data: unknown): boolean {
     [m.name, m.mapSize, m.biome].every((v) => typeof v === 'string') &&
     // The lobby map list reads MAP_SIZE_PRESETS[mapSize].label, so an unknown size would break it.
     Object.prototype.hasOwnProperty.call(MAP_SIZE_PRESETS, m.mapSize as string) &&
+    (m.view === undefined || m.view === 'side') &&
     [m.waterLevel, m.updatedAt].every((v) => typeof v === 'number') &&
     Array.isArray(m.spawns) &&
     (m.fortSlots === undefined || Array.isArray(m.fortSlots))

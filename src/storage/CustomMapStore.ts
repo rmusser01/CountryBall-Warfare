@@ -19,6 +19,8 @@ export interface CustomMapMeta {
   id: string;
   name: string;
   mapSize: MapSizeId;
+  /** Set for side view maps. */
+  view?: 'side';
   biome: BiomeId;
   waterLevel: number;
   spawnCount: number;
@@ -74,6 +76,7 @@ function extractMeta(map: CustomMapData): CustomMapMeta {
     id: map.id,
     name: map.name,
     mapSize: map.mapSize,
+    ...(map.view ? { view: map.view } : {}),
     biome: map.biome,
     waterLevel: map.waterLevel,
     spawnCount: map.spawns.length,
@@ -91,6 +94,7 @@ function isValidMeta(raw: unknown): raw is CustomMapMeta {
     typeof obj.name === 'string' &&
     typeof obj.mapSize === 'string' &&
     Object.prototype.hasOwnProperty.call(MAP_SIZE_PRESETS, obj.mapSize) &&
+    (obj.view === undefined || obj.view === 'side') &&
     typeof obj.biome === 'string' &&
     VALID_BIOMES.has(obj.biome) &&
     typeof obj.waterLevel === 'number' &&

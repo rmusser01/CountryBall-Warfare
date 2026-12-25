@@ -33,7 +33,7 @@ import { CountryballMesh } from './render/CountryballMesh';
 import { createCountryPreview } from './render/CountryPreview';
 import { DioramaScene } from './render/DioramaScene';
 import { EditorRenderer } from './render/EditorRenderer';
-import { EffectsRenderer } from './render/EffectsRenderer';
+import { EffectsRenderer, ropeRingHold } from './render/EffectsRenderer';
 import { getFlagPalette } from './render/FlagCanvas';
 import { FortRenderer } from './render/FortRenderer';
 import { DEATH_EYES_SECONDS, GraveField, type GraveLook } from './render/GraveField';
@@ -4914,7 +4914,12 @@ function bootstrap(): void {
       }
 
       hybridCamera.setFreeTarget(isAwaitingPick());
-      if (hybridCamera.mode === 'side') hybridCamera.setSideInset(matchHud.leftPanelShare());
+      if (hybridCamera.mode === 'side') {
+        hybridCamera.setSideInset(matchHud.leftPanelShare());
+        // the rope's anchor while hanging, else the hold the ring marks
+        const hung = isHanging(view) && view.activeTool?.kind === 'rope' ? view.activeTool.pivots[0] : null;
+        hybridCamera.setRopePoint(hung ?? ropeRingHold(view)?.point ?? null);
+      }
       const { activeUnitOpacity, hideActiveIndicators, fpsActive } = hybridCamera.update(
         diorama.camera,
         view,

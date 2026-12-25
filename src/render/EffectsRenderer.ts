@@ -111,6 +111,18 @@ function getAimDirection(yaw: number, pitch: number): Vec3 {
   };
 }
 
+/** Where the rope's ring shows: the hold under the aim of the local player now choosing a rope, else null. */
+export function ropeRingHold(engine: MatchView): { point: Vec3; normal: Vec3 } | null {
+  const active = engine.getActiveUnit();
+  return active?.alive &&
+    engine.phase === 'ACTING' &&
+    engine.isLocalPlayerControllingTurn() &&
+    engine.selectedWeapon === 'rope' &&
+    engine.ropeLatchesLeft > 0
+    ? findRopeHold(engine.grid, active)
+    : null;
+}
+
 /**
  * Renders world gameplay entities (projectiles, mines, parachuting crates),
  * 3D aim arrow + gravity launch-tangent dots, surface-projected Airstrike preview,
@@ -1149,14 +1161,7 @@ export class EffectsRenderer {
       }
     }
 
-    const hold =
-      seen &&
-      engine.phase === 'ACTING' &&
-      engine.isLocalPlayerControllingTurn() &&
-      engine.selectedWeapon === 'rope' &&
-      engine.ropeLatchesLeft > 0
-        ? findRopeHold(engine.grid, active)
-        : null;
+    const hold = seen ? ropeRingHold(engine) : null;
     this.ropeRing.visible = hold !== null;
     if (!hold) return;
     const { point, normal } = hold;

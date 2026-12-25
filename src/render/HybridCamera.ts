@@ -100,6 +100,12 @@ const SIDE_KEEP_IN_FRAME = 0.7; // the followed point never lags past this share
 const SIDE_SHOT_FIT = 1.2; // zoom out until a shot is at most this many half-heights above the ground under it
 const SIDE_PAN_SENSITIVITY = 0.0005;
 const SIDE_ZOOM_RATE = 0.02;
+// Where the ball and the rope's point are brought to, as shares of the view's half-extent from its centre:
+// just inside the part clear of the timer above (0.65), the weapon bar below (0.6) and the sides (0.85).
+const SIDE_ROPE_TOP = 0.62;
+const SIDE_ROPE_BOTTOM = 0.57;
+const SIDE_ROPE_SIDE = 0.82;
+const SIDE_ROPE_RATE = 5;
 
 // world units the ball must move from where it stood at the pan to re-engage follow
 const FOLLOW_REENGAGE_DIST = 0.25;
@@ -112,6 +118,16 @@ function clamp(v: number, lo: number, hi: number): number {
 /** Keeps a view centred at `v`, `half` wide each way, inside [lo, hi]; centres it when the view is wider. */
 function clampView(v: number, lo: number, hi: number, half: number): number {
   return hi - lo <= 2 * half ? (lo + hi) * 0.5 : clamp(v, lo + half, hi - half);
+}
+
+/**
+ * The view centre nearest `v` with both `ball` and `point` no further than `below` under it and `above`
+ * over it (along either axis). When both can't fit, the ball stays in and the view leans to the point.
+ */
+function fitBoth(v: number, ball: number, point: number, below: number, above: number): number {
+  const lo = Math.max(ball, point) - above;
+  const hi = Math.min(ball, point) + below;
+  return lo <= hi ? clamp(v, lo, hi) : clamp(point, ball - above, ball + below);
 }
 
 function wrapAngle(a: number): number {
@@ -162,6 +178,10 @@ export class HybridCamera {
   private sideMinDistance = MIN_DISTANCE;
   private sideMaxDistance = DEFAULT_MAX_DISTANCE;
   private sideInset = 0;
+  /** Side View: the rope's anchor or ring, and what showing it adds to the player's own zoom and view. */
+  private ropePoint: Vec3 | null = null;
+  private sideWiden = 0;
+  private sideShift = { x: 0, y: 0 };
 
   private lastActiveUnitId: string | null = null;
   private lastPhase: TurnPhase | null = null;
@@ -237,6 +257,9 @@ export class HybridCamera {
     this.cameraForwardYaw = Math.PI;
     this.distance = SIDE_DEFAULT_DISTANCE;
     this.preBarrageDistance = null;
+    this.ropePoint = null;
+    this.sideWiden = 0;
+    this.sideShift = { x: 0, y: 0 };
     this.target = { x: sizeX * 0.5, y: clamp(this.target.y, 2, sizeY), z: planeZ };
     this.setSideAspect(16 / 9);
   }
@@ -244,6 +267,11 @@ export class HybridCamera {
   /** Share of the screen's left edge a panel covers: the zoomed-out strip is fitted beside it. */
   setSideInset(share: number): void {
     this.sideInset = clamp(share || 0, 0, 0.4);
+  }
+
+  /** Side View: a point to keep on screen with your ball (the rope's anchor or ring), or null. */
+  setRopePoint(point: Vec3 | null): void {
+    this.ropePoint = point;
   }
 
   /** Side zoom limits for a screen shape: ~24 blocks across zoomed in, both strip ends (sea included) zoomed out. */
@@ -1102,17 +1130,64 @@ export class HybridCamera {
         this.target.y = clamp(this.target.y, focus.y - keepY, focus.y + keepY);
       }
     }
-    const left = -SIDE_EDGE_MARGIN - this.sideInset * 2 * halfW;
-    this.target.x = clampView(this.target.x, left, this.boardSizeX + SIDE_EDGE_MARGIN, halfW);
-    this.target.y = clampView(this.target.y, SIDE_VIEW_FLOOR, this.boardSizeY + SIDE_VIEW_HEADROOM, halfH);
+    const held = this.clampSideView(this.target.x, this.target.y, this.distance, camera.aspect);
+    this.target.x = held.x;
+    this.target.y = held.y;
     this.target.z = this.sidePlaneZ;
 
+    // The rope: widen and shift just enough to show its point with your ball, leaving `target` and `distance` alone.
+    let widen = 0;
+    let shiftX = 0;
+    let shiftY = 0;
+    const point = this.ropePoint;
+    if (point && focus && !isActionPhase && !engine?.getControlledCritter()) {
+      // the ball and the point are on the mid-plane, `distance` from the camera
+      const inset = 2 * this.sideInset;
+      const need =
+        Math.max(
+          Math.abs(point.y - focus.y) / (SIDE_ROPE_TOP + SIDE_ROPE_BOTTOM),
+          Math.abs(point.x - focus.x) / ((2 * SIDE_ROPE_SIDE - inset) * camera.aspect),
+        ) / SIDE_HALF_TAN;
+      widen = clamp(need - this.distance, 0, this.sideMaxDistance - this.distance);
+      // aim at where the zoom is heading, so zoom and shift arrive together
+      const d = this.distance + widen;
+      const h = d * SIDE_HALF_TAN;
+      const w = h * camera.aspect;
+      const base = this.clampSideView(held.x, held.y, d, camera.aspect);
+      const goal = this.clampSideView(
+        fitBoth(base.x, focus.x, point.x, (SIDE_ROPE_SIDE - inset) * w, SIDE_ROPE_SIDE * w),
+        fitBoth(base.y, focus.y, point.y, SIDE_ROPE_BOTTOM * h, SIDE_ROPE_TOP * h),
+        d,
+        camera.aspect,
+      );
+      shiftX = goal.x - held.x;
+      shiftY = goal.y - held.y;
+    }
+    const ease = 1 - Math.exp(-SIDE_ROPE_RATE * dt);
+    this.sideWiden += (widen - this.sideWiden) * ease;
+    this.sideWiden = Math.min(this.sideWiden, this.sideMaxDistance - this.distance);
+    this.sideShift.x += (shiftX - this.sideShift.x) * ease;
+    this.sideShift.y += (shiftY - this.sideShift.y) * ease;
+    const distance = this.distance + this.sideWiden;
+    const view = this.clampSideView(held.x + this.sideShift.x, held.y + this.sideShift.y, distance, camera.aspect);
+
     // shake translates the whole view, so it never tilts off −z
-    const x = this.target.x + shakeX;
-    const y = this.target.y + shakeY;
-    camera.position.set(x, y, this.sidePlaneZ + this.distance);
+    const x = view.x + shakeX;
+    const y = view.y + shakeY;
+    camera.position.set(x, y, this.sidePlaneZ + distance);
     camera.lookAt(x, y, this.sidePlaneZ);
     return { activeUnitOpacity: 1.0, hideActiveIndicators: false, fpsActive: false };
+  }
+
+  /** A view centre held inside the strip, for a camera `distance` from its mid-plane. */
+  private clampSideView(x: number, y: number, distance: number, aspect: number): { x: number; y: number } {
+    const halfH = (distance - this.sidePlaneZ) * SIDE_HALF_TAN;
+    const halfW = halfH * aspect;
+    const left = -SIDE_EDGE_MARGIN - this.sideInset * 2 * halfW;
+    return {
+      x: clampView(x, left, this.boardSizeX + SIDE_EDGE_MARGIN, halfW),
+      y: clampView(y, SIDE_VIEW_FLOOR, this.boardSizeY + SIDE_VIEW_HEADROOM, halfH),
+    };
   }
 
   private sideIdleFocus(engine: MatchView): Vec3 | null {

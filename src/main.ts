@@ -6,7 +6,7 @@ import { aimKeys, mapSideViewKeys, clickToPlane, sideTeleportTarget } from './ui
 import { createTurnAlert } from './ui/turnAlert';
 import { fastForwardFactor } from './ui/fastForward';
 import { spendDirectionKeys } from './ui/spentKeys';
-import { JumpTaps, pointingDelta, reelInput, reelKeys } from './ui/ropeKeys';
+import { JumpTaps, pointingDelta, reelInput, releaseSpentKeys } from './ui/ropeKeys';
 import {
   edgePanInput,
   isAwaitingTarget,
@@ -4607,7 +4607,7 @@ function bootstrap(): void {
     const tool = view.isLocalPlayerControllingTurn() ? (view.activeTool?.kind ?? null) : null;
     if (prevOwnTool === 'blowtorch' && tool !== 'blowtorch') spendDirectionKeys(heldKeys, spentKeys);
     if (prevOwnTool === 'rope' && tool !== 'rope') {
-      spendDirectionKeys(heldKeys, spentKeys, reelKeys(Boolean(view.grid.strip)));
+      spendDirectionKeys(heldKeys, spentKeys, releaseSpentKeys(Boolean(view.grid.strip)));
     }
     prevOwnTool = tool;
   };

@@ -26,6 +26,11 @@ export function reelKeys(side: boolean): readonly string[] {
   return side ? ['ArrowUp', 'ArrowDown', 'KeyW', 'KeyS'] : ['ArrowUp', 'ArrowDown'];
 }
 
+/** The held keys that go inert when the rope lets go. In Side View ←/→ swing on the rope but look around off it. */
+export function releaseSpentKeys(side: boolean): readonly string[] {
+  return side ? [...reelKeys(true), 'ArrowLeft', 'ArrowRight'] : reelKeys(false);
+}
+
 /** +1 reels in, -1 pays out. */
 export function reelInput(held: ReadonlySet<string>, side: boolean): -1 | 0 | 1 {
   const has = (...codes: string[]): number =>

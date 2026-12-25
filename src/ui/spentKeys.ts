@@ -2,8 +2,8 @@ const DIRECTION_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 
 
 /**
  * Moves held direction keys into `spent`, where they do nothing until released. Used when a
- * blowtorch burn ends, so a key held to steer it doesn't walk the ball off a ledge, and for the
- * reel keys when the rope lets go, so they don't start tilting the aim.
+ * blowtorch burn ends, so a key held to steer it doesn't walk the ball off a ledge, and when the
+ * rope lets go (see releaseSpentKeys), so held keys don't start tilting the aim or moving the view.
  */
 export function spendDirectionKeys(
   held: Set<string>,

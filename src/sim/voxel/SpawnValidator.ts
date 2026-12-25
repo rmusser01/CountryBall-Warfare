@@ -109,6 +109,7 @@ function stripCandidates(grid: VoxelGrid, minX: number, maxX: number, waterLevel
   const sky = skyAir(grid, z);
   const out: SpawnCandidate[] = [];
   for (let x = minX; x <= maxX; x++) {
+    if (grid.structureColumns?.[z * grid.sizeX + x]) continue;
     for (let y = waterLevel + 2; y <= grid.sizeY - 8; y++) {
       if (!grid.isSolid(x - 1, y, z) || !grid.isSolid(x, y, z) || !grid.isSolid(x + 1, y, z)) continue;
       if (sky[(y + 1) * grid.sizeX + x] === 0) continue;

@@ -1,6 +1,7 @@
 import type { BiomeId, StripStyleChoice, StripStyleId } from '../game/Types';
 import { pickVoxelMaterial } from './IslandGenerator';
 import { createNoise2D, createRng } from './Prng';
+import { addRopeAnchors } from './RopeAnchors';
 import { placeStructures, type PlacedStructure, type StructureKind } from './Structures';
 import type { VoxelGrid } from './VoxelGrid';
 
@@ -31,6 +32,8 @@ interface StripOptions {
   style: StripStyleId;
   biome: BiomeId;
   waterLevel: number;
+  /** Adds floating rocks so that every stretch of walkable ground has something to rope to. */
+  ropeAnchors?: boolean;
 }
 
 /** The terrain alone (land, caves, biome materials) as an x–y plane `[y * W + x]`, plus the land top per column. */
@@ -98,7 +101,7 @@ export function drawStripTerrain(W: number, H: number, opts: StripOptions): { pl
   return { plane, top };
 }
 
-/** Fills a Side View strip: a land profile over the sea, caves, biome materials, then structures. */
+/** Fills a Side View strip: a land profile over the sea, caves, biome materials, then structures (and rope anchors if asked). */
 export function generateStrip(grid: VoxelGrid, opts: StripOptions): { structures: PlacedStructure[] } {
   if (!grid.strip) throw new Error('generateStrip needs a strip grid');
   const { sizeX: W, sizeY: H, sizeZ: D } = grid;
@@ -128,6 +131,11 @@ export function generateStrip(grid: VoxelGrid, opts: StripOptions): { structures
         [W - STRIP_SEA_MARGIN, W - 1],
       ],
     });
+  }
+  if (opts.ropeAnchors) {
+    // Its own random stream, drawn after everything else: with the setting off, maps are as they were.
+    const anchorRng = createRng(`${opts.seed}:rope-anchors:${style}`);
+    structures = [...structures, ...addRopeAnchors(grid, anchorRng, water, (x, y) => plane[y * W + x] !== 0)];
   }
   grid.markAllDirty();
   return { structures };

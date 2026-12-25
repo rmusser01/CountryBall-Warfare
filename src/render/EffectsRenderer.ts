@@ -17,6 +17,7 @@ import {
 import { WEAPONS } from '../sim/game/Weapons';
 import { GAS_CLOUD_TURN_ENDS, GAS_CLOUD_VERTICAL_SCALE } from '../sim/game/HazardSystem';
 import { GRAVITY } from '../sim/physics/PhysicsStepper';
+import { findRopeHold, ROPE_MAX_PIVOTS } from '../sim/physics/RopePhysics';
 import { raycastVoxels } from '../sim/physics/VoxelRaycast';
 import type { VoxelGrid } from '../sim/voxel/VoxelGrid';
 import { GHOST_SECONDS } from './GraveField';
@@ -34,6 +35,7 @@ const SPLASH_DROPLET_COUNT = 10;
 const MAX_POOLED_GAS_CLOUDS = 12;
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
 const DOWN_AXIS = new THREE.Vector3(0, -1, 0);
+const Z_AXIS = new THREE.Vector3(0, 0, 1);
 
 interface ProjectileVisual {
   group: THREE.Group;
@@ -107,6 +109,18 @@ function getAimDirection(yaw: number, pitch: number): Vec3 {
     y: Math.sin(pitch),
     z: Math.cos(yaw) * cosP,
   };
+}
+
+/** Where the rope's ring shows: the hold under the aim of the local player now choosing a rope, else null. */
+export function ropeRingHold(engine: MatchView): { point: Vec3; normal: Vec3 } | null {
+  const active = engine.getActiveUnit();
+  return active?.alive &&
+    engine.phase === 'ACTING' &&
+    engine.isLocalPlayerControllingTurn() &&
+    engine.selectedWeapon === 'rope' &&
+    engine.ropeLatchesLeft > 0
+    ? findRopeHold(engine.grid, active)
+    : null;
 }
 
 /**
@@ -300,6 +314,12 @@ export class EffectsRenderer {
   private readonly glideLineGeo: THREE.CylinderGeometry;
   private readonly matGlideCanopy: THREE.MeshStandardMaterial;
   private readonly matGlideBand: THREE.MeshStandardMaterial;
+
+  // Rope: one stretched cylinder per segment, a knob at the anchor, and the aiming ring
+  private readonly ropeGroup: THREE.Group;
+  private readonly ropePieces: THREE.Mesh[] = [];
+  private readonly ropeKnob: THREE.Mesh;
+  private readonly ropeRing: THREE.Mesh;
 
   // Wave 4: Super Weapon placement preview, disaster meshes, meteor & mega-explosion VFX
   private readonly superStrikePreviewGroup: THREE.Group;
@@ -887,6 +907,26 @@ export class EffectsRenderer {
     }
     this.group.add(this.parachuteGroup);
 
+    // Unlit warm yellow: shows against dirt, rock and sky, also in caves
+    const ropeMat = this.track(new THREE.MeshBasicMaterial({ color: '#ffd23f' }));
+    const ropePieceGeo = this.track(new THREE.CylinderGeometry(0.07, 0.07, 1, 6));
+    this.ropeGroup = new THREE.Group();
+    this.ropeGroup.name = 'rope';
+    this.ropeGroup.visible = false;
+    for (let i = 0; i < ROPE_MAX_PIVOTS; i++) {
+      const piece = new THREE.Mesh(ropePieceGeo, ropeMat);
+      piece.name = 'rope-piece';
+      this.ropePieces.push(piece);
+      this.ropeGroup.add(piece);
+    }
+    this.ropeKnob = new THREE.Mesh(this.track(new THREE.SphereGeometry(0.18, 8, 6)), ropeMat);
+    this.ropeKnob.name = 'rope-knob';
+    this.ropeGroup.add(this.ropeKnob);
+    this.ropeRing = new THREE.Mesh(this.track(new THREE.TorusGeometry(0.45, 0.08, 6, 24)), ropeMat);
+    this.ropeRing.name = 'rope-ring';
+    this.ropeRing.visible = false;
+    this.group.add(this.ropeGroup, this.ropeRing);
+
     // Wave 4: Shared meteor, disaster, and super-weapon VFX geometries & materials
     this.meteorCoreGeo = this.track(new THREE.IcosahedronGeometry(0.55, 0));
     this.meteorMagmaGeo = this.track(new THREE.IcosahedronGeometry(0.62, 0));
@@ -1068,6 +1108,7 @@ export class EffectsRenderer {
     this.syncCritters(engine, time, viewerTeamIndex);
     this.syncDisasters(engine, time, viewerTeamIndex);
     this.syncParachute(engine, time, fpsActive, viewerTeamIndex);
+    this.syncRope(engine, viewerTeamIndex);
     this.syncAimIndicator(engine, time, fpsActive, viewerTeamIndex);
   }
 
@@ -1089,6 +1130,47 @@ export class EffectsRenderer {
 
     this.parachuteGroup.position.set(active.pos.x, active.pos.y + 2.3, active.pos.z);
     this.parachuteGroup.rotation.z = Math.sin(time * 3.5) * 0.08;
+  }
+
+  /** The rope for everyone who sees the ball; the ring only for the player aiming it. */
+  private syncRope(engine: MatchView, viewerTeamIndex: number | null): void {
+    const active = engine.getActiveUnit();
+    const seen =
+      active !== null &&
+      active.alive &&
+      (viewerTeamIndex === null || engine.fog.isUnitVisibleToTeam(viewerTeamIndex, active));
+
+    const tool = engine.activeTool;
+    this.ropeGroup.visible = seen && tool?.kind === 'rope';
+    if (seen && tool?.kind === 'rope') {
+      const { pivots } = tool;
+      this.ropeKnob.position.set(pivots[0].x, pivots[0].y, pivots[0].z);
+      for (let i = 0; i < this.ropePieces.length; i++) {
+        const piece = this.ropePieces[i];
+        piece.visible = false;
+        if (i >= pivots.length) continue;
+        const from = pivots[i];
+        const to = i + 1 < pivots.length ? pivots[i + 1] : active.pos;
+        this.tmpDir.set(to.x - from.x, to.y - from.y, to.z - from.z);
+        const length = this.tmpDir.length();
+        if (length < 1e-6) continue;
+        piece.visible = true;
+        piece.position.set((from.x + to.x) / 2, (from.y + to.y) / 2, (from.z + to.z) / 2);
+        piece.quaternion.setFromUnitVectors(UP_AXIS, this.tmpDir.divideScalar(length));
+        piece.scale.set(1, length, 1);
+      }
+    }
+
+    const hold = seen ? ropeRingHold(engine) : null;
+    this.ropeRing.visible = hold !== null;
+    if (!hold) return;
+    const { point, normal } = hold;
+    // Side View sees a face edge-on: there the ring faces the viewer, its whole width off the face.
+    // Elsewhere it lies on the face, a little off it so it doesn't flicker against it.
+    const strip = engine.grid.strip;
+    const off = strip ? 0.45 + 0.08 : 0.1;
+    this.ropeRing.position.set(point.x + normal.x * off, point.y + normal.y * off, point.z + normal.z * off);
+    this.ropeRing.quaternion.setFromUnitVectors(Z_AXIS, strip ? Z_AXIS : this.tmpDir.set(normal.x, normal.y, normal.z));
   }
 
   private syncHazards(
@@ -4497,6 +4579,8 @@ export class EffectsRenderer {
     this.teleportPreviewGroup.visible = false;
     this.bridgePreviewGroup.visible = false;
     this.parachuteGroup.visible = false;
+    this.ropeGroup.visible = false;
+    this.ropeRing.visible = false;
     this.superStrikePreviewGroup.visible = false;
   }
 

@@ -167,6 +167,7 @@ function makeSnapshot(overrides: Partial<FilteredMatchSnapshot> = {}): FilteredM
     isCharging: false,
     chargeRatio: 0,
     shotgunShotsLeft: 2,
+    ropeLatchesLeft: 5,
     activeTool: null,
     jetpackUsedThisTurn: false,
     bridgeUsedThisTurn: false,
@@ -1197,6 +1198,7 @@ describe('NetworkClient', () => {
       configSummary: {
         gameMode: 'classic',
         stripStyle: 'random',
+        ropeAnchors: false,
         fortTemplate: 'twin_citadels',
         preset: 'shattered_archipelago',
         biome: 'temperate',

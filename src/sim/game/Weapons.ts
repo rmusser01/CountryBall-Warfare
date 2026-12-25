@@ -1,5 +1,10 @@
 import type { SuperWeaponMode, WeaponCategory, WeaponDef, WeaponId } from './Types';
 
+/** Times the rope can stick in one turn. */
+export const ROPE_LATCHES = 5;
+/** A ball that has swung and then lies still this long lets go of the rope. */
+export const ROPE_REST_SECONDS = 0.3;
+
 /** Crate-only super weapons (Wave 4), in drawer order. */
 export const SUPER_WEAPONS: readonly WeaponId[] = [
   'obelisk',
@@ -41,6 +46,7 @@ export const WEAPON_ORDER: readonly WeaponId[] = [
   'blowtorch',
   'drill',
   'jetpack',
+  'rope',
   'teleport',
   'girder',
   'parachute',
@@ -60,6 +66,7 @@ export const QUICK_BAR_WEAPONS: readonly WeaponId[] = [
   'blowtorch',
   'drill',
   'jetpack',
+  'rope',
 ];
 
 export const WEAPON_CATEGORIES: ReadonlyArray<{
@@ -109,6 +116,7 @@ export const WEAPON_CATEGORIES: ReadonlyArray<{
       'blowtorch',
       'drill',
       'jetpack',
+      'rope',
       'teleport',
       'girder',
       'parachute',
@@ -790,6 +798,27 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     retreatSeconds: 0,
     tip: 'Fly with [Space] + [WASD]; press [X] to detach and still fire!',
   },
+  rope: {
+    id: 'rope',
+    category: 'utility',
+    name: 'Rope',
+    shortName: 'ROPE',
+    initialAmmo: Infinity,
+    blastRadius: 0,
+    maxDamage: 0,
+    knockbackStrength: 0,
+    windFactor: 0,
+    bounces: false,
+    bounceRestitution: 0,
+    hasFuse: false,
+    defaultFuse: 0,
+    chargeable: false,
+    minSpeed: 0,
+    maxSpeed: 0,
+    shotsPerTurn: 1,
+    retreatSeconds: 0,
+    tip: 'Fire with [F] at rock above, swing, and let go with [Space]. 5 latches a turn.',
+  },
   teleport: {
     id: 'teleport',
     category: 'utility',
@@ -964,6 +993,7 @@ export function createInitialTeamAmmo(superWeapons: SuperWeaponMode = 'crates'):
 }
 
 const FORTS_UNLIMITED_WEAPONS: ReadonlySet<WeaponId> = new Set([
+  'rope',
   'bazooka',
   'grenade',
   'bat',

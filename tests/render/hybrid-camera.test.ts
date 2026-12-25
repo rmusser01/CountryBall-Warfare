@@ -805,6 +805,7 @@ describe('HybridCamera', () => {
       isCharging: engine.isCharging,
       chargeRatio: engine.chargeRatio,
       shotgunShotsLeft: engine.shotgunShotsLeft,
+      ropeLatchesLeft: engine.ropeLatchesLeft,
       activeTool: engine.activeTool,
       jetpackUsedThisTurn: engine.jetpackUsedThisTurn,
       bridgeUsedThisTurn: engine.bridgeUsedThisTurn,
@@ -1467,6 +1468,7 @@ describe('HybridCamera', () => {
         isCharging: engine.isCharging,
         chargeRatio: engine.chargeRatio,
         shotgunShotsLeft: engine.shotgunShotsLeft,
+        ropeLatchesLeft: engine.ropeLatchesLeft,
         activeTool: engine.activeTool,
         jetpackUsedThisTurn: engine.jetpackUsedThisTurn,
         bridgeUsedThisTurn: engine.bridgeUsedThisTurn,
@@ -1646,6 +1648,138 @@ describe('HybridCamera', () => {
       engine.phase = 'ACTING';
       run(hybrid, cam, engine, grid, 240);
       expect(cam.position.z).toBeCloseTo(rest, 0);
+    });
+
+    describe('room for the rope', () => {
+      const ball = { x: 96, y: 20, z: 4 };
+      const above = { x: 96, y: 48, z: 4 };
+
+      function ropeRig() {
+        const engine = sideEngine();
+        engine.phase = 'ACTING';
+        engine.getActiveUnit()!.pos = { ...ball };
+        const { cam, hybrid } = sideRig();
+        hybrid.recenter(ball);
+        run(hybrid, cam, engine, engine.grid, 180);
+        const step = (frames: number) => run(hybrid, cam, engine, engine.grid, frames);
+        return { engine, cam, hybrid, step };
+      }
+
+      /** Clear of the timer above, the weapon bar below and the screen's sides. */
+      function expectFree(cam: THREE.PerspectiveCamera, p: { x: number; y: number; z: number }) {
+        const s = onScreen(cam, p);
+        expect(s.y).toBeLessThanOrEqual(0.65);
+        expect(s.y).toBeGreaterThanOrEqual(-0.6);
+        expect(Math.abs(s.x)).toBeLessThanOrEqual(0.85);
+      }
+
+      it('an anchor 28 blocks above the ball comes into view with it', () => {
+        const { cam, hybrid, step } = ropeRig();
+        expect(onScreen(cam, above).y).toBeGreaterThan(1);
+        const z = cam.position.z;
+        hybrid.setRopePoint(above);
+        step(1);
+        expect(cam.position.z - z).toBeLessThan(3); // eased, not a jump
+        step(89);
+        expectFree(cam, above);
+        expectFree(cam, ball);
+      });
+
+      it('a point far to the side comes into view beside the team panel', () => {
+        const { cam, hybrid, step } = ropeRig();
+        const side = { x: 66, y: 22, z: 4 };
+        hybrid.setSideInset(0.2);
+        hybrid.zoom(-20);
+        step(180);
+        hybrid.setRopePoint(side);
+        step(90);
+        for (const p of [side, ball]) {
+          expectFree(cam, p);
+          expect(onScreen(cam, p).x).toBeGreaterThan(-0.6); // the panel covers the left fifth
+        }
+      });
+
+      it('a point already in view moves nothing', () => {
+        const { cam, hybrid, step } = ropeRig();
+        const before = cam.position.clone();
+        hybrid.setRopePoint({ x: 100, y: 26, z: 4 });
+        step(90);
+        expect(cam.position).toEqual(before);
+      });
+
+      it("with the point gone, the player's own zoom and height are back within 1.5 s, also when they zoomed meanwhile", () => {
+        const plain = ropeRig();
+        const roped = ropeRig();
+        roped.hybrid.setRopePoint(above);
+        roped.step(90);
+        for (const rig of [plain, roped]) {
+          rig.hybrid.zoom(-5);
+          rig.step(90);
+        }
+        expect(roped.cam.position.z).toBeGreaterThan(plain.cam.position.z + 5);
+        roped.hybrid.setRopePoint(null);
+        plain.step(90);
+        roped.step(90);
+        expect(roped.cam.position.distanceTo(plain.cam.position)).toBeLessThan(0.1);
+      });
+
+      it('it never zooms out past the normal limit', () => {
+        const limit = ropeRig();
+        limit.hybrid.zoom(1e6);
+        limit.step(1);
+        const maxZ = limit.cam.position.z;
+        const { cam, hybrid, step } = ropeRig();
+        hybrid.setRopePoint({ x: 96, y: 2000, z: 4 });
+        step(180);
+        expect(cam.position.z).toBeCloseTo(maxZ, 3);
+        expect(cam.position.z).toBeLessThanOrEqual(maxZ + 1e-9);
+        expect(Math.abs(onScreen(cam, ball).y)).toBeLessThan(1); // the ball wins
+        hybrid.zoom(1e6); // their own zoom and the rope's don't add past it
+        step(1);
+        expect(cam.position.z).toBeCloseTo(maxZ, 6);
+      });
+
+      it("after the player pans away, the rope doesn't pull the view back", () => {
+        const plain = ropeRig();
+        const roped = ropeRig();
+        roped.hybrid.setRopePoint(above);
+        roped.step(90);
+        for (const rig of [plain, roped]) rig.hybrid.panWorld(30, 0);
+        plain.step(90);
+        roped.step(90);
+        expect(roped.cam.position.distanceTo(plain.cam.position)).toBeLessThan(0.1);
+      });
+
+      it('lets go during the action and while a controlled critter has the camera', () => {
+        const action = ropeRig();
+        const z = action.cam.position.z;
+        action.hybrid.setRopePoint(above);
+        action.step(90);
+        action.engine.phase = 'RESOLVING';
+        action.step(90);
+        expect(action.cam.position.z).toBeCloseTo(z, 1);
+
+        const critter = ropeRig();
+        critter.hybrid.setRopePoint(above);
+        critter.step(90);
+        vi.spyOn(critter.engine, 'getControlledCritter').mockReturnValue({
+          ownerTeamIndex: critter.engine.getViewerTeamIndex() ?? 0,
+          pos: { ...ball },
+        } as ReturnType<MatchEngine['getControlledCritter']>);
+        critter.step(90);
+        expect(critter.cam.position.z).toBeCloseTo(z, 1);
+      });
+
+      it('a new board forgets the point and the widening', () => {
+        const { engine, cam, hybrid, step } = ropeRig();
+        const z = cam.position.z;
+        hybrid.setRopePoint(above);
+        step(90);
+        hybrid.setSideBoard(SMALL.sizeX, SMALL.sizeY, SMALL.sizeZ / 2);
+        hybrid.recenter(engine.getActiveUnit()!.pos);
+        step(1);
+        expect(cam.position.z).toBeCloseTo(z, 6);
+      });
     });
 
     it('leaves room for the team panel: the whole strip fits to its right', () => {

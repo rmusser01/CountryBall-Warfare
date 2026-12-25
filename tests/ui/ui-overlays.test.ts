@@ -330,6 +330,44 @@ describe('UI Overlays (Task 10)', () => {
         expect(setup.getCurrentConfig().stripStyle).toBeUndefined();
       });
 
+      it('Rope Anchors (Off / Everywhere) shows only for Side View, starts Off, and reaches the match config', () => {
+        const { parent, modeBtn, field, setup } = mk();
+        const pills = () => parent.findAll((el) => el.dataset.ropeAnchors !== undefined);
+        const on = () => pills().map((p) => p.classList.contains('active'));
+        expect(pills().map((p) => [p.dataset.ropeAnchors, p.textContent])).toEqual([
+          ['off', 'Off'],
+          ['everywhere', 'Everywhere'],
+        ]);
+        expect(field('Rope Anchors').style.display).toBe('none');
+        expect(setup.getCurrentConfig().ropeAnchors).toBeUndefined();
+        expect(setup.getPreviewParams().ropeAnchors).toBeUndefined();
+        modeBtn('side').click();
+        expect(field('Rope Anchors').style.display).not.toBe('none');
+        expect(on()).toEqual([true, false]);
+        expect(setup.getCurrentConfig().ropeAnchors).toBe(false);
+        pills()[1].click();
+        expect(on()).toEqual([false, true]);
+        expect(setup.getCurrentConfig().ropeAnchors).toBe(true);
+        modeBtn('classic').click();
+        expect(setup.getCurrentConfig().ropeAnchors).toBeUndefined();
+        expect(field('Rope Anchors').style.display).toBe('none');
+      });
+
+      it('the map preview changes when it does', () => {
+        const { parent, modeBtn, onPreviewChange } = mk();
+        const pill = (v: string) => parent.find((el) => el.dataset.ropeAnchors === v)!;
+        modeBtn('side').click();
+        const n = onPreviewChange.mock.calls.length;
+        pill('everywhere').click();
+        expect(onPreviewChange).toHaveBeenCalledTimes(n + 1);
+        expect(onPreviewChange).toHaveBeenLastCalledWith(expect.objectContaining({ ropeAnchors: true }));
+        pill('everywhere').click(); // unchanged: no new preview
+        expect(onPreviewChange).toHaveBeenCalledTimes(n + 1);
+        pill('off').click();
+        expect(onPreviewChange).toHaveBeenCalledTimes(n + 2);
+        expect(onPreviewChange).toHaveBeenLastCalledWith(expect.objectContaining({ ropeAnchors: false }));
+      });
+
       it('clears a selected custom map when Side View is chosen', () => {
         const onSelectCustomMap = vi.fn();
         const { setup, modeBtn } = mk({ onSelectCustomMap });
@@ -395,6 +433,47 @@ describe('UI Overlays (Task 10)', () => {
       const third = open();
       third.click('setup-custom-btn');
       expect(third.setup.getCurrentConfig()).toEqual(fresh);
+    });
+
+    it('Custom Match remembers it, and Reset to defaults turns it off', () => {
+      const data = new Map<string, string>();
+      const storage = {
+        getItem: (k: string) => data.get(k) ?? null,
+        setItem: (k: string, v: string) => void data.set(k, v),
+        removeItem: (k: string) => void data.delete(k),
+      };
+      const open = () => {
+        const parent = new FakeElement('div');
+        const setup = new SetupOverlay(parent as unknown as HTMLElement, {
+          onPreviewChange: vi.fn(),
+          onStartMatch: vi.fn(),
+          storage,
+        });
+        const click = (cls: string) => parent.find((el) => el.classList.contains(cls))!.click();
+        click('setup-custom-btn');
+        return { parent, setup, click };
+      };
+
+      const first = open();
+      first.parent.find((el) => el.dataset.gameMode === 'side')!.click();
+      first.parent.find((el) => el.dataset.ropeAnchors === 'everywhere')!.click();
+      first.click('setup-start-btn');
+
+      const second = open();
+      expect(second.setup.getCurrentConfig().ropeAnchors).toBe(true);
+      second.click('setup-reset-btn');
+      second.parent.find((el) => el.dataset.gameMode === 'side')!.click();
+      expect(second.setup.getCurrentConfig().ropeAnchors).toBe(false);
+    });
+
+    it('the title screen\'s Side View button starts with it off', () => {
+      const parent = new FakeElement('div');
+      const onStartMatch = vi.fn();
+      new SetupOverlay(parent as unknown as HTMLElement, { onPreviewChange: vi.fn(), onStartMatch });
+      parent.find((el) => el.dataset.gameMode === 'side')!.click();
+      parent.find((el) => el.dataset.ropeAnchors === 'everywhere')!.click();
+      parent.find((el) => el.classList.contains('setup-sideview-btn'))!.click();
+      expect(onStartMatch.mock.calls[0][0].ropeAnchors).toBe(false);
     });
 
     it('falls back to the generated island when the saved map is gone', () => {
@@ -1664,6 +1743,38 @@ describe('UI Overlays (Task 10)', () => {
         expect(keys()).not.toContain('Right-drag');
       });
 
+      it('lists hop, backflip and the rope key in both views', () => {
+        const parent = new FakeElement('div');
+        const hud = new MatchHud(parent as unknown as HTMLElement, {
+          onSelectWeapon: vi.fn(),
+          onToggleCamera: vi.fn(),
+          onToggleFps: vi.fn(),
+          onSkipTurn: vi.fn(),
+          onOpenPause: vi.fn(),
+          onToggleMute: vi.fn(),
+        });
+        // The legend is pairs of <kbd>key</kbd><span>what it does</span>.
+        const rows = () => {
+          const cells = parent
+            .find((el) => el.classList.contains('hud-controls-legend'))!
+            .children.map((c) => c.textContent);
+          return cells.flatMap((c, i) => (i % 2 === 0 ? [`${c}=${cells[i + 1]}`] : []));
+        };
+        hud.show();
+        for (const engine of [
+          new MatchEngine({ ...makeTestConfig(), gameMode: 'side', mapSize: 'small' }),
+          new MatchEngine(makeTestConfig()),
+        ]) {
+          hud.update(engine, 'tabletop', false);
+          for (const row of ['Space=Hop / jump', 'Space ×2=Backflip', '9=Rope', 'Hold Space=Speed up CPU turn']) {
+            expect(rows()).toContain(row);
+          }
+          expect(rows()).toContain('Arrows / drag=Look around');
+          expect(rows().some((r) => r.includes('I K') || r.startsWith('I J K L='))).toBe(true);
+        }
+        expect(rows()).toContain('I J K L=Aim');
+      });
+
       it('side-view compass: opposite winds give arrows 180 degrees apart', () => {
         const rot = (x: number) => {
           const parent = new FakeElement('div');
@@ -1723,7 +1834,7 @@ describe('UI Overlays (Task 10)', () => {
       hud.update(engine, 'tabletop', false);
 
       const initialButtons = parent.findAll((el) => el.tagName === 'BUTTON');
-      // 8 quick-bar slots + arsenal drawer items + Arsenal toggle + Build toggle + 6 Fort cards + Upgrade + Repair + [?] + Cam + FPS + Skip + Mute + Menu
+      // 9 quick-bar slots + arsenal drawer items + Arsenal toggle + Build toggle + 6 Fort cards + Upgrade + Repair + [?] + Cam + FPS + Skip + Mute + Menu + Skip hints
       expect(initialButtons.length).toBe(QUICK_BAR_WEAPONS.length + WEAPON_ORDER.length + 17);
 
       // Update again — exact same button instances must remain
@@ -2067,7 +2178,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     hud.dispose();
   });
 
-  it('MatchHud renders 8 quick-bar slots, toggles the full-roster Arsenal drawer, and displays FPS Sniper range', () => {
+  it('MatchHud renders 9 quick-bar slots, toggles the full-roster Arsenal drawer, and displays FPS Sniper range', () => {
     const root = new FakeElement('div');
     const onSelectWeapon = vi.fn();
     const onDetachJetpack = vi.fn();
@@ -2082,7 +2193,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     });
 
     const quickSlots = findAll(root, (el) => el.className.includes('weapon-slot'));
-    expect(quickSlots).toHaveLength(8);
+    expect(quickSlots).toHaveLength(9);
 
     expect(hud.isArsenalDrawerOpen()).toBe(false);
     hud.toggleArsenalDrawer();
@@ -2623,6 +2734,59 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
 
     hud.dispose();
   });
+
+  it('MatchHud shows the rope prompt, hanging or selected, in both views', () => {
+    for (const side of [false, true]) {
+      const root = new FakeElement('div');
+      const hud = new MatchHud(root as unknown as HTMLElement, {
+        onSelectWeapon: vi.fn(),
+        onToggleCamera: vi.fn(),
+        onToggleFps: vi.fn(),
+        onSkipTurn: vi.fn(),
+        onOpenPause: vi.fn(),
+        onToggleMute: vi.fn(),
+      });
+      const engine = new MatchEngine(
+        side ? { ...makeTestConfig(), gameMode: 'side', mapSize: 'small' } : makeTestConfig(),
+      );
+      engine.phase = 'ACTING';
+      engine.selectedWeapon = 'rope';
+      const promptEl = findAll(root, (el) => el.className.includes('hud-airstrike-prompt'))[0];
+      const prompt = () => {
+        hud.update(engine, side ? 'side' : 'tabletop', false);
+        expect(promptEl.style.display).toBe('block');
+        return promptEl.textContent;
+      };
+
+      expect(prompt()).toBe(
+        side ? 'ROPE · 5 latches left · [F] fire' : 'ROPE · 5 latches left · point at a block · [F] fire',
+      );
+      engine.ropeLatchesLeft = 1;
+      expect(prompt()).toBe(
+        side ? 'ROPE · 1 latch left · [F] fire' : 'ROPE · 1 latch left · point at a block · [F] fire',
+      );
+      engine.ropeLatchesLeft = 4;
+      engine.activeTool = {
+        kind: 'rope',
+        pivots: [{ x: 0, y: 30, z: 0 }],
+        length: 5,
+        pull: 0,
+        reeling: false,
+        swung: true,
+        standing: false,
+        restTime: 0,
+      };
+      expect(prompt()).toBe(
+        side
+          ? 'ROPE · 4 latches left · [A/D] swing · [W/S] reel · [Space] let go'
+          : 'ROPE · 4 latches left · [WASD] swing · [↑/↓] reel · [Space] let go',
+      );
+      engine.activeTool = null;
+      engine.ropeLatchesLeft = 0;
+      expect(prompt()).toBe('ROPE · no latches left this turn');
+      hud.dispose();
+    }
+  });
 });
 
 describe('SetupOverlay Custom Maps & EndOverlay Edit Map controls', () => {
@@ -3012,6 +3176,9 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
       },
       get chargeRatio() {
         return engine.chargeRatio;
+      },
+      get ropeLatchesLeft() {
+        return engine.ropeLatchesLeft;
       },
       get shotgunShotsLeft() {
         return engine.shotgunShotsLeft;

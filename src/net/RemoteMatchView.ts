@@ -34,7 +34,7 @@ import {
 } from '../sim/game/Types';
 import { hazardFocusPoint } from '../sim/game/HazardSystem';
 import { snapYawToPlane } from '../sim/game/StripPlane';
-import { WEAPON_ORDER, WEAPONS } from '../sim/game/Weapons';
+import { ROPE_LATCHES, WEAPON_ORDER, WEAPONS } from '../sim/game/Weapons';
 import { generateIsland } from '../sim/voxel/IslandGenerator';
 import { VoxelGrid } from '../sim/voxel/VoxelGrid';
 import { decodeFogGridRle } from './FogFilter';
@@ -156,6 +156,7 @@ function cloneActiveTool(tool: ActiveToolState | null): ActiveToolState | null {
       burnCooldowns: { ...tool.burnCooldowns },
     };
   }
+  if (tool.kind === 'rope') return { ...tool, pivots: tool.pivots.map(cloneVec3) };
   return { ...tool };
 }
 
@@ -286,6 +287,7 @@ export class RemoteMatchView implements MatchView {
   isCharging = false;
   chargeRatio = 0;
   shotgunShotsLeft: number = WEAPONS.shotgun.shotsPerTurn;
+  ropeLatchesLeft: number = ROPE_LATCHES;
   activeTool: ActiveToolState | null = null;
   jetpackUsedThisTurn = false;
   bridgeUsedThisTurn = false;
@@ -667,6 +669,7 @@ export class RemoteMatchView implements MatchView {
     this.isCharging = snapshot.isCharging;
     this.chargeRatio = snapshot.chargeRatio;
     this.shotgunShotsLeft = snapshot.shotgunShotsLeft;
+    this.ropeLatchesLeft = snapshot.ropeLatchesLeft;
     this.activeTool = cloneActiveTool(snapshot.activeTool);
     this.jetpackUsedThisTurn = snapshot.jetpackUsedThisTurn;
     this.bridgeUsedThisTurn = snapshot.bridgeUsedThisTurn;

@@ -22,6 +22,7 @@ import type {
   UnitState,
   Vec3,
 } from '../sim/game/Types';
+import { ROPE_LATCHES } from '../sim/game/Weapons';
 import type { FilteredMatchSnapshot, TeamSnapshot } from './Protocol';
 
 function cloneVec3(v: Vec3): Vec3 {
@@ -112,6 +113,7 @@ function cloneActiveTool(
       burnCooldowns: stripUnitIds ? {} : { ...tool.burnCooldowns },
     };
   }
+  if (tool.kind === 'rope') return { ...tool, pivots: tool.pivots.map(cloneVec3) };
   return { ...tool };
 }
 
@@ -348,6 +350,7 @@ export function buildTeamSnapshot(
     isCharging: hideTurnSecrets ? false : engine.isCharging,
     chargeRatio: hideTurnSecrets ? 0 : engine.chargeRatio,
     shotgunShotsLeft: hideTurnSecrets ? 2 : engine.shotgunShotsLeft,
+    ropeLatchesLeft: hideTurnSecrets ? ROPE_LATCHES : engine.ropeLatchesLeft,
     activeTool: hideActiveTool ? null : cloneActiveTool(engine.activeTool, fogActive),
     jetpackUsedThisTurn: hideTurnSecrets ? false : engine.jetpackUsedThisTurn,
     bridgeUsedThisTurn: hideTurnSecrets ? false : engine.bridgeUsedThisTurn,
@@ -523,6 +526,14 @@ export function filterTeamEvents(
     }
 
     if (isSimEventRevealed(engine, unitById, ev, viewerTeamIndex)) {
+      // A backflip names its ball, which may have left sight since it took off.
+      if (ev.type === 'JUMP' && ev.flipUnitId !== undefined) {
+        const u = unitById.get(ev.flipUnitId);
+        if (!u || !engine.fog.isUnitVisibleToTeam(viewerTeamIndex, u)) {
+          out.push({ type: 'JUMP', pos: ev.pos });
+          continue;
+        }
+      }
       out.push(ev);
     }
   }

@@ -11,20 +11,40 @@ const axis = (held: ReadonlySet<string>, plus: string[], minus: string[]): Dir =
 /**
  * Keyboard aim: J/L turn (yaw, left positive) and I/K tilt. The arrows aim too only where the
  * camera cannot slide (behind-the-ball and first person); elsewhere they look around.
+ * While the rope is attached ↑/↓ reel instead.
  */
-export function aimKeys(held: ReadonlySet<string>, arrowsAim: boolean): { yaw: Dir; pitch: Dir } {
+export function aimKeys(
+  held: ReadonlySet<string>,
+  arrowsAim: boolean,
+  hanging = false,
+): { yaw: Dir; pitch: Dir } {
   const also = (code: string): string[] => (arrowsAim ? [code] : []);
+  const upDown = (code: string): string[] => (hanging ? [] : also(code));
   return {
     yaw: axis(held, ['KeyJ', ...also('ArrowLeft')], ['KeyL', ...also('ArrowRight')]),
-    pitch: axis(held, ['KeyI', ...also('ArrowUp')], ['KeyK', ...also('ArrowDown')]),
+    pitch: axis(held, ['KeyI', ...upDown('ArrowUp')], ['KeyK', ...upDown('ArrowDown')]),
   };
 }
 
-/** Side View keys: A/D walk along x, W/S or I/K tilt the aim. Opposites cancel. */
-export function mapSideViewKeys(held: ReadonlySet<string>): { moveX: Dir; aimPitchDir: Dir } {
+/**
+ * Side View keys: A/D walk along x, W/S or I/K tilt the aim. Opposites cancel. While the rope is
+ * attached ←/→ swing too, and W/S reel instead of tilting.
+ */
+export function mapSideViewKeys(
+  held: ReadonlySet<string>,
+  hanging = false,
+): { moveX: Dir; aimPitchDir: Dir } {
   return {
-    moveX: axis(held, ['KeyD'], ['KeyA']),
-    aimPitchDir: axis(held, ['KeyW', 'KeyI'], ['KeyS', 'KeyK']),
+    moveX: axis(
+      held,
+      ['KeyD', ...(hanging ? ['ArrowRight'] : [])],
+      ['KeyA', ...(hanging ? ['ArrowLeft'] : [])],
+    ),
+    aimPitchDir: axis(
+      held,
+      ['KeyI', ...(hanging ? [] : ['KeyW'])],
+      ['KeyK', ...(hanging ? [] : ['KeyS'])],
+    ),
   };
 }
 

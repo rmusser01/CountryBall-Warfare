@@ -1303,6 +1303,7 @@ describe('EffectsRenderer', () => {
       isCharging: engine.isCharging,
       chargeRatio: engine.chargeRatio,
       shotgunShotsLeft: engine.shotgunShotsLeft,
+      ropeLatchesLeft: engine.ropeLatchesLeft,
       activeTool: engine.activeTool,
       jetpackUsedThisTurn: engine.jetpackUsedThisTurn,
       bridgeUsedThisTurn: engine.bridgeUsedThisTurn,
@@ -1560,5 +1561,182 @@ describe('EffectsRenderer', () => {
     }
 
     expect(() => fx.dispose()).not.toThrow();
+  });
+
+  describe('rope', () => {
+    function ropeEngine() {
+      const engine = new MatchEngine(createTestConfig(), createFlatGrid(14));
+      const active = engine.getActiveUnit()!;
+      active.pos = { x: 40, y: 22, z: 40 };
+      engine.phase = 'ACTING';
+      return { engine, active, fx: new EffectsRenderer() };
+    }
+    const ropeTool = (pivots: Array<{ x: number; y: number; z: number }>) => ({
+      kind: 'rope' as const,
+      pivots,
+      length: 5,
+      pull: 0,
+      reeling: false,
+      swung: true,
+      standing: false,
+      restTime: 0,
+    });
+    const shownPieces = (fx: EffectsRenderer) =>
+      fx.group.getObjectByName('rope')!.children.filter((c) => c.name === 'rope-piece' && c.visible);
+    /** Both ends of a stretched unit-height cylinder. */
+    const ends = (piece: THREE.Object3D) =>
+      [-0.5, 0.5].map((y) => {
+        piece.updateMatrix();
+        return new THREE.Vector3(0, y, 0).applyMatrix4(piece.matrix);
+      });
+    const expectAt = (v: THREE.Vector3, p: { x: number; y: number; z: number }) => {
+      expect(v.x).toBeCloseTo(p.x, 4);
+      expect(v.y).toBeCloseTo(p.y, 4);
+      expect(v.z).toBeCloseTo(p.z, 4);
+    };
+
+    it('draws one piece per rope segment, ending at the ball, and hides them when it lets go', () => {
+      const { engine, active, fx } = ropeEngine();
+      const rope = fx.group.getObjectByName('rope')!;
+      fx.syncEntities(engine, 0, false, null);
+      expect(rope.visible).toBe(false);
+
+      const pivots = [{ x: 40, y: 32, z: 40 }, { x: 45, y: 27, z: 40 }];
+      engine.activeTool = ropeTool(pivots);
+      fx.syncEntities(engine, 0.1, false, null);
+      expect(rope.visible).toBe(true);
+      const two = shownPieces(fx);
+      expect(two).toHaveLength(2);
+      expectAt(ends(two[0])[0], pivots[0]);
+      expectAt(ends(two[0])[1], pivots[1]);
+      expectAt(ends(two[1])[0], pivots[1]);
+      expectAt(ends(two[1])[1], active.pos);
+      expectAt(rope.getObjectByName('rope-knob')!.position.clone(), pivots[0]);
+
+      // Drawn in the first-person view too.
+      fx.syncEntities(engine, 0.2, true, null);
+      expect(rope.visible).toBe(true);
+
+      // The longest rope uses the whole pool; a shorter one hides the rest.
+      engine.activeTool = ropeTool(Array.from({ length: 16 }, (_, i) => ({ x: 40 + i, y: 32, z: 40 })));
+      fx.syncEntities(engine, 0.3, false, null);
+      expect(shownPieces(fx)).toHaveLength(16);
+
+      // A segment of no length is not drawn and makes no NaN.
+      engine.activeTool = ropeTool([{ x: 40, y: 32, z: 40 }, { ...active.pos }]);
+      fx.syncEntities(engine, 0.4, false, null);
+      expect(shownPieces(fx)).toHaveLength(1);
+      for (const piece of rope.children) {
+        for (const n of [...piece.position.toArray(), ...piece.quaternion.toArray(), ...piece.scale.toArray()]) {
+          expect(Number.isFinite(n)).toBe(true);
+        }
+      }
+
+      engine.activeTool = null;
+      fx.syncEntities(engine, 0.5, false, null);
+      expect(rope.visible).toBe(false);
+
+      engine.activeTool = ropeTool(pivots);
+      fx.syncEntities(engine, 0.6, false, null);
+      fx.clear();
+      expect(rope.visible).toBe(false);
+      fx.dispose();
+    });
+
+    it("the ring shows only on the aiming player's screen, only with the rope selected, a latch left and a block in reach", () => {
+      const { engine, active, fx } = ropeEngine();
+      const ring = fx.group.getObjectByName('rope-ring')!;
+      engine.selectedWeapon = 'rope';
+      active.aimYaw = 0;
+      active.aimPitch = -Math.PI / 2; // straight down at the grass, whose top is y = 15
+      const shown = (fps = false, viewer: number | null = null) => {
+        fx.syncEntities(engine, 0, fps, viewer);
+        return ring.visible;
+      };
+      const facing = () => new THREE.Vector3(0, 0, 1).applyQuaternion(ring.quaternion);
+
+      expect(shown()).toBe(true);
+      expect(shown(true)).toBe(true);
+      expect(ring.position.y).toBeGreaterThan(15);
+      expect(ring.position.y).toBeLessThan(15.2);
+      expectAt(facing(), { x: 0, y: 1, z: 0 });
+
+      // On a wall it turns to the wall's face.
+      for (let y = 15; y <= 30; y++) engine.grid.set(50, y, 40, VoxelMaterial.ROCK);
+      active.aimYaw = Math.PI / 2;
+      active.aimPitch = 0;
+      expect(shown()).toBe(true);
+      expect(ring.position.x).toBeLessThan(50);
+      expect(ring.position.x).toBeGreaterThan(49.8);
+      expectAt(facing(), { x: -1, y: 0, z: 0 });
+
+      active.aimPitch = Math.PI / 2; // nothing overhead
+      expect(shown()).toBe(false);
+      active.aimPitch = -Math.PI / 2;
+
+      // Still there while hanging: the next latch is being aimed.
+      engine.activeTool = ropeTool([{ x: 40, y: 32, z: 40 }]);
+      expect(shown()).toBe(true);
+      engine.activeTool = null;
+
+      engine.selectedWeapon = 'bazooka';
+      expect(shown()).toBe(false);
+      engine.selectedWeapon = 'rope';
+      engine.ropeLatchesLeft = 0;
+      expect(shown()).toBe(false);
+      engine.ropeLatchesLeft = 1;
+      engine.phase = 'RETREAT';
+      expect(shown()).toBe(false);
+      engine.phase = 'ACTING';
+      const local = vi.spyOn(engine, 'isLocalPlayerControllingTurn').mockReturnValue(false);
+      expect(shown()).toBe(false);
+      local.mockRestore();
+      expect(shown()).toBe(true);
+      fx.clear();
+      expect(ring.visible).toBe(false);
+      fx.dispose();
+    });
+
+    it('in Side View the ring faces the viewer, wholly clear of the block face', () => {
+      const grid = new VoxelGrid(96, 64, 8, { strip: true });
+      for (let x = 0; x < 96; x++) {
+        for (let z = 0; z < 8; z++) for (let y = 0; y <= 14; y++) grid.set(x, y, z, VoxelMaterial.ROCK);
+      }
+      const engine = new MatchEngine(createTestConfig(), grid);
+      const active = engine.getActiveUnit()!;
+      active.pos = { x: 40, y: 22, z: 4 };
+      active.aimYaw = 0;
+      active.aimPitch = -Math.PI / 2; // straight down at the rock, whose top is y = 15
+      engine.phase = 'ACTING';
+      engine.selectedWeapon = 'rope';
+      const fx = new EffectsRenderer();
+      fx.syncEntities(engine, 0, false, null);
+      const ring = fx.group.getObjectByName('rope-ring')!;
+      expect(ring.visible).toBe(true);
+      expectAt(new THREE.Vector3(0, 0, 1).applyQuaternion(ring.quaternion), { x: 0, y: 0, z: 1 });
+      expectAt(ring.position, { x: 40, y: 15 + 0.53, z: 4 });
+      fx.dispose();
+    });
+
+    it('a ball hidden in fog draws no rope', () => {
+      const config = createTestConfig();
+      config.fogOfWar = true;
+      config.fogVisionRadius = 18;
+      const engine = new MatchEngine(config, createFlatGrid(14));
+      const fx = new EffectsRenderer();
+      engine.getActiveUnit()!.pos = { x: 40, y: 22, z: 40 };
+      engine.units[1].pos = { x: 96, y: 16, z: 96 };
+      engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
+      engine.activeTool = ropeTool([{ x: 40, y: 32, z: 40 }]);
+      const rope = fx.group.getObjectByName('rope')!;
+
+      fx.syncEntities(engine, 0, false, 1);
+      expect(rope.visible).toBe(false);
+      fx.syncEntities(engine, 0.1, false, 0);
+      expect(rope.visible).toBe(true);
+      fx.syncEntities(engine, 0.2, false, 1);
+      expect(rope.visible).toBe(false);
+      fx.dispose();
+    });
   });
 });

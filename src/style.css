@@ -1248,7 +1248,7 @@ body {
 }
 
 .hud-airstrike-prompt {
-  max-width: min(420px, 38vw);
+  max-width: min(460px, 38vw);
   background: var(--panel-bg);
   color: var(--gold-hi);
 }

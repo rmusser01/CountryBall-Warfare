@@ -155,6 +155,8 @@ export class LocalMatchSession implements ActiveMatchSession {
                   aimDeltaPitch: 0,
                   fireHeld: humanInput.fireHeld,
                   strafe: humanInput.strafe,
+                  // Held like movement. `backflip` is a press, so it stays with the first step.
+                  reel: humanInput.reel,
                 };
         firstHumanSubstep = false;
         this.engine.step(tickInput, FIXED_DT);
@@ -288,6 +290,8 @@ export class OnlineMatchSession implements ActiveMatchSession {
   private prevJumpHeld = false;
   private prevMoveX = 0;
   private prevMoveZ = 0;
+  private prevReel = 0;
+  private prevBackflip = false;
   private pendingJumpPressed = false;
   private pendingFirePressed = false;
   private pendingAimDeltaYaw = 0;
@@ -342,11 +346,16 @@ export class OnlineMatchSession implements ActiveMatchSession {
     const jumpHeld = Boolean(input.jump);
     const moveX = clamp(input.moveX, -1, 1);
     const moveZ = clamp(input.moveZ, -1, 1);
+    const reel = clamp(input.reel ?? 0, -1, 1);
+    const backflip = Boolean(input.backflip);
 
+    const tool = this.remoteView.activeTool;
     if (
       !isSmgBurst &&
       !isDrill &&
       !this.remoteView.isCharging &&
+      // Swinging doesn't turn the aim, so the server has none to show. Walking with the rope on does.
+      !(tool?.kind === 'rope' && !tool.standing) &&
       Math.hypot(moveX, moveZ) > 0.1 &&
       !this.aimDirty
     ) {
@@ -359,6 +368,7 @@ export class OnlineMatchSession implements ActiveMatchSession {
     if (jumpHeld && !this.prevJumpHeld) {
       this.pendingJumpPressed = true;
     }
+    const backflipEdge = backflip && !this.prevBackflip;
 
     const fireEdge = fireHeld !== this.prevFireHeld;
     const jumpEdge = jumpHeld !== this.prevJumpHeld;
@@ -374,8 +384,10 @@ export class OnlineMatchSession implements ActiveMatchSession {
 
     this.prevFireHeld = fireHeld;
     this.prevJumpHeld = jumpHeld;
+    this.prevBackflip = backflip;
 
-    if (fireEdge || jumpEdge || moveChanged || heartbeatDue) {
+    if (fireEdge || jumpEdge || backflipEdge || reel !== this.prevReel || moveChanged || heartbeatDue) {
+      this.prevReel = reel;
       this.sendAccumulator = 0;
       this.prevMoveX = moveX;
       this.prevMoveZ = moveZ;
@@ -417,6 +429,8 @@ export class OnlineMatchSession implements ActiveMatchSession {
         aimYaw,
         aimPitch,
         strafe: Boolean(input.strafe),
+        reel,
+        backflipPressed: backflipEdge,
       });
 
       this.pendingJumpPressed = false;
@@ -696,6 +710,8 @@ export class OnlineMatchSession implements ActiveMatchSession {
     this.prevJumpHeld = false;
     this.prevMoveX = 0;
     this.prevMoveZ = 0;
+    this.prevReel = 0;
+    this.prevBackflip = false;
     this.pendingJumpPressed = false;
     this.pendingFirePressed = false;
     this.pendingAimDeltaYaw = 0;

@@ -130,6 +130,8 @@ interface HumanInputState {
   fireHeld: boolean;
   latchedJumpPressed: boolean;
   latchedFirePressed: boolean;
+  latchedBackflipPressed: boolean;
+  reel: number;
   /** Client-reported charge from a release input, held until the next tick consumes it. */
   latchedReleaseCharge: number | undefined;
   aimMode: 'absolute' | 'delta';
@@ -166,6 +168,8 @@ function createEmptyHumanInput(): HumanInputState {
     fireHeld: false,
     latchedJumpPressed: false,
     latchedFirePressed: false,
+    latchedBackflipPressed: false,
+    reel: 0,
     latchedReleaseCharge: undefined,
     aimMode: 'absolute',
     aimYaw: 0,
@@ -261,6 +265,7 @@ export class GameRoom {
   private configSummary: RoomConfigSummary = {
     gameMode: 'classic',
     stripStyle: 'random',
+    ropeAnchors: false,
     fortTemplate: 'twin_citadels',
     preset: DEFAULT_ISLAND_PRESET,
     biome: 'temperate',
@@ -691,6 +696,7 @@ export class GameRoom {
       if (this.engine.activeTeamIndex === teamIndex) {
         this.resetHumanInput();
         this.engine.cancelCharge();
+        this.engine.releaseRope();
         this.cpuPlanner.resetForTurn(this.engine);
       }
       this.forceImmediateBroadcast = true;
@@ -730,6 +736,7 @@ export class GameRoom {
       if (this.engine.activeTeamIndex === player.teamIndex) {
         this.resetHumanInput();
         this.engine.cancelCharge();
+        this.engine.releaseRope();
         this.cpuPlanner.resetForTurn(this.engine);
       }
       this.forceImmediateBroadcast = true;
@@ -823,6 +830,7 @@ export class GameRoom {
       }
     }
     if (patch.stripStyle !== undefined) this.configSummary.stripStyle = patch.stripStyle;
+    if (patch.ropeAnchors !== undefined) this.configSummary.ropeAnchors = patch.ropeAnchors;
     if (patch.fortTemplate !== undefined) {
       this.configSummary.fortTemplate = patch.fortTemplate;
     }
@@ -1242,7 +1250,9 @@ export class GameRoom {
       biome: isCustom ? this.customMapData!.biome : this.configSummary.biome,
       gameMode: isCustom ? (isCustomForts ? 'forts' : 'classic') : this.configSummary.gameMode,
       fortTemplate: this.configSummary.fortTemplate,
-      ...(this.configSummary.gameMode === 'side' ? { stripStyle: this.configSummary.stripStyle } : {}),
+      ...(this.configSummary.gameMode === 'side'
+        ? { stripStyle: this.configSummary.stripStyle, ropeAnchors: this.configSummary.ropeAnchors }
+        : {}),
       mapSize: isCustom ? this.customMapData!.mapSize : this.configSummary.mapSize,
       ...(isCustom
         ? {
@@ -1406,6 +1416,10 @@ export class GameRoom {
     this.humanInput.jumpHeld = msg.jumpHeld;
     this.humanInput.fireHeld = msg.fireHeld;
     this.humanInput.strafe = msg.strafe === true;
+    this.humanInput.reel = msg.reel ?? 0;
+    if (msg.backflipPressed) {
+      this.humanInput.latchedBackflipPressed = true;
+    }
     if (msg.jumpPressed) {
       this.humanInput.latchedJumpPressed = true;
     }
@@ -1740,6 +1754,8 @@ export class GameRoom {
     const fireHeld = this.humanInput.fireHeld || this.humanInput.latchedFirePressed;
     this.humanInput.latchedJumpPressed = false;
     this.humanInput.latchedFirePressed = false;
+    const backflip = this.humanInput.latchedBackflipPressed;
+    this.humanInput.latchedBackflipPressed = false;
     // Only meaningful on the tick that sees the release; cleared either way so it can't reach a later shot.
     const releaseCharge = fireHeld ? undefined : this.humanInput.latchedReleaseCharge;
     this.humanInput.latchedReleaseCharge = undefined;
@@ -1753,6 +1769,8 @@ export class GameRoom {
       fireHeld,
       releaseCharge,
       strafe: this.humanInput.strafe,
+      reel: this.humanInput.reel,
+      backflip,
     };
   }
 

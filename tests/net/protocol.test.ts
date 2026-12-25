@@ -103,6 +103,7 @@ function makeSnapshot(overrides: Partial<FilteredMatchSnapshot> = {}): FilteredM
     isCharging: false,
     chargeRatio: 0,
     shotgunShotsLeft: 2,
+    ropeLatchesLeft: 5,
     activeTool: null,
     jetpackUsedThisTurn: false,
     bridgeUsedThisTurn: false,
@@ -135,6 +136,7 @@ function makeRoomStatePayload(overrides: Partial<RoomStatePayload> = {}): RoomSt
     configSummary: {
       gameMode: 'classic',
       stripStyle: 'random',
+      ropeAnchors: false,
       fortTemplate: 'twin_citadels',
       preset: 'shattered_archipelago',
       biome: 'temperate',
@@ -468,6 +470,8 @@ describe('parseClientMessage — valid messages', () => {
         aimYaw: 1.25,
         aimPitch: 0.35,
         strafe: false,
+        reel: 0,
+        backflipPressed: false,
       },
     });
   });
@@ -2149,6 +2153,27 @@ describe('Side View config', () => {
   });
 });
 
+describe('Rope Anchors config', () => {
+  it('ropeAnchors must be a boolean', () => {
+    const patch = (ropeAnchors: unknown) =>
+      parseClientMessage(JSON.stringify({ type: 'update_room_config', ropeAnchors }));
+    for (const on of [true, false]) {
+      const res = patch(on);
+      expect(res.ok && res.msg.type === 'update_room_config' && res.msg.ropeAnchors).toBe(on);
+    }
+    expect(patch('yes').ok).toBe(false);
+
+    const payload = makeRoomStatePayload();
+    const state = (ropeAnchors: unknown) =>
+      parseServerMessage(
+        JSON.stringify({ type: 'room_state', ...payload, configSummary: { ...payload.configSummary, ropeAnchors } }),
+      ).ok;
+    expect(state(true)).toBe(true);
+    expect(state('yes')).toBe(false);
+    expect(state(undefined)).toBe(false);
+  });
+});
+
 describe('parseClientMessage — releaseCharge', () => {
   const input = (extra: Record<string, unknown>) =>
     parseClientMessage(
@@ -2195,5 +2220,60 @@ describe('unit lastShotPower', () => {
     expect(parse()).toBe(true);
     expect(parse(0.6)).toBe(true);
     for (const bad of [-0.1, 1.1, 'x', null]) expect(parse(bad)).toBe(false);
+  });
+});
+
+describe('rope on the wire', () => {
+  const input = (extra: Record<string, unknown>) =>
+    parseClientMessage(
+      JSON.stringify({
+        type: 'input', seq: 1, moveX: 0, moveZ: 0, jumpPressed: false, jumpHeld: false,
+        firePressed: false, fireHeld: false, aimMode: 'delta', aimYaw: 0, aimPitch: 0, ...extra,
+      }),
+    );
+
+  it('accepts input with and without reel and backflipPressed; refuses reel 2 and a string', () => {
+    expect(input({})).toMatchObject({ ok: true, msg: { reel: 0, backflipPressed: false } });
+    expect(input({ reel: -1, backflipPressed: true })).toMatchObject({ ok: true, msg: { reel: -1, backflipPressed: true } });
+    for (const bad of [{ reel: 2 }, { reel: -1.1 }, { reel: '1' }, { reel: null }, { backflipPressed: 'yes' }]) {
+      expect(input(bad).ok).toBe(false);
+    }
+  });
+
+  const rope = {
+    kind: 'rope', swung: true, standing: false, restTime: 0,
+    pivots: [{ x: 1, y: 2, z: 3 }], length: 5, pull: 0, reeling: false,
+  };
+  const parse = (snapshot: Record<string, unknown>) =>
+    parseServerMessage(
+      JSON.stringify({
+        type: 'match_tick', tick: 1, events: [],
+        snapshot: { ...makeSnapshot(), ...snapshot },
+      }),
+    ).ok;
+
+  it('accepts a rope tool with 1–16 pivots; refuses 0, 17, NaN and a missing `reeling`', () => {
+    const pivots = (n: number) => Array.from({ length: n }, () => ({ x: 1, y: 2, z: 3 }));
+    expect(parse({ activeTool: rope })).toBe(true);
+    expect(parse({ activeTool: { ...rope, pivots: pivots(16) } })).toBe(true);
+    for (const bad of [
+      { pivots: pivots(0) },
+      { pivots: pivots(17) },
+      { pivots: [{ x: NaN, y: 2, z: 3 }] },
+      { pivots: 'no' },
+      { length: NaN },
+      { pull: undefined },
+      { restTime: 'x' },
+      { reeling: undefined },
+      { swung: 1 },
+      { standing: undefined },
+    ]) {
+      expect(parse({ activeTool: { ...rope, ...bad } }), JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it('wants the latches left, 0 to 5', () => {
+    for (const ok of [0, 5]) expect(parse({ ropeLatchesLeft: ok })).toBe(true);
+    for (const bad of [undefined, -1, 6, 1.5]) expect(parse({ ropeLatchesLeft: bad })).toBe(false);
   });
 });

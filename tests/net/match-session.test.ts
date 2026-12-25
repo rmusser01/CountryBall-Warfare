@@ -4,7 +4,7 @@ import type { ClientMessage } from '../../src/net/Protocol';
 import type { RemoteMatchView } from '../../src/net/RemoteMatchView';
 import type { CpuCommand, CpuPlanner } from '../../src/sim/ai/CpuPlanner';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
-import { FIXED_DT, TEAM_COLORS, type MatchConfig } from '../../src/sim/game/Types';
+import { FIXED_DT, TEAM_COLORS, type MatchConfig, type PlayerInput, type UnitState } from '../../src/sim/game/Types';
 
 function makeConfig(overrides: Partial<MatchConfig> = {}): MatchConfig {
   return {
@@ -330,5 +330,74 @@ describe('MatchSession Forts Mode actions & CPU fortAction dispatch', () => {
 
     expect(sent).toHaveLength(3);
     session.dispose();
+  });
+});
+
+describe('MatchSession rope and backflip', () => {
+  const still: PlayerInput = { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false };
+
+  it('a local frame of several steps keeps reeling but flips once', () => {
+    const engine = new MatchEngine(makeConfig());
+    advanceToActing(engine);
+    const session = new LocalMatchSession(engine);
+    const step = vi.spyOn(engine, 'step');
+    session.step(FIXED_DT * 3.5, { ...still, reel: 1, backflip: true });
+    expect(step.mock.calls.map(([i]) => i.reel)).toEqual([1, 1, 1]);
+    expect(step.mock.calls.map(([i]) => Boolean(i.backflip))).toEqual([true, false, false]);
+    session.dispose();
+  });
+
+  function online(tool: { kind: 'rope'; standing: boolean } | null = null) {
+    const sent: Extract<ClientMessage, { type: 'input' }>[] = [];
+    const view = {
+      phase: 'ACTING',
+      activeTool: tool,
+      isCharging: false,
+      isLocalPlayerControllingTurn: () => true,
+      advanceInterpolation: vi.fn(),
+      drainEvents: () => [],
+      getActiveUnit: () => ({ aimYaw: 0, aimPitch: 0 }) as UnitState,
+      setLocalAim: vi.fn(),
+      clearLocalAimOverride: vi.fn(),
+    };
+    const session = new OnlineMatchSession(
+      { send: (m: ClientMessage) => { if (m.type === 'input') sent.push(m); } },
+      view as unknown as RemoteMatchView,
+    );
+    return { sent, view, session };
+  }
+  // Short enough that the 20 Hz heartbeat never fires, so every message is one sent at once.
+  const DT = 0.001;
+
+  it('online, a reel change is sent at once, and one double press sends backflipPressed once', () => {
+    const { sent, session } = online();
+    session.step(DT, still);
+    expect(sent).toHaveLength(0);
+    session.step(DT, { ...still, reel: 1 });
+    session.step(DT, { ...still, reel: 1 });
+    expect(sent.map((m) => m.reel)).toEqual([1]);
+    session.step(DT, still);
+    expect(sent.map((m) => m.reel)).toEqual([1, 0]);
+
+    sent.length = 0;
+    session.step(DT, { ...still, backflip: true });
+    session.step(DT, still);
+    session.step(0.06, still);
+    expect(sent.map((m) => m.backflipPressed)).toEqual([true, false]);
+  });
+
+  it('online, moving keeps the local aim while the rope is out', () => {
+    const roped = online({ kind: 'rope', standing: false });
+    roped.session.step(DT, { ...still, moveX: 1 });
+    expect(roped.view.clearLocalAimOverride).not.toHaveBeenCalled();
+    const free = online();
+    free.session.step(DT, { ...still, moveX: 1 });
+    expect(free.view.clearLocalAimOverride).toHaveBeenCalled();
+  });
+
+  it('online, walking with the rope attached drops the local aim: the server turns the ball', () => {
+    const walking = online({ kind: 'rope', standing: true });
+    walking.session.step(DT, { ...still, moveX: 1 });
+    expect(walking.view.clearLocalAimOverride).toHaveBeenCalled();
   });
 });

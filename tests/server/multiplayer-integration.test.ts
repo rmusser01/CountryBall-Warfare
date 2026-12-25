@@ -21,9 +21,13 @@ import {
   type CustomSpawnPin,
   type SimEvent,
 } from '../../src/sim/game/Types';
+import type { MatchEngine } from '../../src/sim/game/MatchEngine';
 import { WEAPONS } from '../../src/sim/game/Weapons';
 import { RemoteMatchView } from '../../src/net/RemoteMatchView';
+import { getBoardPreset } from '../../src/sim/game/Types';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
+import { groundWithoutAnchor } from '../../src/sim/voxel/RopeAnchors';
+import { drawStripTerrain, generateStrip } from '../../src/sim/voxel/StripGenerator';
 import {
   parseServerMessage,
   ROOM_CODE_ALPHABET,
@@ -1844,6 +1848,44 @@ describe('Authoritative Multiplayer Server Integration', () => {
     expect(sameGrid(re.grid.rawData(), room.engine.grid.rawData())).toBe(true);
   });
 
+  it('with it on, both clients and the server have the same strip', async () => {
+    const srv = await startServer();
+    const { p1, p2, s1 } = await openSideRoom(srv);
+    p1.send({ type: 'update_room_config', stripStyle: 'spires', ropeAnchors: true });
+    await p2.waitForNext((m) => m.type === 'room_state' && m.configSummary.ropeAnchors);
+    p2.send({ type: 'set_ready', ready: true });
+    await p1.waitForNext((m) => m.type === 'room_state' && m.players.some((p) => !p.isHost && p.ready));
+    p1.send({ type: 'start_match' });
+    const [init1, init2] = await Promise.all([
+      p1.waitFor<MatchInitMsg>((m) => m.type === 'match_init'),
+      p2.waitFor<MatchInitMsg>((m) => m.type === 'match_init'),
+    ]);
+    expect(init1.config.ropeAnchors).toBe(true);
+
+    const room = srv.roomManager.getRoom(s1.roomCode) as unknown as { engine: { grid: VoxelGrid } };
+    const server = room.engine.grid;
+    expect(sameGrid(replay(init1, []).grid.rawData(), server.rawData())).toBe(true);
+    expect(sameGrid(replay(init2, []).grid.rawData(), server.rawData())).toBe(true);
+
+    const preset = getBoardPreset('side', init1.config.mapSize!);
+    const opts = {
+      seed: init1.config.seed,
+      style: 'spires' as const,
+      biome: init1.config.biome,
+      waterLevel: preset.initialWaterLevel,
+    };
+    const strip = (ropeAnchors: boolean) => {
+      const grid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ, { strip: true });
+      return { grid, ...generateStrip(grid, { ...opts, ropeAnchors }) };
+    };
+    const again = strip(true);
+    expect(sameGrid(again.grid.rawData(), server.rawData())).toBe(true);
+    expect(sameGrid(strip(false).grid.rawData(), server.rawData())).toBe(false);
+    const { plane } = drawStripTerrain(preset.sizeX, preset.sizeY, opts);
+    const isLand = (x: number, y: number) => plane[y * preset.sizeX + x] !== 0;
+    expect(groundWithoutAnchor(again.grid, opts.waterLevel, isLand)).toEqual([]);
+  });
+
   it('10. Switching to Side View turns fog off and clears a custom map; custom maps are refused in Side View', async () => {
     const srv = await startServer();
     const host = await connectClient(srv.port);
@@ -1915,5 +1957,148 @@ describe('Authoritative Multiplayer Server Integration', () => {
     }
     const roster = p1.latestRoomState()!.teamSlots.map((t) => t.ballNames);
     expect(roster).toEqual([['Alpha1', 'Alpha2'], ['Bravo1', 'Bravo2']]);
+  });
+
+  /** Player 1 on turn on the two-island map, with a ceiling of blocks 10 above its ball. */
+  async function openRopeRoom(opts: { fog?: boolean; graceMs?: number } = {}) {
+    const srv = await startServer({ graceMs: opts.graceMs ?? 60_000 });
+    const p1 = await connectClient(srv.port);
+    const p2 = await connectClient(srv.port);
+    p1.send({ type: 'create_room', playerName: 'Alpha' });
+    const s1 = await p1.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+    p2.send({ type: 'join_room', roomCode: s1.roomCode, playerName: 'Bravo' });
+    await p2.waitFor((m) => m.type === 'session_assigned');
+    const { mapJson } = opts.fog
+      ? buildTwoIslandCustomMap({ p0: { x: 22, z: 22 }, p1: { x: 106, z: 106 } })
+      : buildTwoIslandCustomMap({});
+    p1.send({ type: 'set_custom_map', mapJson });
+    await p2.waitForNext((m) => m.type === 'room_state' && m.customMapSummary !== null);
+    if (opts.fog) p1.send({ type: 'update_room_config', fogOfWar: true, fogVisionRadius: 14 });
+    p1.send({ type: 'update_team_roster', nations: ['poland'] });
+    p2.send({ type: 'update_team_roster', nations: ['usa'] });
+    p2.send({ type: 'set_ready', ready: true });
+    await p1.waitForNext((m) => m.type === 'room_state' && m.players.some((p) => !p.isHost && p.ready));
+    p1.send({ type: 'start_match' });
+    await p1.waitFor(
+      (m) => m.type === 'match_tick' && m.snapshot.phase === 'ACTING' && m.snapshot.activeTeamIndex === 0,
+      6_000,
+    );
+    const { engine } = srv.roomManager.getRoom(s1.roomCode) as unknown as { engine: MatchEngine };
+    engine.mines.length = 0;
+    const ball = engine.getActiveUnit()!;
+    const y = Math.floor(ball.pos.y) + 10;
+    for (let x = -3; x <= 3; x++) {
+      for (let z = -3; z <= 3; z++) engine.grid.set(Math.floor(ball.pos.x) + x, y, Math.floor(ball.pos.z) + z, VoxelMaterial.STEEL);
+    }
+    let seq = 0;
+    const send = (client: TestWsClient, extra: Partial<Extract<ClientMessage, { type: 'input' }>> = {}) =>
+      client.send({
+        type: 'input', seq: ++seq, moveX: 0, moveZ: 0, jumpPressed: false, jumpHeld: false,
+        firePressed: false, fireHeld: false, aimMode: 'delta', aimYaw: 0, aimPitch: 0, ...extra,
+      });
+    return { p1, p2, engine, ball, send };
+  }
+
+  type Tick = Extract<ServerMessage, { type: 'match_tick' }>;
+  const ticksFrom = (c: TestWsClient, from = 0) => c.messages.slice(from).filter((m): m is Tick => m.type === 'match_tick');
+  const ropeOf = (m: ServerMessage) =>
+    m.type === 'match_tick' && m.snapshot.activeTool?.kind === 'rope' ? m.snapshot.activeTool : null;
+
+  /** Picks the rope, fires it straight up and waits until the pull has the ball in the air. */
+  async function swing(rig: Awaited<ReturnType<typeof openRopeRoom>>) {
+    const { p1, ball, send } = rig;
+    p1.send({ type: 'action', kind: 'select_weapon', weaponId: 'rope' });
+    send(p1, { firePressed: true, aimMode: 'absolute', aimYaw: Math.PI / 2, aimPitch: 1.4 });
+    await p1.waitFor<Tick>((m) => ropeOf(m)?.standing === false, 8_000, 0, 'swinging');
+    expect(ball.grounded).toBe(false);
+  }
+
+  it('a rope swing looks the same to both players', async () => {
+    const rig = await openRopeRoom();
+    const { p1, p2, send } = rig;
+    await swing(rig);
+    const length = ropeOf([...p1.messages].reverse().find((m) => ropeOf(m))!)!.length;
+    send(p1, { reel: 1 });
+    await p1.waitFor((m) => (ropeOf(m)?.length ?? Infinity) < length - 1, 8_000, 0, 'reeled in');
+    send(p1, { jumpPressed: true });
+    const from = p1.messages.length;
+    const off = await p1.waitFor<Tick>(
+      (m) => m.type === 'match_tick' && m.snapshot.activeTool === null, 8_000, from, 'let go',
+    );
+    await p2.waitFor((m) => m.type === 'match_tick' && m.tick >= off.tick, 8_000);
+    const seen = (c: TestWsClient) =>
+      new Map(ticksFrom(c).filter((m) => m.tick <= off.tick).map((m) => [m.tick, m.snapshot.activeTool]));
+    const [a, b] = [seen(p1), seen(p2)];
+    const shared = [...a.keys()].filter((t) => b.has(t));
+    expect(shared.filter((t) => a.get(t)?.kind === 'rope').length).toBeGreaterThan(3);
+    expect(shared.map((t) => b.get(t))).toEqual(shared.map((t) => a.get(t)));
+    expect(b.get(off.tick)).toBeNull();
+  });
+
+  it('with fog on, the opponent\'s raw messages never contain "kind":"rope" or "weaponId":"rope"', async () => {
+    const rig = await openRopeRoom({ fog: true });
+    const { p1, p2, send } = rig;
+    await swing(rig);
+    send(p1, { reel: 1 });
+    await p2.waitForNext((m) => m.type === 'match_tick');
+    send(p1, { jumpPressed: true });
+    const from = p1.messages.length;
+    const off = await p1.waitFor<Tick>(
+      (m) => m.type === 'match_tick' && m.snapshot.activeTool === null, 8_000, from, 'let go',
+    );
+    await p2.waitFor((m) => m.type === 'match_tick' && m.tick >= off.tick, 8_000);
+    const mine = p1.rawFrames.join('\n');
+    expect(mine).toContain('"kind":"rope"');
+    expect(mine).toContain('"weaponId":"rope"');
+    const theirs = p2.rawFrames.join('\n');
+    expect(theirs).not.toContain('"kind":"rope"');
+    expect(theirs).not.toContain('"weaponId":"rope"');
+    expect(ticksFrom(p2).every((m) => m.snapshot.ropeLatchesLeft === 5)).toBe(true);
+    expect(p1.latestSnapshot()!.ropeLatchesLeft).toBe(4);
+  });
+
+  it('jump and backflip in one batch still make a backflip', async () => {
+    const { p1, ball, send } = await openRopeRoom();
+    const id = ball.id;
+    const start = ball.pos.y;
+    const from = p1.messages.length;
+    send(p1, { jumpPressed: true, backflipPressed: true });
+    await p1.waitFor(
+      (m) => m.type === 'match_tick' && m.snapshot.units.find((u) => u.id === id)!.pos.y > start + 4.5,
+      8_000, from, 'flip peak',
+    );
+  });
+
+  it('a backflip followed by a plain input before the next tick still flips', async () => {
+    const rig = await openRopeRoom();
+    const { p1, ball, send } = rig;
+    const id = ball.id;
+    const start = ball.pos.y;
+    const from = p1.messages.length;
+    // Both frames leave in one go, so the server reads them before it ticks.
+    send(p1, { jumpPressed: true, backflipPressed: true });
+    send(p1, { backflipPressed: false });
+    await p1.waitFor(
+      (m) => m.type === 'match_tick' && m.snapshot.units.find((u) => u.id === id)!.pos.y > start + 4.5,
+      8_000, from, 'flip peak',
+    );
+  });
+
+  it.each(['leaving', 'timing out'])('a player %s mid-swing: the CPU takes over, the rope lets go, the turn ends', async (how) => {
+    const rig = await openRopeRoom({ graceMs: how === 'leaving' ? 60_000 : 200 });
+    const { p1, p2 } = rig;
+    await swing(rig);
+    const from = p2.messages.length;
+    if (how === 'leaving') p1.send({ type: 'leave_room' });
+    else p1.terminate();
+    const taken = await p2.waitFor<Tick>(
+      (m) => m.type === 'match_tick' && m.snapshot.teams[0].isCpu, 8_000, from, 'CPU takeover',
+    );
+    expect(taken.snapshot.activeTool).toBeNull();
+    await p2.waitFor(
+      (m) => m.type === 'match_tick' && m.snapshot.activeTeamIndex === 1, 30_000, from, 'turn ends',
+    );
   });
 });

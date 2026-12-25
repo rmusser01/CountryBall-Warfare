@@ -15,6 +15,8 @@ import {
 
 /** Model-space ball radius: the mesh is built at nation size and the root scales it for matches. */
 export const BALL_MODEL_RADIUS = 1.2;
+/** Seconds one backflip turn takes. */
+const BACKFLIP_SECONDS = 0.9;
 
 interface FadeMaterialEntry {
   material: THREE.Material;
@@ -296,6 +298,8 @@ export class CountryballMesh {
   private readonly bodyEmissiveMaterials: THREE.MeshToonMaterial[] = [];
 
   private hasSyncedOnce = false;
+  /** When the running backflip started; 'next' until a sync gives it a time. */
+  private flipStart: number | 'next' | null = null;
   private currentYaw = 0;
   private lastOpacity = 1;
   private isPoisonTinted = false;
@@ -1575,6 +1579,11 @@ export class CountryballMesh {
     this.indicatorLift = lift;
   }
 
+  /** Turns the ball once backwards, from the next sync; a call while turning starts over. */
+  playBackflip(): void {
+    this.flipStart = 'next';
+  }
+
   /**
    * Synchronize 3D mesh transforms, squash-and-stretch locomotion, eye states,
    * active indicator, and crater-camera opacity fade with authoritative UnitState.
@@ -1645,7 +1654,7 @@ export class CountryballMesh {
 
     const sxz = 1.0 / Math.sqrt(Math.max(0.55, sy));
     this.bodyGroup.scale.set(sxz, sy, sxz);
-    this.bodyGroup.position.y = -BALL_MODEL_RADIUS + hopLift;
+    this.bodyGroup.position.set(0, -BALL_MODEL_RADIUS + hopLift, 0);
 
     // Tilt slightly into local horizontal velocity
     const sinY = Math.sin(this.currentYaw);
@@ -1657,6 +1666,21 @@ export class CountryballMesh {
     const rollTilt = clamp(-localRightVel * 0.024, -0.18, 0.18) + waddleRoll;
 
     this.bodyGroup.rotation.set(pitchTilt, this.currentYaw, rollTilt);
+
+    if (this.flipStart === 'next') this.flipStart = time;
+    if (this.flipStart !== null) {
+      const turned = (time - this.flipStart) / BACKFLIP_SECONDS;
+      if (turned >= 1) {
+        this.flipStart = null;
+      } else {
+        this.bodyGroup.rotation.x -= turned * Math.PI * 2;
+        // The body pivots at the feet; shift it so it turns about its own centre, which stays at unit.pos.
+        this.bodyGroup.position
+          .set(0, BALL_MODEL_RADIUS * sy, 0)
+          .applyEuler(this.bodyGroup.rotation)
+          .negate();
+      }
+    }
 
     // Special idle animations: Israel hypercube counter-rotation & Japan headband tail flutter
     if (this.hypercubeAura) {

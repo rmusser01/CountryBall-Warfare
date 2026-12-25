@@ -20,7 +20,7 @@ export const BOARD_OUT_MARGIN = 12;
 
 const MAX_SUBSTEP_DIST = 0.35;
 const OVERLAP_EPS = 1e-3;
-const GROUND_PROBE_DIST = 0.08;
+export const GROUND_PROBE_DIST = 0.08;
 const NEAR_GROUND_PROBE_DIST = 0.15;
 const STEP_UP_MAX_HEIGHT = 1.15;
 const SLEEP_SPEED_THRESHOLD = 0.08;
@@ -79,7 +79,7 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
-function overlapsSolid(
+export function overlapsSolid(
   grid: VoxelGrid,
   cx: number,
   cy: number,
@@ -364,8 +364,17 @@ export function stepUnitMovement(
     const targetVx = (moveDir.x / moveMag) * MOVE_SPEED;
     const targetVz = (moveDir.z / moveMag) * MOVE_SPEED;
     const airBlend = Math.min(1, 3 * dt);
+    const before = Math.hypot(unit.vel.x, unit.vel.z);
+    const along = unit.vel.x * moveDir.x + unit.vel.z * moveDir.z;
     unit.vel.x += (targetVx - unit.vel.x) * airBlend;
     unit.vel.z += (targetVz - unit.vel.z) * airBlend;
+    // Keys steer a ball flying faster than they can push but never brake it, unless held against the flight.
+    // The epsilon keeps a walking-speed jump out of this despite float rounding.
+    if (before > MOVE_SPEED + 1e-6 && along >= 0) {
+      const keep = before / Math.hypot(unit.vel.x, unit.vel.z);
+      unit.vel.x *= keep;
+      unit.vel.z *= keep;
+    }
   }
 
   // Jump

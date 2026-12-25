@@ -1,6 +1,8 @@
 import type { VoxelGrid } from '../voxel/VoxelGrid';
 import type { FogOfWar } from './FogOfWar';
 
+import type { RopeLine } from '../physics/RopePhysics';
+
 export const FIXED_DT = 1 / 60;
 export const GRID_X = 128;
 export const GRID_Y = 64;
@@ -371,6 +373,7 @@ export type WeaponId =
   | 'blowtorch'
   | 'drill'
   | 'jetpack'
+  | 'rope'
   | 'teleport'
   | 'girder'
   | 'parachute'
@@ -496,7 +499,15 @@ export type ActiveToolState =
       critterId: string;
       critterKind: 'ram' | 'hussar';
     }
-  | { kind: 'parachute' };
+  | { kind: 'parachute' }
+  | ({
+      kind: 'rope';
+      /** Set by the first tick off the ground; only then can resting let go. */
+      swung: boolean;
+      /** Whether the last tick was a walking one. */
+      standing: boolean;
+      restTime: number;
+    } & RopeLine);
 
 export type TurnPhase =
   | 'CRATE_DROP'
@@ -513,6 +524,10 @@ export interface PlayerInput {
   moveX: number;
   moveZ: number;
   jump: boolean;
+  /** Second quick press of jump: turns the hop in flight into a backflip, else the same as `jump`. */
+  backflip?: boolean;
+  /** Rope: above zero reels in, below zero pays out. */
+  reel?: number;
   aimDeltaYaw: number;
   aimDeltaPitch: number;
   fireHeld: boolean;
@@ -705,6 +720,8 @@ export interface MatchConfig {
   fortTemplate?: FortTemplateId;
   mapSize?: MapSizeId;
   stripStyle?: StripStyleChoice;
+  /** Side View: floating rocks so that all walkable ground has something to rope to. Absent = off. */
+  ropeAnchors?: boolean;
   countryMap?: CountryMapConfig;
   customWaterLevel?: number;
   customSpawns?: CustomSpawnPin[];
@@ -743,7 +760,7 @@ export type SimEvent =
   | { type: 'BAT_SWING'; pos: Vec3; dir: Vec3 }
   | { type: 'BOUNCE'; pos: Vec3 }
   | { type: 'SPLASH'; pos: Vec3 }
-  | { type: 'JUMP'; pos: Vec3 }
+  | { type: 'JUMP'; pos: Vec3; flipUnitId?: string }
   | { type: 'MINE_TRIGGERED'; mineId: string; pos: Vec3 }
   | { type: 'CRATE_COLLECTED'; unitId: string; pos: Vec3; kind: 'health' | 'weapon'; weaponId?: WeaponId }
   | { type: 'SUDDEN_DEATH'; waterLevel: number; firstTrigger: boolean }
@@ -823,6 +840,7 @@ export interface MatchView {
   readonly isCharging: boolean;
   readonly chargeRatio: number;
   readonly shotgunShotsLeft: number;
+  readonly ropeLatchesLeft: number;
   readonly activeTool: ActiveToolState | null;
   readonly jetpackUsedThisTurn: boolean;
   readonly bridgeUsedThisTurn: boolean;

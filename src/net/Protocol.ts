@@ -1,4 +1,5 @@
 import { MAX_CUSTOM_FORT_SLOTS } from '../sim/editor/FortSlotGraph';
+import { PHRASES } from './Phrases';
 import { GAS_CLOUD_TURN_ENDS } from '../sim/game/HazardSystem';
 import { CUSTOM_NATION_RE, MAX_BALL_NAME_LEN, ROSTER } from '../sim/game/Roster';
 import { MAX_BALLS_PER_TEAM } from '../sim/game/TeamRules';
@@ -281,6 +282,7 @@ export type ClientActionPayload =
   | { kind: 'select_weapon'; weaponId: WeaponId }
   | { kind: 'cycle_weapon'; delta: -1 | 1 }
   | { kind: 'cycle_unit' }
+  | { kind: 'phrase'; index: number }
   | { kind: 'cycle_fuse' }
   | { kind: 'skip_turn' }
   | { kind: 'cancel_charge' }
@@ -787,6 +789,11 @@ function parseClientAction(
       return { ok: true, action: { kind: 'cycle_weapon', delta: obj.delta } };
     case 'cycle_unit':
       return { ok: true, action: { kind: 'cycle_unit' } };
+    case 'phrase':
+      if (!Number.isInteger(obj.index) || (obj.index as number) < 0 || (obj.index as number) >= PHRASES.length) {
+        return { ok: false, error: 'Unknown phrase' };
+      }
+      return { ok: true, action: { kind: 'phrase', index: obj.index as number } };
     case 'cycle_fuse':
       return { ok: true, action: { kind: 'cycle_fuse' } };
     case 'skip_turn':

@@ -107,6 +107,7 @@ import {
 } from './ui/FortTargeting';
 import { formatMapSummary } from './ui/MapSelectorControl';
 import { MatchHud, type MatchHudNetStatus } from './ui/MatchHud';
+import { loadPhrasesMuted } from './ui/PhraseMenu';
 import { SetupOverlay, type PreviewParams } from './ui/SetupOverlay';
 import { RadarOverlay, visibleRadarScan } from './ui/RadarOverlay';
 import { SpeechBubbles } from './ui/SpeechBubbles';
@@ -1850,6 +1851,11 @@ function bootstrap(): void {
           break;
         }
         case 'SPEECH': {
+          // muting hides what other players say, never your own or the balls' own chatter
+          if (ev.phrase && loadPhrasesMuted()) {
+            const speaker = view?.units.find((u) => u.id === ev.unitId);
+            if (speaker?.teamIndex !== onlineRemoteView?.localTeamIndex) break;
+          }
           speechBubbles.push(ev.unitId, ev.text, ev.teamColor);
           break;
         }
@@ -3414,6 +3420,9 @@ function bootstrap(): void {
   });
 
   const matchHud = new MatchHud(appRoot, {
+    onPhrase: (index) => {
+      if (session?.mode === 'online') networkClient.send({ type: 'action', kind: 'phrase', index });
+    },
     onSelectWeapon: (weaponId) => {
       sound.unlock();
       if (!session || paused || endOverlay.isOpen() || !isHumanTurn()) return;
@@ -4358,6 +4367,8 @@ function bootstrap(): void {
     if (e.code === 'Escape' && !e.repeat) {
       if (fortPlacement !== null) {
         clearFortPlacement();
+      } else if (matchHud.closePhrases()) {
+        // the list is shut: nothing else
       } else if (matchHud.isFortBuildTrayOpen()) {
         matchHud.closeFortBuildTray();
       } else if (matchHud.isArsenalDrawerOpen()) {
@@ -4419,6 +4430,13 @@ function bootstrap(): void {
       }
       return;
     }
+
+    // Saying something (online) works on anyone's turn
+    if (e.code === 'KeyP') {
+      if (!e.repeat) matchHud.togglePhrases();
+      return;
+    }
+    if (e.code.startsWith('Digit') && matchHud.pickPhrase(Number(e.code.slice(5)))) return;
 
     // Human turn discrete commands
     if (!isHumanTurn()) {

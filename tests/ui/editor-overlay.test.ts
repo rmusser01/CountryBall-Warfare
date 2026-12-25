@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { READY_MADE } from '../../src/sim/editor/ReadyMadeObjects';
 import { EditorSession } from '../../src/sim/editor/EditorSession';
 import { VoxelMaterial } from '../../src/sim/game/Types';
 import { editorControlsHint, editorControlsHintShort } from '../../src/ui/editorKeys';
@@ -841,6 +842,22 @@ describe('EditorOverlay saved objects and map mirror', () => {
     session.stampShape = object('b', 'Tower');
     overlay.sync(session, false, null);
     expect(all('editor-object-use').map((u) => u.classList.contains('active'))).toEqual([false, true]);
+  });
+
+  it('lists the ready-made pieces by group, and keeps the picked one marked', () => {
+    const { cbs, overlay, session, all } = setup();
+    const ready = () => all('editor-object-ready');
+    const active = () => ready().filter((b) => b.classList.contains('active')).map((b) => b.textContent);
+    expect(all('editor-object-group').map((e) => e.textContent)).toEqual(['City', 'Suburb', 'Fort']);
+    expect(ready().map((b) => b.textContent)).toEqual(READY_MADE.map((o) => o.name));
+    ready()[0].click();
+    expect(cbs.onPickObject).toHaveBeenCalledWith('ready_skyscraper');
+
+    session.tool = 'objects';
+    session.stampShape = READY_MADE[0];
+    overlay.setObjects([object('a', 'House')]); // a change to your own list leaves these alone
+    overlay.sync(session, false, null);
+    expect(active()).toEqual(['Skyscraper']);
   });
 
   it('Delete needs a second click', () => {

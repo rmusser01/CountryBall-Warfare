@@ -4,6 +4,7 @@ import { GameRoom } from '../../server/GameRoom';
 import { parseServerMessage, type ServerMessage } from '../../src/net/Protocol';
 import { parseCustomMapJson, serializeCustomMap } from '../../src/sim/editor/CustomMapFormat';
 import { EditorSession } from '../../src/sim/editor/EditorSession';
+import type { MatchEngine } from '../../src/sim/game/MatchEngine';
 import { DEFAULT_ISLAND_PRESET, VoxelMaterial, type FortSlotDef } from '../../src/sim/game/Types';
 import { WEAPONS } from '../../src/sim/game/Weapons';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
@@ -395,6 +396,36 @@ describe('GameRoom final-fix guards', () => {
     // Walk heading should have turned smoothly toward +PI/2 (not stuck at 0!)
     expect(engine.getActiveUnit()!.aimYaw).toBeGreaterThan(0.8);
 
+    room.close();
+  });
+
+  it('shotgun: F held past the first shell does not fire the second; a new press does', () => {
+    const room = new GameRoom({ roomCode: 'CD45EF' });
+    const hostId = room.addHostPlayer(new FakeServerSocket().asWs(), 'Host');
+    room.handleMessage(hostId, {
+      type: 'update_room_config',
+      teamSlots: [{ kind: 'human' }, { kind: 'cpu', cpuDifficulty: 'normal' }],
+    });
+    room.handleMessage(hostId, { type: 'start_match' });
+    const { engine, stepSimulationOnce } = room as unknown as { engine: MatchEngine; stepSimulationOnce: () => void };
+    const step = (n: number) => { for (let i = 0; i < n; i++) stepSimulationOnce.call(room); };
+    for (let i = 0; i < 240 && engine.phase !== 'ACTING'; i++) step(1);
+    engine.selectWeapon('shotgun');
+    let seq = 0;
+    const fire = (firePressed: boolean, fireHeld: boolean) =>
+      room.handleMessage(hostId, {
+        type: 'input', seq: ++seq, moveX: 0, moveZ: 0, jumpPressed: false, jumpHeld: false,
+        firePressed, fireHeld, aimMode: 'absolute', aimYaw: 0, aimPitch: 1.2,
+      });
+    fire(true, true);
+    for (let i = 0; i < 20; i++) { step(3); fire(false, true); } // the client repeats what is held
+    expect([engine.phase, engine.shotgunShotsLeft]).toEqual(['ACTING', 1]);
+    fire(false, false);
+    step(1);
+    fire(true, true);
+    step(1);
+    expect(engine.shotgunShotsLeft).not.toBe(1);
+    expect(engine.phase).not.toBe('ACTING');
     room.close();
   });
 

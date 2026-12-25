@@ -37,6 +37,21 @@ This replaces "left-drag slides the view" of 2026-12-24-playtest-controls-design
 - **Tab opens the weapon drawer again** and T switches ball, swapping the two keys of
   2026-12-24-playtest-controls-design.md.
 
+## Feel fixes (playtest of 2026-12-25)
+
+- **Shotgun:** one press fires one shell. F still held when the first had landed fired the second about 34 ms later.
+- **Your own hits:** the view stays where your shot landed for 1.5 s of your retreat, then goes back to your ball.
+  A grenade or mortar is followed until it has gone off. Moving, sliding the view or H ends it at once. An instant shot does this only from Tabletop and Side View;
+  in the behind and first-person views you already look at the hit.
+- **Behind view** looks over the ball instead of up along the aim, which hid the ball under the weapon bar and
+  showed only sky for a lob.
+- **Tabletop hides your own name tag and marker while you aim**, because they covered the aim arrow. Other players
+  still see them, and your health is on the card at the top left.
+- **Aim keys** start at a fifth of their speed and reach full speed after 0.35 s, so a tap turns about 1°.
+- **Q / E and the wheel** ease in and out. A wheel notch zooms by about 15 % of the distance, near or far.
+- **The view sets off gently** when what it follows jumps more than 6 blocks: another ball, a crate, a far explosion.
+- **Space up to 0.15 s before landing** hops on landing. The shared engine remembers it, so it works online too.
+
 ## Approaches considered
 
 - Free look as a toggle (picked), or only while a key is held. A toggle leaves the hand free to walk and aim.

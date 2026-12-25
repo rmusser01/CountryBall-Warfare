@@ -81,6 +81,7 @@ const TURN_END_DURATION = 1.2;
 export const CHARGE_DURATION = 1.1;
 /** Online: a client-reported release charge counts only within this much hold time of the server's. */
 export const CHARGE_REPORT_WINDOW_SECONDS = 0.08;
+const EARLY_JUMP_SECONDS = 0.15;
 const SHOTGUN_RANGE = 45;
 const SHOTGUN_LIFT = 0.35;
 const BAT_RANGE = 4.4;
@@ -476,6 +477,8 @@ export class MatchEngine implements MatchView {
   private prevJump = false;
   /** Set on letting go of the rope: that Space press doesn't also hop or flip. */
   private jumpSuppressed = false;
+  /** Seconds a jump pressed in the air still counts: landing within them hops. */
+  private earlyJump = 0;
   /** Off the rope and not landed yet: in 3D, movement keys don't turn the aim. */
   private ropeFlight = false;
   ropeLatchesLeft = ROPE_LATCHES;
@@ -2159,6 +2162,7 @@ export class MatchEngine implements MatchView {
     }
     if (this.grid.strip && input.moveZ !== 0) input = { ...input, moveZ: 0 };
     this.deathHoldTimer = Math.max(0, this.deathHoldTimer - dt);
+    this.earlyJump = Math.max(0, this.earlyJump - dt);
 
     if (!input.fireHeld) {
       this.chargeSuppressed = false;
@@ -4645,6 +4649,11 @@ export class MatchEngine implements MatchView {
     if (flip && (!this.leap || this.leap.flipped)) {
       jump = true;
       flip = input.jump; // unless the hop it turns starts in this very step
+    }
+    if (jump && !active.grounded && active.moveState !== 'knocked') this.earlyJump = EARLY_JUMP_SECONDS;
+    if (active.grounded) {
+      if (this.earlyJump > 0 && !this.isCharging) jump = true;
+      this.earlyJump = 0;
     }
     if (jump && active.grounded && active.moveState !== 'knocked') this.leap = startLeap(active, move);
 

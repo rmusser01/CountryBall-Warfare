@@ -2,7 +2,7 @@ import './style.css';
 import { ObjectLibrary } from './storage/ObjectLibrary';
 import type { MirrorKeep } from './sim/editor/MapMirror';
 import { lobbyPreviewKey, inferBoardSize } from './ui/lobbyPreview';
-import { aimKeys, mapSideViewKeys, clickToPlane, sideTeleportTarget } from './ui/sideControls';
+import { KeyRamp, aimKeys, mapSideViewKeys, clickToPlane, sideTeleportTarget } from './ui/sideControls';
 import { createTurnAlert } from './ui/turnAlert';
 import { fastForwardFactor } from './ui/fastForward';
 import { spendDirectionKeys } from './ui/spentKeys';
@@ -259,6 +259,8 @@ const KEY_AIM_YAW_SPEED = 1.65;
 const KEY_AIM_PITCH_SPEED = 1.25;
 const TORCH_TURN_SPEED = 2.4;
 const KEY_CAMERA_TURN_SPEED = 2.2;
+const KEY_CAMERA_TURN_EASE = 12;
+const ZOOM_EASE = 14;
 const HUSSAR_YAW_RATE = 2.4;
 const HUSSAR_PITCH_RATE = 1.9;
 const BEHIND_DRAG_YAW_SENSITIVITY = 0.0065;
@@ -502,6 +504,10 @@ function bootstrap(): void {
   let pendingJump = false;
   let pendingBackflip = false;
   const jumpTaps = new JumpTaps();
+  const aimYawRamp = new KeyRamp();
+  const aimPitchRamp = new KeyRamp();
+  let cameraTurnSpeed = 0; // Q/E, eased
+  let zoomLeft = 0; // wheel movement still to be eased in
   // I/J/K/L stop the rope following the mouse until it moves again
   let pointingPaused = false;
   let shiftDragged = false;
@@ -639,9 +645,22 @@ function bootstrap(): void {
 
   /** Q/E turn the camera, on any turn. */
   const turnWithKeys = (dt: number): void => {
-    if (paused || endOverlay.isOpen() || matchHud.isArsenalDrawerOpen() || turnAims()) return;
+    if (paused || endOverlay.isOpen() || matchHud.isArsenalDrawerOpen() || turnAims()) {
+      cameraTurnSpeed = 0;
+      return;
+    }
     const dir = (heldKeys.has('KeyQ') ? 1 : 0) - (heldKeys.has('KeyE') ? 1 : 0);
-    if (dir !== 0) hybridCamera.turn(dir * KEY_CAMERA_TURN_SPEED * dt);
+    cameraTurnSpeed += (dir * KEY_CAMERA_TURN_SPEED - cameraTurnSpeed) * (1 - Math.exp(-KEY_CAMERA_TURN_EASE * dt));
+    if (dir === 0 && Math.abs(cameraTurnSpeed) < 0.02) cameraTurnSpeed = 0;
+    if (cameraTurnSpeed !== 0) hybridCamera.turn(cameraTurnSpeed * dt);
+  };
+
+  /** The mouse wheel zooms over a few frames instead of jumping. */
+  const easeZoom = (dt: number): void => {
+    if (zoomLeft === 0) return;
+    const step = Math.abs(zoomLeft) < 0.05 ? zoomLeft : zoomLeft * (1 - Math.exp(-ZOOM_EASE * dt));
+    zoomLeft -= step;
+    hybridCamera.zoom(step);
   };
 
   const isHumanControlling = (): boolean => {
@@ -808,6 +827,8 @@ function bootstrap(): void {
     pendingJump = false;
     pendingBackflip = false;
     jumpTaps.reset();
+    cameraTurnSpeed = 0;
+    zoomLeft = 0;
     pointingPaused = false;
     shiftDragged = false;
     fireReleaseSuppressed = false;
@@ -1265,7 +1286,15 @@ function bootstrap(): void {
         activeBuffs,
       );
 
-      const showNameplate = !(isActive && hideActiveIndicators);
+      // Seen from above, your own name tag and marker would sit right on the aim arrow
+      const ownAim =
+        isActive &&
+        hybridCamera.mode === 'tabletop' &&
+        view.phase === 'ACTING' &&
+        view.isLocalPlayerControllingTurn() &&
+        !isTargetNeeded();
+      if (ownAim) visual.mesh.hideMarker();
+      const showNameplate = !(isActive && hideActiveIndicators) && !ownAim;
       visual.nameplate.sprite.visible = showNameplate;
       if (showNameplate) {
         visual.nameplate.update(unit.hp, isActive, time, unit.pendingDamage);
@@ -4420,7 +4449,7 @@ function bootstrap(): void {
           hybridCamera.zoomToward(Math.exp(wheel * 0.02), hit?.point ?? null);
         }
       } else {
-        hybridCamera.zoom(wheel);
+        zoomLeft += wheel;
       }
     },
     { passive: false },
@@ -4817,15 +4846,26 @@ function bootstrap(): void {
     prevOwnTool = tool;
   };
 
+  /** No player input this step. */
+  const dropInput = (view: ActiveMatchSession['view']): void => {
+    pendingJump = false;
+    pendingBackflip = false;
+    pendingAimDeltaYaw = 0;
+    pendingAimDeltaPitch = 0;
+    aimYawRamp.step(0, 0);
+    aimPitchRamp.step(0, 0);
+    // One press, one shotgun shell: F held while the first resolves must not fire the second
+    if (view.phase === 'RESOLVING' && view.isLocalPlayerControllingTurn() && heldKeys.has('KeyF')) {
+      fireReleaseSuppressed = true;
+    }
+  };
+
   // Build PlayerInput for a locally human-controlled turn
   const buildHumanInput = (activeSession: ActiveMatchSession, stepDt: number): PlayerInput => {
     const view = activeSession.view;
     noteToolEnd(view);
     if (matchHud.isArsenalDrawerOpen() || matchHud.isFortBuildTrayOpen()) {
-      pendingJump = false;
-      pendingBackflip = false;
-      pendingAimDeltaYaw = 0;
-      pendingAimDeltaPitch = 0;
+      dropInput(view);
       return IDLE_INPUT;
     }
 
@@ -4897,9 +4937,12 @@ function bootstrap(): void {
     }
 
     const aim = aimKeys(heldKeys, arrowsAim(), hanging, turnAims());
-    const keyYawDelta = sideView || awaitingPick ? 0 : aim.yaw * KEY_AIM_YAW_SPEED * stepDt;
+    const keyYawDelta =
+      aimYawRamp.step(sideView || awaitingPick ? 0 : aim.yaw, stepDt) * KEY_AIM_YAW_SPEED * stepDt;
     const keyPitchDelta =
-      (awaitingPick ? 0 : sideView ? sideKeys.aimPitchDir : aim.pitch) * KEY_AIM_PITCH_SPEED * stepDt;
+      aimPitchRamp.step(awaitingPick ? 0 : sideView ? sideKeys.aimPitchDir : aim.pitch, stepDt) *
+      KEY_AIM_PITCH_SPEED *
+      stepDt;
 
     let aimDeltaYaw = sideView ? 0 : keyYawDelta + pendingAimDeltaYaw;
     let aimDeltaPitch = keyPitchDelta + pendingAimDeltaPitch;
@@ -5043,12 +5086,7 @@ function bootstrap(): void {
               view.isLocalPlayerControllingTurn() &&
               (view.phase === 'ACTING' || view.phase === 'RETREAT');
             const humanInput = controlling ? buildHumanInput(activeSession, FIXED_DT) : null;
-            if (!controlling) {
-              pendingJump = false;
-              pendingBackflip = false;
-              pendingAimDeltaYaw = 0;
-              pendingAimDeltaPitch = 0;
-            }
+            if (!controlling) dropInput(view);
 
             renderInterp.capture(view);
             const events = activeSession.step(FIXED_DT, humanInput);
@@ -5089,10 +5127,7 @@ function bootstrap(): void {
         const humanInput = canControl ? buildHumanInput(activeSession, frameDt) : null;
         if (!canControl) {
           onlineHoldStartMs = null;
-          pendingJump = false;
-          pendingBackflip = false;
-          pendingAimDeltaYaw = 0;
-          pendingAimDeltaPitch = 0;
+          dropInput(view);
         }
         const events = activeSession.step(frameDt, humanInput);
         processSimEvents(events);
@@ -5101,6 +5136,7 @@ function bootstrap(): void {
       noteToolEnd(activeSession.view);
       lookWithArrows(frameDt);
       turnWithKeys(frameDt);
+      easeZoom(frameDt);
 
       // Incremental dirty chunk meshing after explosions
       diorama.mesher.syncDirtyChunks(view.grid);

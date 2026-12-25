@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { aimKeys, mapSideViewKeys, clickToPlane, sideTeleportTarget } from '../../src/ui/sideControls';
+import { KeyRamp, aimKeys, mapSideViewKeys, clickToPlane, sideTeleportTarget } from '../../src/ui/sideControls';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 import { VoxelMaterial } from '../../src/sim/game/Types';
 
@@ -43,6 +43,31 @@ describe('aimKeys', () => {
     expect([turn(true, 'KeyQ'), turn(true, 'KeyE'), turn(true, 'KeyQ', 'KeyE')]).toEqual([1, -1, 0]);
     expect(turn(true, 'KeyQ', 'ArrowLeft')).toBe(1); // no double speed
     expect([turn(false, 'KeyQ'), turn(false, 'KeyE')]).toEqual([0, 0]);
+  });
+});
+
+describe('KeyRamp', () => {
+  /** Turns, in full-speed seconds, after holding a key for `seconds`. */
+  const held = (ramp: KeyRamp, dir: -1 | 0 | 1, seconds: number) => {
+    let sum = 0;
+    for (let i = 0; i < Math.round(seconds * 60); i++) sum += ramp.step(dir, 1 / 60) / 60;
+    return sum;
+  };
+  it('a tap turns about a degree, a hold soon runs at full speed', () => {
+    const degrees = (t: number) => (t * 1.65 * 180) / Math.PI; // the yaw speed
+    expect(degrees(held(new KeyRamp(), 1, 0.05))).toBeLessThan(1.5);
+    expect(degrees(held(new KeyRamp(), 1, 0.05))).toBeGreaterThan(0.5);
+    const ramp = new KeyRamp();
+    held(ramp, -1, 0.4);
+    expect(ramp.step(-1, 1 / 60)).toBe(-1);
+  });
+  it('letting go or turning back starts slow again', () => {
+    const ramp = new KeyRamp();
+    held(ramp, 1, 1);
+    expect(Math.abs(ramp.step(-1, 1 / 60))).toBeLessThan(0.3);
+    held(ramp, -1, 1);
+    expect(ramp.step(0, 1 / 60)).toBeCloseTo(0);
+    expect(ramp.step(-1, 1 / 60)).toBeGreaterThan(-0.3);
   });
 });
 

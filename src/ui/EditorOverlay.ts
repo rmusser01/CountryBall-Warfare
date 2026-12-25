@@ -1,4 +1,5 @@
 import type { EditorObject } from '../sim/editor/EditorObject';
+import { READY_MADE } from '../sim/editor/ReadyMadeObjects';
 import { HIDDEN_ON_STRIPS } from '../sim/editor/EditorSession';
 import { editorControlsHint, editorControlsHintShort } from './editorKeys';
 import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../sim/editor/CustomMapFormat';
@@ -323,6 +324,7 @@ export class EditorOverlay {
   private objectFlipBtn!: HTMLButtonElement;
   private mirrorBtn!: HTMLButtonElement;
   private readonly objectUseButtons = new Map<string, HTMLButtonElement>();
+  private readonly readyButtons = new Map<string, HTMLButtonElement>();
   private lastPickedObject: string | null = null;
   private boxHeightReadoutEl!: HTMLSpanElement;
   private boxHollowBtn!: HTMLButtonElement;
@@ -704,6 +706,20 @@ export class EditorOverlay {
     this.objectsGroupEl.appendChild(this.objectNewBtn);
     this.objectsGroupEl.appendChild(this.objectListEl);
     this.objectsGroupEl.appendChild(turnRow);
+    for (const group of ['City', 'Suburb', 'Fort'] as const) {
+      const label = document.createElement('div');
+      label.className = 'editor-section-label editor-object-group';
+      label.textContent = group;
+      const grid = document.createElement('div');
+      grid.className = 'editor-ready-grid';
+      for (const { id, name } of READY_MADE.filter((o) => o.group === group)) {
+        const btn = railButton('editor-object-ready', name, `Stamp: ${name}`, () => this.callbacks.onPickObject?.(id));
+        this.readyButtons.set(id, btn);
+        grid.appendChild(btn);
+      }
+      this.objectsGroupEl.appendChild(label);
+      this.objectsGroupEl.appendChild(grid);
+    }
     rail.appendChild(this.objectsGroupEl);
     this.setObjects([]);
 
@@ -961,7 +977,9 @@ export class EditorOverlay {
   }
 
   private markPickedObject(): void {
-    for (const [id, btn] of this.objectUseButtons) btn.classList.toggle('active', id === this.lastPickedObject);
+    for (const [id, btn] of [...this.objectUseButtons, ...this.readyButtons]) {
+      btn.classList.toggle('active', id === this.lastPickedObject);
+    }
   }
 
   private buildRightMapPanel(): HTMLElement {

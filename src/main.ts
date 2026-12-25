@@ -1,5 +1,6 @@
 import './style.css';
 import { ObjectLibrary } from './storage/ObjectLibrary';
+import { READY_MADE } from './sim/editor/ReadyMadeObjects';
 import type { MirrorKeep } from './sim/editor/MapMirror';
 import { lobbyPreviewKey, inferBoardSize } from './ui/lobbyPreview';
 import { aimKeys, mapSideViewKeys, clickToPlane, sideTeleportTarget } from './ui/sideControls';
@@ -3318,7 +3319,7 @@ function bootstrap(): void {
       else editorSession.startObjectCapture();
     },
     onPickObject: (id) => {
-      const object = objectLibrary.list().find((o) => o.id === id);
+      const object = [...READY_MADE, ...objectLibrary.list()].find((o) => o.id === id);
       if (!editorSession || !object) return;
       commitActiveEditorStroke();
       if (editorCreativeFly) setEditorCreativeMode(false);

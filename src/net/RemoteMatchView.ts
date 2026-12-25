@@ -355,6 +355,7 @@ export class RemoteMatchView implements MatchView {
         biome: init.terrain.biome,
         waterLevel: init.terrain.waterLevel,
         countryMap: init.terrain.countryMap,
+        ropeAnchors: init.config.ropeAnchors,
       });
       grid.markAllDirty();
       this.grid = grid;

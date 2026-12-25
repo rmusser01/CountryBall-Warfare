@@ -8,6 +8,7 @@ import {
 import { composeCountryTerrain } from './CountryComposer';
 import { resolveCountryMap } from './CountryShapes';
 import { createNoise2D, createNoise3D, createRng } from './Prng';
+import { addRopeAnchors3D } from './RopeAnchors';
 import { placeStructures3D } from './Structures3D';
 import {
   buildProceduralHeightfield,
@@ -22,6 +23,8 @@ export interface IslandGenOptions {
   biome: BiomeId;
   waterLevel?: number;
   countryMap?: ResolvedCountryMap;
+  /** Adds floating rocks until all dry ground has something to rope to. */
+  ropeAnchors?: boolean;
 }
 
 export interface IslandGenResult {
@@ -263,6 +266,9 @@ export function generateIsland(
 
   // Last, from their own stream, so a seed's terrain is what it always was
   placeStructures3D(grid, createRng(`${options.seed}:structures:${options.preset}:${options.biome}`), { waterLevel });
+  if (options.ropeAnchors) {
+    addRopeAnchors3D(grid, createRng(`${options.seed}:rope-anchors:${options.preset}:${options.biome}`), { waterLevel });
+  }
 
   grid.markAllDirty();
   return { countryOwnerMask };

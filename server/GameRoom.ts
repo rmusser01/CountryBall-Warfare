@@ -1339,7 +1339,9 @@ export class GameRoom {
       fortTemplate: this.configSummary.fortTemplate,
       ...(this.configSummary.gameMode === 'side'
         ? { stripStyle: this.configSummary.stripStyle, ropeAnchors: this.configSummary.ropeAnchors }
-        : {}),
+        : !isCustom && this.configSummary.ropeAnchors
+          ? { ropeAnchors: true }
+          : {}),
       mapSize: isCustom ? this.customMapData!.mapSize : this.configSummary.mapSize,
       ...(isCustom
         ? {

@@ -26,12 +26,10 @@ describe('lobbyPreviewKey', () => {
 });
 
 describe('lobbyPreviewKey rope anchors', () => {
-  it('the map preview changes when it does, in Side View only', () => {
-    const side = { ...base, gameMode: 'side' as const };
-    expect(lobbyPreviewKey({ ...side, ropeAnchors: true }, 2, 'c')).not.toBe(lobbyPreviewKey(side, 2, 'c'));
-    for (const gameMode of ['classic', 'forts'] as const) {
+  it('the map preview changes when it does, in every mode', () => {
+    for (const gameMode of ['classic', 'forts', 'side'] as const) {
       const cfg = { ...base, gameMode };
-      expect(lobbyPreviewKey({ ...cfg, ropeAnchors: true }, 2, 'c')).toBe(lobbyPreviewKey(cfg, 2, 'c'));
+      expect(lobbyPreviewKey({ ...cfg, ropeAnchors: true }, 2, 'c')).not.toBe(lobbyPreviewKey(cfg, 2, 'c'));
     }
   });
 });

@@ -2793,6 +2793,12 @@ button.tp-head {
   flex-shrink: 0;
 }
 
+/* The rail is narrow: leave room for the longest name */
+.editor-left-rail .material-swatch {
+  gap: 4px;
+  padding: 4px;
+}
+
 .material-swatch-label {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3084,6 +3090,11 @@ button.tp-head {
   bottom: 42px;
   left: 50%;
   transform: translateX(-50%);
+  /* Wraps rather than covering the side panels */
+  width: max-content;
+  max-width: calc(100vw - 490px);
+  flex-wrap: wrap;
+  justify-content: center;
   display: flex;
   align-items: center;
   gap: 5px;

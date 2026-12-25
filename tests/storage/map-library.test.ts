@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { clientLibraryApiBase, normalizeBasePath, withAppBasePath } from '../../src/net/LibraryApi';
-import { serializeCustomMap } from '../../src/sim/editor/CustomMapFormat';
+import { MAX_CBMAP_BYTES, serializeCustomMap } from '../../src/sim/editor/CustomMapFormat';
 import { VoxelMaterial, MAP_SIZE_PRESETS } from '../../src/sim/game/Types';
 import { generateFortArena } from '../../src/sim/voxel/FortMapGenerator';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
@@ -164,6 +164,36 @@ describe('MapLibrary', () => {
     expect(server.items.get('map_a')!.savedBy).toBe('Robert');
     expect(local.listMaps()).toEqual([]);
     expect(lib.listMaps().map((m) => m.id)).toContain('map_a');
+  });
+
+  it('refuses a map over the 2 MB limit without sending it to the server', async () => {
+    const { server, lib } = setup();
+    await lib.refresh();
+    const big = { ...makeMap('map_a'), voxelsRleBase64: 'A'.repeat(MAX_CBMAP_BYTES) };
+    expect(await lib.saveMap(big)).toEqual({ ok: false, error: expect.stringContaining('2 MB') });
+    expect(server.items.size).toBe(0);
+  });
+
+  it('does not upload a browser map that is over the limit', async () => {
+    const { server, mem, local, lib } = setup();
+    const map = makeMap('map_a');
+    local.saveMap(map);
+    // Real block data over the limit: every voxel differs from its neighbour, so nothing compresses.
+    const sz = MAP_SIZE_PRESETS.medium;
+    const grid = new VoxelGrid(sz.sizeX, sz.sizeY, sz.sizeZ);
+    for (let x = 0; x < sz.sizeX; x++) {
+      for (let y = 0; y < sz.sizeY; y++) {
+        for (let z = 0; z < sz.sizeZ; z++) {
+          grid.set(x, y, z, (x + y + z) % 2 ? VoxelMaterial.GRASS : VoxelMaterial.BEDROCK);
+        }
+      }
+    }
+    const big = serializeCustomMap({ ...map, mapSize: 'medium', grid });
+    expect(JSON.stringify(big).length).toBeGreaterThan(MAX_CBMAP_BYTES);
+    mem.setItem('cbw:map:map_a', JSON.stringify(big));
+    expect(local.loadMap('map_a').ok).toBe(true);
+    await lib.refresh();
+    expect(server.putCount.size).toBe(0);
   });
 
   it('unsafe ids are stored under a safe id', async () => {

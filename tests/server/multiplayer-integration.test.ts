@@ -206,6 +206,7 @@ function buildTwoIslandCustomMap(options: {
   p0?: { x: number; z: number; radius?: number; height?: number };
   p1?: { x: number; z: number; radius?: number; height?: number };
   bridge?: boolean;
+  build?: (grid: VoxelGrid) => void;
 }): { mapJson: string; grid: VoxelGrid } {
   const grid = new VoxelGrid(128, 64, 128);
   // Bedrock floor at y = 0
@@ -244,6 +245,8 @@ function buildTwoIslandCustomMap(options: {
       }
     }
   }
+
+  options.build?.(grid);
 
   const spawns: CustomSpawnPin[] = [
     { id: 'sp0', x: p0.x + 0.5, y: p0.height + 1, z: p0.z + 0.5, teamIndex: 0 },
@@ -967,6 +970,39 @@ describe('Authoritative Multiplayer Server Integration', () => {
     const decoded = decodeVoxelsRle(rleBytes!, expectedLen);
     expect(decoded).not.toBeNull();
     expect(Buffer.compare(Buffer.from(decoded!), Buffer.from(uploadedGrid.rawData()))).toBe(0);
+  });
+
+  it('4b. A built map of brick, concrete, glass and wood reaches the guest block for block', async () => {
+    const srv = await startServer();
+    const host = await connectClient(srv.port);
+    const guest = await connectClient(srv.port);
+    host.send({ type: 'create_room', playerName: 'Builder' });
+    const sHost = await host.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+    guest.send({ type: 'join_room', roomCode: sHost.roomCode, playerName: 'Visitor' });
+    await guest.waitFor((m) => m.type === 'session_assigned');
+
+    const materials = [VoxelMaterial.BRICK, VoxelMaterial.CONCRETE, VoxelMaterial.GLASS, VoxelMaterial.WOOD];
+    const { mapJson, grid } = buildTwoIslandCustomMap({
+      build: (g) => materials.forEach((m, i) => {
+        for (let y = 15; y <= 18; y++) g.set(47, y, 60 + i * 2, m);
+      }),
+    });
+    host.send({ type: 'set_custom_map', mapJson });
+    await guest.waitForNext((m) => m.type === 'room_state' && m.customMapSummary !== null);
+    guest.send({ type: 'set_ready', ready: true });
+    await host.waitForNext((m) => m.type === 'room_state' && m.players.some((p) => !p.isHost && p.ready));
+    host.send({ type: 'start_match' });
+
+    const init = await guest.waitFor<Extract<ServerMessage, { type: 'match_init' }>>(
+      (m) => m.type === 'match_init',
+    );
+    if (init.terrain.kind !== 'rle') throw new Error('Expected RLE terrain');
+    const { sizeX, sizeY, sizeZ, voxelsRle } = init.terrain;
+    const decoded = decodeVoxelsRle(decodeBase64(voxelsRle)!, sizeX * sizeY * sizeZ)!;
+    expect(Buffer.compare(Buffer.from(decoded), Buffer.from(grid.rawData()))).toBe(0);
+    for (const m of materials) expect(decoded.includes(m)).toBe(true);
   });
 
   it('5a. Unexpected mid-match drop cancels charge, caps turnTimer <= 10, starts grace; reconnect within grace restores RLE terrain (with crater) & state', async () => {

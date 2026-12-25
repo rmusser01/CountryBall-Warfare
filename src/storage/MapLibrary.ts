@@ -1,5 +1,5 @@
 import { clientLibraryApiBase, toLibraryId, type LibraryItem } from '../net/LibraryApi';
-import { parseCustomMapJson, type CustomMapData } from '../sim/editor/CustomMapFormat';
+import { mapSizeError, parseCustomMapJson, type CustomMapData } from '../sim/editor/CustomMapFormat';
 import {
   generateMapId,
   resolveFortTeamCount,
@@ -108,7 +108,8 @@ export class MapLibrary {
       if (!sid || this.pendingWrites?.get(sid) === null) continue;
       if (live ? live.data.updatedAt >= meta.updatedAt : trashed.has(sid)) continue;
       const loaded = this.local.loadMap(meta.id);
-      if (!loaded.ok) continue;
+      // An over-limit map still opens locally, but the server would refuse it on every refresh.
+      if (!loaded.ok || mapSizeError(JSON.stringify(loaded.map))) continue;
       const res = await this.put(sid, loaded.map);
       if (res.ok && !this.pendingWrites?.has(sid)) this.cache.set(sid, res.item);
     }
@@ -168,6 +169,8 @@ export class MapLibrary {
 
   async saveMap(map: CustomMapData): Promise<{ ok: true; meta: CustomMapMeta } | Fail> {
     if (!this.isOnline || this.isReadOnly) return this.local.saveMap(map);
+    const tooLarge = mapSizeError(JSON.stringify(map));
+    if (tooLarge) return { ok: false, error: tooLarge };
     const id = toLibraryId(map.id) || generateMapId();
     const res = await this.put(id, map);
     if (!res.ok) return res;

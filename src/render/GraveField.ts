@@ -418,6 +418,12 @@ export class GraveField {
     for (const t of this.urlTextures.values()) t.dispose();
   }
 
+  /** Takes one grave away: its ball is alive again (the practice range). */
+  lift(unitId: string): void {
+    const g = this.graves.get(unitId);
+    if (g) this.remove(unitId, g);
+  }
+
   private remove(unitId: string, g: Grave): void {
     this.root.remove(g.obj);
     for (const m of g.sinkMats) m.dispose();

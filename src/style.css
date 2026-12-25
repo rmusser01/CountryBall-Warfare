@@ -354,6 +354,42 @@ body {
   font-size: 1.4rem;
 }
 
+/* The two practice ranges share one row of the title menu */
+.setup-practice-row {
+  display: flex;
+  gap: 10px;
+}
+
+.setup-practice-row .menu-btn {
+  flex: 1;
+  padding: 10px 14px;
+}
+
+.setup-practice-row .menu-btn-label {
+  font-size: 1.05rem;
+}
+
+.practice-panel {
+  position: fixed;
+  left: 12px;
+  top: 96px;
+  z-index: 11; /* over the HUD, under every menu and overlay */
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.practice-panel select {
+  font: inherit;
+  font-size: 0.85rem;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 2px solid var(--ink);
+  background: #ffffff;
+  color: var(--ink);
+}
+
 .menu-btn-sub {
   font-family: var(--font-body);
   font-size: 0.82rem;

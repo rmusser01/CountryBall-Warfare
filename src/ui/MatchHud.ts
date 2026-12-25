@@ -1254,7 +1254,10 @@ export class MatchHud {
     this.clockEl.style.borderColor = teamColor;
 
     this.timerEl.classList.remove('hud-timer-urgent', 'hud-timer-retreat', 'hud-timer-cpu');
-    if (engine.phase === 'RETREAT') {
+    this.roundBadgeEl.style.display = engine.config.practice ? 'none' : '';
+    if (engine.config.practice) {
+      this.timerEl.textContent = 'PRACTICE';
+    } else if (engine.phase === 'RETREAT') {
       this.timerEl.textContent = `RETREAT ${Math.max(1, Math.ceil(engine.retreatTimer))}s`;
       this.timerEl.classList.add('hud-timer-retreat');
     } else if (isCpuTurn && (engine.phase === 'ACTING' || engine.phase === 'TURN_INTRO')) {

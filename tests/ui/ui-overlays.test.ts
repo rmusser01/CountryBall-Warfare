@@ -1,3 +1,4 @@
+import { practiceConfig } from '../../src/sim/game/Practice';
 import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
@@ -513,6 +514,18 @@ describe('UI Overlays (Task 10)', () => {
       second.click('setup-reset-btn');
       second.parent.find((el) => el.dataset.gameMode === 'side')!.click();
       expect(second.setup.getCurrentConfig().ropeAnchors).toBe(false);
+    });
+
+    it('starts a practice range from the title screen, in 3D or Side View', () => {
+      const parent = new FakeElement('div');
+      const onStartMatch = vi.fn();
+      new SetupOverlay(parent as unknown as HTMLElement, { onPreviewChange: vi.fn(), onStartMatch });
+      parent.find((el) => el.classList.contains('setup-practice-btn'))!.click();
+      parent.find((el) => el.classList.contains('setup-practice-side-btn'))!.click();
+      expect(onStartMatch.mock.calls.map((c) => [c[0].practice, c[0].gameMode])).toEqual([
+        [true, 'classic'],
+        [true, 'side'],
+      ]);
     });
 
     it('the title screen\'s Side View button starts with it off', () => {
@@ -1851,6 +1864,21 @@ describe('UI Overlays (Task 10)', () => {
         expect(rot(5)).toBe('rotate(0deg)');
         expect(rot(-5)).toBe('rotate(180deg)');
       });
+    });
+
+    it('shows no clock on a practice range', () => {
+      const parent = new FakeElement('div');
+      const hud = new MatchHud(parent as unknown as HTMLElement, {
+        onSelectWeapon: vi.fn(),
+        onToggleCamera: vi.fn(),
+        onSkipTurn: vi.fn(),
+        onOpenPause: vi.fn(),
+        onToggleMute: vi.fn(),
+      });
+      const engine = new MatchEngine(practiceConfig('range', 'classic'));
+      hud.show();
+      hud.update(engine, 'tabletop', false);
+      expect(parent.find((el) => el.classList.contains('hud-timer'))!.textContent).toBe('PRACTICE');
     });
 
     it('tells a watcher they are watching, and who else is', () => {

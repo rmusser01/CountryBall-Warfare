@@ -25,7 +25,11 @@ function match(fogOfWar: boolean) {
   room.handleMessage(joined.playerId, { type: 'set_ready', ready: true });
   room.handleMessage(hostId, { type: 'start_match' });
   const internal = room as unknown as {
-    engine: { phase: string; units: Array<{ id: string; teamIndex: number }> };
+    engine: {
+      phase: string;
+      units: Array<{ id: string; teamIndex: number }>;
+      fog: { isPointVisible: () => boolean };
+    };
     stepSimulationOnce: () => void;
   };
   const step = (n = 1) => { for (let i = 0; i < n; i++) internal.stepSimulationOnce(); };
@@ -35,7 +39,7 @@ function match(fogOfWar: boolean) {
     step();
   };
   const teamOf = (unitId: unknown) => internal.engine.units.find((u) => u.id === unitId)?.teamIndex;
-  return { hostId, guestId: joined.playerId, host, guest, say, teamOf };
+  return { hostId, guestId: joined.playerId, host, guest, say, teamOf, engine: internal.engine };
 }
 
 afterEach(() => vi.restoreAllMocks());
@@ -72,7 +76,9 @@ describe('quick phrases online', () => {
   });
 
   it('does not reveal a ball hidden by fog', () => {
-    const { guestId, host, guest, say } = match(true);
+    const { guestId, host, guest, say, engine } = match(true);
+    // maps are random, so say who can see whom rather than hoping the balls spawned apart
+    vi.spyOn(engine.fog, 'isPointVisible').mockReturnValue(false);
     say(guestId, 0);
     expect(guest.phrases()).toHaveLength(1);
     expect(host.phrases()).toHaveLength(0);

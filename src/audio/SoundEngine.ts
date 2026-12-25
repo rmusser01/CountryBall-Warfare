@@ -990,6 +990,15 @@ export class SoundEngine {
     });
   }
 
+  /** Two rising notes for a player whose turn started while they were in another tab. */
+  playTurnAlert(): void {
+    if (this.disposed || this.muted || !this.ensureContext()) return;
+    const now = this.ctx!.currentTime;
+    [660, 990].forEach((hz, i) => {
+      this.tone('sine', now + i * 0.16, 0.22, 0.25, (osc, t) => osc.frequency.setValueAtTime(hz, t));
+    });
+  }
+
   /** One enveloped oscillator (optionally lowpassed) into the master bus. */
   private tone(
     type: OscillatorType,

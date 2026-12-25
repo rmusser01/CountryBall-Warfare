@@ -1,7 +1,7 @@
 ---
 id: TASK-43
 title: Your-turn alert
-status: To Do
+status: Done
 created_date: 2026-12-24 13:56
 labels:
 - online
@@ -17,9 +17,9 @@ If the game is in a background tab, nothing says that it is your turn, and the t
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 When your turn starts and the tab is hidden, the tab title changes and a short sound plays
-- [ ] #2 It respects mute
-- [ ] #3 The title goes back to normal when you return
+- [x] #1 When your turn starts and the tab is hidden, the tab title changes and a short sound plays
+- [x] #2 It respects mute
+- [x] #3 The title goes back to normal when you return
 <!-- AC:END -->
 
 ## Implementation Notes

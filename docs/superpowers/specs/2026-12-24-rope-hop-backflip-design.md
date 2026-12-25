@@ -48,6 +48,8 @@ total, counted along its bends.
 - **Swinging never turns the aim** in 3D, and neither does steering in the air after letting go.
 - **A reel key still held when you let go** does nothing until you press it again. Otherwise it would
   start tilting your aim.
+- **In Side View, ←/→ still held when you let go** do nothing until you press them again. Otherwise the view
+  would slide away from the flying ball. A and D keep steering.
 
 **Corners.** When the rope meets a corner it bends around it, and you swing from the corner. It
 straightens again when you swing back. It never passes through rock.
@@ -124,7 +126,8 @@ ground has a solid block within 30 blocks at 30° or more above level. These pla
 of structures, and ground within 20 blocks of the top of the map. The same seed gives the same map
 for everyone in a match. The added pieces are small, and only as many as needed, so high shots and
 falling crates still get through. A block closer than 3 blocks doesn't count as a hold, and tunnels too
-low to have one are exempt too. Custom Match remembers the setting like its other settings. With
+low to have one are exempt too. Land under a structure counts as ground. Balls and crates never start on
+the added rocks, or on the ground right under them. Custom Match remembers the setting like its other settings. With
 **Off**, a seed gives exactly the map it gives today.
 
 The setting reaches 3D maps with the 3D structures (TASK-31), as already planned.
@@ -214,7 +217,7 @@ bounce 35%, hop 4 blocks, backflip 5 high and 3 back, double press 0.3 s. Each i
 - **Online, pointing at a block while you fly** aims from where you see the ball, which is slightly behind
   where the server has it. A shot at top speed can miss the marked block.
 - **Online, letting go with F and firing again very fast** can arrive together and count as one long press.
-  Space to let go doesn't have this problem.
+  Space and F that reach the server in the same tick lose the F press too.
 - **In Forts, walls no longer keep a ball out,** because it can swing over them. The jetpack already
   does this twice per match. Watch it in the playtest.
 - **CPU teams don't rope,** so a player who does has an edge over them.

@@ -1,3 +1,5 @@
+import { loadPracticeSeed } from '../storage/PracticeSeed';
+import { practiceConfig } from '../sim/game/Practice';
 import { withAppBasePath } from '../net/LibraryApi';
 import type { AmmoRules } from '../sim/game/Rules';
 import { RulesControl } from './RulesControl';
@@ -649,6 +651,18 @@ export class SetupOverlay {
         fogOfWar: false,
         teams: createQuickPlayTeams(),
       });
+    });
+
+    const practiceBtn = menuButton(
+      'setup-practice-btn',
+      '🎯 Practice',
+      'Learn shots · no clock, targets come back',
+    );
+    practiceBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      this.clearSeedDebounce();
+      this.clearCustomMapNotice();
+      this.callbacks.onStartMatch(practiceConfig(loadPracticeSeed(this.storage), 'side'));
     });
 
     const customBtn = menuButton(

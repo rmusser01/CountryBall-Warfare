@@ -250,6 +250,7 @@ describe('CPU in Side View', () => {
     const planner = new CpuPlanner();
     planner.resetForTurn(e);
     let velX: number | null = null;
+    const x0 = active.pos.x;
     for (let i = 0; i < 2000 && e.phase === 'ACTING' && velX === null; i++) {
       applyCpu(e, planner.tick(e));
       if (e.projectiles.length > 0) velX = e.projectiles[0].vel.x;
@@ -257,6 +258,7 @@ describe('CPU in Side View', () => {
     }
     expect(velX).not.toBeNull();
     expect(velX!).toBeLessThan(0);
+    expect(Math.abs(active.pos.x - x0)).toBeLessThan(0.05);
   });
 
   it('finds the strip middle far from any edge', () => {

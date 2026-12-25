@@ -543,6 +543,8 @@ export interface PlayerInput {
    * auto-turning to face the movement direction, or strafing feeds back into a spin.
    */
   strafe?: boolean;
+  /** Side View: `moveX` turns the ball to that side without walking it (the CPU lining up a shot). */
+  turnOnly?: boolean;
 }
 
 /** Vague hint of a hidden enemy: bearing (radians, atan2(dz, dx), jittered) and rounded distance. */
@@ -749,6 +751,8 @@ export interface MatchConfig {
   fogVisionRadius?: number;
   superWeapons?: SuperWeaponMode;
   customNations?: Record<string, CustomCountry>;
+  /** Practice range: no clock or win, the turn stays with team 0 and beaten balls come back. */
+  practice?: boolean;
   teams: TeamConfig[];
 }
 

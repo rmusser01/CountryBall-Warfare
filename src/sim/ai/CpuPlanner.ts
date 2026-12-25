@@ -4795,7 +4795,7 @@ export class CpuPlanner {
     // `>= 0` matches snapYawToPlane, so a yaw with sin 0 still turns to +x.
     if (strip && this.aimTicks === 0 && snapYawToPlane(targetYaw) !== active.yaw) {
       this.aimTicks++;
-      return { ...makeIdleCommand(), moveX: Math.sin(targetYaw) >= 0 ? 1 : -1 };
+      return { ...makeIdleCommand(), moveX: Math.sin(targetYaw) >= 0 ? 1 : -1, turnOnly: true };
     }
 
     this.aimTicks++;

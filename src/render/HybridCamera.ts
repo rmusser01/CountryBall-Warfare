@@ -270,6 +270,7 @@ export class HybridCamera {
     this.sideWiden = 0;
     this.sideShift = { x: 0, y: 0 };
     this.target = { x: sizeX * 0.5, y: clamp(this.target.y, 2, sizeY), z: planeZ };
+    this.sideMaxDistance = Infinity; // a new board: nothing is zoomed all the way out yet
     this.setSideAspect(16 / 9);
   }
 
@@ -285,12 +286,15 @@ export class HybridCamera {
 
   /** Side zoom limits for a screen shape: ~24 blocks across zoomed in, both strip ends (sea included) zoomed out. */
   private setSideAspect(aspect: number): void {
+    const allTheWayOut = this.distance >= this.sideMaxDistance; // stays so in the new shape
     const halfWidthPerDist = SIDE_HALF_TAN * aspect;
     this.sideMinDistance = (SIDE_MIN_VIEW_WIDTH * 0.5) / halfWidthPerDist;
     // the strip's front face is planeZ nearer the camera than its mid-plane, and shows widest
     this.sideMaxDistance =
       (this.boardSizeX * 0.5 + SIDE_EDGE_MARGIN) / (halfWidthPerDist * (1 - this.sideInset)) + this.sidePlaneZ;
-    this.distance = clamp(this.distance, this.sideMinDistance, this.sideMaxDistance);
+    this.distance = allTheWayOut
+      ? this.sideMaxDistance
+      : clamp(this.distance, this.sideMinDistance, this.sideMaxDistance);
   }
 
   /** Sets the minimum tabletop orbit distance (clamped to `[8 .. 40]`, e.g. `14` for Editor mode). */
@@ -589,7 +593,7 @@ export class HybridCamera {
     if (!on) {
       this.userControlledThisTurn = false;
       this.panAnchor = null;
-      this.sideReturning = true;
+      this.sideReturning = this.mode === 'side';
     }
   }
 

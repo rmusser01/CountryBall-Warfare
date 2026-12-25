@@ -191,6 +191,9 @@ function dialDeg(vx: number, vz: number, yaw: number): number {
   return deg === -180 ? 180 : deg;
 }
 
+/** A pitch for the readouts: whole degrees, always signed. */
+const signedDeg = (deg: number): string => `${deg >= 0 ? '+' : ''}${deg}°`;
+
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
@@ -807,6 +810,8 @@ export class MatchHud {
     weaponText.appendChild(this.tipLineEl);
     weaponCard.appendChild(this.weaponIconEl);
     weaponCard.appendChild(weaponText);
+    // in the card, so it never floats over a ball standing low on the screen
+    weaponCard.appendChild(this.aimAngleEl);
 
     // 9-slot quick weapon hotbar (1-9)
     const hotbar = el('div', 'weapon-hotbar hud-interactive');
@@ -837,7 +842,6 @@ export class MatchHud {
 
     bottomCenter.appendChild(this.arsenalDrawerEl);
     bottomCenter.appendChild(this.fortTrayEl);
-    bottomCenter.appendChild(this.aimAngleEl);
     bottomCenter.appendChild(this.chargeWrapEl);
     bottomCenter.appendChild(weaponCard);
     bottomCenter.appendChild(hotbar);
@@ -1186,7 +1190,7 @@ export class MatchHud {
         : 'none';
 
     // Turn banner during the intro beat (CSS animates it in each time it appears)
-    if (engine.phase === 'TURN_INTRO' && activeTeam) {
+    if (engine.phase === 'TURN_INTRO' && activeTeam && !engine.config.practice) {
       this.turnBannerEl.style.display = 'flex';
       this.turnBannerEl.style.borderColor = teamColor;
       this.turnBannerName.textContent = isActiveHiddenByFog ? activeTeam.name : unitLabel;
@@ -1260,7 +1264,10 @@ export class MatchHud {
     this.clockEl.style.borderColor = teamColor;
 
     this.timerEl.classList.remove('hud-timer-urgent', 'hud-timer-retreat', 'hud-timer-cpu');
-    if (engine.phase === 'RETREAT') {
+    this.roundBadgeEl.style.display = engine.config.practice ? 'none' : '';
+    if (engine.config.practice) {
+      this.timerEl.textContent = 'PRACTICE';
+    } else if (engine.phase === 'RETREAT') {
       this.timerEl.textContent = `RETREAT ${Math.max(1, Math.ceil(engine.retreatTimer))}s`;
       this.timerEl.classList.add('hud-timer-retreat');
     } else if (isCpuTurn && (engine.phase === 'ACTING' || engine.phase === 'TURN_INTRO')) {
@@ -1431,7 +1438,7 @@ export class MatchHud {
     this.aimAngleEl.style.display = showAngle ? '' : 'none';
     if (showAngle) {
       const deg = Math.round((activeUnit.aimPitch * 180) / Math.PI);
-      this.aimAngleEl.textContent = `${deg >= 0 ? '+' : ''}${deg}°`;
+      this.aimAngleEl.textContent = signedDeg(deg);
     }
 
     // Auto-close Arsenal drawer when turn transitions away from human planning
@@ -1667,7 +1674,7 @@ export class MatchHud {
     this.fpsReticleEl.style.display = showFpsReticle ? 'flex' : 'none';
     if (showFpsReticle && activeUnit) {
       const pitchDeg = Math.round((activeUnit.aimPitch * 180) / Math.PI);
-      this.fpsPitchEl.textContent = `${pitchDeg >= 0 ? '+' : ''}${pitchDeg}°`;
+      this.fpsPitchEl.textContent = signedDeg(pitchDeg);
       this.fpsWindEl.textContent = `Wind ${windPct}% ${windDir}`;
       const chargeDeg = Math.round(clamp(engine.chargeRatio, 0, 1) * 360);
       this.fpsChargeArcEl.style.opacity = engine.isCharging ? '1' : '0';

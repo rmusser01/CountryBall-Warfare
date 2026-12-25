@@ -354,6 +354,17 @@ body {
   font-size: 1.4rem;
 }
 
+.practice-panel {
+  position: fixed;
+  left: 12px;
+  top: 96px;
+  z-index: 9; /* under the HUD layer (10), so the arsenal drawer covers it; that layer takes no clicks */
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
 .menu-btn-sub {
   font-family: var(--font-body);
   font-size: 0.82rem;
@@ -1626,7 +1637,11 @@ button.tp-head {
 }
 
 .hud-aim-angle {
+  min-width: 3.5em; /* "-90°" and "+0°" alike, so the card doesn't twitch while aiming */
+  margin-left: auto;
+  text-align: right;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   color: #fff;
   text-shadow: 0 2px 0 rgba(0, 0, 0, 0.6);
 }

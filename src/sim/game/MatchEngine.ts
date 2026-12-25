@@ -13,7 +13,8 @@ import {
 } from '../voxel/FortMapGenerator';
 import { generateIsland } from '../voxel/IslandGenerator';
 import { createRng } from '../voxel/Prng';
-import { findSpawnPoints } from '../voxel/SpawnValidator';
+import { rangeSpots } from './Practice';
+import { findSpawnPoints, standingSpots } from '../voxel/SpawnValidator';
 import { generateStrip, resolveStripStyle, STRIP_SEA_MARGIN } from '../voxel/StripGenerator';
 import { VoxelGrid } from '../voxel/VoxelGrid';
 import { stampBridgeVoxels, validateBridgePlacement } from './BridgeBuilder';
@@ -71,6 +72,7 @@ import {
   type UnitState,
   type Vec3,
   type WeaponId,
+  fullHp,
 } from './Types';
 import { createFortsTeamAmmo, createInitialTeamAmmo, SUPER_WEAPONS, WEAPON_ORDER, RETREAT_TIMING, ROPE_LATCHES, ROPE_REST_SECONDS, WEAPONS } from './Weapons';
 
@@ -344,6 +346,8 @@ export class MatchEngine implements MatchView {
   selectedWeapon: WeaponId = 'bazooka';
   /** Each team's weapon when its last turn ended, so one team's pick never carries to another. */
   private readonly lastWeaponByTeam = new Map<number, WeaponId>();
+  private readonly practiceSpawns = new Map<string, Vec3>();
+  private practiceWater = 0;
   fuseSeconds: number = WEAPONS.grenade.defaultFuse;
   turnTimer: number;
   retreatTimer = 0;
@@ -706,6 +710,8 @@ export class MatchEngine implements MatchView {
     };
 
     this.spawnInitialUnits(fortTeamSpawnAnchors, honorCustomSpawns);
+    if (config.practice) this.layOutRange();
+    this.practiceWater = this.waterLevel;
     this.fog = new FogOfWar(
       this.teams.length,
       Boolean(config.fogOfWar),
@@ -1016,7 +1022,69 @@ export class MatchEngine implements MatchView {
     return { x: x + 0.5, y: sy + 1, z: z + 0.5 };
   }
 
+  /** Practice: stands you and the targets at their ranges and remembers where. */
+  private layOutRange(): void {
+    const spots = rangeSpots(this.grid, this.waterLevel);
+    this.units.forEach((u, i) => {
+      if (spots.length >= this.units.length) u.pos = { ...spots[i] };
+      this.practiceSpawns.set(u.id, { ...u.pos });
+    });
+    const me = this.units[0];
+    const target = this.units[2] ?? this.units[1];
+    if (me && target) me.yaw = me.aimYaw = Math.atan2(target.pos.x - me.pos.x, target.pos.z - me.pos.z);
+  }
+
+  /** Practice only: `fraction` of the strongest wind, blowing toward `angle` (radians from +x). */
+  setPracticeWind(fraction: number, angle: number): void {
+    if (!this.config.practice) return;
+    const strength = Math.max(0, Math.min(1, fraction)) * MAX_WIND_STRENGTH;
+    const to = this.grid.strip ? (Math.cos(angle) < 0 ? Math.PI : 0) : angle;
+    this.wind = {
+      x: Math.cos(to) * strength,
+      z: this.grid.strip ? 0 : Math.sin(to) * strength,
+      strength,
+      angle: to,
+    };
+  }
+
+  /** Practice: everyone is made whole and whoever was beaten is put back on the range. */
+  private restockPractice(): void {
+    this.waterLevel = this.practiceWater; // drains whatever a nuke flooded
+    let spots: Vec3[] | undefined;
+    for (const unit of this.units) {
+      unit.hp = fullHp(unit);
+      unit.pendingDamage = 0;
+      unit.poisoned = false;
+      unit.frozen = false;
+      if (unit.alive) continue;
+      const home = this.practiceSpawns.get(unit.id)!;
+      // floorBelow, not the column's top: a rock overhead is not where it stood
+      const floor = this.grid.floorBelow(home.x, home.y, home.z);
+      let pos: Vec3 = { x: home.x, y: floor + 1, z: home.z };
+      if (floor + 1 <= this.waterLevel + 1) {
+        // its ground is gone: the nearest place nobody else is standing
+        const from = (s: Vec3) => Math.hypot(s.x - home.x, s.z - home.z);
+        spots ??= standingSpots(this.grid, this.waterLevel);
+        pos = spots
+          .filter((s) => this.units.every((u) => !u.alive || Math.hypot(u.pos.x - s.x, u.pos.z - s.z) > 3))
+          .sort((a, b) => from(a) - from(b))[0] ?? home;
+      }
+      Object.assign(unit, {
+        alive: true,
+        pos: { ...pos },
+        vel: { x: 0, y: 0, z: 0 },
+        grounded: false,
+        settled: false,
+        moveState: 'normal',
+        eyeState: 'normal',
+        hurtTimer: 0,
+        fallStartY: pos.y,
+      });
+    }
+  }
+
   private rollWind(): void {
+    if (this.config.practice) return; // the player sets it
     if (this.grid.strip) {
       const sign = this.rng() < 0.5 ? -1 : 1;
       const strength = this.rng() * MAX_WIND_STRENGTH;
@@ -1051,7 +1119,8 @@ export class MatchEngine implements MatchView {
 
   private beginTurnIntro(): void {
     this.phase = 'TURN_INTRO';
-    this.phaseTimer = TURN_INTRO_DURATION;
+    // no pause to announce whose turn it is on a practice range: it is always yours
+    this.phaseTimer = this.config.practice ? 0 : TURN_INTRO_DURATION;
     this.isCharging = false;
     this.chargeRatio = 0;
     this.shotgunPendingSecondShot = false;
@@ -1951,6 +2020,7 @@ export class MatchEngine implements MatchView {
       unit.alive = false;
       unit.frozen = false;
       unit.settled = true;
+      unit.moveState = 'normal';
       unit.vel = { x: 0, y: 0, z: 0 };
       unit.eyeState = 'dead';
       this.deathHoldTimer = DEATH_ANIM_SECONDS;
@@ -2078,6 +2148,12 @@ export class MatchEngine implements MatchView {
   step(input: PlayerInput, dt: number = FIXED_DT): void {
     if (this.phase === 'MATCH_OVER' || dt <= 0) {
       return;
+    }
+
+    // Practice: the tools that don't end a turn come back once you're done with them.
+    if (this.config.practice && !this.activeTool) {
+      this.ropeLatchesLeft = ROPE_LATCHES;
+      this.jetpackUsedThisTurn = this.parachuteUsedThisTurn = this.bridgeUsedThisTurn = false;
     }
     if (this.grid.strip && input.moveZ !== 0) input = { ...input, moveZ: 0 };
     this.deathHoldTimer = Math.max(0, this.deathHoldTimer - dt);
@@ -2212,7 +2288,7 @@ export class MatchEngine implements MatchView {
       this.unitCommitted = true;
     }
 
-    if (this.activeTool?.kind !== 'smg' && this.activeTool?.kind !== 'critter_control') {
+    if (!this.config.practice && this.activeTool?.kind !== 'smg' && this.activeTool?.kind !== 'critter_control') {
       this.turnTimer = Math.max(0, this.turnTimer - dt);
     }
 
@@ -4358,6 +4434,11 @@ export class MatchEngine implements MatchView {
       nextTeamIndex = aliveTeams[0];
     }
 
+    if (this.config.practice) {
+      this.restockPractice();
+      nextTeamIndex = 0;
+    }
+
     this.activeTeamIndex = nextTeamIndex;
 
     // Round wrap detection works even after Team 0 is eliminated
@@ -4514,7 +4595,7 @@ export class MatchEngine implements MatchView {
   private checkMatchOver(): boolean {
     this.settleDamage(); // sudden death and fort collapses can hurt between turns
     const aliveTeams = this.getAliveTeamIndices();
-    if (aliveTeams.length > 1) return false;
+    if (this.config.practice || aliveTeams.length > 1) return false;
 
     this.activeTool = null;
     this.phase = 'MATCH_OVER';
@@ -4550,7 +4631,7 @@ export class MatchEngine implements MatchView {
     input: PlayerInput,
     dt: number,
   ): { activeDamaged: boolean } {
-    const keys = { x: input.moveX, z: input.moveZ };
+    const keys = input.turnOnly ? { x: 0, z: 0 } : { x: input.moveX, z: input.moveZ };
     // Hold still while charging a shot.
     let move = this.isCharging ? { x: 0, z: 0 } : keys;
     let jump = !this.isCharging && input.jump;
@@ -4647,6 +4728,7 @@ export class MatchEngine implements MatchView {
     unit.alive = false;
     unit.frozen = false;
     unit.settled = true;
+    unit.moveState = 'normal';
     unit.grounded = false;
     unit.vel = { x: 0, y: 0, z: 0 };
     unit.eyeState = 'dead';

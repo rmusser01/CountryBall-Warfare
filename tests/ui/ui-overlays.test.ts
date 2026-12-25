@@ -1,3 +1,4 @@
+import { practiceConfig } from '../../src/sim/game/Practice';
 import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
@@ -513,6 +514,15 @@ describe('UI Overlays (Task 10)', () => {
       second.click('setup-reset-btn');
       second.parent.find((el) => el.dataset.gameMode === 'side')!.click();
       expect(second.setup.getCurrentConfig().ropeAnchors).toBe(false);
+    });
+
+    it('starts a Side View practice range on the remembered ground from the title screen', () => {
+      const parent = new FakeElement('div');
+      const onStartMatch = vi.fn();
+      const storage = { getItem: () => 'my-range', setItem: () => {}, removeItem: () => {} };
+      new SetupOverlay(parent as unknown as HTMLElement, { onPreviewChange: vi.fn(), onStartMatch, storage });
+      parent.find((el) => el.classList.contains('setup-practice-btn'))!.click();
+      expect(onStartMatch.mock.calls[0][0]).toMatchObject({ practice: true, gameMode: 'side', seed: 'my-range' });
     });
 
     it('the title screen\'s Side View button starts with it off', () => {
@@ -1718,6 +1728,11 @@ describe('UI Overlays (Task 10)', () => {
         return { angle, mark };
       }
 
+      it('sits inside the weapon card, not floating over the board above it', () => {
+        const { angle } = aimHud('side');
+        expect((angle as any).parentNode.classList.contains('hud-weapon-card')).toBe(true);
+      });
+
       it.each(['tabletop', 'fps', 'side'] as const)('shows the pitch in signed degrees in %s', (mode) => {
         const up = aimHud(mode, (e) => {
           e.getActiveUnit()!.aimPitch = (32 * Math.PI) / 180;
@@ -1878,6 +1893,21 @@ describe('UI Overlays (Task 10)', () => {
         expect(rot(5)).toBe('rotate(0deg)');
         expect(rot(-5)).toBe('rotate(180deg)');
       });
+    });
+
+    it('shows no clock on a practice range', () => {
+      const parent = new FakeElement('div');
+      const hud = new MatchHud(parent as unknown as HTMLElement, {
+        onSelectWeapon: vi.fn(),
+        onToggleCamera: vi.fn(),
+        onSkipTurn: vi.fn(),
+        onOpenPause: vi.fn(),
+        onToggleMute: vi.fn(),
+      });
+      const engine = new MatchEngine(practiceConfig('range', 'classic'));
+      hud.show();
+      hud.update(engine, 'tabletop', false);
+      expect(parent.find((el) => el.classList.contains('hud-timer'))!.textContent).toBe('PRACTICE');
     });
 
     it('tells a watcher they are watching, and who else is', () => {

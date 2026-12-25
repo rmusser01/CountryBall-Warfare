@@ -66,12 +66,13 @@ describe('strip spawns', () => {
     for (let x = 14; x <= 20; x++) for (let y = 16; y <= 18; y++) g.set(x, y, 4, VoxelMaterial.AIR); // tunnel to the left
     for (let y = 18; y <= 30; y++) g.set(10, y, 4, VoxelMaterial.AIR);
     for (let x = 10; x <= 14; x++) g.set(x, 18, 4, VoxelMaterial.AIR);
-    fill(g, 60, 90, 31, 31); // girder deck on top of the mass? deck above ground, carve sealed pocket below
+    for (let x = 60; x <= 90; x++) g.set(x, 40, 4, VoxelMaterial.STEEL); // girder deck, open air under it
     for (let x = 70; x <= 90; x++) for (let y = 5; y <= 11; y++) g.set(x, y, 4, VoxelMaterial.AIR); // sealed
     const pts = findSpawnPoints(g, 500, 0, createRng('hand'));
     const xs = pts.map((p) => ({ x: Math.floor(p.x), y: p.y - 1 }));
     expect(xs.some((p) => p.y === 13 && p.x >= 22 && p.x <= 38)).toBe(true); // cave floor
-    expect(xs.some((p) => p.y === 31 && p.x >= 60 && p.x <= 90)).toBe(true); // deck
+    expect(xs.some((p) => p.y === 40 && p.x >= 60 && p.x <= 90)).toBe(true); // deck
+    expect(xs.some((p) => p.y === 30 && p.x >= 60 && p.x <= 90)).toBe(true); // and the ground beneath it
     expect(xs.some((p) => p.y === 4 && p.x >= 70 && p.x <= 90)).toBe(false); // sealed pocket floor
     expect(pts.every((p) => Math.abs(p.z - g.planeZ) < 1e-9)).toBe(true);
   });

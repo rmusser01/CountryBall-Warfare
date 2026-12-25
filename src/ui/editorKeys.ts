@@ -42,6 +42,8 @@ export function editorKeyAction(code: string): EditorKeyAction | null {
       return { kind: 'radius', step: -1 };
     case 'BracketRight':
       return { kind: 'radius', step: 1 };
+    case 'KeyB':
+      return { kind: 'tool', tool: 'box' };
     case 'KeyP':
       return { kind: 'pick' };
     case 'KeyX':
@@ -69,7 +71,7 @@ export function editorControlsHint(fly: boolean, isFortTool = false): string {
   if (isFortTool) {
     return 'LMB Place/Toggle · 8 Keep · 9 Slot · 0 Bridge · M Mirror X · Esc Cancel Bridge · RMB Orbit · MMB/Shift+Drag Pan · WASD Pan · Wheel Zoom · H Home · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
   }
-  return '1–7 Tools · 8–0 Forts · Q/E Material · [ ] Size · LMB Sculpt · RMB Orbit · MMB/Shift+Drag Pan · WASD Pan · Wheel Zoom · P Pick · X X-ray · Del Pin · H Home · V Fly · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
+  return '1–7 Tools · 8–0 Forts · B Box · Q/E Material · [ ] Size · LMB Sculpt · RMB Orbit · MMB/Shift+Drag Pan · WASD Pan · Wheel Zoom · P Pick · X X-ray · Del Pin · H Home · V Fly · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
 }
 
 export function editorControlsHintShort(fly: boolean, isFortTool = false): string {
@@ -79,5 +81,5 @@ export function editorControlsHintShort(fly: boolean, isFortTool = false): strin
   if (isFortTool) {
     return 'LMB Place · 8 Keep · 9 Slot · 0 Bridge · M Mirror · RMB Orbit · Ctrl+Z Undo';
   }
-  return '1–7 Tools · LMB Sculpt · RMB Orbit · WASD Pan · Wheel Zoom · V Fly · Ctrl+Z Undo';
+  return '1–7 Tools · B Box · LMB Sculpt · RMB Orbit · WASD Pan · Wheel Zoom · V Fly · Ctrl+Z Undo';
 }

@@ -164,6 +164,21 @@ describe('EditorRenderer brush cursor & spawn pin visuals', () => {
   });
 });
 
+describe('EditorRenderer box preview', () => {
+  it('covers exactly the cells of the range, and hides on null', () => {
+    const renderer = new EditorRenderer();
+    renderer.setVisible(true);
+    renderer.updateBoxPreview({ min: { x: 2, y: 3, z: 4 }, max: { x: 5, y: 3, z: 6 } });
+    const box = renderer.group.getObjectByName('editor-box-preview')!;
+    expect(box.visible).toBe(true);
+    expect(box.scale.toArray()).toEqual([4, 1, 3]);
+    expect(box.position.toArray()).toEqual([4, 3.5, 5.5]);
+    renderer.updateBoxPreview(null);
+    expect(box.visible).toBe(false);
+    renderer.dispose();
+  });
+});
+
 describe('EditorRenderer Raise column preview', () => {
   it('shows a column of height 2r standing on the ground', () => {
     const renderer = new EditorRenderer();

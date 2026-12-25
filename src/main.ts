@@ -716,6 +716,8 @@ function bootstrap(): void {
       bannerText: isReconnecting ? 'Connection lost — reconnecting...' : netBannerText,
       bannerWarn: isReconnecting ? true : netBannerWarn,
       teamControllers,
+      watching: onlineRemoteView?.localTeamIndex === -1,
+      watchers: (networkClient.getRoomState()?.players ?? []).filter((p) => p.watching).map((p) => p.name),
     };
   };
 
@@ -2787,7 +2789,10 @@ function bootstrap(): void {
         return;
       }
 
-      if (appMode === 'lobby') {
+      const join = lastJoin;
+      if (appMode === 'lobby' && code === 'MATCH_IN_PROGRESS' && join) {
+        lobbyOverlay.offerWatch(message, () => networkClient.send({ type: 'join_room', ...join, watch: true }));
+      } else if (appMode === 'lobby') {
         lobbyOverlay.setConnectionStatus(message, true);
       } else if (appMode === 'match') {
         showTransientNetBanner(message, true);
@@ -2997,6 +3002,8 @@ function bootstrap(): void {
     },
   });
 
+  /** What the player last tried to join, so a running match can be watched instead. */
+  let lastJoin: { roomCode: string; playerName: string } | null = null;
   const lobbyOverlay = new LobbyOverlay(appRoot, {
     onReload: () => location.reload(),
     onCreateRoom: (playerName, serverUrl) => {
@@ -3013,6 +3020,7 @@ function bootstrap(): void {
     onJoinRoom: (roomCode, playerName, serverUrl) => {
       sound.unlock();
       silentAutoRejoinInFlight = false;
+      lastJoin = { roomCode, playerName };
       connectAndSend(
         serverUrl,
         () => {

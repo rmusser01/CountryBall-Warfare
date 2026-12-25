@@ -1,7 +1,7 @@
 ---
 id: TASK-41
 title: Watch a match in progress
-status: To Do
+status: In Progress
 created_date: 2026-12-24 13:56
 labels:
 - online
@@ -17,12 +17,14 @@ Someone who opens an invite link after the match has started is refused with "Ma
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 Joining a running match offers to watch it
-- [ ] #2 Watchers cannot act, and are listed as watching
-- [ ] #3 Under fog, watchers never see more than the players do
-- [ ] #4 Watchers can take a slot in the next match
+- [x] #2 Watchers cannot act, and are listed as watching
+- [x] #3 Under fog, watchers never see more than the players do
+- [x] #4 Watchers can take a slot in the next match
 <!-- AC:END -->
 
 ## Implementation Notes
+
+Watching works for matches without fog of war. A fog match is refused ("can't be watched"), because a watcher's feed could be opened in a second window to spy. #1 stays open until the owner decides how watching under fog should work.
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->

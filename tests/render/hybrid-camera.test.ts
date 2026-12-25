@@ -749,6 +749,24 @@ describe('HybridCamera', () => {
     expect(cam.position.y).toBeGreaterThan(34);
   });
 
+  it('does not jump up over something floating above the Tabletop camera', () => {
+    const grid = createFlatGrid(14);
+    for (let x = 64; x <= 105; x++) {
+      for (let z = 64; z <= 105; z++) {
+        for (let y = 44; y <= 46; y++) grid.set(x, y, z, VoxelMaterial.ROCK);
+      }
+    }
+
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const hybrid = new HybridCamera();
+    hybrid.recenter({ x: 64, y: 16, z: 64 });
+    hybrid.zoom(-50);
+    hybrid.orbit(0, -1000); // raw camY ~ 20, well under the slab
+    for (let i = 0; i < 60; i++) hybrid.update(cam, null, grid, 0.016);
+
+    expect(cam.position.y).toBeLessThan(30);
+  });
+
   it('exits FPS fallback on remote human turns when isLocalPlayerControllingTurn() is false', () => {
     const grid = createFlatGrid(14);
     const engine = new MatchEngine(createTestConfig(), grid);

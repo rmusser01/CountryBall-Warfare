@@ -2293,6 +2293,16 @@ export class EditorSession {
       dstData.fill(VoxelMaterial.BEDROCK, 0, dstLayer);
     }
 
+    const marks = oldGrid.structureColumns;
+    if (marks && rowLen > 0) {
+      const moved = new Uint8Array(newGrid.sizeX * newGrid.sizeZ);
+      for (let sz = srcStartZ; sz < srcEndZ; sz++) {
+        const from = sz * oldGrid.sizeX + srcStartX;
+        moved.set(marks.subarray(from, from + rowLen), (sz + offsetZ) * newGrid.sizeX + srcStartX + offsetX);
+      }
+      newGrid.structureColumns = moved;
+    }
+
     newGrid.markAllDirty();
 
     const translatedSpawns: CustomSpawnPin[] = [];

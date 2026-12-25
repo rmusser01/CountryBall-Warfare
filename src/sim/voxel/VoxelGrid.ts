@@ -170,6 +170,17 @@ export class VoxelGrid {
     return -1;
   }
 
+  /**
+   * The ground for something at height `y`: the floor below it, seeing past anything overhead;
+   * when `y` is inside solid (a wall), the top of that run.
+   */
+  groundAt(x: number, y: number, z: number): number {
+    if (!this.isSolid(x, y, z)) return this.floorBelow(x, y, z);
+    let top = Math.floor(y);
+    while (this.isSolid(x, top + 1, z)) top++;
+    return top;
+  }
+
   /** Returns the highest solid `y` in `0..sizeY-1` for column `(x, z)`, or `-1` if empty. */
   getSurfaceY(x: number, z: number): number {
     const ix = Math.floor(x);

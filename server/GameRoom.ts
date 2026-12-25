@@ -1420,7 +1420,9 @@ export class GameRoom {
     this.broadcastRoomState();
 
     const terrainInit: MatchTerrainInit =
-      isCustom || matchConfig.gameMode === 'forts' || matchConfig.gameMode === 'side'
+      isCustom || matchConfig.gameMode === 'forts' || matchConfig.gameMode === 'side' ||
+      // rocks are placed by ray maths, which browsers need not round alike: send the map itself
+      matchConfig.ropeAnchors
         ? this.buildRleTerrainInit(this.engine.grid)
         : {
             kind: 'procedural',

@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
-import { MAP_SIZE_PRESETS, type IslandPreset, type MapSizeId, type MatchConfig, type TeamConfig } from '../../src/sim/game/Types';
+import { MAP_SIZE_PRESETS, VoxelMaterial, type IslandPreset, type MapSizeId, type MatchConfig, type TeamConfig } from '../../src/sim/game/Types';
 import { ROPE_REACH } from '../../src/sim/physics/RopePhysics';
 import { raycastVoxels } from '../../src/sim/physics/VoxelRaycast';
 import { generateFortArena } from '../../src/sim/voxel/FortMapGenerator';
 import { generateIsland } from '../../src/sim/voxel/IslandGenerator';
+import { createRng } from '../../src/sim/voxel/Prng';
+import { addRopeAnchors3D } from '../../src/sim/voxel/RopeAnchors';
 import { findSpawnPoints } from '../../src/sim/voxel/SpawnValidator';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 
@@ -136,3 +138,24 @@ describe('Rope Anchors on 3D maps', () => {
     expect(sha(new MatchEngine({ ...forts, ropeAnchors: true }).grid)).not.toBe(sha(new MatchEngine(forts).grid));
   });
 });
+
+describe('a rock across the middle of a mirrored arena', () => {
+  it('is still its own mirror image, and marked, when only a narrow spot is free', () => {
+    const grid = new VoxelGrid(64, 40, 48);
+    for (let z = 0; z < 48; z++) for (let x = 0; x < 64; x++) grid.set(x, 8, z, VoxelMaterial.ROCK);
+    // nothing may hang anywhere but over a 6 x 5 patch astride the middle
+    addRopeAnchors3D(grid, createRng('narrow'), {
+      waterLevel: 6,
+      mirrorX: true,
+      keepClear: (x, z) => x < 29 || x > 34 || z < 20 || z > 24,
+    });
+    for (let z = 0; z < 48; z++)
+      for (let y = 9; y < 40; y++)
+        for (let x = 0; x < 64; x++) {
+          if (!grid.isSolid(x, y, z)) continue;
+          expect(grid.isSolid(63 - x, y, z)).toBe(true);
+          expect(grid.structureColumns![z * 64 + x]).toBe(1);
+        }
+  });
+});
+

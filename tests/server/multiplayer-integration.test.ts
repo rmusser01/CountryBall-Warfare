@@ -2071,6 +2071,21 @@ describe('Authoritative Multiplayer Server Integration', () => {
     );
   });
 
+  it('a backflip followed by a plain input before the next tick still flips', async () => {
+    const rig = await openRopeRoom();
+    const { p1, ball, send } = rig;
+    const id = ball.id;
+    const start = ball.pos.y;
+    const from = p1.messages.length;
+    // Both frames leave in one go, so the server reads them before it ticks.
+    send(p1, { jumpPressed: true, backflipPressed: true });
+    send(p1, { backflipPressed: false });
+    await p1.waitFor(
+      (m) => m.type === 'match_tick' && m.snapshot.units.find((u) => u.id === id)!.pos.y > start + 4.5,
+      8_000, from, 'flip peak',
+    );
+  });
+
   it.each(['leaving', 'timing out'])('a player %s mid-swing: the CPU takes over, the rope lets go, the turn ends', async (how) => {
     const rig = await openRopeRoom({ graceMs: how === 'leaving' ? 60_000 : 200 });
     const { p1, p2 } = rig;

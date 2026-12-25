@@ -285,6 +285,7 @@ export function stepRope(
     if (dist(pos, pivot) > rope.length) {
       Object.assign(pos, from);
       vel.x = 0;
+      vel.y = 0;
       vel.z = 0;
     }
   } else {

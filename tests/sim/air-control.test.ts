@@ -53,6 +53,26 @@ describe('air steering', () => {
     expect(fly(20, { x: -1, z: 0 }, 10).x).toBeCloseTo(29.5 * 0.95 ** 10 - 9.5, 2);
   });
 
+  it('at exactly walking speed a sideways key steers and slows as ever', () => {
+    // 9.5 b/s one degree off the z axis: float rounding puts its length a hair over 9.5.
+    const a = Math.sin(Math.PI / 180) * 9.5;
+    const b = Math.cos(Math.PI / 180) * 9.5;
+    expect(Math.hypot(a, b)).toBeGreaterThan(9.5);
+    const grid = new VoxelGrid();
+    const unit = {
+      alive: true,
+      pos: { x: 20.5, y: 60, z: 64.5 },
+      vel: { x: a, y: 0, z: b },
+      grounded: false,
+      settled: false,
+      sleepTimer: 0,
+      fallStartY: 60,
+      moveState: 'normal',
+    } as UnitState;
+    stepUnitMovement(grid, unit, { x: -b, z: a }, false, 0, 1 / 60);
+    expect(Math.hypot(unit.vel.x, unit.vel.z)).toBeLessThan(9.4);
+  });
+
   it('ordinary air steering is unchanged', () => {
     expect(fly(5, { x: 0, z: 1 }, 10).x).toBeCloseTo(5 * 0.95 ** 10, 6);
   });

@@ -292,7 +292,6 @@ export class OnlineMatchSession implements ActiveMatchSession {
   private prevMoveZ = 0;
   private prevReel = 0;
   private prevBackflip = false;
-  private pendingBackflipPressed = false;
   private pendingJumpPressed = false;
   private pendingFirePressed = false;
   private pendingAimDeltaYaw = 0;
@@ -370,9 +369,6 @@ export class OnlineMatchSession implements ActiveMatchSession {
       this.pendingJumpPressed = true;
     }
     const backflipEdge = backflip && !this.prevBackflip;
-    if (backflipEdge) {
-      this.pendingBackflipPressed = true;
-    }
 
     const fireEdge = fireHeld !== this.prevFireHeld;
     const jumpEdge = jumpHeld !== this.prevJumpHeld;
@@ -434,10 +430,9 @@ export class OnlineMatchSession implements ActiveMatchSession {
         aimPitch,
         strafe: Boolean(input.strafe),
         reel,
-        backflipPressed: this.pendingBackflipPressed,
+        backflipPressed: backflipEdge,
       });
 
-      this.pendingBackflipPressed = false;
       this.pendingJumpPressed = false;
       this.pendingFirePressed = false;
     }
@@ -717,7 +712,6 @@ export class OnlineMatchSession implements ActiveMatchSession {
     this.prevMoveZ = 0;
     this.prevReel = 0;
     this.prevBackflip = false;
-    this.pendingBackflipPressed = false;
     this.pendingJumpPressed = false;
     this.pendingFirePressed = false;
     this.pendingAimDeltaYaw = 0;

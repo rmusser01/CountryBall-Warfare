@@ -8,7 +8,7 @@ import {
   type UnitState,
   type Vec3,
 } from '../../src/sim/game/Types';
-import { overlapsSolid } from '../../src/sim/physics/PhysicsStepper';
+import { overlapsSolid, stepUnitMovement } from '../../src/sim/physics/PhysicsStepper';
 import {
   attachRope,
   findRopeHold,
@@ -248,6 +248,24 @@ describe('rope', () => {
       expect(dist(u.pos, r.pivots[0])).toBeLessThanOrEqual(r.length + 1e-6);
       expect(dist(u.pos, r.pivots[0])).toBeGreaterThan(r.length - 0.3);
       expect(u.grounded).toBe(true);
+    });
+
+    it('builds up no speed while the walk key holds it on the lip at the end of the rope', () => {
+      const bad: string[] = [];
+      // The rope ends from the edge to a ball's radius past it.
+      for (let past = 0; past <= 0.9; past += 0.02) {
+        const u = ball(38, 30.9, true);
+        const r = rope({ x: 30, y: 40 }, u, Math.hypot(10 + past, 9.1));
+        run(gap, u, r, 2, { push: RIGHT });
+        if (!u.grounded) continue;
+        const { x, y } = u.pos;
+        const vy = u.vel.y;
+        stepUnitMovement(gap, u, STILL, false, SEA, FIXED_DT);
+        if (Math.abs(vy) >= 1 || Math.hypot(u.pos.x - x, u.pos.y - y) > 0.05) {
+          bad.push(`${past.toFixed(2)}: vel.y ${vy.toFixed(1)}, moved ${(u.pos.y - y).toFixed(2)}`);
+        }
+      }
+      expect(bad).toEqual([]);
     });
 
     it('swings it once it walks off the edge', () => {

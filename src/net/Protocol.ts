@@ -104,6 +104,7 @@ export interface RoomConfigPatch {
   seed?: string;
   turnSeconds?: number;
   retreatSeconds?: number;
+  ballSelect?: boolean;
   suddenDeathRound?: number;
   suddenDeathOneHp?: boolean;
   crateIntervalTurns?: number;
@@ -124,6 +125,7 @@ export interface RoomConfigSummary {
   seed: string;
   turnSeconds: number;
   retreatSeconds: number;
+  ballSelect: boolean;
   suddenDeathRound: number;
   suddenDeathOneHp: boolean;
   crateIntervalTurns: number;
@@ -278,6 +280,7 @@ export interface ClientInputPayload {
 export type ClientActionPayload =
   | { kind: 'select_weapon'; weaponId: WeaponId }
   | { kind: 'cycle_weapon'; delta: -1 | 1 }
+  | { kind: 'cycle_unit' }
   | { kind: 'cycle_fuse' }
   | { kind: 'skip_turn' }
   | { kind: 'cancel_charge' }
@@ -706,6 +709,12 @@ function parseRoomConfigPatch(
     }
     patch.retreatSeconds = obj.retreatSeconds;
   }
+  if (obj.ballSelect !== undefined) {
+    if (typeof obj.ballSelect !== 'boolean') {
+      return { ok: false, error: 'Invalid ballSelect' };
+    }
+    patch.ballSelect = obj.ballSelect;
+  }
   if (obj.suddenDeathRound !== undefined) {
     if (!isIntInRange(obj.suddenDeathRound, 0, 50)) {
       return { ok: false, error: 'Invalid suddenDeathRound' };
@@ -776,6 +785,8 @@ function parseClientAction(
     case 'cycle_weapon':
       if (obj.delta !== -1 && obj.delta !== 1) return { ok: false, error: 'Invalid cycle delta' };
       return { ok: true, action: { kind: 'cycle_weapon', delta: obj.delta } };
+    case 'cycle_unit':
+      return { ok: true, action: { kind: 'cycle_unit' } };
     case 'cycle_fuse':
       return { ok: true, action: { kind: 'cycle_fuse' } };
     case 'skip_turn':
@@ -1130,6 +1141,7 @@ function validateRoomStatePayload(obj: Record<string, unknown>): obj is Record<s
     typeof cfg.seed !== 'string' ||
     !isFiniteNumber(cfg.turnSeconds) ||
     !isFiniteNumber(cfg.retreatSeconds) ||
+    typeof cfg.ballSelect !== 'boolean' ||
     !isFiniteNumber(cfg.suddenDeathRound) ||
     typeof cfg.suddenDeathOneHp !== 'boolean' ||
     !isFiniteNumber(cfg.crateIntervalTurns) ||
@@ -1226,6 +1238,7 @@ function validateMatchConfig(raw: unknown): raw is MatchConfig {
     return false;
   }
   if (raw.retreatSeconds !== undefined && !isFiniteNumber(raw.retreatSeconds)) return false;
+  if (raw.ballSelect !== undefined && typeof raw.ballSelect !== 'boolean') return false;
   if (raw.gameMode !== undefined && !isGameMode(raw.gameMode)) return false;
   if (raw.stripStyle !== undefined && !isStripStyle(raw.stripStyle)) return false;
   if (raw.fortTemplate !== undefined && !isFortTemplate(raw.fortTemplate)) return false;

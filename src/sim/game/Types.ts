@@ -709,6 +709,8 @@ export interface MatchConfig {
   turnSeconds: number;
   /** Seconds to move after attacking; absent or 0 is off. */
   retreatSeconds?: number;
+  /** The team may pick which ball to use, until it moves or attacks; absent is off. */
+  ballSelect?: boolean;
   suddenDeathRound: number;
   suddenDeathOneHp: boolean;
   crateIntervalTurns: number;

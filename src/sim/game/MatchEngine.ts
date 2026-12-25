@@ -470,6 +470,9 @@ export class MatchEngine implements MatchView {
   private retreatTaken = false;
   /** The torch drives the ball only while its flame is cutting; otherwise the ball walks and falls. */
   private torchCutting = false;
+  /** The turn's ball has moved, jumped or fired, so the team can no longer pick another. */
+  private unitCommitted = false;
+  private shotsAtTurnStart = 0;
   private shotLanded = false;
   private actingHp = 0;
   private retreatLength = 0;
@@ -1030,6 +1033,8 @@ export class MatchEngine implements MatchView {
     this.turnActingUnitId = this.activeUnitId;
     this.retreatTaken = false;
     this.shotLanded = false;
+    this.unitCommitted = false;
+    this.shotsAtTurnStart = this.stats.shotsFired;
     const starting = this.getActiveUnit();
     this.actingHp = starting ? effectiveHp(starting) : 0;
     this.chargeSuppressed = false;
@@ -1249,6 +1254,30 @@ export class MatchEngine implements MatchView {
     if (weapon !== 'parachute') {
       this.parachuteArmed = false;
     }
+  }
+
+  /** Ball Select: hands the turn to the team's next living ball, before the turn's ball has acted. */
+  cycleUnit(): boolean {
+    const acted =
+      this.unitCommitted ||
+      this.isCharging ||
+      this.activeTool !== null ||
+      this.stats.shotsFired !== this.shotsAtTurnStart ||
+      this.forts?.fortActionUsedThisTurn;
+    if (!this.config.ballSelect || this.phase !== 'ACTING' || acted) return false;
+
+    const team = this.units.filter((u) => u.teamIndex === this.activeTeamIndex);
+    const from = team.findIndex((u) => u.id === this.activeUnitId);
+    for (let i = 1; i < team.length; i++) {
+      const next = team[(from + i) % team.length];
+      if (!next.alive) continue;
+      // The turn order is left alone: the pick is for this turn only.
+      this.activeUnitId = next.id;
+      this.turnActingUnitId = next.id;
+      this.actingHp = effectiveHp(next);
+      return true;
+    }
+    return false;
   }
 
   cycleWeapon(delta: number): void {
@@ -2095,6 +2124,10 @@ export class MatchEngine implements MatchView {
         this.enterTurnEnd();
       }
       return;
+    }
+
+    if (input.moveX !== 0 || input.moveZ !== 0 || input.jump || input.fireHeld) {
+      this.unitCommitted = true;
     }
 
     if (this.activeTool?.kind !== 'smg' && this.activeTool?.kind !== 'critter_control') {

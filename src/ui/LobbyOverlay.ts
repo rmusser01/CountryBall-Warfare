@@ -1422,6 +1422,30 @@ export class LobbyOverlay {
     retreatField.appendChild(retreatLabel);
     retreatField.appendChild(retreatGroup);
 
+    const ballField = document.createElement('div');
+    ballField.className = 'setup-field';
+    const ballLabel = document.createElement('span');
+    ballLabel.className = 'setup-label';
+    ballLabel.textContent = 'Ball Select (Tab)';
+    const ballGroup = document.createElement('div');
+    ballGroup.className = 'pill-group';
+    for (const on of [false, true]) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.textContent = on ? 'On' : 'Off';
+      btn.dataset.ballSelect = on ? 'on' : 'off';
+      btn.classList.toggle('active', cfg.ballSelect === on);
+      btn.addEventListener('click', (e) => {
+        blurTarget(e);
+        if (cfg.ballSelect === on) return;
+        this.callbacks.onUpdateConfig({ ballSelect: on });
+      });
+      ballGroup.appendChild(btn);
+    }
+    ballField.appendChild(ballLabel);
+    ballField.appendChild(ballGroup);
+
     const sdField = document.createElement('div');
     sdField.className = 'setup-field';
     const sdLabel = document.createElement('span');
@@ -1448,6 +1472,7 @@ export class LobbyOverlay {
 
     rulesRow.appendChild(timerField);
     rulesRow.appendChild(retreatField);
+    rulesRow.appendChild(ballField);
     rulesRow.appendChild(sdField);
     section.appendChild(rulesRow);
 
@@ -1750,6 +1775,7 @@ export class LobbyOverlay {
     rows.push(
       ['Turn Timer', `${cfg.turnSeconds}s`],
       ['Retreat Time', cfg.retreatSeconds ? `${cfg.retreatSeconds}s` : 'Off'],
+      ['Ball Select', cfg.ballSelect ? 'On' : 'Off'],
       [
         'Sudden Death',
         cfg.suddenDeathRound > 0

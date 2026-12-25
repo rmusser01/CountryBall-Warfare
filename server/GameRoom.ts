@@ -267,6 +267,7 @@ export class GameRoom {
     seed: crypto.randomBytes(4).toString('hex'),
     turnSeconds: 45,
     retreatSeconds: 5,
+    ballSelect: true,
     suddenDeathRound: 10,
     suddenDeathOneHp: false,
     crateIntervalTurns: 3,
@@ -838,6 +839,7 @@ export class GameRoom {
     if (patch.seed !== undefined) this.configSummary.seed = patch.seed;
     if (patch.turnSeconds !== undefined) this.configSummary.turnSeconds = patch.turnSeconds;
     if (patch.retreatSeconds !== undefined) this.configSummary.retreatSeconds = patch.retreatSeconds;
+    if (patch.ballSelect !== undefined) this.configSummary.ballSelect = patch.ballSelect;
     if (patch.suddenDeathRound !== undefined) {
       this.configSummary.suddenDeathRound = patch.suddenDeathRound;
     }
@@ -1260,6 +1262,7 @@ export class GameRoom {
           : {}),
       turnSeconds: this.configSummary.turnSeconds,
       retreatSeconds: this.configSummary.retreatSeconds,
+      ballSelect: this.configSummary.ballSelect,
       suddenDeathRound: this.configSummary.suddenDeathRound,
       suddenDeathOneHp: this.configSummary.suddenDeathOneHp,
       crateIntervalTurns: this.configSummary.crateIntervalTurns,
@@ -1439,6 +1442,10 @@ export class GameRoom {
         break;
       case 'cycle_weapon':
         this.engine.cycleWeapon(action.delta);
+        this.forceImmediateBroadcast = true;
+        break;
+      case 'cycle_unit':
+        this.engine.cycleUnit();
         this.forceImmediateBroadcast = true;
         break;
       case 'cycle_fuse':

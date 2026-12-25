@@ -75,7 +75,7 @@ export function resolveFortTeamCount(
   return countStructuralFortTeams(map.fortSlots);
 }
 
-function extractMeta(map: CustomMapData): CustomMapMeta {
+export function extractMeta(map: CustomMapData): CustomMapMeta {
   return {
     id: map.id,
     name: map.name,

@@ -156,6 +156,14 @@ describe('MapLibrary', () => {
     expect(lib.loadMap('zzz')).toEqual({ ok: false, error: 'Saved map "zzz" was not found.' });
   });
 
+  it('online listing keeps a side view map tagged as one', async () => {
+    const { server, lib } = setup();
+    const data = { ...makeMap('map_side'), version: 3 as const, view: 'side' as const };
+    server.items.set('map_side', { id: 'map_side', savedBy: 'Ann', savedAt: 1, data });
+    await lib.refresh();
+    expect(lib.listMaps()[0]).toMatchObject({ id: 'map_side', view: 'side', savedBy: 'Ann' });
+  });
+
   it('online save goes to the server only', async () => {
     const { server, local, lib } = setup();
     await lib.refresh();

@@ -453,6 +453,11 @@ export class HybridCamera {
    */
   frameBoard(target: Vec3, aspect: number, fovDeg = DEFAULT_FOV): void {
     this.recenter(target);
+    if (this.mode === 'side') {
+      this.setSideAspect(aspect);
+      this.distance = this.sideMaxDistance; // both strip ends on screen
+      return;
+    }
     const tanV = Math.tan((fovDeg * Math.PI) / 360);
     const sinY = Math.sin(this.yaw);
     const cosY = Math.cos(this.yaw);

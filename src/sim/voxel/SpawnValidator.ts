@@ -135,7 +135,8 @@ export interface SpawnOwnerFilter {
  * Finds `count` dry, well-spaced spawn standing points (`{ x: cx + 0.5, y: surfaceY + 1, z: cz + 0.5 }`)
  * using deterministic farthest-point sampling with a tactical spread cap and a `1×1` dry-surface
  * fallback if strict `3×3` pads are scarce. When `ownerFilter` is provided, restricts candidates
- * to cells matching `ownerFilter.requiredOwner`.
+ * to cells matching `ownerFilter.requiredOwner`. A strip ignores the filter: its candidates come from
+ * every floor of the mid-plane, and territory (Forts Mode) never plays on a strip.
  */
 export function findSpawnPoints(
   grid: VoxelGrid,

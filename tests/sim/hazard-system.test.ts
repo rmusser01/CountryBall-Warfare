@@ -201,7 +201,10 @@ describe('HazardSystem', () => {
       lastScorchedKey: null,
       burnCooldowns: {},
     });
+    // the same ember on grass, to show this step does burn what can burn
+    hs.fireEmbers.push({ ...hs.fireEmbers[0], id: 'e_grass', pos: { x: 50.5, y: 10.1, z: 50.5 }, vel: { x: 0, y: 0, z: 0 }, burnCooldowns: {} });
     hs.step(FIXED_DT, grid, [], [], 2, { x: 0, z: 0 }, callbacks);
+    expect(grid.get(50, 9, 50)).not.toBe(VoxelMaterial.GRASS);
     expect(grid.get(40, 9, 40)).toBe(VoxelMaterial.STEEL);
   });
 

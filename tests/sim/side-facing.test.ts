@@ -195,6 +195,34 @@ describe('Side View aim pitch', () => {
   });
 });
 
+describe('turning round without walking', () => {
+  it('turnOnly turns the ball to the pressed side and leaves it where it stands', () => {
+    const e = engineFor('side');
+    const a = acting(e);
+    face(a, RIGHT);
+    for (let i = 0; i < 30; i++) e.step(IDLE);
+    const x0 = a.pos.x;
+    e.step({ ...IDLE, moveX: -1, turnOnly: true });
+    for (let i = 0; i < 30; i++) e.step(IDLE);
+    expect(a.yaw).toBe(LEFT);
+    expect(a.pos.x).toBeCloseTo(x0, 2);
+  });
+});
+
+describe('a ball that dies while knocked', () => {
+  it.each([
+    ['drowning', (e: MatchEngine, u: UnitState) => (e as any).drownUnit(u)],
+    ['its keep collapsing', (e: MatchEngine, u: UnitState) => (e as any).eliminateTeamUnitsFromKeepCollapse(u.teamIndex)],
+  ])('is no longer knocked after %s', (_how, die) => {
+    const e = engineFor('side');
+    const a = acting(e);
+    a.moveState = 'knocked';
+    die(e, a);
+    expect(a.alive).toBe(false);
+    expect(a.moveState).toBe('normal');
+  });
+});
+
 describe('Side View action payloads stay on the strip', () => {
   for (const weapon of ['airstrike', 'napalm_strike'] as const) {
     it(`${weapon} with sweep yaw 0 (along z) sweeps along ±x`, () => {

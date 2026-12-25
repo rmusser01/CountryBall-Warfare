@@ -1718,6 +1718,11 @@ describe('UI Overlays (Task 10)', () => {
         return { angle, mark };
       }
 
+      it('sits inside the weapon card, not floating over the board above it', () => {
+        const { angle } = aimHud('side');
+        expect((angle as any).parentNode.classList.contains('hud-weapon-card')).toBe(true);
+      });
+
       it.each(['tabletop', 'fps', 'side'] as const)('shows the pitch in signed degrees in %s', (mode) => {
         const up = aimHud(mode, (e) => {
           e.getActiveUnit()!.aimPitch = (32 * Math.PI) / 180;

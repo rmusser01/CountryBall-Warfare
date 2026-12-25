@@ -543,6 +543,8 @@ export interface PlayerInput {
    * auto-turning to face the movement direction, or strafing feeds back into a spin.
    */
   strafe?: boolean;
+  /** Side View: `moveX` turns the ball to that side without walking it (the CPU lining up a shot). */
+  turnOnly?: boolean;
 }
 
 /** Vague hint of a hidden enemy: bearing (radians, atan2(dz, dx), jittered) and rounded distance. */

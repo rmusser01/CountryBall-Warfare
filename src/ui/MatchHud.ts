@@ -188,6 +188,9 @@ function dialDeg(vx: number, vz: number, yaw: number): number {
   return deg === -180 ? 180 : deg;
 }
 
+/** A pitch for the readouts: whole degrees, always signed. */
+const signedDeg = (deg: number): string => `${deg >= 0 ? '+' : ''}${deg}°`;
+
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
@@ -803,6 +806,8 @@ export class MatchHud {
     weaponText.appendChild(this.tipLineEl);
     weaponCard.appendChild(this.weaponIconEl);
     weaponCard.appendChild(weaponText);
+    // in the card, so it never floats over a ball standing low on the screen
+    weaponCard.appendChild(this.aimAngleEl);
 
     // 9-slot quick weapon hotbar (1-9)
     const hotbar = el('div', 'weapon-hotbar hud-interactive');
@@ -833,7 +838,6 @@ export class MatchHud {
 
     bottomCenter.appendChild(this.arsenalDrawerEl);
     bottomCenter.appendChild(this.fortTrayEl);
-    bottomCenter.appendChild(this.aimAngleEl);
     bottomCenter.appendChild(this.chargeWrapEl);
     bottomCenter.appendChild(weaponCard);
     bottomCenter.appendChild(hotbar);
@@ -1414,7 +1418,7 @@ export class MatchHud {
     this.aimAngleEl.style.display = showAngle ? '' : 'none';
     if (showAngle) {
       const deg = Math.round((activeUnit.aimPitch * 180) / Math.PI);
-      this.aimAngleEl.textContent = `${deg >= 0 ? '+' : ''}${deg}°`;
+      this.aimAngleEl.textContent = signedDeg(deg);
     }
 
     // Auto-close Arsenal drawer when turn transitions away from human planning
@@ -1650,7 +1654,7 @@ export class MatchHud {
     this.fpsReticleEl.style.display = showFpsReticle ? 'flex' : 'none';
     if (showFpsReticle && activeUnit) {
       const pitchDeg = Math.round((activeUnit.aimPitch * 180) / Math.PI);
-      this.fpsPitchEl.textContent = `${pitchDeg >= 0 ? '+' : ''}${pitchDeg}°`;
+      this.fpsPitchEl.textContent = signedDeg(pitchDeg);
       this.fpsWindEl.textContent = `Wind ${windPct}% ${windDir}`;
       const chargeDeg = Math.round(clamp(engine.chargeRatio, 0, 1) * 360);
       this.fpsChargeArcEl.style.opacity = engine.isCharging ? '1' : '0';

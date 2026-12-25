@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DisasterSystem, EARTHQUAKE_JOLT_MIN } from '../../src/sim/game/DisasterSystem';
+import { DisasterSystem, EARTHQUAKE_JOLT_MAX, EARTHQUAKE_JOLT_MIN, EARTHQUAKE_JOLT_VY } from '../../src/sim/game/DisasterSystem';
 import { HazardSystem } from '../../src/sim/game/HazardSystem';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import { holdOnPlane, planarDir, snapYawToPlane } from '../../src/sim/game/StripPlane';
@@ -219,16 +219,15 @@ describe('Side View holds everything on the centre plane', () => {
     quake.start('earthquake', e.units[0], { x: 0, y: 0, z: 0 }, e.grid, e.waterLevel, rng);
     for (const u of e.units) u.vel = { x: 0, y: 0, z: 0 };
     const none = () => {};
-    quake.step(FIXED_DT, e.grid, e.units, e.waterLevel, rng, 1, {
+    // every roll 0.5: each jolt is half a turn (−x) at the middle strength
+    quake.step(FIXED_DT, e.grid, e.units, e.waterLevel, () => 0.5, 1, {
       explode: none,
       directDamage: none,
       spawnMeteor: none,
       emit: none,
     });
-    for (const u of e.units) {
-      expect(Math.abs(u.vel.x)).toBeGreaterThanOrEqual(EARTHQUAKE_JOLT_MIN);
-      expect(u.vel.z).toBe(0);
-    }
+    const jolt = { x: -(EARTHQUAKE_JOLT_MIN + EARTHQUAKE_JOLT_MAX) / 2, y: EARTHQUAKE_JOLT_VY, z: 0 };
+    expect(e.units.map((u) => u.vel)).toEqual(e.units.map(() => jolt));
   });
 
   it('meteor barrage', () => {

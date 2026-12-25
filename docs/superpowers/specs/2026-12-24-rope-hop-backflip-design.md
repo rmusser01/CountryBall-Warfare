@@ -13,15 +13,20 @@ a player cross gaps, climb, and drop in somewhere unexpected, in Side View and i
 
 ## The rope
 
-**Getting it.** A weapon-panel item, "Rope", for every team, with unlimited ammo. It isn't in crates.
-Using it doesn't end the turn, and the turn timer keeps running.
+**Getting it.** A weapon-panel item, "Rope", for every team in every mode, Forts included, with
+unlimited ammo. It isn't in crates. It is also the ninth slot of the quick bar, on key 9, so you can
+switch between the rope and a weapon without opening the panel. Using it doesn't end the turn, and the
+turn timer keeps running. It stays selected until you pick something else.
 
 **Firing.** F fires it along the aim: the angle in Side View, yaw and pitch in 3D.
 - It sticks at once to the first solid block within 30 blocks. It passes through balls, crates and mines.
 - With nothing in reach it snaps back, and that try costs nothing.
 - Each time it sticks uses one of **5 latches per turn**. Missing or letting go uses none.
 - While the rope is selected, a small ring marks the block it would stick to. No ring means out of reach.
-- Fired from the ground, it pulls you up about 1.5 blocks so you hang free, if there is room.
+- Fired from the ground at something above you, it pulls you up about 1.5 blocks so you hang free, if
+  there is room.
+- If you are still standing after that (a hold level with you, say, across a gap), you can walk with
+  the rope attached, as far as it reaches, and step off the edge into a swing.
 
 **Swinging.** The ball hangs under gravity and swings. The rope reels out to at most 30 blocks in
 total, counted along its bends.
@@ -37,9 +42,14 @@ total, counted along its bends.
   and keeps aiming at it while it swings or flies. Dragging still turns the camera. If the pointer
   isn't over a block, the aim keys work as today.
 - **Swinging never turns the aim** in 3D, and neither does steering in the air after letting go.
+- **A reel key still held when you let go** does nothing until you press it again. Otherwise it would
+  start tilting your aim.
 
 **Corners.** When the rope meets a corner it bends around it, and you swing from the corner. It
 straightens again when you swing back. It never passes through rock.
+
+**On screen.** The usual prompt line shows the latches left and the keys: swing, reel, let go. The
+Controls panel lists the rope, the hop and the backflip.
 
 **Bumping into things.** Hitting a wall, ceiling or the ground bounces the ball off softly, without
 damage. Skimming the ground doesn't end the swing.
@@ -53,7 +63,7 @@ latch. In the air after that:
 Ordinary jumps feel as they do now, because they are never faster than the keys can push.
 
 **It also lets go when:**
-- the ball has come to rest on the ground for 0.3 seconds;
+- the ball has swung and then come to rest on the ground for 0.3 seconds;
 - the turn timer runs out, you skip the turn, the ball is hurt, or it sets off a mine.
 
 **Landing before the next turn.** If the turn ends while the ball is in the air, on the rope or not,
@@ -61,7 +71,8 @@ the next turn waits until it has landed. Today a ball that is in the air when ti
 and be hurt, during the next player's turn.
 
 **Falling.** Fall damage counts from where you let go, or from the top of the arc after that. The
-existing 9-block limit and the rule that hurting yourself ends your turn both stay.
+existing 9-block limit and the rule that hurting yourself ends your turn both stay. A new latch before
+you land saves you. Touching the sea drowns you, on the rope or off it, as today.
 
 **Not while hanging:** changing weapon, or firing one. Both work as soon as you let go, also in
 mid-air, as they do after a jump today.
@@ -80,14 +91,16 @@ picking a target).
 
 - **Space while walking:** jumps the way you are walking, as today.
 - **Space while standing:** hops forward the way the ball faces, about 4 blocks on flat ground.
-  Today this is a jump straight up. You can still steer in the air.
+  Today this is a jump straight up. You can still steer in the air. The hop keeps pushing forward until
+  it lands, so it climbs a step up to 2 blocks high.
 - **Space twice within 0.3 seconds:** a backflip, from standing or walking. It peaks about 5 blocks
   above the take-off point (a jump peaks at about 3) and lands about 3 blocks behind it. The hop starts
   at once and turns into the backflip on the second press, so a single press never feels late. The
   movement keys do nothing until the top of the flip.
 - **Tapping Shift** also jumps today. It keeps doing that, but it does nothing while hanging and never
   counts towards a backflip, so moving the camera can't drop you.
-- Neither causes fall damage on level ground.
+- The Space press that lets go of the rope never starts a hop or counts towards a backflip.
+- Neither move causes fall damage on level ground.
 - With the jetpack on, Space is thrust, as today.
 
 ## Rope Anchors setting
@@ -98,7 +111,8 @@ the match type is Side View.
 With **Everywhere**, the map maker adds floating rocks or girders until every stretch of walkable
 ground has a solid block within 30 blocks at 30° or more above level. Two places are exempt: the tops
 of structures, and ground within 20 blocks of the top of the map. The same seed gives the same map
-for everyone in a match. With **Off**, a seed gives exactly the map it gives today.
+for everyone in a match. The added pieces are small, and only as many as needed, so high shots and
+falling crates still get through. With **Off**, a seed gives exactly the map it gives today.
 
 The setting reaches 3D maps with the 3D structures (TASK-31), as already planned.
 
@@ -125,6 +139,10 @@ Rough throwaway tests on today's code:
 - **The rope is useful in 3D now,** before the 3D structures exist: cliffs and hills give it holds.
 - **Swings:** pumping from a dead hang takes 3–5 seconds to swing wide. Letting go at the best moment
   throws the ball about 20–45 blocks, depending on rope length. A medium strip is 256 blocks wide.
+- **Landing:** with today's fall limit, the best throw that doesn't hurt you is 37–44 blocks on a 15–25
+  block rope. Only the most extreme throws hurt, so the limit stays.
+- **Hops:** a single push can't climb a 2-block step, because the wall stops it. A hop that keeps
+  pushing can.
 - **Corners:** 967 random ropes on five maps bent 1,220 times. The ball never ended up inside rock, and the
   rope crossed rock in under 0.4% of steps. The real version should bring that to zero.
 - **Cost:** about 0.002–0.01 ms per step.
@@ -160,6 +178,7 @@ Rough throwaway tests on today's code:
 - In 3D all four movement keys swing, and ↑/↓ reel. The outline only had left and right for swinging.
 - The ring that marks where the rope would stick is new, and so is pointing at a block in Tabletop.
 - The Side View camera widens for the rope.
+- The rope has its own quick-bar slot, key 9.
 - A turn that ends in mid-air waits for the landing, for every jump and not only the rope.
 - The rope is an active tool in the code instead of a movement state.
 
@@ -167,6 +186,14 @@ Rough throwaway tests on today's code:
 
 Reach 30 blocks, 5 latches, swing push 12 blocks/s², reel speed 10 blocks/s, top speed 30 blocks/s,
 bounce 35%, hop 4 blocks, backflip 5 high and 3 back, double press 0.3 s. Each is one named constant.
+
+## Known limits
+
+- **Online, letting go takes effect after the network delay.** At top speed that is about 1.5 blocks for
+  every 50 ms, so long-distance games need a little anticipation. On a local network you won't notice.
+- **In Forts, walls no longer keep a ball out,** because it can swing over them. The jetpack already
+  does this twice per match. Watch it in the playtest.
+- **CPU teams don't rope,** so a player who does has an edge over them.
 
 ## Non-goals
 

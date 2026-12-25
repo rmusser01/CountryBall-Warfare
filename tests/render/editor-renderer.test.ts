@@ -622,3 +622,48 @@ describe('EditorRenderer 3D Fort markers, version-gated links, hover ghosts & GP
     r.dispose();
   });
 });
+
+describe('EditorRenderer saved-object preview and mirror guide', () => {
+  const shape = () => ({ w: 3, h: 2, d: 1, voxels: Uint8Array.from([9, 0, 9, 0, 11, 0]) });
+  const meshes = (root: THREE.Object3D) => root.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh);
+
+  it('shows the object see-through at its origin and re-meshes only for a new one', () => {
+    const renderer = new EditorRenderer();
+    const first = shape();
+    renderer.updateObjectPreview(first, { x: 10, y: 2, z: 20 }, 'temperate');
+    const group = renderer.group.getObjectByName('editor-object-preview')!;
+    expect(group.visible).toBe(true);
+    expect(group.position.toArray()).toEqual([10, 2, 20]);
+    const [mesh] = meshes(group);
+    expect(mesh.castShadow).toBe(false);
+    expect((mesh.material as THREE.Material).transparent).toBe(true);
+    const geometry = mesh.geometry;
+    renderer.updateObjectPreview(first, { x: 11, y: 2, z: 20 }, 'temperate');
+    expect(meshes(group)[0].geometry).toBe(geometry);
+    expect(group.position.x).toBe(11);
+    renderer.updateObjectPreview(shape(), { x: 11, y: 2, z: 20 }, 'temperate');
+    expect(meshes(group)[0].geometry).not.toBe(geometry);
+    renderer.updateObjectPreview(null, null, 'temperate');
+    expect(group.visible).toBe(false);
+    renderer.dispose();
+    expect(meshes(group)).toHaveLength(0);
+  });
+
+  it('draws the middle line and tints the half that will be replaced', () => {
+    const renderer = new EditorRenderer();
+    const guide = renderer.group.getObjectByName('editor-mirror-guide')!;
+    expect(guide.visible).toBe(false);
+    const line = guide.getObjectByName('editor-mirror-line')!;
+    const half = guide.getObjectByName('editor-mirror-half')!;
+    renderer.updateMirrorGuide({ sizeX: 128, sizeZ: 128, y: 7, replace: null });
+    expect(guide.visible).toBe(true);
+    expect([line.position.x, half.visible]).toEqual([64, false]);
+    renderer.updateMirrorGuide({ sizeX: 128, sizeZ: 128, y: 7, replace: 'high' });
+    expect([half.visible, half.position.x, half.scale.x]).toEqual([true, 96, 64]);
+    renderer.updateMirrorGuide({ sizeX: 128, sizeZ: 128, y: 7, replace: 'low' });
+    expect(half.position.x).toBe(32);
+    renderer.updateMirrorGuide(null);
+    expect(guide.visible).toBe(false);
+    renderer.dispose();
+  });
+});

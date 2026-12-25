@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import type { ObjectShape } from '../sim/editor/EditorObject';
+import type { MirrorKeep } from '../sim/editor/MapMirror';
+import { VoxelGrid } from '../sim/voxel/VoxelGrid';
+import { VoxelMesher } from './VoxelMesher';
 import type { FortPlacementPreview, SpawnPinStatus } from '../sim/editor/EditorSession';
 import type { FortValidationReport } from '../sim/editor/FortSlotGraph';
 import type { BrushShape, EditorToolId } from '../sim/editor/VoxelBrush';
@@ -7,6 +11,7 @@ import {
   VoxelMaterial,
   type CustomSpawnPin,
   type FortSlotDef,
+  type BiomeId,
   type Vec3,
 } from '../sim/game/Types';
 
@@ -156,6 +161,15 @@ export class EditorRenderer {
   private readonly boxPreviewWireGeo = new THREE.EdgesGeometry(this.boxPreviewGeo);
   private readonly boxPreviewFillMat = new THREE.MeshBasicMaterial({ color: '#fbbf24', transparent: true, opacity: 0.25, depthWrite: false });
   private readonly boxPreviewWireMat = new THREE.LineBasicMaterial({ color: '#fde68a', depthTest: false });
+  // The picked saved object, meshed like terrain and drawn see-through
+  private readonly objectMesher = new VoxelMesher();
+  private objectShape: ObjectShape | null = null;
+  // Map mirror: a low wall down the middle and a tint over the half to be replaced
+  private readonly mirrorGuideGroup = new THREE.Group();
+  private readonly mirrorLineMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.6, depthTest: false, depthWrite: false });
+  private readonly mirrorHalfMat = new THREE.MeshBasicMaterial({ color: '#f87171', transparent: true, opacity: 0.25, depthTest: false, depthWrite: false });
+  private readonly mirrorLine = new THREE.Mesh(this.boxPreviewGeo, this.mirrorLineMat);
+  private readonly mirrorHalf = new THREE.Mesh(this.boxPreviewGeo, this.mirrorHalfMat);
   private readonly fortSlotsSubGroup = new THREE.Group();
   private readonly fortLinksSubGroup = new THREE.Group();
   private readonly fortHoverGroup = new THREE.Group();
@@ -279,6 +293,21 @@ export class EditorRenderer {
       new THREE.LineSegments(this.boxPreviewWireGeo, this.boxPreviewWireMat),
     );
     this.group.add(this.boxPreviewGroup);
+
+    const ghost = this.objectMesher.getMaterial();
+    ghost.transparent = true;
+    ghost.opacity = 0.55;
+    ghost.depthWrite = false;
+    this.objectMesher.group.name = 'editor-object-preview';
+    this.objectMesher.group.visible = false;
+    this.group.add(this.objectMesher.group);
+
+    this.mirrorGuideGroup.name = 'editor-mirror-guide';
+    this.mirrorGuideGroup.visible = false;
+    this.mirrorLine.name = 'editor-mirror-line';
+    this.mirrorHalf.name = 'editor-mirror-half';
+    this.mirrorGuideGroup.add(this.mirrorLine, this.mirrorHalf);
+    this.group.add(this.mirrorGuideGroup);
 
     // Spawn pin shared geometries & metallic pole material
     this.pinRingGeo = new THREE.RingGeometry(0.65, 1.05, 24);
@@ -429,6 +458,36 @@ export class EditorRenderer {
     const { min, max } = range;
     this.boxPreviewGroup.scale.set(max.x - min.x + 1, max.y - min.y + 1, max.z - min.z + 1);
     this.boxPreviewGroup.position.set((min.x + max.x + 1) / 2, (min.y + max.y + 1) / 2, (min.z + max.z + 1) / 2);
+  }
+
+  /** Shows a saved object where a stamp would put it; re-meshes only for a different shape. */
+  updateObjectPreview(shape: ObjectShape | null, origin: Vec3 | null, biome: BiomeId): void {
+    const preview = this.objectMesher.group;
+    preview.visible = !this.disposed && shape !== null && origin !== null;
+    if (this.disposed || !shape || !origin) return;
+    preview.position.set(origin.x, origin.y, origin.z);
+    if (shape === this.objectShape && biome === this.objectMesher.getBiome()) return;
+    this.objectShape = shape;
+    this.objectMesher.setBiome(biome);
+    const grid = new VoxelGrid(shape.w, shape.h, shape.d);
+    grid.rawData().set(shape.voxels);
+    grid.markAllDirty();
+    this.objectMesher.syncDirtyChunks(grid);
+    for (const mesh of preview.children) mesh.castShadow = false;
+  }
+
+  /** The middle line of a map mirror, and the half about to be replaced; null hides both. */
+  updateMirrorGuide(
+    guide: { sizeX: number; sizeZ: number; y: number; replace: MirrorKeep | null } | null,
+  ): void {
+    this.mirrorGuideGroup.visible = !this.disposed && guide !== null;
+    if (!guide) return;
+    const { sizeX, sizeZ, y, replace } = guide;
+    this.mirrorLine.scale.set(0.5, 8, sizeZ);
+    this.mirrorLine.position.set(sizeX / 2, y + 4, sizeZ / 2);
+    this.mirrorHalf.visible = replace !== null;
+    this.mirrorHalf.scale.set(sizeX / 2, 0.2, sizeZ);
+    this.mirrorHalf.position.set(replace === 'low' ? sizeX / 4 : (sizeX * 3) / 4, y, sizeZ / 2);
   }
 
   /**
@@ -1186,6 +1245,8 @@ export class EditorRenderer {
     this.brushGroup.visible = false;
     this.blockCursorGroup.visible = false;
     this.boxPreviewGroup.visible = false;
+    this.objectMesher.group.visible = false;
+    this.mirrorGuideGroup.visible = false;
   }
 
   /** Releases all shared and per-pin/per-fort GPU geometries and materials. */
@@ -1221,6 +1282,9 @@ export class EditorRenderer {
     this.boxPreviewWireGeo.dispose();
     this.boxPreviewFillMat.dispose();
     this.boxPreviewWireMat.dispose();
+    this.objectMesher.dispose();
+    this.mirrorLineMat.dispose();
+    this.mirrorHalfMat.dispose();
 
     this.keepBoxGeo.dispose();
     this.keepWireGeo.dispose();

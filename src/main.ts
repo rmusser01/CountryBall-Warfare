@@ -1,4 +1,6 @@
 import './style.css';
+import { ObjectLibrary } from './storage/ObjectLibrary';
+import type { MirrorKeep } from './sim/editor/MapMirror';
 import { lobbyPreviewKey, inferBoardSize } from './ui/lobbyPreview';
 import { mapSideViewKeys, clickToPlane, sideTeleportTarget } from './ui/sideControls';
 import { fastForwardFactor } from './ui/fastForward';
@@ -128,7 +130,7 @@ const NET_BANNER_AUTO_CLEAR_MS = 5000;
 
 /** Tools that only work in the orbit view. */
 function needsOrbitView(tool: EditorToolId): boolean {
-  return tool === 'box' || isFortEditorTool(tool);
+  return tool === 'box' || tool === 'objects' || isFortEditorTool(tool);
 }
 
 function isFortEditorTool(tool: EditorToolId): boolean {
@@ -416,6 +418,7 @@ function bootstrap(): void {
     return r.id;
   };
   const draftStore = new EditorDraftStore();
+  const objectLibrary = new ObjectLibrary();
 
   // Mode & world/editor/match state
   let appMode: AppMode = 'setup';
@@ -791,6 +794,21 @@ function bootstrap(): void {
     editorFlattenY = null;
   };
 
+  /** While picking a mirror half: the half under `point`, or null off the map. */
+  const mirrorHalfAt = (point: Vec3 | undefined): MirrorKeep | null => {
+    if (!editorSession || !point) return null;
+    const { sizeX, sizeZ } = editorSession.grid;
+    if (point.x < 0 || point.x > sizeX || point.z < 0 || point.z > sizeZ) return null;
+    return point.x < sizeX / 2 ? 'low' : 'high';
+  };
+
+  const cancelEditorModes = (): void => {
+    if (!editorSession) return;
+    if (editorSession.capturingObject) editorSession.cancelCapture();
+    else editorSession.cancelBox();
+    editorSession.mirrorPicking = false;
+  };
+
   const setEditorCreativeMode = (enabled: boolean): void => {
     if (!editorSession || appMode !== 'editor') return;
     if (editorCreativeFly === enabled) return;
@@ -800,6 +818,7 @@ function bootstrap(): void {
     wSprintActive = false;
 
     if (enabled) {
+      editorSession.mirrorPicking = false;
       if (needsOrbitView(editorSession.tool)) {
         editorSession.tool = 'add';
       }
@@ -1297,6 +1316,8 @@ function bootstrap(): void {
     const supportsSeaLevelPlane =
       editorSession.tool === 'add' ||
       editorSession.tool === 'box' ||
+      editorSession.tool === 'objects' ||
+      editorSession.mirrorPicking ||
       editorSession.tool === 'raise' ||
       editorSession.tool === 'flatten';
     return raycastEditorFromNdc(ndcX, ndcY, EDITOR_RAY_MAX_DIST, supportsSeaLevelPlane);
@@ -2222,6 +2243,8 @@ function bootstrap(): void {
 
     editorRenderer.setVisible(true);
     editorRenderer.updateBoxPreview(null);
+    editorRenderer.updateObjectPreview(null, null, 'temperate');
+    editorRenderer.updateMirrorGuide(null);
     editorRenderer.updateBlockCursor(false, null, null, activeEditor.material);
     editorRenderer.updateBrushCursor(
       false,
@@ -2256,6 +2279,7 @@ function bootstrap(): void {
     editorOverlay.setFortHoverHint(null);
 
     editorOverlay.setTerrainSelection(previewParams.preset, editorCountryMap);
+    editorOverlay.setObjects(objectLibrary.list());
     editorOverlay.show();
     editorOverlay.sync(activeEditor, editorXrayEnabled, null, false, false, false);
     if (toast) {
@@ -3057,7 +3081,46 @@ function bootstrap(): void {
       if (needsOrbitView(tool) && editorCreativeFly) {
         setEditorCreativeMode(false);
       }
+      editorSession.mirrorPicking = false;
       editorSession.tool = tool;
+    },
+    onNewObject: () => {
+      if (!editorSession) return;
+      commitActiveEditorStroke();
+      editorSession.mirrorPicking = false;
+      if (editorSession.capturingObject) editorSession.cancelCapture();
+      else editorSession.startObjectCapture();
+    },
+    onPickObject: (id) => {
+      const object = objectLibrary.list().find((o) => o.id === id);
+      if (!editorSession || !object) return;
+      commitActiveEditorStroke();
+      if (editorCreativeFly) setEditorCreativeMode(false);
+      editorSession.tool = 'objects';
+      cancelEditorModes();
+      editorSession.stampShape = object;
+    },
+    onRenameObject: (id, name) => {
+      const res = objectLibrary.rename(id, name);
+      if (!res.ok) editorOverlay.showToast(res.error, true);
+      // The box already shows the name; rebuilding would swallow the click that ended the typing
+      if (!res.ok || !name.trim()) editorOverlay.setObjects(objectLibrary.list());
+    },
+    onDeleteObject: (id) => {
+      const res = objectLibrary.remove(id);
+      if (!res.ok) editorOverlay.showToast(res.error, true);
+      else if (editorSession?.stampShape?.id === id) editorSession.stampShape = null;
+      editorOverlay.setObjects(objectLibrary.list());
+    },
+    onTurnObject: () => editorSession?.turnStamp(),
+    onFlipObject: () => editorSession?.flipStamp(),
+    onMirrorMap: () => {
+      if (!editorSession) return;
+      commitActiveEditorStroke();
+      if (editorCreativeFly) setEditorCreativeMode(false);
+      const picking = !editorSession.mirrorPicking;
+      cancelEditorModes();
+      editorSession.mirrorPicking = picking;
     },
     onSelectShape: (shape) => {
       if (!editorSession) return;
@@ -3648,7 +3711,7 @@ function bootstrap(): void {
       dragState.totalDist = 0;
       dragState.shift = e.shiftKey;
 
-      if (e.button === 0 && !e.shiftKey) {
+      if (e.button === 0 && !e.shiftKey && !editorSession.mirrorPicking) {
         const hit = raycastEditorCursor(e.clientX, e.clientY);
         editorHoverHit = hit;
         const drawnPin =
@@ -3661,9 +3724,9 @@ function bootstrap(): void {
             if (res.action === 'rejected' && res.reason) {
               editorOverlay.showToast(res.reason, true);
             }
-          } else if (editorSession.tool === 'box') {
+          } else if (editorSession.tool === 'box' || editorSession.capturingObject) {
             editorSession.startBox(hit);
-          } else if (isFortEditorTool(editorSession.tool)) {
+          } else if (editorSession.tool === 'objects' || isFortEditorTool(editorSession.tool)) {
             // Handled on short left-click in pointerup so drags/pans never misfire Fort markers
           } else {
             editorSculpting = true;
@@ -3759,7 +3822,7 @@ function bootstrap(): void {
       if (editorSession.boxDragging) {
         // A second button pressed mid-drag arrives here, not as a pointerdown: right cancels
         if (e.buttons & 2) {
-          editorSession.cancelBox();
+          cancelEditorModes();
         } else {
           const ray = editorPointerRay(e.clientX, e.clientY);
           if (ray) editorSession.dragBox(ray.origin, ray.dir);
@@ -3885,6 +3948,22 @@ function bootstrap(): void {
         !dragState.shift &&
         !e.shiftKey &&
         dragState.totalDist <= PLACEMENT_CLICK_DRAG_PX;
+      // A short right click (a right drag orbits) drops a capture or a mirror pick
+      if (e.button === 2 && dragState.button === 2 && dragState.totalDist <= PLACEMENT_CLICK_DRAG_PX) {
+        cancelEditorModes();
+      }
+      const endsCapture = e.button === 0 && editorSession.capturingObject;
+      if (endsCapture) {
+        const captured = editorSession.finishCapture();
+        const added = captured?.ok ? objectLibrary.add(captured.shape) : captured;
+        if (added && !added.ok) {
+          editorOverlay.showToast(added.error, true);
+        } else if (added) {
+          editorOverlay.setObjects(objectLibrary.list());
+          editorSession.stampShape = added.object;
+          editorOverlay.showToast(`Saved ${added.object.name}`);
+        }
+      }
       if (e.button === 0 && editorSession.boxDragging && editorSession.finishBox() > 0) {
         diorama.mesher.syncDirtyChunks(editorSession.grid);
       }
@@ -3894,7 +3973,23 @@ function bootstrap(): void {
         dragState.pointerId = -1;
         dragState.button = -1;
       }
-      if (wasShortLeftClick && isFortEditorTool(editorSession.tool)) {
+      if (wasShortLeftClick && editorSession.mirrorPicking) {
+        const keep = mirrorHalfAt(raycastEditorCursor(e.clientX, e.clientY)?.point);
+        const res = keep ? editorSession.mirrorMap(keep) : null;
+        if (res && !res.ok) {
+          editorOverlay.showToast(res.reason, true);
+        } else if (res) {
+          diorama.mesher.syncDirtyChunks(editorSession.grid);
+          editorOverlay.showToast('Mirrored the map (Ctrl+Z to undo)');
+          saveEditorDraft();
+        }
+      } else if (wasShortLeftClick && !endsCapture && editorSession.tool === 'objects') {
+        const hit = raycastEditorCursor(e.clientX, e.clientY) ?? editorHoverHit;
+        if (hit && editorSession.stampObject(hit) > 0) {
+          diorama.mesher.syncDirtyChunks(editorSession.grid);
+          saveEditorDraft();
+        }
+      } else if (wasShortLeftClick && isFortEditorTool(editorSession.tool)) {
         const hit = raycastEditorCursor(e.clientX, e.clientY) ?? editorHoverHit;
         if (hit) {
           const res =
@@ -4147,7 +4242,7 @@ function bootstrap(): void {
       }
 
       if (e.code === 'Escape' && !e.repeat) {
-        editorSession.cancelBox();
+        cancelEditorModes();
         if (editorSession.fortBridgeSourceId !== null) {
           editorSession.fortBridgeSourceId = null;
           editorOverlay.sync(
@@ -4172,6 +4267,7 @@ function bootstrap(): void {
           if (needsOrbitView(action.tool) && editorCreativeFly) {
             setEditorCreativeMode(false);
           }
+          editorSession.mirrorPicking = false;
           editorSession.tool = action.tool;
           break;
         case 'material':
@@ -4188,6 +4284,12 @@ function bootstrap(): void {
           if (!editorXrayEnabled) {
             diorama.fogTexture.setCutaway(false);
           }
+          break;
+        case 'turnObject':
+          if (editorSession.tool === 'objects') editorSession.turnStamp();
+          break;
+        case 'flipObject':
+          if (editorSession.tool === 'objects') editorSession.flipStamp();
           break;
         case 'mirrorX':
           if (isFortEditorTool(editorSession.tool)) {
@@ -5069,6 +5171,7 @@ function bootstrap(): void {
       );
 
       const useBlockCursor =
+        !editorSession.mirrorPicking &&
         editorSession.singleBlock &&
         (editorSession.tool === 'add' || editorSession.tool === 'carve');
       if (useBlockCursor) {
@@ -5085,7 +5188,8 @@ function bootstrap(): void {
         );
       } else {
         editorRenderer.updateBlockCursor(false, null, null, editorSession.material);
-        const brushPos = editorHoverHit && editorSession.tool !== 'box'
+        const brushPos =
+          editorHoverHit && !editorSession.mirrorPicking && editorSession.tool !== 'box' && editorSession.tool !== 'objects'
           ? editorSession.brushCenter(editorHoverHit.point, editorHoverHit.normal)
           : null;
         const tunnelDir =
@@ -5125,7 +5229,7 @@ function bootstrap(): void {
         sessionRef.fortBridgeSourceId,
         elapsedTime,
       );
-      if (!editorCreativeFly && isFortEditorTool(sessionRef.tool)) {
+      if (!editorCreativeFly && !sessionRef.mirrorPicking && isFortEditorTool(sessionRef.tool)) {
         const fortPreview = editorHoverHit
           ? sessionRef.previewFortPlacement(editorHoverHit.point)
           : null;
@@ -5169,10 +5273,33 @@ function bootstrap(): void {
       if (boxRange) {
         const { min, max } = boxRange;
         editorOverlay.setFortHoverHint(`${max.x - min.x + 1} × ${max.y - min.y + 1} × ${max.z - min.z + 1}`);
-      } else if (sessionRef.tool === 'box' && !editorCreativeFly && editorHoverHit) {
+      } else if ((sessionRef.tool === 'box' || sessionRef.capturingObject) && !editorCreativeFly && !sessionRef.mirrorPicking && editorHoverHit) {
         boxRange = sessionRef.boxHover(editorHoverHit);
       }
       editorRenderer.updateBoxPreview(boxRange);
+
+      const stampHit = sessionRef.tool === 'objects' && !sessionRef.mirrorPicking ? editorHoverHit : null;
+      editorRenderer.updateObjectPreview(
+        stampHit ? sessionRef.stampShape : null,
+        stampHit ? sessionRef.stampOrigin(stampHit) : null,
+        sessionRef.biome,
+      );
+      const keepHalf = sessionRef.mirrorPicking ? mirrorHalfAt(editorHoverHit?.point) : null;
+      editorRenderer.updateMirrorGuide(
+        sessionRef.mirrorPicking
+          ? {
+              sizeX: sessionRef.grid.sizeX,
+              sizeZ: sessionRef.grid.sizeZ,
+              y: sessionRef.waterLevel + 0.3,
+              replace: keepHalf === 'low' ? 'high' : keepHalf === 'high' ? 'low' : null,
+            }
+          : null,
+      );
+      if (sessionRef.mirrorPicking) {
+        editorOverlay.setFortHoverHint('Click the half to keep · [Esc] cancel');
+      } else if (sessionRef.capturingObject && !sessionRef.boxDragging) {
+        editorOverlay.setFortHoverHint('Drag around what you built · [Esc] cancel');
+      }
 
       editorOverlay.sync(
         sessionRef,

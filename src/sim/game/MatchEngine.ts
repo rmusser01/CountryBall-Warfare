@@ -468,6 +468,11 @@ export class MatchEngine implements MatchView {
   private activeUnitDamagedThisTurn = false;
   private turnSkippedThisTurn = false;
   private retreatTaken = false;
+  /** The torch drives the ball only while its flame is cutting; otherwise the ball walks and falls. */
+  private torchCutting = false;
+  /** The turn's ball has moved, jumped or fired, so the team can no longer pick another. */
+  private unitCommitted = false;
+  private shotsAtTurnStart = 0;
   private shotLanded = false;
   private actingHp = 0;
   private retreatLength = 0;
@@ -1028,6 +1033,8 @@ export class MatchEngine implements MatchView {
     this.turnActingUnitId = this.activeUnitId;
     this.retreatTaken = false;
     this.shotLanded = false;
+    this.unitCommitted = false;
+    this.shotsAtTurnStart = this.stats.shotsFired;
     const starting = this.getActiveUnit();
     this.actingHp = starting ? effectiveHp(starting) : 0;
     this.chargeSuppressed = false;
@@ -1247,6 +1254,30 @@ export class MatchEngine implements MatchView {
     if (weapon !== 'parachute') {
       this.parachuteArmed = false;
     }
+  }
+
+  /** Ball Select: hands the turn to the team's next living ball, before the turn's ball has acted. */
+  cycleUnit(): boolean {
+    const acted =
+      this.unitCommitted ||
+      this.isCharging ||
+      this.activeTool !== null ||
+      this.stats.shotsFired !== this.shotsAtTurnStart ||
+      this.forts?.fortActionUsedThisTurn;
+    if (!this.config.ballSelect || this.phase !== 'ACTING' || acted) return false;
+
+    const team = this.units.filter((u) => u.teamIndex === this.activeTeamIndex);
+    const from = team.findIndex((u) => u.id === this.activeUnitId);
+    for (let i = 1; i < team.length; i++) {
+      const next = team[(from + i) % team.length];
+      if (!next.alive) continue;
+      // The turn order is left alone: the pick is for this turn only.
+      this.activeUnitId = next.id;
+      this.turnActingUnitId = next.id;
+      this.actingHp = effectiveHp(next);
+      return true;
+    }
+    return false;
   }
 
   cycleWeapon(delta: number): void {
@@ -2095,6 +2126,10 @@ export class MatchEngine implements MatchView {
       return;
     }
 
+    if (input.moveX !== 0 || input.moveZ !== 0 || input.jump || input.fireHeld) {
+      this.unitCommitted = true;
+    }
+
     if (this.activeTool?.kind !== 'smg' && this.activeTool?.kind !== 'critter_control') {
       this.turnTimer = Math.max(0, this.turnTimer - dt);
     }
@@ -2303,6 +2338,7 @@ export class MatchEngine implements MatchView {
           team.ammo.blowtorch--;
         }
         active.aimPitch = clamp(active.aimPitch, BLOWTORCH_PITCH_MIN, BLOWTORCH_PITCH_MAX);
+        this.torchCutting = true;
         this.activeTool = {
           kind: 'blowtorch',
           timeLeft: BLOWTORCH_DURATION,
@@ -2918,19 +2954,21 @@ export class MatchEngine implements MatchView {
     const dir = getAimDirection(active.aimYaw, active.aimPitch);
     const stepDist = BLOWTORCH_SPEED * dt;
 
-    // Drive along carved centerline (overriding gravity so uphill tunnels climb smoothly)
-    active.pos.x = clamp(active.pos.x + dir.x * stepDist, 2, this.grid.sizeX - 3);
-    active.pos.y = clamp(
-      active.pos.y + dir.y * stepDist,
-      1 + UNIT_COLLISION_RADIUS,
-      this.grid.sizeY - 2,
-    );
-    active.pos.z = clamp(active.pos.z + dir.z * stepDist, 2, this.grid.sizeZ - 3);
-    active.vel = { x: 0, y: 0, z: 0 };
-    active.fallStartY = active.pos.y;
-    active.grounded = true;
-    active.settled = false;
-    active.sleepTimer = 0;
+    // While cutting, drive along the carved centerline (overriding gravity so uphill tunnels climb smoothly)
+    if (this.torchCutting) {
+      active.pos.x = clamp(active.pos.x + dir.x * stepDist, 2, this.grid.sizeX - 3);
+      active.pos.y = clamp(
+        active.pos.y + dir.y * stepDist,
+        1 + UNIT_COLLISION_RADIUS,
+        this.grid.sizeY - 2,
+      );
+      active.pos.z = clamp(active.pos.z + dir.z * stepDist, 2, this.grid.sizeZ - 3);
+      active.vel = { x: 0, y: 0, z: 0 };
+      active.fallStartY = active.pos.y;
+      active.grounded = true;
+      active.settled = false;
+      active.sleepTimer = 0;
+    }
 
     const activeHpBefore = effectiveHp(active);
 
@@ -2957,27 +2995,13 @@ export class MatchEngine implements MatchView {
         }
       }
 
-      // Open-air cliff breakout check
-      if (carvedCount === 0) {
-        const footProbe1 = this.grid.isSolid(
-          active.pos.x,
-          active.pos.y - UNIT_COLLISION_RADIUS - 0.6,
-          active.pos.z,
-        );
-        const footProbe2 = this.grid.isSolid(
-          active.pos.x,
-          active.pos.y - UNIT_COLLISION_RADIUS - 1.5,
-          active.pos.z,
-        );
-        if (!footProbe1 && !footProbe2) {
-          this.activeTool = null;
-          active.grounded = false;
-          active.settled = false;
-          active.fallStartY = active.pos.y;
-          this.enterResolving();
-          return;
-        }
+      // Nothing to bite: stop driving and let the ball walk and fall with the flame still lit
+      if (carvedCount === 0 && this.torchCutting) {
+        active.vel = { x: dir.x * BLOWTORCH_SPEED, y: 0, z: dir.z * BLOWTORCH_SPEED };
+        active.fallStartY = active.pos.y;
       }
+      // A falling ball cannot catch itself on the flame: it takes hold again only once landed
+      this.torchCutting = carvedCount > 0 && (this.torchCutting || active.grounded);
     }
 
     // Offensive roast on nearby units with per-unit cooldown
@@ -3015,12 +3039,16 @@ export class MatchEngine implements MatchView {
       active: true,
     });
 
-    this.stepAllUnits({ x: 0, z: 0 }, false, dt, true);
+    if (this.torchCutting) {
+      this.stepAllUnits({ x: 0, z: 0 }, false, dt, true);
+    } else {
+      this.stepAllUnits({ x: dir.x, z: dir.z }, false, dt);
+    }
     this.stepCrates(dt);
     this.checkCratePickups();
     const mineTriggered = this.stepMines(dt, true);
 
-    if (isUnderWaterline(active.pos, this.waterLevel)) {
+    if (active.alive && isUnderWaterline(active.pos, this.waterLevel)) {
       this.activeTool = null;
       this.drownUnit(active);
       this.enterResolving();

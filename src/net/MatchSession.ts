@@ -43,6 +43,7 @@ export interface ActiveMatchSession {
   step(frameDt: number, humanInput: PlayerInput | null): SimEvent[];
   selectWeapon(weapon: WeaponId): boolean;
   cycleWeapon(delta: -1 | 1): boolean;
+  cycleUnit(): boolean;
   cycleFuse(): void;
   skipTurn(): void;
   cancelCharge(): void;
@@ -177,6 +178,10 @@ export class LocalMatchSession implements ActiveMatchSession {
   selectWeapon(weapon: WeaponId): boolean {
     this.engine.selectWeapon(weapon);
     return this.engine.selectedWeapon === weapon;
+  }
+
+  cycleUnit(): boolean {
+    return this.engine.cycleUnit();
   }
 
   cycleWeapon(delta: -1 | 1): boolean {
@@ -457,6 +462,12 @@ export class OnlineMatchSession implements ActiveMatchSession {
       return false;
     }
     this.client.send({ type: 'action', kind: 'select_weapon', weaponId: weapon });
+    return true;
+  }
+
+  cycleUnit(): boolean {
+    if (!this.remoteView.isLocalPlayerControllingTurn()) return false;
+    this.client.send({ type: 'action', kind: 'cycle_unit' }); // the server decides whether it may
     return true;
   }
 

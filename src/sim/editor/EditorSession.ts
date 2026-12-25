@@ -25,6 +25,7 @@ import {
   MAX_CUSTOM_SPAWNS,
   serializeCustomMap,
 } from './CustomMapFormat';
+import { captureObject, flipObject, MAX_OBJECT_SPAN, turnObject, type EditorObject } from './EditorObject';
 import { EditorHistory, HistoryApplyResult } from './EditorHistory';
 import {
   type FortValidationReport,
@@ -422,7 +423,9 @@ export class EditorSession {
 
   startBox(hit: { point: Vec3; normal: Vec3 }): void {
     const a = this.boxCorner(hit);
-    this.boxDrag = { a, b: { ...a }, plane: hit.point.y, face: hit.normal };
+    // A capture may cover the building it starts beside, so it grows any way
+    const face = this.capture ? { x: 0, y: 0, z: 0 } : hit.normal;
+    this.boxDrag = { a, b: { ...a }, plane: hit.point.y, face };
   }
 
   /**
@@ -458,6 +461,7 @@ export class EditorSession {
       y: Math.min(this.grid.sizeY - 3, a.y + this.boxHeight - 1),
       z: Math.min(this.grid.sizeZ - 2, Math.max(a.z, b.z)),
     };
+    if (this.capture) max.y = Math.min(this.grid.sizeY - 3, this.captureTop(min, max));
     return min.x <= max.x && min.y <= max.y && min.z <= max.z ? { min, max } : null;
   }
 
@@ -467,6 +471,7 @@ export class EditorSession {
 
   /** Fills the dragged box with the selected material as one undo step; returns the cells changed. */
   finishBox(): number {
+    if (this.capture) return 0; // the drag belongs to finishCapture
     const drag = this.boxDrag;
     const range = this.boxPreview;
     this.boxDrag = null;
@@ -475,30 +480,112 @@ export class EditorSession {
     const { a, b } = drag;
     const isWall = (x: number, z: number): boolean => x === a.x || x === b.x || z === a.z || z === b.z;
 
-    this.commitStroke();
-    this.beginStroke();
-    const { grid, material } = this;
-    for (let y = range.min.y; y <= range.max.y; y++) {
-      for (let z = range.min.z; z <= range.max.z; z++) {
-        for (let x = range.min.x; x <= range.max.x; x++) {
-          if (this.boxHollow && !isWall(x, z)) continue;
-          const before = grid.get(x, y, z);
-          if (before === material || before === VoxelMaterial.BEDROCK) continue;
-          grid.set(x, y, z, material);
-          this.recordStrokeDelta((y * grid.sizeZ + z) * grid.sizeX + x, before, material);
+    const { material } = this;
+    return this.editAsOneStep((set) => {
+      for (let y = range.min.y; y <= range.max.y; y++) {
+        for (let z = range.min.z; z <= range.max.z; z++) {
+          for (let x = range.min.x; x <= range.max.x; x++) {
+            if (!this.boxHollow || isWall(x, z)) set(x, y, z, material);
+          }
         }
       }
-    }
+    });
+  }
+
+  /** Runs `write` as one undo step; returns the cells changed. Bedrock is never replaced. */
+  private editAsOneStep(
+    write: (set: (x: number, y: number, z: number, material: VoxelMaterial) => void) => void,
+  ): number {
+    this.commitStroke();
+    this.beginStroke();
+    const { grid } = this;
+    write((x, y, z, material) => {
+      const before = grid.get(x, y, z);
+      if (before === material || before === VoxelMaterial.BEDROCK) return;
+      grid.set(x, y, z, material);
+      this.recordStrokeDelta((y * grid.sizeZ + z) * grid.sizeX + x, before, material);
+    });
     const changed = this.strokeDeltas.size;
     this.cachedFortValidation = null;
     this.commitStroke();
     return changed;
   }
 
+  /** The picked object, as turned and flipped so far. */
+  stampShape: EditorObject | null = null;
+  private capture = false;
+
+  /** Whether the next drag saves an object instead of filling a box. */
+  get capturingObject(): boolean {
+    return this.capture;
+  }
+
+  startObjectCapture(): void {
+    this.boxDrag = null;
+    this.stampShape = null;
+    this.capture = true;
+  }
+
+  cancelCapture(): void {
+    this.boxDrag = null;
+    this.capture = false;
+  }
+
+  /** Ends a capture drag; null when nothing was being dragged. */
+  finishCapture(): ReturnType<typeof captureObject> | null {
+    if (!this.capture || !this.boxDrag) return null;
+    const range = this.boxPreview;
+    this.cancelCapture();
+    return range ? captureObject(this.grid, range) : { ok: false, error: 'Nothing solid in that rectangle.' };
+  }
+
+  /** Highest solid cell in the rectangle, at least `min.y`; one layer when it is too wide to save. */
+  private captureTop(min: Vec3, max: Vec3): number {
+    let top = min.y;
+    if (max.x - min.x >= MAX_OBJECT_SPAN || max.z - min.z >= MAX_OBJECT_SPAN) return top;
+    for (let z = min.z; z <= max.z; z++) {
+      for (let x = min.x; x <= max.x; x++) top = Math.max(top, this.grid.getSurfaceY(x, z));
+    }
+    return top;
+  }
+
+  turnStamp(): void {
+    if (this.stampShape) this.stampShape = turnObject(this.stampShape);
+  }
+
+  flipStamp(): void {
+    if (this.stampShape) this.stampShape = flipObject(this.stampShape);
+  }
+
+  /** Lowest corner of a stamp: centred on the pointed block, sitting on it. */
+  stampOrigin(hit: { point: Vec3; normal: Vec3 }): Vec3 {
+    const c = this.boxCorner(hit);
+    const shape = this.stampShape;
+    return shape ? { x: c.x - Math.floor(shape.w / 2), y: c.y, z: c.z - Math.floor(shape.d / 2) } : c;
+  }
+
+  /** Places the picked object as one undo step; empty cells leave the map alone. */
+  stampObject(hit: { point: Vec3; normal: Vec3 }): number {
+    const shape = this.stampShape;
+    if (!shape) return 0;
+    const o = this.stampOrigin(hit);
+    return this.editAsOneStep((set) => {
+      for (let y = 0; y < shape.h; y++) {
+        for (let z = 0; z < shape.d; z++) {
+          for (let x = 0; x < shape.w; x++) {
+            const material = shape.voxels[(y * shape.d + z) * shape.w + x] as VoxelMaterial;
+            if (material === VoxelMaterial.AIR || !this.isEditableVoxelCoord(o.x + x, o.y + y, o.z + z)) continue;
+            set(o.x + x, o.y + y, o.z + z, material);
+          }
+        }
+      }
+    });
+  }
+
   /** Switches the active editor tool, clearing any stale bridge-link source selection. */
   setTool(nextTool: EditorToolId): void {
     if (this._tool === nextTool) return;
-    this.boxDrag = null;
+    this.cancelCapture();
     if (this._tool === 'fort_bridge' && nextTool !== 'fort_bridge') {
       this.fortBridgeSourceId = null;
     }
@@ -654,7 +741,8 @@ export class EditorSession {
       this.tool === 'fort_keep' ||
       this.tool === 'fort_slot' ||
       this.tool === 'fort_bridge' ||
-      this.tool === 'box'
+      this.tool === 'box' ||
+      this.tool === 'objects'
     ) {
       return 0;
     }

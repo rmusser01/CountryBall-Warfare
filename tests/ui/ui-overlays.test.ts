@@ -1641,6 +1641,29 @@ describe('UI Overlays (Task 10)', () => {
         }
       });
 
+      it('lists the Side View keys in Side View and the 3D keys otherwise', () => {
+        const parent = new FakeElement('div');
+        const hud = new MatchHud(parent as unknown as HTMLElement, {
+          onSelectWeapon: vi.fn(),
+          onToggleCamera: vi.fn(),
+          onToggleFps: vi.fn(),
+          onSkipTurn: vi.fn(),
+          onOpenPause: vi.fn(),
+          onToggleMute: vi.fn(),
+        });
+        const keys = () =>
+          parent.find((el) => el.classList.contains('hud-controls-legend'))!.children.map((c) => c.textContent);
+        hud.show();
+        hud.update(new MatchEngine({ ...makeTestConfig(), gameMode: 'side', mapSize: 'small' }), 'side', false);
+        expect(keys()).toContain('Right-drag');
+        expect(keys()).toContain('A D');
+        for (const threeD of ['WASD', 'V', 'C', 'B']) expect(keys()).not.toContain(threeD);
+        hud.update(new MatchEngine(makeTestConfig()), 'tabletop', false);
+        expect(keys()).toContain('WASD');
+        expect(keys()).toContain('V');
+        expect(keys()).not.toContain('Right-drag');
+      });
+
       it('side-view compass: opposite winds give arrows 180 degrees apart', () => {
         const rot = (x: number) => {
           const parent = new FakeElement('div');

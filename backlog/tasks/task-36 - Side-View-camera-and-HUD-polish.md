@@ -1,7 +1,7 @@
 ---
 id: TASK-36
 title: Side View camera and HUD polish
-status: To Do
+status: Done
 created_date: 2026-12-24 13:56
 labels:
 - side-view
@@ -24,10 +24,10 @@ The aim readout covering the ball is tracked in TASK-27 #2.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 While a shot flies, some ground or the likely landing area stays in view
-- [ ] #2 No ball is hidden behind the team panel when the whole strip is on screen
-- [ ] #3 Speech bubbles never cover a button
-- [ ] #4 The controls list matches the current view
+- [x] #1 While a shot flies, some ground or the likely landing area stays in view
+- [x] #2 No ball is hidden behind the team panel when the whole strip is on screen
+- [x] #3 Speech bubbles never cover a button
+- [x] #4 The controls list matches the current view
 <!-- AC:END -->
 
 ## Implementation Notes

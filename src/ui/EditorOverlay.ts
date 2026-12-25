@@ -1,3 +1,4 @@
+import type { EditorObject } from '../sim/editor/EditorObject';
 import { editorControlsHint, editorControlsHintShort } from './editorKeys';
 import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../sim/editor/CustomMapFormat';
 import type { EditorSession, EditorStarterId, SpawnPinStatus } from '../sim/editor/EditorSession';
@@ -29,6 +30,13 @@ export interface EditorOverlayCallbacks {
   onSelectSpawnTeam: (teamIndex: number | null) => void;
   onSelectFortOwner?: (ownerTeam: number | null) => void;
   onToggleFortMirrorX?: (enabled: boolean) => void;
+  onNewObject?: () => void;
+  onPickObject?: (id: string) => void;
+  onRenameObject?: (id: string, name: string) => void;
+  onDeleteObject?: (id: string) => void;
+  onTurnObject?: () => void;
+  onFlipObject?: () => void;
+  onMirrorMap?: () => void;
   onClearFortMarkers?: () => void;
   onToggleXray: () => void;
   onToggleCreativeFly?: () => void;
@@ -62,6 +70,7 @@ const TOOLS: ReadonlyArray<{ id: EditorToolId; hotkey: string; label: string; ti
   { id: 'fort_slot', hotkey: '9', label: 'Slot', title: 'Place or remove Fort Build Slot (Hotkey 9)' },
   { id: 'fort_bridge', hotkey: '0', label: 'Bridge', title: 'Link or unlink Fort Bridgeheads (Hotkey 0)' },
   { id: 'box', hotkey: 'B', label: 'Box', title: 'Drag out floors and walls (Hotkey B)' },
+  { id: 'objects', hotkey: 'O', label: 'Objects', title: 'Save and stamp your own objects (Hotkey O)' },
 ];
 
 const SHAPES: ReadonlyArray<{ id: BrushShape; label: string }> = [
@@ -210,6 +219,16 @@ function bindButtonClick(btn: HTMLButtonElement, handler: (e: Event) => void): v
   });
 }
 
+function railButton(cls: string, text: string, title: string, onClick: () => void): HTMLButtonElement {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = `pill-btn editor-toggle-btn ${cls}`;
+  btn.textContent = text;
+  btn.title = title;
+  bindButtonClick(btn, onClick);
+  return btn;
+}
+
 function readFileText(
   file: File,
   onText: (text: string) => void,
@@ -291,6 +310,14 @@ export class EditorOverlay {
   private radiusGroupEl!: HTMLDivElement;
   private boxGroupEl!: HTMLDivElement;
   private boxHeightSlider!: HTMLInputElement;
+  private objectsGroupEl!: HTMLDivElement;
+  private objectListEl!: HTMLDivElement;
+  private objectNewBtn!: HTMLButtonElement;
+  private objectTurnBtn!: HTMLButtonElement;
+  private objectFlipBtn!: HTMLButtonElement;
+  private mirrorBtn!: HTMLButtonElement;
+  private readonly objectUseButtons = new Map<string, HTMLButtonElement>();
+  private lastPickedObject: string | null = null;
   private boxHeightReadoutEl!: HTMLSpanElement;
   private boxHollowBtn!: HTMLButtonElement;
   private lastBoxHollow = false;
@@ -638,6 +665,31 @@ export class EditorOverlay {
     this.boxGroupEl.appendChild(this.boxHollowBtn);
     rail.appendChild(this.boxGroupEl);
 
+    // Objects tool: the saved objects and how the picked one is turned
+    this.objectsGroupEl = document.createElement('div');
+    this.objectsGroupEl.className = 'editor-rail-section editor-objects-group';
+    this.objectsGroupEl.style.display = 'none';
+    this.objectNewBtn = railButton('editor-object-new', 'New object', 'Drag around something you built to save it', () =>
+      this.callbacks.onNewObject?.(),
+    );
+    this.objectListEl = document.createElement('div');
+    this.objectListEl.className = 'editor-object-list';
+    const turnRow = document.createElement('div');
+    turnRow.className = 'editor-object-row';
+    this.objectTurnBtn = railButton('editor-object-turn', 'Turn [R]', 'Turn the picked object a quarter', () =>
+      this.callbacks.onTurnObject?.(),
+    );
+    this.objectFlipBtn = railButton('editor-object-flip', 'Flip [T]', 'Flip the picked object left to right', () =>
+      this.callbacks.onFlipObject?.(),
+    );
+    turnRow.appendChild(this.objectTurnBtn);
+    turnRow.appendChild(this.objectFlipBtn);
+    this.objectsGroupEl.appendChild(this.objectNewBtn);
+    this.objectsGroupEl.appendChild(this.objectListEl);
+    this.objectsGroupEl.appendChild(turnRow);
+    rail.appendChild(this.objectsGroupEl);
+    this.setObjects([]);
+
     // Material swatches
     this.materialGroupEl = document.createElement('div');
     this.materialGroupEl.className = 'editor-rail-section';
@@ -852,6 +904,48 @@ export class EditorOverlay {
     return rail;
   }
 
+  /** Rebuilds the object list. Called only when the list changes, so typing a name is not interrupted. */
+  setObjects(objects: readonly EditorObject[]): void {
+    this.objectListEl.innerHTML = '';
+    this.objectUseButtons.clear();
+    if (objects.length === 0) {
+      this.objectListEl.textContent = 'No objects yet. Press New object, then drag around something you built.';
+      return;
+    }
+    this.objectListEl.textContent = '';
+    for (const { id, name } of objects) {
+      const row = document.createElement('div');
+      row.className = 'editor-object-row';
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'editor-object-name';
+      input.value = name;
+      input.maxLength = 40;
+      input.setAttribute('aria-label', 'Object name');
+      input.addEventListener('change', () => this.callbacks.onRenameObject?.(id, input.value));
+      const use = railButton('editor-object-use', 'Use', 'Stamp this object', () => this.callbacks.onPickObject?.(id));
+      let confirming = false;
+      const del = railButton('editor-object-delete', 'Delete', 'Delete this object', () => {
+        if (confirming) {
+          this.callbacks.onDeleteObject?.(id);
+          return;
+        }
+        confirming = true;
+        del.textContent = 'Sure?';
+      });
+      this.objectUseButtons.set(id, use);
+      row.appendChild(input);
+      row.appendChild(use);
+      row.appendChild(del);
+      this.objectListEl.appendChild(row);
+    }
+    this.markPickedObject();
+  }
+
+  private markPickedObject(): void {
+    for (const [id, btn] of this.objectUseButtons) btn.classList.toggle('active', id === this.lastPickedObject);
+  }
+
   private buildRightMapPanel(): HTMLElement {
     this.rightPanelEl = document.createElement('aside');
     this.rightPanelEl.className = 'editor-right-panel';
@@ -1059,6 +1153,14 @@ export class EditorOverlay {
 
     // Start Over: Flat Island & Blank Ocean quick templates
     const tmplSec = document.createElement('div');
+    const mirrorSec = document.createElement('div');
+    mirrorSec.className = 'editor-rail-section';
+    this.mirrorBtn = railButton('editor-mirror-btn', 'Mirror map', 'Copy one half of the map onto the other', () =>
+      this.callbacks.onMirrorMap?.(),
+    );
+    mirrorSec.appendChild(this.mirrorBtn);
+    this.rightBodyEl.appendChild(mirrorSec);
+
     tmplSec.className = 'editor-rail-section';
     const tmplLabel = document.createElement('div');
     tmplLabel.className = 'editor-section-label';
@@ -1344,7 +1446,8 @@ export class EditorOverlay {
     }
 
     const isBox = session.tool === 'box';
-    const usesBrush = session.tool !== 'spawn' && !isFortTool && !isBox;
+    const isObjects = session.tool === 'objects';
+    const usesBrush = session.tool !== 'spawn' && !isFortTool && !isBox && !isObjects;
     const usesShape = usesBrush && session.tool !== 'tunnel';
     const usesMaterial =
       isBox ||
@@ -1363,6 +1466,13 @@ export class EditorOverlay {
     this.lastBoxHollow = session.boxHollow;
     this.boxHollowBtn.classList.toggle('active', session.boxHollow);
     this.boxHollowBtn.textContent = session.boxHollow ? 'Hollow: ON' : 'Hollow: OFF';
+    this.objectsGroupEl.style.display = isObjects ? 'flex' : 'none';
+    this.objectNewBtn.classList.toggle('active', session.capturingObject);
+    this.lastPickedObject = session.stampShape?.id ?? null;
+    this.markPickedObject();
+    this.objectTurnBtn.disabled = session.stampShape === null;
+    this.objectFlipBtn.disabled = session.stampShape === null;
+    this.mirrorBtn.classList.toggle('active', session.mirrorPicking);
     this.materialGroupEl.style.display = usesMaterial ? 'flex' : 'none';
     this.autoGrassGroupEl.style.display = usesAutoGrass ? 'flex' : 'none';
     this.tunnelGroupEl.style.display = session.tool === 'tunnel' ? 'flex' : 'none';

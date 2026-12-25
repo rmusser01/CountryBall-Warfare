@@ -1,7 +1,7 @@
 ---
 id: TASK-48
 title: Tab icon and link preview
-status: To Do
+status: Done
 created_date: 2026-12-24 13:56
 labels:
 - ui
@@ -17,8 +17,8 @@ The page has no icon, so browsers log a 404 on each visit, and a shared link sho
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The tab shows a game icon, also under /game/polandball/
-- [ ] #2 A shared link shows a title, a short text and a picture
+- [x] #1 The tab shows a game icon, also under /game/polandball/
+- [x] #2 A shared link shows a title, a short text and a picture
 <!-- AC:END -->
 
 ## Implementation Notes

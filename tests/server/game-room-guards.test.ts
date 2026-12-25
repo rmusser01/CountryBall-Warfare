@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { GameRoom } from '../../server/GameRoom';
 import { parseServerMessage, type ServerMessage } from '../../src/net/Protocol';
-import { serializeCustomMap } from '../../src/sim/editor/CustomMapFormat';
+import { parseCustomMapJson, serializeCustomMap } from '../../src/sim/editor/CustomMapFormat';
+import { EditorSession } from '../../src/sim/editor/EditorSession';
 import { DEFAULT_ISLAND_PRESET, VoxelMaterial, type FortSlotDef } from '../../src/sim/game/Types';
 import { WEAPONS } from '../../src/sim/game/Weapons';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
@@ -131,6 +132,69 @@ function makeFortReadyCustomMapJson(teamCount: 2 | 3 | 4 = 2): string {
     }),
   );
 }
+
+function makeSideMapJson(): string {
+  const { grid } = new EditorSession({ mapSize: 'small', biome: 'alpine', view: 'side' });
+  return JSON.stringify(
+    serializeCustomMap({ id: 'side_guard', name: 'Strip', mapSize: 'small', biome: 'alpine', waterLevel: 6, spawns: [], grid }),
+  );
+}
+
+describe('GameRoom and side view maps', () => {
+  const open = () => {
+    const room = new GameRoom({ roomCode: 'SV23CD' });
+    const ws = new FakeServerSocket();
+    const host = room.addHostPlayer(ws.asWs(), 'Host');
+    const send = (msg: Parameters<GameRoom['handleMessage']>[1]) => room.handleMessage(host, msg);
+    const last = <T extends ServerMessage['type']>(type: T) =>
+      ws.sent.filter((m): m is Extract<ServerMessage, { type: T }> => m.type === type).at(-1);
+    send({ type: 'update_room_config', teamSlots: [{ kind: 'human' }, { kind: 'cpu', cpuDifficulty: 'normal' }] });
+    return { room, send, last };
+  };
+
+  it('a side room accepts a side map and starts on it', () => {
+    const { room, send, last } = open();
+    send({ type: 'update_room_config', gameMode: 'side' });
+    send({ type: 'set_custom_map', mapJson: makeSideMapJson() });
+    expect(last('room_state')!.customMapSummary).toMatchObject({ name: 'Strip', view: 'side', mapSize: 'small' });
+    send({ type: 'start_match' });
+    const { engine } = room as unknown as { engine: { grid: VoxelGrid; config: { gameMode: string } } };
+    const file = parseCustomMapJson(makeSideMapJson());
+    if (!file.ok) throw new Error(file.error);
+    expect([engine.config.gameMode, engine.grid.strip]).toEqual(['side', true]);
+    expect(engine.grid.rawData()).toEqual(file.grid.rawData());
+    room.close();
+  });
+
+  it('a map of the wrong kind is refused', () => {
+    for (const [gameMode, mapJson] of [
+      ['side', makeValidCustomMapJson()],
+      ['classic', makeSideMapJson()],
+    ] as const) {
+      const { room, send, last } = open();
+      send({ type: 'update_room_config', gameMode });
+      send({ type: 'set_custom_map', mapJson });
+      expect(last('error')).toMatchObject({ code: 'INVALID_MAP', message: 'That map is for a different game mode.' });
+      expect(last('room_state')!.customMapSummary).toBeNull();
+      room.close();
+    }
+  });
+
+  it('changing mode drops a map that does not fit', () => {
+    for (const [from, mapJson, to] of [
+      ['side', makeSideMapJson(), 'classic'],
+      ['classic', makeValidCustomMapJson(), 'side'],
+    ] as const) {
+      const { room, send, last } = open();
+      send({ type: 'update_room_config', gameMode: from });
+      send({ type: 'set_custom_map', mapJson });
+      expect(last('room_state')!.customMapSummary).not.toBeNull();
+      send({ type: 'update_room_config', gameMode: to });
+      expect(last('room_state')!.customMapSummary).toBeNull();
+      room.close();
+    }
+  });
+});
 
 describe('GameRoom final-fix guards', () => {
   it('ignores preset, biome, mapSize, and countryMap patches in handleUpdateRoomConfig while a custom map is active', () => {

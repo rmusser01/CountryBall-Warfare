@@ -1910,10 +1910,10 @@ describe('Authoritative Multiplayer Server Integration', () => {
     expect(side.configSummary.fogOfWar).toBe(false);
     expect(side.customMapSummary).toBeNull();
 
-    // A custom map while in Side View is refused with the existing INVALID_CONFIG error.
+    // A 3D map is refused in Side View.
     host.send({ type: 'set_custom_map', mapJson });
     const err = await host.waitForNext<Extract<ServerMessage, { type: 'error' }>>((m) => m.type === 'error');
-    expect(err.code).toBe('INVALID_CONFIG');
+    expect(err.code).toBe('INVALID_MAP');
     expect(host.latestRoomState()!.customMapSummary).toBeNull();
 
     // Fog may be turned on again while already in Side View.

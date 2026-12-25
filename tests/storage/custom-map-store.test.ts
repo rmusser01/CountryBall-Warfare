@@ -121,6 +121,16 @@ describe('CustomMapStore atomic persistence & import safety', () => {
     expect(store.loadMap('map_big').ok).toBe(true);
   });
 
+  it('still opens a map that was saved over the limit, so it can be trimmed', () => {
+    const mem = new MemoryStorage();
+    const store = new CustomMapStore(mem);
+    const map = makeSampleMap('map_stuck', 'Stuck');
+    store.saveMap(map);
+    mem.setItem('cbw:map:map_stuck', JSON.stringify({ ...map, pad: 'x'.repeat(MAX_CBMAP_BYTES) }));
+
+    expect(store.loadMap('map_stuck').ok).toBe(true);
+  });
+
   it('exports a map of exactly the limit as a file that imports again', () => {
     const store = new CustomMapStore(new MemoryStorage());
     const base = { ...makeSampleMap('map_edge', 'Edge'), pad: '' };

@@ -27,9 +27,9 @@ The game needs a keyboard, so it can't be played on a phone, a tablet or with a 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Gamepad half (`src/ui/gamepad.ts`), built without a separate design doc: the owner said to dive in and start with controller support.
 
-Controls (browser "standard" layout): left stick or d-pad walk and tilt, right stick looks around, A jump, RT fire, B drop a charging shot or let go of jetpack/parachute, X fuse/shape, RB flip a strike or girder, LB next ball, Y weapons, hold Back to skip the turn, Start pause, right stick click back to the ball. Menus: d-pad/stick moves the highlight, A presses it. Target weapons: stick moves a crosshair, A clicks.
+Controls (browser "standard" layout): left stick or d-pad walk and tilt, right stick looks around, A jump, RT fire, B drop a charging shot, pick a homing target again, or let go of jetpack/parachute, X fuse/shape, RB flip a strike or girder, LB next ball, Y weapons, hold Back to skip the turn, Start pause, right stick click back to the ball. Menus: d-pad/stick moves the highlight, A presses it. Target weapons: stick moves a crosshair, A clicks once the crosshair has been moved.
 
-Limits: not tried with a real controller, only a faked one in headless Chrome. Custom Match dropdowns and text fields, the level editor and 3D are not covered. No remapping.
+Limits: not tried with a real controller, only a faked one in headless Chrome. Custom Match dropdowns and text fields, level editing (only its buttons, so it can be left), the practice range's side buttons and 3D are not covered. On the keyboard, Tab while a shot charges still fires it. No remapping.
 
 Still to do: #2 touch.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->

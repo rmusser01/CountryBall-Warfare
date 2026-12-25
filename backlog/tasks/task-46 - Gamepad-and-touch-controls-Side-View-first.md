@@ -31,9 +31,11 @@ Controls (browser "standard" layout): left stick or d-pad walk and tilt, right s
 
 Limits: not tried with a real controller, only a faked one in headless Chrome. Custom Match dropdowns and text fields, level editing (only its buttons, so it can be left), the practice range's side buttons and 3D are not covered. On the keyboard, Tab while a shot charges still fires it. No remapping.
 
-Touch half (`src/ui/TouchControls.ts`): on-screen walk and aim pad, Jump, Fire, and Ball/Fuse/Flip/Drop, shown on coarse-pointer screens or after a first touch. Weapons, menus and strike targets are ordinary taps. On touch screens the hotbar, team list, hints and keyboard help are hidden and prompts name the buttons; on a phone held sideways the title, pause and end screens fit and scroll. Portrait asks to turn the phone.
+Touch half (`src/ui/TouchControls.ts`): on-screen walk and aim pad, Jump, Fire, and Ball/Fuse/Flip/Drop (Drop also calls off a charging shot), shown on coarse-pointer screens or after a first touch. Weapons, menus and strike targets are ordinary taps. On touch screens the hotbar, team list, hints and keyboard help are hidden and prompts name the buttons; on a phone held sideways the title, pause and end screens fit and scroll. Portrait asks to turn the phone.
 
-Limits of touch: not tried on a real phone, only headless Chrome with simulated touches at 844x390 and 667x375. No pinch zoom, no 3D-specific touch controls, Custom Match and the editor keep their desktop layouts.
+A review played a full local match and an online one by touch in headless Chrome. The boxes above stay unticked until a real controller and a real phone have been tried.
+
+Limits of touch: not tried on a real phone or in iOS Safari, only headless Chrome with simulated touches at 844x390 and 667x375. No pinch zoom, no 3D-specific touch controls, Custom Match and the editor keep their desktop layouts.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

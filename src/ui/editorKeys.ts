@@ -72,7 +72,10 @@ export function editorKeyAction(code: string): EditorKeyAction | null {
   }
 }
 
-export function editorControlsHint(fly: boolean, isFortTool = false): string {
+export function editorControlsHint(fly: boolean, isFortTool = false, strip = false): string {
+  if (strip) {
+    return '1 Add · 2 Carve · 4 Paint · 5 Raise · 6 Flatten · 7 Spawn · B Box · O Objects · Q/E Material · [ ] Size · LMB Sculpt · MMB/Shift+Drag Pan · WASD Pan · Wheel Zoom · P Pick · Del Pin · H Home · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
+  }
   if (fly) {
     return '1–7 Tools · 8–0 Forts · Q/E Material · [ ] Size · WASD Fly · W×2 Sprint · Space/Shift Up/Down · F Fast · Wheel Forward/Back · LMB Break · RMB Place · MMB/P Pick · X X-ray · Del Pin · H Home · V Orbit · Esc Cursor · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
   }
@@ -82,7 +85,10 @@ export function editorControlsHint(fly: boolean, isFortTool = false): string {
   return '1–7 Tools · 8–0 Forts · B Box · O Objects · Q/E Material · [ ] Size · LMB Sculpt · RMB Orbit · MMB/Shift+Drag Pan · WASD Pan · Wheel Zoom · P Pick · X X-ray · Del Pin · H Home · V Fly · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
 }
 
-export function editorControlsHintShort(fly: boolean, isFortTool = false): string {
+export function editorControlsHintShort(fly: boolean, isFortTool = false, strip = false): string {
+  if (strip) {
+    return 'B Box · O Objects · LMB Sculpt · Shift+Drag / WASD Pan · Wheel Zoom · Ctrl+Z Undo';
+  }
   if (fly) {
     return '1–7 Tools · WASD Fly · Space/Shift Up/Down · LMB Break · RMB Place · V Orbit · Esc Cursor · Ctrl+Z Undo';
   }

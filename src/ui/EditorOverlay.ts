@@ -1,4 +1,5 @@
 import type { EditorObject } from '../sim/editor/EditorObject';
+import { HIDDEN_ON_STRIPS } from '../sim/editor/EditorSession';
 import { editorControlsHint, editorControlsHintShort } from './editorKeys';
 import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../sim/editor/CustomMapFormat';
 import type { EditorSession, EditorStarterId, SpawnPinStatus } from '../sim/editor/EditorSession';
@@ -6,13 +7,16 @@ import type { BrushShape, EditorToolId, TunnelMode } from '../sim/editor/VoxelBr
 import {
   COUNTRY_MAP_IDS,
   MAP_SIZE_PRESETS,
+  STRIP_STYLE_LABELS,
   TEAM_COLORS,
+  getBoardPreset,
   VoxelMaterial,
   type BiomeId,
   type CountryMapConfig,
   type FortTemplateId,
   type IslandPreset,
   type MapSizeId,
+  type StripStyleChoice,
   type Vec3,
 } from '../sim/game/Types';
 import { MapSelectorControl, PROCEDURAL_PRESET_OPTIONS } from './MapSelectorControl';
@@ -47,6 +51,8 @@ export interface EditorOverlayCallbacks {
   onApplyTemplate: (template: EditorStarterId) => void;
   onLoadFortTemplate?: (template: FortTemplateId, teamCount: 2 | 3 | 4) => void;
   onRoll: (preset: IslandPreset, countryMap?: CountryMapConfig) => void;
+  onSelectView: (view: 'side' | '3d') => void;
+  onRollStrip: (style: StripStyleChoice) => void;
   onRemoveSpawn: (spawnId: string) => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -347,6 +353,14 @@ export class EditorOverlay {
   private waterSlider!: HTMLInputElement;
   private waterReadoutEl!: HTMLSpanElement;
   private mapSelector!: MapSelectorControl;
+  private readonly viewButtons = new Map<'3d' | 'side', HTMLButtonElement>();
+  private readonly stripStyleButtons = new Map<StripStyleChoice, HTMLButtonElement>();
+  private stripStylesEl!: HTMLDivElement;
+  private stripStyle: StripStyleChoice = 'random';
+  private strip = false;
+  private fortStarterEl!: HTMLDivElement;
+  private boxHeightEl!: HTMLDivElement;
+  private xraySectionEl!: HTMLDivElement;
   private spawnListHeadingEl!: HTMLSpanElement;
   private spawnListEl!: HTMLDivElement;
 
@@ -660,8 +674,11 @@ export class EditorOverlay {
     this.boxHollowBtn.textContent = 'Hollow: OFF';
     this.boxHollowBtn.title = 'Fill only the four walls, with no floor or roof';
     bindButtonClick(this.boxHollowBtn, () => this.callbacks.onBoxHollowChange(!this.lastBoxHollow));
-    this.boxGroupEl.appendChild(heightHead);
-    this.boxGroupEl.appendChild(this.boxHeightSlider);
+    this.boxHeightEl = document.createElement('div');
+    this.boxHeightEl.className = 'editor-rail-section editor-box-height';
+    this.boxHeightEl.appendChild(heightHead);
+    this.boxHeightEl.appendChild(this.boxHeightSlider);
+    this.boxGroupEl.appendChild(this.boxHeightEl);
     this.boxGroupEl.appendChild(this.boxHollowBtn);
     rail.appendChild(this.boxGroupEl);
 
@@ -899,6 +916,7 @@ export class EditorOverlay {
     this.xrayBtn.title = 'Toggle translucent surface X-Ray to inspect tunnels and caves (Hotkey X)';
     bindButtonClick(this.xrayBtn, () => this.callbacks.onToggleXray());
     xraySection.appendChild(this.xrayBtn);
+    this.xraySectionEl = xraySection;
     rail.appendChild(xraySection);
 
     return rail;
@@ -995,6 +1013,41 @@ export class EditorOverlay {
     });
 
     genSec.appendChild(genLabel);
+
+    // 3D island or side view strip
+    const viewPills = document.createElement('div');
+    viewPills.className = 'pill-group editor-pill-row';
+    for (const [id, label] of [['3d', '3D'], ['side', 'Side View']] as const) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn editor-pill-sm';
+      btn.dataset.editorView = id;
+      btn.textContent = label;
+      btn.title = 'Start a new map of this kind (Ctrl+Z to undo)';
+      bindButtonClick(btn, () => this.callbacks.onSelectView(id));
+      this.viewButtons.set(id, btn);
+      viewPills.appendChild(btn);
+    }
+    genSec.appendChild(viewPills);
+
+    this.stripStylesEl = document.createElement('div');
+    this.stripStylesEl.className = 'pill-group editor-pill-row editor-strip-styles';
+    this.stripStylesEl.style.display = 'none';
+    for (const id of Object.keys(STRIP_STYLE_LABELS) as StripStyleChoice[]) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn editor-pill-sm';
+      btn.dataset.editorStripStyle = id;
+      btn.textContent = STRIP_STYLE_LABELS[id];
+      btn.classList.toggle('active', id === this.stripStyle);
+      bindButtonClick(btn, () => {
+        this.stripStyle = id;
+        for (const [key, other] of this.stripStyleButtons) other.classList.toggle('active', key === id);
+      });
+      this.stripStyleButtons.set(id, btn);
+      this.stripStylesEl.appendChild(btn);
+    }
+    genSec.appendChild(this.stripStylesEl);
     genSec.appendChild(this.mapSelector.root);
 
     // Map Size
@@ -1056,6 +1109,7 @@ export class EditorOverlay {
     rollBtn.textContent = '🎲 Roll';
     rollBtn.title = 'Generate selected landform or country map (Ctrl+Z to undo)';
     bindButtonClick(rollBtn, () => {
+      if (this.strip) return this.callbacks.onRollStrip(this.stripStyle);
       const state = this.mapSelector.getState();
       this.callbacks.onRoll(state.preset, state.countryMap);
     });
@@ -1067,6 +1121,7 @@ export class EditorOverlay {
     surpriseBtn.textContent = '✨ Surprise';
     surpriseBtn.title = 'Roll a random landform or country map (Ctrl+Z to undo)';
     bindButtonClick(surpriseBtn, () => {
+      if (this.strip) return this.callbacks.onRollStrip('random');
       // UI-layer randomness only; never enters src/sim.
       const r = Math.random();
       if (r < 0.5) {
@@ -1238,6 +1293,7 @@ export class EditorOverlay {
     fortStarterWrap.appendChild(fortTmplRow);
     fortStarterWrap.appendChild(fortTeamRow);
     fortStarterWrap.appendChild(loadFortStarterBtn);
+    this.fortStarterEl = fortStarterWrap;
     this.syncFortStarterDom();
 
     tmplSec.appendChild(fortStarterWrap);
@@ -1414,6 +1470,19 @@ export class EditorOverlay {
       this.nameInput.value = session.name;
     }
 
+    // A side view map has no depth to orbit, fly or look into, and no Forts
+    const strip = session.grid.strip;
+    this.strip = strip;
+    for (const [id, btn] of this.viewButtons) btn.classList.toggle('active', (id === 'side') === strip);
+    this.stripStylesEl.style.display = strip ? 'flex' : 'none';
+    this.mapSelector.root.style.display = strip ? 'none' : '';
+    for (const id of HIDDEN_ON_STRIPS) this.toolButtons.get(id)!.style.display = strip ? 'none' : '';
+    this.flyModeBtn.style.display = strip ? 'none' : '';
+    this.xraySectionEl.style.display = strip ? 'none' : '';
+    this.fortStarterEl.style.display = strip ? 'none' : '';
+    this.boxHeightEl.style.display = strip ? 'none' : '';
+    for (const [id, btn] of this.mapSizeButtons) btn.title = getBoardPreset(strip ? 'side' : undefined, id).label;
+
     this.flyModeBtn.classList.toggle('active', creativeFly);
     this.flyModeBtn.textContent = creativeFly ? '✈ Creative [V]' : 'Orbit [V]';
 
@@ -1427,8 +1496,8 @@ export class EditorOverlay {
       session.tool === 'fort_slot' ||
       session.tool === 'fort_bridge';
 
-    const controlsHint = editorControlsHint(creativeFly, isFortTool);
-    setControlsHint(this.controlsHintEl, controlsHint, editorControlsHintShort(creativeFly, isFortTool));
+    const controlsHint = editorControlsHint(creativeFly, isFortTool, strip);
+    setControlsHint(this.controlsHintEl, controlsHint, editorControlsHintShort(creativeFly, isFortTool, strip));
 
     this.undoBtn.disabled = !session.history.canUndo;
     this.undoBtn.textContent = `↶ Undo (${session.history.undoCount})`;

@@ -49,6 +49,8 @@ describe('drawing on a side view map', () => {
     expect(h).toEqual({ point: { x: 50.5, y: 40.5, z: 4 }, normal: ZERO, voxel: { x: 50, y: 40, z: 4 } });
     expect(s.planeHit({ x: -5, y: 40, z: 100 }, AHEAD)).toBeNull();
     expect(s.planeHit({ x: 50, y: 40, z: 100 }, { x: 1, y: 0, z: 0 })).toBeNull();
+    // Seen at a slant it is the front face the eye lines up with, not the middle
+    expect(s.planeHit({ x: 50.5, y: 40.5, z: 108 }, { x: 0.1, y: 0, z: -1 })!.point.x).toBeCloseTo(60.5);
     s.radius = 3;
     dab(s, 50, 40);
     expect([solid(s, 50, 40), uneven(s)]).toEqual([true, 0]);

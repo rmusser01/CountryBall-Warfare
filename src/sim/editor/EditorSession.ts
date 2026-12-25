@@ -122,7 +122,7 @@ function clamp(v: number, lo: number, hi: number): number {
 }
 
 /** Tools a side view map has no use for. */
-const HIDDEN_ON_STRIPS: ReadonlySet<EditorToolId> = new Set(['tunnel', 'fort_keep', 'fort_slot', 'fort_bridge']);
+export const HIDDEN_ON_STRIPS: ReadonlySet<EditorToolId> = new Set(['tunnel', 'fort_keep', 'fort_slot', 'fort_bridge']);
 
 const presetFor = (strip: boolean, size: MapSizeId) => getBoardPreset(strip ? 'side' : undefined, size);
 
@@ -725,13 +725,14 @@ export class EditorSession {
   }
 
   /**
-   * Where a pointer ray meets a side view map's middle plane, in empty sky too. There is no face
-   * there, so the normal is zero. Null off the map.
+   * The cell of a side view map under a pointer ray, in empty sky too. The ray is read on the front
+   * face, which is what the camera (+z, in perspective) shows; the point is reported on the middle
+   * plane. There is no face to build on, so the normal is zero. Null off the map.
    */
   planeHit(origin: Vec3, dir: Vec3): { point: Vec3; normal: Vec3; voxel: Vec3 } | null {
     const { planeZ, sizeX, sizeY } = this.grid;
     if (Math.abs(dir.z) < 1e-6) return null;
-    const t = (planeZ - origin.z) / dir.z;
+    const t = (this.grid.sizeZ - origin.z) / dir.z;
     const point = { x: origin.x + dir.x * t, y: origin.y + dir.y * t, z: planeZ };
     if (t <= 0 || point.x < 0 || point.x >= sizeX || point.y < 0 || point.y >= sizeY) return null;
     const voxel = { x: Math.floor(point.x), y: Math.floor(point.y), z: Math.floor(planeZ) };

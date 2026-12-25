@@ -1800,6 +1800,7 @@ describe('UI Overlays (Task 10)', () => {
         hud.update(new MatchEngine({ ...makeTestConfig(), gameMode: 'side', mapSize: 'small' }), 'side', false);
         expect(keys()).toContain('Right-drag');
         expect(keys()).toContain('A D');
+        expect(keys()).toContain('Arrows / drag');
         for (const threeD of ['WASD', 'V', 'C', 'B']) expect(keys()).not.toContain(threeD);
         hud.update(new MatchEngine(makeTestConfig()), 'tabletop', false);
         expect(keys()).toContain('WASD');
@@ -1833,10 +1834,41 @@ describe('UI Overlays (Task 10)', () => {
           for (const row of ['Space=Hop / jump', 'Space ×2=Backflip', '9=Rope', 'Hold Space=Speed up CPU turn']) {
             expect(rows()).toContain(row);
           }
-          expect(rows()).toContain('Arrows / drag=Look around');
           expect(rows().some((r) => r.includes('I K') || r.startsWith('I J K L='))).toBe(true);
         }
         expect(rows()).toContain('I J K L=Aim');
+        // 3D: the mouse turns the view; the arrows slide it
+        for (const row of ['Drag=Turn camera', 'Z=Free look', 'Arrows=Slide view']) expect(rows()).toContain(row);
+      });
+
+      it('free look: lit button, a prompt saying how to stop, and no first-person reticle', () => {
+        const parent = new FakeElement('div');
+        const onToggleLook = vi.fn();
+        const hud = new MatchHud(parent as unknown as HTMLElement, {
+          onSelectWeapon: vi.fn(),
+          onToggleCamera: vi.fn(),
+          onToggleLook,
+          onSkipTurn: vi.fn(),
+          onOpenPause: vi.fn(),
+          onToggleMute: vi.fn(),
+        });
+        const engine = new MatchEngine(makeTestConfig());
+        engine.phase = 'ACTING';
+        const btn = parent.find((el) => el.title.includes('[Z]'))!;
+        const prompt = parent.find((el) => el.classList.contains('hud-airstrike-prompt'))!;
+        const reticle = parent.find((el) => el.classList.contains('fps-reticle'))!;
+        hud.show();
+        hud.update(engine, 'fps', false, true);
+        expect(btn.classList.contains('active')).toBe(false);
+        expect(reticle.style.display).toBe('flex');
+        hud.update(engine, 'fps', false, true, null, 'flat', null, true);
+        expect(btn.classList.contains('active')).toBe(true);
+        expect(prompt.textContent).toContain('FREE LOOK');
+        expect(prompt.textContent).toContain('[Z]');
+        expect(prompt.style.display).toBe('block');
+        expect(reticle.style.display).toBe('none');
+        btn.click();
+        expect(onToggleLook).toHaveBeenCalledTimes(1);
       });
 
       it('side-view compass: opposite winds give arrows 180 degrees apart', () => {
@@ -1939,8 +1971,8 @@ describe('UI Overlays (Task 10)', () => {
       hud.update(engine, 'tabletop', false);
 
       const initialButtons = parent.findAll((el) => el.tagName === 'BUTTON');
-      // 9 quick-bar slots + arsenal drawer items + Arsenal toggle + Build toggle + 6 Fort cards + Upgrade + Repair + [?] + Cam + FPS + Skip + Mute + Menu + Skip hints
-      expect(initialButtons.length).toBe(QUICK_BAR_WEAPONS.length + WEAPON_ORDER.length + 17);
+      // 9 quick-bar slots + arsenal drawer items + Arsenal toggle + Build toggle + 6 Fort cards + Upgrade + Repair + [?] + Cam + FPS + Look + Skip + Mute + Menu + Skip hints
+      expect(initialButtons.length).toBe(QUICK_BAR_WEAPONS.length + WEAPON_ORDER.length + 18);
 
       // Update again — exact same button instances must remain
       hud.update(engine, 'behind', true);
@@ -2532,7 +2564,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     hud.update(falconEngine, 'tabletop', false, false, null);
     expect(promptEl.style.display).toBe('block');
     expect(promptEl.textContent).toBe(
-      'CARRIER FALCON · Left-click target to lock (unlocked) · [F] launch',
+      'CARRIER FALCON · Left-click target to lock (unlocked) · [F] launch · Drag to pan',
     );
     expect(fpsBtn.disabled).toBe(false);
 
@@ -2807,19 +2839,19 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     hud.update(engine, 'tabletop', false, false, null);
     expect(promptEl.style.display).toBe('block');
     expect(promptEl.textContent).toBe(
-      'STEEL BRIDGE · Click to place · [R] rotate · [G] shape (Flat Bridge)',
+      'STEEL BRIDGE · Click to place · [R] rotate · [G] shape (Flat Bridge) · Drag to pan',
     );
     expect(fpsBtn.disabled).toBe(true);
 
     hud.update(engine, 'tabletop', false, false, null, 'ramp');
     expect(promptEl.textContent).toBe(
-      'STEEL BRIDGE · Click to place · [R] rotate · [G] shape (30° Ramp)',
+      'STEEL BRIDGE · Click to place · [R] rotate · [G] shape (30° Ramp) · Drag to pan',
     );
     expect(fpsBtn.disabled).toBe(true);
 
     hud.update(engine, 'tabletop', false, false, null, 'wall');
     expect(promptEl.textContent).toBe(
-      'STEEL BRIDGE · Click to place · [R] rotate · [G] shape (Blast Wall)',
+      'STEEL BRIDGE · Click to place · [R] rotate · [G] shape (Blast Wall) · Drag to pan',
     );
     expect(fpsBtn.disabled).toBe(true);
 
@@ -3761,9 +3793,9 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
     expect(fpsBtn).toBeDefined();
 
     const expectedBanners: ReadonlyArray<[typeof superIds[number], string]> = [
-      ['obelisk', 'MARBLE OBELISK · Click to drop'],
-      ['orbital_laser', 'ORBITAL LASER · Click to lock target'],
-      ['bomb_500kg', '500KG BOMB · Click to call in strike'],
+      ['obelisk', 'MARBLE OBELISK · Click to drop · Drag to pan'],
+      ['orbital_laser', 'ORBITAL LASER · Click to lock target · Drag to pan'],
+      ['bomb_500kg', '500KG BOMB · Click to call in strike · Drag to pan'],
     ];
     for (const [weaponId, banner] of expectedBanners) {
       sandboxEngine.selectedWeapon = weaponId;

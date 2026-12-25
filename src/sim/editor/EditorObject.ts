@@ -31,13 +31,29 @@ export interface StoredObject {
   rle: string;
 }
 
+/** `shape` as a side view map takes it: each (x, y) keeps its block nearest the camera (+z), `depth` deep. */
+export function flattenShape<T extends ObjectShape>(shape: T, depth: number): T {
+  const { w, h, d } = shape;
+  const voxels = new Uint8Array(w * h * depth);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let z = d - 1;
+      while (z > 0 && shape.voxels[(y * d + z) * w + x] === VoxelMaterial.AIR) z--;
+      const material = shape.voxels[(y * d + z) * w + x];
+      for (let k = 0; k < depth; k++) voxels[(y * depth + k) * w + x] = material;
+    }
+  }
+  return { ...shape, d: depth, voxels };
+}
+
 /**
  * The solid cells inside `range`'s x/z rectangle, from `range.min.y` up to the ceiling
- * (`range.max.y` is ignored), trimmed to their bounds.
+ * (`range.max.y` is ignored; `top` bounds the height), trimmed to their bounds.
  */
 export function captureObject(
   grid: VoxelGrid,
   range: BoxRange,
+  top = grid.sizeY - 3,
 ): { ok: true; shape: ObjectShape } | { ok: false; error: string } {
   const solid = (x: number, y: number, z: number): boolean => {
     const m = grid.get(x, y, z);
@@ -45,7 +61,7 @@ export function captureObject(
   };
   const lo = { x: Infinity, y: Infinity, z: Infinity };
   const hi = { x: -Infinity, y: -Infinity, z: -Infinity };
-  for (let y = range.min.y; y <= grid.sizeY - 3; y++) {
+  for (let y = range.min.y; y <= top; y++) {
     for (let z = range.min.z; z <= range.max.z; z++) {
       for (let x = range.min.x; x <= range.max.x; x++) {
         if (!solid(x, y, z)) continue;

@@ -15,6 +15,7 @@ import { generateIsland } from '../voxel/IslandGenerator';
 import { createRng } from '../voxel/Prng';
 import { rangeSpots } from './Practice';
 import { findSpawnPoints, standingSpots } from '../voxel/SpawnValidator';
+import { GUN_LADDER, gunAmmo, scoreTurn } from './GunGame';
 import { generateStrip, resolveStripStyle, STRIP_SEA_MARGIN } from '../voxel/StripGenerator';
 import { VoxelGrid } from '../voxel/VoxelGrid';
 import { stampBridgeVoxels, validateBridgePlacement } from './BridgeBuilder';
@@ -349,8 +350,12 @@ export class MatchEngine implements MatchView {
   selectedWeapon: WeaponId = 'bazooka';
   /** Each team's weapon when its last turn ended, so one team's pick never carries to another. */
   private readonly lastWeaponByTeam = new Map<number, WeaponId>();
-  private readonly practiceSpawns = new Map<string, Vec3>();
+  private readonly homeSpots = new Map<string, Vec3>();
   private practiceWater = 0;
+  /** Gun game is off in Forts and on the practice range. */
+  private readonly gunGame: boolean;
+  /** Gun game: who was standing as the turn began, to see whom the turn beat. */
+  private aliveAtTurnStart = new Set<string>();
   fuseSeconds: number = WEAPONS.grenade.defaultFuse;
   turnTimer: number;
   retreatTimer = 0;
@@ -690,7 +695,8 @@ export class MatchEngine implements MatchView {
       }
     }
 
-    const ammoRules = Object.entries(config.ammo ?? {}) as Array<[WeaponId, number]>;
+    this.gunGame = Boolean(config.gunGame) && !isFortsMode && !config.practice;
+    const ammoRules = this.gunGame ? [] : (Object.entries(config.ammo ?? {}) as Array<[WeaponId, number]>);
     this.teams = config.teams.map((tc, index) => ({
       index,
       name: tc.name,
@@ -702,6 +708,9 @@ export class MatchEngine implements MatchView {
         : createInitialTeamAmmo(this.config.superWeapons ?? 'crates'),
       nextUnitCursor: 0,
     }));
+    if (this.gunGame) {
+      for (const t of this.teams) Object.assign(t, { gunStep: 0, ammo: gunAmmo(0, t.ammo) });
+    }
     for (const t of this.teams) {
       for (const [id, n] of ammoRules) t.ammo[id] = n === UNLIMITED ? Infinity : n;
     }
@@ -719,6 +728,7 @@ export class MatchEngine implements MatchView {
     };
 
     this.spawnInitialUnits(fortTeamSpawnAnchors, honorCustomSpawns);
+    if (this.gunGame) for (const u of this.units) this.homeSpots.set(u.id, { ...u.pos });
     if (config.practice) this.layOutRange();
     this.practiceWater = this.waterLevel;
     this.fog = new FogOfWar(
@@ -1037,7 +1047,7 @@ export class MatchEngine implements MatchView {
     const spots = rangeSpots(this.grid, this.waterLevel);
     this.units.forEach((u, i) => {
       if (spots.length >= this.units.length) u.pos = { ...spots[i] };
-      this.practiceSpawns.set(u.id, { ...u.pos });
+      this.homeSpots.set(u.id, { ...u.pos });
     });
     const me = this.units[0];
     const target = this.units[2] ?? this.units[1];
@@ -1057,6 +1067,60 @@ export class MatchEngine implements MatchView {
     };
   }
 
+  /** A beaten ball stands again, whole, at `pos`. */
+  private putBack(unit: UnitState, pos: Vec3): void {
+    Object.assign(unit, {
+      alive: true,
+      hp: fullHp(unit),
+      pendingDamage: 0,
+      poisoned: false,
+      frozen: false,
+      pos: { ...pos },
+      vel: { x: 0, y: 0, z: 0 },
+      grounded: false,
+      settled: false,
+      moveState: 'normal',
+      eyeState: 'normal',
+      hurtTimer: 0,
+      fallStartY: pos.y,
+    });
+  }
+
+  /** Gun game: the team's beaten balls return, on dry ground well inland and as far from enemies as there is. */
+  private returnBeatenBalls(teamIndex: number): void {
+    const apart = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.z - b.z);
+    for (const unit of this.units) {
+      if (unit.alive || unit.teamIndex !== teamIndex) continue;
+      const living = this.units.filter((u) => u.alive);
+      const enemies = living.filter((u) => u.teamIndex !== teamIndex);
+      const room = (s: Vec3) => Math.min(1e6, ...enemies.map((u) => apart(u.pos, s)));
+      const spots = findSpawnPoints(this.grid, 24, this.waterLevel, this.rng).filter(
+        (s) => living.every((u) => apart(u.pos, s) > 3) && this.mines.every((m) => apart(m.pos, s) > 5),
+      );
+      const best = spots.sort((a, b) => room(b) - room(a))[0];
+      this.putBack(unit, best ?? this.homeSpots.get(unit.id)!);
+    }
+  }
+
+  /** Gun game: moves the team that just played up or down. True when that won it the match. */
+  private scoreGunTurn(): boolean {
+    const team = this.teams[this.activeTeamIndex];
+    const beaten = this.units.filter((u) => !u.alive && this.aliveAtTurnStart.has(u.id));
+    const { step, won } = scoreTurn(
+      team.gunStep!,
+      beaten.some((u) => u.teamIndex !== team.index),
+      beaten.some((u) => u.teamIndex === team.index),
+    );
+    if (won) {
+      this.endMatch(team.index);
+      return true;
+    }
+    team.ammo[GUN_LADDER[team.gunStep!]] = 0;
+    team.ammo[GUN_LADDER[step]] = Infinity;
+    team.gunStep = step;
+    return false;
+  }
+
   /** Practice: everyone is made whole and whoever was beaten is put back on the range. */
   private restockPractice(): void {
     this.waterLevel = this.practiceWater; // drains whatever a nuke flooded
@@ -1067,7 +1131,7 @@ export class MatchEngine implements MatchView {
       unit.poisoned = false;
       unit.frozen = false;
       if (unit.alive) continue;
-      const home = this.practiceSpawns.get(unit.id)!;
+      const home = this.homeSpots.get(unit.id)!;
       // floorBelow, not the column's top: a rock overhead is not where it stood
       const floor = this.grid.floorBelow(home.x, home.y, home.z);
       let pos: Vec3 = { x: home.x, y: floor + 1, z: home.z };
@@ -1079,17 +1143,7 @@ export class MatchEngine implements MatchView {
           .filter((s) => this.units.every((u) => !u.alive || Math.hypot(u.pos.x - s.x, u.pos.z - s.z) > 3))
           .sort((a, b) => from(a) - from(b))[0] ?? home;
       }
-      Object.assign(unit, {
-        alive: true,
-        pos: { ...pos },
-        vel: { x: 0, y: 0, z: 0 },
-        grounded: false,
-        settled: false,
-        moveState: 'normal',
-        eyeState: 'normal',
-        hurtTimer: 0,
-        fallStartY: pos.y,
-      });
+      this.putBack(unit, pos);
     }
   }
 
@@ -1129,6 +1183,7 @@ export class MatchEngine implements MatchView {
 
   private beginTurnIntro(): void {
     this.phase = 'TURN_INTRO';
+    this.aliveAtTurnStart = new Set(this.units.filter((u) => u.alive).map((u) => u.id));
     // no pause to announce whose turn it is on a practice range: it is always yours
     this.phaseTimer = this.config.practice ? 0 : TURN_INTRO_DURATION;
     this.isCharging = false;
@@ -4567,10 +4622,13 @@ export class MatchEngine implements MatchView {
 
     if (this.phaseTimer > 0 || (!this.config.fogOfWar && this.deathHoldTimer > 0)) return;
 
+    if (this.gunGame && this.scoreGunTurn()) return;
     if (this.checkMatchOver()) return;
 
     const prevTeamIndex = this.activeTeamIndex;
-    const aliveTeams = this.getAliveTeamIndices();
+    // in gun game a team with nobody standing still plays: its balls are about to return
+    const playing = () => (this.gunGame ? this.teams.map((t) => t.index) : this.getAliveTeamIndices());
+    const aliveTeams = playing();
     let nextTeamIndex = aliveTeams.find((idx) => idx > prevTeamIndex);
     if (nextTeamIndex === undefined) {
       nextTeamIndex = aliveTeams[0];
@@ -4587,6 +4645,7 @@ export class MatchEngine implements MatchView {
     if (nextTeamIndex <= prevTeamIndex) {
       this.roundNumber++;
       if (
+        !this.gunGame &&
         this.config.suddenDeathRound > 0 &&
         this.roundNumber >= this.config.suddenDeathRound
       ) {
@@ -4601,7 +4660,7 @@ export class MatchEngine implements MatchView {
       }
 
       // If the chosen next team drowned during Sudden Death or lost its Keep, advance to next surviving team
-      const remainingTeams = this.getAliveTeamIndices();
+      const remainingTeams = playing();
       if (!remainingTeams.includes(this.activeTeamIndex)) {
         const fallback = remainingTeams.find((idx) => idx > prevTeamIndex);
         this.activeTeamIndex = fallback !== undefined ? fallback : remainingTeams[0];
@@ -4642,9 +4701,11 @@ export class MatchEngine implements MatchView {
 
     this.turnCount++;
     this.rollWind();
+    if (this.gunGame) this.returnBeatenBalls(this.activeTeamIndex);
     this.activeUnitId = this.pickNextAliveUnit(this.activeTeamIndex);
+    const step = this.teams[this.activeTeamIndex]?.gunStep;
     const last = this.lastWeaponByTeam.get(this.activeTeamIndex) ?? 'bazooka';
-    this.selectTurnWeapon(last);
+    this.selectTurnWeapon(step === undefined ? last : GUN_LADDER[step]);
     this.activeUnitDamagedThisTurn = false;
 
     if (
@@ -4705,7 +4766,7 @@ export class MatchEngine implements MatchView {
     }
     const sp = spots[0];
 
-    const isHealth = this.rng() < 0.5;
+    const isHealth = this.gunGame || this.rng() < 0.5; // a weapon crate would break the ladder
     let weaponId: WeaponId | undefined;
     if (!isHealth) {
       const superMode = this.config.superWeapons ?? 'crates';
@@ -4737,34 +4798,20 @@ export class MatchEngine implements MatchView {
   private checkMatchOver(): boolean {
     this.settleDamage(); // sudden death and fort collapses can hurt between turns
     const aliveTeams = this.getAliveTeamIndices();
-    if (this.config.practice || aliveTeams.length > 1) return false;
+    // gun game is won on the ladder, never by clearing the field
+    if (this.config.practice || this.gunGame || aliveTeams.length > 1) return false;
+    this.endMatch(aliveTeams[0] ?? null);
+    return true;
+  }
 
+  private endMatch(winner: number | null): void {
     this.activeTool = null;
     this.phase = 'MATCH_OVER';
-    if (aliveTeams.length === 1) {
-      this.winnerTeamIndex = aliveTeams[0];
-      this.isDraw = false;
-      this.events.push({
-        type: 'MATCH_ENDED',
-        winnerTeamIndex: this.winnerTeamIndex,
-        isDraw: false,
-      });
-      const victor = this.units.find(
-        (u) => u.alive && u.teamIndex === this.winnerTeamIndex,
-      );
-      if (victor) {
-        this.emitQuip(victor, 'victory');
-      }
-    } else {
-      this.winnerTeamIndex = null;
-      this.isDraw = true;
-      this.events.push({
-        type: 'MATCH_ENDED',
-        winnerTeamIndex: null,
-        isDraw: true,
-      });
-    }
-    return true;
+    this.winnerTeamIndex = winner;
+    this.isDraw = winner === null;
+    this.events.push({ type: 'MATCH_ENDED', winnerTeamIndex: winner, isDraw: this.isDraw });
+    const victor = this.units.find((u) => u.alive && u.teamIndex === winner);
+    if (victor) this.emitQuip(victor, 'victory');
   }
 
   /** `stepAllUnits` with the player's keys, plus the active ball's hop and backflip. */

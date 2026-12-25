@@ -97,6 +97,7 @@ const SIDE_VIEW_FLOOR = -2;
 const SIDE_VIEW_HEADROOM = 16; // blocks of sky above the strip top the view may reach
 const SIDE_HOP_SLACK = 3; // a jump peaks ~2.9 blocks up: the camera height ignores it
 const SIDE_KEEP_IN_FRAME = 0.7; // the followed point never lags past this share of the view's half-extent
+const SIDE_SHOT_FIT = 1.4; // zoom out until a shot is at most this many half-heights above the ground under it
 const SIDE_PAN_SENSITIVITY = 0.0005;
 const SIDE_ZOOM_RATE = 0.02;
 
@@ -160,6 +161,7 @@ export class HybridCamera {
   private sidePlaneZ = 0;
   private sideMinDistance = MIN_DISTANCE;
   private sideMaxDistance = DEFAULT_MAX_DISTANCE;
+  private sideInset = 0;
 
   private lastActiveUnitId: string | null = null;
   private lastPhase: TurnPhase | null = null;
@@ -239,12 +241,18 @@ export class HybridCamera {
     this.setSideAspect(16 / 9);
   }
 
+  /** Share of the screen's left edge a panel covers: the zoomed-out strip is fitted beside it. */
+  setSideInset(share: number): void {
+    this.sideInset = clamp(share || 0, 0, 0.4);
+  }
+
   /** Side zoom limits for a screen shape: ~24 blocks across zoomed in, both strip ends (sea included) zoomed out. */
   private setSideAspect(aspect: number): void {
     const halfWidthPerDist = SIDE_HALF_TAN * aspect;
     this.sideMinDistance = (SIDE_MIN_VIEW_WIDTH * 0.5) / halfWidthPerDist;
     // the strip's front face is planeZ nearer the camera than its mid-plane, and shows widest
-    this.sideMaxDistance = (this.boardSizeX * 0.5 + SIDE_EDGE_MARGIN) / halfWidthPerDist + this.sidePlaneZ;
+    this.sideMaxDistance =
+      (this.boardSizeX * 0.5 + SIDE_EDGE_MARGIN) / (halfWidthPerDist * (1 - this.sideInset)) + this.sidePlaneZ;
     this.distance = clamp(this.distance, this.sideMinDistance, this.sideMaxDistance);
   }
 
@@ -773,7 +781,7 @@ export class HybridCamera {
       );
       const distBlend = 1 - Math.exp(-3.5 * safeDt);
       this.distance += (desiredDist - this.distance) * distBlend;
-    } else if (this.preBarrageDistance !== null) {
+    } else if (this.preBarrageDistance !== null && !(side && isActionPhase)) {
       const restoreTarget = clamp(this.preBarrageDistance, zoomMin, zoomMax);
       const distBlend = 1 - Math.exp(-3.5 * safeDt);
       this.distance += (restoreTarget - this.distance) * distBlend;
@@ -784,7 +792,7 @@ export class HybridCamera {
     }
 
     if (side) {
-      return this.updateSide(camera, engine, isActionPhase, safeDt, shakeOffsetX, shakeOffsetY);
+      return this.updateSide(camera, engine, grid, isActionPhase, safeDt, shakeOffsetX, shakeOffsetY);
     }
 
     if (isActionPhase && engine) {
@@ -1037,6 +1045,7 @@ export class HybridCamera {
   private updateSide(
     camera: THREE.PerspectiveCamera,
     engine: MatchView | null,
+    grid: VoxelGrid,
     isActionPhase: boolean,
     dt: number,
     shakeX: number,
@@ -1055,13 +1064,27 @@ export class HybridCamera {
       if (engine && !this.freeTarget) focus = this.sideIdleFocus(engine);
     }
 
+    // A high shot: zoom out until the ground under it shows too (restored once the action ends).
+    let ground: number | null = null;
+    if (focus && isActionPhase) {
+      ground = Math.floor(clamp(focus.y, 0, grid.sizeY - 1));
+      while (ground > 0 && !grid.isSolid(Math.floor(focus.x), ground - 1, Math.floor(this.sidePlaneZ))) ground--;
+      const need = (focus.y - ground) / SIDE_SHOT_FIT / SIDE_HALF_TAN + this.sidePlaneZ;
+      if (need > this.distance) {
+        this.preBarrageDistance ??= this.distance;
+        this.distance += (Math.min(need, this.sideMaxDistance) - this.distance) * (1 - Math.exp(-5 * dt));
+      }
+    }
+
     // half the view at the strip's front face, which shows widest
     const halfH = (this.distance - this.sidePlaneZ) * SIDE_HALF_TAN;
     const halfW = halfH * camera.aspect;
     if (focus) {
       const blend = 1 - Math.exp(-(isActionPhase ? 7.0 : 5.5) * dt);
       this.target.x += (focus.x - this.target.x) * blend;
-      const dy = focus.y - this.target.y;
+      // during the action aim low enough to keep the ground in the frame
+      const aimY = ground === null ? focus.y : Math.min(focus.y, ground + 0.5 * halfH);
+      const dy = aimY - this.target.y;
       const slack = Math.max(SIDE_HOP_SLACK, 0.3 * halfH);
       this.target.y += Math.sign(dy) * Math.max(0, Math.abs(dy) - slack) * blend;
       // close in, lag alone would carry a fall, a knock or a fast shot off screen
@@ -1079,7 +1102,8 @@ export class HybridCamera {
         this.target.y = clamp(this.target.y, focus.y - keepY, focus.y + keepY);
       }
     }
-    this.target.x = clampView(this.target.x, -SIDE_EDGE_MARGIN, this.boardSizeX + SIDE_EDGE_MARGIN, halfW);
+    const left = -SIDE_EDGE_MARGIN - this.sideInset * 2 * halfW;
+    this.target.x = clampView(this.target.x, left, this.boardSizeX + SIDE_EDGE_MARGIN, halfW);
     this.target.y = clampView(this.target.y, SIDE_VIEW_FLOOR, this.boardSizeY + SIDE_VIEW_HEADROOM, halfH);
     this.target.z = this.sidePlaneZ;
 

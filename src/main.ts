@@ -4739,6 +4739,7 @@ function bootstrap(): void {
       }
 
       hybridCamera.setFreeTarget(isAwaitingPick());
+      if (hybridCamera.mode === 'side') hybridCamera.setSideInset(matchHud.leftPanelShare());
       const { activeUnitOpacity, hideActiveIndicators, fpsActive } = hybridCamera.update(
         diorama.camera,
         view,

@@ -80,6 +80,7 @@ import { MapLibrary } from './storage/MapLibrary';
 import { TeamLibrary } from './storage/TeamLibrary';
 import { CountryLibrary } from './storage/CountryLibrary';
 import { registerCustomNations, setHiddenCustomFlags } from './sim/game/Roster';
+import { loadAudio, saveAudio } from './storage/SetupPrefs';
 import { prepareClip, recordClip, canRecord } from './audio/ClipPrep';
 import { preparePicture } from './ui/PicturePrep';
 import { loadPlayerName } from './storage/PlayerName';
@@ -376,6 +377,12 @@ function bootstrap(): void {
 
   const hybridCamera = new HybridCamera();
   const sound = new SoundEngine();
+  const savedAudio = loadAudio();
+  if (savedAudio) {
+    sound.setVolume(savedAudio.volume);
+    sound.setMuted(savedAudio.muted);
+  }
+  const rememberAudio = (): void => saveAudio({ volume: sound.getVolume(), muted: sound.isMuted() });
   const speechBubbles = new SpeechBubbles(appRoot);
   const radarOverlay = new RadarOverlay(appRoot);
   const customMapStore = new CustomMapStore();
@@ -3289,6 +3296,7 @@ function bootstrap(): void {
     onToggleMute: () => {
       sound.unlock();
       sound.setMuted(!sound.isMuted());
+      rememberAudio();
     },
     onDetachJetpack: () => {
       sound.unlock();
@@ -3422,10 +3430,12 @@ function bootstrap(): void {
     onVolumeChange: (v) => {
       sound.unlock();
       sound.setVolume(v);
+      rememberAudio();
     },
     onMuteToggle: () => {
       sound.unlock();
       sound.setMuted(!sound.isMuted());
+      rememberAudio();
     },
   });
 

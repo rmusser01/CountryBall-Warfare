@@ -429,17 +429,9 @@ const STRIP_HEADINGS = [
   { x: -1, z: 0 },
 ];
 
-/**
- * Ground y at (x, z): the floor at or below `fromY`, seeing past girders, floating rocks and ceilings
- * overhead; but when `fromY` is inside solid (a wall), that wall's top.
- * Walking stays blocked by the callers' `ground - prevFloor > 1` checks.
- */
+/** Ground y at (x, z) for something at height `fromY`. Walking stays blocked by the callers' `ground - prevFloor > 1` checks. */
 export function groundYAt(engine: MatchEngine, x: number, z: number, fromY: number): number {
-  const grid = engine.grid;
-  if (!grid.isSolid(x, fromY, z)) return grid.floorBelow(x, fromY, z);
-  let y = Math.floor(fromY);
-  while (grid.isSolid(x, y + 1, z)) y++;
-  return y;
+  return engine.grid.groundAt(x, fromY, z);
 }
 
 function getUnitFloorY(engine: MatchEngine, pos: Vec3): number {

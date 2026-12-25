@@ -1329,7 +1329,8 @@ export class HybridCamera {
     let softY = -Infinity;
     for (const ox of [-6, 0, 6]) {
       for (const oz of [-6, 0, 6]) {
-        softY = Math.max(softY, grid.getSurfaceY(camX + ox, camZ + oz) + 2.6);
+        // The ground under the lens: a rock or crane overhead must not shove the view above it
+        softY = Math.max(softY, grid.groundAt(camX + ox, rawY, camZ + oz) + 2.6);
       }
     }
     const wantLift = Math.max(0, softY - rawY);

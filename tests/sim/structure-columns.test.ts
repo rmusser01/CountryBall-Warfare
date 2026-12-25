@@ -66,4 +66,25 @@ describe('structure columns', () => {
       generateFortArena('f1', 'twin_citadels', 'temperate', 'small', 2).grid.structureColumns,
     );
   });
+
+  it('are mirrored with the map', () => {
+    const s = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'ocean' });
+    mark(s.grid, 3);
+    expect(s.mirrorMap('low')).toEqual({ ok: true });
+    const { sizeX, sizeZ, structureColumns } = s.grid;
+    for (const x of [0, 2, sizeX - 3, sizeX - 1]) expect(structureColumns![5 * sizeX + x], `x ${x}`).toBe(1);
+    expect(structureColumns![5 * sizeX + 3]).toBe(0);
+    expect(structureColumns!.reduce((n, v) => n + v, 0)).toBe(6 * sizeZ);
+  });
+
+  it('move with the map when its size changes', () => {
+    const s = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'ocean' });
+    const old = s.grid.sizeX;
+    s.grid.structureColumns = new Uint8Array(old * s.grid.sizeZ);
+    s.grid.structureColumns[10 * old + 20] = 1;
+    expect(s.resizeMapSize('large')).toBe(true);
+    const offset = (s.grid.sizeX - old) / 2;
+    expect(s.grid.structureColumns![(10 + offset) * s.grid.sizeX + 20 + offset]).toBe(1);
+    expect(s.grid.structureColumns!.reduce((n, v) => n + v, 0)).toBe(1);
+  });
 });

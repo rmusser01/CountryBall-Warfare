@@ -430,13 +430,12 @@ const STRIP_HEADINGS = [
 ];
 
 /**
- * Ground y at (x, z). In 3D: the column top. On a strip: the floor at or below `fromY`, seeing past
- * girders and ceilings overhead; but when `fromY` is inside solid (a wall), that wall's top, as in 3D.
+ * Ground y at (x, z): the floor at or below `fromY`, seeing past girders, floating rocks and ceilings
+ * overhead; but when `fromY` is inside solid (a wall), that wall's top.
  * Walking stays blocked by the callers' `ground - prevFloor > 1` checks.
  */
 export function groundYAt(engine: MatchEngine, x: number, z: number, fromY: number): number {
   const grid = engine.grid;
-  if (!grid.strip) return grid.getSurfaceY(x, z);
   if (!grid.isSolid(x, fromY, z)) return grid.floorBelow(x, fromY, z);
   let y = Math.floor(fromY);
   while (grid.isSolid(x, y + 1, z)) y++;

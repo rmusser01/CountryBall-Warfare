@@ -5,10 +5,11 @@ import {
   DEFAULT_ISLAND_PRESET,
   FortSlotDef,
   FortTemplateId,
-  getMapSizePreset,
+  getBoardPreset,
   IslandPreset,
   MapSizeId,
   TEAM_COLORS,
+  StripStyleChoice,
   Vec3,
   VoxelMaterial,
 } from '../game/Types';
@@ -16,6 +17,7 @@ import { measurePadSupport } from '../game/FortBlueprints';
 import { resolveCountryMap } from '../voxel/CountryShapes';
 import { generateFortArena } from '../voxel/FortMapGenerator';
 import { generateIsland } from '../voxel/IslandGenerator';
+import { generateStrip, resolveStripStyle, STRIP_SEA_MARGIN } from '../voxel/StripGenerator';
 import { VoxelGrid } from '../voxel/VoxelGrid';
 import {
   CUSTOM_WATER_MAX,
@@ -61,6 +63,8 @@ export interface EditorSessionOptions {
   spawns?: CustomSpawnPin[];
   fortSlots?: FortSlotDef[];
   grid?: VoxelGrid;
+  /** Start as a side view map (a `grid` decides for itself). */
+  view?: 'side';
 }
 
 /** Integer cells a box covers, both ends included. */
@@ -117,6 +121,11 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+/** Tools a side view map has no use for. */
+const HIDDEN_ON_STRIPS: ReadonlySet<EditorToolId> = new Set(['tunnel', 'fort_keep', 'fort_slot', 'fort_bridge']);
+
+const presetFor = (strip: boolean, size: MapSizeId) => getBoardPreset(strip ? 'side' : undefined, size);
+
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
   return t * t * (3 - 2 * t);
@@ -165,7 +174,17 @@ function pickFlatIslandMaterial(
   }
 }
 
+/** The strip's flat start: level ground with sea at both ends. */
+function fillFlatStrip(grid: VoxelGrid, biome: BiomeId, waterLevel: number): void {
+  fillBlankOcean(grid);
+  const topY = Math.min(Math.floor(waterLevel) + 6, grid.sizeY - 10);
+  for (let x = STRIP_SEA_MARGIN; x < grid.sizeX - STRIP_SEA_MARGIN; x++) {
+    for (let y = 1; y <= topY; y++) grid.set(x, y, 0, pickFlatIslandMaterial(biome, y, topY, waterLevel));
+  }
+}
+
 function fillFlatIsland(grid: VoxelGrid, biome: BiomeId, waterLevel: number): void {
+  if (grid.strip) return fillFlatStrip(grid, biome, waterLevel);
   const sizeX = grid.sizeX;
   const sizeY = grid.sizeY;
   const sizeZ = grid.sizeZ;
@@ -333,7 +352,8 @@ export class EditorSession {
 
   constructor(options?: EditorSessionOptions) {
     this.mapSize = options?.mapSize ?? 'small';
-    const preset = getMapSizePreset(this.mapSize);
+    const strip = options?.grid?.strip ?? options?.view === 'side';
+    const preset = presetFor(strip, this.mapSize);
     this.biome = options?.biome ?? 'temperate';
     this.waterLevel =
       options?.waterLevel !== undefined && Number.isFinite(options.waterLevel)
@@ -374,7 +394,7 @@ export class EditorSession {
           this.spawnSeq = computeNextSpawnSeq(this.spawns);
         }
       } else {
-        this.grid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ);
+        this.grid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ, { strip });
         if (starter === 'ocean') {
           fillBlankOcean(this.grid);
         } else if (starter === 'procedural') {
@@ -616,7 +636,7 @@ export class EditorSession {
 
   /** Switches the active editor tool, clearing any stale bridge-link source selection. */
   setTool(nextTool: EditorToolId): void {
-    if (this._tool === nextTool) return;
+    if (this._tool === nextTool || (this.grid.strip && HIDDEN_ON_STRIPS.has(nextTool))) return;
     this.cancelCapture();
     this.mirrorPicking = false;
     if (this._tool === 'fort_bridge' && nextTool !== 'fort_bridge') {
@@ -2076,6 +2096,7 @@ export class EditorSession {
    * with bare Keep plateaus, populated markers & spawns, as a single undoable RLE snapshot.
    */
   loadFortTemplate(template: FortTemplateId, teamCount: 2 | 3 | 4 = 2, seed?: string): void {
+    if (this.grid.strip) return;
     this.commitStroke();
     const before = EditorHistory.captureSnapshot(this);
 
@@ -2104,6 +2125,55 @@ export class EditorSession {
     this.dirty = true;
   }
 
+  /** One undo step that drops every pin and Fort marker and lets `fill` lay new terrain. */
+  private replaceTerrain(fill: () => void): void {
+    this.commitStroke();
+    const before = EditorHistory.captureSnapshot(this);
+    this.spawns = [];
+    this.fortSlots = [];
+    this.fortBridgeSourceId = null;
+    this.fortSlotsVersion++;
+    fill();
+    this.history.pushSnapshot(before, EditorHistory.captureSnapshot(this));
+    this.dirty = true;
+  }
+
+  private dropHiddenTool(): void {
+    if (this.grid.strip && HIDDEN_ON_STRIPS.has(this._tool)) this.setTool('add');
+  }
+
+  /** Swaps between a 3D island and a side view strip of the same size and biome: a new map, one undo step. */
+  setView(view: 'side' | '3d', seed: string): void {
+    const strip = view === 'side';
+    if (strip === this.grid.strip) return;
+    this.cancelBox();
+    this.cancelCapture();
+    this.mirrorPicking = false;
+    this.replaceTerrain(() => {
+      const preset = presetFor(strip, this.mapSize);
+      this.grid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ, { strip });
+      this.waterLevel = preset.initialWaterLevel;
+      if (strip) this.generateStripTerrain('random', seed);
+      else generateIsland(this.grid, { seed, preset: DEFAULT_ISLAND_PRESET, biome: this.biome, waterLevel: this.waterLevel });
+    });
+    this.dropHiddenTool();
+  }
+
+  private generateStripTerrain(style: StripStyleChoice, seed: string): void {
+    generateStrip(this.grid, {
+      seed,
+      style: resolveStripStyle(style, seed),
+      biome: this.biome,
+      waterLevel: this.waterLevel,
+    });
+  }
+
+  /** Roll on a side view map, one undo step. */
+  applyStripTemplate(style: StripStyleChoice, seed: string): void {
+    if (!this.grid.strip) return;
+    this.replaceTerrain(() => this.generateStripTerrain(style, seed));
+  }
+
   /** Replaces the island with a procedural or country preset as an undoable RLE snapshot. */
   applyProceduralTemplate(
     preset: IslandPreset,
@@ -2111,6 +2181,7 @@ export class EditorSession {
     seed: string,
     countryMap?: CountryMapConfig,
   ): void {
+    if (this.grid.strip) return;
     this.commitStroke();
     const before = EditorHistory.captureSnapshot(this);
     this.biome = biome;
@@ -2201,7 +2272,7 @@ export class EditorSession {
    * outside the target editable interior (`nx ∈ [1 .. sizeX - 2]`, `nz ∈ [1 .. sizeZ - 2]`, `y <= sizeY - 3`).
    */
   wouldCropSolidTerrain(nextSize: MapSizeId): boolean {
-    const nextPreset = getMapSizePreset(nextSize);
+    const nextPreset = presetFor(this.grid.strip, nextSize);
     const oldX = this.grid.sizeX;
     const oldY = this.grid.sizeY;
     const oldZ = this.grid.sizeZ;
@@ -2215,7 +2286,7 @@ export class EditorSession {
     }
 
     const offsetX = Math.floor((nextPreset.sizeX - oldX) / 2);
-    const offsetZ = Math.floor((nextPreset.sizeZ - oldZ) / 2);
+    const offsetZ = this.grid.strip ? 0 : Math.floor((nextPreset.sizeZ - oldZ) / 2);
     const minCheckY = Math.max(2, Math.floor(this.waterLevel) + 1);
     const maxInteriorY = nextPreset.sizeY - 3;
     const maxInteriorX = nextPreset.sizeX - 2;
@@ -2228,7 +2299,7 @@ export class EditorSession {
       const yOffset = y * layerSize;
       for (let z = 0; z < oldZ; z++) {
         const nz = z + offsetZ;
-        const zCropped = nz < 1 || nz > maxInteriorZ;
+        const zCropped = !this.grid.strip && (nz < 1 || nz > maxInteriorZ);
         const rowOffset = yOffset + z * oldX;
         for (let x = 0; x < oldX; x++) {
           if (!yCropped && !zCropped) {
@@ -2259,17 +2330,19 @@ export class EditorSession {
     this.commitStroke();
     const before = EditorHistory.captureSnapshot(this);
     const oldGrid = this.grid;
-    const nextPreset = getMapSizePreset(nextSize);
-    const newGrid = new VoxelGrid(nextPreset.sizeX, nextPreset.sizeY, nextPreset.sizeZ);
+    const strip = oldGrid.strip;
+    const nextPreset = presetFor(strip, nextSize);
+    const newGrid = new VoxelGrid(nextPreset.sizeX, nextPreset.sizeY, nextPreset.sizeZ, { strip });
     fillBlankOcean(newGrid);
 
     const offsetX = Math.floor((nextPreset.sizeX - oldGrid.sizeX) / 2);
-    const offsetZ = Math.floor((nextPreset.sizeZ - oldGrid.sizeZ) / 2);
+    // A strip is the same at every depth: all of its slices move as they are
+    const offsetZ = strip ? 0 : Math.floor((nextPreset.sizeZ - oldGrid.sizeZ) / 2);
     const copyY = Math.min(oldGrid.sizeY, nextPreset.sizeY - 2);
     const srcStartX = Math.max(0, 1 - offsetX);
     const srcEndX = Math.min(oldGrid.sizeX, nextPreset.sizeX - 1 - offsetX);
-    const srcStartZ = Math.max(0, 1 - offsetZ);
-    const srcEndZ = Math.min(oldGrid.sizeZ, nextPreset.sizeZ - 1 - offsetZ);
+    const srcStartZ = strip ? 0 : Math.max(0, 1 - offsetZ);
+    const srcEndZ = strip ? oldGrid.sizeZ : Math.min(oldGrid.sizeZ, nextPreset.sizeZ - 1 - offsetZ);
     const rowLen = srcEndX - srcStartX;
 
     if (rowLen > 0 && srcEndZ > srcStartZ && copyY > 1) {
@@ -2389,6 +2462,7 @@ export class EditorSession {
     this.commitStroke();
     const result = this.history.undo(this);
     this.applyPostHistorySync(result);
+    this.dropHiddenTool();
     return result;
   }
 
@@ -2398,6 +2472,7 @@ export class EditorSession {
     this.commitStroke();
     const result = this.history.redo(this);
     this.applyPostHistorySync(result);
+    this.dropHiddenTool();
     return result;
   }
 

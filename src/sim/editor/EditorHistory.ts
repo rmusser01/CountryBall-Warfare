@@ -1,4 +1,4 @@
-import { BiomeId, CustomSpawnPin, FortSlotDef, getMapSizePreset, MapSizeId, VoxelMaterial } from '../game/Types';
+import { BiomeId, CustomSpawnPin, FortSlotDef, getBoardPreset, MapSizeId, VoxelMaterial } from '../game/Types';
 import { VoxelGrid } from '../voxel/VoxelGrid';
 import { decodeVoxelsRle, encodeVoxelsRle } from './CustomMapFormat';
 
@@ -9,6 +9,8 @@ export interface EditorSnapshot {
   waterLevel: number;
   biome: BiomeId;
   mapSize: MapSizeId;
+  /** A side view map; `mapSize` then names a strip size. */
+  strip: boolean;
   structureColumns: Uint8Array | null;
 }
 
@@ -114,9 +116,9 @@ function applySnapshot(
   state: EditorHistoryState,
   target: EditorSnapshot,
 ): HistoryApplyResult {
-  const sizeChanged = target.mapSize !== state.mapSize;
-  const p = sizeChanged ? getMapSizePreset(target.mapSize) : null;
-  const nextGrid = p ? new VoxelGrid(p.sizeX, p.sizeY, p.sizeZ) : state.grid;
+  const sizeChanged = target.mapSize !== state.mapSize || target.strip !== state.grid.strip;
+  const p = sizeChanged ? getBoardPreset(target.strip ? 'side' : undefined, target.mapSize) : null;
+  const nextGrid = p ? new VoxelGrid(p.sizeX, p.sizeY, p.sizeZ, { strip: target.strip }) : state.grid;
   const raw = nextGrid.rawData();
   const decoded = decodeVoxelsRle(target.voxelsRle, raw.length);
   if (decoded === null) {
@@ -200,6 +202,7 @@ export class EditorHistory {
       waterLevel: state.waterLevel,
       biome: state.biome,
       mapSize: state.mapSize,
+      strip: state.grid.strip,
     };
   }
 
@@ -263,6 +266,7 @@ export class EditorHistory {
         waterLevel: before.waterLevel,
         biome: before.biome,
         mapSize: before.mapSize,
+        strip: before.strip,
         structureColumns: before.structureColumns,
       },
       after: {
@@ -272,6 +276,7 @@ export class EditorHistory {
         waterLevel: after.waterLevel,
         biome: after.biome,
         mapSize: after.mapSize,
+        strip: after.strip,
         structureColumns: after.structureColumns,
       },
     });

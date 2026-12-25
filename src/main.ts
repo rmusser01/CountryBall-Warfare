@@ -1,6 +1,7 @@
 import './style.css';
 import { lobbyPreviewKey, inferBoardSize } from './ui/lobbyPreview';
 import { mapSideViewKeys, clickToPlane, sideTeleportTarget } from './ui/sideControls';
+import { fastForwardFactor } from './ui/fastForward';
 import {
   edgePanInput,
   isAwaitingTarget,
@@ -4489,7 +4490,9 @@ function bootstrap(): void {
         const simRunning = !paused && !endOverlay.isOpen() && view.phase !== 'MATCH_OVER';
 
         if (simRunning) {
-          simAccumulator = Math.min(simAccumulator + frameDt, MAX_ACCUMULATOR);
+          // Fast-forward takes more of the same fixed steps, so a CPU turn plays out identically.
+          const speed = fastForwardFactor(view, heldKeys.has('Space'));
+          simAccumulator = Math.min(simAccumulator + frameDt * speed, MAX_ACCUMULATOR * speed);
 
           while (simAccumulator >= FIXED_DT) {
             simAccumulator -= FIXED_DT;
@@ -4525,6 +4528,11 @@ function bootstrap(): void {
             processSimEvents(events);
 
             if (activeSession.view.phase === 'MATCH_OVER') {
+              break;
+            }
+            // A human's turn starts at normal speed, not with the rest of the fast frame.
+            if (speed > 1 && fastForwardFactor(view, true) === 1) {
+              simAccumulator %= FIXED_DT;
               break;
             }
           }

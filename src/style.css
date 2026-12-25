@@ -4512,3 +4512,22 @@ button.tp-head {
   gap: 8px;
   align-items: center;
 }
+
+/* Game controller: the highlighted menu button, and the crosshair for picking a spot */
+.pad-focus {
+  outline: 4px solid #fff;
+  outline-offset: 2px;
+}
+
+.pad-crosshair {
+  position: fixed;
+  width: 30px;
+  height: 30px;
+  margin: -15px 0 0 -15px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--ink), inset 0 0 0 2px var(--ink);
+  background: radial-gradient(circle, #fff 0 3px, transparent 4px);
+  pointer-events: none;
+  z-index: 60;
+}

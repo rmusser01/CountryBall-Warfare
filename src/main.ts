@@ -3,6 +3,7 @@ import { ObjectLibrary } from './storage/ObjectLibrary';
 import type { MirrorKeep } from './sim/editor/MapMirror';
 import { lobbyPreviewKey, inferBoardSize } from './ui/lobbyPreview';
 import { KeyRamp, aimKeys, mapSideViewKeys, clickToPlane, sideTeleportTarget } from './ui/sideControls';
+import { connectGamepad, type PadMode } from './ui/gamepad';
 import { createTurnAlert } from './ui/turnAlert';
 import { fastForwardFactor } from './ui/fastForward';
 import { spendDirectionKeys } from './ui/spentKeys';
@@ -5055,6 +5056,28 @@ function bootstrap(): void {
     };
   };
 
+  /** What the game controller's buttons mean right now. */
+  const padMode = (): PadMode | null => {
+    // no editing by controller, but its buttons can be reached, so it is possible to get out
+    if (appMode === 'editor') return 'menu';
+    const view = session?.view ?? null;
+    if (appMode !== 'match' || !view || paused || endOverlay.isOpen() || view.phase === 'MATCH_OVER') return 'menu';
+    if (matchHud.isArsenalDrawerOpen()) return 'menu';
+    return isAwaitingPick() || fortPlacement !== null ? 'pick' : 'play';
+  };
+  const pollGamepad = connectGamepad(
+    diorama.canvas,
+    padMode,
+    () => Boolean(session?.view.isCharging) && isHumanControlling(),
+    () => {
+      const view = session?.view;
+      if (!session || !view || !isHumanActing() || view.activeTool !== null || !view.homingTarget) return false;
+      if (view.selectedWeapon !== 'homing' && view.selectedWeapon !== 'falcon') return false;
+      session.clearHomingTarget();
+      return true;
+    },
+  );
+
   // Fixed-timestep simulation + render loop
   const frame = (now: number): void => {
     requestAnimationFrame(frame);
@@ -5066,6 +5089,7 @@ function bootstrap(): void {
     lastFrameMs = now;
     const frameDt = Math.min(rawDt, MAX_FRAME_DT);
     elapsedTime += frameDt;
+    pollGamepad(frameDt);
 
     const activeSession = session;
     const view = activeSession?.view ?? null;

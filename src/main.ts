@@ -5013,9 +5013,10 @@ function bootstrap(): void {
     };
   };
 
-  /** What the game controller's buttons mean right now; the editor is mouse and keyboard only. */
+  /** What the game controller's buttons mean right now. */
   const padMode = (): PadMode | null => {
-    if (appMode === 'editor') return null;
+    // no editing by controller, but its buttons can be reached, so it is possible to get out
+    if (appMode === 'editor') return 'menu';
     const view = session?.view ?? null;
     if (appMode !== 'match' || !view || paused || endOverlay.isOpen() || view.phase === 'MATCH_OVER') return 'menu';
     if (matchHud.isArsenalDrawerOpen()) return 'menu';
@@ -5025,6 +5026,13 @@ function bootstrap(): void {
     diorama.canvas,
     padMode,
     () => Boolean(session?.view.isCharging) && isHumanControlling(),
+    () => {
+      const view = session?.view;
+      if (!session || !view || !isHumanActing() || view.activeTool !== null || !view.homingTarget) return false;
+      if (view.selectedWeapon !== 'homing' && view.selectedWeapon !== 'falcon') return false;
+      session.clearHomingTarget();
+      return true;
+    },
   );
 
   // Fixed-timestep simulation + render loop

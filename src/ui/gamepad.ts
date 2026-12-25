@@ -17,6 +17,8 @@ export const PAD = {
 } as const;
 
 const DEAD_ZONE = 0.35;
+/** A direction already held lets go lower down, so a drifting stick cannot flicker. */
+const DEAD_ZONE_RELEASE = 0.25;
 /** Crosshair speed at full tilt, CSS px per second. */
 const AIM_SPEED = 600;
 /** How close to the screen edge the crosshair goes; more than the mouse's edge-scroll margin. */
@@ -56,6 +58,8 @@ export interface PadDeps {
   /** null: ignore the controller. */
   mode(): PadMode | null;
   charging(): boolean;
+  /** Drop the homing target so another can be picked. False if there is none to drop. */
+  retarget(): boolean;
   key(type: 'keydown' | 'keyup', code: string): void;
   /** Menus: move the highlight, and press the highlighted button. */
   focus(dir: PadDir): void;
@@ -76,6 +80,8 @@ export class GamepadInput {
   private stale = new Set<Control>();
   private keys = new Map<Control, string>();
   private selectSeconds = 0;
+  /** The crosshair has been moved since it appeared, so A may fire at it. */
+  private aimed = false;
 
   constructor(private readonly deps: PadDeps) {}
 
@@ -86,15 +92,22 @@ export class GamepadInput {
     const now = new Set<Control>();
     if (pad) {
       for (const [control, i] of BUTTONS) if (pad.buttons[i]?.pressed) now.add(control);
-      const [lx, ly, rx, ry] = [0, 1, 2, 3].map((i) => axisValue(pad.axes[i])) as [number, number, number, number];
-      if (lx < 0) now.add('left');
-      if (lx > 0) now.add('right');
-      if (ly < 0) now.add('up');
-      if (ly > 0) now.add('down');
-      if (rx < 0) now.add('look-left');
-      if (rx > 0) now.add('look-right');
-      if (ry < 0) now.add('look-up');
-      if (ry > 0) now.add('look-down');
+      const tilt = (axis: number, neg: Control, pos: Control): void => {
+        const v = pad.axes[axis] ?? 0;
+        const control = v < 0 ? neg : pos;
+        // a push that is mostly the other way (aiming, say) must not also walk
+        const other = Math.abs(pad.axes[axis ^ 1] ?? 0);
+        const zone = this.down.has(control) ? DEAD_ZONE_RELEASE : DEAD_ZONE;
+        if (Math.abs(v) > zone && Math.abs(v) >= other / 2) now.add(control);
+      };
+      tilt(0, 'left', 'right');
+      tilt(1, 'up', 'down');
+      tilt(2, 'look-left', 'look-right');
+      tilt(3, 'look-up', 'look-down');
+    } else if (this.keys.has('rt') && this.deps.charging()) {
+      // the controller dropped out mid charge: letting go of RT would fire, so cancel first
+      this.deps.key('keydown', 'Escape');
+      this.deps.key('keyup', 'Escape');
     }
 
     if (mode !== this.mode) {
@@ -104,6 +117,7 @@ export class GamepadInput {
       this.stale = new Set(now);
       this.mode = mode;
       this.selectSeconds = 0;
+      this.aimed = false;
       if (mode === 'pick') this.deps.aim(0, 0);
     }
     for (const control of this.stale) if (!now.has(control)) this.stale.delete(control);
@@ -119,9 +133,17 @@ export class GamepadInput {
       } else if (mode === 'menu' && control === 'a') {
         this.deps.activate();
       } else if (mode === 'pick' && control === 'a') {
-        this.deps.click();
+        // A is also jump and fast forward: a stray press must not fire where nobody aimed
+        if (this.aimed) this.deps.click();
+        else this.deps.aim(0, 0);
+      } else if (mode === 'play' && control === 'y' && this.deps.charging()) {
+        continue; // opening the weapon list would loose the shot
       } else {
-        const code = control === 'b' && mode === 'play' && this.deps.charging() ? 'Escape' : KEYS[mode][control];
+        let code = KEYS[mode][control];
+        if (mode === 'play' && control === 'b') {
+          if (this.deps.charging()) code = 'Escape';
+          else if (this.deps.retarget()) continue;
+        }
         if (code) {
           this.keys.set(control, code);
           this.deps.key('keydown', code);
@@ -139,7 +161,10 @@ export class GamepadInput {
       };
       const dx = along(pad.axes[0] ?? 0, 'left', 'right');
       const dy = along(pad.axes[1] ?? 0, 'up', 'down');
-      if (dx !== 0 || dy !== 0) this.deps.aim(dx * AIM_SPEED * dt, dy * AIM_SPEED * dt);
+      if (dx !== 0 || dy !== 0) {
+        this.aimed = true;
+        this.deps.aim(dx * AIM_SPEED * dt, dy * AIM_SPEED * dt);
+      }
     }
 
     if (mode !== 'menu' && now.has('select') && !this.stale.has('select')) {
@@ -192,7 +217,7 @@ export function nearestInDirection(boxes: readonly Box[], from: number, dir: Pad
 }
 
 /** The screens with buttons, topmost first: only the first one showing can be moved around in. */
-const MENUS = ['.overlay-backdrop', '.arsenal-drawer', '.lobby-overlay', '.setup-overlay'];
+const MENUS = ['.overlay-backdrop', '.arsenal-drawer', '.lobby-overlay', '.setup-overlay', '.editor-overlay'];
 
 const showing = (el: Element): boolean => el.getClientRects().length > 0;
 
@@ -204,12 +229,30 @@ const menuButtons = (): HTMLButtonElement[] => {
   return [];
 };
 
+interface FoundPad extends PadSnapshot {
+  index: number;
+  mapping: string;
+}
+
+/** The standard controller in use: one being touched, else the last one used, else the first. */
+export function pickPad<T extends FoundPad>(pads: readonly (T | null)[], last: number | null): T | null {
+  const standard = pads.filter((p): p is T => p?.mapping === 'standard');
+  return (
+    standard.find((p) => p.buttons.some((b) => b.pressed) || p.axes.some((v) => axisValue(v) !== 0)) ??
+    standard.find((p) => p.index === last) ??
+    standard[0] ??
+    null
+  );
+}
+
 /** Wires the controller to the page. Returns the per-frame update. */
 export function connectGamepad(
   canvas: HTMLElement,
   mode: () => PadMode | null,
   charging: () => boolean,
+  retarget: () => boolean,
 ): (dt: number) => void {
+  let lastPad: number | null = null;
   let highlighted: HTMLButtonElement | null = null;
   const highlight = (button: HTMLButtonElement | null): void => {
     highlighted?.classList.remove('pad-focus');
@@ -251,9 +294,14 @@ export function connectGamepad(
   };
 
   const input = new GamepadInput({
-    read: () => navigator.getGamepads?.().find((p) => p?.mapping === 'standard') ?? null,
+    read: () => {
+      const pad = pickPad<Gamepad>(navigator.getGamepads?.() ?? [], lastPad);
+      lastPad = pad?.index ?? lastPad;
+      return pad;
+    },
     mode,
     charging,
+    retarget,
     key: (type, code) => {
       if (type === 'keydown') inUse = true;
       window.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true }));

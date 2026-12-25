@@ -38,6 +38,12 @@ describe('aimKeys', () => {
     expect(aim(true, 'ArrowLeft', 'ArrowUp')).toEqual({ yaw: 1, pitch: 1 });
     expect(aim(true, 'ArrowLeft', 'KeyJ')).toEqual({ yaw: 1, pitch: 0 });
   });
+  it('uses Q/E only when turning the camera turns the aim, Q to the left', () => {
+    const turn = (turnAims: boolean, ...k: string[]) => aimKeys(new Set(k), true, false, turnAims).yaw;
+    expect([turn(true, 'KeyQ'), turn(true, 'KeyE'), turn(true, 'KeyQ', 'KeyE')]).toEqual([1, -1, 0]);
+    expect(turn(true, 'KeyQ', 'ArrowLeft')).toBe(1); // no double speed
+    expect([turn(false, 'KeyQ'), turn(false, 'KeyE')]).toEqual([0, 0]);
+  });
 });
 
 describe('clickToPlane', () => {

@@ -258,6 +258,7 @@ const EDITOR_MATERIAL_NAMES: Record<number, string> = {
 const KEY_AIM_YAW_SPEED = 1.65;
 const KEY_AIM_PITCH_SPEED = 1.25;
 const TORCH_TURN_SPEED = 2.4;
+const KEY_CAMERA_TURN_SPEED = 2.2;
 const HUSSAR_YAW_RATE = 2.4;
 const HUSSAR_PITCH_RATE = 1.9;
 const BEHIND_DRAG_YAW_SENSITIVITY = 0.0065;
@@ -627,6 +628,20 @@ function bootstrap(): void {
     const forward = has('ArrowUp') - has('ArrowDown');
     const right = has('ArrowRight') - has('ArrowLeft');
     if (forward !== 0 || right !== 0) hybridCamera.panByInput(forward, right, dt);
+  };
+
+  /** The view rides the aim and the ball is ours to aim, so Q/E turn both (free look turns the view alone). */
+  const turnAims = (): boolean =>
+    arrowsAim() &&
+    !hybridCamera.freeLook &&
+    isHumanControlling() &&
+    session?.view.activeTool?.kind !== 'critter_control';
+
+  /** Q/E turn the camera, on any turn. */
+  const turnWithKeys = (dt: number): void => {
+    if (paused || endOverlay.isOpen() || matchHud.isArsenalDrawerOpen() || turnAims()) return;
+    const dir = (heldKeys.has('KeyQ') ? 1 : 0) - (heldKeys.has('KeyE') ? 1 : 0);
+    if (dir !== 0) hybridCamera.turn(dir * KEY_CAMERA_TURN_SPEED * dt);
   };
 
   const isHumanControlling = (): boolean => {
@@ -4666,11 +4681,11 @@ function bootstrap(): void {
       }
       return;
     }
-    if (e.code === 'Tab') {
+    if (e.code === 'KeyT') {
       if (!e.repeat && isHumanActing()) session.cycleUnit();
       return;
     }
-    if (e.code === 'KeyT') {
+    if (e.code === 'Tab') {
       clearFortPlacement();
       matchHud.closeFortBuildTray();
       matchHud.toggleArsenalDrawer();
@@ -4687,18 +4702,6 @@ function bootstrap(): void {
         if (heldKeys.has('KeyF')) {
           fireReleaseSuppressed = true;
         }
-      }
-      return;
-    }
-    if (e.code === 'KeyQ') {
-      if (session.cycleWeapon(-1)) {
-        applyPostWeaponSelect();
-      }
-      return;
-    }
-    if (e.code === 'KeyE') {
-      if (session.cycleWeapon(1)) {
-        applyPostWeaponSelect();
       }
       return;
     }
@@ -4893,7 +4896,7 @@ function bootstrap(): void {
       pendingAimDeltaPitch = 0;
     }
 
-    const aim = aimKeys(heldKeys, arrowsAim(), hanging);
+    const aim = aimKeys(heldKeys, arrowsAim(), hanging, turnAims());
     const keyYawDelta = sideView || awaitingPick ? 0 : aim.yaw * KEY_AIM_YAW_SPEED * stepDt;
     const keyPitchDelta =
       (awaitingPick ? 0 : sideView ? sideKeys.aimPitchDir : aim.pitch) * KEY_AIM_PITCH_SPEED * stepDt;
@@ -5097,6 +5100,7 @@ function bootstrap(): void {
 
       noteToolEnd(activeSession.view);
       lookWithArrows(frameDt);
+      turnWithKeys(frameDt);
 
       // Incremental dirty chunk meshing after explosions
       diorama.mesher.syncDirtyChunks(view.grid);

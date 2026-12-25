@@ -107,16 +107,15 @@ const CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['Space', 'Hop / jump'],
   ['Space ×2', 'Backflip'],
   ['Hold Space', 'Speed up CPU turn'],
-  ['Drag', 'Turn camera'],
+  ['Drag / Q E', 'Turn camera'],
   ['Z', 'Free look'],
   ['Arrows', 'Slide view'],
   ['I J K L', 'Aim'],
   ['F', 'Hold to fire'],
   ['9', 'Rope'],
   ['B', 'Fort build'],
-  ['Tab', 'Switch ball'],
-  ['T', 'Arsenal'],
-  ['Q / E', 'Cycle weapon'],
+  ['Tab', 'Arsenal'],
+  ['T', 'Switch ball'],
   ['G', 'Fuse / shape'],
   ['X', 'Detach'],
   ['V', 'FPS aim'],
@@ -138,9 +137,8 @@ const SIDE_CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['Scroll', 'Zoom'],
   ['F', 'Hold to fire'],
   ['9', 'Rope'],
-  ['Tab', 'Switch ball'],
-  ['T', 'Arsenal'],
-  ['Q / E', 'Cycle weapon'],
+  ['Tab', 'Arsenal'],
+  ['T', 'Switch ball'],
   ['G', 'Fuse / shape'],
   ['X', 'Detach'],
   ['H', 'Recenter'],
@@ -628,7 +626,7 @@ export class MatchHud {
     const drawerHead = el('div', 'arsenal-drawer-header');
     drawerHead.appendChild(el('span', 'arsenal-drawer-title', `Arsenal · ${WEAPON_ORDER.length}`));
     const closeHint = el('span', 'arsenal-drawer-hint');
-    closeHint.appendChild(el('kbd', 'kbd', 'T'));
+    closeHint.appendChild(el('kbd', 'kbd', 'Tab'));
     closeHint.appendChild(el('span', '', ' or '));
     closeHint.appendChild(el('kbd', 'kbd', 'Esc'));
     closeHint.appendChild(el('span', '', ' to close'));
@@ -880,10 +878,10 @@ export class MatchHud {
     this.fortBuildToggle.btn.title = 'Open Fort Build Tray [B]';
     this.fortBuildToggle.btn.style.display = 'none';
 
-    this.arsenalToggle = this.makeAction('🧰', 'Arsenal', 'T', 'arsenal-toggle-btn', () =>
+    this.arsenalToggle = this.makeAction('🧰', 'Arsenal', 'Tab', 'arsenal-toggle-btn', () =>
       this.toggleArsenalDrawer(),
     );
-    this.arsenalToggle.btn.title = `Open full ${WEAPON_ORDER.length}-weapon Arsenal [T]`;
+    this.arsenalToggle.btn.title = `Open full ${WEAPON_ORDER.length}-weapon Arsenal [Tab]`;
 
     const skip = this.makeAction('⏭', 'Skip turn', null, 'hud-skip-btn', () =>
       this.callbacks.onSkipTurn(),

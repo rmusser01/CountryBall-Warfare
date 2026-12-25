@@ -1157,7 +1157,7 @@ export class SetupOverlay {
     ballField.className = 'setup-field';
     const ballLabel = document.createElement('span');
     ballLabel.className = 'setup-label';
-    ballLabel.textContent = 'Ball Select (Tab)';
+    ballLabel.textContent = 'Ball Select (T)';
     const ballGroup = document.createElement('div');
     ballGroup.className = 'pill-group';
     for (const on of [false, true]) {

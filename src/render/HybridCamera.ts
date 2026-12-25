@@ -202,6 +202,7 @@ export class HybridCamera {
   private lookYaw = 0;
   private lookPitch = 0;
   private lookAhead = 1; // behind view: 1 looks ahead along the aim, 0 at the ball (free look)
+  private lookHeld = false; // turned this frame, so it does not ease back yet
   private viewRidesAim = false; // the last frame was drawn from one of those two views
   private wasHussarChase = false;
   private chaseEyePos: Vec3 = { x: 0, y: 0, z: 0 };
@@ -523,6 +524,12 @@ export class HybridCamera {
     }
     this.lookYaw = wrapAngle(this.lookYaw - dx * ORBIT_SENSITIVITY);
     this.lookPitch -= dy * ORBIT_SENSITIVITY;
+    this.lookHeld = true;
+  }
+
+  /** Turns the view by `angle` radians, left positive (Q/E), as `look` does. */
+  turn(angle: number): void {
+    this.look(-angle / ORBIT_SENSITIVITY, 0);
   }
 
   /** The view is riding a flying hussar, which steers it. */
@@ -530,14 +537,15 @@ export class HybridCamera {
     return this.wasHussarChase;
   }
 
-  /** Behind and first-person views, each frame: once free look is off, the view eases back to the aim. */
+  /** Behind and first-person views, each frame: once nothing turns it, the view eases back to the aim. */
   private easeLook(dt: number): void {
     this.viewRidesAim = true;
     const keep = Math.exp(-LOOK_EASE_RATE * dt);
-    if (!this.freeLook) {
+    if (!this.freeLook && !this.lookHeld) {
       this.lookYaw *= keep;
       this.lookPitch *= keep;
     }
+    this.lookHeld = false;
     const ahead = this.freeLook ? 0 : 1;
     this.lookAhead = ahead + (this.lookAhead - ahead) * keep;
   }

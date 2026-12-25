@@ -70,6 +70,54 @@ const BEHIND_MIN_DIST = 2.4;
 const BEHIND_FADE_THRESHOLD = 3.0;
 const BEHIND_FADE_OPACITY = 0.35;
 
+const BEHIND_SIGHT_STEP = 0.05;
+const BEHIND_SIGHT_EASE = 12;
+
+/** The behind view's arm at this height angle: its direction, and its length up to the first wall. */
+function behindArm(grid: VoxelGrid, pivot: Vec3, yaw: number, elev: number): { dir: Vec3; dist: number } {
+  const dir = {
+    x: -Math.sin(yaw) * Math.cos(elev),
+    y: Math.sin(elev),
+    z: -Math.cos(yaw) * Math.cos(elev),
+  };
+  const hit = raycastVoxels(grid, pivot, dir, BEHIND_ARM_DIST);
+  const dist = hit.hit
+    ? clamp(hit.distance - BEHIND_OCCLUSION_PADDING, BEHIND_MIN_DIST, BEHIND_ARM_DIST)
+    : BEHIND_ARM_DIST;
+  return { dir, dist };
+}
+
+/**
+ * How far to raise the behind view so that the ground behind the ball does not hide it; 0 when nothing helps.
+ * `lift` is how far it is raised now: it comes down only as far as the ball stays in sight on the way.
+ * It works in fixed heights, so the view holds still while the aim moves `elev`, and stays one step above the
+ * lowest that will do, so that a view still easing up is not just too low all the time.
+ */
+function behindSightLift(grid: VoxelGrid, ball: Vec3, pivot: Vec3, yaw: number, elev: number, lift: number): number {
+  const shows = (e: number): boolean => {
+    const { dir, dist } = behindArm(grid, pivot, yaw, e);
+    const toEye = {
+      x: pivot.x + dir.x * dist - ball.x,
+      y: pivot.y + dir.y * dist - ball.y,
+      z: pivot.z + dir.z * dist - ball.z,
+    };
+    return !raycastVoxels(grid, ball, toEye, Math.hypot(toEye.x, toEye.y, toEye.z)).hit;
+  };
+  const step = BEHIND_SIGHT_STEP;
+  if (lift < step && shows(elev)) return 0;
+  const lowest = Math.floor(elev / step) + 1;
+  let k = Math.max(lowest, Math.ceil((elev + lift) / step));
+  if (shows(k * step)) {
+    while (k > lowest && shows((k - 1) * step)) k--;
+    if (k === lowest && shows(elev)) return 0;
+  } else {
+    if (shows(elev)) return 0;
+    do k++; while (k * step <= MAX_PITCH && !shows(k * step));
+    if (k * step > MAX_PITCH) return 0;
+  }
+  return (shows((k + 1) * step) ? k + 1 : k) * step - elev;
+}
+
 const DEFAULT_FOV = 44;
 /** Editor cursor reach: past the far corner of a Large map framed in a narrow window. */
 export const EDITOR_RAY_MAX_DIST = 2000;
@@ -203,6 +251,8 @@ export class HybridCamera {
   private panAnchor: Vec3 | null = null;
 
   private behindDist = BEHIND_ARM_DIST;
+  private behindLift = 0; // raised this far to see the ball over the ground behind it
+  private behindElev = 0; // the height it was raised from
   private wasBehindMode = false;
   /** Free look in the behind and first-person views: how far the view is turned from the aim. */
   private lookYaw = 0;
@@ -1113,17 +1163,18 @@ export class HybridCamera {
       const aimElev = clamp(0.24 - active.aimPitch * 0.22, 0.08, 0.52);
       const elev = clamp(aimElev - this.lookPitch, 0.08, LOOK_PITCH_LIMIT);
       this.lookPitch = aimElev - elev; // no wind-up past the limits
-      const cosE = Math.cos(elev);
-      const armDir: Vec3 = {
-        x: -Math.sin(viewYaw) * cosE,
-        y: Math.sin(elev),
-        z: -Math.cos(viewYaw) * cosE,
-      };
-
-      const hit = raycastVoxels(grid, pivot, armDir, BEHIND_ARM_DIST);
-      const desiredDist = hit.hit
-        ? clamp(hit.distance - BEHIND_OCCLUSION_PADDING, BEHIND_MIN_DIST, BEHIND_ARM_DIST)
-        : BEHIND_ARM_DIST;
+      // While raised, hold the height itself: `elev` moves with the aim
+      let lift = this.wasBehindMode ? this.behindLift : 0;
+      const wantLift = behindSightLift(grid, active.pos, pivot, viewYaw, elev, lift);
+      if (this.wasBehindMode) {
+        if (wantLift > 0) lift = Math.max(0, lift + this.behindElev - elev);
+        lift += (wantLift - lift) * (1 - Math.exp(-BEHIND_SIGHT_EASE * safeDt));
+      } else {
+        lift = wantLift;
+      }
+      this.behindLift = lift;
+      this.behindElev = elev;
+      const { dir: armDir, dist: desiredDist } = behindArm(grid, pivot, viewYaw, elev + this.behindLift);
 
       // Snap inward immediately to prevent terrain clipping; ease smoothly outward
       if (!this.wasBehindMode || desiredDist <= this.behindDist) {

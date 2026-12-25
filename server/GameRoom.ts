@@ -812,17 +812,13 @@ export class GameRoom {
     if (patch.gameMode !== undefined) {
       const enteringSide = patch.gameMode === 'side' && this.configSummary.gameMode !== 'side';
       this.configSummary.gameMode = patch.gameMode;
-      if (patch.gameMode === 'side') {
-        // Side View is never combined with a custom map; fog starts off on entering it.
-        this.customGrid = null;
-        this.customMapData = null;
-        this.customMapSummary = null;
-        if (enteringSide) this.configSummary.fogOfWar = false;
-      }
+      // Fog starts off on entering Side View
+      if (enteringSide) this.configSummary.fogOfWar = false;
+      // A custom map that does not fit the new mode is dropped: side view maps are Side View only
       if (
-        patch.gameMode === 'forts' &&
         this.customMapSummary !== null &&
-        (this.customMapSummary.fortTeamCount ?? 0) < 2
+        (!this.customMapFitsMode() ||
+          (patch.gameMode === 'forts' && (this.customMapSummary.fortTeamCount ?? 0) < 2))
       ) {
         this.customGrid = null;
         this.customMapData = null;
@@ -871,6 +867,10 @@ export class GameRoom {
     this.broadcastRoomState();
   }
 
+  private customMapFitsMode(): boolean {
+    return (this.customMapSummary?.view === 'side') === (this.configSummary.gameMode === 'side');
+  }
+
   private handleSetCustomMap(player: RoomPlayer, mapJson: string | null): void {
     if (!this.requireHost(player)) return;
     if (!this.requireStatus(player, 'LOBBY')) return;
@@ -884,21 +884,21 @@ export class GameRoom {
       return;
     }
 
-    if (this.configSummary.gameMode === 'side') {
-      sendJson(player.socket, {
-        type: 'error',
-        code: 'INVALID_CONFIG',
-        message: 'Side View cannot use a custom map — switch to another mode first.',
-      });
-      return;
-    }
-
     const parsed = parseCustomMapJson(mapJson);
     if (!parsed.ok) {
       sendJson(player.socket, {
         type: 'error',
         code: 'INVALID_MAP',
         message: parsed.error,
+      });
+      return;
+    }
+
+    if ((parsed.map.view === 'side') !== (this.configSummary.gameMode === 'side')) {
+      sendJson(player.socket, {
+        type: 'error',
+        code: 'INVALID_MAP',
+        message: 'That map is for a different game mode.',
       });
       return;
     }
@@ -929,6 +929,7 @@ export class GameRoom {
     this.customMapSummary = {
       name: parsed.map.name,
       mapSize: parsed.map.mapSize,
+      ...(parsed.map.view ? { view: parsed.map.view } : {}),
       biome: parsed.map.biome,
       waterLevel: parsed.map.waterLevel,
       spawnCount: parsed.map.spawns.length,
@@ -1229,11 +1230,11 @@ export class GameRoom {
       }
     }
 
-    if (this.configSummary.gameMode === 'side' && this.customMapSummary !== null) {
+    if (this.customMapSummary !== null && !this.customMapFitsMode()) {
       sendJson(host.socket, {
         type: 'error',
         code: 'INVALID_CONFIG',
-        message: 'Side View cannot use a custom map.',
+        message: 'That map is for a different game mode.',
       });
       return;
     }
@@ -1248,7 +1249,12 @@ export class GameRoom {
       seed: this.configSummary.seed,
       preset: this.configSummary.preset,
       biome: isCustom ? this.customMapData!.biome : this.configSummary.biome,
-      gameMode: isCustom ? (isCustomForts ? 'forts' : 'classic') : this.configSummary.gameMode,
+      gameMode:
+        isCustom && this.configSummary.gameMode !== 'side'
+          ? isCustomForts
+            ? 'forts'
+            : 'classic'
+          : this.configSummary.gameMode,
       fortTemplate: this.configSummary.fortTemplate,
       ...(this.configSummary.gameMode === 'side'
         ? { stripStyle: this.configSummary.stripStyle, ropeAnchors: this.configSummary.ropeAnchors }

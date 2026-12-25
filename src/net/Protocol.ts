@@ -83,6 +83,8 @@ export interface WindState {
 export interface CustomMapSummary {
   name: string;
   mapSize: MapSizeId;
+  /** Set for side view maps. */
+  view?: 'side';
   biome: BiomeId;
   waterLevel: number;
   spawnCount: number;
@@ -1194,6 +1196,7 @@ function validateRoomStatePayload(obj: Record<string, unknown>): obj is Record<s
       !isFiniteNumber(map.waterLevel) ||
       !isFiniteNumber(map.spawnCount) ||
       !isFiniteNumber(map.byteSize) ||
+      (map.view !== undefined && map.view !== 'side') ||
       (map.fortTeamCount !== undefined && !isIntInRange(map.fortTeamCount, 0, 4))
     ) {
       return false;

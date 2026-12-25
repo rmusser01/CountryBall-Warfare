@@ -308,7 +308,7 @@ function getStartBlockReason(room: RoomStatePayload): string | null {
   }
 
   for (const p of room.players) {
-    if (p.connected && p.teamIndex === null) {
+    if (p.connected && !p.watching && p.teamIndex === null) {
       return `${p.name} has not claimed a team slot yet.`;
     }
   }
@@ -1888,7 +1888,7 @@ export class LobbyOverlay {
       for (const p of unassigned) {
         const chip = document.createElement('span');
         chip.className = 'lobby-unassigned-chip';
-        chip.textContent = p.name;
+        chip.textContent = p.watching ? `${p.name} (watching)` : p.name;
         bar.appendChild(chip);
         if (isHost && p.playerId !== room.hostPlayerId) {
           const kickBtn = document.createElement('button');

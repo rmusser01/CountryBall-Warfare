@@ -1799,6 +1799,32 @@ describe('UI Overlays (Task 10)', () => {
       });
     });
 
+    it('tells a watcher they are watching, and who else is', () => {
+      const parent = new FakeElement('div');
+      const hud = new MatchHud(parent as unknown as HTMLElement, {
+        onSelectWeapon: vi.fn(),
+        onToggleCamera: vi.fn(),
+        onSkipTurn: vi.fn(),
+        onOpenPause: vi.fn(),
+        onToggleMute: vi.fn(),
+      });
+      const engine = new MatchEngine(makeTestConfig());
+      hud.show();
+      hud.update(engine, 'tabletop', false, false, null, 'flat', {
+        roomCode: 'ABCDEF',
+        pingMs: null,
+        watching: true,
+        watchers: ['Nosy', 'Peeper'],
+      });
+      const find = (name: string) => parent.find((el) => el.classList.contains(name))!;
+      expect(find('hud-net-pill').textContent).toBe('ROOM ABCDEF · Watching');
+      // hoverable, so the names can be read
+      expect(find('hud-net-pill').classList.contains('hud-interactive')).toBe(true);
+      expect(find('hud-net-pill').title).toBe('Watching: Nosy, Peeper');
+      expect(parent.textContent).not.toContain('Opponent');
+      expect(parent.textContent).not.toContain('Your turn');
+    });
+
     it('reuses button DOM nodes across updates and blurs every clickable button on click', () => {
       const parent = new FakeElement('div');
       const onSelectWeapon = vi.fn();

@@ -2566,10 +2566,11 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     expect(promptEl.textContent).toBe(
       'CARRIER FALCON · Left-click target to lock (unlocked) · [F] launch · Drag to pan',
     );
-    expect(fpsBtn.disabled).toBe(false);
+    expect(fpsBtn.disabled).toBe(true); // the target is picked from above; first person comes back once it is set
 
     expect(falconEngine.setHomingTarget({ x: 32, y: 14, z: 32 })).toBe(true);
     hud.update(falconEngine, 'tabletop', false, false, null);
+    expect(fpsBtn.disabled).toBe(false);
     expect(promptEl.style.display).toBe('block');
     expect(promptEl.textContent).toBe('CARRIER FALCON · Target locked · Press [F] to launch');
 

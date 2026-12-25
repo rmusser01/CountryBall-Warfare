@@ -1708,13 +1708,7 @@ export class MatchHud {
       this.fortPlacementMode !== null ||
       this.fortTrayOpen ||
       activeTool?.kind === 'critter_control' ||
-      engine.selectedWeapon === 'airstrike' ||
-      engine.selectedWeapon === 'napalm_strike' ||
-      engine.selectedWeapon === 'teleport' ||
-      engine.selectedWeapon === 'girder' ||
-      engine.selectedWeapon === 'obelisk' ||
-      engine.selectedWeapon === 'orbital_laser' ||
-      engine.selectedWeapon === 'bomb_500kg';
+      isAwaitingTarget(engine.selectedWeapon, engine.homingTarget);
     this.skipBtn.disabled =
       !localControlsTurn || (engine.phase !== 'ACTING' && engine.phase !== 'TURN_INTRO');
     this.muteAction.icon.textContent = muted ? '🔇' : '🔊';

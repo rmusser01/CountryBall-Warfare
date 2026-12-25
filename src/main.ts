@@ -857,6 +857,8 @@ function bootstrap(): void {
 
   const leaveEditorVisuals = (): void => {
     commitActiveEditorStroke();
+    // An armed mirror pick or capture must not be waiting when the editor comes back
+    cancelEditorModes();
     exitPointerLockSafe();
     editorCreativeFly = false;
     editorFastFly = false;

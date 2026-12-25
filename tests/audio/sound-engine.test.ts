@@ -278,6 +278,21 @@ describe('SoundEngine', () => {
     expect(state.closed).toBe(true);
   });
 
+  it('plays the bat whoosh when the rope is fired', () => {
+    const { MockAudioContext, state } = createMockAudioContextClass();
+    (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
+    const sound = new SoundEngine();
+    sound.unlock();
+    const made = () => [state.oscillators.length, state.bufferSources.length];
+
+    sound.handleEvents([{ type: 'BAT_SWING', pos: { x: 0, y: 0, z: 0 }, dir: { x: 1, y: 0, z: 0 } }]);
+    const bat = made();
+    expect(bat[0] + bat[1]).toBeGreaterThan(0);
+    sound.handleEvents([{ type: 'WEAPON_FIRED', unitId: 'u1', weaponId: 'rope', pos: { x: 0, y: 0, z: 0 } }]);
+    expect(made()).toEqual([bat[0] * 2, bat[1] * 2]);
+    sound.dispose();
+  });
+
   it('deduplicates splash SFX when UNIT_DROWNED and SPLASH occur at the same XZ in one batch', () => {
     const { MockAudioContext, state } = createMockAudioContextClass();
     (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;

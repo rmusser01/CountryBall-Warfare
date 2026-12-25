@@ -171,6 +171,8 @@ export class SoundEngine {
           } else if (event.weaponId === 'meteor_barrage' && !playedMeteorWhoosh) {
             playedMeteorWhoosh = true;
             this.playMeteorWhoosh();
+          } else if (event.weaponId === 'rope') {
+            this.playBatSwing();
           }
           break;
         case 'SHOTGUN_TRACE':

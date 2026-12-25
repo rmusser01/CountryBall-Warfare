@@ -12,6 +12,7 @@ import {
   getToonGradientMap,
 } from '../../src/render/FlagCanvas';
 import {
+  BALL_MODEL_RADIUS,
   CountryballMesh,
   createBeveledBoxGeometry,
   createSmoothOutlineMesh,
@@ -790,6 +791,59 @@ describe('CountryballMesh facing flip', () => {
     expect(first).not.toBeCloseTo(start, 3);
     for (let i = 0; i < 3; i++) mesh.sync(makeUnitState('poland', { yaw: -Math.PI / 2 }), false, 0.016 * (i + 2), 1);
     expect(body.rotation.y).not.toBeCloseTo(-Math.PI / 2, 1);
+    mesh.dispose();
+  });
+});
+
+describe('CountryballMesh backflip', () => {
+  it('playBackflip turns the ball once backwards and ends upright', () => {
+    const mesh = new CountryballMesh('poland', '#ffffff', BALL_SCALE);
+    // Facing +x, so "behind" is -x.
+    const unit = makeUnitState('poland', { yaw: Math.PI / 2, grounded: false });
+    const body = mesh.root.getObjectByName('body-group')!;
+    const R = BALL_MODEL_RADIUS;
+    /** A point of the body, in world space. */
+    const at = (y: number) => {
+      mesh.root.updateMatrixWorld(true);
+      return body.localToWorld(new THREE.Vector3(0, y, 0));
+    };
+    const expectCentred = () => {
+      const c = at(R);
+      expect(c.x).toBeCloseTo(unit.pos.x, 4);
+      expect(c.y).toBeCloseTo(unit.pos.y, 4);
+      expect(c.z).toBeCloseTo(unit.pos.z, 4);
+    };
+
+    mesh.sync(unit, false, 10);
+    mesh.playBackflip();
+    mesh.sync(unit, false, 10);
+    expect(body.rotation.x).toBeCloseTo(0, 5);
+
+    mesh.sync(unit, false, 10.225); // quarter turn: the top points backwards
+    expectCentred();
+    expect(at(2 * R).x).toBeLessThan(unit.pos.x - 0.3);
+    expect(at(2 * R).y).toBeCloseTo(unit.pos.y, 4);
+
+    mesh.sync(unit, false, 10.45); // half: upside down, wherever the frames fell
+    expectCentred();
+    expect(body.rotation.x).toBeCloseTo(-Math.PI, 5);
+    expect(at(2 * R).y).toBeLessThan(unit.pos.y);
+
+    // A second call while turning starts over.
+    mesh.playBackflip();
+    mesh.sync(unit, false, 10.5);
+    expect(body.rotation.x).toBeCloseTo(0, 5);
+
+    // Landing early doesn't cut it short.
+    const landed = { ...unit, grounded: true };
+    mesh.sync(landed, false, 10.95);
+    expect(body.rotation.x).toBeCloseTo(-Math.PI, 5);
+
+    mesh.sync(landed, false, 11.6);
+    expect(body.rotation.x).toBeCloseTo(0, 5);
+    expect(body.position.x).toBe(0);
+    expect(body.position.y).toBeCloseTo(-R, 5);
+    expect(body.position.z).toBe(0);
     mesh.dispose();
   });
 });

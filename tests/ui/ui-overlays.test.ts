@@ -1664,6 +1664,38 @@ describe('UI Overlays (Task 10)', () => {
         expect(keys()).not.toContain('Right-drag');
       });
 
+      it('lists hop, backflip and the rope key in both views', () => {
+        const parent = new FakeElement('div');
+        const hud = new MatchHud(parent as unknown as HTMLElement, {
+          onSelectWeapon: vi.fn(),
+          onToggleCamera: vi.fn(),
+          onToggleFps: vi.fn(),
+          onSkipTurn: vi.fn(),
+          onOpenPause: vi.fn(),
+          onToggleMute: vi.fn(),
+        });
+        // The legend is pairs of <kbd>key</kbd><span>what it does</span>.
+        const rows = () => {
+          const cells = parent
+            .find((el) => el.classList.contains('hud-controls-legend'))!
+            .children.map((c) => c.textContent);
+          return cells.flatMap((c, i) => (i % 2 === 0 ? [`${c}=${cells[i + 1]}`] : []));
+        };
+        hud.show();
+        for (const engine of [
+          new MatchEngine({ ...makeTestConfig(), gameMode: 'side', mapSize: 'small' }),
+          new MatchEngine(makeTestConfig()),
+        ]) {
+          hud.update(engine, 'tabletop', false);
+          for (const row of ['Space=Hop / jump', 'Space ×2=Backflip', '9=Rope', 'Hold Space=Speed up CPU turn']) {
+            expect(rows()).toContain(row);
+          }
+          expect(rows()).toContain('Arrows / drag=Look around');
+          expect(rows().some((r) => r.includes('I K') || r.startsWith('I J K L='))).toBe(true);
+        }
+        expect(rows()).toContain('I J K L=Aim');
+      });
+
       it('side-view compass: opposite winds give arrows 180 degrees apart', () => {
         const rot = (x: number) => {
           const parent = new FakeElement('div');
@@ -2622,6 +2654,59 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     expect(promptEl.textContent).toBe('GLIDE CHUTE · [WASD] steer · [X] detach');
 
     hud.dispose();
+  });
+
+  it('MatchHud shows the rope prompt, hanging or selected, in both views', () => {
+    for (const side of [false, true]) {
+      const root = new FakeElement('div');
+      const hud = new MatchHud(root as unknown as HTMLElement, {
+        onSelectWeapon: vi.fn(),
+        onToggleCamera: vi.fn(),
+        onToggleFps: vi.fn(),
+        onSkipTurn: vi.fn(),
+        onOpenPause: vi.fn(),
+        onToggleMute: vi.fn(),
+      });
+      const engine = new MatchEngine(
+        side ? { ...makeTestConfig(), gameMode: 'side', mapSize: 'small' } : makeTestConfig(),
+      );
+      engine.phase = 'ACTING';
+      engine.selectedWeapon = 'rope';
+      const promptEl = findAll(root, (el) => el.className.includes('hud-airstrike-prompt'))[0];
+      const prompt = () => {
+        hud.update(engine, side ? 'side' : 'tabletop', false);
+        expect(promptEl.style.display).toBe('block');
+        return promptEl.textContent;
+      };
+
+      expect(prompt()).toBe(
+        side ? 'ROPE · 5 latches left · [F] fire' : 'ROPE · 5 latches left · point at a block · [F] fire',
+      );
+      engine.ropeLatchesLeft = 1;
+      expect(prompt()).toBe(
+        side ? 'ROPE · 1 latch left · [F] fire' : 'ROPE · 1 latch left · point at a block · [F] fire',
+      );
+      engine.ropeLatchesLeft = 4;
+      engine.activeTool = {
+        kind: 'rope',
+        pivots: [{ x: 0, y: 30, z: 0 }],
+        length: 5,
+        pull: 0,
+        reeling: false,
+        swung: true,
+        standing: false,
+        restTime: 0,
+      };
+      expect(prompt()).toBe(
+        side
+          ? 'ROPE · 4 latches left · [A/D] swing · [W/S] reel · [Space] let go'
+          : 'ROPE · 4 latches left · [WASD] swing · [↑/↓] reel · [Space] let go',
+      );
+      engine.activeTool = null;
+      engine.ropeLatchesLeft = 0;
+      expect(prompt()).toBe('ROPE · no latches left this turn');
+      hud.dispose();
+    }
   });
 });
 

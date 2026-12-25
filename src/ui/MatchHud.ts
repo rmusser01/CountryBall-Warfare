@@ -95,11 +95,13 @@ export const WEAPON_ICONS: Record<WeaponId, string> = {
 
 const CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['WASD', 'Roll'],
-  ['Space', 'Jump'],
+  ['Space', 'Hop / jump'],
+  ['Space ×2', 'Backflip'],
   ['Hold Space', 'Speed up CPU turn'],
   ['Arrows / drag', 'Look around'],
   ['I J K L', 'Aim'],
   ['F', 'Hold to fire'],
+  ['9', 'Rope'],
   ['B', 'Fort build'],
   ['Tab', 'Switch ball'],
   ['T', 'Arsenal'],
@@ -115,13 +117,15 @@ const CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
 /** Side View has one camera, walks left and right only and aims with the right button. */
 const SIDE_CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['A D', 'Roll'],
-  ['Space', 'Jump'],
+  ['Space', 'Hop / jump'],
+  ['Space ×2', 'Backflip'],
   ['Hold Space', 'Speed up CPU turn'],
   ['W S / I K', 'Aim'],
   ['Right-drag', 'Aim with mouse'],
   ['Arrows / drag', 'Look around'],
   ['Scroll', 'Zoom'],
   ['F', 'Hold to fire'],
+  ['9', 'Rope'],
   ['Tab', 'Switch ball'],
   ['T', 'Arsenal'],
   ['Q / E', 'Cycle weapon'],
@@ -130,6 +134,8 @@ const SIDE_CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['H', 'Recenter'],
   ['Esc', 'Menu'],
 ];
+
+const ropeLabel = (latches: number): string => `ROPE · ${latches} ${latches === 1 ? 'latch' : 'latches'} left`;
 
 const QUICK_BAR_SET = new Set<WeaponId>(QUICK_BAR_WEAPONS);
 
@@ -784,7 +790,7 @@ export class MatchHud {
     weaponCard.appendChild(this.weaponIconEl);
     weaponCard.appendChild(weaponText);
 
-    // 8-slot quick weapon hotbar (1-8)
+    // 9-slot quick weapon hotbar (1-9)
     const hotbar = el('div', 'weapon-hotbar hud-interactive');
     QUICK_BAR_WEAPONS.forEach((weaponId, idx) => {
       const def = WEAPONS[weaponId];
@@ -1257,6 +1263,9 @@ export class MatchHud {
         } else if (this.fortPlacementMode === 'repair') {
           promptText = 'FORT REPAIR (+30% HP) · Click a damaged building or Keep · [Esc] cancel';
         }
+      } else if (activeTool?.kind === 'rope') {
+        const keys = engine.grid.strip ? '[A/D] swing · [W/S] reel' : '[WASD] swing · [↑/↓] reel';
+        promptText = `${ropeLabel(engine.ropeLatchesLeft)} · ${keys} · [Space] let go`;
       } else if (activeTool?.kind === 'jetpack') {
         const fuelPct = Math.round(
           clamp(activeTool.maxFuel > 0 ? activeTool.fuel / activeTool.maxFuel : 0, 0, 1) * 100,
@@ -1288,6 +1297,11 @@ export class MatchHud {
             : 'CARRIER FALCON · Left-click target to lock (unlocked) · [F] launch';
         } else if (engine.selectedWeapon === 'teleport') {
           promptText = 'TELEPORT · Click explored dry ground or cave floor (cyan = valid)';
+        } else if (engine.selectedWeapon === 'rope') {
+          const point = engine.grid.strip ? '' : ' · point at a block';
+          promptText = engine.ropeLatchesLeft > 0
+            ? `${ropeLabel(engine.ropeLatchesLeft)}${point} · [F] fire`
+            : 'ROPE · no latches left this turn';
         } else if (engine.selectedWeapon === 'girder') {
           promptText = `STEEL BRIDGE · Click to place · [R] rotate · [G] shape (${BRIDGE_SHAPE_LABELS[bridgeShape]})`;
         } else if (engine.selectedWeapon === 'parachute' && engine.parachuteArmed) {

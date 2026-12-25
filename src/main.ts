@@ -1797,6 +1797,10 @@ function bootstrap(): void {
       }
 
       switch (ev.type) {
+        case 'JUMP': {
+          if (ev.flipUnitId) unitVisuals.get(ev.flipUnitId)?.mesh.playBackflip();
+          break;
+        }
         case 'EXPLOSION': {
           hybridCamera.focusExplosion(ev.pos);
           const shake = ev.radius >= 10 ? 1.6 : clamp(ev.radius * 0.16, 0.38, 1.25);

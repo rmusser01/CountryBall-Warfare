@@ -1,6 +1,6 @@
 import './style.css';
 import { lobbyPreviewKey, inferBoardSize } from './ui/lobbyPreview';
-import { mapSideViewKeys, clickToPlane, sideTeleportTarget } from './ui/sideControls';
+import { aimKeys, mapSideViewKeys, clickToPlane, sideTeleportTarget } from './ui/sideControls';
 import { fastForwardFactor } from './ui/fastForward';
 import { spendDirectionKeys } from './ui/spentKeys';
 import {
@@ -554,6 +554,19 @@ function bootstrap(): void {
       isFreeTargetCamera(hybridCamera.mode) &&
       isAwaitingTarget(view.selectedWeapon, view.homingTarget)
     );
+  };
+
+  /** Behind-the-ball and first-person cameras cannot slide, so there the arrows keep aiming. */
+  const arrowsAim = (): boolean => hybridCamera.mode === 'behind' || hybridCamera.mode === 'fps';
+
+  /** Arrows look around the map, on any turn. While a target is being picked, buildHumanInput pans. */
+  const lookWithArrows = (dt: number): void => {
+    if (paused || endOverlay.isOpen() || matchHud.isArsenalDrawerOpen() || arrowsAim()) return;
+    if (isAwaitingPick()) return;
+    const has = (c: string): number => (heldKeys.has(c) ? 1 : 0);
+    const forward = has('ArrowUp') - has('ArrowDown');
+    const right = has('ArrowRight') - has('ArrowLeft');
+    if (forward !== 0 || right !== 0) hybridCamera.panByInput(forward, right, dt);
   };
 
   const isHumanControlling = (): boolean => {
@@ -3822,7 +3835,7 @@ function bootstrap(): void {
       fortPlacement === null &&
       !dragState.shift &&
       !e.shiftKey &&
-      dragState.button !== 1;
+      dragState.button === 2;
     if (hybridCamera.mode === 'behind' || hybridCamera.mode === 'fps' || sideAimDrag) {
       // Behind-the-Ball & FPS Aim: Left-drag or Right-drag directly steers aim yaw & pitch (no Pointer Lock)
       if ((dragState.button === 0 || dragState.button === 2) && isHumanControlling()) {
@@ -3863,7 +3876,8 @@ function bootstrap(): void {
           placementMode !== 'super_strike' &&
           dragState.totalDist > PLACEMENT_CLICK_DRAG_PX)
       ) {
-        hybridCamera.orbit(dx, dy);
+        // Left-drag slides the view; it snaps back once the ball moves
+        hybridCamera.pan(dx, dy);
       }
     }
   });
@@ -4456,12 +4470,11 @@ function bootstrap(): void {
     }
 
     if (view.activeTool?.kind === 'critter_control') {
-      const steerYawInput =
-        (heldKeys.has('KeyA') || heldKeys.has('ArrowLeft') ? 1 : 0) -
-        (heldKeys.has('KeyD') || heldKeys.has('ArrowRight') ? 1 : 0);
-      const steerPitchInput =
-        (heldKeys.has('KeyW') || heldKeys.has('ArrowUp') ? 1 : 0) -
-        (heldKeys.has('KeyS') || heldKeys.has('ArrowDown') ? 1 : 0);
+      const aim = aimKeys(heldKeys, arrowsAim());
+      const steerYawInput = clamp(
+        (heldKeys.has('KeyA') ? 1 : 0) - (heldKeys.has('KeyD') ? 1 : 0) + aim.yaw, -1, 1);
+      const steerPitchInput = clamp(
+        (heldKeys.has('KeyW') ? 1 : 0) - (heldKeys.has('KeyS') ? 1 : 0) + aim.pitch, -1, 1);
       const aimDeltaYaw = steerYawInput * HUSSAR_YAW_RATE * stepDt + pendingAimDeltaYaw;
       const aimDeltaPitch = steerPitchInput * HUSSAR_PITCH_RATE * stepDt + pendingAimDeltaPitch;
       pendingAimDeltaYaw = 0;
@@ -4521,33 +4534,22 @@ function bootstrap(): void {
       pendingAimDeltaPitch = 0;
     }
 
-    const keyYawDelta = sideView || awaitingPick
-      ? 0
-      : ((heldKeys.has('ArrowLeft') ? 1 : 0) - (heldKeys.has('ArrowRight') ? 1 : 0)) *
-        KEY_AIM_YAW_SPEED *
-        stepDt;
+    const aim = aimKeys(heldKeys, arrowsAim());
+    const keyYawDelta = sideView || awaitingPick ? 0 : aim.yaw * KEY_AIM_YAW_SPEED * stepDt;
     const keyPitchDelta =
-      (awaitingPick
-        ? 0
-        : sideView
-        ? sideKeys.aimPitchDir
-        : (heldKeys.has('ArrowUp') ? 1 : 0) - (heldKeys.has('ArrowDown') ? 1 : 0)) *
-      KEY_AIM_PITCH_SPEED *
-      stepDt;
+      (awaitingPick ? 0 : sideView ? sideKeys.aimPitchDir : aim.pitch) * KEY_AIM_PITCH_SPEED * stepDt;
 
     let aimDeltaYaw = sideView ? 0 : keyYawDelta + pendingAimDeltaYaw;
     let aimDeltaPitch = keyPitchDelta + pendingAimDeltaPitch;
-    // 3D blowtorch: A/D and arrows turn it left/right of its own heading. Camera-relative
+    // 3D blowtorch: A/D and J/L turn it left/right of its own heading. Camera-relative
     // movement would stop at the pressed screen direction and never turn right round.
     if (view.activeTool?.kind === 'blowtorch' && !sideView) {
-      const turn =
-        (heldKeys.has('KeyA') || heldKeys.has('ArrowLeft') ? 1 : 0) -
-        (heldKeys.has('KeyD') || heldKeys.has('ArrowRight') ? 1 : 0);
+      const turn = clamp(
+        (heldKeys.has('KeyA') ? 1 : 0) - (heldKeys.has('KeyD') ? 1 : 0) + aim.yaw, -1, 1);
       aimDeltaYaw = turn * TORCH_TURN_SPEED * stepDt + pendingAimDeltaYaw;
       // W/S tilt it too, as they do in Side View
-      const tilt =
-        (heldKeys.has('KeyW') || heldKeys.has('ArrowUp') ? 1 : 0) -
-        (heldKeys.has('KeyS') || heldKeys.has('ArrowDown') ? 1 : 0);
+      const tilt = clamp(
+        (heldKeys.has('KeyW') ? 1 : 0) - (heldKeys.has('KeyS') ? 1 : 0) + aim.pitch, -1, 1);
       aimDeltaPitch = tilt * KEY_AIM_PITCH_SPEED * stepDt + pendingAimDeltaPitch;
       moveX = 0;
       moveZ = 0;
@@ -4704,6 +4706,7 @@ function bootstrap(): void {
       }
 
       noteTorchBurn(activeSession.view);
+      lookWithArrows(frameDt);
 
       // Incremental dirty chunk meshing after explosions
       diorama.mesher.syncDirtyChunks(view.grid);

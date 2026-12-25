@@ -2333,7 +2333,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     expect(hussarEngine.getControlledCritter()?.flying).toBe(true);
     hud.update(hussarEngine, 'tabletop', false, false, null);
     expect(promptEl.style.display).toBe('block');
-    expect(promptEl.textContent).toBe('WINGED HUSSAR · [WASD/Arrows] Steer · [F] Detonate');
+    expect(promptEl.textContent).toBe('WINGED HUSSAR · [WASD / I J K L] Steer · [F] Detonate');
     expect(fpsBtn.disabled).toBe(true);
 
     hud.dispose();

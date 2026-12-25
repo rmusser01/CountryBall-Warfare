@@ -25,6 +25,7 @@ const TERMINAL_RECONNECT_ERROR_CODES = new Set<string>([
   'SESSION_EXPIRED',
   'ROOM_CLOSED',
   'VERSION_MISMATCH',
+  'WATCH_UNAVAILABLE',
 ]);
 
 export interface SavedNetSession {

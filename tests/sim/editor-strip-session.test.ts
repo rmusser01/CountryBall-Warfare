@@ -49,6 +49,21 @@ describe('the editor session on a side view map', () => {
     expect([s.grid.strip, s.grid.sizeZ > 8, s.grid.getSurfaceY(64, 64) >= 0]).toEqual([false, true, true]);
   });
 
+  it('a switched view is a new map: saving it cannot overwrite the old one, and undo gets the old one back', () => {
+    const s = new EditorSession({ mapSize: 'small', biome: 'temperate', mapId: 'island' });
+    s.setView('side', 'v1');
+    expect(s.mapId).toBeNull();
+    s.undo();
+    expect(s.mapId).toBe('island');
+    s.redo();
+    expect(s.mapId).toBeNull();
+    // undoing anything else leaves the id the map was saved under alone
+    s.applyStripTemplate('spires', 'v2');
+    s.mapId = 'strip';
+    s.undo();
+    expect(s.mapId).toBe('strip');
+  });
+
   it('resize stays a strip and keeps the middle', () => {
     const s = strip();
     s.grid.set(96, 20, 0, VoxelMaterial.STEEL);

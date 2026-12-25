@@ -11,11 +11,14 @@ export interface EditorSnapshot {
   mapSize: MapSizeId;
   /** A side view map; `mapSize` then names a strip size. */
   strip: boolean;
+  /** The saved map this was; restored only across a 3D / Side View switch. */
+  mapId?: string | null;
   structureColumns: Uint8Array | null;
 }
 
 export interface EditorHistoryState {
   grid: VoxelGrid;
+  mapId?: string | null;
   spawns: CustomSpawnPin[];
   fortSlots?: FortSlotDef[];
   waterLevel: number;
@@ -129,6 +132,8 @@ function applySnapshot(
   raw.fill(VoxelMaterial.BEDROCK, 0, nextGrid.sizeX * nextGrid.sizeZ);
   nextGrid.structureColumns = target.structureColumns?.slice() ?? null;
   nextGrid.markAllDirty();
+  // Only a view switch changes which saved map this is: a save keeps its id through any other undo
+  if (target.strip !== state.grid.strip) state.mapId = target.mapId;
   state.grid = nextGrid;
   state.mapSize = target.mapSize;
 
@@ -203,6 +208,7 @@ export class EditorHistory {
       biome: state.biome,
       mapSize: state.mapSize,
       strip: state.grid.strip,
+      mapId: state.mapId,
     };
   }
 
@@ -268,6 +274,7 @@ export class EditorHistory {
         mapSize: before.mapSize,
         strip: before.strip,
         structureColumns: before.structureColumns,
+        mapId: before.mapId,
       },
       after: {
         voxelsRle: after.voxelsRle,
@@ -278,6 +285,7 @@ export class EditorHistory {
         mapSize: after.mapSize,
         strip: after.strip,
         structureColumns: after.structureColumns,
+        mapId: after.mapId,
       },
     });
   }

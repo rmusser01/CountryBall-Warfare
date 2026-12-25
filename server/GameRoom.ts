@@ -1900,7 +1900,7 @@ export class GameRoom {
     }
   }
 
-  private broadcastNotice(text: string, level: 'info' | 'warn'): void {
+  broadcastNotice(text: string, level: 'info' | 'warn'): void {
     const msg: Extract<ServerMessage, { type: 'notice' }> = {
       type: 'notice',
       text,

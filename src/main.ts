@@ -1,6 +1,7 @@
 import './style.css';
 import { lobbyPreviewKey, inferBoardSize } from './ui/lobbyPreview';
 import { aimKeys, mapSideViewKeys, clickToPlane, sideTeleportTarget } from './ui/sideControls';
+import { createTurnAlert } from './ui/turnAlert';
 import { fastForwardFactor } from './ui/fastForward';
 import { spendDirectionKeys } from './ui/spentKeys';
 import {
@@ -2615,6 +2616,8 @@ function bootstrap(): void {
   };
 
   // Authoritative Multiplayer WebSocket Client
+  const alertTurn = createTurnAlert(document, () => sound.playTurnAlert());
+
   const networkClient = new NetworkClient({
     onSessionAssigned: (msg) => {
       silentAutoRejoinInFlight = false;
@@ -2666,6 +2669,8 @@ function bootstrap(): void {
         processSimEvents(drained);
       }
       forceTabletopIfNeeded(onlineRemoteView);
+      // Only server messages reach a hidden tab: the frame loop stops there.
+      alertTurn(onlineRemoteView.phase === 'ACTING' && onlineRemoteView.isLocalPlayerControllingTurn());
     },
     onNotice: (text, level) => {
       if (appMode === 'match') {

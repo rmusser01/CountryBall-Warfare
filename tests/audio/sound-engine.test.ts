@@ -201,6 +201,21 @@ describe('SoundEngine', () => {
     expect(() => sound.dispose()).not.toThrow();
   });
 
+  it('plays the your-turn chime, but not while muted', () => {
+    const { MockAudioContext, state } = createMockAudioContextClass();
+    (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
+    const sound = new SoundEngine();
+    sound.unlock();
+
+    sound.setMuted(true);
+    sound.playTurnAlert();
+    expect(state.oscillators).toHaveLength(0);
+    sound.setMuted(false);
+    sound.playTurnAlert();
+    expect(state.oscillators).toHaveLength(2);
+    sound.dispose();
+  });
+
   it('routes through DynamicsCompressorNode, caps explosion voices at 3 within 0.25s, and sweeps charge hum 180-520Hz', () => {
     const { MockAudioContext, state } = createMockAudioContextClass();
     (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;

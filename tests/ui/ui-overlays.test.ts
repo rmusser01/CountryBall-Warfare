@@ -408,6 +408,19 @@ describe('UI Overlays (Task 10)', () => {
         expect([setup.getCurrentConfig().customMapId, chips()]).toEqual([undefined, ['flat']]);
       });
 
+      it('Quick Play leaves a picked side view map behind', () => {
+        const onStartMatch = vi.fn();
+        const { parent, setup, modeBtn } = mk({ onStartMatch });
+        const before = setup.getCurrentConfig();
+        setup.setCustomMaps(both, null);
+        modeBtn('side').click();
+        parent.find((el) => el.dataset.customMapId === 'strip')!.click();
+        parent.find((el) => el.classList.contains('setup-quickplay-btn'))!.click();
+        const sent = onStartMatch.mock.calls[0][0] as MatchConfig;
+        expect([sent.gameMode, sent.customMapId, sent.customWaterLevel]).toEqual(['classic', undefined, undefined]);
+        expect([sent.mapSize, sent.biome]).toEqual([before.mapSize, before.biome]);
+      });
+
       it('does not keep a selection handed to it for the wrong mode', () => {
         const { setup, modeBtn } = mk();
         setup.setCustomMaps(both, 'strip');

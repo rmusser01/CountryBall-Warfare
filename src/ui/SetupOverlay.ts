@@ -603,7 +603,13 @@ export class SetupOverlay {
       blurTarget(e);
       this.clearSeedDebounce();
       this.clearCustomMapNotice();
-      const base = this.getCurrentConfig();
+      let base = this.getCurrentConfig();
+      const selected = this.getSelectedCustomMap();
+      // A side view map cannot be played as Classic: Quick Play leaves it behind
+      if (selected !== null && !mapFitsMode(selected, 'classic')) {
+        const { customMapId, customMapName, customWaterLevel, ...rest } = base;
+        base = { ...rest, biome: this.biome, mapSize: this.mapSize };
+      }
       this.callbacks.onStartMatch({
         ...base,
         gameMode: 'classic',

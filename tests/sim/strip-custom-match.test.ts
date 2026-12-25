@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { CpuPlanner } from '../../src/sim/ai/CpuPlanner';
 import { EditorSession } from '../../src/sim/editor/EditorSession';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
+import { createRng } from '../../src/sim/voxel/Prng';
+import { findSpawnPoints } from '../../src/sim/voxel/SpawnValidator';
 import { FIXED_DT, VoxelMaterial, type MatchConfig, type TeamConfig } from '../../src/sim/game/Types';
 
 const team = (name: string, isCpu: boolean): TeamConfig => ({
@@ -57,6 +59,17 @@ describe('a match on a saved side view map', () => {
     // two cave floors under a roof that reaches the sky limit, open at one end
     for (let x = 30; x < 170; x++) for (const y of [14, 68]) ocean.grid.set(x, y, 0, VoxelMaterial.ROCK);
     expect(ocean.hasPlayableDryLand(2)).toBe(true);
+  });
+
+  it('finds dry spots at a half-step water level, whatever stands far along the strip', () => {
+    const s = new EditorSession({ mapSize: 'small', biome: 'temperate', view: 'side', starter: 'ocean' });
+    // an island, and a full-height cliff half a strip width further on
+    for (let x = 40; x < 90; x++) for (let y = 2; y <= 12; y++) s.grid.set(x, y, 0, VoxelMaterial.ROCK);
+    for (let x = 136; x < 187; x++) for (let y = 2; y < s.grid.sizeY; y++) s.grid.set(x, y, 0, VoxelMaterial.ROCK);
+    for (const water of [6, 6.5]) {
+      const found = findSpawnPoints(s.grid, 2, water, createRng('half'));
+      expect([water, found.length]).toEqual([water, 2]);
+    }
   });
 
   it('a CPU turn runs on it', () => {

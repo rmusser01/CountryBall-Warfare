@@ -2211,6 +2211,7 @@ export class EditorSession {
     this.cancelCapture();
     this.mirrorPicking = false;
     this.replaceTerrain(() => {
+      this.mapId = null; // saving must not overwrite the map of the other kind
       const preset = presetFor(strip, this.mapSize);
       this.grid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ, { strip });
       this.waterLevel = preset.initialWaterLevel;

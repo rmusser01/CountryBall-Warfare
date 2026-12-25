@@ -1,7 +1,7 @@
 ---
 id: TASK-39
 title: 'Match rules: starting health, weapons and saved rule sets'
-status: To Do
+status: Done
 created_date: 2026-12-24 13:56
 labels:
 - gameplay
@@ -17,10 +17,10 @@ Every ball starts on 100 health and every team gets the same ammo; setup can cha
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Starting health and per-weapon ammo can be set in setup and in the lobby
-- [ ] #2 The server checks and applies them online
-- [ ] #3 A few built-in sets, plus saving your own
-- [ ] #4 The standard set plays exactly as today
+- [x] #1 Starting health and per-weapon ammo can be set in setup and in the lobby
+- [x] #2 The server checks and applies them online
+- [x] #3 A few built-in sets, plus saving your own
+- [x] #4 The standard set plays exactly as today
 <!-- AC:END -->
 
 ## Implementation Notes

@@ -1205,6 +1205,8 @@ describe('NetworkClient', () => {
         turnSeconds: 45,
         retreatSeconds: 5,
         ballSelect: true,
+        startHp: 100,
+        ammo: {},
         suddenDeathRound: 0,
         suddenDeathOneHp: false,
         crateIntervalTurns: 0,

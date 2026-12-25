@@ -49,6 +49,7 @@ import { BRIDGE_SHAPE_ORDER, validateBridgePlacement } from './sim/game/BridgeBu
 import { FortSystem } from './sim/game/FortSystem';
 import { CHARGE_DURATION, MatchEngine } from './sim/game/MatchEngine';
 import {
+  fullHp,
   BALL_SCALE,
   DEFAULT_ISLAND_PRESET,
   FIXED_DT,
@@ -1093,7 +1094,7 @@ function bootstrap(): void {
       if (!visual) {
         const teamColor = view.teams[unit.teamIndex]?.color ?? '#ffffff';
         const mesh = new CountryballMesh(unit.nationId, teamColor, BALL_SCALE);
-        const nameplate = new NameplateSprite(unit.name, unit.hp, teamColor);
+        const nameplate = new NameplateSprite(unit.name, unit.hp, teamColor, fullHp(unit));
         unitGroup.add(mesh.root);
         unitGroup.add(nameplate.sprite);
         visual = { mesh, nameplate };

@@ -4444,3 +4444,56 @@ button.tp-head {
 .phrase-mute {
   background: var(--gold);
 }
+
+/* Match rules: rule set, starting health and per-weapon ammo */
+.rules-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.rules-field select,
+.rules-field input {
+  font: inherit;
+  font-size: 0.85rem;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 2px solid var(--ink);
+  background: #ffffff;
+  color: var(--ink);
+}
+
+.rules-weapons summary {
+  cursor: pointer;
+}
+
+.rules-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 4px 14px;
+  width: 100%;
+  max-height: 220px;
+  overflow-y: auto;
+  padding-top: 6px;
+}
+
+.rules-weapons {
+  width: 100%;
+}
+
+.rules-weapon {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.85rem;
+}
+
+.rules-save {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+

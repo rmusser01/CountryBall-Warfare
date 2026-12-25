@@ -1,4 +1,5 @@
 import type { VoxelGrid } from '../voxel/VoxelGrid';
+import type { AmmoRules } from './Rules';
 import type { FogOfWar } from './FogOfWar';
 
 export const FIXED_DT = 1 / 60;
@@ -14,6 +15,10 @@ export const UNIT_START_HP = 100;
 /** Turn end waits this long for the death animation; fixed under fog so timing never leaks hidden deaths. */
 export const DEATH_ANIM_SECONDS = 2.0;
 export const UNIT_MAX_HP = 150;
+
+/** What a full health bar means for this ball: its starting health, kept as 2/3 of its cap. */
+export const fullHp = (unit: { maxHp?: number }): number =>
+  unit.maxHp ? (unit.maxHp * UNIT_START_HP) / UNIT_MAX_HP : UNIT_START_HP;
 export const AIM_PITCH_MIN = -Math.PI / 4;
 export const AIM_PITCH_MAX = (85 * Math.PI) / 180;
 /** The blowtorch climbs more steeply than it digs down. */
@@ -716,6 +721,10 @@ export interface MatchConfig {
   retreatSeconds?: number;
   /** The team may pick which ball to use, until it moves or attacks; absent is off. */
   ballSelect?: boolean;
+  /** Health every ball starts on; absent is `UNIT_START_HP`. */
+  startHp?: number;
+  /** Ammo that differs from each weapon's usual count; `-1` is unlimited. */
+  ammo?: AmmoRules;
   suddenDeathRound: number;
   suddenDeathOneHp: boolean;
   crateIntervalTurns: number;

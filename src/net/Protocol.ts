@@ -1,4 +1,5 @@
 import { MAX_CUSTOM_FORT_SLOTS } from '../sim/editor/FortSlotGraph';
+import { isAmmoRules, isStartHp, type AmmoRules } from '../sim/game/Rules';
 import { PHRASES } from './Phrases';
 import { GAS_CLOUD_TURN_ENDS } from '../sim/game/HazardSystem';
 import { CUSTOM_NATION_RE, MAX_BALL_NAME_LEN, ROSTER } from '../sim/game/Roster';
@@ -106,6 +107,8 @@ export interface RoomConfigPatch {
   turnSeconds?: number;
   retreatSeconds?: number;
   ballSelect?: boolean;
+  startHp?: number;
+  ammo?: AmmoRules;
   suddenDeathRound?: number;
   suddenDeathOneHp?: boolean;
   crateIntervalTurns?: number;
@@ -127,6 +130,8 @@ export interface RoomConfigSummary {
   turnSeconds: number;
   retreatSeconds: number;
   ballSelect: boolean;
+  startHp: number;
+  ammo: AmmoRules;
   suddenDeathRound: number;
   suddenDeathOneHp: boolean;
   crateIntervalTurns: number;
@@ -717,6 +722,14 @@ function parseRoomConfigPatch(
     }
     patch.ballSelect = obj.ballSelect;
   }
+  if (obj.startHp !== undefined) {
+    if (!isStartHp(obj.startHp)) return { ok: false, error: 'Invalid startHp' };
+    patch.startHp = obj.startHp;
+  }
+  if (obj.ammo !== undefined) {
+    if (!isAmmoRules(obj.ammo)) return { ok: false, error: 'Invalid ammo' };
+    patch.ammo = obj.ammo;
+  }
   if (obj.suddenDeathRound !== undefined) {
     if (!isIntInRange(obj.suddenDeathRound, 0, 50)) {
       return { ok: false, error: 'Invalid suddenDeathRound' };
@@ -1149,6 +1162,8 @@ function validateRoomStatePayload(obj: Record<string, unknown>): obj is Record<s
     !isFiniteNumber(cfg.turnSeconds) ||
     !isFiniteNumber(cfg.retreatSeconds) ||
     typeof cfg.ballSelect !== 'boolean' ||
+    !isStartHp(cfg.startHp) ||
+    !isAmmoRules(cfg.ammo) ||
     !isFiniteNumber(cfg.suddenDeathRound) ||
     typeof cfg.suddenDeathOneHp !== 'boolean' ||
     !isFiniteNumber(cfg.crateIntervalTurns) ||
@@ -1246,6 +1261,8 @@ function validateMatchConfig(raw: unknown): raw is MatchConfig {
   }
   if (raw.retreatSeconds !== undefined && !isFiniteNumber(raw.retreatSeconds)) return false;
   if (raw.ballSelect !== undefined && typeof raw.ballSelect !== 'boolean') return false;
+  if (raw.startHp !== undefined && !isStartHp(raw.startHp)) return false;
+  if (raw.ammo !== undefined && !isAmmoRules(raw.ammo)) return false;
   if (raw.gameMode !== undefined && !isGameMode(raw.gameMode)) return false;
   if (raw.stripStyle !== undefined && !isStripStyle(raw.stripStyle)) return false;
   if (raw.fortTemplate !== undefined && !isFortTemplate(raw.fortTemplate)) return false;

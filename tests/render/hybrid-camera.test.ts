@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { EDITOR_RAY_MAX_DIST, HybridCamera } from '../../src/render/HybridCamera';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
+  AIM_PITCH_MAX,
   GRID_X,
   GRID_Z,
   STRIP_SIZE_PRESETS,
@@ -837,6 +838,95 @@ describe('HybridCamera', () => {
     expect(res.fpsActive).toBe(false);
     expect(res.activeUnitOpacity).toBe(1.0);
     expect(cam.fov).toBeCloseTo(44, 1);
+  });
+
+  describe('Free look', () => {
+    function setup(mode: 'tabletop' | 'behind' | 'fps') {
+      const grid = createFlatGrid(14);
+      const engine = new MatchEngine(createTestConfig(), grid);
+      const active = engine.getActiveUnit()!;
+      active.pos = { x: 64, y: 16, z: 64 };
+      active.aimYaw = 0;
+      active.aimPitch = 0;
+      engine.phase = 'ACTING';
+      const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+      const hybrid = new HybridCamera();
+      hybrid.recenter(active.pos);
+      hybrid.setMode(mode);
+      const run = (n = 1) => { for (let i = 0; i < n; i++) hybrid.update(cam, engine, grid, 1 / 60); };
+      const heading = () => { const d = cam.getWorldDirection(new THREE.Vector3()); return { yaw: Math.atan2(d.x, d.z), pitch: Math.asin(d.y) }; };
+      run();
+      hybrid.freeLook = true;
+      return { engine, active, cam, hybrid, run, heading };
+    }
+
+    it.each(['behind', 'fps'] as const)('%s: turns the view, never the aim, and comes back when it ends', (mode) => {
+      const { active, hybrid, run, heading } = setup(mode);
+      const before = heading();
+      hybrid.look(250, 60); // mouse right and down: look right (yaw falls) and lower
+      run();
+      expect(heading().yaw).toBeCloseTo(before.yaw - 1.5, 1);
+      run(120); // and it holds while it is on
+      expect(heading().yaw).toBeCloseTo(before.yaw - 1.5, 1);
+      expect(heading().pitch).toBeLessThan(before.pitch - 0.2);
+      expect([active.aimYaw, active.aimPitch]).toEqual([0, 0]);
+      hybrid.freeLook = false;
+      run(60);
+      expect(heading().yaw).toBeCloseTo(before.yaw, 2);
+      expect(heading().pitch).toBeCloseTo(before.pitch, 2);
+    });
+
+    it('first person: pushing past straight up does not wind up', () => {
+      const { hybrid, run, heading } = setup('fps');
+      for (let i = 0; i < 50; i++) { hybrid.look(0, -100); run(); }
+      const top = heading().pitch;
+      expect(top).toBeGreaterThan(1.3);
+      hybrid.look(0, 50);
+      run();
+      expect(heading().pitch).toBeLessThan(top - 0.25);
+    });
+
+    it.each(['tabletop', 'behind'] as const)('%s: circles the ball, which stays mid-screen, even with a high aim', (mode) => {
+      const { active, cam, hybrid, run } = setup(mode);
+      active.aimPitch = 1.2;
+      run(60);
+      const from = cam.position.clone();
+      for (let i = 0; i < 40; i++) { hybrid.look(8, 2); run(); }
+      const seen = new THREE.Vector3(active.pos.x, active.pos.y, active.pos.z).project(cam);
+      expect(Math.hypot(seen.x, seen.y)).toBeLessThan(0.05);
+      expect(cam.position.distanceTo(from)).toBeGreaterThan(10);
+    });
+
+    it('first person follows the aim all the way to its steepest', () => {
+      const { active, hybrid, run, heading } = setup('fps');
+      hybrid.freeLook = false;
+      active.aimPitch = AIM_PITCH_MAX;
+      run();
+      expect(heading().pitch).toBeCloseTo(AIM_PITCH_MAX, 3);
+    });
+
+    it('behind: never goes to a ball the viewer cannot see', () => {
+      const { engine, active, cam, hybrid, run } = setup('behind');
+      const before = hybrid.getTarget();
+      active.pos = { x: 90, y: 16, z: 30 };
+      vi.spyOn(engine.fog, 'isUnitVisibleToTeam').mockReturnValue(false);
+      run(60);
+      expect(hybrid.getTarget()).toEqual(before);
+      expect(cam.position.distanceTo(new THREE.Vector3(90, 16, 30))).toBeGreaterThan(20);
+    });
+
+    it('a new ball starts out looking along its own aim', () => {
+      const { engine, active, hybrid, run, heading } = setup('behind');
+      hybrid.look(250, 0);
+      run();
+      const next = engine.units.find((u) => u.id !== active.id && u.teamIndex === active.teamIndex) ?? engine.units.find((u) => u.id !== active.id)!;
+      next.pos = { x: 70, y: 16, z: 64 };
+      next.aimYaw = 1;
+      next.aimPitch = 0;
+      engine.activeUnitId = next.id;
+      run();
+      expect(heading().yaw).toBeCloseTo(1, 2);
+    });
   });
 
   describe('Tabletop follow', () => {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isAwaitingTarget, edgePanInput, isFreeTargetCamera } from '../../src/ui/targetPan';
+import { isAwaitingTarget, dragAction, edgePanInput, isFreeTargetCamera } from '../../src/ui/targetPan';
 
 describe('isAwaitingTarget', () => {
   it('is true for picked-target weapons, false for bazooka', () => {
@@ -33,5 +33,26 @@ describe('isFreeTargetCamera', () => {
     expect(isFreeTargetCamera('side')).toBe(true);
     expect(isFreeTargetCamera('behind')).toBe(false);
     expect(isFreeTargetCamera('fps')).toBe(false);
+  });
+});
+
+describe('dragAction', () => {
+  const LEFT = 0, MIDDLE = 1, RIGHT = 2;
+  it('3D: left and right drags both turn the view', () => {
+    expect(dragAction('tabletop', LEFT, false, false)).toBe('orbit');
+    expect(dragAction('tabletop', RIGHT, false, false)).toBe('orbit');
+  });
+  it('3D while a target is being picked: left slides the map, right still turns it', () => {
+    expect(dragAction('tabletop', LEFT, false, true)).toBe('pan');
+    expect(dragAction('tabletop', RIGHT, false, true)).toBe('orbit');
+  });
+  it('middle and Shift drags always slide', () => {
+    expect(dragAction('tabletop', MIDDLE, false, false)).toBe('pan');
+    expect(dragAction('tabletop', LEFT, true, false)).toBe('pan');
+    expect(dragAction('tabletop', RIGHT, true, false)).toBe('pan');
+  });
+  it('Side View cannot turn: left slides', () => {
+    expect(dragAction('side', LEFT, false, false)).toBe('pan');
+    expect(dragAction('side', LEFT, false, true)).toBe('pan');
   });
 });

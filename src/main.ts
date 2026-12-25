@@ -8,6 +8,7 @@ import { fastForwardFactor } from './ui/fastForward';
 import { spendDirectionKeys } from './ui/spentKeys';
 import { JumpTaps, pointingDelta, reelInput, releaseSpentKeys } from './ui/ropeKeys';
 import {
+  dragAction,
   edgePanInput,
   isAwaitingTarget,
   isFreeTargetCamera,
@@ -561,20 +562,54 @@ function bootstrap(): void {
     );
   };
 
-  /** The local human's weapon is waiting for a picked target: the camera roams free, the ball stays put. */
-  const isAwaitingPick = (): boolean => {
+  /** The local human's weapon needs a click on a target before it can be used, in any view. */
+  const isTargetNeeded = (): boolean => {
     const view = session?.view ?? null;
     return (
       view !== null &&
       isHumanActing() &&
       view.activeTool === null &&
-      isFreeTargetCamera(hybridCamera.mode) &&
       isAwaitingTarget(view.selectedWeapon, view.homingTarget)
     );
   };
 
+  /** Waiting for a target in a view that can slide: the camera roams free, the ball stays put. */
+  const isAwaitingPick = (): boolean => isTargetNeeded() && isFreeTargetCamera(hybridCamera.mode);
+
   /** Behind-the-ball and first-person cameras cannot slide, so there the arrows keep aiming. */
   const arrowsAim = (): boolean => hybridCamera.mode === 'behind' || hybridCamera.mode === 'fps';
+
+  /**
+   * Free look hides the pointer, so never while something on screen needs clicking (picking a target included).
+   * Nor while firing from a view that rides the aim, so you see where the shot goes.
+   */
+  const canFreeLook = (): boolean => {
+    const view = session?.view ?? null;
+    return (
+      appMode === 'match' &&
+      view !== null &&
+      view.phase !== 'MATCH_OVER' &&
+      hybridCamera.mode !== 'side' &&
+      !hybridCamera.isChasing &&
+      !paused &&
+      !endOverlay.isOpen() &&
+      !matchHud.isArsenalDrawerOpen() &&
+      !matchHud.isFortBuildTrayOpen() &&
+      fortPlacement === null &&
+      !isTargetNeeded() &&
+      !(arrowsAim() && heldKeys.has('KeyF') && isHumanControlling())
+    );
+  };
+
+  const setFreeLook = (on: boolean): void => {
+    if (on === hybridCamera.freeLook || (on && !canFreeLook())) return;
+    hybridCamera.freeLook = on;
+    dragState.active = false;
+    // where the pointer was says nothing now: no rope aiming or edge scrolling until it moves again
+    pointerOverCanvas = false;
+    if (on) requestPointerLockSafe();
+    else exitPointerLockSafe();
+  };
 
   /** The local player's ball is on the rope, standing or swinging. */
   const isHanging = (view: MatchView): boolean =>
@@ -729,6 +764,7 @@ function bootstrap(): void {
   };
 
   const resetInputState = (): void => {
+    setFreeLook(false);
     heldKeys.clear();
     spentKeys.clear();
     prevOwnTool = null;
@@ -807,8 +843,30 @@ function bootstrap(): void {
     activeCustomMapSize = undefined;
   };
 
-  const isEditorPointerLocked = (): boolean => {
+  const isPointerLocked = (): boolean => {
     return document.pointerLockElement === diorama.canvas;
+  };
+
+  const requestPointerLockSafe = (): void => {
+    try {
+      const lockPromise = diorama.canvas.requestPointerLock?.() as Promise<void> | undefined;
+      if (lockPromise && typeof lockPromise.catch === 'function') {
+        void lockPromise.catch(() => {
+          // Ignore async Pointer Lock rejections (e.g., WrongDocumentError / embedded webviews)
+        });
+      }
+    } catch {
+      // Ignore if Pointer Lock is unavailable
+    }
+  };
+
+  /** Mouse-look movement of one pointer event; none just after locking, when browsers report a jump. */
+  const lookDelta = (e: PointerEvent): { dx: number; dy: number } => {
+    if (performance.now() - pointerLockedAtMs < POINTER_LOCK_SETTLE_MS) return { dx: 0, dy: 0 };
+    return {
+      dx: clamp(e.movementX, -POINTER_LOCK_MAX_DELTA, POINTER_LOCK_MAX_DELTA),
+      dy: clamp(e.movementY, -POINTER_LOCK_MAX_DELTA, POINTER_LOCK_MAX_DELTA),
+    };
   };
 
   const exitPointerLockSafe = (): void => {
@@ -3553,6 +3611,10 @@ function bootstrap(): void {
       }
       hybridCamera.toggleFps();
     },
+    onToggleLook: () => {
+      sound.unlock();
+      setFreeLook(!hybridCamera.freeLook);
+    },
     onSkipTurn: () => {
       sound.unlock();
       if (!session || paused || endOverlay.isOpen() || !isHumanTurn()) return;
@@ -3745,11 +3807,14 @@ function bootstrap(): void {
     openLobbyMode(joinParamCode);
   }
 
-  // Input listeners (Pointer Lock is used exclusively in Level Editor Creative Fly mode; never in matches)
+  // Input listeners (Pointer Lock: the Level Editor's Creative Fly mode, and free look in matches)
   document.addEventListener('pointerlockchange', () => {
-    if (isEditorPointerLocked()) {
+    if (isPointerLocked()) {
       pointerLockedAtMs = performance.now();
+      // The lock arrives late: free look may have been switched off again meanwhile
+      if (appMode !== 'editor' && !hybridCamera.freeLook) exitPointerLockSafe();
     } else {
+      setFreeLook(false); // Esc, or the window lost focus
       commitActiveEditorStroke();
       wSprintActive = false;
     }
@@ -3785,21 +3850,8 @@ function bootstrap(): void {
 
       if (editorCreativeFly) {
         // First click acquiring Pointer Lock MUST NOT break or place a block
-        if (!isEditorPointerLocked()) {
-          if (e.button === 0) {
-            try {
-              const lockPromise = diorama.canvas.requestPointerLock?.() as
-                | Promise<void>
-                | undefined;
-              if (lockPromise && typeof lockPromise.catch === 'function') {
-                void lockPromise.catch(() => {
-                  // Ignore async Pointer Lock rejections (e.g., WrongDocumentError / embedded webviews)
-                });
-              }
-            } catch {
-              // Ignore if Pointer Lock is unavailable
-            }
-          }
+        if (!isPointerLocked()) {
+          if (e.button === 0) requestPointerLockSafe();
           return;
         }
 
@@ -3892,6 +3944,7 @@ function bootstrap(): void {
     if (e.button === 2 && view.isCharging && isHumanControlling()) {
       cancelActiveCharge();
     }
+    if (hybridCamera.freeLook) return; // no pointer to click with
 
     dragState.active = true;
     dragState.pointerId = e.pointerId;
@@ -3925,12 +3978,9 @@ function bootstrap(): void {
 
     if (appMode === 'editor' && editorSession) {
       if (editorCreativeFly) {
-        if (isEditorPointerLocked()) {
-          if (performance.now() - pointerLockedAtMs >= POINTER_LOCK_SETTLE_MS) {
-            const dx = clamp(e.movementX, -POINTER_LOCK_MAX_DELTA, POINTER_LOCK_MAX_DELTA);
-            const dy = clamp(e.movementY, -POINTER_LOCK_MAX_DELTA, POINTER_LOCK_MAX_DELTA);
-            hybridCamera.lookEditorFly(dx, dy);
-          }
+        if (isPointerLocked()) {
+          const { dx, dy } = lookDelta(e);
+          hybridCamera.lookEditorFly(dx, dy);
         }
         return;
       }
@@ -3989,6 +4039,12 @@ function bootstrap(): void {
 
     const view = session?.view ?? null;
     if (!session || !view || paused || endOverlay.isOpen()) return;
+
+    if (hybridCamera.freeLook) {
+      const { dx, dy } = lookDelta(e);
+      hybridCamera.look(dx, dy);
+      return;
+    }
 
     const placementMode = getPlacementMode();
     if (fortPlacement !== null && isHumanActing()) {
@@ -4050,22 +4106,14 @@ function bootstrap(): void {
       return;
     }
 
-    // Tabletop Orbit mode
-    if (dragState.button === 1 || dragState.shift || e.shiftKey) {
-      hybridCamera.pan(dx, dy);
-    } else if (dragState.button === 2) {
+    // Tabletop and Side View. While a spot is being picked a drag this short is still a click
+    const picking = fortPlacement !== null || isAwaitingPick();
+    if (picking && dragState.button === 0 && dragState.totalDist <= PLACEMENT_CLICK_DRAG_PX) return;
+    const shift = dragState.shift || e.shiftKey;
+    if (dragAction(hybridCamera.mode, dragState.button, shift, picking) === 'orbit') {
       hybridCamera.orbit(dx, dy);
-    } else if (dragState.button === 0) {
-      if (
-        (placementMode === null && fortPlacement === null) ||
-        (placementMode !== 'airstrike' &&
-          placementMode !== 'napalm_strike' &&
-          placementMode !== 'super_strike' &&
-          dragState.totalDist > PLACEMENT_CLICK_DRAG_PX)
-      ) {
-        // Left-drag slides the view; it snaps back once the ball moves
-        hybridCamera.pan(dx, dy);
-      }
+    } else {
+      hybridCamera.pan(dx, dy);
     }
   });
 
@@ -4392,7 +4440,7 @@ function bootstrap(): void {
             editorXrayEnabled,
             editorHoverHit?.point ?? null,
             editorCreativeFly,
-            isEditorPointerLocked(),
+            isPointerLocked(),
             editorFastFly,
           );
         }
@@ -4478,7 +4526,9 @@ function bootstrap(): void {
 
     // Handle Escape: cancel Fort placement -> close Fort Build Tray -> close Arsenal drawer -> cancel active charge -> toggle pause menu (NEVER detaches Jetpack)
     if (e.code === 'Escape' && !e.repeat) {
-      if (fortPlacement !== null) {
+      if (hybridCamera.freeLook) {
+        setFreeLook(false);
+      } else if (fortPlacement !== null) {
         clearFortPlacement();
       } else if (matchHud.closePhrases()) {
         // the list is shut: nothing else
@@ -4514,6 +4564,10 @@ function bootstrap(): void {
     }
 
     // Camera controls
+    if (e.code === 'KeyZ') {
+      setFreeLook(!hybridCamera.freeLook);
+      return;
+    }
     if (e.code === 'KeyC') {
       if (isTabletopForced(view)) {
         hybridCamera.setMode('tabletop');
@@ -4783,7 +4837,7 @@ function bootstrap(): void {
       const has = (...c: string[]): number => (c.some((k) => heldKeys.has(k)) ? 1 : 0);
       let panFwd = has('KeyW', 'ArrowUp') - has('KeyS', 'ArrowDown');
       let panRight = has('KeyD', 'ArrowRight') - has('KeyA', 'ArrowLeft');
-      if (pointerOverCanvas && lastPointerClient) {
+      if (pointerOverCanvas && lastPointerClient && !dragState.active) {
         const r = diorama.canvas.getBoundingClientRect();
         const edge = edgePanInput(
           lastPointerClient.x - r.left,
@@ -4833,6 +4887,7 @@ function bootstrap(): void {
       view.selectedWeapon === 'rope' &&
       isHumanActing() &&
       !pointingPaused &&
+      !hybridCamera.freeLook &&
       !dragState.active &&
       pointerOverCanvas &&
       lastPointerClient
@@ -5026,6 +5081,7 @@ function bootstrap(): void {
         diorama.fogTexture.update(fogGrid, frameDt);
       }
 
+      if (!canFreeLook()) setFreeLook(false);
       hybridCamera.setFreeTarget(isAwaitingPick());
       if (hybridCamera.mode === 'side') {
         hybridCamera.setSideInset(matchHud.leftPanelShare());
@@ -5270,6 +5326,7 @@ function bootstrap(): void {
         fpsTargetDistance,
         getCurrentBridgeShape(),
         getCurrentNetStatus(),
+        hybridCamera.freeLook,
       );
       const viewW = diorama.canvas.clientWidth || window.innerWidth || 1;
       const viewH = diorama.canvas.clientHeight || window.innerHeight || 1;
@@ -5301,7 +5358,7 @@ function bootstrap(): void {
         });
       }
     } else if (appMode === 'editor' && editorSession !== null) {
-      const pointerLocked = isEditorPointerLocked();
+      const pointerLocked = isPointerLocked();
       const fastFlyActive = editorFastFly || wSprintActive;
 
       if (editorCreativeFly) {

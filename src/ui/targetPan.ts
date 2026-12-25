@@ -39,6 +39,20 @@ export function edgePanInput(
   return { forward, right };
 }
 
+/**
+ * What a drag does in the Tabletop and Side View cameras. 3D: turns the view around the ball, but left-drag
+ * slides the map while a target is being picked. Middle and Shift drags always slide; Side View cannot turn.
+ */
+export function dragAction(
+  mode: 'tabletop' | 'side',
+  button: number,
+  shift: boolean,
+  picking: boolean,
+): 'orbit' | 'pan' {
+  if (button === 1 || shift) return 'pan';
+  return button === 2 || (mode === 'tabletop' && !picking) ? 'orbit' : 'pan';
+}
+
 /** Only these cameras can roam free; behind and FPS stay glued to the ball. */
 export function isFreeTargetCamera(mode: 'tabletop' | 'behind' | 'fps' | 'side'): boolean {
   return mode === 'tabletop' || mode === 'side';

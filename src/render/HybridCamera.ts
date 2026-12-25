@@ -31,6 +31,8 @@ const MIN_PITCH = 0.18;
 const MAX_PITCH = 1.38;
 const SIGHT_PITCH_STEP = 0.1;
 const SIGHT_BALL_TOP = 1.0;
+const LOOK_PITCH_LIMIT = 1.5; // past the steepest aim (85°), short of straight up
+const LOOK_EASE_RATE = 12;
 
 /**
  * Smallest extra pitch (steps of SIGHT_PITCH_STEP, up to MAX_PITCH) at which the ball's own orbit eye
@@ -152,10 +154,12 @@ export interface OrbitView {
  * 4. Automatic Action Follow-Cam during RESOLVING / CRATE_DROP with explosion hold & trauma shake
  * 5. Side View ('side', via setSideBoard): square in front of a strip, the only mode while the strip is the board
  *
- * Strictly avoids Pointer Lock.
+ * Free look (main.ts locks the pointer) turns any 3D view with the bare mouse and never touches the aim.
  */
 export class HybridCamera {
   mode: CameraMode = 'tabletop';
+  /** The mouse turns the view with no button held. */
+  freeLook = false;
 
   private lastNonFpsMode: 'tabletop' | 'behind' = 'tabletop';
   private fpsFov = FPS_DEFAULT_FOV;
@@ -194,6 +198,11 @@ export class HybridCamera {
 
   private behindDist = BEHIND_ARM_DIST;
   private wasBehindMode = false;
+  /** Free look in the behind and first-person views: how far the view is turned from the aim. */
+  private lookYaw = 0;
+  private lookPitch = 0;
+  private lookAhead = 1; // behind view: 1 looks ahead along the aim, 0 at the ball (free look)
+  private viewRidesAim = false; // the last frame was drawn from one of those two views
   private wasHussarChase = false;
   private chaseEyePos: Vec3 = { x: 0, y: 0, z: 0 };
 
@@ -493,13 +502,40 @@ export class HybridCamera {
    * Orbit camera yaw & pitch using pointer drag pixel deltas (no Pointer Lock).
    */
   orbit(dx: number, dy: number): void {
-    if (this.mode === 'side') return;
+    if (this.mode === 'side' || this.wasHussarChase) return; // the chase view would hide the turn until it lands
     this.yaw = wrapAngle(this.yaw - dx * ORBIT_SENSITIVITY);
     if (dy !== 0) {
       // fold the sight lift in so a vertical drag moves the view you see, not the hidden base pitch
       this.pitch = clamp(Math.min(MAX_PITCH, this.pitch + this.sightLift) + dy * ORBIT_SENSITIVITY, MIN_PITCH, MAX_PITCH);
       this.sightLift = 0;
     }
+  }
+
+  /** Free look by pointer deltas: circles the ball, or turns the behind and first-person views off the aim. */
+  look(dx: number, dy: number): void {
+    if (!this.viewRidesAim) {
+      this.orbit(dx, dy);
+      return;
+    }
+    this.lookYaw = wrapAngle(this.lookYaw - dx * ORBIT_SENSITIVITY);
+    this.lookPitch -= dy * ORBIT_SENSITIVITY;
+  }
+
+  /** The view is riding a flying hussar, which steers it. */
+  get isChasing(): boolean {
+    return this.wasHussarChase;
+  }
+
+  /** Behind and first-person views, each frame: once free look is off, the view eases back to the aim. */
+  private easeLook(dt: number): void {
+    this.viewRidesAim = true;
+    const keep = Math.exp(-LOOK_EASE_RATE * dt);
+    if (!this.freeLook) {
+      this.lookYaw *= keep;
+      this.lookPitch *= keep;
+    }
+    const ahead = this.freeLook ? 0 : 1;
+    this.lookAhead = ahead + (this.lookAhead - ahead) * keep;
   }
 
   /**
@@ -692,6 +728,7 @@ export class HybridCamera {
     this.shakeClock += safeDt;
     const heldSightBlocked = this.sightBlocked; // only the Tabletop orbit branch below sets it again
     this.sightBlocked = false;
+    this.viewRidesAim = false;
 
     // Auto-sync dynamic board bounds from grid if caller hasn't resized explicitly yet
     if (
@@ -744,6 +781,7 @@ export class HybridCamera {
       if (enteredTurnIntro || activeUnitChanged) {
         this.userControlledThisTurn = false;
         this.lastActiveUnitId = engine.activeUnitId;
+        this.lookYaw = this.lookPitch = 0;
       }
       this.lastPhase = engine.phase;
 
@@ -963,10 +1001,14 @@ export class HybridCamera {
       const eyeY = active.pos.y + FPS_EYE_OFFSET_Y + shakeOffsetY * 0.15;
       const eyeZ = active.pos.z + shakeOffsetZ * 0.15;
 
-      const cosAim = Math.cos(active.aimPitch);
-      const lookX = eyeX + Math.sin(active.aimYaw) * cosAim * 24;
-      const lookY = eyeY + Math.sin(active.aimPitch) * 24;
-      const lookZ = eyeZ + Math.cos(active.aimYaw) * cosAim * 24;
+      this.easeLook(safeDt);
+      const viewYaw = active.aimYaw + this.lookYaw;
+      const viewPitch = clamp(active.aimPitch + this.lookPitch, -LOOK_PITCH_LIMIT, LOOK_PITCH_LIMIT);
+      this.lookPitch = viewPitch - active.aimPitch; // pushing past straight up does not wind up
+      const cosAim = Math.cos(viewPitch);
+      const lookX = eyeX + Math.sin(viewYaw) * cosAim * 24;
+      const lookY = eyeY + Math.sin(viewPitch) * 24;
+      const lookZ = eyeZ + Math.cos(viewYaw) * cosAim * 24;
 
       camera.position.set(eyeX, eyeY, eyeZ);
       camera.lookAt(lookX, lookY, lookZ);
@@ -982,20 +1024,30 @@ export class HybridCamera {
 
     this.applyCameraFov(camera, DEFAULT_FOV);
 
-    // 4. Behind-the-Ball Aim mode
-    if (this.mode === 'behind' && active && active.alive) {
+    const activeVisibleToViewer =
+      engine !== null &&
+      active !== null &&
+      active.alive &&
+      engine.fog.isUnitVisibleToTeam(viewerTeam, active);
+
+    // 4. Behind-the-Ball Aim mode (never behind a ball hidden in fog: that would show where it is)
+    if (this.mode === 'behind' && active && activeVisibleToViewer) {
       const pivot: Vec3 = {
         x: active.pos.x,
         y: active.pos.y + 1.5,
         z: active.pos.z,
       };
 
-      const elev = clamp(0.24 - active.aimPitch * 0.22, 0.08, 0.52);
+      this.easeLook(safeDt);
+      const viewYaw = active.aimYaw + this.lookYaw;
+      const aimElev = clamp(0.24 - active.aimPitch * 0.22, 0.08, 0.52);
+      const elev = clamp(aimElev - this.lookPitch, 0.08, LOOK_PITCH_LIMIT);
+      this.lookPitch = aimElev - elev; // no wind-up past the limits
       const cosE = Math.cos(elev);
       const armDir: Vec3 = {
-        x: -Math.sin(active.aimYaw) * cosE,
+        x: -Math.sin(viewYaw) * cosE,
         y: Math.sin(elev),
-        z: -Math.cos(active.aimYaw) * cosE,
+        z: -Math.cos(viewYaw) * cosE,
       };
 
       const hit = raycastVoxels(grid, pivot, armDir, BEHIND_ARM_DIST);
@@ -1016,10 +1068,11 @@ export class HybridCamera {
       const camY = pivot.y + armDir.y * this.behindDist + shakeOffsetY;
       const camZ = pivot.z + armDir.z * this.behindDist + shakeOffsetZ;
 
+      const ahead = 14 * this.lookAhead;
       const cosAim = Math.cos(active.aimPitch);
-      const lookX = pivot.x + Math.sin(active.aimYaw) * cosAim * 14;
-      const lookY = pivot.y + Math.sin(active.aimPitch) * 14;
-      const lookZ = pivot.z + Math.cos(active.aimYaw) * cosAim * 14;
+      const lookX = pivot.x + Math.sin(viewYaw) * cosAim * ahead;
+      const lookY = active.pos.y + (1.5 + Math.sin(active.aimPitch) * 14) * this.lookAhead;
+      const lookZ = pivot.z + Math.cos(viewYaw) * cosAim * ahead;
 
       camera.position.set(camX, camY, camZ);
       camera.lookAt(lookX, lookY, lookZ);
@@ -1038,12 +1091,6 @@ export class HybridCamera {
     this.wasBehindMode = false;
 
     // 5. Tabletop Orbit mode (default, and fallback during CPU turns / TURN_INTRO when FPS is selected)
-    const activeVisibleToViewer =
-      engine !== null &&
-      active !== null &&
-      active.alive &&
-      engine.fog.isUnitVisibleToTeam(viewerTeam, active);
-
     if (activeVisibleToViewer && active && !this.userControlledThisTurn) {
       const blend = 1 - Math.exp(-5.5 * safeDt);
       this.target.x += (active.pos.x - this.target.x) * blend;
@@ -1064,7 +1111,7 @@ export class HybridCamera {
       }
     }
     if (engine === null) this.sightLift = 0; // editor: no match, so no sight lift to ease out
-    const sightRate = want > this.sightLift ? 12 : 4;
+    const sightRate = want > this.sightLift ? 8 : 4; // faster lurches while you turn the view
     this.sightLift += (want - this.sightLift) * (1 - Math.exp(-sightRate * safeDt));
 
     this.applyOrbitTransform(camera, grid, shakeOffsetX, shakeOffsetY, shakeOffsetZ, safeDt);

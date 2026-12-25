@@ -21,7 +21,7 @@ import { QUICK_BAR_WEAPONS, WEAPON_CATEGORIES, WEAPON_ORDER, WEAPONS } from '../
 import { HpCountdown, pendingTint } from './hpCountdown';
 import { TeamPanel } from './TeamPanel';
 import { FirstHints } from './FirstHints';
-import { isTabletopForcedWeapon } from './targetPan';
+import { isAwaitingTarget, isFreeTargetCamera, isTabletopForcedWeapon } from './targetPan';
 
 export interface MatchHudNetStatus {
   roomCode: string;
@@ -40,6 +40,7 @@ export interface MatchHudCallbacks {
   onSelectWeapon: (w: WeaponId) => void;
   onToggleCamera: () => void;
   onToggleFps?: () => void;
+  onToggleLook?: () => void;
   onSkipTurn: () => void;
   onOpenPause: () => void;
   onToggleMute: () => void;
@@ -106,7 +107,9 @@ const CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['Space', 'Hop / jump'],
   ['Space ×2', 'Backflip'],
   ['Hold Space', 'Speed up CPU turn'],
-  ['Arrows / drag', 'Look around'],
+  ['Drag', 'Turn camera'],
+  ['Z', 'Free look'],
+  ['Arrows', 'Slide view'],
   ['I J K L', 'Aim'],
   ['F', 'Hold to fire'],
   ['9', 'Rope'],
@@ -348,6 +351,7 @@ export class MatchHud {
   private arsenalToggle!: ActionButton;
   private camAction!: ActionButton;
   private fpsAction!: ActionButton;
+  private lookAction!: ActionButton;
   private skipBtn!: HTMLButtonElement;
   private muteAction!: ActionButton;
   private pauseBtn!: HTMLButtonElement;
@@ -583,7 +587,7 @@ export class MatchHud {
     this.fpsHintEl = el(
       'div',
       'fps-hint hud-outline',
-      'Drag or [Arrows] aim · [Wheel] zoom · [F] hold to fire · [V] exit FPS',
+      'Drag or [Arrows] aim · [Z] look around · [Wheel] zoom · [F] hold to fire · [V] exit FPS',
     );
 
     this.fpsReticleEl.appendChild(ring);
@@ -908,6 +912,10 @@ export class MatchHud {
     });
     this.fpsAction.btn.title = 'First-person aim [V]';
 
+    this.lookAction = this.makeAction('👁', '', 'Z', 'hud-icon-btn', () => this.callbacks.onToggleLook?.());
+    this.lookAction.btn.title = 'Free look: the mouse turns the view [Z]';
+    this.lookAction.btn.setAttribute('aria-label', 'Free look');
+
     this.muteAction = this.makeAction('🔊', '', null, 'hud-icon-btn', () =>
       this.callbacks.onToggleMute(),
     );
@@ -919,6 +927,7 @@ export class MatchHud {
 
     row.appendChild(this.camAction.btn);
     row.appendChild(this.fpsAction.btn);
+    row.appendChild(this.lookAction.btn);
     row.appendChild(this.muteAction.btn);
     row.appendChild(this.pauseBtn);
     return row;
@@ -1092,6 +1101,7 @@ export class MatchHud {
     fpsTargetDistance: number | null = null,
     bridgeShape: BridgeShape = 'flat',
     netStatus: MatchHudNetStatus | null = null,
+    freeLook = false,
   ): void {
     const activeTeam = engine.teams[engine.activeTeamIndex] ?? null;
     const activeUnit = engine.getActiveUnit();
@@ -1365,7 +1375,14 @@ export class MatchHud {
         } else if (engine.selectedWeapon === 'bomb_500kg') {
           promptText = '500KG BOMB · Click to call in strike';
         }
+        if (isFreeTargetCamera(camMode) && isAwaitingTarget(engine.selectedWeapon, engine.homingTarget)) {
+          promptText += ' · Drag to pan';
+        }
       }
+    }
+    if (freeLook) {
+      // first, and even on another team's turn: the pointer is hidden, so say how to get it back
+      promptText = `FREE LOOK · [Z] stop${promptText ? ` · ${promptText}` : ''}`;
     }
     if (promptText) {
       this.airstrikePromptEl.textContent = promptText;
@@ -1646,7 +1663,7 @@ export class MatchHud {
 
     // Center FPS Aim reticle overlay
     const showFpsReticle =
-      fpsActive && localControlsTurn && engine.phase === 'ACTING' && activeUnit !== null;
+      fpsActive && !freeLook && localControlsTurn && engine.phase === 'ACTING' && activeUnit !== null;
     this.fpsReticleEl.style.display = showFpsReticle ? 'flex' : 'none';
     if (showFpsReticle && activeUnit) {
       const pitchDeg = Math.round((activeUnit.aimPitch * 180) / Math.PI);
@@ -1673,6 +1690,8 @@ export class MatchHud {
     const noCamButtons = camMode === 'side' ? 'none' : '';
     this.camAction.btn.style.display = noCamButtons;
     this.fpsAction.btn.style.display = noCamButtons;
+    this.lookAction.btn.style.display = noCamButtons;
+    this.lookAction.btn.classList.toggle('active', freeLook);
     this.camAction.label.textContent =
       camMode === 'fps' ? 'FPS' : camMode === 'behind' ? 'Behind' : 'Tabletop';
     this.fpsAction.btn.classList.toggle('active', camMode === 'fps');

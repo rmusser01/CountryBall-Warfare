@@ -325,6 +325,28 @@ describe('LobbyOverlay', () => {
     setHiddenCustomFlags([]);
   });
 
+  it('lists an unseated watcher as watching, and they do not hold up Start', () => {
+    const parent = new FakeElement('div');
+    const lobby = new LobbyOverlay(parent as unknown as HTMLElement, makeCallbacks());
+    lobby.show();
+    const base = makeRoomState();
+    const host = base.players[0];
+    const watcher = { ...host, playerId: 'w1', name: 'Nosy', teamIndex: null, isHost: false, ready: false, watching: true };
+    lobby.syncRoomState(
+      {
+        ...base,
+        hostPlayerId: host.playerId,
+        teamSlots: base.teamSlots.map((slot, i) =>
+          i === host.teamIndex ? slot : { ...slot, kind: 'cpu' as const, playerId: null },
+        ),
+        players: [host, watcher],
+      },
+      host.playerId,
+    );
+    expect(parent.textContent).toContain('Nosy (watching)');
+    expect(parent.find((el) => el.getAttribute('data-testid') === 'lobby-start-btn')!.disabled).toBe(false);
+  });
+
   it('offers to watch a match that has already started', () => {
     const onWatch = vi.fn();
     const parent = new FakeElement('div');

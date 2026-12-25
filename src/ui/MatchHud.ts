@@ -546,7 +546,7 @@ export class MatchHud {
     controlsWrap.appendChild(this.controlsToggleBtn);
     controlsWrap.appendChild(this.controlsLegendEl);
 
-    this.netPillEl = el('div', 'hud-net-pill');
+    this.netPillEl = el('div', 'hud-net-pill hud-interactive'); // hover lists the watchers
     this.netPillEl.style.display = 'none';
     this.netBannerEl = el('div', 'hud-net-banner');
     this.netBannerEl.style.display = 'none';
@@ -1182,9 +1182,11 @@ export class MatchHud {
       this.turnBannerName.textContent = isActiveHiddenByFog ? activeTeam.name : unitLabel;
       this.turnBannerSub.textContent = isCpuTurn
         ? `${activeTeam.name} · CPU turn${netStatus ? '' : ' · hold Space to speed up'}`
-        : isRemoteHumanTurn
-          ? `${activeTeam.name} · Opponent's turn`
-          : `${activeTeam.name} · Your turn!`;
+        : netStatus?.watching
+          ? `${activeTeam.name} · Turn`
+          : isRemoteHumanTurn
+            ? `${activeTeam.name} · Opponent's turn`
+            : `${activeTeam.name} · Your turn!`;
       this.turnBannerSub.style.backgroundColor = teamColor;
     } else {
       this.turnBannerEl.style.display = 'none';

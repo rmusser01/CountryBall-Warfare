@@ -1,4 +1,6 @@
 import { loadPracticeSeed } from '../storage/PracticeSeed';
+import { UNIT_START_HP } from '../sim/game/Types';
+import { GUN_GAME_HINT, GUN_GAME_HP } from '../sim/game/GunGame';
 import { practiceConfig } from '../sim/game/Practice';
 import { withAppBasePath } from '../net/LibraryApi';
 import type { AmmoRules } from '../sim/game/Rules';
@@ -305,10 +307,13 @@ export class SetupOverlay {
   private turnSeconds = 45;
   private retreatSeconds = 5;
   private ballSelect = true;
+  private gunGame = false;
   private startHp = 100;
   private ammo: AmmoRules = {};
   private rulesControl!: RulesControl;
   private readonly ballSelectButtons = new Map<boolean, HTMLButtonElement>();
+  private readonly gunGameButtons = new Map<boolean, HTMLButtonElement>();
+  private gunGameFieldEl!: HTMLDivElement;
   private suddenDeathRound = 10;
   private suddenDeathOneHp = false;
   private fogOfWar = true;
@@ -408,6 +413,7 @@ export class SetupOverlay {
         turnSeconds: this.turnSeconds,
         retreatSeconds: this.retreatSeconds,
         ballSelect: this.ballSelect,
+        gunGame: this.gunGame,
         startHp: this.startHp,
         ammo: this.ammo,
         suddenDeathRound: this.suddenDeathRound,
@@ -437,6 +443,7 @@ export class SetupOverlay {
     this.turnSeconds = c.turnSeconds ?? this.turnSeconds;
     this.retreatSeconds = c.retreatSeconds ?? this.retreatSeconds;
     this.ballSelect = c.ballSelect ?? this.ballSelect;
+    this.gunGame = c.gunGame ?? this.gunGame;
     this.startHp = c.startHp ?? this.startHp;
     this.ammo = c.ammo ?? this.ammo;
     this.suddenDeathRound = c.suddenDeathRound ?? this.suddenDeathRound;
@@ -1177,6 +1184,33 @@ export class SetupOverlay {
     ballField.appendChild(ballLabel);
     ballField.appendChild(ballGroup);
 
+    const gunField = document.createElement('div');
+    gunField.className = 'setup-field';
+    this.gunGameFieldEl = gunField;
+    const gunLabel = document.createElement('span');
+    gunLabel.className = 'setup-label';
+    gunLabel.textContent = 'Gun game';
+    gunLabel.title = GUN_GAME_HINT;
+    const gunGroup = document.createElement('div');
+    gunGroup.className = 'pill-group';
+    for (const on of [false, true]) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.textContent = on ? 'On' : 'Off';
+      btn.dataset.gunGame = on ? 'on' : 'off';
+      btn.title = GUN_GAME_HINT;
+      btn.addEventListener('click', (e) => {
+        blurTarget(e);
+        if (this.gunGame !== on) this.setGunGame(on);
+        this.syncMapAndRulesDom();
+      });
+      this.gunGameButtons.set(on, btn);
+      gunGroup.appendChild(btn);
+    }
+    gunField.appendChild(gunLabel);
+    gunField.appendChild(gunGroup);
+
     const sdField = document.createElement('div');
     sdField.className = 'setup-field';
     const sdLabel = document.createElement('span');
@@ -1206,6 +1240,7 @@ export class SetupOverlay {
     rulesRow.appendChild(timerField);
     rulesRow.appendChild(retreatField);
     rulesRow.appendChild(ballField);
+    rulesRow.appendChild(gunField);
     rulesRow.appendChild(sdField);
     section.appendChild(rulesRow);
 
@@ -1648,6 +1683,13 @@ export class SetupOverlay {
     }
   }
 
+  /** Gun game is played on less health, so turning it on and off moves the health with it. */
+  private setGunGame(on: boolean): void {
+    this.gunGame = on;
+    if (on) this.startHp = GUN_GAME_HP;
+    else if (this.startHp === GUN_GAME_HP) this.startHp = UNIT_START_HP;
+  }
+
   private syncMapAndRulesDom(): void {
     const selected = this.getSelectedCustomMap();
     const isCustom = selected !== null;
@@ -1662,6 +1704,8 @@ export class SetupOverlay {
     }
     this.presetFieldEl.style.display = isForts || isSide ? 'none' : '';
     this.fortTemplateFieldEl.style.display = isForts ? '' : 'none';
+    this.gunGameFieldEl.style.display = isForts ? 'none' : '';
+    if (isForts && this.gunGame) this.setGunGame(false);
     this.stripStyleFieldEl.style.display = isSide ? '' : 'none';
     this.fortsCustomMapNoteEl.style.display = isForts && !isFortCustom ? 'block' : 'none';
     for (const [id, btn] of this.stripStyleButtons) {
@@ -1714,6 +1758,9 @@ export class SetupOverlay {
     this.rulesControl.set({ startHp: this.startHp, ammo: this.ammo });
     for (const [on, btn] of this.ballSelectButtons) {
       btn.classList.toggle('active', on === this.ballSelect);
+    }
+    for (const [on, btn] of this.gunGameButtons) {
+      btn.classList.toggle('active', on === this.gunGame);
     }
     for (const [sec, btn] of this.timerButtons) {
       btn.classList.toggle('active', sec === this.turnSeconds);
@@ -2486,6 +2533,7 @@ export class SetupOverlay {
       turnSeconds: this.turnSeconds,
       retreatSeconds: this.retreatSeconds,
       ballSelect: this.ballSelect,
+      gunGame: this.gunGame,
       startHp: this.startHp,
       ammo: { ...this.ammo },
       suddenDeathRound: this.suddenDeathRound,

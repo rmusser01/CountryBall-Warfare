@@ -9,6 +9,9 @@ const GUN_TOOLS: readonly WeaponId[] = ['blowtorch', 'drill', 'jetpack', 'rope',
 /** Health the setup screens offer with gun game: two good hits beat a ball. */
 export const GUN_GAME_HP = 50;
 
+export const GUN_GAME_HINT =
+  'Beat a ball to move up a weapon. Beaten balls come back. Win with a ball beaten by the bat.';
+
 export function gunAmmo(step: number, usual: Record<WeaponId, number>): Record<WeaponId, number> {
   const ammo = {} as Record<WeaponId, number>;
   for (const id of Object.keys(usual) as WeaponId[]) ammo[id] = GUN_TOOLS.includes(id) ? usual[id] : 0;

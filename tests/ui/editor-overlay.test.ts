@@ -192,9 +192,18 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     expect(cbs.onSelectMaterial).toHaveBeenCalledWith(VoxelMaterial.ROCK);
 
     const radiusSlider = findAll(root, (e) => e.className.includes('editor-radius-slider'))[0];
-    radiusSlider.value = '7';
+    // Size is blocks across (radius * 2): 1..20, default radius 3 = 6 blocks
+    expect([radiusSlider.min, radiusSlider.max, radiusSlider.value]).toEqual(['1', '20', '6']);
+    const readout = findAll(root, (e) => e.className === 'editor-slider-value')[0];
+    expect(readout.textContent).toBe('6 blocks');
+    radiusSlider.value = '8';
     radiusSlider.dispatch('input');
-    expect(cbs.onRadiusChange).toHaveBeenCalledWith(7);
+    expect(cbs.onRadiusChange).toHaveBeenCalledWith(4);
+    expect(readout.textContent).toBe('8 blocks');
+    session.radius = 0.5;
+    overlay.sync(session, true, { x: 32.4, y: 11.8, z: 48.1 });
+    expect(radiusSlider.value).toBe('1');
+    expect(readout.textContent).toBe('1 block');
     radiusSlider.dispatch('change');
     expect(radiusSlider.blurCount).toBeGreaterThan(0);
 
@@ -317,7 +326,7 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     overlay.sync(session, false, { x: 64, y: 14, z: 64 }, true, true, true);
     expect(crosshair.style.display).toBe('block');
     expect(flyPrompt.style.display).toBe('none');
-    expect(hotbar.textContent).toContain('1×1');
+    expect(hotbar.textContent).toContain('1 block');
     expect(hotbar.textContent).toContain('2.2×');
 
     const hotbarSlots = findAll(root, (e) => Boolean(e.dataset.hotbarMaterial));

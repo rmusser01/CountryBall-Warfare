@@ -407,9 +407,19 @@ export class EditorSession {
     return this.strokeActive && this.strokeStartGrid ? this.strokeStartGrid : this.grid;
   }
 
+  /** Size is `radius * 2` blocks across; at Size 1 the tools work on single blocks. */
+  get singleBlock(): boolean {
+    return this.radius <= 0.5;
+  }
+
   /** Where a dab lands for a raycast hit (Add/Carve offsets, Raise on the column top). */
   brushCenter(point: Vec3, normal: Vec3): Vec3 {
     const r = this.radius;
+    const t = this.tool;
+    if (this.singleBlock && (t === 'add' || t === 'carve')) return point; // the single-block path wants the surface
+    if ((this.shape === 'cube' && (t === 'add' || t === 'carve')) || (t === 'paint' && (this.shape === 'cube' || this.singleBlock))) {
+      return this.cubeCenter(point, normal);
+    }
     if (this.tool === 'add') {
       return {
         x: point.x + normal.x * 0.45 * r,
@@ -428,6 +438,22 @@ export class EditorSession {
       return { x: point.x, y: this.grid.getSurfaceY(point.x, point.z) + 1, z: point.z };
     }
     return point;
+  }
+
+  /**
+   * Centre of a cube of exactly Size blocks a side, lined up with the grid: flush on the clicked
+   * face for Add, straight into it for Carve and Paint.
+   */
+  private cubeCenter(point: Vec3, normal: Vec3): Vec3 {
+    const n = Math.max(1, Math.round(this.radius * 2));
+    const out = this.tool === 'add' ? 1 : -1;
+    const axis = (p: number, nrm: number): number => {
+      const anchor = Math.floor(p + nrm * 0.5 * out);
+      const dir = Math.round(nrm) * out;
+      const min = dir > 0 ? anchor : dir < 0 ? anchor - n + 1 : anchor - Math.floor((n - 1) / 2);
+      return min + n / 2;
+    };
+    return { x: axis(point.x, normal.x), y: axis(point.y, normal.y), z: axis(point.z, normal.z) };
   }
 
   /** Starts a new brush stroke delta accumulator, optionally locking a `flatten` target Y. */
@@ -485,7 +511,7 @@ export class EditorSession {
       this.beginStroke();
     }
 
-    if (this.radius <= 0 && (this.tool === 'add' || this.tool === 'carve')) {
+    if (this.singleBlock && (this.tool === 'add' || this.tool === 'carve')) {
       if (this.tool === 'add') {
         const gx = Math.floor(hitPoint.x + hitNormal.x * 0.5);
         const gy = Math.floor(hitPoint.y + hitNormal.y * 0.5);
@@ -520,7 +546,8 @@ export class EditorSession {
         tool: this.tool,
         shape: this.shape,
         material: this.material,
-        radius: Math.max(1, this.radius),
+        // Add, Carve and Paint honour small sizes; tunnel, raise and flatten need a footprint
+        radius: Math.max(this.tool === 'add' || this.tool === 'carve' || this.tool === 'paint' ? 0.5 : 1, this.radius),
         center: hitPoint,
         hitNormal,
         cameraDir,

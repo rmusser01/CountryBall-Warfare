@@ -1307,7 +1307,7 @@ function bootstrap(): void {
 
   const raycastEditorCenter = (): PlacementRayHit | null => {
     if (!editorSession) return null;
-    const maxDist = editorSession.radius <= 0 ? CREATIVE_BLOCK_REACH : CREATIVE_BRUSH_REACH;
+    const maxDist = editorSession.singleBlock ? CREATIVE_BLOCK_REACH : CREATIVE_BRUSH_REACH;
     const supportsSeaLevelPlane =
       editorSession.tool === 'add' ||
       editorSession.tool === 'carve' ||
@@ -1378,7 +1378,7 @@ function bootstrap(): void {
     hit: PlacementRayHit,
     isInitialClick: boolean,
   ): void => {
-    if (session.radius <= 0 && (session.tool === 'add' || session.tool === 'carve')) {
+    if (session.singleBlock && (session.tool === 'add' || session.tool === 'carve')) {
       const { breakVoxel, placeVoxel } = computeBlockTargets(
         hit,
         session.grid,
@@ -1416,7 +1416,7 @@ function bootstrap(): void {
       editorSession.tool === 'add' || editorSession.tool === 'carve' || button === 2;
 
     if (useMinecraftBreakPlace) {
-      if (editorSession.radius <= 0) {
+      if (editorSession.singleBlock) {
         const { breakVoxel, placeVoxel } = computeBlockTargets(
           hit,
           editorSession.grid,
@@ -3025,7 +3025,7 @@ function bootstrap(): void {
     },
     onRadiusChange: (radius) => {
       if (!editorSession) return;
-      const next = clamp(Math.round(radius), 0, 10);
+      const next = clamp(Math.round(radius * 2) / 2, 0.5, 10);
       editorSession.radius = next;
     },
     onSelectMaterial: (material) => {
@@ -4106,7 +4106,7 @@ function bootstrap(): void {
           stepEditorMaterial(action.step);
           break;
         case 'radius':
-          editorSession.radius = clamp(editorSession.radius + action.step, 0, 10);
+          editorSession.radius = clamp(editorSession.radius + action.step * 0.5, 0.5, 10);
           break;
         case 'pick':
           pickEditorBlockUnderCrosshair();
@@ -4997,7 +4997,7 @@ function bootstrap(): void {
       );
 
       const useBlockCursor =
-        editorSession.radius <= 0 &&
+        editorSession.singleBlock &&
         (editorSession.tool === 'add' || editorSession.tool === 'carve');
       if (useBlockCursor) {
         const { breakVoxel, placeVoxel } = computeBlockTargets(
@@ -5024,7 +5024,7 @@ function bootstrap(): void {
           brushPos !== null,
           brushPos,
           editorSession.shape,
-          Math.max(1, editorSession.radius),
+          Math.max(editorSession.tool === 'paint' || editorSession.shape === 'cube' ? 0.5 : 1, editorSession.radius),
           editorSession.tool,
           editorSession.material,
           tunnelDir,

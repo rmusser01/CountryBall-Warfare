@@ -81,6 +81,10 @@ const MATERIALS: ReadonlyArray<{ id: VoxelMaterial; label: string }> = [
   { id: VoxelMaterial.STEEL, label: 'Steel' },
 ];
 
+/** Brush size in blocks across for a stored radius (0 and 0.5 are both one block). */
+const blocksAcross = (radius: number): number => Math.max(1, Math.round(radius * 2));
+const sizeText = (radius: number): string => (blocksAcross(radius) === 1 ? '1 block' : `${blocksAcross(radius)} blocks`);
+
 const BUILDING_SWATCHES: Record<number, string> = {
   [VoxelMaterial.BRICK]: '#b5543f',
   [VoxelMaterial.CONCRETE]: '#b9bcc0',
@@ -554,24 +558,25 @@ export class EditorOverlay {
     radiusHead.className = 'editor-slider-head';
     const radiusLabel = document.createElement('span');
     radiusLabel.className = 'editor-section-label';
-    radiusLabel.textContent = 'Radius [ / ]';
+    radiusLabel.textContent = 'Size [ / ]';
     this.radiusReadoutEl = document.createElement('span');
     this.radiusReadoutEl.className = 'editor-slider-value';
-    this.radiusReadoutEl.textContent = '3v';
+    this.radiusReadoutEl.textContent = sizeText(3);
     radiusHead.appendChild(radiusLabel);
     radiusHead.appendChild(this.radiusReadoutEl);
 
     this.radiusSlider = document.createElement('input');
     this.radiusSlider.type = 'range';
     this.radiusSlider.className = 'editor-slider editor-radius-slider';
-    this.radiusSlider.min = '0';
-    this.radiusSlider.max = '10';
+    // Blocks across; the session keeps radius = size / 2
+    this.radiusSlider.min = '1';
+    this.radiusSlider.max = '20';
     this.radiusSlider.step = '1';
-    this.radiusSlider.value = '3';
-    this.radiusSlider.setAttribute('aria-label', 'Brush Radius');
+    this.radiusSlider.value = '6';
+    this.radiusSlider.setAttribute('aria-label', 'Brush Size');
     this.radiusSlider.addEventListener('input', () => {
-      const next = Number(this.radiusSlider.value);
-      this.radiusReadoutEl.textContent = next <= 0 ? '1×1' : `${next}v`;
+      const next = Number(this.radiusSlider.value) / 2;
+      this.radiusReadoutEl.textContent = sizeText(next);
       this.callbacks.onRadiusChange(next);
     });
     this.radiusSlider.addEventListener('change', (e) => {
@@ -1347,8 +1352,8 @@ export class EditorOverlay {
       btn.classList.toggle('active', id === session.shape);
     }
 
-    this.radiusSlider.value = String(session.radius);
-    this.radiusReadoutEl.textContent = session.radius <= 0 ? '1×1' : `${session.radius}v`;
+    this.radiusSlider.value = String(blocksAcross(session.radius));
+    this.radiusReadoutEl.textContent = sizeText(session.radius);
 
     const biomeSwatches = SWATCH_COLORS_BY_BIOME[session.biome] ?? SWATCH_COLORS_BY_BIOME.temperate;
     for (const [mat, btn] of this.materialButtons) {
@@ -1366,7 +1371,7 @@ export class EditorOverlay {
         sw.style.backgroundColor = biomeSwatches[mat] ?? '#888888';
       }
     }
-    const sizeLabel = session.radius <= 0 ? '1×1' : `R${session.radius}`;
+    const sizeLabel = sizeText(session.radius);
     const toolTag =
       session.tool !== 'add' && session.tool !== 'carve' ? ` · ${session.tool.toUpperCase()}` : '';
     const speedTag = fastFly ? ' · 2.2×' : '';

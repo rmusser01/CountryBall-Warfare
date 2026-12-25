@@ -65,3 +65,86 @@ describe('building materials', () => {
     expect(s.grid.get(48, 5, 40)).toBe(VoxelMaterial.BRICK);
   });
 });
+
+const UP = { x: 0, y: 1, z: 0 };
+const LOOK = { x: 0, y: -1, z: 0 };
+
+/** One click on a surface, the way the editor applies it. */
+const click = (s: EditorSession, point: { x: number; y: number; z: number }, normal = UP) => {
+  s.beginStroke();
+  s.applyDab(s.brushCenter(point, normal), normal, LOOK, true);
+  s.commitStroke();
+};
+
+/** Every cell holding `mat`, as inclusive per-axis bounds and a count. */
+const cellsOf = (s: EditorSession, mat: VoxelMaterial) => {
+  const { sizeX, sizeZ } = s.grid;
+  const data = s.grid.rawData();
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  let count = 0;
+  for (let i = 0; i < data.length; i++) {
+    if (data[i] !== mat) continue;
+    const c = [i % sizeX, Math.floor(i / (sizeX * sizeZ)), Math.floor(i / sizeX) % sizeZ];
+    for (let a = 0; a < 3; a++) {
+      min[a] = Math.min(min[a], c[a]);
+      max[a] = Math.max(max[a], c[a]);
+    }
+    count++;
+  }
+  return { count, min, max };
+};
+
+const brush = (size: number, tool: 'add' | 'carve' | 'paint' = 'add', shape: 'cube' | 'sphere' = 'cube') => {
+  const s = ocean();
+  s.tool = tool;
+  s.shape = shape;
+  s.material = VoxelMaterial.BRICK;
+  s.radius = size / 2;
+  return s;
+};
+
+describe('brush sizes counted in blocks', () => {
+  it.each([1, 2, 3, 6])('cube Add of size %i places exactly that many cubed, flush on the floor', (n) => {
+    const s = brush(n);
+    click(s, { x: 64.3, y: 2, z: 64.7 });
+    const c = cellsOf(s, VoxelMaterial.BRICK);
+    expect(c.count).toBe(n ** 3);
+    expect(c.min[1]).toBe(2);
+    expect(c.max[1]).toBe(n + 1);
+    expect(c.max[0] - c.min[0]).toBe(n - 1);
+    expect(c.max[2] - c.min[2]).toBe(n - 1);
+  });
+
+  it.each([
+    ['-x', { x: -1, y: 0, z: 0 }, 0],
+    ['-z', { x: 0, y: 0, z: -1 }, 2],
+  ])('an even cube on a %s face sits flush against it', (_name, normal, axis) => {
+    const s = brush(4);
+    s.grid.set(64, 10, 64, VoxelMaterial.ROCK);
+    const point = { x: 64.5, y: 10.5, z: 64.5 };
+    point[axis === 0 ? 'x' : 'z'] = 64;
+    click(s, point, normal);
+    const c = cellsOf(s, VoxelMaterial.BRICK);
+    expect(c.count).toBe(64);
+    expect(c.max[axis]).toBe(63);
+    expect(c.min[axis]).toBe(60);
+  });
+
+  it('cube Carve goes straight in from the clicked face', () => {
+    const s = brush(3, 'carve');
+    for (let x = 58; x < 71; x++)
+      for (let y = 2; y < 10; y++) for (let z = 58; z < 71; z++) s.grid.set(x, y, z, VoxelMaterial.ROCK);
+    const before = cellsOf(s, VoxelMaterial.ROCK).count;
+    click(s, { x: 64.5, y: 10, z: 64.5 });
+    expect(before - cellsOf(s, VoxelMaterial.ROCK).count).toBe(27);
+    for (const y of [9, 8, 7]) expect(s.grid.get(64, y, 64)).toBe(VoxelMaterial.AIR);
+    expect(s.grid.get(64, 6, 64)).toBe(VoxelMaterial.ROCK);
+  });
+
+  it.each(['cube', 'sphere'] as const)('Paint at size 1 changes exactly one block (%s)', (shape) => {
+    const s = brush(1, 'paint', shape);
+    click(s, { x: 64.3, y: 2, z: 64.7 });
+    expect(cellsOf(s, VoxelMaterial.BRICK)).toEqual({ count: 1, min: [64, 1, 64], max: [64, 1, 64] });
+  });
+});

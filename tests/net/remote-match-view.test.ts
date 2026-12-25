@@ -1198,6 +1198,7 @@ describe('NetworkClient', () => {
       configSummary: {
         gameMode: 'classic',
         stripStyle: 'random',
+        ropeAnchors: false,
         fortTemplate: 'twin_citadels',
         preset: 'shattered_archipelago',
         biome: 'temperate',

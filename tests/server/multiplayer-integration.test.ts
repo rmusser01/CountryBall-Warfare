@@ -24,7 +24,10 @@ import {
 import type { MatchEngine } from '../../src/sim/game/MatchEngine';
 import { WEAPONS } from '../../src/sim/game/Weapons';
 import { RemoteMatchView } from '../../src/net/RemoteMatchView';
+import { getBoardPreset } from '../../src/sim/game/Types';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
+import { groundWithoutAnchor } from '../../src/sim/voxel/RopeAnchors';
+import { drawStripTerrain, generateStrip } from '../../src/sim/voxel/StripGenerator';
 import {
   parseServerMessage,
   ROOM_CODE_ALPHABET,
@@ -1843,6 +1846,44 @@ describe('Authoritative Multiplayer Server Integration', () => {
     expect(steel(re.grid)).toBe(steel(pristine.grid));
     expect(steel(re.grid)).toBeGreaterThan(0);
     expect(sameGrid(re.grid.rawData(), room.engine.grid.rawData())).toBe(true);
+  });
+
+  it('with it on, both clients and the server have the same strip', async () => {
+    const srv = await startServer();
+    const { p1, p2, s1 } = await openSideRoom(srv);
+    p1.send({ type: 'update_room_config', stripStyle: 'spires', ropeAnchors: true });
+    await p2.waitForNext((m) => m.type === 'room_state' && m.configSummary.ropeAnchors);
+    p2.send({ type: 'set_ready', ready: true });
+    await p1.waitForNext((m) => m.type === 'room_state' && m.players.some((p) => !p.isHost && p.ready));
+    p1.send({ type: 'start_match' });
+    const [init1, init2] = await Promise.all([
+      p1.waitFor<MatchInitMsg>((m) => m.type === 'match_init'),
+      p2.waitFor<MatchInitMsg>((m) => m.type === 'match_init'),
+    ]);
+    expect(init1.config.ropeAnchors).toBe(true);
+
+    const room = srv.roomManager.getRoom(s1.roomCode) as unknown as { engine: { grid: VoxelGrid } };
+    const server = room.engine.grid;
+    expect(sameGrid(replay(init1, []).grid.rawData(), server.rawData())).toBe(true);
+    expect(sameGrid(replay(init2, []).grid.rawData(), server.rawData())).toBe(true);
+
+    const preset = getBoardPreset('side', init1.config.mapSize!);
+    const opts = {
+      seed: init1.config.seed,
+      style: 'spires' as const,
+      biome: init1.config.biome,
+      waterLevel: preset.initialWaterLevel,
+    };
+    const strip = (ropeAnchors: boolean) => {
+      const grid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ, { strip: true });
+      return { grid, ...generateStrip(grid, { ...opts, ropeAnchors }) };
+    };
+    const again = strip(true);
+    expect(sameGrid(again.grid.rawData(), server.rawData())).toBe(true);
+    expect(sameGrid(strip(false).grid.rawData(), server.rawData())).toBe(false);
+    const { plane } = drawStripTerrain(preset.sizeX, preset.sizeY, opts);
+    const isLand = (x: number, y: number) => plane[y * preset.sizeX + x] !== 0;
+    expect(groundWithoutAnchor(again.grid, opts.waterLevel, isLand)).toEqual([]);
   });
 
   it('10. Switching to Side View turns fog off and clears a custom map; custom maps are refused in Side View', async () => {

@@ -53,6 +53,7 @@ export interface PreviewParams {
   teamCount: number;
   /** Side View only. */
   stripStyle?: StripStyleChoice;
+  ropeAnchors?: boolean;
   countryMap?: CountryMapConfig;
   resolvedCountryMap?: ResolvedCountryMap;
 }
@@ -306,6 +307,8 @@ export class SetupOverlay {
   private suddenDeathOneHp = false;
   private fogOfWar = true;
   private stripStyle: StripStyleChoice = 'random';
+  private ropeAnchors = false;
+  private readonly ropeAnchorsButtons = new Map<boolean, HTMLButtonElement>();
   private fogVisionRadius = 30;
   private superWeapons: SuperWeaponMode = 'crates';
   private teams: TeamConfig[] = createQuickPlayTeams();
@@ -339,6 +342,7 @@ export class SetupOverlay {
   private presetFieldEl!: HTMLDivElement;
   private fortTemplateFieldEl!: HTMLDivElement;
   private stripStyleFieldEl!: HTMLDivElement;
+  private ropeAnchorsFieldEl!: HTMLDivElement;
   private customMapsFieldEl!: HTMLDivElement;
   private readonly stripStyleButtons = new Map<StripStyleChoice, HTMLButtonElement>();
   private fortsCustomMapNoteEl!: HTMLDivElement;
@@ -390,6 +394,7 @@ export class SetupOverlay {
       config: {
         gameMode: this.gameMode,
         stripStyle: this.stripStyle,
+        ropeAnchors: this.ropeAnchors,
         fortTemplate: this.fortTemplate,
         preset: this.preset,
         countryMap: this.countryMap,
@@ -416,6 +421,7 @@ export class SetupOverlay {
     const c = setup.config;
     this.gameMode = c.gameMode ?? this.gameMode;
     this.stripStyle = c.stripStyle ?? this.stripStyle;
+    this.ropeAnchors = c.ropeAnchors ?? this.ropeAnchors;
     this.fortTemplate = c.fortTemplate ?? this.fortTemplate;
     this.preset = c.preset ?? this.preset;
     this.countryMap = c.countryMap && structuredClone(c.countryMap);
@@ -626,6 +632,7 @@ export class SetupOverlay {
         mapSize: this.mapSize,
         gameMode: 'side',
         stripStyle: 'random',
+        ropeAnchors: false,
         fogOfWar: false,
         teams: createQuickPlayTeams(),
       });
@@ -927,6 +934,35 @@ export class SetupOverlay {
     stripStyleField.appendChild(stripStyleLabel);
     stripStyleField.appendChild(stripStyleGroup);
     this.proceduralFieldsEl.appendChild(stripStyleField);
+
+    // Rope anchors (Side View)
+    const ropeField = document.createElement('div');
+    ropeField.className = 'setup-field';
+    this.ropeAnchorsFieldEl = ropeField;
+    const ropeLabel = document.createElement('span');
+    ropeLabel.className = 'setup-label';
+    ropeLabel.textContent = 'Rope Anchors';
+    const ropeGroup = document.createElement('div');
+    ropeGroup.className = 'pill-group';
+    for (const on of [false, true]) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.textContent = on ? 'Everywhere' : 'Off';
+      btn.dataset.ropeAnchors = on ? 'everywhere' : 'off';
+      btn.addEventListener('click', (e) => {
+        blurTarget(e);
+        if (this.ropeAnchors === on) return;
+        this.ropeAnchors = on;
+        this.syncMapAndRulesDom();
+        this.emitPreviewImmediate();
+      });
+      this.ropeAnchorsButtons.set(on, btn);
+      ropeGroup.appendChild(btn);
+    }
+    ropeField.appendChild(ropeLabel);
+    ropeField.appendChild(ropeGroup);
+    this.proceduralFieldsEl.appendChild(ropeField);
 
     // Map Size
     const mapSizeField = document.createElement('div');
@@ -1594,10 +1630,14 @@ export class SetupOverlay {
     this.presetFieldEl.style.display = isForts || isSide ? 'none' : '';
     this.fortTemplateFieldEl.style.display = isForts ? '' : 'none';
     this.stripStyleFieldEl.style.display = isSide ? '' : 'none';
+    this.ropeAnchorsFieldEl.style.display = isSide ? '' : 'none';
     this.customMapsFieldEl.style.display = isSide ? 'none' : '';
     this.fortsCustomMapNoteEl.style.display = isForts && !isFortCustom ? 'block' : 'none';
     for (const [id, btn] of this.stripStyleButtons) {
       btn.classList.toggle('active', id === this.stripStyle);
+    }
+    for (const [on, btn] of this.ropeAnchorsButtons) {
+      btn.classList.toggle('active', on === this.ropeAnchors);
     }
 
     for (const [id, btn] of this.fortTemplateButtons) {
@@ -2296,7 +2336,7 @@ export class SetupOverlay {
       params.gameMode === 'forts'
         ? `forts|${params.fortTemplate}|${params.teamCount}`
         : params.gameMode === 'side'
-          ? `side|${params.stripStyle}`
+          ? `side|${params.stripStyle}|${params.ropeAnchors}`
           : 'classic';
     return `${params.seed}|${modeKey}|${params.preset}|${params.biome}|${params.mapSize}|${resolvedKey}`;
   }
@@ -2343,7 +2383,7 @@ export class SetupOverlay {
 
   getPreviewParams(): PreviewParams {
     const seed = this.seed.trim() || 'clay-1914';
-    const strip = this.gameMode === 'side' ? { stripStyle: this.stripStyle } : {};
+    const strip = this.gameMode === 'side' ? { stripStyle: this.stripStyle, ropeAnchors: this.ropeAnchors } : {};
     if (this.preset !== 'country') {
       return {
         seed,
@@ -2388,7 +2428,7 @@ export class SetupOverlay {
       seed: preview.seed,
       gameMode: this.gameMode,
       fortTemplate: this.fortTemplate,
-      ...(this.gameMode === 'side' ? { stripStyle: this.stripStyle } : {}),
+      ...(this.gameMode === 'side' ? { stripStyle: this.stripStyle, ropeAnchors: this.ropeAnchors } : {}),
       preset: preview.preset,
       biome: selectedCustom ? selectedCustom.biome : preview.biome,
       mapSize: selectedCustom ? selectedCustom.mapSize : preview.mapSize,

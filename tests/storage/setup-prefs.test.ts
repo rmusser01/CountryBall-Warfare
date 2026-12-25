@@ -42,6 +42,14 @@ describe('saved preferences', () => {
     expect(Object.keys(loadSetup(storage)!.config)).toEqual(['gameMode', 'seed']);
   });
 
+  it('keeps a saved ropeAnchors, but only a boolean', () => {
+    const storage = memory();
+    storage.setItem(SETUP_KEY, JSON.stringify({ config: { ropeAnchors: true } }));
+    expect(loadSetup(storage)!.config).toEqual({ ropeAnchors: true });
+    storage.setItem(SETUP_KEY, JSON.stringify({ config: { ropeAnchors: 'yes' } }));
+    expect(loadSetup(storage)!.config).toEqual({});
+  });
+
   it('keeps teams only when every one of them is still usable', () => {
     const storage = memory();
     const teams = [team(TEAM_COLORS[0], ['poland']), team(TEAM_COLORS[1], ['usa'])];

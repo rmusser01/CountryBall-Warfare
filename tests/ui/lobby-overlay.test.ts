@@ -232,6 +232,7 @@ function makeRoomState(overrides: Partial<RoomStatePayload> = {}): RoomStatePayl
     configSummary: {
       gameMode: 'classic',
       stripStyle: 'random',
+      ropeAnchors: false,
       fortTemplate: 'twin_citadels',
       preset: 'shattered_archipelago',
       biome: 'temperate',
@@ -1512,6 +1513,46 @@ describe('LobbyOverlay', () => {
       const rows = parent.findAll((el) => el.classList.contains('lobby-summary-row'));
       expect(rows.find((r) => r.textContent.includes('Game Mode'))?.textContent).toContain('Side View');
       expect(rows.find((r) => r.textContent.includes('Strip Style'))?.textContent).toContain('Cavern');
+
+      lobby.dispose();
+    });
+
+    it('Rope Anchors (Off / Everywhere) shows only for Side View, starts Off, and reaches the match config', () => {
+      const parent = new FakeElement('div');
+      const cbs = makeCallbacks();
+      const lobby = new LobbyOverlay(parent as unknown as HTMLElement, cbs);
+      lobby.show();
+      const pills = () => parent.findAll((el) => el.dataset.ropeAnchors !== undefined);
+      const rows = () => parent.findAll((el) => el.classList.contains('lobby-summary-row'));
+      const room = (ropeAnchors: boolean) =>
+        makeRoomState({
+          configSummary: { ...makeRoomState().configSummary, gameMode: 'side', ropeAnchors },
+        });
+
+      lobby.syncRoomState(makeRoomState(), 'p1');
+      expect(pills()).toHaveLength(0);
+
+      lobby.syncRoomState(room(false), 'p1');
+      expect(pills().map((p) => [p.dataset.ropeAnchors, p.textContent])).toEqual([
+        ['off', 'Off'],
+        ['everywhere', 'Everywhere'],
+      ]);
+      expect(pills().map((p) => p.classList.contains('active'))).toEqual([true, false]);
+      pills()[1].click();
+      expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({ ropeAnchors: true });
+
+      lobby.syncRoomState(room(true), 'p1');
+      expect(pills().map((p) => p.classList.contains('active'))).toEqual([false, true]);
+      pills()[0].click();
+      expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({ ropeAnchors: false });
+
+      // Only the host changes it; the guest reads it in the summary.
+      lobby.syncRoomState(room(true), 'p2');
+      expect(pills()).toHaveLength(0);
+      const labels = rows().map((r) => r.textContent);
+      const at = labels.findIndex((t) => t.includes('Rope Anchors'));
+      expect(labels[at]).toContain('Everywhere');
+      expect(labels[at - 1]).toContain('Strip Style');
 
       lobby.dispose();
     });

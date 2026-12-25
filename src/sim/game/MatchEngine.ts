@@ -635,6 +635,7 @@ export class MatchEngine implements MatchView {
         style: this.stripStyle,
         biome: config.biome,
         waterLevel: this.waterLevel,
+        ropeAnchors: config.ropeAnchors,
       });
     } else {
       this.waterLevel =

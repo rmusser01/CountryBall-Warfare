@@ -264,6 +264,7 @@ export class GameRoom {
   private configSummary: RoomConfigSummary = {
     gameMode: 'classic',
     stripStyle: 'random',
+    ropeAnchors: false,
     fortTemplate: 'twin_citadels',
     preset: DEFAULT_ISLAND_PRESET,
     biome: 'temperate',
@@ -827,6 +828,7 @@ export class GameRoom {
       }
     }
     if (patch.stripStyle !== undefined) this.configSummary.stripStyle = patch.stripStyle;
+    if (patch.ropeAnchors !== undefined) this.configSummary.ropeAnchors = patch.ropeAnchors;
     if (patch.fortTemplate !== undefined) {
       this.configSummary.fortTemplate = patch.fortTemplate;
     }
@@ -1246,7 +1248,9 @@ export class GameRoom {
       biome: isCustom ? this.customMapData!.biome : this.configSummary.biome,
       gameMode: isCustom ? (isCustomForts ? 'forts' : 'classic') : this.configSummary.gameMode,
       fortTemplate: this.configSummary.fortTemplate,
-      ...(this.configSummary.gameMode === 'side' ? { stripStyle: this.configSummary.stripStyle } : {}),
+      ...(this.configSummary.gameMode === 'side'
+        ? { stripStyle: this.configSummary.stripStyle, ropeAnchors: this.configSummary.ropeAnchors }
+        : {}),
       mapSize: isCustom ? this.customMapData!.mapSize : this.configSummary.mapSize,
       ...(isCustom
         ? {

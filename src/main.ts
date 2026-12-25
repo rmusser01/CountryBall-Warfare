@@ -916,7 +916,7 @@ function bootstrap(): void {
       gameMode: params.gameMode,
       fortTemplate: params.fortTemplate,
       teamCount: params.teamCount,
-      ...(params.stripStyle ? { stripStyle: params.stripStyle } : {}),
+      ...(params.stripStyle ? { stripStyle: params.stripStyle, ropeAnchors: params.ropeAnchors } : {}),
       ...(params.countryMap
         ? {
             countryMap: {
@@ -977,6 +977,7 @@ function bootstrap(): void {
         style: resolveStripStyle(params.stripStyle, params.seed),
         biome: params.biome,
         waterLevel,
+        ropeAnchors: params.ropeAnchors,
       });
       previewCountryOwnerMask = null;
     } else if (params.gameMode === 'forts') {
@@ -1981,7 +1982,7 @@ function bootstrap(): void {
         gameMode: cfg.gameMode,
         fortTemplate: cfg.fortTemplate,
         teamCount,
-        ...(cfg.gameMode === 'side' ? { stripStyle: cfg.stripStyle } : {}),
+        ...(cfg.gameMode === 'side' ? { stripStyle: cfg.stripStyle, ropeAnchors: cfg.ropeAnchors } : {}),
         ...(cfg.countryMap ? { countryMap: cfg.countryMap } : {}),
         ...(resolvedCountryMap ? { resolvedCountryMap } : {}),
       });
@@ -2440,7 +2441,9 @@ function bootstrap(): void {
         gameMode: safeConfig.gameMode,
         fortTemplate: safeConfig.fortTemplate ?? 'twin_citadels',
         teamCount: safeConfig.teams.length,
-        ...(safeConfig.stripStyle ? { stripStyle: safeConfig.stripStyle } : {}),
+        ...(safeConfig.stripStyle
+          ? { stripStyle: safeConfig.stripStyle, ropeAnchors: safeConfig.ropeAnchors }
+          : {}),
       };
       previewGridDirty = true;
       session = new LocalMatchSession(localEngine);

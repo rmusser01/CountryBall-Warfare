@@ -136,6 +136,7 @@ function makeRoomStatePayload(overrides: Partial<RoomStatePayload> = {}): RoomSt
     configSummary: {
       gameMode: 'classic',
       stripStyle: 'random',
+      ropeAnchors: false,
       fortTemplate: 'twin_citadels',
       preset: 'shattered_archipelago',
       biome: 'temperate',
@@ -2149,6 +2150,27 @@ describe('Side View config', () => {
     expect(parseServerMessage(JSON.stringify({ type: 'room_state', ...payload })).ok).toBe(true);
     const bad = { ...payload, configSummary: { ...payload.configSummary, stripStyle: 'lava' } };
     expect(parseServerMessage(JSON.stringify({ type: 'room_state', ...bad })).ok).toBe(false);
+  });
+});
+
+describe('Rope Anchors config', () => {
+  it('ropeAnchors must be a boolean', () => {
+    const patch = (ropeAnchors: unknown) =>
+      parseClientMessage(JSON.stringify({ type: 'update_room_config', ropeAnchors }));
+    for (const on of [true, false]) {
+      const res = patch(on);
+      expect(res.ok && res.msg.type === 'update_room_config' && res.msg.ropeAnchors).toBe(on);
+    }
+    expect(patch('yes').ok).toBe(false);
+
+    const payload = makeRoomStatePayload();
+    const state = (ropeAnchors: unknown) =>
+      parseServerMessage(
+        JSON.stringify({ type: 'room_state', ...payload, configSummary: { ...payload.configSummary, ropeAnchors } }),
+      ).ok;
+    expect(state(true)).toBe(true);
+    expect(state('yes')).toBe(false);
+    expect(state(undefined)).toBe(false);
   });
 });
 

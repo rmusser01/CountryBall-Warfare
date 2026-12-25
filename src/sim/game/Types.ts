@@ -720,6 +720,8 @@ export interface MatchConfig {
   fortTemplate?: FortTemplateId;
   mapSize?: MapSizeId;
   stripStyle?: StripStyleChoice;
+  /** Side View: floating rocks so that all walkable ground has something to rope to. Absent = off. */
+  ropeAnchors?: boolean;
   countryMap?: CountryMapConfig;
   customWaterLevel?: number;
   customSpawns?: CustomSpawnPin[];

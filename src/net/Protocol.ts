@@ -97,6 +97,7 @@ export interface RoomTeamSlotConfig {
 export interface RoomConfigPatch {
   gameMode?: GameMode;
   stripStyle?: StripStyleChoice;
+  ropeAnchors?: boolean;
   fortTemplate?: FortTemplateId;
   preset?: IslandPreset;
   countryMap?: CountryMapConfig;
@@ -118,6 +119,7 @@ export interface RoomConfigPatch {
 export interface RoomConfigSummary {
   gameMode: GameMode;
   stripStyle: StripStyleChoice;
+  ropeAnchors: boolean;
   fortTemplate: FortTemplateId;
   preset: IslandPreset;
   countryMap?: CountryMapConfig;
@@ -676,6 +678,13 @@ function parseRoomConfigPatch(
     if (!isStripStyle(obj.stripStyle)) return { ok: false, error: 'Invalid stripStyle' };
     patch.stripStyle = obj.stripStyle;
   }
+
+  if (obj.ropeAnchors !== undefined) {
+    if (typeof obj.ropeAnchors !== 'boolean') {
+      return { ok: false, error: 'Invalid ropeAnchors' };
+    }
+    patch.ropeAnchors = obj.ropeAnchors;
+  }
   if (obj.fortTemplate !== undefined) {
     if (!isFortTemplate(obj.fortTemplate)) return { ok: false, error: 'Invalid fortTemplate' };
     patch.fortTemplate = obj.fortTemplate;
@@ -1144,6 +1153,7 @@ function validateRoomStatePayload(obj: Record<string, unknown>): obj is Record<s
     !isRecord(cfg) ||
     !isGameMode(cfg.gameMode) ||
     !isStripStyle(cfg.stripStyle) ||
+    typeof cfg.ropeAnchors !== 'boolean' ||
     !isFortTemplate(cfg.fortTemplate) ||
     !isPreset(cfg.preset) ||
     !isBiome(cfg.biome) ||
@@ -1251,6 +1261,7 @@ function validateMatchConfig(raw: unknown): raw is MatchConfig {
   if (raw.ballSelect !== undefined && typeof raw.ballSelect !== 'boolean') return false;
   if (raw.gameMode !== undefined && !isGameMode(raw.gameMode)) return false;
   if (raw.stripStyle !== undefined && !isStripStyle(raw.stripStyle)) return false;
+  if (raw.ropeAnchors !== undefined && typeof raw.ropeAnchors !== 'boolean') return false;
   if (raw.fortTemplate !== undefined && !isFortTemplate(raw.fortTemplate)) return false;
   if (raw.countryMap !== undefined) {
     const res = parseCountryMapConfig(raw.countryMap);

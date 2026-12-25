@@ -4,6 +4,7 @@ import { getBoardPreset } from '../sim/game/Types';
 interface PreviewKeyCfg {
   gameMode: GameMode;
   stripStyle: StripStyleChoice;
+  ropeAnchors: boolean;
   fortTemplate: string;
   preset: string;
   biome: string;
@@ -11,9 +12,9 @@ interface PreviewKeyCfg {
   seed: string;
 }
 
-/** Cache key for the lobby's procedural preview; the style only counts in Side View. */
+/** Cache key for the lobby's procedural preview; style and rope anchors only count in Side View. */
 export function lobbyPreviewKey(cfg: PreviewKeyCfg, teamCount: number, countryKey: string): string {
-  const style = cfg.gameMode === 'side' ? `${cfg.stripStyle}|` : '';
+  const style = cfg.gameMode === 'side' ? `${cfg.stripStyle}|${cfg.ropeAnchors ? 'ropes|' : ''}` : '';
   return `proc:${cfg.gameMode}|${style}${cfg.fortTemplate}|${teamCount}|${cfg.preset}|${cfg.biome}|${cfg.mapSize}|${cfg.seed}|${countryKey}`;
 }
 

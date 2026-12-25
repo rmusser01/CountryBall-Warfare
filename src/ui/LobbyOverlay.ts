@@ -1224,6 +1224,31 @@ export class LobbyOverlay {
       styleField.appendChild(styleLabel);
       styleField.appendChild(styleGroup);
       procFields.appendChild(styleField);
+
+      const ropeField = document.createElement('div');
+      ropeField.className = 'setup-field';
+      const ropeLabel = document.createElement('span');
+      ropeLabel.className = 'setup-label';
+      ropeLabel.textContent = 'Rope Anchors';
+      const ropeGroup = document.createElement('div');
+      ropeGroup.className = 'pill-group';
+      for (const on of [false, true]) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pill-btn';
+        btn.textContent = on ? 'Everywhere' : 'Off';
+        btn.dataset.ropeAnchors = on ? 'everywhere' : 'off';
+        btn.classList.toggle('active', cfg.ropeAnchors === on);
+        btn.addEventListener('click', (e) => {
+          blurTarget(e);
+          if (cfg.ropeAnchors === on) return;
+          this.callbacks.onUpdateConfig({ ropeAnchors: on });
+        });
+        ropeGroup.appendChild(btn);
+      }
+      ropeField.appendChild(ropeLabel);
+      ropeField.appendChild(ropeGroup);
+      procFields.appendChild(ropeField);
     } else if (isForts) {
       const fortField = document.createElement('div');
       fortField.className = 'setup-field';
@@ -1766,7 +1791,12 @@ export class LobbyOverlay {
         ]
       : [
           ...(isForts ? ([['Fort Arena', formatFortTemplateLabel(cfg.fortTemplate)]] as Array<[string, string]>) : []),
-          ...(isSide ? ([['Strip Style', STRIP_STYLE_LABELS[cfg.stripStyle]]] as Array<[string, string]>) : []),
+          ...(isSide
+            ? ([
+                ['Strip Style', STRIP_STYLE_LABELS[cfg.stripStyle]],
+                ['Rope Anchors', cfg.ropeAnchors ? 'Everywhere' : 'Off'],
+              ] as Array<[string, string]>)
+            : []),
           ['Map Size', getBoardPreset(cfg.gameMode, cfg.mapSize).label],
           ['Biome', formatBiomeLabel(cfg.biome)],
           ['Island Seed', cfg.seed],

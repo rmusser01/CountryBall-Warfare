@@ -330,6 +330,44 @@ describe('UI Overlays (Task 10)', () => {
         expect(setup.getCurrentConfig().stripStyle).toBeUndefined();
       });
 
+      it('Rope Anchors (Off / Everywhere) shows only for Side View, starts Off, and reaches the match config', () => {
+        const { parent, modeBtn, field, setup } = mk();
+        const pills = () => parent.findAll((el) => el.dataset.ropeAnchors !== undefined);
+        const on = () => pills().map((p) => p.classList.contains('active'));
+        expect(pills().map((p) => [p.dataset.ropeAnchors, p.textContent])).toEqual([
+          ['off', 'Off'],
+          ['everywhere', 'Everywhere'],
+        ]);
+        expect(field('Rope Anchors').style.display).toBe('none');
+        expect(setup.getCurrentConfig().ropeAnchors).toBeUndefined();
+        expect(setup.getPreviewParams().ropeAnchors).toBeUndefined();
+        modeBtn('side').click();
+        expect(field('Rope Anchors').style.display).not.toBe('none');
+        expect(on()).toEqual([true, false]);
+        expect(setup.getCurrentConfig().ropeAnchors).toBe(false);
+        pills()[1].click();
+        expect(on()).toEqual([false, true]);
+        expect(setup.getCurrentConfig().ropeAnchors).toBe(true);
+        modeBtn('classic').click();
+        expect(setup.getCurrentConfig().ropeAnchors).toBeUndefined();
+        expect(field('Rope Anchors').style.display).toBe('none');
+      });
+
+      it('the map preview changes when it does', () => {
+        const { parent, modeBtn, onPreviewChange } = mk();
+        const pill = (v: string) => parent.find((el) => el.dataset.ropeAnchors === v)!;
+        modeBtn('side').click();
+        const n = onPreviewChange.mock.calls.length;
+        pill('everywhere').click();
+        expect(onPreviewChange).toHaveBeenCalledTimes(n + 1);
+        expect(onPreviewChange).toHaveBeenLastCalledWith(expect.objectContaining({ ropeAnchors: true }));
+        pill('everywhere').click(); // unchanged: no new preview
+        expect(onPreviewChange).toHaveBeenCalledTimes(n + 1);
+        pill('off').click();
+        expect(onPreviewChange).toHaveBeenCalledTimes(n + 2);
+        expect(onPreviewChange).toHaveBeenLastCalledWith(expect.objectContaining({ ropeAnchors: false }));
+      });
+
       it('clears a selected custom map when Side View is chosen', () => {
         const onSelectCustomMap = vi.fn();
         const { setup, modeBtn } = mk({ onSelectCustomMap });
@@ -395,6 +433,47 @@ describe('UI Overlays (Task 10)', () => {
       const third = open();
       third.click('setup-custom-btn');
       expect(third.setup.getCurrentConfig()).toEqual(fresh);
+    });
+
+    it('Custom Match remembers it, and Reset to defaults turns it off', () => {
+      const data = new Map<string, string>();
+      const storage = {
+        getItem: (k: string) => data.get(k) ?? null,
+        setItem: (k: string, v: string) => void data.set(k, v),
+        removeItem: (k: string) => void data.delete(k),
+      };
+      const open = () => {
+        const parent = new FakeElement('div');
+        const setup = new SetupOverlay(parent as unknown as HTMLElement, {
+          onPreviewChange: vi.fn(),
+          onStartMatch: vi.fn(),
+          storage,
+        });
+        const click = (cls: string) => parent.find((el) => el.classList.contains(cls))!.click();
+        click('setup-custom-btn');
+        return { parent, setup, click };
+      };
+
+      const first = open();
+      first.parent.find((el) => el.dataset.gameMode === 'side')!.click();
+      first.parent.find((el) => el.dataset.ropeAnchors === 'everywhere')!.click();
+      first.click('setup-start-btn');
+
+      const second = open();
+      expect(second.setup.getCurrentConfig().ropeAnchors).toBe(true);
+      second.click('setup-reset-btn');
+      second.parent.find((el) => el.dataset.gameMode === 'side')!.click();
+      expect(second.setup.getCurrentConfig().ropeAnchors).toBe(false);
+    });
+
+    it('the title screen\'s Side View button starts with it off', () => {
+      const parent = new FakeElement('div');
+      const onStartMatch = vi.fn();
+      new SetupOverlay(parent as unknown as HTMLElement, { onPreviewChange: vi.fn(), onStartMatch });
+      parent.find((el) => el.dataset.gameMode === 'side')!.click();
+      parent.find((el) => el.dataset.ropeAnchors === 'everywhere')!.click();
+      parent.find((el) => el.classList.contains('setup-sideview-btn'))!.click();
+      expect(onStartMatch.mock.calls[0][0].ropeAnchors).toBe(false);
     });
 
     it('falls back to the generated island when the saved map is gone', () => {

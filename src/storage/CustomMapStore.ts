@@ -15,6 +15,10 @@ const VALID_BIOMES: ReadonlySet<string> = new Set<BiomeId>([
 
 let idCounter = 0;
 
+/** Side view maps are for Side View only, 3D maps for every other mode. */
+export const mapFitsMode = (map: { view?: 'side' }, mode: string | undefined): boolean =>
+  (map.view === 'side') === (mode === 'side');
+
 export interface CustomMapMeta {
   id: string;
   name: string;

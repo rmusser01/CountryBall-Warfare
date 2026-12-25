@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CpuPlanner } from '../../src/sim/ai/CpuPlanner';
 import { EditorSession } from '../../src/sim/editor/EditorSession';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
-import { FIXED_DT, type MatchConfig, type TeamConfig } from '../../src/sim/game/Types';
+import { FIXED_DT, VoxelMaterial, type MatchConfig, type TeamConfig } from '../../src/sim/game/Types';
 
 const team = (name: string, isCpu: boolean): TeamConfig => ({
   name,
@@ -49,6 +49,14 @@ describe('a match on a saved side view map', () => {
       expect(u.pos.y).toBeGreaterThan(e.waterLevel);
       expect(u.pos.z).toBe(e.grid.planeZ);
     }
+  });
+
+  it('counts dry ground for Play: floors under a roof do, sea alone does not', () => {
+    const ocean = new EditorSession({ mapSize: 'small', biome: 'temperate', view: 'side', starter: 'ocean' });
+    expect(ocean.hasPlayableDryLand(2)).toBe(false);
+    // two cave floors under a roof that reaches the sky limit, open at one end
+    for (let x = 30; x < 170; x++) for (const y of [14, 68]) ocean.grid.set(x, y, 0, VoxelMaterial.ROCK);
+    expect(ocean.hasPlayableDryLand(2)).toBe(true);
   });
 
   it('a CPU turn runs on it', () => {

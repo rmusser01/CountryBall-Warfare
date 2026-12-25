@@ -701,6 +701,7 @@ export class MatchEngine implements MatchView {
     } else {
       this.activeTeamIndex = aliveTeams[0];
       this.activeUnitId = this.pickNextAliveUnit(this.activeTeamIndex);
+      this.selectTurnWeapon('bazooka');
       this.beginTurnIntro();
     }
   }
@@ -1232,6 +1233,13 @@ export class MatchEngine implements MatchView {
     return false;
   }
 
+  /** The team's last weapon, unless the match rules have left it empty. */
+  private selectTurnWeapon(preferred: WeaponId): void {
+    const team = this.teams[this.activeTeamIndex];
+    this.selectedWeapon = preferred;
+    if (team && !(team.ammo[preferred] > 0)) this.selectPostFreeActionWeapon(team);
+  }
+
   private selectPostFreeActionWeapon(team: TeamState): void {
     if (team.ammo.bazooka > 0) {
       this.selectedWeapon = 'bazooka';
@@ -1376,7 +1384,7 @@ export class MatchEngine implements MatchView {
     }
     const team = this.teams[this.activeTeamIndex];
     if (team && this.selectedWeapon === 'jetpack') {
-      this.selectedWeapon = 'bazooka';
+      this.selectTurnWeapon('bazooka');
     }
     return true;
   }
@@ -4265,7 +4273,7 @@ export class MatchEngine implements MatchView {
     this.rollWind();
     this.activeUnitId = this.pickNextAliveUnit(this.activeTeamIndex);
     const last = this.lastWeaponByTeam.get(this.activeTeamIndex) ?? 'bazooka';
-    this.selectedWeapon = this.teams[this.activeTeamIndex]?.ammo[last] > 0 ? last : 'bazooka';
+    this.selectTurnWeapon(last);
     this.activeUnitDamagedThisTurn = false;
 
     if (

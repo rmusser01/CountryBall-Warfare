@@ -84,4 +84,31 @@ describe('rules control', () => {
     expect(options()).not.toContain('Minefield');
     expect(sets.value).toBe('');
   });
+
+  it('keeps the set you chose when another has the same rules', () => {
+    const { control, root, sets, options } = setup();
+    const save = (name: string) => {
+      root.one('rules-name').value = name;
+      root.one('rules-save-btn').fire('click');
+    };
+    control.set({ startHp: 100, ammo: {} });
+    save('My usual');
+    expect(options()).toContain('My usual');
+    expect(sets.value).toBe('My usual');
+    control.set({ startHp: 100, ammo: {} }); // the screen redrawing
+    expect(sets.value).toBe('My usual');
+    expect(root.one('rules-delete-btn').style.display).toBe('');
+  });
+
+  it('says why a built-in name was not saved, and keeps focus keys for redraws', () => {
+    const { root, ammo } = setup();
+    const name = root.one('rules-name');
+    name.value = 'Standard';
+    root.one('rules-save-btn').fire('click');
+    expect(name.value).toBe('');
+    expect(name.placeholder).toBe('That name is built in');
+    expect(name.dataset.focusKey).toBe('rules-name');
+    expect(ammo('mine').dataset.focusKey).toBe('rules-ammo-mine');
+  });
 });
+

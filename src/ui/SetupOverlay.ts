@@ -1,3 +1,4 @@
+import { practiceConfig } from '../sim/game/Practice';
 import { withAppBasePath } from '../net/LibraryApi';
 import type { AmmoRules } from '../sim/game/Rules';
 import { RulesControl } from './RulesControl';
@@ -587,7 +588,12 @@ export class SetupOverlay {
     const buttons = document.createElement('div');
     buttons.className = 'setup-menu-buttons';
 
-    const menuButton = (className: string, label: string, sub: string): HTMLButtonElement => {
+    const menuButton = (
+      className: string,
+      label: string,
+      sub: string,
+      parent: HTMLElement = buttons,
+    ): HTMLButtonElement => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `btn menu-btn ${className}`;
@@ -599,7 +605,7 @@ export class SetupOverlay {
       subEl.textContent = sub;
       btn.appendChild(labelEl);
       btn.appendChild(subEl);
-      buttons.appendChild(btn);
+      parent.appendChild(btn);
       return btn;
     };
 
@@ -650,6 +656,21 @@ export class SetupOverlay {
         teams: createQuickPlayTeams(),
       });
     });
+
+    const practiceRow = document.createElement('div');
+    practiceRow.className = 'setup-practice-row';
+    buttons.appendChild(practiceRow);
+    for (const [className, label, sub, mode] of [
+      ['setup-practice-btn', '🎯 Practice', 'No clock, targets come back', 'classic'],
+      ['setup-practice-side-btn', '🎯 Side View range', 'Learn shots and the rope', 'side'],
+    ] as const) {
+      menuButton(className, label, sub, practiceRow).addEventListener('click', (e) => {
+        blurTarget(e);
+        this.clearSeedDebounce();
+        this.clearCustomMapNotice();
+        this.callbacks.onStartMatch(practiceConfig(generateRandomSeed(), mode));
+      });
+    }
 
     const customBtn = menuButton(
       'setup-custom-btn',

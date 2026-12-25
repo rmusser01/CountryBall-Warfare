@@ -751,6 +751,8 @@ export interface MatchConfig {
   fogVisionRadius?: number;
   superWeapons?: SuperWeaponMode;
   customNations?: Record<string, CustomCountry>;
+  /** Practice range: no clock or win, the turn stays with team 0 and beaten balls come back. */
+  practice?: boolean;
   teams: TeamConfig[];
 }
 

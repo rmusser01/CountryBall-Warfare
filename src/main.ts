@@ -111,6 +111,7 @@ import {
   type FortPlacementMode,
 } from './ui/FortTargeting';
 import { formatMapSummary } from './ui/MapSelectorControl';
+import { PracticePanel } from './ui/PracticePanel';
 import { MatchHud, type MatchHudNetStatus } from './ui/MatchHud';
 import { loadPhrasesMuted } from './ui/PhraseMenu';
 import { SetupOverlay, type PreviewParams } from './ui/SetupOverlay';
@@ -692,7 +693,19 @@ function bootstrap(): void {
     session = null;
     onlineRemoteView = null;
     shotGhost.reset(); // or its dots hang over the title screen
+    practicePanel.hide();
   };
+
+  const practicePanel = new PracticePanel(appRoot, {
+    onWind: (fraction, angle) => {
+      if (session instanceof LocalMatchSession) session.engine.setPracticeWind(fraction, angle);
+    },
+    onReset: () => {
+      const weapon = session?.view.selectedWeapon;
+      restartSameSeed();
+      if (weapon && session instanceof LocalMatchSession) session.engine.selectWeapon(weapon);
+    },
+  });
 
   const isLocalHost = (): boolean => {
     const room = networkClient.getRoomState();
@@ -1138,6 +1151,7 @@ function bootstrap(): void {
         unitVisuals.set(unit.id, visual);
       }
 
+      if (unit.alive && deathAnims.delete(unit.id)) graveField.lift(unit.id); // back on the range
       const dying = deathAnims.get(unit.id);
       if (!unit.alive && dying && !dying.drowned && dying.t < DEATH_EYES_SECONDS) {
         visual.mesh.sync({ ...unit, alive: true, eyeState: 'dead' }, false, time, 1, true, {
@@ -2471,6 +2485,12 @@ function bootstrap(): void {
     sound.preloadClips(urls);
   };
 
+  const startPracticeControls = (config: MatchConfig): void => {
+    if (!config.practice || !(session instanceof LocalMatchSession)) return;
+    session.engine.setPracticeWind(practicePanel.wind.fraction, practicePanel.wind.angle);
+    practicePanel.show(config.gameMode === 'side');
+  };
+
   const startMatch = (config: MatchConfig, customGrid?: VoxelGrid): void => {
     cancelSilentAutoRejoin();
     sound.unlock();
@@ -2508,6 +2528,7 @@ function bootstrap(): void {
       previewGridDirty = true;
       session = new LocalMatchSession(localEngine);
       initMatchPresentation(session);
+      startPracticeControls(safeConfig);
       return;
     }
 
@@ -2593,6 +2614,7 @@ function bootstrap(): void {
     }
     session = new LocalMatchSession(localEngine);
     initMatchPresentation(session);
+      startPracticeControls(safeConfig);
   };
 
   const startOnlineMatch = (init: Extract<ServerMessage, { type: 'match_init' }>): void => {

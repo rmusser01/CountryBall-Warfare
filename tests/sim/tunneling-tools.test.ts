@@ -138,38 +138,63 @@ describe('Tunneling & Mobility Tools', () => {
     expect(active.hp).toBe(hp);
   });
 
-  it('Blowtorch auto-stops into RESOLVING on open-air cliff breakout', () => {
+  // Plateau top y=16; from x=56 the ground is `drop` blocks lower, with a rock wall at x=62..66.
+  function torchOffLedge(drop: number, pitch = 0) {
     const grid = makeSolidHillGrid();
-    // Carve an empty cliff drop starting at x=66
-    for (let x = 66; x <= 90; x++) {
+    for (let x = 56; x <= 61; x++) {
       for (let z = 56; z <= 72; z++) {
-        for (let y = 1; y <= 28; y++) {
-          grid.set(x, y, z, VoxelMaterial.AIR);
-        }
+        for (let y = 17 - drop; y <= 16; y++) grid.set(x, y, z, VoxelMaterial.AIR);
       }
     }
-
     const engine = new MatchEngine(makeConfig(), grid);
     advanceToActing(engine);
-
     const active = engine.getActiveUnit()!;
-    active.pos = { x: 65.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
+    active.pos = { x: 54.5, y: 17 + UNIT_COLLISION_RADIUS, z: 64.5 };
     active.vel = { x: 0, y: 0, z: 0 };
     active.grounded = true;
-    active.aimYaw = Math.PI / 2; // +X off the cliff into open air
-    active.aimPitch = 0;
-
+    active.aimYaw = Math.PI / 2; // +X
+    active.aimPitch = pitch;
     engine.selectWeapon('blowtorch');
     engine.step({ ...IDLE, fireHeld: true }, FIXED_DT);
-    expect(engine.activeTool?.kind).toBe('blowtorch');
+    return { engine, grid, active };
+  }
 
-    for (let i = 0; i < 60 && engine.activeTool !== null; i++) {
+  it('Blowtorch keeps burning after breaking into open air, until its fuel is used', () => {
+    const { engine, grid, active } = torchOffLedge(5);
+    let burning = 1;
+    let lowest = active.pos.y;
+    while (engine.activeTool !== null && burning < 600) {
       engine.step(IDLE, FIXED_DT);
+      lowest = Math.min(lowest, active.pos.y);
+      burning++;
     }
+    expect(burning * FIXED_DT).toBeCloseTo(2.6, 1);
+    expect(lowest).toBeLessThan(16); // it fell off the ledge rather than floating across
+    expect(active.pos.x).toBeGreaterThan(62); // and tunnelled on into the far wall
+    expect(grid.isSolid(62.5, lowest, 64.5)).toBe(false);
+  });
 
-    expect(engine.activeTool).toBeNull();
+  it('Blowtorch ends early when the ball is hurt by a long fall', () => {
+    const { engine, active } = torchOffLedge(16);
+    const hp = effectiveHp(active);
+    let steps = 1;
+    while (engine.activeTool !== null && steps < 600) {
+      engine.step(IDLE, FIXED_DT);
+      steps++;
+    }
+    expect(effectiveHp(active)).toBeLessThan(hp);
+    expect(steps * FIXED_DT).toBeLessThan(2.6);
     expect(engine.phase).toBe('RESOLVING');
-    expect(active.grounded).toBe(false);
+  });
+
+  it('Blowtorch aimed into the sky does not lift the ball off the ground', () => {
+    const { engine, active } = torchOffLedge(5, Math.PI / 3);
+    let highest = active.pos.y;
+    for (let i = 0; i < 40; i++) {
+      engine.step(IDLE, FIXED_DT);
+      highest = Math.max(highest, active.pos.y);
+    }
+    expect(highest).toBeLessThan(17 + UNIT_COLLISION_RADIUS + 0.5);
   });
 
   it('Blowtorch [A/D] steers consistently relative to heading across all compass directions', () => {

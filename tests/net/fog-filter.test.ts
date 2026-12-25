@@ -1231,3 +1231,68 @@ describe('Forts Mode FogFilter redaction', () => {
     ]);
   });
 });
+
+describe('FogFilter rope', () => {
+  /** Team 1 on its turn, swinging; its ball is out of team 0's sight unless `seen`. */
+  function ropeOut(seen = false) {
+    const engine = makeFogEngine(true);
+    const ball = engine.units.find((u) => u.teamIndex === 1)!;
+    if (seen) ball.pos = { x: 30, y: 17, z: 25 };
+    engine.phase = 'ACTING';
+    engine.activeTeamIndex = 1;
+    engine.activeUnitId = ball.id;
+    engine.selectedWeapon = 'rope';
+    engine.ropeLatchesLeft = 3;
+    engine.activeTool = {
+      kind: 'rope', swung: true, standing: false, restTime: 0, length: 4, pull: 0, reeling: false,
+      pivots: [{ ...ball.pos, y: 30 }, { ...ball.pos, y: 24 }],
+    };
+    engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
+    const events: SimEvent[] = [{ type: 'WEAPON_FIRED', unitId: ball.id, weaponId: 'rope', pos: { ...ball.pos } }];
+    return { engine, ball, events };
+  }
+
+  it("an opponent who can't see the ball gets no rope tool and no WEAPON_FIRED", () => {
+    const { engine, events } = ropeOut();
+    expect(buildTeamSnapshot(engine, 0).activeTool).toBeNull();
+    expect(filterTeamEvents(engine, events, 0)).toEqual([]);
+    expect(buildTeamSnapshot(engine, 1).activeTool?.kind).toBe('rope');
+    expect(filterTeamEvents(engine, events, 1)).toEqual(events);
+  });
+
+  it('ropeLatchesLeft is 5 for every opponent under fog', () => {
+    for (const seen of [false, true]) {
+      const { engine } = ropeOut(seen);
+      expect(buildTeamSnapshot(engine, 0).ropeLatchesLeft).toBe(5);
+      expect(buildTeamSnapshot(engine, 1).ropeLatchesLeft).toBe(3);
+    }
+  });
+
+  it('one who sees the ball gets every pivot', () => {
+    const { engine, events } = ropeOut(true);
+    const snap = buildTeamSnapshot(engine, 0);
+    expect(snap.activeTool).toEqual(engine.activeTool);
+    expect(filterTeamEvents(engine, events, 0)).toEqual(events);
+  });
+
+  it("changing the engine's pivots doesn't change a snapshot already made", () => {
+    const { engine } = ropeOut(true);
+    const snap = buildTeamSnapshot(engine, 1);
+    const tool = engine.activeTool;
+    if (tool?.kind !== 'rope' || snap.activeTool?.kind !== 'rope') throw new Error('no rope');
+    tool.pivots[0].x += 7;
+    tool.pivots.push({ x: 0, y: 0, z: 0 });
+    expect(snap.activeTool.pivots).toHaveLength(2);
+    expect(snap.activeTool.pivots[0].x).not.toBe(tool.pivots[0].x);
+  });
+
+  it("a backflip never names a ball the viewer can't see", () => {
+    const { engine, ball } = ropeOut();
+    // Taken off where team 0 can see, and out of its sight by the time the event is sent.
+    const lit = { ...engine.units.find((u) => u.teamIndex === 0)!.pos };
+    const jump: SimEvent = { type: 'JUMP', pos: lit, flipUnitId: ball.id };
+    expect(filterTeamEvents(engine, [jump], 0)).toEqual([{ type: 'JUMP', pos: lit }]);
+    expect(filterTeamEvents(engine, [jump], 1)).toEqual([]);
+    expect(filterTeamEvents(engine, [{ ...jump, pos: { ...ball.pos } }], 0)).toEqual([]);
+  });
+});

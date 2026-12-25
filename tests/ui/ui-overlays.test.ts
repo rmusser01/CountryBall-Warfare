@@ -2990,6 +2990,9 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
       get chargeRatio() {
         return engine.chargeRatio;
       },
+      get ropeLatchesLeft() {
+        return engine.ropeLatchesLeft;
+      },
       get shotgunShotsLeft() {
         return engine.shotgunShotsLeft;
       },

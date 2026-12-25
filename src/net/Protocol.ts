@@ -54,7 +54,8 @@ import { cleanCustomNations } from './CountryLibraryFormat';
 import { MAX_PLAYER_NAME_LEN, MAX_TEAM_NAME_LEN, sanitizeDisplayName } from './DisplayName';
 import { LIBRARY_ID_RE } from './LibraryApi';
 import { cleanMedia } from './TeamLibraryFormat';
-import { WEAPONS } from '../sim/game/Weapons';
+import { ROPE_LATCHES, WEAPONS } from '../sim/game/Weapons';
+import { ROPE_MAX_PIVOTS } from '../sim/physics/RopePhysics';
 
 export { MAX_PLAYER_NAME_LEN, MAX_TEAM_NAME_LEN, sanitizeDisplayName };
 
@@ -225,6 +226,7 @@ export interface FilteredMatchSnapshot {
   isCharging: boolean;
   chargeRatio: number;
   shotgunShotsLeft: number;
+  ropeLatchesLeft: number;
   activeTool: ActiveToolState | null;
   jetpackUsedThisTurn: boolean;
   bridgeUsedThisTurn: boolean;
@@ -270,6 +272,10 @@ export interface ClientInputPayload {
   fireHeld: boolean;
   /** See `PlayerInput.releaseCharge`; only on the input where fire goes from held to released. */
   releaseCharge?: number;
+  /** See `PlayerInput.reel`; held, like movement. */
+  reel?: number;
+  /** A press: `PlayerInput.backflip`. */
+  backflipPressed?: boolean;
   aimMode: 'absolute' | 'delta';
   aimYaw: number;
   aimPitch: number;
@@ -1081,7 +1087,9 @@ export function parseClientMessage(
         !isFiniteNumber(obj.aimPitch) ||
         Math.abs(obj.aimPitch) > 100 ||
         (obj.strafe !== undefined && typeof obj.strafe !== 'boolean') ||
-        (obj.releaseCharge !== undefined && !isFiniteInRange(obj.releaseCharge, 0, 1))
+        (obj.releaseCharge !== undefined && !isFiniteInRange(obj.releaseCharge, 0, 1)) ||
+        (obj.reel !== undefined && !isFiniteInRange(obj.reel, -1, 1)) ||
+        (obj.backflipPressed !== undefined && typeof obj.backflipPressed !== 'boolean')
       ) {
         return { ok: false, error: 'Invalid input payload' };
       }
@@ -1100,6 +1108,8 @@ export function parseClientMessage(
           aimYaw: obj.aimYaw,
           aimPitch: obj.aimPitch,
           strafe: obj.strafe === true,
+          reel: obj.reel ?? 0,
+          backflipPressed: obj.backflipPressed === true,
           ...(obj.releaseCharge !== undefined && { releaseCharge: obj.releaseCharge }),
         },
       };
@@ -1570,6 +1580,19 @@ function validateActiveToolState(raw: unknown): raw is ActiveToolState {
       );
     case 'parachute':
       return true;
+    case 'rope':
+      return (
+        typeof raw.swung === 'boolean' &&
+        typeof raw.standing === 'boolean' &&
+        isFiniteNumber(raw.restTime) &&
+        Array.isArray(raw.pivots) &&
+        raw.pivots.length >= 1 &&
+        raw.pivots.length <= ROPE_MAX_PIVOTS &&
+        raw.pivots.every(isVec3) &&
+        isFiniteNumber(raw.length) &&
+        isFiniteNumber(raw.pull) &&
+        typeof raw.reeling === 'boolean'
+      );
     default:
       return false;
   }
@@ -1714,6 +1737,7 @@ function validateSnapshot(raw: unknown): raw is FilteredMatchSnapshot {
     typeof raw.isCharging !== 'boolean' ||
     !isFiniteNumber(raw.chargeRatio) ||
     !isFiniteNumber(raw.shotgunShotsLeft) ||
+    !isIntInRange(raw.ropeLatchesLeft, 0, ROPE_LATCHES) ||
     (raw.activeTool !== null && !validateActiveToolState(raw.activeTool)) ||
     typeof raw.jetpackUsedThisTurn !== 'boolean' ||
     typeof raw.bridgeUsedThisTurn !== 'boolean' ||

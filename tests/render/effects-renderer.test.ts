@@ -1303,6 +1303,7 @@ describe('EffectsRenderer', () => {
       isCharging: engine.isCharging,
       chargeRatio: engine.chargeRatio,
       shotgunShotsLeft: engine.shotgunShotsLeft,
+      ropeLatchesLeft: engine.ropeLatchesLeft,
       activeTool: engine.activeTool,
       jetpackUsedThisTurn: engine.jetpackUsedThisTurn,
       bridgeUsedThisTurn: engine.bridgeUsedThisTurn,

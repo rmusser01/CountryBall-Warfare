@@ -837,6 +837,7 @@ export interface MatchView {
   readonly isCharging: boolean;
   readonly chargeRatio: number;
   readonly shotgunShotsLeft: number;
+  readonly ropeLatchesLeft: number;
   readonly activeTool: ActiveToolState | null;
   readonly jetpackUsedThisTurn: boolean;
   readonly bridgeUsedThisTurn: boolean;

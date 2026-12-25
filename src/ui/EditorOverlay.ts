@@ -21,6 +21,8 @@ export interface EditorOverlayCallbacks {
   onSelectTool: (tool: EditorToolId) => void;
   onSelectShape: (shape: BrushShape) => void;
   onRadiusChange: (radius: number) => void;
+  onBoxHeightChange: (height: number) => void;
+  onBoxHollowChange: (hollow: boolean) => void;
   onSelectMaterial: (material: VoxelMaterial) => void;
   onToggleAutoGrass: (enabled: boolean) => void;
   onToggleTunnelMode: (mode: TunnelMode) => void;
@@ -59,6 +61,7 @@ const TOOLS: ReadonlyArray<{ id: EditorToolId; hotkey: string; label: string; ti
   { id: 'fort_keep', hotkey: '8', label: 'Keep', title: 'Place or remove Team Keep Marker (Hotkey 8)' },
   { id: 'fort_slot', hotkey: '9', label: 'Slot', title: 'Place or remove Fort Build Slot (Hotkey 9)' },
   { id: 'fort_bridge', hotkey: '0', label: 'Bridge', title: 'Link or unlink Fort Bridgeheads (Hotkey 0)' },
+  { id: 'box', hotkey: 'B', label: 'Box', title: 'Drag out floors and walls (Hotkey B)' },
 ];
 
 const SHAPES: ReadonlyArray<{ id: BrushShape; label: string }> = [
@@ -83,7 +86,8 @@ const MATERIALS: ReadonlyArray<{ id: VoxelMaterial; label: string }> = [
 
 /** Brush size in blocks across for a stored radius (0 and 0.5 are both one block). */
 const blocksAcross = (radius: number): number => Math.max(1, Math.round(radius * 2));
-const sizeText = (radius: number): string => (blocksAcross(radius) === 1 ? '1 block' : `${blocksAcross(radius)} blocks`);
+const blocksText = (n: number): string => (n === 1 ? '1 block' : `${n} blocks`);
+const sizeText = (radius: number): string => blocksText(blocksAcross(radius));
 
 const BUILDING_SWATCHES: Record<number, string> = {
   [VoxelMaterial.BRICK]: '#b5543f',
@@ -285,6 +289,11 @@ export class EditorOverlay {
   private readonly fortOwnerButtons = new Map<string, HTMLButtonElement>();
   private shapeGroupEl!: HTMLDivElement;
   private radiusGroupEl!: HTMLDivElement;
+  private boxGroupEl!: HTMLDivElement;
+  private boxHeightSlider!: HTMLInputElement;
+  private boxHeightReadoutEl!: HTMLSpanElement;
+  private boxHollowBtn!: HTMLButtonElement;
+  private lastBoxHollow = false;
   private radiusSlider!: HTMLInputElement;
   private radiusReadoutEl!: HTMLSpanElement;
   private materialGroupEl!: HTMLDivElement;
@@ -529,7 +538,7 @@ export class EditorOverlay {
 
     // Brush Shape (3 pills)
     this.shapeGroupEl = document.createElement('div');
-    this.shapeGroupEl.className = 'editor-rail-section';
+    this.shapeGroupEl.className = 'editor-rail-section editor-shape-group';
     const shapeLabel = document.createElement('div');
     shapeLabel.className = 'editor-section-label';
     shapeLabel.textContent = 'Brush Shape';
@@ -553,7 +562,7 @@ export class EditorOverlay {
 
     // Brush Radius slider (1-10)
     this.radiusGroupEl = document.createElement('div');
-    this.radiusGroupEl.className = 'editor-rail-section';
+    this.radiusGroupEl.className = 'editor-rail-section editor-size-group';
     const radiusHead = document.createElement('div');
     radiusHead.className = 'editor-slider-head';
     const radiusLabel = document.createElement('span');
@@ -589,6 +598,45 @@ export class EditorOverlay {
     this.radiusGroupEl.appendChild(radiusHead);
     this.radiusGroupEl.appendChild(this.radiusSlider);
     rail.appendChild(this.radiusGroupEl);
+
+    // Box tool: height and four-walls switch (in place of Shape and Size)
+    this.boxGroupEl = document.createElement('div');
+    this.boxGroupEl.className = 'editor-rail-section editor-box-group';
+    this.boxGroupEl.style.display = 'none';
+    const heightHead = document.createElement('div');
+    heightHead.className = 'editor-slider-head';
+    const heightLabel = document.createElement('span');
+    heightLabel.className = 'editor-section-label';
+    heightLabel.textContent = 'Height';
+    this.boxHeightReadoutEl = document.createElement('span');
+    this.boxHeightReadoutEl.className = 'editor-slider-value';
+    heightHead.appendChild(heightLabel);
+    heightHead.appendChild(this.boxHeightReadoutEl);
+    this.boxHeightSlider = document.createElement('input');
+    this.boxHeightSlider.type = 'range';
+    this.boxHeightSlider.className = 'editor-slider editor-box-height-slider';
+    this.boxHeightSlider.min = '1';
+    this.boxHeightSlider.max = '40';
+    this.boxHeightSlider.step = '1';
+    this.boxHeightSlider.value = '5';
+    this.boxHeightSlider.setAttribute('aria-label', 'Box Height');
+    this.boxHeightSlider.addEventListener('input', () => {
+      const next = Number(this.boxHeightSlider.value);
+      this.boxHeightReadoutEl.textContent = blocksText(next);
+      this.callbacks.onBoxHeightChange(next);
+    });
+    this.boxHeightSlider.addEventListener('change', (e) => blurTarget(e));
+    this.boxHeightSlider.addEventListener('pointerup', (e) => blurTarget(e));
+    this.boxHollowBtn = document.createElement('button');
+    this.boxHollowBtn.type = 'button';
+    this.boxHollowBtn.className = 'pill-btn editor-toggle-btn editor-box-hollow-btn';
+    this.boxHollowBtn.textContent = 'Hollow: OFF';
+    this.boxHollowBtn.title = 'Fill only the four walls, with no floor or roof';
+    bindButtonClick(this.boxHollowBtn, () => this.callbacks.onBoxHollowChange(!this.lastBoxHollow));
+    this.boxGroupEl.appendChild(heightHead);
+    this.boxGroupEl.appendChild(this.boxHeightSlider);
+    this.boxGroupEl.appendChild(this.boxHollowBtn);
+    rail.appendChild(this.boxGroupEl);
 
     // 6 Material Swatches
     this.materialGroupEl = document.createElement('div');
@@ -1295,9 +1343,11 @@ export class EditorOverlay {
       btn.classList.toggle('active', id === session.tool);
     }
 
-    const usesBrush = session.tool !== 'spawn' && !isFortTool;
+    const isBox = session.tool === 'box';
+    const usesBrush = session.tool !== 'spawn' && !isFortTool && !isBox;
     const usesShape = usesBrush && session.tool !== 'tunnel';
     const usesMaterial =
+      isBox ||
       session.tool === 'add' ||
       session.tool === 'paint' ||
       session.tool === 'raise' ||
@@ -1307,6 +1357,12 @@ export class EditorOverlay {
 
     this.shapeGroupEl.style.display = usesShape ? 'flex' : 'none';
     this.radiusGroupEl.style.display = usesBrush ? 'flex' : 'none';
+    this.boxGroupEl.style.display = isBox ? 'flex' : 'none';
+    this.boxHeightSlider.value = String(session.boxHeight);
+    this.boxHeightReadoutEl.textContent = blocksText(session.boxHeight);
+    this.lastBoxHollow = session.boxHollow;
+    this.boxHollowBtn.classList.toggle('active', session.boxHollow);
+    this.boxHollowBtn.textContent = session.boxHollow ? 'Hollow: ON' : 'Hollow: OFF';
     this.materialGroupEl.style.display = usesMaterial ? 'flex' : 'none';
     this.autoGrassGroupEl.style.display = usesAutoGrass ? 'flex' : 'none';
     this.tunnelGroupEl.style.display = session.tool === 'tunnel' ? 'flex' : 'none';

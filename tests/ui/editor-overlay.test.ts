@@ -72,6 +72,8 @@ function makeCallbacks(overrides: Partial<EditorOverlayCallbacks> = {}): EditorO
     onSelectTool: vi.fn(),
     onSelectShape: vi.fn(),
     onRadiusChange: vi.fn(),
+    onBoxHeightChange: vi.fn(),
+    onBoxHollowChange: vi.fn(),
     onSelectMaterial: vi.fn(),
     onToggleAutoGrass: vi.fn(),
     onToggleTunnelMode: vi.fn(),
@@ -104,6 +106,43 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     vi.unstubAllGlobals();
   });
 
+  it('shows Height and Hollow for the Box tool in place of Shape and Size', () => {
+    const root = new FakeEl('DIV');
+    const cbs = makeCallbacks();
+    const overlay = new EditorOverlay(root as unknown as HTMLElement, cbs);
+    const session = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
+    overlay.show();
+
+    const find = (cls: string) => findAll(root, (e) => e.className.includes(cls))[0];
+    const boxBtn = findAll(root, (e) => e.dataset.editorTool === 'box')[0];
+    boxBtn.click();
+    expect(cbs.onSelectTool).toHaveBeenCalledWith('box');
+
+    session.tool = 'box';
+    session.boxHeight = 12;
+    session.boxHollow = true;
+    overlay.sync(session, false, null);
+    const group = find('editor-box-group');
+    const height = find('editor-box-height-slider');
+    const hollow = find('editor-box-hollow-btn');
+    const shapeGroup = find('editor-shape-group');
+    const sizeGroup = find('editor-size-group');
+    expect([group.style.display, shapeGroup.style.display, sizeGroup.style.display]).toEqual(['flex', 'none', 'none']);
+    expect([height.min, height.max, height.value]).toEqual(['1', '40', '12']);
+    expect(hollow.textContent).toBe('Hollow: ON');
+
+    height.value = '20';
+    height.dispatch('input');
+    expect(cbs.onBoxHeightChange).toHaveBeenCalledWith(20);
+    hollow.click();
+    expect(cbs.onBoxHollowChange).toHaveBeenCalledWith(false);
+
+    session.tool = 'add';
+    overlay.sync(session, false, null);
+    expect([group.style.display, shapeGroup.style.display, sizeGroup.style.display]).toEqual(['none', 'flex', 'flex']);
+    overlay.dispose();
+  });
+
   it('renders 7 tools, blurs buttons on click, and commits water level only on change', () => {
     const root = new FakeEl('DIV');
     const onSelectTool = vi.fn();
@@ -126,7 +165,7 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     overlay.sync(session, false, { x: 64, y: 12, z: 64 });
 
     const toolBtns = findAll(root, (e) => Boolean(e.dataset.editorTool));
-    expect(toolBtns).toHaveLength(10);
+    expect(toolBtns).toHaveLength(11);
     toolBtns[2].click(); // tunnel
     expect(onSelectTool).toHaveBeenCalledWith('tunnel');
     expect(toolBtns[2].blurCount).toBeGreaterThan(0);
@@ -442,6 +481,7 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
       'fort_keep',
       'fort_slot',
       'fort_bridge',
+      'box',
     ]);
     const keepToolBtn = toolBtns.find((b) => b.dataset.editorTool === 'fort_keep')!;
     const slotToolBtn = toolBtns.find((b) => b.dataset.editorTool === 'fort_slot')!;

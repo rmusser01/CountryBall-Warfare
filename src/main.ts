@@ -125,6 +125,11 @@ const SNIPER_RANGE_MAX_DIST = 105;
 const FPS_EYE_OFFSET_Y = 0.35;
 const NET_BANNER_AUTO_CLEAR_MS = 5000;
 
+/** Tools that only work in the orbit view. */
+function needsOrbitView(tool: EditorToolId): boolean {
+  return tool === 'box' || isFortEditorTool(tool);
+}
+
 function isFortEditorTool(tool: EditorToolId): boolean {
   return tool === 'fort_keep' || tool === 'fort_slot' || tool === 'fort_bridge';
 }
@@ -775,6 +780,7 @@ function bootstrap(): void {
   };
 
   const commitActiveEditorStroke = (): void => {
+    editorSession?.cancelBox();
     if (editorSession && (editorSculpting || creativeHoldButton !== null)) {
       editorSession.commitStroke();
     }
@@ -793,7 +799,7 @@ function bootstrap(): void {
     wSprintActive = false;
 
     if (enabled) {
-      if (isFortEditorTool(editorSession.tool)) {
+      if (needsOrbitView(editorSession.tool)) {
         editorSession.tool = 'add';
       }
       editorCreativeFly = true;
@@ -1289,9 +1295,20 @@ function bootstrap(): void {
     const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
     const supportsSeaLevelPlane =
       editorSession.tool === 'add' ||
+      editorSession.tool === 'box' ||
       editorSession.tool === 'raise' ||
       editorSession.tool === 'flatten';
     return raycastEditorFromNdc(ndcX, ndcY, EDITOR_RAY_MAX_DIST, supportsSeaLevelPlane);
+  };
+
+  /** The camera ray under the pointer (the box preview may be dragged off the terrain). */
+  const editorPointerRay = (clientX: number, clientY: number): { origin: Vec3; dir: Vec3 } | null => {
+    const rect = diorama.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    pointerNdc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    raycaster.setFromCamera(pointerNdc, diorama.camera);
+    const { origin, direction } = raycaster.ray;
+    return { origin: { x: origin.x, y: origin.y, z: origin.z }, dir: { x: direction.x, y: direction.y, z: direction.z } };
   };
 
   /** The Spawn pin drawn under the pointer (Tabletop orbit only). */
@@ -2194,6 +2211,7 @@ function bootstrap(): void {
     editorReturnView = null;
 
     editorRenderer.setVisible(true);
+    editorRenderer.updateBoxPreview(null);
     editorRenderer.updateBlockCursor(false, null, null, activeEditor.material);
     editorRenderer.updateBrushCursor(
       false,
@@ -3020,7 +3038,7 @@ function bootstrap(): void {
     onSelectTool: (tool) => {
       if (!editorSession) return;
       commitActiveEditorStroke();
-      if (isFortEditorTool(tool) && editorCreativeFly) {
+      if (needsOrbitView(tool) && editorCreativeFly) {
         setEditorCreativeMode(false);
       }
       editorSession.tool = tool;
@@ -3037,6 +3055,14 @@ function bootstrap(): void {
     onSelectMaterial: (material) => {
       if (!editorSession) return;
       editorSession.material = material;
+    },
+    onBoxHeightChange: (height) => {
+      if (!editorSession) return;
+      editorSession.boxHeight = clamp(Math.round(height), 1, 40);
+    },
+    onBoxHollowChange: (hollow) => {
+      if (!editorSession) return;
+      editorSession.boxHollow = hollow;
     },
     onToggleAutoGrass: (enabled) => {
       if (!editorSession) return;
@@ -3613,6 +3639,8 @@ function bootstrap(): void {
             if (res.action === 'rejected' && res.reason) {
               editorOverlay.showToast(res.reason, true);
             }
+          } else if (editorSession.tool === 'box') {
+            editorSession.startBox(hit);
           } else if (isFortEditorTool(editorSession.tool)) {
             // Handled on short left-click in pointerup so drags/pans never misfire Fort markers
           } else {
@@ -3705,6 +3733,17 @@ function bootstrap(): void {
       dragState.lastX = e.clientX;
       dragState.lastY = e.clientY;
       dragState.totalDist += Math.hypot(dx, dy);
+
+      if (editorSession.boxDragging) {
+        // A second button pressed mid-drag arrives here, not as a pointerdown: right cancels
+        if (e.buttons & 2) {
+          editorSession.cancelBox();
+        } else {
+          const ray = editorPointerRay(e.clientX, e.clientY);
+          if (ray) editorSession.dragBox(ray.origin, ray.dir);
+        }
+        return;
+      }
 
       if (editorSculpting) {
         if (editorSession.tool !== 'raise') {
@@ -3824,6 +3863,9 @@ function bootstrap(): void {
         !dragState.shift &&
         !e.shiftKey &&
         dragState.totalDist <= PLACEMENT_CLICK_DRAG_PX;
+      if (e.button === 0 && editorSession.boxDragging && editorSession.finishBox() > 0) {
+        diorama.mesher.syncDirtyChunks(editorSession.grid);
+      }
       commitActiveEditorStroke();
       if (dragState.active && (dragState.pointerId === -1 || e.pointerId === dragState.pointerId)) {
         dragState.active = false;
@@ -4083,6 +4125,7 @@ function bootstrap(): void {
       }
 
       if (e.code === 'Escape' && !e.repeat) {
+        editorSession.cancelBox();
         if (editorSession.fortBridgeSourceId !== null) {
           editorSession.fortBridgeSourceId = null;
           editorOverlay.sync(
@@ -4104,7 +4147,7 @@ function bootstrap(): void {
       switch (action.kind) {
         case 'tool':
           commitActiveEditorStroke();
-          if (isFortEditorTool(action.tool) && editorCreativeFly) {
+          if (needsOrbitView(action.tool) && editorCreativeFly) {
             setEditorCreativeMode(false);
           }
           editorSession.tool = action.tool;
@@ -5020,7 +5063,7 @@ function bootstrap(): void {
         );
       } else {
         editorRenderer.updateBlockCursor(false, null, null, editorSession.material);
-        const brushPos = editorHoverHit
+        const brushPos = editorHoverHit && editorSession.tool !== 'box'
           ? editorSession.brushCenter(editorHoverHit.point, editorHoverHit.normal)
           : null;
         const tunnelDir =
@@ -5093,6 +5136,17 @@ function bootstrap(): void {
         editorRenderer.setFortHoverPreview(null, sessionRef.tool, sessionRef.fortSlots, null, null);
         editorOverlay.setFortHoverHint(null);
       }
+
+      // Box tool: the dragged box with its size, or the block the box would start at
+      let boxRange = sessionRef.boxPreview;
+      if (boxRange) {
+        const { min, max } = boxRange;
+        editorOverlay.setFortHoverHint(`${max.x - min.x + 1} × ${max.y - min.y + 1} × ${max.z - min.z + 1}`);
+      } else if (sessionRef.tool === 'box' && !editorCreativeFly && editorHoverHit) {
+        const corner = sessionRef.boxCorner(editorHoverHit);
+        boxRange = { min: corner, max: corner };
+      }
+      editorRenderer.updateBoxPreview(boxRange);
 
       editorOverlay.sync(
         sessionRef,

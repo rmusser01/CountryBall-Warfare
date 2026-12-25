@@ -150,6 +150,12 @@ export class EditorRenderer {
   private readonly blockPlaceGroup = new THREE.Group();
   private readonly spawnPinsGroup = new THREE.Group();
   private readonly fortMarkersGroup = new THREE.Group();
+  // Box tool preview: a unit cube scaled to the cells it will fill
+  private readonly boxPreviewGroup = new THREE.Group();
+  private readonly boxPreviewGeo = new THREE.BoxGeometry(1, 1, 1);
+  private readonly boxPreviewWireGeo = new THREE.EdgesGeometry(this.boxPreviewGeo);
+  private readonly boxPreviewFillMat = new THREE.MeshBasicMaterial({ color: '#fbbf24', transparent: true, opacity: 0.25, depthWrite: false });
+  private readonly boxPreviewWireMat = new THREE.LineBasicMaterial({ color: '#fde68a', depthTest: false });
   private readonly fortSlotsSubGroup = new THREE.Group();
   private readonly fortLinksSubGroup = new THREE.Group();
   private readonly fortHoverGroup = new THREE.Group();
@@ -265,6 +271,14 @@ export class EditorRenderer {
     this.blockPlaceGroup.add(placeFillMesh, placeWireLines);
     this.blockCursorGroup.add(this.blockPlaceGroup);
     this.group.add(this.blockCursorGroup);
+
+    this.boxPreviewGroup.name = 'editor-box-preview';
+    this.boxPreviewGroup.visible = false;
+    this.boxPreviewGroup.add(
+      new THREE.Mesh(this.boxPreviewGeo, this.boxPreviewFillMat),
+      new THREE.LineSegments(this.boxPreviewWireGeo, this.boxPreviewWireMat),
+    );
+    this.group.add(this.boxPreviewGroup);
 
     // Spawn pin shared geometries & metallic pole material
     this.pinRingGeo = new THREE.RingGeometry(0.65, 1.05, 24);
@@ -412,6 +426,15 @@ export class EditorRenderer {
    * Renders the crisp 1×1 Minecraft block selection wireframe (`breakVoxel`) and adjacent
    * placement preview cube (`placeVoxel`). Automatically hides the multi-voxel brush cursor.
    */
+  /** Shows the cells a box release would fill; null hides it. */
+  updateBoxPreview(range: { min: Vec3; max: Vec3 } | null): void {
+    this.boxPreviewGroup.visible = !this.disposed && range !== null;
+    if (!range) return;
+    const { min, max } = range;
+    this.boxPreviewGroup.scale.set(max.x - min.x + 1, max.y - min.y + 1, max.z - min.z + 1);
+    this.boxPreviewGroup.position.set((min.x + max.x + 1) / 2, (min.y + max.y + 1) / 2, (min.z + max.z + 1) / 2);
+  }
+
   updateBlockCursor(
     visible: boolean,
     breakVoxel: Vec3 | null,
@@ -1162,6 +1185,7 @@ export class EditorRenderer {
     this.clearFortMarkers();
     this.brushGroup.visible = false;
     this.blockCursorGroup.visible = false;
+    this.boxPreviewGroup.visible = false;
   }
 
   /** Releases all shared and per-pin/per-fort GPU geometries and materials. */
@@ -1192,6 +1216,11 @@ export class EditorRenderer {
     this.pinFinialGeo.dispose();
     this.pinFlagGeo.dispose();
     this.pinPoleMat.dispose();
+
+    this.boxPreviewGeo.dispose();
+    this.boxPreviewWireGeo.dispose();
+    this.boxPreviewFillMat.dispose();
+    this.boxPreviewWireMat.dispose();
 
     this.keepBoxGeo.dispose();
     this.keepWireGeo.dispose();

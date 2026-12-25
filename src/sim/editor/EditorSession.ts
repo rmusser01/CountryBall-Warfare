@@ -401,13 +401,17 @@ export class EditorSession {
   boxHollow = false;
   private boxDrag: { a: Vec3; b: Vec3 } | null = null;
 
-  /** First corner: the empty block next to the clicked face. */
-  startBox(hit: { point: Vec3; normal: Vec3 }): void {
-    const a = {
+  /** The empty block next to the clicked face. */
+  boxCorner(hit: { point: Vec3; normal: Vec3 }): Vec3 {
+    return {
       x: Math.floor(hit.point.x + 0.5 * hit.normal.x),
       y: Math.floor(hit.point.y + 0.5 * hit.normal.y),
       z: Math.floor(hit.point.z + 0.5 * hit.normal.z),
     };
+  }
+
+  startBox(hit: { point: Vec3; normal: Vec3 }): void {
+    const a = this.boxCorner(hit);
     this.boxDrag = { a, b: { ...a } };
   }
 

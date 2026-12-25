@@ -1621,7 +1621,8 @@ describe('HybridCamera', () => {
       engine.projectiles.push(shot);
       run(hybrid, cam, engine, grid, 180);
       expect(inFrustum(cam, shot.pos)).toBe(true);
-      expect(inFrustum(cam, { x: 90, y: 11, z: planeZ })).toBe(true);
+      // clear of the weapon bar along the bottom edge (screen y runs -1 to 1)
+      expect(onScreen(cam, { x: 90, y: 11, z: planeZ }).y).toBeGreaterThan(-0.7);
 
       engine.projectiles.length = 0;
       engine.phase = 'ACTING';

@@ -97,7 +97,7 @@ const SIDE_VIEW_FLOOR = -2;
 const SIDE_VIEW_HEADROOM = 16; // blocks of sky above the strip top the view may reach
 const SIDE_HOP_SLACK = 3; // a jump peaks ~2.9 blocks up: the camera height ignores it
 const SIDE_KEEP_IN_FRAME = 0.7; // the followed point never lags past this share of the view's half-extent
-const SIDE_SHOT_FIT = 1.4; // zoom out until a shot is at most this many half-heights above the ground under it
+const SIDE_SHOT_FIT = 1.2; // zoom out until a shot is at most this many half-heights above the ground under it
 const SIDE_PAN_SENSITIVITY = 0.0005;
 const SIDE_ZOOM_RATE = 0.02;
 
@@ -1082,8 +1082,8 @@ export class HybridCamera {
     if (focus) {
       const blend = 1 - Math.exp(-(isActionPhase ? 7.0 : 5.5) * dt);
       this.target.x += (focus.x - this.target.x) * blend;
-      // during the action aim low enough to keep the ground in the frame
-      const aimY = ground === null ? focus.y : Math.min(focus.y, ground + 0.5 * halfH);
+      // during the action aim low enough to keep the ground above the weapon bar
+      const aimY = ground === null ? focus.y : Math.min(focus.y, ground + 0.2 * halfH);
       const dy = aimY - this.target.y;
       const slack = Math.max(SIDE_HOP_SLACK, 0.3 * halfH);
       this.target.y += Math.sign(dy) * Math.max(0, Math.abs(dy) - slack) * blend;

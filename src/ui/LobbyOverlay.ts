@@ -8,6 +8,8 @@ import {
   type RoomTeamSlotConfig,
   type RoomTeamSlotState,
 } from '../net/Protocol';
+import { UNIT_START_HP } from '../sim/game/Types';
+import { GUN_GAME_HINT, GUN_GAME_HP } from '../sim/game/GunGame';
 import { describeRules, ruleSetName } from '../sim/game/Rules';
 import { RulesControl } from './RulesControl';
 import { sanitizeDisplayName } from '../net/DisplayName';
@@ -1493,6 +1495,35 @@ export class LobbyOverlay {
     ballField.appendChild(ballLabel);
     ballField.appendChild(ballGroup);
 
+    const gunField = document.createElement('div');
+    gunField.className = 'setup-field';
+    gunField.style.display = cfg.gameMode === 'forts' ? 'none' : '';
+    const gunLabel = document.createElement('span');
+    gunLabel.className = 'setup-label';
+    gunLabel.textContent = 'Gun game';
+    gunLabel.title = GUN_GAME_HINT;
+    const gunGroup = document.createElement('div');
+    gunGroup.className = 'pill-group';
+    for (const on of [false, true]) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.textContent = on ? 'On' : 'Off';
+      btn.dataset.gunGame = on ? 'on' : 'off';
+      btn.title = GUN_GAME_HINT;
+      btn.classList.toggle('active', cfg.gunGame === on);
+      btn.addEventListener('click', (e) => {
+        blurTarget(e);
+        if (cfg.gunGame === on) return;
+        // played on less health; turning it off gives the usual health back
+        const startHp = on ? GUN_GAME_HP : cfg.startHp === GUN_GAME_HP ? UNIT_START_HP : cfg.startHp;
+        this.callbacks.onUpdateConfig({ gunGame: on, startHp });
+      });
+      gunGroup.appendChild(btn);
+    }
+    gunField.appendChild(gunLabel);
+    gunField.appendChild(gunGroup);
+
     const sdField = document.createElement('div');
     sdField.className = 'setup-field';
     const sdLabel = document.createElement('span');
@@ -1520,6 +1551,7 @@ export class LobbyOverlay {
     rulesRow.appendChild(timerField);
     rulesRow.appendChild(retreatField);
     rulesRow.appendChild(ballField);
+    rulesRow.appendChild(gunField);
     rulesRow.appendChild(sdField);
     section.appendChild(rulesRow);
 
@@ -1829,6 +1861,7 @@ export class LobbyOverlay {
       ['Turn Timer', `${cfg.turnSeconds}s`],
       ['Retreat Time', cfg.retreatSeconds ? `${cfg.retreatSeconds}s` : 'Off'],
       ['Ball Select', cfg.ballSelect ? 'On' : 'Off'],
+      ['Gun game', cfg.gunGame ? 'On' : 'Off'],
       ['Rules', `${ruleSetName(cfg, {}) ?? 'Custom'} · ${describeRules(cfg)}`],
       [
         'Sudden Death',

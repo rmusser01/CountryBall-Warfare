@@ -577,6 +577,24 @@ describe('UI Overlays (Task 10)', () => {
       expect(onStartMatch.mock.calls[0][0].ballSelect).toBe(false);
     });
 
+    it('offers Gun game, off unless chosen, with 50 health while it is on', () => {
+      const parent = new FakeElement('div');
+      const onStartMatch = vi.fn();
+      new SetupOverlay(parent as unknown as HTMLElement, { onPreviewChange: vi.fn(), onStartMatch });
+      const pill = (v: string) => parent.find((el) => el.dataset.gunGame === v)!;
+      const start = () => {
+        parent.find((el) => el.classList.contains('setup-start-btn'))!.click();
+        return onStartMatch.mock.calls.at(-1)![0];
+      };
+      expect(pill('off').classList.contains('active')).toBe(true);
+      expect(start()).toMatchObject({ gunGame: false, startHp: 100 });
+      pill('on').click();
+      expect(pill('on').classList.contains('active')).toBe(true);
+      expect(start()).toMatchObject({ gunGame: true, startHp: 50 });
+      pill('off').click();
+      expect(start()).toMatchObject({ gunGame: false, startHp: 100 });
+    });
+
     it('debounces seed input by 250ms while Preset/Biome/Randomize trigger instant preview', () => {
       vi.useFakeTimers();
       const parent = new FakeElement('div');

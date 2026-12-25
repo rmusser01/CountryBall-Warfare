@@ -52,3 +52,14 @@ describe('gun game online', () => {
     expect(snapshots.at(-1)!.teams.map((t) => t.gunStep)).toEqual([0, 0]);
   });
 });
+
+describe('gun game online, forts', () => {
+  it('is switched off, with the usual health back, when the host picks Forts', () => {
+    const room = new GameRoom({ roomCode: 'RUL39B' });
+    const hostId = room.addHostPlayer(socket(), 'Host');
+    room.handleMessage(hostId, { type: 'update_room_config', gunGame: true, startHp: 50 });
+    room.handleMessage(hostId, { type: 'update_room_config', gameMode: 'forts', mapSize: 'medium' });
+    const { configSummary } = room as unknown as { configSummary: { gunGame: boolean; startHp: number } };
+    expect(configSummary).toMatchObject({ gunGame: false, startHp: 100 });
+  });
+});

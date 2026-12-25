@@ -565,6 +565,9 @@ describe('LobbyOverlay', () => {
     parent.find((el) => el.dataset.ballSelect === 'off')!.click();
     expect(cbs.onUpdateConfig).toHaveBeenCalledWith({ ballSelect: false });
 
+    parent.find((el) => el.dataset.gunGame === 'on')!.click();
+    expect(cbs.onUpdateConfig).toHaveBeenCalledWith({ gunGame: true, startHp: 50 });
+
     const teams3Btn = parent.find((el) => el.dataset.teamCount === '3')!;
     teams3Btn.click();
     expect(cbs.onUpdateConfig).toHaveBeenCalledWith({

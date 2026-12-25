@@ -32,6 +32,7 @@ import {
 } from '../src/sim/editor/CustomMapFormat';
 import { validateCustomFortSlots } from '../src/sim/editor/FortSlotGraph';
 import { DEFAULT_FOG_VISION_RADIUS } from '../src/sim/game/FogOfWar';
+import { GUN_GAME_HP } from '../src/sim/game/GunGame';
 import { MatchEngine } from '../src/sim/game/MatchEngine';
 import { customNationId, isCustomNationId } from '../src/sim/game/Roster';
 import { EXTRA_TEAM_NATIONS, capTeamRoster, teamSizeCap } from '../src/sim/game/TeamRules';
@@ -45,6 +46,7 @@ import {
   type PlayerInput,
   type SimEvent,
   type TurnPhase,
+  UNIT_START_HP,
 } from '../src/sim/game/Types';
 import { createRng } from '../src/sim/voxel/Prng';
 import { findSpawnPoints } from '../src/sim/voxel/SpawnValidator';
@@ -947,6 +949,11 @@ export class GameRoom {
     }
     if (patch.superWeapons !== undefined) {
       this.configSummary.superWeapons = patch.superWeapons;
+    }
+    // Forts has no gun game, however the host got there
+    if (this.configSummary.gameMode === 'forts' && this.configSummary.gunGame) {
+      this.configSummary.gunGame = false;
+      if (this.configSummary.startHp === GUN_GAME_HP) this.configSummary.startHp = UNIT_START_HP;
     }
 
     this.resetNonHostReady();

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
-import { practiceConfig } from '../../src/sim/game/Practice';
+import { practiceConfig, RANGES } from '../../src/sim/game/Practice';
+import { DEFAULT_PRACTICE_SEED, loadPracticeSeed, savePracticeSeed } from '../../src/storage/PracticeSeed';
 import { fullHp, type PlayerInput } from '../../src/sim/game/Types';
 
 const IDLE: PlayerInput = { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false };
@@ -22,12 +23,38 @@ function range(mode: 'classic' | 'side' = 'classic') {
 }
 
 describe('practice range', () => {
-  it('has one ball of yours, several targets and every weapon without limit', () => {
+  it('has one ball of yours, three targets and every weapon without limit', () => {
     const { engine, targets } = range();
     expect(engine.units.filter((u) => u.teamIndex === 0)).toHaveLength(1);
-    expect(targets.length).toBeGreaterThanOrEqual(3);
+    expect(targets).toHaveLength(3);
     expect(engine.teams[0].ammo.holy_grenade).toBe(Infinity);
     expect(engine.teams[0].ammo.rope).toBe(Infinity);
+  });
+
+  it('stands the targets at short, medium and long range on the same ground every time', () => {
+    for (const mode of ['classic', 'side'] as const) {
+      const spots = () => new MatchEngine(practiceConfig('practice', mode)).units.map((u) => ({ ...u.pos }));
+      const [me, ...others] = spots();
+      const reach = others.map((t) => Math.hypot(t.x - me.x, t.z - me.z));
+      RANGES.forEach((range, i) => expect(Math.abs(reach[i] - range)).toBeLessThan(6));
+      for (const t of others) expect(t.x).toBeGreaterThan(me.x); // all one way, in front of you
+      expect(spots()).toEqual([me, ...others]);
+    }
+  });
+
+  it('faces your ball at the targets', () => {
+    const { engine, targets } = range('side');
+    const me = engine.units[0];
+    expect(Math.sin(me.aimYaw)).toBeGreaterThan(0.9);
+    expect(targets[0].pos.x).toBeGreaterThan(me.pos.x);
+  });
+
+  it('lets you fire again as soon as the shot has settled', () => {
+    const { engine, step } = range();
+    engine.skipTurn();
+    step(80); // the short pause at a turn's end, and no intro after it
+    expect(engine.turnCount).toBe(1);
+    expect(engine.phase).toBe('ACTING');
   });
 
   it('has no turn clock', () => {
@@ -92,3 +119,19 @@ describe('practice range', () => {
     expect(engine.wind).toEqual(before);
   });
 });
+
+describe('the remembered practice ground', () => {
+  it('is the same on every visit until you roll another', () => {
+    const data = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => void data.set(k, v),
+      removeItem: (k: string) => void data.delete(k),
+    };
+    expect(loadPracticeSeed(storage)).toBe(DEFAULT_PRACTICE_SEED);
+    savePracticeSeed('another', storage);
+    expect(loadPracticeSeed(storage)).toBe('another');
+    expect(loadPracticeSeed(null)).toBe(DEFAULT_PRACTICE_SEED);
+  });
+});
+

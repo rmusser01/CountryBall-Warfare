@@ -27,9 +27,11 @@ function setup() {
   const parent = new El();
   const onWind = vi.fn();
   const onReset = vi.fn();
-  const panel = new PracticePanel(parent as unknown as HTMLElement, { onWind, onReset });
+  const onSwitchView = vi.fn();
+  const onNewGround = vi.fn();
+  const panel = new PracticePanel(parent as unknown as HTMLElement, { onWind, onReset, onSwitchView, onNewGround });
   const root = parent.children[0];
-  return { panel, root, onWind, onReset };
+  return { panel, root, onWind, onReset, onSwitchView, onNewGround };
 }
 
 describe('practice panel', () => {
@@ -59,6 +61,18 @@ describe('practice panel', () => {
     panel.show(true);
     root.one('practice-turn').fire('click');
     expect(onWind).toHaveBeenLastCalledWith(0, Math.PI);
+  });
+
+  it('switches view, naming the one you would go to, and rolls new ground', () => {
+    const { panel, root, onSwitchView, onNewGround } = setup();
+    panel.show(true);
+    expect(root.one('practice-view').textContent).toBe('Switch to 3D');
+    panel.show(false);
+    expect(root.one('practice-view').textContent).toBe('Switch to Side View');
+    root.one('practice-view').fire('click');
+    root.one('practice-ground').fire('click');
+    expect(onSwitchView).toHaveBeenCalledOnce();
+    expect(onNewGround).toHaveBeenCalledOnce();
   });
 
   it('resets on request', () => {

@@ -111,6 +111,8 @@ import {
   type FortPlacementMode,
 } from './ui/FortTargeting';
 import { formatMapSummary } from './ui/MapSelectorControl';
+import { practiceConfig } from './sim/game/Practice';
+import { loadPracticeSeed, savePracticeSeed } from './storage/PracticeSeed';
 import { PracticePanel } from './ui/PracticePanel';
 import { MatchHud, type MatchHudNetStatus } from './ui/MatchHud';
 import { loadPhrasesMuted } from './ui/PhraseMenu';
@@ -705,7 +707,14 @@ function bootstrap(): void {
       restartSameSeed();
       if (weapon && session instanceof LocalMatchSession) session.engine.selectWeapon(weapon);
     },
+    onSwitchView: () => startRange(lastMatchConfig?.seed, lastMatchConfig?.gameMode === 'side' ? 'classic' : 'side'),
+    onNewGround: () => startRange(generateRandomSeed(), lastMatchConfig?.gameMode === 'side' ? 'side' : 'classic'),
   });
+
+  const startRange = (seed: string | undefined, mode: 'classic' | 'side'): void => {
+    previewGridDirty = true; // the last range may be full of craters
+    startMatch(practiceConfig(seed ?? loadPracticeSeed(), mode));
+  };
 
   const isLocalHost = (): boolean => {
     const room = networkClient.getRoomState();
@@ -2487,6 +2496,7 @@ function bootstrap(): void {
 
   const startPracticeControls = (config: MatchConfig): void => {
     if (!config.practice || !(session instanceof LocalMatchSession)) return;
+    savePracticeSeed(config.seed); // the ground you come back to, however you got to it
     session.engine.setPracticeWind(practicePanel.wind.fraction, practicePanel.wind.angle);
     practicePanel.show(config.gameMode === 'side');
   };

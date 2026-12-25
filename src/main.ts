@@ -2,6 +2,7 @@ import './style.css';
 import { lobbyPreviewKey, inferBoardSize } from './ui/lobbyPreview';
 import { mapSideViewKeys, clickToPlane, sideTeleportTarget } from './ui/sideControls';
 import { fastForwardFactor } from './ui/fastForward';
+import { spendDirectionKeys } from './ui/spentKeys';
 import {
   edgePanInput,
   isAwaitingTarget,
@@ -467,6 +468,9 @@ function bootstrap(): void {
   let pendingJump = false;
   let shiftDragged = false;
   let fireReleaseSuppressed = false;
+  // Direction keys still down when our blowtorch stopped; inert until released (see spendDirectionKeys)
+  const spentKeys = new Set<string>();
+  let torchBurning = false;
   // Online hold timing for `releaseCharge` (see buildHumanInput)
   let onlineHoldStartMs: number | null = null;
   let onlineHoldKey = '';
@@ -672,6 +676,8 @@ function bootstrap(): void {
 
   const resetInputState = (): void => {
     heldKeys.clear();
+    spentKeys.clear();
+    torchBurning = false;
     pendingJump = false;
     shiftDragged = false;
     fireReleaseSuppressed = false;
@@ -4162,6 +4168,9 @@ function bootstrap(): void {
       return;
     }
 
+    if (spentKeys.has(e.code)) {
+      return;
+    }
     heldKeys.add(e.code);
 
     if (e.repeat) {
@@ -4309,6 +4318,7 @@ function bootstrap(): void {
 
   window.addEventListener('keyup', (e) => {
     const wasHeld = heldKeys.delete(e.code);
+    spentKeys.delete(e.code);
     if (e.code === 'KeyW') {
       wSprintActive = false;
     }
@@ -4343,9 +4353,16 @@ function bootstrap(): void {
     sound.updateChargeHum(false, 0);
   });
 
+  const noteTorchBurn = (view: ActiveMatchSession['view']): void => {
+    const burning = view.activeTool?.kind === 'blowtorch' && view.isLocalPlayerControllingTurn();
+    if (torchBurning && !burning) spendDirectionKeys(heldKeys, spentKeys);
+    torchBurning = burning;
+  };
+
   // Build PlayerInput for a locally human-controlled turn
   const buildHumanInput = (activeSession: ActiveMatchSession, stepDt: number): PlayerInput => {
     const view = activeSession.view;
+    noteTorchBurn(view);
     if (matchHud.isArsenalDrawerOpen() || matchHud.isFortBuildTrayOpen()) {
       pendingJump = false;
       pendingAimDeltaYaw = 0;
@@ -4600,6 +4617,8 @@ function bootstrap(): void {
         const events = activeSession.step(frameDt, humanInput);
         processSimEvents(events);
       }
+
+      noteTorchBurn(activeSession.view);
 
       // Incremental dirty chunk meshing after explosions
       diorama.mesher.syncDirtyChunks(view.grid);

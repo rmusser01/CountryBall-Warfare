@@ -1,7 +1,7 @@
 ---
 id: TASK-42
 title: Quick phrases online
-status: To Do
+status: Done
 created_date: 2026-12-24 13:56
 labels:
 - online
@@ -17,10 +17,10 @@ Players have no way to say anything to each other in the game. Balls already hav
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A key or button opens a short list, and the chosen phrase shows over your ball
-- [ ] #2 The server limits how often a player can send one
-- [ ] #3 Players can mute them
-- [ ] #4 Under fog, a phrase doesn't reveal a hidden ball
+- [x] #1 A key or button opens a short list, and the chosen phrase shows over your ball
+- [x] #2 The server limits how often a player can send one
+- [x] #3 Players can mute them
+- [x] #4 Under fog, a phrase doesn't reveal a hidden ball
 <!-- AC:END -->
 
 ## Implementation Notes

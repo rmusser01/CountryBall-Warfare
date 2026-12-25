@@ -1,4 +1,5 @@
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
+import { PhraseMenu } from './PhraseMenu';
 import type { CameraMode } from '../render/HybridCamera';
 import { BRIDGE_SHAPE_LABELS } from '../sim/game/BridgeBuilder';
 import { effectiveHp } from '../sim/game/Damage';
@@ -39,6 +40,7 @@ export interface MatchHudCallbacks {
   onToggleMute: () => void;
   onDetachJetpack?: () => void;
   onDetachParachute?: () => void;
+  onPhrase?: (index: number) => void;
   onFortSelectBuild?: (kind: ConstructibleFortKind) => void;
   onFortSelectUpgrade?: () => void;
   onFortSelectRepair?: () => void;
@@ -109,6 +111,7 @@ const CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['V', 'FPS aim'],
   ['C', 'Camera'],
   ['H', 'Recenter'],
+  ['P', 'Say (online)'],
   ['Esc', 'Menu'],
 ];
 
@@ -128,6 +131,7 @@ const SIDE_CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['G', 'Fuse / shape'],
   ['X', 'Detach'],
   ['H', 'Recenter'],
+  ['P', 'Say (online)'],
   ['Esc', 'Menu'],
 ];
 
@@ -286,6 +290,7 @@ export class MatchHud {
   private readonly teamPanel = new TeamPanel();
   private firstHints!: FirstHints;
   private shownLegend: ReadonlyArray<[string, string]> | null = null;
+  private phrases: PhraseMenu | null = null;
 
   // Bottom-center weapon card, charge meter, hotbar & arsenal drawer
   private weaponIconEl!: HTMLSpanElement;
@@ -928,9 +933,31 @@ export class MatchHud {
     this.teamPanel.markKeepDestroyed(teamIndex);
   }
 
+  /** Online only: created the first time it is needed, and part of the HUD so it hides with it. */
+  private syncPhrases(online: boolean): void {
+    const say = this.callbacks.onPhrase;
+    if (online && say && !this.phrases) this.phrases = new PhraseMenu(this.root, say);
+    if (this.phrases) this.phrases.root.style.display = online ? '' : 'none';
+  }
+
+  togglePhrases(): void {
+    this.phrases?.toggle();
+  }
+
+  /** False if the list was not open. */
+  closePhrases(): boolean {
+    return this.phrases?.close() ?? false;
+  }
+
+  /** A number key while the list is open. */
+  pickPhrase(number: number): boolean {
+    return this.phrases?.pick(number) ?? false;
+  }
+
   show(): void {
     this.firstHints.start();
     this.root.style.display = 'block';
+    this.phrases?.close();
   }
 
   hide(): void {
@@ -1190,6 +1217,7 @@ export class MatchHud {
     this.teamPanel.update(engine, netStatus?.teamControllers ?? []);
     this.firstHints.update(engine, camMode);
     this.fillControlsLegend(engine.grid.strip ? SIDE_CONTROLS_LEGEND : CONTROLS_LEGEND);
+    this.syncPhrases(netStatus !== null);
 
     // Top-center: Round, Timer / Phase status, Sudden Death, contextual prompt
     this.roundBadgeEl.textContent = `Round ${engine.roundNumber}`;

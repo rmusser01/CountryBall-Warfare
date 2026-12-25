@@ -567,7 +567,7 @@ export class MatchHud {
     const drawerHead = el('div', 'arsenal-drawer-header');
     drawerHead.appendChild(el('span', 'arsenal-drawer-title', `Arsenal · ${WEAPON_ORDER.length}`));
     const closeHint = el('span', 'arsenal-drawer-hint');
-    closeHint.appendChild(el('kbd', 'kbd', 'Tab'));
+    closeHint.appendChild(el('kbd', 'kbd', 'T'));
     closeHint.appendChild(el('span', '', ' or '));
     closeHint.appendChild(el('kbd', 'kbd', 'Esc'));
     closeHint.appendChild(el('span', '', ' to close'));
@@ -818,7 +818,7 @@ export class MatchHud {
     this.fortBuildToggle.btn.title = 'Open Fort Build Tray [B]';
     this.fortBuildToggle.btn.style.display = 'none';
 
-    this.arsenalToggle = this.makeAction('🧰', 'Arsenal', 'Tab', 'arsenal-toggle-btn', () =>
+    this.arsenalToggle = this.makeAction('🧰', 'Arsenal', 'T', 'arsenal-toggle-btn', () =>
       this.toggleArsenalDrawer(),
     );
     this.arsenalToggle.btn.title = `Open full ${WEAPON_ORDER.length}-weapon Arsenal [T]`;

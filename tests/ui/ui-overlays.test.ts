@@ -1688,7 +1688,7 @@ describe('UI Overlays (Task 10)', () => {
       hud.update(engine, 'tabletop', false);
 
       const initialButtons = parent.findAll((el) => el.tagName === 'BUTTON');
-      // 8 quick-bar slots + arsenal drawer items + Arsenal toggle + Build toggle + 6 Fort cards + Upgrade + Repair + [?] + Cam + FPS + Skip + Mute + Menu
+      // 9 quick-bar slots + arsenal drawer items + Arsenal toggle + Build toggle + 6 Fort cards + Upgrade + Repair + [?] + Cam + FPS + Skip + Mute + Menu
       expect(initialButtons.length).toBe(QUICK_BAR_WEAPONS.length + WEAPON_ORDER.length + 16);
 
       // Update again — exact same button instances must remain
@@ -2032,7 +2032,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     hud.dispose();
   });
 
-  it('MatchHud renders 8 quick-bar slots, toggles the full-roster Arsenal drawer, and displays FPS Sniper range', () => {
+  it('MatchHud renders 9 quick-bar slots, toggles the full-roster Arsenal drawer, and displays FPS Sniper range', () => {
     const root = new FakeElement('div');
     const onSelectWeapon = vi.fn();
     const onDetachJetpack = vi.fn();
@@ -2047,7 +2047,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     });
 
     const quickSlots = findAll(root, (el) => el.className.includes('weapon-slot'));
-    expect(quickSlots).toHaveLength(8);
+    expect(quickSlots).toHaveLength(9);
 
     expect(hud.isArsenalDrawerOpen()).toBe(false);
     hud.toggleArsenalDrawer();

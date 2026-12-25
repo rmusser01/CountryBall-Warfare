@@ -1,6 +1,8 @@
 import type { VoxelGrid } from '../voxel/VoxelGrid';
 import type { FogOfWar } from './FogOfWar';
 
+import type { RopeLine } from '../physics/RopePhysics';
+
 export const FIXED_DT = 1 / 60;
 export const GRID_X = 128;
 export const GRID_Y = 64;
@@ -371,6 +373,7 @@ export type WeaponId =
   | 'blowtorch'
   | 'drill'
   | 'jetpack'
+  | 'rope'
   | 'teleport'
   | 'girder'
   | 'parachute'
@@ -496,7 +499,15 @@ export type ActiveToolState =
       critterId: string;
       critterKind: 'ram' | 'hussar';
     }
-  | { kind: 'parachute' };
+  | { kind: 'parachute' }
+  | ({
+      kind: 'rope';
+      /** Set by the first tick off the ground; only then can resting let go. */
+      swung: boolean;
+      /** Whether the last tick was a walking one. */
+      standing: boolean;
+      restTime: number;
+    } & RopeLine);
 
 export type TurnPhase =
   | 'CRATE_DROP'
@@ -515,6 +526,8 @@ export interface PlayerInput {
   jump: boolean;
   /** Second quick press of jump: turns the hop in flight into a backflip, else the same as `jump`. */
   backflip?: boolean;
+  /** Rope: above zero reels in, below zero pays out. */
+  reel?: number;
   aimDeltaYaw: number;
   aimDeltaPitch: number;
   fireHeld: boolean;

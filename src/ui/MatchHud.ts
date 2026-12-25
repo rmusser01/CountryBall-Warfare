@@ -77,6 +77,7 @@ export const WEAPON_ICONS: Record<WeaponId, string> = {
   blowtorch: '🔦',
   drill: '🪛',
   jetpack: '🎒',
+  rope: '🪢',
   teleport: '🌀',
   girder: '🌉',
   parachute: '🪂',

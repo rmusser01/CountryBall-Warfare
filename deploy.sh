@@ -11,6 +11,7 @@ set -euo pipefail
 #   VITE_BASE_PATH=/game/polandball/
 #   NODE_VERSION=v22.14.0
 #   SKIP_TESTS=1          # Skip local Vitest run (typecheck still runs)
+#   DEPLOY_OVER_MATCHES=1 # Deploy even though matches are being played (players get a 30 s warning)
 
 SERVER="${DEPLOY_SERVER:-root@rmusser.net}"
 REMOTE_DIR="${DEPLOY_DIR:-/opt/countryball-warfare}"
@@ -25,6 +26,24 @@ BASE_PATH="${BASE_PATH%/}/"
 PUBLIC_URL="${PUBLIC_ORIGIN%/}${BASE_PATH}"
 WS_URL="${PUBLIC_URL/#https:/wss:}"
 WS_URL="${WS_URL/#http:/ws:}ws"
+
+# A restart ends every match in progress, so stop unless told to go on.
+check_live_matches() {
+  local health matches
+  health="$(ssh -o BatchMode=yes "$SERVER" "curl -sf --max-time 5 http://127.0.0.1:8787/healthz || true")"
+  matches="$(printf '%s' "$health" | sed -n 's/.*"matches":\([0-9][0-9]*\).*/\1/p')"
+  if [ -z "$matches" ]; then
+    echo "Live matches: unknown (server not running, or older than this check)"
+    return 0
+  fi
+  echo "Live matches: ${matches}"
+  if [ "$matches" -gt 0 ] && [ "${DEPLOY_OVER_MATCHES:-0}" != "1" ]; then
+    echo "Stopping: a restart would end them. Try again later, or run with DEPLOY_OVER_MATCHES=1." >&2
+    exit 1
+  fi
+}
+
+check_live_matches
 
 echo "=== 1/6 Running test suite ==="
 if [ "$SKIP_TESTS" != "1" ]; then
@@ -41,6 +60,9 @@ if [ ! -s dist/build-id.txt ]; then
   exit 1
 fi
 BUILD_ID="$(cat dist/build-id.txt)"
+
+# Again: tests and build take minutes, and a match may have started meanwhile.
+check_live_matches
 
 echo "=== 3/6 Ensuring VPS runtime & directories on ${SERVER} ==="
 ssh -o BatchMode=yes "$SERVER" "set -e

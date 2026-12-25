@@ -96,7 +96,8 @@ const CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['WASD', 'Roll'],
   ['Space', 'Jump'],
   ['Hold Space', 'Speed up CPU turn'],
-  ['Arrows', 'Aim'],
+  ['Arrows / drag', 'Look around'],
+  ['I J K L', 'Aim'],
   ['F', 'Hold to fire'],
   ['B', 'Fort build'],
   ['Tab', 'Arsenal'],
@@ -1228,14 +1229,14 @@ export class MatchHud {
       } else if (activeTool?.kind === 'parachute') {
         promptText = 'GLIDE CHUTE · [WASD] steer · [X] detach';
       } else if (activeTool?.kind === 'blowtorch' || activeTool?.kind === 'drill') {
-        promptText = 'TUNNELING · [Arrows] steer · [F] stop early';
+        promptText = 'TUNNELING · [A D / I J K L] steer · [F] stop early';
       } else if (activeTool?.kind === 'critter_control') {
         const controlled = engine.getControlledCritter();
         if (controlled?.kind === 'ram') {
           promptText = 'WOOLLY RAM · [F] Detonate';
         } else if (controlled?.kind === 'hussar') {
           promptText = controlled.flying
-            ? 'WINGED HUSSAR · [WASD/Arrows] Steer · [F] Detonate'
+            ? 'WINGED HUSSAR · [WASD / I J K L] Steer · [F] Detonate'
             : 'WINGED HUSSAR · [F] Unfold Wings';
         }
       } else if (activeTool === null) {

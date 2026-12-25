@@ -1,27 +1,42 @@
 import { describe, it, expect } from 'vitest';
-import { mapSideViewKeys, clickToPlane, sideTeleportTarget } from '../../src/ui/sideControls';
+import { aimKeys, mapSideViewKeys, clickToPlane, sideTeleportTarget } from '../../src/ui/sideControls';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 import { VoxelMaterial } from '../../src/sim/game/Types';
 
 const keys = (...k: string[]) => mapSideViewKeys(new Set(k));
 
 describe('mapSideViewKeys', () => {
-  it('maps walk and pitch keys', () => {
+  it('walks with A/D and tilts with W/S or I/K', () => {
     expect(keys('KeyA')).toEqual({ moveX: -1, aimPitchDir: 0 });
-    expect(keys('ArrowLeft')).toEqual({ moveX: -1, aimPitchDir: 0 });
     expect(keys('KeyD')).toEqual({ moveX: 1, aimPitchDir: 0 });
-    expect(keys('ArrowRight')).toEqual({ moveX: 1, aimPitchDir: 0 });
     expect(keys('KeyW')).toEqual({ moveX: 0, aimPitchDir: 1 });
-    expect(keys('ArrowUp')).toEqual({ moveX: 0, aimPitchDir: 1 });
+    expect(keys('KeyI')).toEqual({ moveX: 0, aimPitchDir: 1 });
     expect(keys('KeyS')).toEqual({ moveX: 0, aimPitchDir: -1 });
-    expect(keys('ArrowDown')).toEqual({ moveX: 0, aimPitchDir: -1 });
-    expect(keys('KeyD', 'KeyW')).toEqual({ moveX: 1, aimPitchDir: 1 });
+    expect(keys('KeyK')).toEqual({ moveX: 0, aimPitchDir: -1 });
+    expect(keys('KeyD', 'KeyW', 'KeyI')).toEqual({ moveX: 1, aimPitchDir: 1 });
+  });
+  it('leaves the arrows to the camera', () => {
+    expect(keys('ArrowLeft', 'ArrowUp')).toEqual({ moveX: 0, aimPitchDir: 0 });
+    expect(keys('ArrowRight', 'ArrowDown')).toEqual({ moveX: 0, aimPitchDir: 0 });
   });
   it('opposite keys cancel; unrelated keys do nothing', () => {
     expect(keys('KeyA', 'KeyD')).toEqual({ moveX: 0, aimPitchDir: 0 });
-    expect(keys('KeyA', 'ArrowRight')).toEqual({ moveX: 0, aimPitchDir: 0 });
-    expect(keys('KeyW', 'KeyS')).toEqual({ moveX: 0, aimPitchDir: 0 });
+    expect(keys('KeyW', 'KeyK')).toEqual({ moveX: 0, aimPitchDir: 0 });
     expect(keys('KeyF', 'Space', 'KeyG')).toEqual({ moveX: 0, aimPitchDir: 0 });
+  });
+});
+
+describe('aimKeys', () => {
+  const aim = (arrowsAim: boolean, ...k: string[]) => aimKeys(new Set(k), arrowsAim);
+  it('turns with J/L and tilts with I/K', () => {
+    expect(aim(false, 'KeyJ', 'KeyI')).toEqual({ yaw: 1, pitch: 1 });
+    expect(aim(false, 'KeyL', 'KeyK')).toEqual({ yaw: -1, pitch: -1 });
+    expect(aim(false, 'KeyJ', 'KeyL')).toEqual({ yaw: 0, pitch: 0 });
+  });
+  it('uses the arrows only where the camera cannot slide', () => {
+    expect(aim(false, 'ArrowLeft', 'ArrowUp')).toEqual({ yaw: 0, pitch: 0 });
+    expect(aim(true, 'ArrowLeft', 'ArrowUp')).toEqual({ yaw: 1, pitch: 1 });
+    expect(aim(true, 'ArrowLeft', 'KeyJ')).toEqual({ yaw: 1, pitch: 0 });
   });
 });
 

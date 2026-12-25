@@ -232,20 +232,22 @@ const t = (vy + Math.sqrt(vy * vy + 2 * g * Math.max(0, h))) / g; // time to fal
 - Produces:
   - `BACKFLIP_TAP_SECONDS = 0.3`
   - `class JumpTaps { press(nowMs: number, canHop: boolean): 'jump' | 'backflip'; reset(): void }`. A press with `canHop` is a first press; the next one within 0.3 s is a backflip, and then it starts over.
-  - `reelKeys(side: boolean): readonly string[]`: ↑/↓, plus W/S when `side`. `reelInput(held: ReadonlySet<string>, side: boolean): -1 | 0 | 1`, +1 is in.
+  - `reelKeys(side: boolean): readonly string[]`: ↑/↓ in every view, plus W/S when `side`. `reelInput(held: ReadonlySet<string>, side: boolean): -1 | 0 | 1`, +1 is in.
   - `aimAtPoint(from: Vec3, to: Vec3): { yaw: number; pitch: number }`
-- Consumes: `spentKeys` in `main.ts` and `spendDirectionKeys` in `src/ui/spentKeys.ts`, which gains an optional third parameter `keys = DIRECTION_KEYS`.
+- Consumes: `aimKeys`, `mapSideViewKeys` and `lookWithArrows` as they are since main's new controls (arrows and left-drag look around, I/J/K/L aim; Behind and FPS arrows aim); `spentKeys` in `main.ts` and `spendDirectionKeys` in `src/ui/spentKeys.ts`, which gains an optional third parameter `keys = DIRECTION_KEYS`.
 
 - [ ] **Step 1: Write the failing tests**
   - `two presses within 0.3 s: jump, then backflip; a third is a jump again`; `0.31 s apart: two jumps`
   - `a press in the air is never a first press`: `press(0, false)`, `press(100, true)` gives `'jump'`, `press(200, false)` gives `'backflip'`.
   - `spending only the reel keys leaves A and D held`; `in 3D, W and S never reel`; `opposite reel keys cancel`
+  - `while hanging, I/K aim, W/S and ↑/↓ only reel, and ←/→ swing in Side View`; `not hanging, the keys are main's`
   - `aimAtPoint gives the engine's yaw and pitch`: rebuild the direction from them for 20 points.
 - [ ] **Step 2: Run** `npx vitest run tests/ui/rope-keys.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement and wire into `main.ts`.**
   - Space: `canHop` is grounded, no active tool, not charging, not knocked and not picking a target. While the rope is the active tool, Space always sets `pendingJump` and calls `JumpTaps.reset()`. The result sets `pendingJump` or a new `pendingBackflip`, which is cleared everywhere `pendingJump` is.
   - A Shift tap does nothing while the rope is the active tool, and never goes through `JumpTaps`.
-  - While hanging, the reel keys give `reel` and no aim. On the frame the rope lets go, move the held reel keys into `spentKeys`, next to where `noteTorchBurn` does it for the blowtorch. A/D and W/A/S/D stay movement.
+  - While hanging, the reel keys give `reel` and nothing else: no aim, and `lookWithArrows` does nothing. I/K, and J/L in 3D, still aim. In Side View ←/→ swing like A/D. In Behind and FPS ←/→ still aim. When not hanging, every key does what it does on main.
+  On the frame the rope lets go, move the held reel keys into `spentKeys`, next to where `noteTorchBurn` does it for the blowtorch. A/D and W/A/S/D stay movement.
   - Pointing: in Tabletop with the rope selected in `ACTING`, no drag in progress, `pointerOverCanvas` true and the pointer over a block, set the aim deltas to face a point 0.25 inside that block and set `strafe: true` so walking doesn't pull the aim away. Split the camera-ray part of `raycastPlacementSurface` into `terrainUnderPointer(clientX, clientY): Vec3 | null` and reuse it.
 - [ ] **Step 4: Run it again, plus `tests/ui/side-controls.test.ts` and `npm run build`.** Expected: PASS.
 - [ ] **Step 5: Commit** `feat(ui): rope, hop and backflip keys, and pointing at a block in Tabletop`
@@ -270,7 +272,7 @@ const t = (vy + Math.sqrt(vy * vy + 2 * g * Math.max(0, h))) / g; // time to fal
     - selected, Side View: `ROPE · n latches left · [F] fire`
     - selected, 3D: `ROPE · n latches left · point at a block · [F] fire`
     - none left: `ROPE · no latches left this turn`
-  - The Controls panel lists `Space` as `Hop / jump`, `Space ×2` as `Backflip` and `9` as `Rope`, and keeps `Hold Space`.
+  - The Controls panel lists `Space` as `Hop / jump`, `Space ×2` as `Backflip` and `9` as `Rope`, and keeps `Hold Space`, `Arrows / drag` and `I J K L`.
 - [ ] **Step 2: Run the three files.** Expected: the new tests fail.
 - [ ] **Step 3: Implement.** Rope: a pool of 16 thin cylinders, stretched between points like the chute's strings, plus a small knob at the anchor. Ring: a flat torus on the block's face. The flip adds one full turn to the body's pitch over 0.9 s. Sound: `WEAPON_FIRED` for the rope plays the existing bat-swing whoosh. Update the "8-slot" comment and check that nine slots fit a 1280-wide window.
 - [ ] **Step 4: Run the three files and `npm run build`.** Expected: PASS.
@@ -324,7 +326,7 @@ const t = (vy + Math.sqrt(vy * vy + 2 * g * Math.max(0, h))) / g; // time to fal
 ### Task 10: The Rope Anchors setting
 
 **Files:**
-- Modify: `src/sim/game/Types.ts` (`MatchConfig.ropeAnchors?: boolean`), `src/sim/game/MatchEngine.ts` (the `generateStrip` call), `src/net/Protocol.ts`, `server/GameRoom.ts`, `src/ui/SetupOverlay.ts`, `src/ui/LobbyOverlay.ts`, `src/ui/lobbyPreview.ts`, `src/main.ts`. Follow `stripStyle` through every one of them, including `snapshotSetup` and `applySetup` in `SetupOverlay.ts`, which remember Custom Match.
+- Modify: `src/sim/game/Types.ts` (`MatchConfig.ropeAnchors?: boolean`), `src/sim/game/MatchEngine.ts` (the `generateStrip` call), `src/net/Protocol.ts`, `server/GameRoom.ts`, `src/ui/SetupOverlay.ts`, `src/ui/LobbyOverlay.ts`, `src/ui/lobbyPreview.ts`, `src/main.ts`. Follow `stripStyle` (when it shows, the preview, the generator) and `ballSelect` (an on/off setting) through every one of them, including `snapshotSetup` and `applySetup` in `SetupOverlay.ts`, which remember Custom Match.
 - Test: `tests/net/protocol.test.ts`, `tests/ui/ui-overlays.test.ts`, `tests/ui/lobby-overlay.test.ts`, `tests/ui/lobby-preview.test.ts`, `tests/storage/setup-prefs.test.ts`, `tests/server/multiplayer-integration.test.ts`
 
 - [ ] **Step 1: Write the failing tests**

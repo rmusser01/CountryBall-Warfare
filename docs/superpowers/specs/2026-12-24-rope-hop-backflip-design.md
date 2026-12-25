@@ -36,11 +36,13 @@ total, counted along its bends.
 |---|---|---|---|
 | Swing | A/D or ←/→ | W/A/S/D, relative to the camera | W/A/S/D, relative to the aim |
 | Reel in / out | W/S or ↑/↓ | ↑/↓ | ↑/↓ |
-| Aim | Mouse drag at any time; W/S or ↑/↓ when not hanging. The shot goes the way you last pressed A/D | Point at a block with the mouse, at any time | Mouse drag or ←/→, at any time |
+| Aim | I/K or right-drag, at any time; W/S when not hanging. The shot goes the way you last pressed A/D | Point at a block with the mouse, or I/J/K/L, at any time | I/J/K/L, mouse drag or ←/→, at any time |
 | Let go | Space or F | Space or F | Space or F |
 
+- **The arrows look around, except while you hang** (updated for the controls of 2026-12-24). The view
+  snaps back whenever the ball moves, so sliding it during a swing would do nothing anyway.
 - **Pointing in Tabletop:** with the rope selected, the ball aims at the block under the mouse pointer
-  and keeps aiming at it while it swings or flies. Dragging still turns the camera. If the pointer
+  and keeps aiming at it while it swings or flies. Dragging still moves the camera. If the pointer
   isn't over a block, the aim keys work as today.
 - **When you stop reeling in, you stop there.** The reel's speed doesn't throw you further up.
 - **Swinging never turns the aim** in 3D, and neither does steering in the air after letting go.

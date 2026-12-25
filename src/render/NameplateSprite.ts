@@ -83,6 +83,7 @@ export class NameplateSprite {
   private texture: THREE.CanvasTexture | null;
 
   private lastHp: number;
+  private lastPending = 0;
   private lastActive: boolean;
   private ghostStart = 0;
   private dropAt = -Infinity;
@@ -117,6 +118,7 @@ export class NameplateSprite {
     ghostHp: number,
     flash: boolean,
     isActive: boolean,
+    pending = 0,
   ): THREE.CanvasTexture {
     const canvas = document.createElement('canvas');
     canvas.width = PLATE_WIDTH;
@@ -156,8 +158,14 @@ export class NameplateSprite {
     ctx.clip();
     ctx.fillStyle = flash ? '#ffffff' : '#ffd166';
     ctx.fillRect(BAR_X, BAR_Y, BAR_W * L.ghost, BAR_H);
-    ctx.fillStyle = L.critical ? '#ff2d2d' : this.teamColor;
+    ctx.fillStyle = L.critical || (pending > 0 && roundedHp - pending < 25) ? '#ff2d2d' : this.teamColor;
     ctx.fillRect(BAR_X, BAR_Y, BAR_W * L.fill, BAR_H);
+    if (pending > 0) {
+      // Paler end of the bar: what comes off when the turn settles
+      const kept = clamp01((roundedHp - pending) / L.scale);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+      ctx.fillRect(BAR_X + BAR_W * kept, BAR_Y, BAR_W * (L.fill - kept), BAR_H);
+    }
     ctx.fillStyle = 'rgba(20, 20, 20, 0.6)';
     for (const t of L.ticks) ctx.fillRect(BAR_X + BAR_W * t - 1, BAR_Y, 2, BAR_H);
     ctx.restore();
@@ -167,7 +175,8 @@ export class NameplateSprite {
     ctx.stroke();
 
     // Outlined HP number right of the bar
-    const hpLabel = `${Math.max(0, roundedHp)}`;
+    // The ghost value, so the number counts down with the bar
+    const hpLabel = `${Math.max(0, Math.ceil(ghostHp))}`;
     ctx.font = '900 26px "Trebuchet MS", "Arial Black", system-ui, sans-serif';
     ctx.textAlign = 'left';
     ctx.lineWidth = 5;
@@ -188,11 +197,13 @@ export class NameplateSprite {
    * Re-bake on HP/active change, and every frame only while the flash/ghost
    * animation runs. Disposes the replaced CanvasTexture immediately.
    */
-  update(hp: number, isActive: boolean, now: number): void {
+  update(hp: number, isActive: boolean, now: number, pending = 0): void {
     if (this.disposed) return;
 
     const roundedHp = Math.round(hp);
-    const changed = roundedHp !== this.lastHp || isActive !== this.lastActive;
+    const roundedPending = Math.round(pending);
+    const changed =
+      roundedHp !== this.lastHp || roundedPending !== this.lastPending || isActive !== this.lastActive;
     if (roundedHp < this.lastHp) {
       // keep the highest ghost if a previous drop is still animating
       this.ghostStart = this.animating ? Math.max(this.ghostStart, this.lastHp) : this.lastHp;
@@ -200,6 +211,7 @@ export class NameplateSprite {
     }
     this.lastHp = roundedHp;
     this.lastActive = isActive;
+    this.lastPending = roundedPending;
 
     const age = now - this.dropAt;
     const animNow = this.ghostStart > roundedHp && age < FLASH_S + HOLD_S + SHRINK_S;
@@ -213,7 +225,8 @@ export class NameplateSprite {
     }
 
     const previousTexture = this.texture;
-    const nextTexture = this.bakeTexture(roundedHp, ghostHp, animNow && age < FLASH_S, isActive);
+    const flash = animNow && age < FLASH_S;
+    const nextTexture = this.bakeTexture(roundedHp, ghostHp, flash, isActive, roundedPending);
     this.texture = nextTexture;
     this.material.map = nextTexture;
     this.material.needsUpdate = true;

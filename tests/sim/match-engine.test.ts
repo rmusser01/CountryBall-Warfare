@@ -1,3 +1,4 @@
+import { effectiveHp } from '../../src/sim/game/Damage';
 import { describe, expect, it } from 'vitest';
 import { CHARGE_DURATION, CHARGE_REPORT_WINDOW_SECONDS, MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
@@ -262,7 +263,7 @@ describe('MatchEngine', () => {
     const shot1Events = engine.drainEvents();
     expect(shot1Events.some((e) => e.type === 'SHOTGUN_TRACE')).toBe(true);
     expect(engine.shotgunShotsLeft).toBe(1);
-    expect(enemy.hp).toBe(enemyHpBefore - 25);
+    expect(effectiveHp(enemy)).toBe(enemyHpBefore - 25);
     expect(enemy.vel.z).toBeGreaterThan(5);
     expect(engine.phase).toBe('RESOLVING');
 
@@ -360,7 +361,7 @@ describe('MatchEngine', () => {
 
     stepSeconds(engine, 0.2, IDLE_INPUT);
     expect(engine.phase).toBe('RESOLVING');
-    expect(active.hp).toBeLessThan(100);
+    expect(effectiveHp(active)).toBeLessThan(100);
   });
 
   it('splits Cluster Bomb into 5 bomblets on detonation', () => {
@@ -623,7 +624,7 @@ describe('MatchEngine', () => {
     const events = engine.drainEvents();
 
     expect(events.some((e) => e.type === 'BAT_SWING')).toBe(true);
-    expect(enemy.hp).toBe(70);
+    expect(effectiveHp(enemy)).toBe(70);
     expect(enemy.vel.z).toBeGreaterThan(20);
     expect(enemy.vel.y).toBeGreaterThan(10);
     expect(engine.phase).toBe('RESOLVING');

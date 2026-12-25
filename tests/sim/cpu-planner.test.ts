@@ -1,3 +1,4 @@
+import { effectiveHp } from '../../src/sim/game/Damage';
 import { describe, expect, it, vi } from 'vitest';
 import {
   CpuPlanner,
@@ -618,7 +619,7 @@ describe('CpuPlanner expanded arsenal (Sniper, Mortar, Homing, Holy/Banana, Fog 
       engine.step(cmd, FIXED_DT);
     }
     expect(usedSniper).toBe(true);
-    expect(enemy.hp).toBeLessThan(100);
+    expect(effectiveHp(enemy)).toBeLessThan(100);
   });
 
   it('uses Homing Missile when visible enemy is behind a tall cover wall with clear sky', () => {
@@ -1178,7 +1179,7 @@ describe('CpuPlanner Wave 1 arsenal heuristics', () => {
     }
 
     expect(firedWeapon).toBe('battle_axe');
-    expect(enemies[0].hp).toBe(95 - Math.floor(95 / 2));
+    expect(effectiveHp(enemies[0])).toBe(95 - Math.floor(95 / 2));
   });
 
   it('selects poke (or bat/uppercut) when an adjacent enemy is perched at a cliff/water edge with no battle_axe', () => {
@@ -1584,7 +1585,7 @@ describe('CpuPlanner Wave 2 critters (live control, Falcon, ground safety)', () 
     expect(emittedFire).toBe(true);
     expect(exploded).toBe(true);
     expect(engine.getControlledCritter()).toBeNull();
-    expect(enemies[0].hp).toBeLessThan(100);
+    expect(effectiveHp(enemies[0])).toBeLessThan(100);
   });
 
   it('unfolds Winged Hussar wings after age >= 0.4s and steers yaw & pitch toward an offset visible enemy', () => {

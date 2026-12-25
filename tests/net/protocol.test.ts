@@ -906,6 +906,27 @@ describe('parseClientMessage — rejections', () => {
   });
 });
 
+describe('pending damage in snapshots', () => {
+  const tick = (pendingDamage: number) =>
+    parseServerMessage(
+      JSON.stringify({
+        type: 'match_tick',
+        tick: 1,
+        snapshot: makeSnapshot({ units: [makeUnit({ pendingDamage })] }),
+        events: [],
+        voxelDeltas: [],
+        fogRle: 'CCCC',
+      }),
+    );
+
+  it('keeps it, and rejects a negative amount', () => {
+    const ok = tick(35);
+    expect(ok).toMatchObject({ ok: true });
+    expect(ok.ok && ok.msg.type === 'match_tick' && ok.msg.snapshot.units[0].pendingDamage).toBe(35);
+    expect(tick(-1).ok).toBe(false);
+  });
+});
+
 describe('parseServerMessage', () => {
   it('parses all valid ServerMessage variants and restores Infinity ammo from JSON null', () => {
     const messages: ServerMessage[] = [
@@ -2146,6 +2167,7 @@ describe('parseClientMessage — releaseCharge', () => {
     );
   it('passes a value in 0..1 through and rejects anything else', () => {
     const ok = input({ releaseCharge: 0.4 });
+    expect(ok).toMatchObject({ ok: true });
     expect(ok.ok && ok.msg.type === 'input' && ok.msg.releaseCharge).toBe(0.4);
     const none = input({});
     expect(none.ok && none.msg.type === 'input' && none.msg.releaseCharge).toBeUndefined();

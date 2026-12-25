@@ -1,3 +1,4 @@
+import { effectiveHp } from '../../src/sim/game/Damage';
 import { describe, it, expect } from 'vitest';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
@@ -91,7 +92,7 @@ describe('Tunneling & Mobility Tools', () => {
     expect(active.pos.x).toBeGreaterThan(68);
     expect(active.pos.y).toBeGreaterThan(17 + UNIT_COLLISION_RADIUS + 1.5);
     expect(grid.isSolid(68, Math.floor(active.pos.y), 64)).toBe(false);
-    expect(enemy.hp).toBeLessThan(enemyHpBefore);
+    expect(effectiveHp(enemy)).toBeLessThan(enemyHpBefore);
     // Cooldown prevents insta-kill on every tick (should take 1-2 hits of 15, not 72 hits)
     expect(enemy.hp).toBeGreaterThanOrEqual(enemyHpBefore - 45);
 

@@ -1,6 +1,7 @@
 import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../editor/CustomMapFormat';
 import { recomputeFortSlotNeighbors, validateCustomFortSlots } from '../editor/FortSlotGraph';
 import { applyExplosion } from '../physics/Explosion';
+import { addPendingDamage, effectiveHp } from './Damage';
 import { applyKnockback, rangedPush, stepFallingObject, stepProjectile, stepUnitMovement } from '../physics/PhysicsStepper';
 import { raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import { resolveCountryMap } from '../voxel/CountryShapes';
@@ -1027,7 +1028,8 @@ export class MatchEngine implements MatchView {
     this.turnActingUnitId = this.activeUnitId;
     this.retreatTaken = false;
     this.shotLanded = false;
-    this.actingHp = this.getActiveUnit()?.hp ?? 0;
+    const starting = this.getActiveUnit();
+    this.actingHp = starting ? effectiveHp(starting) : 0;
     this.chargeSuppressed = false;
     this.activeTool = null;
     this.jetpackUsedThisTurn = false;
@@ -1089,8 +1091,9 @@ export class MatchEngine implements MatchView {
     if (!this.config.retreatSeconds) return;
     const unit = this.units.find((u) => u.id === this.turnActingUnitId);
     if (!unit) return;
-    if (!unit.alive || unit.hp < this.actingHp) this.activeUnitDamagedThisTurn = true;
-    this.actingHp = unit.hp;
+    const hp = effectiveHp(unit);
+    if (!unit.alive || hp < this.actingHp) this.activeUnitDamagedThisTurn = true;
+    this.actingHp = hp;
   }
 
   /** Something a CPU ball should run from: a shot or triggered mine close by. Turret shells come later. */
@@ -1127,7 +1130,7 @@ export class MatchEngine implements MatchView {
       !this.activeUnitDamagedThisTurn &&
       !(this.shotgunPendingSecondShot && this.turnTimer > 0) &&
       Boolean(this.getActiveUnit()?.alive) &&
-      this.getAliveTeamIndices().length > 1 &&
+      this.contestedTeamCount() > 1 &&
       this.attackRetreatSeconds() > 0
     );
   }
@@ -1145,6 +1148,8 @@ export class MatchEngine implements MatchView {
   }
 
   private enterTurnEnd(): void {
+    // Before the poison ticks, so their 1 HP floor is measured from what the hits left.
+    this.settleDamage();
     this.phase = 'TURN_END';
     this.lastWeaponByTeam.set(this.activeTeamIndex, this.selectedWeapon);
     // Fog on: fixed length every turn so timing never reveals a hidden death.
@@ -1834,6 +1839,7 @@ export class MatchEngine implements MatchView {
     for (const unit of this.units) {
       if (!unit.alive || unit.teamIndex !== teamIndex) continue;
       const dmg = unit.hp;
+      unit.pendingDamage = 0;
       unit.hp = 0;
       unit.alive = false;
       unit.frozen = false;
@@ -2104,7 +2110,7 @@ export class MatchEngine implements MatchView {
     // Step movement (hold still while charging a shot)
     const moveDir = this.isCharging ? { x: 0, z: 0 } : { x: input.moveX, z: input.moveZ };
     const jump = this.isCharging ? false : input.jump;
-    const activeHpBefore = active.hp;
+    const activeHpBefore = effectiveHp(active);
     const unitStep = this.stepAllUnits(moveDir, jump, dt);
 
     // Step crates & pickups
@@ -2114,7 +2120,7 @@ export class MatchEngine implements MatchView {
     // Step mines (gravity, water splash, proximity trigger)
     const mineTriggered = this.stepMines(dt, true);
 
-    const activeDamaged = unitStep.activeDamaged || active.hp < activeHpBefore || !active.alive;
+    const activeDamaged = unitStep.activeDamaged || effectiveHp(active) < activeHpBefore || !active.alive;
     if (activeDamaged) {
       this.activeUnitDamagedThisTurn = true;
       this.shotgunPendingSecondShot = false;
@@ -2616,7 +2622,7 @@ export class MatchEngine implements MatchView {
     for (const unit of this.units) {
       if (!unit.alive || unit.frozen || unit.teamIndex === active.teamIndex) continue;
       unit.poisoned = true;
-      const radiation = Math.min(NUKE_RADIATION_DAMAGE, Math.max(0, unit.hp - 1));
+      const radiation = Math.min(NUKE_RADIATION_DAMAGE, Math.max(0, effectiveHp(unit) - 1));
       this.applyDirectDamage(unit, radiation, active.teamIndex, 'poison');
     }
     this.raiseWaterLevel(NUKE_WATER_RISE, this.grid.sizeY * MAX_WATER_LEVEL_RATIO);
@@ -2684,7 +2690,7 @@ export class MatchEngine implements MatchView {
     }
     active.fallStartY = active.pos.y;
 
-    const activeHpBefore = active.hp;
+    const activeHpBefore = effectiveHp(active);
     const unitStep = this.stepAllUnits({ x: 0, z: 0 }, false, dt);
 
     if (active.alive) {
@@ -2698,7 +2704,7 @@ export class MatchEngine implements MatchView {
     this.checkCratePickups();
     const mineTriggered = this.stepMines(dt, true);
 
-    const activeDamaged = unitStep.activeDamaged || active.hp < activeHpBefore || !active.alive;
+    const activeDamaged = unitStep.activeDamaged || effectiveHp(active) < activeHpBefore || !active.alive;
     if (activeDamaged) {
       this.activeTool = null;
       this.parachuteUsedThisTurn = true;
@@ -2741,7 +2747,7 @@ export class MatchEngine implements MatchView {
     input: PlayerInput,
     dt: number,
   ): void {
-    const activeHpBefore = active.hp;
+    const activeHpBefore = effectiveHp(active);
     const unitStep = this.stepAllUnits({ x: 0, z: 0 }, false, dt);
     this.stepCrates(dt);
     this.checkCratePickups();
@@ -2749,7 +2755,7 @@ export class MatchEngine implements MatchView {
     this.stepHazards(dt);
 
     const activeDamagedBeforeControl =
-      unitStep.activeDamaged || active.hp < activeHpBefore || !active.alive;
+      unitStep.activeDamaged || effectiveHp(active) < activeHpBefore || !active.alive;
     if (activeDamagedBeforeControl) {
       this.activeTool = null;
       this.activeUnitDamagedThisTurn = true;
@@ -2767,7 +2773,7 @@ export class MatchEngine implements MatchView {
     );
     this.stepCritters(dt);
 
-    const activeDamagedAfterControl = active.hp < activeHpBefore || !active.alive;
+    const activeDamagedAfterControl = effectiveHp(active) < activeHpBefore || !active.alive;
     if (activeDamagedAfterControl) {
       this.activeUnitDamagedThisTurn = true;
     }
@@ -2786,13 +2792,13 @@ export class MatchEngine implements MatchView {
   ): void {
     this.applyUnitLookAndHeading(active, input, dt, false);
 
-    const activeHpBefore = active.hp;
+    const activeHpBefore = effectiveHp(active);
     const unitStep = this.stepAllUnits({ x: 0, z: 0 }, false, dt);
     this.stepCrates(dt);
     this.checkCratePickups();
     this.stepMines(dt, true);
 
-    const activeDamaged = unitStep.activeDamaged || active.hp < activeHpBefore || !active.alive;
+    const activeDamaged = unitStep.activeDamaged || effectiveHp(active) < activeHpBefore || !active.alive;
     if (activeDamaged) {
       this.activeTool = null;
       this.activeUnitDamagedThisTurn = true;
@@ -2863,7 +2869,7 @@ export class MatchEngine implements MatchView {
       tool.shotsFired++;
       tool.shotCooldown += SMG_SHOT_INTERVAL;
 
-      if (!active.alive || active.hp < activeHpBefore) {
+      if (!active.alive || effectiveHp(active) < activeHpBefore) {
         this.activeTool = null;
         this.activeUnitDamagedThisTurn = true;
         this.enterResolving();
@@ -2926,7 +2932,7 @@ export class MatchEngine implements MatchView {
     active.settled = false;
     active.sleepTimer = 0;
 
-    const activeHpBefore = active.hp;
+    const activeHpBefore = effectiveHp(active);
 
     // Carve R=2.0 every 0.75 voxels ahead of the nozzle
     tool.distSinceCarve += stepDist;
@@ -2943,7 +2949,7 @@ export class MatchEngine implements MatchView {
         const dmg = Math.max(1, Math.round(FORT_DIG_TOOL_VOXEL_DAMAGE * this.damageMultiplier));
         const fortRes = this.fortSystem.onVoxelDamage(nozzleCenter, dmg, 'blowtorch', this.grid);
         this.processFortDamageResult(fortRes, active.teamIndex);
-        if (!active.alive || active.hp < activeHpBefore) {
+        if (!active.alive || effectiveHp(active) < activeHpBefore) {
           this.activeUnitDamagedThisTurn = true;
           this.activeTool = null;
           this.enterResolving();
@@ -3021,7 +3027,7 @@ export class MatchEngine implements MatchView {
       return;
     }
 
-    if (active.hp < activeHpBefore || !active.alive) {
+    if (effectiveHp(active) < activeHpBefore || !active.alive) {
       this.activeUnitDamagedThisTurn = true;
       this.activeTool = null;
       this.enterResolving();
@@ -3079,7 +3085,7 @@ export class MatchEngine implements MatchView {
       return;
     }
 
-    const activeHpBefore = active.hp;
+    const activeHpBefore = effectiveHp(active);
 
     tool.distSinceCarve += stepDist;
     while (tool.distSinceCarve >= DRILL_CARVE_STEP) {
@@ -3097,7 +3103,7 @@ export class MatchEngine implements MatchView {
         const dmg = Math.max(1, Math.round(FORT_DIG_TOOL_VOXEL_DAMAGE * this.damageMultiplier));
         const fortRes = this.fortSystem.onVoxelDamage(carveCenter, dmg, 'drill', this.grid);
         this.processFortDamageResult(fortRes, active.teamIndex);
-        if (!active.alive || active.hp < activeHpBefore) {
+        if (!active.alive || effectiveHp(active) < activeHpBefore) {
           this.activeUnitDamagedThisTurn = true;
           this.activeTool = null;
           this.enterResolving();
@@ -3135,7 +3141,7 @@ export class MatchEngine implements MatchView {
     this.checkCratePickups();
     const mineTriggered = this.stepMines(dt, true);
 
-    if (active.hp < activeHpBefore || !active.alive) {
+    if (effectiveHp(active) < activeHpBefore || !active.alive) {
       this.activeUnitDamagedThisTurn = true;
       this.activeTool = null;
       this.enterResolving();
@@ -3202,7 +3208,7 @@ export class MatchEngine implements MatchView {
       active.fallStartY = active.pos.y;
     }
 
-    const activeHpBefore = active.hp;
+    const activeHpBefore = effectiveHp(active);
     const unitStep = this.stepAllUnits({ x: 0, z: 0 }, false, dt);
 
     if (active.alive && active.vel.y >= -4) {
@@ -3222,7 +3228,7 @@ export class MatchEngine implements MatchView {
       active: tool.thrusting,
     });
 
-    const activeDamaged = unitStep.activeDamaged || active.hp < activeHpBefore || !active.alive;
+    const activeDamaged = unitStep.activeDamaged || effectiveHp(active) < activeHpBefore || !active.alive;
     if (activeDamaged) {
       this.activeUnitDamagedThisTurn = true;
       this.activeTool = null;
@@ -3505,7 +3511,7 @@ export class MatchEngine implements MatchView {
       this.emitQuip(active, 'fire');
     }
 
-    const activeHpBefore = active.hp;
+    const activeHpBefore = effectiveHp(active);
 
     if (hitUnitFirst && unitHit) {
       this.applyDirectDamage(unitHit.unit, def.maxDamage, active.teamIndex, 'shotgun');
@@ -3541,7 +3547,7 @@ export class MatchEngine implements MatchView {
     }
 
     this.shotgunShotsLeft = Math.max(0, this.shotgunShotsLeft - 1);
-    const selfDamaged = active.hp < activeHpBefore || !active.alive;
+    const selfDamaged = effectiveHp(active) < activeHpBefore || !active.alive;
     if (selfDamaged) {
       this.activeUnitDamagedThisTurn = true;
     }
@@ -3843,7 +3849,7 @@ export class MatchEngine implements MatchView {
     const target = this.findNearestFrontUnit(active, fwd, AXE_RANGE, AXE_CONE_DOT, AXE_NEAR_DIST);
 
     if (target) {
-      const dmg = Math.max(1, Math.floor(target.hp / 2));
+      const dmg = Math.max(1, Math.floor(effectiveHp(target) / 2));
       this.applyDirectDamage(target, dmg, active.teamIndex, 'battle_axe');
       if (!target.frozen) {
         const kbDir = normalize3({ x: fwd.x, y: 0.3, z: fwd.z });
@@ -3884,7 +3890,7 @@ export class MatchEngine implements MatchView {
     const active = this.getActiveUnit();
     this.retreatTimer = Math.max(0, this.retreatTimer - dt);
 
-    const activeHpBefore = active ? active.hp : 0;
+    const activeHpBefore = active ? effectiveHp(active) : 0;
     if (active && active.alive) {
       this.applyUnitLookAndHeading(active, input, dt, true);
     }
@@ -3897,7 +3903,7 @@ export class MatchEngine implements MatchView {
     this.checkCratePickups();
 
     const activeDamaged =
-      !active || !active.alive || unitStep.activeDamaged || active.hp < activeHpBefore;
+      !active || !active.alive || unitStep.activeDamaged || effectiveHp(active) < activeHpBefore;
 
     if (activeDamaged) {
       this.activeUnitDamagedThisTurn = true;
@@ -3913,7 +3919,7 @@ export class MatchEngine implements MatchView {
       this.retreatLength - this.retreatTimer >= WEAPONS[this.selectedWeapon].retreatSeconds &&
       !this.cpuThreatened();
     const over =
-      Boolean(this.config.retreatSeconds) && (this.getAliveTeamIndices().length <= 1 || cpuClear);
+      Boolean(this.config.retreatSeconds) && (this.contestedTeamCount() <= 1 || cpuClear);
 
     if (this.retreatTimer <= 0 || over) {
       this.enterResolving();
@@ -3950,7 +3956,7 @@ export class MatchEngine implements MatchView {
       this.projectiles.length === 0 &&
       !this.disasters.hasActiveDisasters() &&
       !this.critters.hasActiveCritters() &&
-      this.getAliveTeamIndices().length > 1
+      this.contestedTeamCount() > 1
     ) {
       const actingUnit = this.turnActingUnitId
         ? (this.units.find((u) => u.id === this.turnActingUnitId) ?? null)
@@ -4123,11 +4129,9 @@ export class MatchEngine implements MatchView {
 
   private finishResolving(): void {
     const active = this.getActiveUnit();
-    const aliveTeams = this.getAliveTeamIndices();
-
     if (
       this.shotgunPendingSecondShot &&
-      aliveTeams.length > 1 &&
+      this.contestedTeamCount() > 1 &&
       active &&
       active.alive &&
       !this.activeUnitDamagedThisTurn &&
@@ -4152,6 +4156,7 @@ export class MatchEngine implements MatchView {
     this.stepAllUnits({ x: 0, z: 0 }, false, dt);
     this.stepMines(dt, false);
     this.stepCrates(dt);
+    this.settleDamage(); // a ball hurt during TURN_END itself (a fall, a mine)
 
     if (this.phaseTimer > 0 || (!this.config.fogOfWar && this.deathHoldTimer > 0)) return;
 
@@ -4307,7 +4312,13 @@ export class MatchEngine implements MatchView {
     return true;
   }
 
+  /** Teams with a ball the turn's hits have not already beaten. */
+  private contestedTeamCount(): number {
+    return new Set(this.units.filter((u) => u.alive && effectiveHp(u) > 0).map((u) => u.teamIndex)).size;
+  }
+
   private checkMatchOver(): boolean {
+    this.settleDamage(); // sudden death and fort collapses can hurt between turns
     const aliveTeams = this.getAliveTeamIndices();
     if (aliveTeams.length > 1) return false;
 
@@ -4376,10 +4387,8 @@ export class MatchEngine implements MatchView {
       }
 
       if (res.fallDamage > 0) {
-        const killed = !unit.alive;
-        if (killed) this.deathHoldTimer = DEATH_ANIM_SECONDS;
         unit.hurtTimer = 1.0;
-        unit.eyeState = killed ? 'dead' : 'hurt';
+        unit.eyeState = 'hurt';
         if (res.fallDamage > this.stats.biggestSingleHit.damage) {
           this.stats.biggestSingleHit = { unitName: unit.name, damage: res.fallDamage };
         }
@@ -4388,12 +4397,10 @@ export class MatchEngine implements MatchView {
           unitId: unit.id,
           pos: { ...unit.pos },
           damage: res.fallDamage,
-          killed,
+          killed: false,
           source: 'fall',
         });
-        if (!killed) {
-          this.emitQuip(unit, 'hurt');
-        }
+        this.emitQuip(unit, 'hurt');
         if (isActive) activeDamaged = true;
       }
     }
@@ -4402,6 +4409,7 @@ export class MatchEngine implements MatchView {
   }
 
   private drownUnit(unit: UnitState): void {
+    unit.pendingDamage = 0;
     unit.hp = 0;
     unit.alive = false;
     unit.frozen = false;
@@ -5012,8 +5020,8 @@ export class MatchEngine implements MatchView {
 
       for (const hit of hits) {
         const unit = this.units.find((u) => u.id === hit.unitId);
-        if (!unit || (hit.damage <= 0 && !hit.killed)) continue;
-        this.recordDamageOutcome(unit, hit.damage, hit.killed, current.attackerTeamIndex, current.source);
+        if (!unit || hit.damage <= 0) continue;
+        this.recordDamageOutcome(unit, hit.damage, current.attackerTeamIndex, current.source);
       }
 
       if (this.fortSystem) {
@@ -5125,25 +5133,46 @@ export class MatchEngine implements MatchView {
       }
     }
     if (scaledDamage <= 0) return;
-    const lost = Math.min(scaledDamage, unit.hp);
-    unit.hp -= lost;
-    const killed = unit.hp === 0;
-    if (killed) {
+    const lost = addPendingDamage(unit, scaledDamage);
+    if (lost > 0) this.recordDamageOutcome(unit, lost, attackerTeamIndex, source);
+  }
+
+  /** Takes off what the turn's hits recorded, all at once; balls that reach zero die now. */
+  private settleDamage(): void {
+    for (const unit of this.units) {
+      const pending = unit.pendingDamage;
+      if (!pending) continue;
+      unit.pendingDamage = 0;
+      if (!unit.alive) continue;
+      unit.hp = Math.max(0, unit.hp - pending);
+      if (unit.hp > 0) continue;
       unit.alive = false;
+      unit.frozen = false;
+      unit.settled = true;
+      unit.moveState = 'normal';
+      unit.vel = { x: 0, y: 0, z: 0 };
+      unit.eyeState = 'dead';
+      this.deathHoldTimer = DEATH_ANIM_SECONDS;
+      // The hit already showed its number, so this one only reports the death.
+      this.events.push({
+        type: 'UNIT_DAMAGED',
+        unitId: unit.id,
+        pos: { ...unit.pos },
+        damage: 0,
+        killed: true,
+        source: 'settle',
+      });
     }
-    this.recordDamageOutcome(unit, lost, killed, attackerTeamIndex, source);
   }
 
   private recordDamageOutcome(
     unit: UnitState,
     damage: number,
-    killed: boolean,
     attackerTeamIndex: number | null,
     source: string,
   ): void {
     unit.hurtTimer = 1.0;
-    unit.eyeState = killed ? 'dead' : 'hurt';
-    if (killed) this.deathHoldTimer = DEATH_ANIM_SECONDS;
+    unit.eyeState = 'hurt';
 
     if (
       attackerTeamIndex !== null &&
@@ -5167,13 +5196,10 @@ export class MatchEngine implements MatchView {
       unitId: unit.id,
       pos: { ...unit.pos },
       damage,
-      killed,
+      killed: false,
       source,
     });
-
-    if (!killed) {
-      this.emitQuip(unit, 'hurt');
-    }
+    this.emitQuip(unit, 'hurt');
   }
 
   private emitQuip(unit: UnitState, category: QuipCategory): void {

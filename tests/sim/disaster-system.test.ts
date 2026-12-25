@@ -1,3 +1,4 @@
+import { effectiveHp } from '../../src/sim/game/Damage';
 import { describe, it, expect, vi, type Mock } from 'vitest';
 import {
   scaleBallSize,
@@ -159,7 +160,7 @@ describe('applyExplosion per-unit remaining damage caps', () => {
     const { hits } = applyExplosion(grid, [capped, exhausted, uncapped], { x: 64.5, y: 11, z: 64.5 }, 4, 50, 20, remaining);
 
     expect(hits.find((h) => h.unitId === 'capped')!.damage).toBe(7);
-    expect(capped.hp).toBe(93);
+    expect(effectiveHp(capped)).toBe(93);
     expect(remaining.capped).toBe(0);
 
     // Cap exhausted: 0 damage (no MIN_EXPLOSION_DAMAGE floor) but knockback still applies
@@ -263,7 +264,7 @@ describe('DisasterSystem — Marble Obelisk', () => {
       runUntilDone(system, grid, units, 0, rng, h, mult);
 
       expect(h.explode.mock.calls.length).toBeGreaterThan(1);
-      expect(1000 - victim.hp).toBe(OBELISK_CAP * mult);
+      expect(1000 - effectiveHp(victim)).toBe(OBELISK_CAP * mult);
     }
   });
 });

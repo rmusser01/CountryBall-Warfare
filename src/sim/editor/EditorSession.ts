@@ -402,8 +402,17 @@ export class EditorSession {
   // a, b: corner cells. plane: height the pointer is read at. face: the normal pressed on.
   private boxDrag: { a: Vec3; b: Vec3; plane: number; face: Vec3 } | null = null;
 
+  /** The one block a box pressed here would start with; null outside the editable area. */
+  boxHover(hit: { point: Vec3; normal: Vec3 }): BoxRange | null {
+    const c = this.boxCorner(hit);
+    const inside = (v: number, last: number): boolean => v >= 1 && v <= last;
+    return inside(c.x, this.grid.sizeX - 2) && inside(c.y, this.grid.sizeY - 3) && inside(c.z, this.grid.sizeZ - 2)
+      ? { min: c, max: c }
+      : null;
+  }
+
   /** The empty block next to the clicked face. */
-  boxCorner(hit: { point: Vec3; normal: Vec3 }): Vec3 {
+  private boxCorner(hit: { point: Vec3; normal: Vec3 }): Vec3 {
     return {
       x: Math.floor(hit.point.x + 0.5 * hit.normal.x),
       y: Math.floor(hit.point.y + 0.5 * hit.normal.y),
@@ -557,12 +566,19 @@ export class EditorSession {
     return this.strokePlane !== null;
   }
 
-  /** Where a pointer ray meets the locked plane; null when it runs along it or points away. */
-  strokePlaneHit(origin: Vec3, dir: Vec3): { point: Vec3; normal: Vec3; voxel: Vec3 } | null {
+  /**
+   * Where a pointer ray meets the locked plane; null when it runs along it, points away, or meets
+   * it beyond `maxDist`.
+   */
+  strokePlaneHit(
+    origin: Vec3,
+    dir: Vec3,
+    maxDist = Infinity,
+  ): { point: Vec3; normal: Vec3; voxel: Vec3 } | null {
     const plane = this.strokePlane;
     if (!plane || Math.abs(dir[plane.axis]) < 1e-6) return null;
     const t = (plane.value - origin[plane.axis]) / dir[plane.axis];
-    if (t <= 0) return null;
+    if (t <= 0 || t * Math.hypot(dir.x, dir.y, dir.z) > maxDist) return null;
     const point = { x: origin.x + dir.x * t, y: origin.y + dir.y * t, z: origin.z + dir.z * t };
     point[plane.axis] = plane.value;
     const normal = { ...plane.normal };

@@ -422,10 +422,6 @@ export class EditorRenderer {
     this.group.visible = visible;
   }
 
-  /**
-   * Renders the crisp 1×1 Minecraft block selection wireframe (`breakVoxel`) and adjacent
-   * placement preview cube (`placeVoxel`). Automatically hides the multi-voxel brush cursor.
-   */
   /** Shows the cells a box release would fill; null hides it. */
   updateBoxPreview(range: { min: Vec3; max: Vec3 } | null): void {
     this.boxPreviewGroup.visible = !this.disposed && range !== null;
@@ -435,6 +431,10 @@ export class EditorRenderer {
     this.boxPreviewGroup.position.set((min.x + max.x + 1) / 2, (min.y + max.y + 1) / 2, (min.z + max.z + 1) / 2);
   }
 
+  /**
+   * Renders the crisp 1×1 Minecraft block selection wireframe (`breakVoxel`) and adjacent
+   * placement preview cube (`placeVoxel`). Automatically hides the multi-voxel brush cursor.
+   */
   updateBlockCursor(
     visible: boolean,
     breakVoxel: Vec3 | null,

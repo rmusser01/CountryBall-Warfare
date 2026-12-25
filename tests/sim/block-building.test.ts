@@ -172,6 +172,15 @@ describe('cube drags stay on the first plane', () => {
     expect(s.strokePlaneLocked).toBe(false);
   });
 
+  it('ignores a plane hit beyond the reach given (Fly view)', () => {
+    const s = locked();
+    const down = { x: 0, y: -1, z: 0 };
+    expect(s.strokePlaneHit({ x: 70.5, y: 30, z: 70.5 }, down, 27)).toBeNull();
+    expect(s.strokePlaneHit({ x: 70.5, y: 30, z: 70.5 }, down, 29)?.point.y).toBe(2);
+    // The direction need not be a unit vector
+    expect(s.strokePlaneHit({ x: 70.5, y: 30, z: 70.5 }, { x: 0, y: -10, z: 0 }, 29)?.point.y).toBe(2);
+  });
+
   it('lays one flat layer even when the pointer crosses the blocks just placed', () => {
     const s = locked();
     const first = { x: 64.5, y: 2, z: 64.5 };
@@ -265,9 +274,19 @@ describe('box tool', () => {
     expect(s.finishBox()).toBe(126 * 126 * 40);
     expect(s.history.undoCount).toBe(undos + 1);
     s.undo();
-    expect(s.grid.rawData()).toEqual(before);
+    // Buffer.compare: toEqual takes a minute on a whole grid
+    expect(Buffer.compare(s.grid.rawData(), before)).toBe(0);
     s.redo();
     expect(cellsOf(s, VoxelMaterial.BRICK).count).toBe(126 * 126 * 40);
+  });
+
+  it('previews the block it would start at, and none outside the editable area', () => {
+    const s = boxSession();
+    const at = (x: number, z: number, normal = UP) => s.boxHover({ point: { x, y: 2, z }, normal });
+    expect(at(20.5, 30.5)).toEqual({ min: { x: 20, y: 2, z: 30 }, max: { x: 20, y: 2, z: 30 } });
+    expect(at(0.5, 30.5)).toBeNull(); // the map's outer column
+    expect(at(128, 30.5, { x: 1, y: 0, z: 0 })).toBeNull(); // past the far edge
+    expect(s.boxDragging).toBe(false);
   });
 
   it('keeps the last corner when the pointer ray misses the level', () => {
@@ -334,7 +353,7 @@ describe('box tool', () => {
       stop(s);
       expect(s.boxPreview).toBeNull();
       expect(s.finishBox()).toBe(0);
-      expect(s.grid.rawData()).toEqual(before);
+      expect(Buffer.compare(s.grid.rawData(), before)).toBe(0);
     }
   });
 });

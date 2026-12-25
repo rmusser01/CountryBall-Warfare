@@ -560,7 +560,7 @@ export class EditorOverlay {
     this.shapeGroupEl.appendChild(shapePills);
     rail.appendChild(this.shapeGroupEl);
 
-    // Brush Radius slider (1-10)
+    // Size slider (1-20 blocks; stored as a radius)
     this.radiusGroupEl = document.createElement('div');
     this.radiusGroupEl.className = 'editor-rail-section editor-size-group';
     const radiusHead = document.createElement('div');
@@ -638,7 +638,7 @@ export class EditorOverlay {
     this.boxGroupEl.appendChild(this.boxHollowBtn);
     rail.appendChild(this.boxGroupEl);
 
-    // 6 Material Swatches
+    // Material swatches
     this.materialGroupEl = document.createElement('div');
     this.materialGroupEl.className = 'editor-rail-section';
     const matLabel = document.createElement('div');

@@ -1247,7 +1247,7 @@ function bootstrap(): void {
 
     // A cube drag stays on the plane of its first click and never falls back to the surface
     if (editorSession.strokePlaneLocked) {
-      const planeHit = editorSession.strokePlaneHit(origin, dir);
+      const planeHit = editorSession.strokePlaneHit(origin, dir, maxDist);
       return planeHit ? editableOrNull(planeHit) : null;
     }
 
@@ -1460,6 +1460,7 @@ function bootstrap(): void {
         const prevTool = editorSession.tool;
         editorSession.tool = button === 0 ? 'carve' : 'add';
         try {
+          if (isInitialClick) editorSession.lockStrokePlane(hit);
           applyEditorDabAtHit(editorSession, hit, isInitialClick);
         } finally {
           editorSession.tool = prevTool;
@@ -5143,14 +5144,18 @@ function bootstrap(): void {
         editorOverlay.setFortHoverHint(null);
       }
 
-      // Box tool: the dragged box with its size, or the block the box would start at
+      // Box tool: the dragged box with its size, or the block the box would start at.
+      // Re-aimed every frame, so moving the camera mid-drag moves the far corner too
+      if (sessionRef.boxDragging && lastPointerClient) {
+        const ray = editorPointerRay(lastPointerClient.x, lastPointerClient.y);
+        if (ray) sessionRef.dragBox(ray.origin, ray.dir);
+      }
       let boxRange = sessionRef.boxPreview;
       if (boxRange) {
         const { min, max } = boxRange;
         editorOverlay.setFortHoverHint(`${max.x - min.x + 1} × ${max.y - min.y + 1} × ${max.z - min.z + 1}`);
       } else if (sessionRef.tool === 'box' && !editorCreativeFly && editorHoverHit) {
-        const corner = sessionRef.boxCorner(editorHoverHit);
-        boxRange = { min: corner, max: corner };
+        boxRange = sessionRef.boxHover(editorHoverHit);
       }
       editorRenderer.updateBoxPreview(boxRange);
 

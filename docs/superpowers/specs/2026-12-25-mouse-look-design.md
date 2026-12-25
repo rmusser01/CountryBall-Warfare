@@ -31,6 +31,11 @@ This replaces "left-drag slides the view" of 2026-12-24-playtest-controls-design
   - It is off while a hussar flies, which has its own view.
 - **Behind view in fog:** it no longer follows a ball you cannot see (it showed where a hidden CPU ball was).
 - The rise behind hills is a third slower.
+- **Q / E turn the camera** left and right, on any turn (owner, 2026-12-25). In the behind and first-person views
+  they turn the aim with it, as the arrows do there; in free look, or on another team's turn, only the view.
+  Side View cannot turn. They no longer change weapon: 1-9 and the drawer do.
+- **Tab opens the weapon drawer again** and T switches ball, swapping the two keys of
+  2026-12-24-playtest-controls-design.md.
 
 ## Approaches considered
 

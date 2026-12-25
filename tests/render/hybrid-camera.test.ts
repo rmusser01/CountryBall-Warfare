@@ -897,6 +897,28 @@ describe('HybridCamera', () => {
       expect(cam.position.distanceTo(from)).toBeGreaterThan(10);
     });
 
+    it('turn: left is positive and circles the ball', () => {
+      const { active, cam, hybrid, run, heading } = setup('tabletop');
+      hybrid.freeLook = false;
+      const before = heading().yaw;
+      hybrid.turn(0.5);
+      run();
+      expect(heading().yaw).toBeCloseTo(before + 0.5, 2);
+      const seen = new THREE.Vector3(active.pos.x, active.pos.y, active.pos.z).project(cam);
+      expect(Math.hypot(seen.x, seen.y)).toBeLessThan(0.02);
+    });
+
+    it('turn in the behind view holds while the key is down, then eases back to the aim', () => {
+      const { active, hybrid, run, heading } = setup('behind');
+      hybrid.freeLook = false;
+      const before = heading().yaw;
+      for (let i = 0; i < 30; i++) { hybrid.turn(0.03); run(); }
+      expect(heading().yaw).toBeCloseTo(before + 0.9, 1);
+      expect(active.aimYaw).toBe(0);
+      run(60);
+      expect(heading().yaw).toBeCloseTo(before, 2);
+    });
+
     it('first person follows the aim all the way to its steepest', () => {
       const { active, hybrid, run, heading } = setup('fps');
       hybrid.freeLook = false;

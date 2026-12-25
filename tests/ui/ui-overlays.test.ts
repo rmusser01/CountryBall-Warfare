@@ -1835,10 +1835,12 @@ describe('UI Overlays (Task 10)', () => {
             expect(rows()).toContain(row);
           }
           expect(rows().some((r) => r.includes('I K') || r.startsWith('I J K L='))).toBe(true);
+          for (const row of ['Tab=Arsenal', 'T=Switch ball']) expect(rows()).toContain(row);
+          expect(rows().some((r) => r.includes('Cycle weapon'))).toBe(false);
         }
         expect(rows()).toContain('I J K L=Aim');
         // 3D: the mouse turns the view; the arrows slide it
-        for (const row of ['Drag=Turn camera', 'Z=Free look', 'Arrows=Slide view']) expect(rows()).toContain(row);
+        for (const row of ['Drag / Q E=Turn camera', 'Z=Free look', 'Arrows=Slide view']) expect(rows()).toContain(row);
       });
 
       it('free look: lit button, a prompt saying how to stop, and no first-person reticle', () => {

@@ -39,7 +39,7 @@ function hintText(hint: Hint, mode: CameraMode, weapon: WeaponId): string {
       if (mode === 'side') return 'Aim with W S or I K, or drag with the right mouse button';
       return mode === 'tabletop' ? 'Aim with I J K L' : 'Aim with I J K L, the arrows or by dragging';
     case 'weapon':
-      return 'Pick a weapon with the number keys, or press T for all of them';
+      return 'Pick a weapon with the number keys, or press Tab for all of them';
     case 'fire':
       return fireText(weapon);
   }

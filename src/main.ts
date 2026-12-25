@@ -11,7 +11,7 @@ import {
 } from './ui/targetPan';
 import { snapYawToPlane } from './sim/game/StripPlane';
 import * as THREE from 'three';
-import { SoundEngine } from './audio/SoundEngine';
+import { SoundEngine, soundFileUrl } from './audio/SoundEngine';
 import {
   LocalMatchSession,
   OnlineMatchSession,
@@ -2296,6 +2296,9 @@ function bootstrap(): void {
     for (const t of teams) {
       if (t.media?.victory) urls.push(assetUrl(t.media.victory));
       if (t.media?.loser) urls.push(assetUrl(t.media.loser));
+      for (const file of [soundFileUrl(t.victorySound ?? 'fanfare'), soundFileUrl(t.loserSound ?? 'trombone')]) {
+        if (file) urls.push(file);
+      }
     }
     sound.preloadClips(urls);
   };

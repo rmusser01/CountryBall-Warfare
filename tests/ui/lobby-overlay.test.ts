@@ -1094,7 +1094,7 @@ describe('LobbyOverlay', () => {
       );
       const card = parent.find((el) => el.dataset.teamIndex === '1')!;
       expect(card.find((el) => el.classList.contains('lobby-team-identity'))!.textContent).toBe(
-        'Obelisk · Air horn / Crowd boo',
+        'Obelisk · Air horn / Hecklers',
       );
       expect(card.textContent).toContain('Ann');
       expect(card.findAll((el) => el.tagName === 'INPUT' || el.tagName === 'SELECT')).toHaveLength(0);

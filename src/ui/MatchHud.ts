@@ -157,7 +157,7 @@ const QUICK_BAR_SET = new Set<WeaponId>(QUICK_BAR_WEAPONS);
 const inHandWords = (text: string): string =>
   globalThis.document?.documentElement?.classList?.contains('touch') ? touchWording(text) : text;
 
-const SIEGE_TOAST_MS = 3000;
+export const SIEGE_TOAST_MS = 3000;
 
 const FORT_CARD_PERKS: Readonly<Record<ConstructibleFortKind, string>> = {
   watchtower: 'Fog vision + Sniper',
@@ -903,7 +903,7 @@ export class MatchHud {
       this.callbacks.onSkipTurn(),
     );
     this.skipBtn = skip.btn;
-    this.skipBtn.title = 'Skip turn [Backspace]';
+    this.skipBtn.title = 'Skip turn [Backspace twice]';
 
     this.actionsEl = actions;
     actions.appendChild(this.fortBuildToggle.btn);

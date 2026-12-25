@@ -17,6 +17,7 @@ function rig(start: PadMode | null = 'play', seen = true) {
       return true;
     },
     key: (type, code) => log.push(`${type === 'keydown' ? '+' : '-'}${code}`),
+    skipTurn: () => log.push('skipTurn'),
     focus: (dir) => log.push(`focus:${dir}`),
     activate: () => log.push('activate'),
     aim: (dx, dy) => log.push(`aim:${Math.round(dx)},${Math.round(dy)}`),
@@ -104,7 +105,8 @@ describe('GamepadInput in play', () => {
     expect(r.step(0.3)).toEqual([]);
     r.press(PAD.SELECT);
     expect(r.step(0.5)).toEqual([]);
-    expect(r.step(0.5)).toEqual(['+Backspace', '-Backspace']);
+    // not the Backspace key, which needs a second press: the hold is this one's check
+    expect(r.step(0.5)).toEqual(['skipTurn']);
     expect(r.step(2)).toEqual([]);
   });
 

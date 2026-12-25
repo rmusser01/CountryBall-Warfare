@@ -2184,7 +2184,7 @@ export class MatchEngine implements MatchView {
       return;
     }
 
-    if (input.moveX !== 0 || input.moveZ !== 0 || input.jump || input.fireHeld) {
+    if (input.moveX !== 0 || input.moveZ !== 0 || input.jump || input.backflip || input.fireHeld) {
       this.unitCommitted = true;
     }
 
@@ -3147,7 +3147,8 @@ export class MatchEngine implements MatchView {
 
     if (this.turnTimer <= 0) {
       this.activeTool = null;
-      if (this.config.retreatSeconds) this.enterResolving();
+      // A ball burning out in the open may be falling: the next turn waits for the landing.
+      if (this.config.retreatSeconds || !active.grounded) this.enterResolving();
       else this.enterTurnEnd();
     }
   }

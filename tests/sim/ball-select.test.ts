@@ -77,6 +77,7 @@ describe('ball select', () => {
     ['moving', { moveX: 1 }],
     ['jumping', { jump: true }],
     ['firing', { fireHeld: true }],
+    ['backflipping', { backflip: true }],
   ])('locks the choice after %s', (_, input) => {
     const engine = setup();
     engine.step({ ...IDLE, ...input }, FIXED_DT);

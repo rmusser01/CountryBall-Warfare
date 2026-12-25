@@ -187,6 +187,19 @@ describe('Tunneling & Mobility Tools', () => {
     expect(engine.phase).toBe('RESOLVING');
   });
 
+  it('Blowtorch: a turn timer running out in mid-air waits for the landing', () => {
+    const { engine, active } = torchOffLedge(5);
+    for (let i = 0; i < 600 && active.grounded; i++) engine.step(IDLE, FIXED_DT);
+    expect(active.grounded).toBe(false);
+    expect(engine.activeTool).not.toBeNull();
+    engine.turnTimer = FIXED_DT / 2;
+    engine.step(IDLE, FIXED_DT);
+    expect(engine.phase).toBe('RESOLVING');
+    for (let i = 0; i < 600 && engine.phase === 'RESOLVING'; i++) engine.step(IDLE, FIXED_DT);
+    expect(engine.phase).toBe('TURN_END');
+    expect(active.grounded).toBe(true);
+  });
+
   it('Blowtorch aimed into the sky does not lift the ball off the ground', () => {
     const { engine, active } = torchOffLedge(5, Math.PI / 3);
     let highest = active.pos.y;

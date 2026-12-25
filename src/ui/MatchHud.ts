@@ -93,6 +93,7 @@ export const WEAPON_ICONS: Record<WeaponId, string> = {
 const CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['WASD', 'Roll'],
   ['Space', 'Jump'],
+  ['Hold Space', 'Speed up CPU turn'],
   ['Arrows', 'Aim'],
   ['F', 'Hold to fire'],
   ['B', 'Fort build'],
@@ -1083,7 +1084,7 @@ export class MatchHud {
       this.turnBannerEl.style.borderColor = teamColor;
       this.turnBannerName.textContent = isActiveHiddenByFog ? activeTeam.name : unitLabel;
       this.turnBannerSub.textContent = isCpuTurn
-        ? `${activeTeam.name} · CPU turn`
+        ? `${activeTeam.name} · CPU turn${netStatus ? '' : ' · hold Space to speed up'}`
         : isRemoteHumanTurn
           ? `${activeTeam.name} · Opponent's turn`
           : `${activeTeam.name} · Your turn!`;

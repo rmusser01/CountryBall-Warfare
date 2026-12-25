@@ -1,5 +1,6 @@
+import { withAppBasePath } from '../net/LibraryApi';
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
-import { ballNames, customNationId, getNationDef, MAX_BALL_NAME_LEN, registerCustomNations, ROSTER } from '../sim/game/Roster';
+import { ballNames, customNationId, getNationDef, MAX_BALL_NAME_LEN, registerCustomNations, registeredCustomNations, ROSTER } from '../sim/game/Roster';
 import { EXTRA_TEAM_NATIONS, MIN_BALLS_PER_TEAM, capTeamRoster, teamSizeCap } from '../sim/game/TeamRules';
 import { CROWDED_SMALL_MAP_BALLS, GRAVE_LABELS, LOSER_LABELS, VICTORY_LABELS } from './teamIdentityLabels';
 import {
@@ -30,7 +31,8 @@ import {
   type VictorySoundId,
 } from '../sim/game/Types';
 import { countryMapKey, resolveCountryMap } from '../sim/voxel/CountryShapes';
-import type { CustomMapMeta } from '../storage/CustomMapStore';
+import { resolveDefaultStorage, type CustomMapMeta, type StorageLike } from '../storage/CustomMapStore';
+import { loadSetup, saveSetup, type SavedSetup } from '../storage/SetupPrefs';
 import type { LibraryItem } from '../net/LibraryApi';
 import { assetUrl, type SavedTeam } from '../net/TeamLibraryFormat';
 import { newTeamId } from '../storage/TeamLibrary';
@@ -65,6 +67,8 @@ export interface SetupOverlayCallbacks {
   onEditCustomMap?: (mapId: string) => void;
   onDeleteCustomMap?: (mapId: string) => void;
   onImportCustomMapFile?: (rawJson: string) => void;
+  /** Where Custom Match is remembered; defaults to localStorage. */
+  storage?: StorageLike | null;
   onPreviewTeamSound?: (
     kind: 'victory' | 'loser',
     id: VictorySoundId | LoserSoundId,
@@ -279,6 +283,10 @@ export class SetupOverlay {
   private readonly parent: HTMLElement;
   private readonly callbacks: SetupOverlayCallbacks;
   private readonly root: HTMLDivElement;
+  private readonly storage: StorageLike | null;
+  private readonly defaults: SavedSetup;
+  /** The saved setup is applied once, when Custom Match is first opened. */
+  private setupRestored = false;
 
   private seed = 'clay-1914';
   private gameMode: GameMode = 'classic';
@@ -355,6 +363,7 @@ export class SetupOverlay {
   constructor(parent: HTMLElement, callbacks: SetupOverlayCallbacks) {
     this.parent = parent;
     this.callbacks = callbacks;
+    this.storage = callbacks.storage !== undefined ? callbacks.storage : resolveDefaultStorage();
 
     this.root = document.createElement('div');
     this.root.className = 'setup-overlay';
@@ -370,6 +379,82 @@ export class SetupOverlay {
     this.renderTeams();
     this.lastPreviewKey = this.computePreviewKey(this.getPreviewParams());
     this.initialized = true;
+    this.defaults = this.snapshotSetup();
+  }
+
+  private snapshotSetup(): SavedSetup {
+    const teams = this.getCurrentConfig().teams;
+    return structuredClone({
+      config: {
+        gameMode: this.gameMode,
+        stripStyle: this.stripStyle,
+        fortTemplate: this.fortTemplate,
+        preset: this.preset,
+        countryMap: this.countryMap,
+        biome: this.biome,
+        mapSize: this.mapSize,
+        seed: this.seed,
+        turnSeconds: this.turnSeconds,
+        retreatSeconds: this.retreatSeconds,
+        suddenDeathRound: this.suddenDeathRound,
+        suddenDeathOneHp: this.suddenDeathOneHp,
+        fogOfWar: this.fogOfWar,
+        fogVisionRadius: this.fogVisionRadius,
+        superWeapons: this.superWeapons,
+      },
+      customMapId: this.selectedCustomMapId,
+      teams,
+      customNations: registeredCustomNations(teams.flatMap((t) => t.nations)),
+    });
+  }
+
+  /** Puts a saved (or the default) setup on the screen. Anything missing from it is left as it is. */
+  private applySetup(setup: SavedSetup): void {
+    const c = setup.config;
+    this.gameMode = c.gameMode ?? this.gameMode;
+    this.stripStyle = c.stripStyle ?? this.stripStyle;
+    this.fortTemplate = c.fortTemplate ?? this.fortTemplate;
+    this.preset = c.preset ?? this.preset;
+    this.countryMap = c.countryMap && structuredClone(c.countryMap);
+    this.biome = c.biome ?? this.biome;
+    this.mapSize = c.mapSize ?? this.mapSize;
+    this.seed = c.seed ?? this.seed;
+    this.turnSeconds = c.turnSeconds ?? this.turnSeconds;
+    this.retreatSeconds = c.retreatSeconds ?? this.retreatSeconds;
+    this.suddenDeathRound = c.suddenDeathRound ?? this.suddenDeathRound;
+    this.suddenDeathOneHp = c.suddenDeathOneHp ?? this.suddenDeathOneHp;
+    this.fogOfWar = c.fogOfWar ?? this.fogOfWar;
+    this.fogVisionRadius = c.fogVisionRadius ?? this.fogVisionRadius;
+    this.superWeapons = c.superWeapons ?? this.superWeapons;
+
+    // A country edited since the save keeps its newer definition.
+    for (const [id, def] of Object.entries(setup.customNations)) {
+      if (!(id in registeredCustomNations([id]))) registerCustomNations({ [id]: def });
+    }
+    if (setup.teams.length > 0) {
+      this.teams = structuredClone(setup.teams);
+      this.openPickerTeamIndex = null;
+      this.openNamesTeams.clear();
+      this.countryEditor = null;
+    }
+
+    // A map that has since been deleted, or that this mode can't use, falls back to the generated island.
+    const map = this.customMaps.find((m) => m.id === setup.customMapId);
+    const usable =
+      map && this.gameMode !== 'side' && (this.gameMode !== 'forts' || (map.fortTeamCount ?? 0) >= 2);
+    const previousMapId = this.selectedCustomMapId;
+    this.selectedCustomMapId = usable ? map.id : null;
+
+    this.seedInput.value = this.seed;
+    this.lastSuggestedSingleBiome = null;
+    this.mapSelector.setState(this.preset, this.countryMap, this.getResolvedTeamCountries());
+    this.renderCustomMaps();
+    this.renderTeams();
+    this.syncMapAndRulesDom();
+    if (this.selectedCustomMapId !== previousMapId) {
+      this.callbacks.onSelectCustomMap?.(this.selectedCustomMapId);
+    }
+    if (this.selectedCustomMapId === null) this.emitPreviewImmediate();
   }
 
   private buildDom(): void {
@@ -390,7 +475,20 @@ export class SetupOverlay {
     backBtn.textContent = '← Back';
     backBtn.addEventListener('click', (e) => {
       blurTarget(e);
+      saveSetup(this.snapshotSetup(), this.storage);
       this.showView('menu');
+    });
+
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'btn btn-sm setup-reset-btn';
+    resetBtn.textContent = 'Reset to defaults';
+    resetBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      this.clearSeedDebounce();
+      this.clearCustomMapNotice();
+      this.applySetup(this.defaults);
+      saveSetup(this.defaults, this.storage);
     });
 
     const title = document.createElement('h1');
@@ -400,6 +498,7 @@ export class SetupOverlay {
 
     header.appendChild(backBtn);
     header.appendChild(title);
+    header.appendChild(resetBtn);
     container.appendChild(header);
 
     // Main 2-column grid: teams first (the stars of the show), then map & rules
@@ -428,10 +527,20 @@ export class SetupOverlay {
       if (this.startBtn.disabled) return;
       this.clearSeedDebounce();
       this.clearCustomMapNotice();
+      saveSetup(this.snapshotSetup(), this.storage);
       this.callbacks.onStartMatch(this.getCurrentConfig());
     });
 
+    // Some sounds are CC BY and must be credited.
+    const credits = document.createElement('a');
+    credits.className = 'setup-footer-hint';
+    credits.href = withAppBasePath('/sounds/credits.html');
+    credits.target = '_blank';
+    credits.rel = 'noopener';
+    credits.textContent = 'Sound credits';
+
     footer.appendChild(this.footerHintEl);
+    footer.appendChild(credits);
     footer.appendChild(this.startBtn);
     container.appendChild(footer);
 
@@ -525,6 +634,11 @@ export class SetupOverlay {
     );
     customBtn.addEventListener('click', (e) => {
       blurTarget(e);
+      if (!this.setupRestored) {
+        this.setupRestored = true;
+        const saved = loadSetup(this.storage);
+        if (saved) this.applySetup(saved);
+      }
       this.showView('lobby');
     });
 

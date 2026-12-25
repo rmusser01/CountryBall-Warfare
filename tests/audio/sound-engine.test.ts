@@ -1,6 +1,15 @@
+import { existsSync } from 'node:fs';
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { SoundEngine } from '../../src/audio/SoundEngine';
-import type { SimEvent, TeamConfig } from '../../src/sim/game/Types';
+import { SoundEngine, soundFileUrl } from '../../src/audio/SoundEngine';
+import {
+  LOSER_SOUNDS,
+  VICTORY_SOUNDS,
+  type LoserSoundId,
+  type SimEvent,
+  type TeamConfig,
+  type VictorySoundId,
+} from '../../src/sim/game/Types';
+import { LOSER_LABELS, VICTORY_LABELS } from '../../src/ui/teamIdentityLabels';
 
 interface MockAudioParam {
   value: number;
@@ -734,22 +743,6 @@ describe('SoundEngine team sounds', () => {
     { type: 'MATCH_ENDED', winnerTeamIndex: w, isDraw: draw },
   ];
 
-  it('synthesizes all six team sounds', () => {
-    const { MockAudioContext, state } = createMockAudioContextClass();
-    (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
-    const sound = new SoundEngine();
-    for (const id of ['fanfare', 'cheer', 'airhorn'] as const) {
-      const before = state.oscillators.length + state.bufferSources.length;
-      expect(() => sound.playVictorySound(id)).not.toThrow();
-      expect(state.oscillators.length + state.bufferSources.length).toBeGreaterThan(before);
-    }
-    for (const id of ['trombone', 'boo', 'raspberry'] as const) {
-      const before = state.oscillators.length + state.bufferSources.length;
-      expect(() => sound.playLoserSound(id, 0.4)).not.toThrow();
-      expect(state.oscillators.length + state.bufferSources.length).toBeGreaterThan(before);
-    }
-  });
-
   it('winner cheers first, then each distinct loser sound', () => {
     const { MockAudioContext } = createMockAudioContextClass();
     (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
@@ -817,7 +810,7 @@ describe('SoundEngine team clips', () => {
     globalThis.fetch = origFetch;
   });
 
-  const durations: Record<string, number> = { win: 3, lose: 1 };
+  const durations: Record<string, number> = { win: 3, lose: 1, 'fanfare.mp3': 5 };
   const setup = (failIds: string[] = []) => {
     const { MockAudioContext, state } = createMockAudioContextClass();
     (MockAudioContext.prototype as unknown as Record<string, unknown>).decodeAudioData = async (ab: ArrayBuffer) => ({
@@ -886,6 +879,52 @@ describe('SoundEngine team clips', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(sound.playClip(url('bad'))).toBe(false);
     expect(sound.clipDuration(url('bad'))).toBeNull();
+  });
+
+  it('every built-in sound but the raspberry ships as a file, each under its own name', () => {
+    for (const id of [...VICTORY_SOUNDS, ...LOSER_SOUNDS]) {
+      if (id !== 'raspberry') expect(existsSync(`public/sounds/${id}.mp3`), id).toBe(true);
+    }
+    const names = [...Object.values(VICTORY_LABELS), ...Object.values(LOSER_LABELS)];
+    expect(new Set(names).size).toBe(VICTORY_SOUNDS.length + LOSER_SOUNDS.length);
+  });
+
+  it('a built-in sound plays its file once it has loaded, even when preload is still in flight', async () => {
+    const { sound, state, fetchMock } = setup();
+    sound.preloadClips([soundFileUrl('cheer2')!]);
+    sound.playVictorySound('cheer2');
+    await flush();
+    expect(fetchMock.mock.calls.map((c) => c[0])).toEqual(['/sounds/cheer2.mp3']);
+    expect(state.bufferSources.length).toBe(1);
+    expect(state.oscillators.length).toBe(0);
+  });
+
+  it('a built-in sound whose file will not load uses the synth instead', async () => {
+    const all = [...VICTORY_SOUNDS, ...LOSER_SOUNDS];
+    const { sound, state } = setup(all.map((id) => `${id}.mp3`));
+    for (const id of all) {
+      const before = state.oscillators.length + state.bufferSources.length;
+      if ((VICTORY_SOUNDS as readonly string[]).includes(id)) sound.playVictorySound(id as VictorySoundId);
+      else sound.playLoserSound(id as LoserSoundId);
+      await flush();
+      expect(state.oscillators.length + state.bufferSources.length, id).toBeGreaterThan(before);
+    }
+  });
+
+  it('the raspberry stays synthesized', () => {
+    const { sound, state, fetchMock } = setup();
+    sound.playLoserSound('raspberry');
+    expect(state.oscillators.length).toBeGreaterThan(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('losers wait for a long built-in winner file', async () => {
+    const { sound, state } = setup();
+    sound.preloadClips([soundFileUrl('fanfare')!, soundFileUrl('trombone')!]);
+    await flush();
+    sound.handleEvents(ended(0), [clipTeam(), clipTeam()]);
+    await flush();
+    expect(state.bufferSources[1].start.mock.calls[0][0]).toBeCloseTo(1.0 + 5.2);
   });
 
   it('previewClip plays once the clip is ready', async () => {

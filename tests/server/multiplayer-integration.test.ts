@@ -4,7 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
-import { createGameServer, readBuildId, type GameServerHandle } from '../../server/index';
+import {
+  closeAfterWarning,
+  createGameServer,
+  readBuildId,
+  type GameServerHandle,
+} from '../../server/index';
+import { MATCH_LOST_TO_UPDATE_MESSAGE } from '../../server/RoomManager';
 import {
   decodeBase64,
   decodeVoxelsRle,
@@ -290,6 +296,46 @@ describe('Authoritative Multiplayer Server Integration', () => {
     }
     for (const dir of tempDirs.splice(0)) {
       fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('healthz counts matches being played, and a restart warns their players before closing', async () => {
+    const srv = await startServer();
+    const host = await connectClient(srv.port);
+    const guest = await connectClient(srv.port);
+    host.send({ type: 'create_room', playerName: 'Host' });
+    const { roomCode } = await host.waitFor<Extract<ServerMessage, { type: 'session_assigned' }>>(
+      (m) => m.type === 'session_assigned',
+    );
+    expect(JSON.parse((await httpGet(srv.port, '/healthz')).body)).toEqual({ ok: true, matches: 0 });
+
+    guest.send({ type: 'join_room', roomCode, playerName: 'Guest' });
+    await guest.waitFor((m) => m.type === 'session_assigned');
+    guest.send({ type: 'set_ready', ready: true });
+    await host.waitFor((m) => m.type === 'room_state' && m.players.some((p) => !p.isHost && p.ready));
+    host.send({ type: 'start_match' });
+    await guest.waitFor((m) => m.type === 'match_init');
+    expect(JSON.parse((await httpGet(srv.port, '/healthz')).body)).toEqual({ ok: true, matches: 1 });
+
+    const closing = closeAfterWarning(srv, 300);
+    await guest.waitFor((m) => m.type === 'notice' && m.text.includes('server restarts'));
+    expect(guest.closed).toBe(false);
+    await closing;
+    await guest.waitForClose();
+  });
+
+  it('a rejoin to a match lost in a restart says so', async () => {
+    const srv = await startServer({ buildId: 'b2' });
+    const client = await connectClient(srv.port);
+    const rejoin = { type: 'join_room', roomCode: 'ABCDEF', playerName: 'P', reconnectToken: 'x'.repeat(32) } as const;
+
+    for (const [buildId, expected] of [
+      ['b1', MATCH_LOST_TO_UPDATE_MESSAGE],
+      ['b2', 'That match is over: the server restarted or the room closed.'],
+    ]) {
+      const next = client.waitForNext(() => true);
+      client.send({ ...rejoin, buildId });
+      expect(await next).toMatchObject({ type: 'error', message: expected });
     }
   });
 
@@ -1249,6 +1295,9 @@ describe('Authoritative Multiplayer Server Integration', () => {
     expect(okRes.status).toBe(200);
     expect(okRes.headers['content-type']).toContain('text/html');
     expect(okRes.body).toContain('OK');
+
+    fs.writeFileSync(path.join(distDir, 'a.mp3'), 'ID3');
+    expect((await httpGet(srv.port, '/a.mp3')).headers['content-type']).toBe('audio/mpeg');
 
     const trav1 = await httpGet(srv.port, '/../../package.json');
     expect(trav1.status).toBe(404);

@@ -357,6 +357,62 @@ describe('UI Overlays (Task 10)', () => {
       });
     });
 
+    it('remembers Custom Match, applies it when reopened, and can reset it', () => {
+      const data = new Map<string, string>();
+      const storage = {
+        getItem: (k: string) => data.get(k) ?? null,
+        setItem: (k: string, v: string) => void data.set(k, v),
+        removeItem: (k: string) => void data.delete(k),
+      };
+      const open = () => {
+        const parent = new FakeElement('div');
+        const onStartMatch = vi.fn();
+        const setup = new SetupOverlay(parent as unknown as HTMLElement, {
+          onPreviewChange: vi.fn(),
+          onStartMatch,
+          storage,
+        });
+        const click = (cls: string) => parent.find((el) => el.classList.contains(cls))!.click();
+        return { parent, setup, onStartMatch, click };
+      };
+
+      const first = open();
+      const fresh = first.setup.getCurrentConfig();
+      first.click('setup-custom-btn');
+      first.parent.find((el) => el.dataset.gameMode === 'forts')!.click();
+      first.parent.find((el) => el.dataset.turnSeconds === '60')!.click();
+      first.parent.find((el) => el.textContent === '+ Add Team')!.click();
+      first.click('setup-start-btn');
+      const played = first.setup.getCurrentConfig();
+
+      const second = open();
+      expect(second.setup.getCurrentConfig()).toEqual(fresh); // Quick Play is unaffected until Custom Match opens
+      second.click('setup-custom-btn');
+      expect(second.setup.getCurrentConfig()).toEqual(played);
+      second.click('setup-reset-btn');
+      expect(second.setup.getCurrentConfig()).toEqual(fresh);
+
+      const third = open();
+      third.click('setup-custom-btn');
+      expect(third.setup.getCurrentConfig()).toEqual(fresh);
+    });
+
+    it('falls back to the generated island when the saved map is gone', () => {
+      const storage = {
+        getItem: () => JSON.stringify({ config: {}, customMapId: 'deleted', teams: [] }),
+        setItem: () => {},
+        removeItem: () => {},
+      };
+      const parent = new FakeElement('div');
+      const setup = new SetupOverlay(parent as unknown as HTMLElement, {
+        onPreviewChange: vi.fn(),
+        onStartMatch: vi.fn(),
+        storage,
+      });
+      parent.find((el) => el.classList.contains('setup-custom-btn'))!.click();
+      expect(setup.getCurrentConfig().customMapId).toBeUndefined();
+    });
+
     it('offers Retreat Time and starts the match with it, 5s unless changed', () => {
       const parent = new FakeElement('div');
       const onStartMatch = vi.fn();

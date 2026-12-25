@@ -18,6 +18,8 @@ From your local checkout:
 
 `deploy.sh` runs `npm run typecheck`, `npm test`, builds `VITE_BASE_PATH=/game/polandball/ npm run build`, rsyncs `dist/` and `dist-server/` to `/opt/countryball-warfare`, reinstalls prod dependencies, restarts `countryball-warfare.service`, and checks `/healthz`.
 
+A restart ends every match being played (rooms live only in the server's memory), so `deploy.sh` reads the live match count from `/healthz` and stops if it is not zero. Deploy later, or run `DEPLOY_OVER_MATCHES=1 ./deploy.sh`: players are then warned and the old server runs for 30 more seconds before it exits. During those 30 seconds a freshly loaded page is told to reload. Any restart (including `systemctl restart`) warns players the same way.
+
 ### Optional: Admin Writes to the Shared Library
 
 Create `/opt/countryball-warfare/.env` on the VPS (owned by `root:www-data`, mode `640`):

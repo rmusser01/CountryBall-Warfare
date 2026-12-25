@@ -13,6 +13,9 @@ import { GameRoom } from './GameRoom';
 import type { SavedTeam } from '../src/net/TeamLibraryFormat';
 import type { CustomCountry } from '../src/sim/game/Types';
 
+export const MATCH_LOST_TO_UPDATE_MESSAGE =
+  'The game was updated and your match is over. Reload the page to keep playing.';
+
 const DEFAULT_MAX_ROOMS = 32;
 const DEFAULT_GRACE_MS = 60_000;
 const DEFAULT_HEARTBEAT_MS = 5_000;
@@ -162,6 +165,22 @@ export class RoomManager {
     return this.rooms.size;
   }
 
+  /** Matches being played right now: what a restart would cut off. */
+  getLiveMatchCount(): number {
+    let count = 0;
+    for (const room of this.rooms.values()) {
+      if (room.getStatus() === 'PLAYING') count++;
+    }
+    return count;
+  }
+
+  /** Shows `text` to every connected player, in a match or a lobby. */
+  announce(text: string): void {
+    for (const room of this.rooms.values()) {
+      room.broadcastNotice(text, 'warn');
+    }
+  }
+
   /** Tears down heartbeat timer, all active rooms, and all client sockets. */
   dispose(): void {
     if (this.disposed) return;
@@ -232,10 +251,13 @@ export class RoomManager {
       (msg.type === 'create_room' || msg.type === 'join_room') &&
       isBuildMismatch(msg.buildId, this.buildId)
     ) {
+      // A rejoin after a deploy: the room went with the old server, so say that too.
+      const lostMatch =
+        msg.type === 'join_room' && msg.reconnectToken !== undefined && !this.rooms.has(msg.roomCode);
       sendJson(session.ws, {
         type: 'error',
         code: 'VERSION_MISMATCH',
-        message: VERSION_MISMATCH_MESSAGE,
+        message: lostMatch ? MATCH_LOST_TO_UPDATE_MESSAGE : VERSION_MISMATCH_MESSAGE,
       });
       return;
     }
@@ -369,7 +391,9 @@ export class RoomManager {
       sendJson(session.ws, {
         type: 'error',
         code: 'ROOM_NOT_FOUND',
-        message: `Room ${roomCode} was not found.`,
+        message: reconnectToken
+          ? 'That match is over: the server restarted or the room closed.'
+          : `Room ${roomCode} was not found.`,
       });
       return;
     }

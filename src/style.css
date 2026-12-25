@@ -395,6 +395,10 @@ body {
   margin-bottom: 12px;
 }
 
+.setup-reset-btn {
+  margin-left: auto;
+}
+
 .setup-lobby-title {
   margin: 0;
   font-family: var(--font-display);

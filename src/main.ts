@@ -1555,11 +1555,17 @@ function bootstrap(): void {
     },
   });
 
+  const DRAFT_FAILED_TOAST = "Autosave failed: the browser's storage is full or blocked.";
+  let draftSaveFailed = false;
+
   /** Autosave unsaved editor work to the draft slot (no-op when clean). */
   const saveEditorDraft = (): void => {
     if (!editorSession?.dirty) return;
     editorSession.commitStroke();
-    draftStore.save(editorSession.toCustomMapData(editorSession.mapId ?? UNSAVED_DRAFT_ID));
+    draftSaveFailed = !draftStore.save(
+      editorSession.toCustomMapData(editorSession.mapId ?? UNSAVED_DRAFT_ID),
+    );
+    if (draftSaveFailed) editorOverlay.showToast(DRAFT_FAILED_TOAST, true);
   };
 
   /** Every discard of the live editor session goes through here so dirty work survives as a draft. */
@@ -1580,6 +1586,8 @@ function bootstrap(): void {
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') saveEditorDraft();
+    // The warning raised while hidden has expired unseen: show it again.
+    else if (draftSaveFailed && editorSession?.dirty) editorOverlay.showToast(DRAFT_FAILED_TOAST, true);
   });
 
   const applyPostWeaponSelect = (weaponId?: WeaponId): void => {
@@ -2957,6 +2965,12 @@ function bootstrap(): void {
       }
       lobbyCustomMapPreviewId = loaded.map.id;
       const mapJson = mapLibrary.exportMapJson(loaded.map);
+      // Too big for the socket too: sending it would drop the connection.
+      const tooLarge = mapSizeError(mapJson);
+      if (tooLarge) {
+        lobbyOverlay.setConnectionStatus(tooLarge, true);
+        return;
+      }
       networkClient.send({ type: 'set_custom_map', mapJson });
     },
     onImportCustomMapFile: async (rawJson) => {
@@ -3162,8 +3176,9 @@ function bootstrap(): void {
       });
       editorHoverHit = null;
       editorFlattenY = null;
-      saveEditorDraft();
       editorOverlay.showToast(`Loaded Fort Arena starter (${teamCount}T · Ctrl+Z to undo)`);
+      // After the toast, so a failed autosave warning is not overwritten.
+      saveEditorDraft();
     },
     onRoll: (preset, countryMap) => {
       if (!editorSession) return;

@@ -12,8 +12,24 @@ export interface GhostView {
 const MAX_DOTS = 240;
 const DOT_SPACING = 1.2; // blocks between dots
 
+function dotTexture(): THREE.DataTexture {
+  const size = 32;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const r = Math.hypot(x - 15.5, y - 15.5);
+      if (r > 15) continue;
+      data.set(r > 10 ? [25, 30, 55, 255] : [255, 205, 40, 255], (y * size + x) * 4);
+    }
+  }
+  const texture = new THREE.DataTexture(data, size, size);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 /**
- * The path each of your balls' last shot actually flew, drawn faintly while that ball aims again.
+ * The path each of your balls' last shot actually flew, drawn as a dotted line while that ball aims again.
  * Client only and only your own turns, so fog gives nothing away.
  */
 export class ShotGhost {
@@ -25,7 +41,8 @@ export class ShotGhost {
   constructor() {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX_DOTS * 3), 3));
-    const material = new THREE.PointsMaterial({ color: 0xffffff, size: 0.45, transparent: true, opacity: 0.45 });
+    // Gold dots with a dark rim: plain white squares were lost against the sky and the table
+    const material = new THREE.PointsMaterial({ map: dotTexture(), size: 0.9, alphaTest: 0.5 });
     this.points = new THREE.Points(geometry, material);
     this.points.frustumCulled = false; // the buffer changes under the cached bounds
     this.points.visible = false;

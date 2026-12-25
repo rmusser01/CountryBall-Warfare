@@ -480,17 +480,25 @@ export function serializeCustomMap(params: {
   return data;
 }
 
+/** Why a serialized map must not be written: it could never be loaded again. `null` when it fits. */
+export function mapSizeError(json: string): string | null {
+  return json.length > MAX_CBMAP_BYTES
+    ? 'Map is too large to save (over the 2 MB limit). Remove some detail and try again.'
+    : null;
+}
+
 /**
  * Parses and validates a `.cbmap` JSON string into a sanitized `CustomMapData` and hydrated `VoxelGrid`.
  * Forces `y = 0` to `BEDROCK` and marks all chunks dirty.
  */
 export function parseCustomMapJson(
   rawJson: string,
+  maxLength = MAX_CBMAP_BYTES,
 ): { ok: true; map: CustomMapData; grid: VoxelGrid } | { ok: false; error: string } {
   if (typeof rawJson !== 'string') {
     return { ok: false, error: 'Map payload must be a JSON string.' };
   }
-  if (rawJson.length > MAX_CBMAP_BYTES) {
+  if (rawJson.length > maxLength) {
     return { ok: false, error: 'Map file exceeds maximum 2 MB limit.' };
   }
 

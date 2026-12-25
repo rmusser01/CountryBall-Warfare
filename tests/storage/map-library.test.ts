@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { clientLibraryApiBase, normalizeBasePath, withAppBasePath } from '../../src/net/LibraryApi';
-import { serializeCustomMap } from '../../src/sim/editor/CustomMapFormat';
+import { MAX_CBMAP_BYTES, serializeCustomMap } from '../../src/sim/editor/CustomMapFormat';
 import { VoxelMaterial, MAP_SIZE_PRESETS } from '../../src/sim/game/Types';
 import { generateFortArena } from '../../src/sim/voxel/FortMapGenerator';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
@@ -164,6 +164,14 @@ describe('MapLibrary', () => {
     expect(server.items.get('map_a')!.savedBy).toBe('Robert');
     expect(local.listMaps()).toEqual([]);
     expect(lib.listMaps().map((m) => m.id)).toContain('map_a');
+  });
+
+  it('refuses a map over the 2 MB limit without sending it to the server', async () => {
+    const { server, lib } = setup();
+    await lib.refresh();
+    const big = { ...makeMap('map_a'), voxelsRleBase64: 'A'.repeat(MAX_CBMAP_BYTES) };
+    expect(await lib.saveMap(big)).toEqual({ ok: false, error: expect.stringContaining('2 MB') });
+    expect(server.items.size).toBe(0);
   });
 
   it('unsafe ids are stored under a safe id', async () => {

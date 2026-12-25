@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { serializeCustomMap } from '../../src/sim/editor/CustomMapFormat';
+import { MAX_CBMAP_BYTES, parseCustomMapJson, serializeCustomMap } from '../../src/sim/editor/CustomMapFormat';
 import { VoxelMaterial } from '../../src/sim/game/Types';
 import { generateFortArena } from '../../src/sim/voxel/FortMapGenerator';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
@@ -106,6 +106,28 @@ describe('CustomMapStore atomic persistence & import safety', () => {
     expect(imported.map.id).not.toBe('map_shared');
     expect(store.listMaps()).toHaveLength(2);
     expect(store.loadMap('map_shared').ok).toBe(true);
+  });
+
+  it('refuses a map over the 2 MB limit and keeps the earlier saved copy', () => {
+    const mem = new MemoryStorage();
+    const store = new CustomMapStore(mem);
+    const map = makeSampleMap('map_big', 'Small Version');
+    store.saveMap(map);
+    const before = new Map(mem.data);
+
+    const res = store.saveMap({ ...map, voxelsRleBase64: 'A'.repeat(MAX_CBMAP_BYTES) });
+    expect(res).toEqual({ ok: false, error: expect.stringContaining('2 MB') });
+    expect(mem.data).toEqual(before);
+    expect(store.loadMap('map_big').ok).toBe(true);
+  });
+
+  it('exports a map of exactly the limit as a file that imports again', () => {
+    const store = new CustomMapStore(new MemoryStorage());
+    const base = { ...makeSampleMap('map_edge', 'Edge'), pad: '' };
+    base.pad = 'x'.repeat(MAX_CBMAP_BYTES - JSON.stringify(base).length);
+
+    expect(store.saveMap(base).ok).toBe(true);
+    expect(parseCustomMapJson(store.exportMapJson(base)).ok).toBe(true);
   });
 
   it('rolls back newly written payload if updating the index fails', () => {

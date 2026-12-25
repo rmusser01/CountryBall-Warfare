@@ -90,6 +90,7 @@ import { loadShowOthersMedia, saveShowOthersMedia } from './storage/MediaPrefs';
 import { visibleCustomNations, visibleMedia } from './ui/teamMedia';
 import { assetUrl } from './net/TeamLibraryFormat';
 import { EditorDraftStore, UNSAVED_DRAFT_ID } from './storage/EditorDraftStore';
+import { mapSizeError } from './sim/editor/CustomMapFormat';
 import { EditorOverlay } from './ui/EditorOverlay';
 import { editorKeyAction } from './ui/editorKeys';
 import { strokeSamples } from './ui/strokeSamples';
@@ -3190,6 +3191,11 @@ function bootstrap(): void {
       editorSession.commitStroke();
       const mapData = editorSession.toCustomMapData(editorSession.mapId ?? generateMapId());
       const json = mapLibrary.exportMapJson(mapData);
+      const tooLarge = mapSizeError(json);
+      if (tooLarge) {
+        editorOverlay.showToast(tooLarge, true);
+        return;
+      }
       const blob = new Blob([json], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');

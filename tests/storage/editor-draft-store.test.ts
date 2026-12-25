@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { serializeCustomMap } from '../../src/sim/editor/CustomMapFormat';
+import { MAX_CBMAP_BYTES, serializeCustomMap } from '../../src/sim/editor/CustomMapFormat';
 import { MAP_SIZE_PRESETS, VoxelMaterial, type MapSizeId } from '../../src/sim/game/Types';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 import type { StorageLike } from '../../src/storage/CustomMapStore';
@@ -38,6 +38,12 @@ describe('EditorDraftStore', () => {
     expect(back.grid.rawData().length).toBeGreaterThan(0);
     store.clear();
     expect(store.load()).toBeNull();
+  });
+  it('keeps an unsaved draft that is over the save limit', () => {
+    const store = new EditorDraftStore(memStorage());
+    const big = { ...sampleMap(), pad: 'x'.repeat(MAX_CBMAP_BYTES) };
+    expect(store.save(big)).toBe(true);
+    expect(store.load()?.map.name).toBe(big.name);
   });
   it('save returns false when storage throws', () => {
     const s = memStorage();

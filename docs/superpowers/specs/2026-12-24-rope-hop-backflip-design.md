@@ -1,0 +1,201 @@
+# Rope, hop and backflip (TASK-29)
+
+Date: 2026-12-24. Branch `feat/rope` from main 4929a6d.
+
+This is piece 2 of the 2D programme. The owner approved its outline in
+`2026-12-23-side-view-and-rope-design.md`; this fills in the details. Where the two differ, this one
+wins, and the differences are listed under "Changes from the outline".
+
+## Why
+
+Movement should be half the game: getting to the right spot matters more than the shot. The rope lets
+a player cross gaps, climb, and drop in somewhere unexpected, in Side View and in 3D.
+
+## The rope
+
+**Getting it.** A weapon-panel item, "Rope", for every team, with unlimited ammo. It isn't in crates.
+Using it doesn't end the turn, and the turn timer keeps running.
+
+**Firing.** F fires it along the aim: the angle in Side View, yaw and pitch in 3D.
+- It sticks at once to the first solid block within 30 blocks. It passes through balls, crates and mines.
+- With nothing in reach it snaps back, and that try costs nothing.
+- Each time it sticks uses one of **5 latches per turn**. Missing or letting go uses none.
+- While the rope is selected, a small ring marks the block it would stick to. No ring means out of reach.
+- Fired from the ground, it pulls you up about 1.5 blocks so you hang free, if there is room.
+
+**Swinging.** The ball hangs under gravity and swings. The rope reels out to at most 30 blocks in
+total, counted along its bends.
+
+| | Side View | 3D, Tabletop view | 3D, Behind and FPS views |
+|---|---|---|---|
+| Swing | A/D or ←/→ | W/A/S/D, relative to the camera | W/A/S/D, relative to the aim |
+| Reel in / out | W/S or ↑/↓ | ↑/↓ | ↑/↓ |
+| Aim | Mouse drag at any time; W/S or ↑/↓ when not hanging. The shot goes the way you last pressed A/D | Point at a block with the mouse, at any time | Mouse drag or ←/→, at any time |
+| Let go | Space or F | Space or F | Space or F |
+
+- **Pointing in Tabletop:** with the rope selected, the ball aims at the block under the mouse pointer
+  and keeps aiming at it while it swings or flies. Dragging still turns the camera. If the pointer
+  isn't over a block, the aim keys work as today.
+- **Swinging never turns the aim** in 3D, and neither does steering in the air after letting go.
+
+**Corners.** When the rope meets a corner it bends around it, and you swing from the corner. It
+straightens again when you swing back. It never passes through rock.
+
+**Bumping into things.** Hitting a wall, ceiling or the ground bounces the ball off softly, without
+damage. Skimming the ground doesn't end the swing.
+
+**Letting go.** Space or F lets go and keeps all the ball's speed. F again in mid-air fires a new
+latch. In the air after that:
+- pressing nothing, or the way you are flying, never slows you;
+- pressing sideways in 3D bends the flight without losing speed;
+- pressing against the flight brakes, as strongly as air steering does today.
+
+Ordinary jumps feel as they do now, because they are never faster than the keys can push.
+
+**It also lets go when:**
+- the ball has come to rest on the ground for 0.3 seconds;
+- the turn timer runs out, you skip the turn, the ball is hurt, or it sets off a mine.
+
+**Landing before the next turn.** If the turn ends while the ball is in the air, on the rope or not,
+the next turn waits until it has landed. Today a ball that is in the air when time runs out can land,
+and be hurt, during the next player's turn.
+
+**Falling.** Fall damage counts from where you let go, or from the top of the arc after that. The
+existing 9-block limit and the rule that hurting yourself ends your turn both stay.
+
+**Not while hanging:** changing weapon, or firing one. Both work as soon as you let go, also in
+mid-air, as they do after a jump today.
+
+**Camera in Side View.** While the rope is selected or in use, the view widens just enough to show the
+ball and the ring or the anchor, then goes back to the player's own zoom. At the normal zoom only about
+16 blocks above the ball fit on screen, so a long rope would stick somewhere you can't see.
+
+**Not in Retreat Time:** the rope can't be used then, like every other weapon-panel item. The hop
+and the backflip can.
+
+## Hop and backflip
+
+Both views, active ball only, whenever it can jump today (so not while knocked, charging a shot or
+picking a target).
+
+- **Space while walking:** jumps the way you are walking, as today.
+- **Space while standing:** hops forward the way the ball faces, about 4 blocks on flat ground.
+  Today this is a jump straight up. You can still steer in the air.
+- **Space twice within 0.3 seconds:** a backflip, from standing or walking. It peaks about 5 blocks
+  above the take-off point (a jump peaks at about 3) and lands about 3 blocks behind it. The hop starts
+  at once and turns into the backflip on the second press, so a single press never feels late. The
+  movement keys do nothing until the top of the flip.
+- **Tapping Shift** also jumps today. It keeps doing that, but it does nothing while hanging and never
+  counts towards a backflip, so moving the camera can't drop you.
+- Neither causes fall damage on level ground.
+- With the jetpack on, Space is thrust, as today.
+
+## Rope Anchors setting
+
+"Rope Anchors": **Off** (default) / Everywhere, in local setup and the multiplayer lobby, shown when
+the match type is Side View.
+
+With **Everywhere**, the map maker adds floating rocks or girders until every stretch of walkable
+ground has a solid block within 30 blocks at 30° or more above level. Two places are exempt: the tops
+of structures, and ground within 20 blocks of the top of the map. The same seed gives the same map
+for everyone in a match. With **Off**, a seed gives exactly the map it gives today.
+
+The setting reaches 3D maps with the 3D structures (TASK-31), as already planned.
+
+## Online and fog
+
+- The server runs the rope; players' browsers draw it. Swinging therefore has the same delay as
+  walking and the jetpack online.
+- The player's browser spots the double press and tells the server, which checks that the ball is still
+  in that hop. Network delay then can't turn a backflip into a hop off a ledge.
+- In fog, a hidden ball's rope is hidden too, and so is the fact that it was fired. A visible ball's
+  whole rope is drawn.
+- The ring is shown only to the player aiming.
+
+## What I measured
+
+Rough throwaway tests on today's code:
+
+| Map (medium) | Ground with an anchor within 30 blocks |
+|---|---|
+| Side View: Spires / Construction / Cavern | 73% / 75% / 81% |
+| 3D: Alpine Ridge / Archipelago / Canyon Mesa | 81% / 65% / 59% |
+| 3D: Fjord Strait / Peninsula | 52% / 38% |
+
+- **The rope is useful in 3D now,** before the 3D structures exist: cliffs and hills give it holds.
+- **Swings:** pumping from a dead hang takes 3–5 seconds to swing wide. Letting go at the best moment
+  throws the ball about 20–45 blocks, depending on rope length. A medium strip is 256 blocks wide.
+- **Corners:** 967 random ropes on five maps bent 1,220 times. The ball never ended up inside rock, and the
+  rope crossed rock in under 0.4% of steps. The real version should bring that to zero.
+- **Cost:** about 0.002–0.01 ms per step.
+
+## Approaches
+
+**Corners.**
+1. **Bend around them (chosen).** It is how roping in the classics works, and lets you swing in under
+   a ledge.
+2. Break the rope when something blocks it. Simplest, but every overhang lip would drop you.
+3. Let the rope pass through rock. It looks broken, and you could swing from places you shouldn't reach.
+
+**Backflip timing.**
+1. **Hop at once, turn it into a backflip on the second press (chosen).**
+2. Wait 0.3 seconds to see whether a second press comes. Every hop would feel late.
+
+**Aiming in 3D's Tabletop view while hanging.**
+1. **Point at a block (chosen).** The other weapons that need a spot already work this way.
+2. Arrow keys only. ↑/↓ are taken by reeling, so you could turn but not tilt until you let go.
+3. Switch to the Behind view when the rope is picked. You would lose sight of where you are going.
+
+**Where the rope lives in the code.**
+1. **An active tool, like the jetpack and the glide chute (chosen).** Turn rules, fog and the online
+   snapshot already have a place for one. The rope still needs its own checks there, its own on-screen
+   prompt, and a new "reel" input.
+2. A movement state on the ball, as the outline said. It would need its own version of all of that.
+
+## Changes from the outline
+
+- F lets go too, not only Space, so one key can fire, let go and fire again.
+- Touching the ground doesn't end the rope; coming to rest on it does.
+- The rope bends around corners. The outline didn't say.
+- In 3D all four movement keys swing, and ↑/↓ reel. The outline only had left and right for swinging.
+- The ring that marks where the rope would stick is new, and so is pointing at a block in Tabletop.
+- The Side View camera widens for the rope.
+- A turn that ends in mid-air waits for the landing, for every jump and not only the rope.
+- The rope is an active tool in the code instead of a movement state.
+
+## Numbers to tune by playing
+
+Reach 30 blocks, 5 latches, swing push 12 blocks/s², reel speed 10 blocks/s, top speed 30 blocks/s,
+bounce 35%, hop 4 blocks, backflip 5 high and 3 back, double press 0.3 s. Each is one named constant.
+
+## Non-goals
+
+- The CPU using the rope.
+- Firing or dropping weapons while hanging.
+- Forts maps getting extra anchors. The rope itself works there.
+- New sounds: those belong to the sounds branch. The rope reuses existing ones.
+- New art copied from any other game.
+
+## Anti-goals
+
+- Slower CPU turns or a lower frame rate.
+- Any change to existing maps or seeds when Rope Anchors is off.
+- Different behaviour locally and online.
+
+## Done means
+
+- Every rule above has a test, including: the ball is never inside rock after random swings on every
+  strip style and several 3D maps; speed is kept on letting go; the sixth latch is refused; the timer
+  running out or skipping in mid-air waits for the landing, and the turn still ends.
+- Random swings never leave the rope passing through rock.
+- Maps with Rope Anchors on pass the overhead check for many seeds, and maps with it off are
+  identical to today's.
+- A match over the real server shows the same swing to both players, and nothing of it to an opponent
+  in fog.
+- In a real browser: crossing a gap by rope in Side View and in 3D, a hop, a backflip, no page errors.
+- The owner has played it and tuned the numbers.
+
+## Left to the builder
+
+How bends are detected, how the anchors are placed, the rope's and ring's exact look, the item's icon
+and place in the panel.

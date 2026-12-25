@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import { practiceConfig, RANGES } from '../../src/sim/game/Practice';
+import { VoxelMaterial } from '../../src/sim/game/Types';
+import { ROPE_LATCHES } from '../../src/sim/game/Weapons';
 import { DEFAULT_PRACTICE_SEED, loadPracticeSeed, savePracticeSeed } from '../../src/storage/PracticeSeed';
 import { fullHp, type PlayerInput } from '../../src/sim/game/Types';
 
@@ -39,6 +41,13 @@ describe('practice range', () => {
       RANGES.forEach((range, i) => expect(Math.abs(reach[i] - range)).toBeLessThan(6));
       for (const t of others) expect(t.x).toBeGreaterThan(me.x); // all one way, in front of you
       expect(spots()).toEqual([me, ...others]);
+    }
+  });
+
+  it('keeps the targets near your own height, not up on a floating rock', () => {
+    for (const seed of [DEFAULT_PRACTICE_SEED, 'practice', 'range']) {
+      const [me, ...others] = new MatchEngine(practiceConfig(seed, 'side')).units;
+      for (const t of others) expect(Math.abs(t.pos.y - me.pos.y)).toBeLessThan(9);
     }
   });
 
@@ -93,6 +102,52 @@ describe('practice range', () => {
     nextTurn();
     expect(me.alive).toBe(true);
     expect(engine.getActiveUnit()).toBe(me);
+  });
+
+  it('drains the flood after a nuke, so nobody is left drowning', () => {
+    const { engine, nextTurn } = range();
+    const water = engine.waterLevel;
+    engine.raiseWaterLevel(100); // several nukes' worth: everything goes under
+    expect(engine.units.some((u) => u.alive)).toBe(false);
+    for (let i = 0; i < 2000 && !engine.units.every((u) => u.alive); i++) engine.step(IDLE);
+    expect(engine.waterLevel).toBe(water);
+    nextTurn();
+    expect(engine.units.every((u) => u.alive)).toBe(true);
+  });
+
+  it('puts a target back under a rock that hangs over its spot, not on top of it', () => {
+    const { engine, targets, nextTurn } = range('side');
+    const t = targets[0];
+    const home = { ...t.pos };
+    const [x, z] = [Math.floor(home.x), Math.floor(home.z)];
+    engine.grid.set(x, Math.floor(home.y) + 6, z, VoxelMaterial.ROCK);
+    t.alive = false;
+    t.hp = 0;
+    nextTurn();
+    expect(t.pos.y).toBeLessThan(home.y + 1);
+  });
+
+  it('hands out separate places when the usual ones are gone', () => {
+    const { engine, targets, nextTurn } = range();
+    for (const u of targets) {
+      for (let y = 1; y < engine.grid.sizeY; y++) engine.grid.set(Math.floor(u.pos.x), y, Math.floor(u.pos.z), VoxelMaterial.AIR);
+      u.alive = false;
+      u.hp = 0;
+    }
+    nextTurn();
+    for (const a of targets) {
+      for (const b of targets) if (a !== b) expect(Math.hypot(a.pos.x - b.pos.x, a.pos.z - b.pos.z)).toBeGreaterThan(2);
+    }
+  });
+
+  it('never runs out of rope latches or once-a-turn tools', () => {
+    const { engine, step } = range();
+    engine.ropeLatchesLeft = 0;
+    engine.jetpackUsedThisTurn = true;
+    engine.parachuteUsedThisTurn = true;
+    step();
+    expect(engine.ropeLatchesLeft).toBe(ROPE_LATCHES);
+    expect([engine.jetpackUsedThisTurn, engine.parachuteUsedThisTurn]).toEqual([false, false]);
   });
 
   it('has no wind until you set it, and keeps what you set', () => {

@@ -24,7 +24,7 @@ A place to learn shots without a match around it, which serves the owner's "shot
 
 ## Implementation Notes
 
-Two title-screen buttons (3D and Side View, the latter with Rope Anchors on). One ball against four targets that never shoot, every weapon unlimited, no clock or win. A panel sets the wind (four strengths, turned in steps) and resets the range. A beaten ball comes back at the end of the turn.
+Built to the design the owner approved on 2026-12-25. One title button starts in Side View (Rope Anchors on), with a switch to 3D. One ball against three targets at short, medium and long range that never shoot; every weapon unlimited, no clock, win or turn intro. The ground is the same every visit, with "New ground" to roll another. A panel sets the wind (four strengths, turned in steps) and resets the range. A beaten ball comes back at the end of the turn, and a nuke's flood drains then. Rope latches and once-a-turn tools refill. Not included: online practice, scoring, saved drills.
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->

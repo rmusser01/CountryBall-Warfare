@@ -2624,7 +2624,7 @@ function bootstrap(): void {
     }
     session = new LocalMatchSession(localEngine);
     initMatchPresentation(session);
-      startPracticeControls(safeConfig);
+    startPracticeControls(safeConfig);
   };
 
   const startOnlineMatch = (init: Extract<ServerMessage, { type: 'match_init' }>): void => {

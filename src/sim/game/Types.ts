@@ -20,7 +20,7 @@ export const UNIT_MAX_HP = 150;
 
 /** What a full health bar means for this ball: its starting health, kept as 2/3 of its cap. */
 export const fullHp = (unit: { maxHp?: number }): number =>
-  unit.maxHp ? (unit.maxHp * UNIT_START_HP) / UNIT_MAX_HP : UNIT_START_HP;
+  unit.maxHp ? Math.round((unit.maxHp * UNIT_START_HP) / UNIT_MAX_HP) : UNIT_START_HP;
 export const AIM_PITCH_MIN = -Math.PI / 4;
 export const AIM_PITCH_MAX = (85 * Math.PI) / 180;
 /** The blowtorch climbs more steeply than it digs down. */

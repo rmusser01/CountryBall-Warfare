@@ -40,8 +40,20 @@ function sameRules(a: MatchRules, b: MatchRules): boolean {
   return a.startHp === b.startHp && [...ids].every((id) => a.ammo[id] === b.ammo[id]);
 }
 
-/** The built-in or saved set these rules are, or null if they are your own mix. */
-export function ruleSetName(rules: MatchRules, saved: Record<string, MatchRules>): string | null {
+/**
+ * The built-in or saved set these rules are, or null if they are your own mix. When several sets
+ * hold the same rules, `preferred` (the one you picked) wins.
+ */
+export function ruleSetName(rules: MatchRules, saved: Record<string, MatchRules>, preferred = ''): string | null {
   const all = { ...RULE_SETS, ...saved };
-  return Object.keys(all).find((name) => sameRules(all[name], rules)) ?? null;
+  const names = Object.hasOwn(all, preferred) ? [preferred, ...Object.keys(all)] : Object.keys(all);
+  return names.find((name) => sameRules(all[name], rules)) ?? null;
+}
+
+/** "200 HP · Mortar ∞, Mine 5", for players who can only read the rules. */
+export function describeRules(rules: MatchRules): string {
+  const ammo = Object.entries(rules.ammo)
+    .map(([id, n]) => `${WEAPONS[id as WeaponId].name} ${n === UNLIMITED ? '∞' : n}`)
+    .join(', ');
+  return ammo ? `${rules.startHp} HP · ${ammo}` : `${rules.startHp} HP`;
 }

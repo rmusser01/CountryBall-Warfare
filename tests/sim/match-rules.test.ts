@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import { fullHp, type MatchConfig } from '../../src/sim/game/Types';
-import { isAmmoRules, RULE_SETS, ruleSetName, UNLIMITED } from '../../src/sim/game/Rules';
+import { describeRules, HP_CHOICES, isAmmoRules, RULE_SETS, ruleSetName, UNLIMITED } from '../../src/sim/game/Rules';
 import { createInitialTeamAmmo } from '../../src/sim/game/Weapons';
 import { loadRuleSets, saveRuleSet, deleteRuleSet } from '../../src/storage/RuleSets';
 import { parseClientMessage } from '../../src/net/Protocol';
@@ -87,5 +87,40 @@ describe('match rules', () => {
     saveRuleSet('Standard', { startHp: 1, ammo: {} }, storage);
     expect(loadRuleSets(storage)).toEqual({});
     expect(loadRuleSets(memory({ 'cbw:rule-sets:v1': '{"x":{"startHp":"lots"}}' }))).toEqual({});
+  });
+
+  it('never starts a turn holding an empty weapon', () => {
+    const none = engine({ ammo: { bazooka: 0 } });
+    expect(none.selectedWeapon).not.toBe('bazooka');
+    expect(none.teams[0].ammo[none.selectedWeapon]).toBeGreaterThan(0);
+
+    const one = engine({ ammo: { bazooka: 1 } });
+    one.teams[0].ammo.bazooka = 0;
+    one.teams[1].ammo.bazooka = 0;
+    const skip = () => {
+      const turn = one.turnCount;
+      for (let i = 0; i < 4000 && (one.turnCount === turn || one.phase !== 'ACTING'); i++) {
+        if (one.phase === 'ACTING' && one.turnCount === turn) one.skipTurn();
+        one.step({ moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false });
+      }
+    };
+    for (let i = 0; i < 200 && one.phase !== 'ACTING'; i++) {
+      one.step({ moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false });
+    }
+    for (let turn = 0; turn < 3; turn++) {
+      skip();
+      expect(one.teams[one.activeTeamIndex].ammo[one.selectedWeapon]).toBeGreaterThan(0);
+    }
+  });
+
+  it('counts a full-health ball as full at every offered health', () => {
+    for (const startHp of HP_CHOICES) {
+      expect(fullHp(engine({ startHp }).units[0])).toBe(startHp);
+    }
+  });
+
+  it('can be put into words', () => {
+    expect(describeRules({ startHp: 100, ammo: {} })).toBe('100 HP');
+    expect(describeRules({ startHp: 200, ammo: { mortar: UNLIMITED, mine: 5 } })).toBe('200 HP · Mortar ∞, Proximity Mine 5');
   });
 });

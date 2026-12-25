@@ -8,8 +8,7 @@ import {
   type RoomTeamSlotConfig,
   type RoomTeamSlotState,
 } from '../net/Protocol';
-import { ruleSetName } from '../sim/game/Rules';
-import { loadRuleSets } from '../storage/RuleSets';
+import { describeRules, ruleSetName } from '../sim/game/Rules';
 import { RulesControl } from './RulesControl';
 import { sanitizeDisplayName } from '../net/DisplayName';
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
@@ -1815,7 +1814,7 @@ export class LobbyOverlay {
       ['Turn Timer', `${cfg.turnSeconds}s`],
       ['Retreat Time', cfg.retreatSeconds ? `${cfg.retreatSeconds}s` : 'Off'],
       ['Ball Select', cfg.ballSelect ? 'On' : 'Off'],
-      ['Rules', ruleSetName(cfg, loadRuleSets()) ?? 'Custom'],
+      ['Rules', `${ruleSetName(cfg, {}) ?? 'Custom'} · ${describeRules(cfg)}`],
       [
         'Sudden Death',
         cfg.suddenDeathRound > 0

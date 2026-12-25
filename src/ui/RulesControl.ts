@@ -49,6 +49,7 @@ export class RulesControl {
 
     this.root.appendChild(make('span', 'setup-label', 'Rules (health and ammo)'));
     this.setSelect.setAttribute('aria-label', 'Rule set');
+    this.setSelect.dataset.focusKey = 'rules-set';
     this.setSelect.addEventListener('change', () => {
       const set = { ...RULE_SETS, ...loadRuleSets(this.storage) }[this.setSelect.value];
       if (set) this.change(set);
@@ -72,6 +73,7 @@ export class RulesControl {
       row.appendChild(make('span', '', WEAPONS[id].name));
       const select = make('select');
       select.dataset.weapon = id;
+      select.dataset.focusKey = `rules-ammo-${id}`;
       for (const n of [null, ...AMMO_CHOICES]) {
         const option = make('option', '', n === null ? 'Usual' : n === UNLIMITED ? '∞' : String(n));
         option.value = n === null ? '' : String(n);
@@ -94,12 +96,15 @@ export class RulesControl {
     this.nameInput.type = 'text';
     this.nameInput.placeholder = 'Name these rules';
     this.nameInput.maxLength = 24;
+    this.nameInput.dataset.focusKey = 'rules-name';
     save.appendChild(this.nameInput);
     save.appendChild(
       button('Save set', 'pill-btn rules-save-btn', () => {
-        saveRuleSet(this.nameInput.value.trim(), this.rules, this.storage);
+        const name = this.nameInput.value.trim();
+        saveRuleSet(name, this.rules, this.storage);
         this.nameInput.value = '';
-        this.set(this.rules);
+        this.nameInput.placeholder = Object.hasOwn(RULE_SETS, name) ? 'That name is built in' : 'Name these rules';
+        this.set(this.rules, name);
       }),
     );
     this.deleteBtn = button('Delete set', 'pill-btn rules-delete-btn', () => {
@@ -111,7 +116,7 @@ export class RulesControl {
   }
 
   /** Shows these rules without reporting a change. */
-  set(rules: MatchRules): void {
+  set(rules: MatchRules, chosen = this.setSelect.value): void {
     this.rules = { startHp: rules.startHp, ammo: { ...rules.ammo } };
     const saved = loadRuleSets(this.storage);
     const names = [...Object.keys(RULE_SETS), ...Object.keys(saved)];
@@ -124,7 +129,7 @@ export class RulesControl {
         this.setSelect.appendChild(option);
       }
     }
-    const current = ruleSetName(this.rules, saved) ?? '';
+    const current = ruleSetName(this.rules, saved, chosen) ?? '';
     this.setSelect.value = current;
     this.deleteBtn.style.display = Object.hasOwn(saved, current) ? '' : 'none';
     for (const [hp, b] of this.hpButtons) b.classList.toggle('active', hp === rules.startHp);

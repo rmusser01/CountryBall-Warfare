@@ -195,3 +195,99 @@ describe('cube drags stay on the first plane', () => {
     expect(s.strokePlaneLocked).toBe(false);
   });
 });
+
+describe('box tool', () => {
+  const DOWN = { x: 0, y: -1, z: 0 };
+  /** Drags a box on the sand floor between two cells, pointer straight above each. */
+  const box = (s: EditorSession, ax: number, az: number, bx: number, bz: number) => {
+    s.startBox({ point: { x: ax + 0.5, y: 2, z: az + 0.5 }, normal: UP });
+    s.dragBox({ x: bx + 0.5, y: 60, z: bz + 0.5 }, DOWN);
+  };
+  const boxSession = (height = 5, hollow = false) => {
+    const s = ocean();
+    s.tool = 'box';
+    s.material = VoxelMaterial.BRICK;
+    s.boxHeight = height;
+    s.boxHollow = hollow;
+    return s;
+  };
+
+  it('fills a solid box, dragged in either direction', () => {
+    for (const [ax, az, bx, bz] of [[20, 30, 23, 32], [23, 32, 20, 30]]) {
+      const s = boxSession();
+      box(s, ax, az, bx, bz);
+      expect(s.boxPreview).toEqual({ min: { x: 20, y: 2, z: 30 }, max: { x: 23, y: 6, z: 32 } });
+      expect(s.finishBox()).toBe(60);
+      expect(cellsOf(s, VoxelMaterial.BRICK)).toEqual({ count: 60, min: [20, 2, 30], max: [23, 6, 32] });
+      expect(s.boxDragging).toBe(false);
+    }
+  });
+
+  it('hollow makes four walls with no floor or roof', () => {
+    const s = boxSession(3, true);
+    box(s, 20, 30, 24, 34);
+    expect(s.finishBox()).toBe(48);
+    expect(s.grid.get(22, 2, 32)).toBe(VoxelMaterial.AIR);
+    expect(s.grid.get(20, 4, 32)).toBe(VoxelMaterial.BRICK);
+    const thin = boxSession(3, true);
+    box(thin, 20, 30, 21, 35);
+    expect(thin.finishBox()).toBe(36);
+  });
+
+  it('cuts off what is past the edge, without adding a wall there', () => {
+    const s = boxSession(3, true);
+    box(s, 4, 30, -6, 34);
+    expect(s.finishBox()).toBeGreaterThan(0);
+    const c = cellsOf(s, VoxelMaterial.BRICK);
+    expect([c.min[0], c.max[0]]).toEqual([1, 4]);
+    expect(s.grid.get(1, 3, 32)).toBe(VoxelMaterial.AIR);
+
+    const high = boxSession(40);
+    high.startBox({ point: { x: 40.5, y: 60, z: 40.5 }, normal: UP });
+    high.finishBox();
+    expect(cellsOf(high, VoxelMaterial.BRICK).max[1]).toBe(high.grid.sizeY - 3);
+  });
+
+  it('replaces blocks with the chosen material only, and never bedrock', () => {
+    const s = boxSession(2);
+    s.material = VoxelMaterial.GRASS;
+    s.startBox({ point: { x: 20.5, y: 1, z: 30.5 }, normal: { x: 0, y: -1, z: 0 } });
+    s.finishBox();
+    expect(s.grid.get(20, 0, 30)).toBe(VoxelMaterial.BEDROCK);
+    expect(s.grid.get(20, 1, 30)).toBe(VoxelMaterial.GRASS);
+  });
+
+  it('is one undo step, even over the whole map', () => {
+    const s = boxSession(40);
+    const before = s.grid.rawData().slice();
+    const undos = s.history.undoCount;
+    box(s, 0, 0, 127, 127);
+    expect(s.finishBox()).toBe(126 * 126 * 40);
+    expect(s.history.undoCount).toBe(undos + 1);
+    s.undo();
+    expect(s.grid.rawData()).toEqual(before);
+    s.redo();
+    expect(cellsOf(s, VoxelMaterial.BRICK).count).toBe(126 * 126 * 40);
+  });
+
+  it('keeps the last corner when the pointer ray misses the level', () => {
+    const s = boxSession(1);
+    box(s, 20, 30, 24, 34);
+    s.dragBox({ x: 90, y: 60, z: 90 }, { x: 1, y: 0, z: 0 });
+    s.dragBox({ x: 90, y: 60, z: 90 }, UP);
+    expect(s.boxPreview?.max).toEqual({ x: 24, y: 2, z: 34 });
+  });
+
+  it('is dropped by cancel or by switching tool, writing nothing', () => {
+    const drop = [(s: EditorSession) => s.cancelBox(), (s: EditorSession) => s.setTool('add')];
+    for (const stop of drop) {
+      const s = boxSession();
+      const before = s.grid.rawData().slice();
+      box(s, 20, 30, 24, 34);
+      stop(s);
+      expect(s.boxPreview).toBeNull();
+      expect(s.finishBox()).toBe(0);
+      expect(s.grid.rawData()).toEqual(before);
+    }
+  });
+});

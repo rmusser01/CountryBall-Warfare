@@ -11,12 +11,13 @@ export type EditorToolId =
   | 'spawn'
   | 'fort_keep'
   | 'fort_slot'
-  | 'fort_bridge';
+  | 'fort_bridge'
+  | 'box';
 export type BrushShape = 'sphere' | 'cube' | 'cylinder';
 export type TunnelMode = 'level' | 'free';
 
 export interface BrushDabParams {
-  tool: Exclude<EditorToolId, 'spawn' | 'fort_keep' | 'fort_slot' | 'fort_bridge'>;
+  tool: Exclude<EditorToolId, 'spawn' | 'fort_keep' | 'fort_slot' | 'fort_bridge' | 'box'>;
   shape: BrushShape;
   material: VoxelMaterial;
   radius: number;

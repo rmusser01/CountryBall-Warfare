@@ -61,6 +61,12 @@ export interface EditorSessionOptions {
   grid?: VoxelGrid;
 }
 
+/** Integer cells a box covers, both ends included. */
+export interface BoxRange {
+  min: Vec3;
+  max: Vec3;
+}
+
 export interface SpawnToggleResult {
   action: 'placed' | 'removed' | 'rejected';
   reason?: string;
@@ -390,9 +396,86 @@ export class EditorSession {
     }
   }
 
+  /** Box tool: height in blocks, and whether to fill only the four walls. */
+  boxHeight = 5;
+  boxHollow = false;
+  private boxDrag: { a: Vec3; b: Vec3 } | null = null;
+
+  /** First corner: the empty block next to the clicked face. */
+  startBox(hit: { point: Vec3; normal: Vec3 }): void {
+    const a = {
+      x: Math.floor(hit.point.x + 0.5 * hit.normal.x),
+      y: Math.floor(hit.point.y + 0.5 * hit.normal.y),
+      z: Math.floor(hit.point.z + 0.5 * hit.normal.z),
+    };
+    this.boxDrag = { a, b: { ...a } };
+  }
+
+  /** Second corner, on the first one's level. A ray that misses the level keeps the last corner. */
+  dragBox(origin: Vec3, dir: Vec3): void {
+    const drag = this.boxDrag;
+    if (!drag || Math.abs(dir.y) < 1e-6) return;
+    const t = (drag.a.y - origin.y) / dir.y;
+    if (t <= 0) return;
+    drag.b = { x: Math.floor(origin.x + dir.x * t), y: drag.a.y, z: Math.floor(origin.z + dir.z * t) };
+  }
+
+  get boxDragging(): boolean {
+    return this.boxDrag !== null;
+  }
+
+  /** The cells a release would fill, cut to the editable area. */
+  get boxPreview(): BoxRange | null {
+    const drag = this.boxDrag;
+    if (!drag) return null;
+    const { a, b } = drag;
+    const min = { x: Math.max(1, Math.min(a.x, b.x)), y: Math.max(1, a.y), z: Math.max(1, Math.min(a.z, b.z)) };
+    const max = {
+      x: Math.min(this.grid.sizeX - 2, Math.max(a.x, b.x)),
+      y: Math.min(this.grid.sizeY - 3, a.y + this.boxHeight - 1),
+      z: Math.min(this.grid.sizeZ - 2, Math.max(a.z, b.z)),
+    };
+    return min.x <= max.x && min.y <= max.y && min.z <= max.z ? { min, max } : null;
+  }
+
+  cancelBox(): void {
+    this.boxDrag = null;
+  }
+
+  /** Fills the dragged box with the selected material as one undo step; returns the cells changed. */
+  finishBox(): number {
+    const drag = this.boxDrag;
+    const range = this.boxPreview;
+    this.boxDrag = null;
+    if (!drag || !range) return 0;
+    // Walls come from the uncut corners, so a box past the edge gets no extra wall there
+    const { a, b } = drag;
+    const isWall = (x: number, z: number): boolean => x === a.x || x === b.x || z === a.z || z === b.z;
+
+    this.commitStroke();
+    this.beginStroke();
+    const { grid, material } = this;
+    for (let y = range.min.y; y <= range.max.y; y++) {
+      for (let z = range.min.z; z <= range.max.z; z++) {
+        for (let x = range.min.x; x <= range.max.x; x++) {
+          if (this.boxHollow && !isWall(x, z)) continue;
+          const before = grid.get(x, y, z);
+          if (before === material || before === VoxelMaterial.BEDROCK) continue;
+          grid.set(x, y, z, material);
+          this.recordStrokeDelta((y * grid.sizeZ + z) * grid.sizeX + x, before, material);
+        }
+      }
+    }
+    const changed = this.strokeDeltas.size;
+    this.cachedFortValidation = null;
+    this.commitStroke();
+    return changed;
+  }
+
   /** Switches the active editor tool, clearing any stale bridge-link source selection. */
   setTool(nextTool: EditorToolId): void {
     if (this._tool === nextTool) return;
+    this.boxDrag = null;
     if (this._tool === 'fort_bridge' && nextTool !== 'fort_bridge') {
       this.fortBridgeSourceId = null;
     }
@@ -534,7 +617,8 @@ export class EditorSession {
       this.tool === 'spawn' ||
       this.tool === 'fort_keep' ||
       this.tool === 'fort_slot' ||
-      this.tool === 'fort_bridge'
+      this.tool === 'fort_bridge' ||
+      this.tool === 'box'
     ) {
       return 0;
     }

@@ -8,6 +8,9 @@ import {
   type RoomTeamSlotConfig,
   type RoomTeamSlotState,
 } from '../net/Protocol';
+import { ruleSetName } from '../sim/game/Rules';
+import { loadRuleSets } from '../storage/RuleSets';
+import { RulesControl } from './RulesControl';
 import { sanitizeDisplayName } from '../net/DisplayName';
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
 import { ballNames, getNationDef, MAX_BALL_NAME_LEN, ROSTER, setHiddenCustomFlags } from '../sim/game/Roster';
@@ -322,6 +325,7 @@ export class LobbyOverlay {
   private readonly parent: HTMLElement;
   private readonly callbacks: LobbyOverlayCallbacks;
   private readonly root: HTMLDivElement;
+  private rulesControl: RulesControl | null = null;
   private readonly container: HTMLDivElement;
   private readonly mapSelector: MapSelectorControl;
 
@@ -1501,6 +1505,11 @@ export class LobbyOverlay {
     rulesRow.appendChild(sdField);
     section.appendChild(rulesRow);
 
+    // kept across redraws, so the open weapon list and a half-typed name stay put
+    this.rulesControl ??= new RulesControl((rules) => this.callbacks.onUpdateConfig({ ...rules }));
+    this.rulesControl.set(cfg);
+    section.appendChild(this.rulesControl.root);
+
     // 1 HP Sudden Death checkbox
     const oneHpRow = document.createElement('label');
     oneHpRow.className = 'setup-checkbox-row';
@@ -1806,6 +1815,7 @@ export class LobbyOverlay {
       ['Turn Timer', `${cfg.turnSeconds}s`],
       ['Retreat Time', cfg.retreatSeconds ? `${cfg.retreatSeconds}s` : 'Off'],
       ['Ball Select', cfg.ballSelect ? 'On' : 'Off'],
+      ['Rules', ruleSetName(cfg, loadRuleSets()) ?? 'Custom'],
       [
         'Sudden Death',
         cfg.suddenDeathRound > 0

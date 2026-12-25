@@ -2,13 +2,15 @@ import { HpCountdown, pendingTint } from './hpCountdown';
 import { flagImg, safeMiniFlagUrl } from './teamMedia';
 import { effectiveHp } from '../sim/game/Damage';
 import { ballNames } from '../sim/game/Roster';
-import type { MatchView } from '../sim/game/Types';
+import { fullHp, type MatchView } from '../sim/game/Types';
 
 export interface BallRow {
   unitId: string;
   nationId: string;
   name: string;
   hp: number | null;
+  /** What a full bar stands for. */
+  full: number;
   /** Part of `hp` that comes off when the turn settles. */
   pending: number;
   alive: boolean;
@@ -78,6 +80,8 @@ export function buildTeamPanelModel(
         nationId,
         name: names[slot],
         hp: known?.hp ?? null,
+        // every ball in a match starts alike, so a hidden one borrows another's cap
+        full: fullHp(unit ?? view.units[0] ?? {}),
         pending: known?.pending ?? 0,
         alive: known?.alive ?? true,
         isNext: false,
@@ -249,7 +253,7 @@ export class TeamPanel {
         b.row.classList.toggle('fallen', !ball.alive);
         b.row.classList.toggle('next', ball.isNext);
         b.row.classList.toggle('active', ball.isActive);
-        b.fill.style.width = `${Math.min(100, ball.hp ?? 0)}%`;
+        b.fill.style.width = `${Math.min(100, ((ball.hp ?? 0) * 100) / ball.full)}%`;
         b.fill.style.backgroundImage = pendingTint(ball.hp ?? 0, ball.pending);
         b.hp.textContent = ball.hp === null ? '?' : `${this.counts.next(ball.unitId, ball.hp)}`;
       });

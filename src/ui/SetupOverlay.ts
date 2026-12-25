@@ -1,4 +1,6 @@
 import { withAppBasePath } from '../net/LibraryApi';
+import type { AmmoRules } from '../sim/game/Rules';
+import { RulesControl } from './RulesControl';
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
 import { ballNames, customNationId, getNationDef, MAX_BALL_NAME_LEN, registerCustomNations, registeredCustomNations, ROSTER } from '../sim/game/Roster';
 import { EXTRA_TEAM_NATIONS, MIN_BALLS_PER_TEAM, capTeamRoster, teamSizeCap } from '../sim/game/TeamRules';
@@ -302,6 +304,9 @@ export class SetupOverlay {
   private turnSeconds = 45;
   private retreatSeconds = 5;
   private ballSelect = true;
+  private startHp = 100;
+  private ammo: AmmoRules = {};
+  private rulesControl!: RulesControl;
   private readonly ballSelectButtons = new Map<boolean, HTMLButtonElement>();
   private suddenDeathRound = 10;
   private suddenDeathOneHp = false;
@@ -404,6 +409,8 @@ export class SetupOverlay {
         turnSeconds: this.turnSeconds,
         retreatSeconds: this.retreatSeconds,
         ballSelect: this.ballSelect,
+        startHp: this.startHp,
+        ammo: this.ammo,
         suddenDeathRound: this.suddenDeathRound,
         suddenDeathOneHp: this.suddenDeathOneHp,
         fogOfWar: this.fogOfWar,
@@ -431,6 +438,8 @@ export class SetupOverlay {
     this.turnSeconds = c.turnSeconds ?? this.turnSeconds;
     this.retreatSeconds = c.retreatSeconds ?? this.retreatSeconds;
     this.ballSelect = c.ballSelect ?? this.ballSelect;
+    this.startHp = c.startHp ?? this.startHp;
+    this.ammo = c.ammo ?? this.ammo;
     this.suddenDeathRound = c.suddenDeathRound ?? this.suddenDeathRound;
     this.suddenDeathOneHp = c.suddenDeathOneHp ?? this.suddenDeathOneHp;
     this.fogOfWar = c.fogOfWar ?? this.fogOfWar;
@@ -1185,6 +1194,12 @@ export class SetupOverlay {
     rulesRow.appendChild(sdField);
     section.appendChild(rulesRow);
 
+    this.rulesControl = new RulesControl((rules) => {
+      this.startHp = rules.startHp;
+      this.ammo = rules.ammo;
+    }, this.storage);
+    section.appendChild(this.rulesControl.root);
+
     // 1 HP Sudden Death checkbox
     const oneHpRow = document.createElement('label');
     oneHpRow.className = 'setup-checkbox-row';
@@ -1678,6 +1693,7 @@ export class SetupOverlay {
     for (const [sec, btn] of this.retreatButtons) {
       btn.classList.toggle('active', sec === this.retreatSeconds);
     }
+    this.rulesControl.set({ startHp: this.startHp, ammo: this.ammo });
     for (const [on, btn] of this.ballSelectButtons) {
       btn.classList.toggle('active', on === this.ballSelect);
     }
@@ -2443,6 +2459,8 @@ export class SetupOverlay {
       turnSeconds: this.turnSeconds,
       retreatSeconds: this.retreatSeconds,
       ballSelect: this.ballSelect,
+      startHp: this.startHp,
+      ammo: { ...this.ammo },
       suddenDeathRound: this.suddenDeathRound,
       suddenDeathOneHp: this.suddenDeathOneHp,
       crateIntervalTurns: DEFAULT_CRATE_INTERVAL_TURNS,

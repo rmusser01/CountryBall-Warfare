@@ -48,8 +48,8 @@ export interface HealthBarLayout {
 const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
 
 /** Pure bar geometry (fractions of bar width); no DOM/three usage. */
-export function healthBarLayout(hp: number, ghostHp: number): HealthBarLayout {
-  const scale = Math.max(UNIT_START_HP, hp, ghostHp);
+export function healthBarLayout(hp: number, ghostHp: number, full = UNIT_START_HP): HealthBarLayout {
+  const scale = Math.max(full, hp, ghostHp);
   const ticks: number[] = [];
   for (let v = 10; v < scale; v += 10) ticks.push(v / scale);
   return {
@@ -90,7 +90,7 @@ export class NameplateSprite {
   private animating = false;
   private disposed = false;
 
-  constructor(name: string, hp: number, teamColor: string) {
+  constructor(name: string, hp: number, teamColor: string, private readonly full = UNIT_START_HP) {
     this.unitName = name;
     this.teamColor = teamColor;
     this.lastHp = Math.round(hp);
@@ -145,7 +145,7 @@ export class NameplateSprite {
     ctx.fillText(displayName, PLATE_WIDTH * 0.5, 26);
 
     // Ticked health bar with white flash / yellow ghost for the lost chunk
-    const L = healthBarLayout(roundedHp, ghostHp);
+    const L = healthBarLayout(roundedHp, ghostHp, this.full);
     if (isActive) {
       drawRoundedRectPath(ctx, BAR_X - 4, BAR_Y - 4, BAR_W + 8, BAR_H + 8, 12);
       ctx.fillStyle = '#ffd166';

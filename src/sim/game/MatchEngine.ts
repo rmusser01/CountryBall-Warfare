@@ -1,4 +1,5 @@
 import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../editor/CustomMapFormat';
+import { UNLIMITED } from './Rules';
 import { recomputeFortSlotNeighbors, validateCustomFortSlots } from '../editor/FortSlotGraph';
 import { applyExplosion } from '../physics/Explosion';
 import { addPendingDamage, effectiveHp } from './Damage';
@@ -666,6 +667,7 @@ export class MatchEngine implements MatchView {
       }
     }
 
+    const ammoRules = Object.entries(config.ammo ?? {}) as Array<[WeaponId, number]>;
     this.teams = config.teams.map((tc, index) => ({
       index,
       name: tc.name,
@@ -677,6 +679,9 @@ export class MatchEngine implements MatchView {
         : createInitialTeamAmmo(this.config.superWeapons ?? 'crates'),
       nextUnitCursor: 0,
     }));
+    for (const t of this.teams) {
+      for (const [id, n] of ammoRules) t.ammo[id] = n === UNLIMITED ? Infinity : n;
+    }
 
     if (!config.fogOfWar) {
       for (const t of this.teams) t.ammo.radar = 0;
@@ -964,8 +969,8 @@ export class MatchEngine implements MatchView {
         teamIndex: entry.teamIndex,
         nationId: nation.id,
         name: namesByTeam[entry.teamIndex][entry.slot],
-        hp: UNIT_START_HP,
-        maxHp: UNIT_MAX_HP,
+        hp: this.config.startHp ?? UNIT_START_HP,
+        maxHp: Math.round(((this.config.startHp ?? UNIT_START_HP) * UNIT_MAX_HP) / UNIT_START_HP),
         alive: true,
         poisoned: false,
         frozen: false,

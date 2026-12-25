@@ -145,6 +145,8 @@ function makeRoomStatePayload(overrides: Partial<RoomStatePayload> = {}): RoomSt
       turnSeconds: 45,
       retreatSeconds: 5,
       ballSelect: true,
+      startHp: 100,
+      ammo: {},
       suddenDeathRound: 8,
       suddenDeathOneHp: false,
       crateIntervalTurns: 2,

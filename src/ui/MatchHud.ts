@@ -11,6 +11,7 @@ import {
 } from '../sim/game/FortSystem';
 import {
   UNIT_START_HP,
+  fullHp,
   type BridgeShape,
   type ConstructibleFortKind,
   type MatchView,
@@ -1144,7 +1145,7 @@ export class MatchHud {
     this.unitHpFillEl.style.backgroundImage = isActiveHiddenByFog ? '' : pendingTint(hp, hp - left);
     this.unitHpFillEl.style.width = isActiveHiddenByFog
       ? '0%'
-      : `${Math.round(clamp(hp / UNIT_START_HP, 0, 1) * 100)}%`;
+      : `${Math.round(clamp(hp / (activeUnit ? fullHp(activeUnit) : UNIT_START_HP), 0, 1) * 100)}%`;
     this.unitHpFillEl.classList.toggle('low', left <= 35);
 
     const showPoisonBadge =

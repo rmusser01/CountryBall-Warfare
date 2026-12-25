@@ -130,7 +130,7 @@ low to have one are exempt too. Land under a structure counts as ground. Balls a
 the added rocks, or on the ground right under them. Custom Match remembers the setting like its other settings. With
 **Off**, a seed gives exactly the map it gives today.
 
-The setting reaches 3D maps with the 3D structures (TASK-31), as already planned.
+The setting works in Side View only. 3D maps get it later (TASK-50); their structures (TASK-31) are there with it on or off.
 
 ## Online and fog
 

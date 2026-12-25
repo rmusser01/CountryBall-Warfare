@@ -852,6 +852,8 @@ describe('EditorOverlay saved objects and map mirror', () => {
     expect(ready().map((b) => b.textContent)).toEqual(READY_MADE.map((o) => o.name));
     ready()[0].click();
     expect(cbs.onPickObject).toHaveBeenCalledWith('ready_skyscraper');
+    // the Keep tool places a team marker; a building must not look like it
+    expect(ready().map((b) => b.textContent)).not.toContain('Keep');
 
     session.tool = 'objects';
     session.stampShape = READY_MADE[0];

@@ -1,4 +1,4 @@
-import { parseCustomMapJson, type CustomMapData } from '../sim/editor/CustomMapFormat';
+import { mapSizeError, parseCustomMapJson, type CustomMapData } from '../sim/editor/CustomMapFormat';
 import { countStructuralFortTeams } from '../sim/editor/FortSlotGraph';
 import { MAP_SIZE_PRESETS, type BiomeId, type MapSizeId } from '../sim/game/Types';
 import type { VoxelGrid } from '../sim/voxel/VoxelGrid';
@@ -218,6 +218,10 @@ export class CustomMapStore {
 
     const meta = extractMeta(map);
     const payloadJson = JSON.stringify(map);
+    const tooLarge = mapSizeError(payloadJson);
+    if (tooLarge) {
+      return { ok: false, error: tooLarge };
+    }
 
     // Atomic step 1: write payload before touching the index.
     try {
@@ -333,6 +337,7 @@ export class CustomMapStore {
   }
 
   exportMapJson(map: CustomMapData): string {
-    return JSON.stringify(map, null, 2);
+    // Compact, like the saved copy: indentation could push a map that saved over the import limit.
+    return JSON.stringify(map);
   }
 }

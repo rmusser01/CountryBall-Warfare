@@ -90,6 +90,7 @@ import { loadShowOthersMedia, saveShowOthersMedia } from './storage/MediaPrefs';
 import { visibleCustomNations, visibleMedia } from './ui/teamMedia';
 import { assetUrl } from './net/TeamLibraryFormat';
 import { EditorDraftStore, UNSAVED_DRAFT_ID } from './storage/EditorDraftStore';
+import { mapSizeError } from './sim/editor/CustomMapFormat';
 import { EditorOverlay } from './ui/EditorOverlay';
 import { editorKeyAction } from './ui/editorKeys';
 import { strokeSamples } from './ui/strokeSamples';
@@ -124,6 +125,11 @@ const AIRSTRIKE_ROTATE_STEP = Math.PI / 6;
 const SNIPER_RANGE_MAX_DIST = 105;
 const FPS_EYE_OFFSET_Y = 0.35;
 const NET_BANNER_AUTO_CLEAR_MS = 5000;
+
+/** Tools that only work in the orbit view. */
+function needsOrbitView(tool: EditorToolId): boolean {
+  return tool === 'box' || isFortEditorTool(tool);
+}
 
 function isFortEditorTool(tool: EditorToolId): boolean {
   return tool === 'fort_keep' || tool === 'fort_slot' || tool === 'fort_bridge';
@@ -215,6 +221,11 @@ const EDITOR_MATERIALS: readonly VoxelMaterial[] = [
   VoxelMaterial.SAND,
   VoxelMaterial.SNOW,
   VoxelMaterial.CHARRED,
+  VoxelMaterial.BRICK,
+  VoxelMaterial.CONCRETE,
+  VoxelMaterial.GLASS,
+  VoxelMaterial.WOOD,
+  VoxelMaterial.STEEL,
 ];
 
 const EDITOR_MATERIAL_NAMES: Record<number, string> = {
@@ -224,6 +235,11 @@ const EDITOR_MATERIAL_NAMES: Record<number, string> = {
   [VoxelMaterial.SAND]: 'Sand',
   [VoxelMaterial.SNOW]: 'Snow',
   [VoxelMaterial.CHARRED]: 'Charred',
+  [VoxelMaterial.BRICK]: 'Brick',
+  [VoxelMaterial.CONCRETE]: 'Concrete',
+  [VoxelMaterial.GLASS]: 'Glass',
+  [VoxelMaterial.WOOD]: 'Wood',
+  [VoxelMaterial.STEEL]: 'Steel',
 };
 
 const KEY_AIM_YAW_SPEED = 1.65;
@@ -765,6 +781,7 @@ function bootstrap(): void {
   };
 
   const commitActiveEditorStroke = (): void => {
+    editorSession?.cancelBox();
     if (editorSession && (editorSculpting || creativeHoldButton !== null)) {
       editorSession.commitStroke();
     }
@@ -783,7 +800,7 @@ function bootstrap(): void {
     wSprintActive = false;
 
     if (enabled) {
-      if (isFortEditorTool(editorSession.tool)) {
+      if (needsOrbitView(editorSession.tool)) {
         editorSession.tool = 'add';
       }
       editorCreativeFly = true;
@@ -1228,6 +1245,12 @@ function bootstrap(): void {
       z: raycaster.ray.direction.z,
     };
 
+    // A cube drag stays on the plane of its first click and never falls back to the surface
+    if (editorSession.strokePlaneLocked) {
+      const planeHit = editorSession.strokePlaneHit(origin, dir, maxDist);
+      return planeHit ? editableOrNull(planeHit) : null;
+    }
+
     // Locked horizontal plane while actively dragging Flatten
     if (editorSession.tool === 'flatten' && editorFlattenY !== null) {
       return intersectHorizontalPlane(origin, dir, editorFlattenY, editorSession.grid, true, maxDist);
@@ -1273,9 +1296,20 @@ function bootstrap(): void {
     const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
     const supportsSeaLevelPlane =
       editorSession.tool === 'add' ||
+      editorSession.tool === 'box' ||
       editorSession.tool === 'raise' ||
       editorSession.tool === 'flatten';
     return raycastEditorFromNdc(ndcX, ndcY, EDITOR_RAY_MAX_DIST, supportsSeaLevelPlane);
+  };
+
+  /** The camera ray under the pointer (the box preview may be dragged off the terrain). */
+  const editorPointerRay = (clientX: number, clientY: number): { origin: Vec3; dir: Vec3 } | null => {
+    const rect = diorama.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    pointerNdc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    raycaster.setFromCamera(pointerNdc, diorama.camera);
+    const { origin, direction } = raycaster.ray;
+    return { origin: { x: origin.x, y: origin.y, z: origin.z }, dir: { x: direction.x, y: direction.y, z: direction.z } };
   };
 
   /** The Spawn pin drawn under the pointer (Tabletop orbit only). */
@@ -1297,7 +1331,7 @@ function bootstrap(): void {
 
   const raycastEditorCenter = (): PlacementRayHit | null => {
     if (!editorSession) return null;
-    const maxDist = editorSession.radius <= 0 ? CREATIVE_BLOCK_REACH : CREATIVE_BRUSH_REACH;
+    const maxDist = editorSession.singleBlock ? CREATIVE_BLOCK_REACH : CREATIVE_BRUSH_REACH;
     const supportsSeaLevelPlane =
       editorSession.tool === 'add' ||
       editorSession.tool === 'carve' ||
@@ -1368,7 +1402,7 @@ function bootstrap(): void {
     hit: PlacementRayHit,
     isInitialClick: boolean,
   ): void => {
-    if (session.radius <= 0 && (session.tool === 'add' || session.tool === 'carve')) {
+    if (session.singleBlock && (session.tool === 'add' || session.tool === 'carve')) {
       const { breakVoxel, placeVoxel } = computeBlockTargets(
         hit,
         session.grid,
@@ -1406,7 +1440,7 @@ function bootstrap(): void {
       editorSession.tool === 'add' || editorSession.tool === 'carve' || button === 2;
 
     if (useMinecraftBreakPlace) {
-      if (editorSession.radius <= 0) {
+      if (editorSession.singleBlock) {
         const { breakVoxel, placeVoxel } = computeBlockTargets(
           hit,
           editorSession.grid,
@@ -1426,6 +1460,7 @@ function bootstrap(): void {
         const prevTool = editorSession.tool;
         editorSession.tool = button === 0 ? 'carve' : 'add';
         try {
+          if (isInitialClick) editorSession.lockStrokePlane(hit);
           applyEditorDabAtHit(editorSession, hit, isInitialClick);
         } finally {
           editorSession.tool = prevTool;
@@ -2178,6 +2213,7 @@ function bootstrap(): void {
     editorReturnView = null;
 
     editorRenderer.setVisible(true);
+    editorRenderer.updateBoxPreview(null);
     editorRenderer.updateBlockCursor(false, null, null, activeEditor.material);
     editorRenderer.updateBrushCursor(
       false,
@@ -3004,7 +3040,7 @@ function bootstrap(): void {
     onSelectTool: (tool) => {
       if (!editorSession) return;
       commitActiveEditorStroke();
-      if (isFortEditorTool(tool) && editorCreativeFly) {
+      if (needsOrbitView(tool) && editorCreativeFly) {
         setEditorCreativeMode(false);
       }
       editorSession.tool = tool;
@@ -3015,12 +3051,20 @@ function bootstrap(): void {
     },
     onRadiusChange: (radius) => {
       if (!editorSession) return;
-      const next = clamp(Math.round(radius), 0, 10);
+      const next = clamp(Math.round(radius * 2) / 2, 0.5, 10);
       editorSession.radius = next;
     },
     onSelectMaterial: (material) => {
       if (!editorSession) return;
       editorSession.material = material;
+    },
+    onBoxHeightChange: (height) => {
+      if (!editorSession) return;
+      editorSession.boxHeight = clamp(Math.round(height), 1, 40);
+    },
+    onBoxHollowChange: (hollow) => {
+      if (!editorSession) return;
+      editorSession.boxHollow = hollow;
     },
     onToggleAutoGrass: (enabled) => {
       if (!editorSession) return;
@@ -3148,6 +3192,11 @@ function bootstrap(): void {
       editorSession.commitStroke();
       const mapData = editorSession.toCustomMapData(editorSession.mapId ?? generateMapId());
       const json = mapLibrary.exportMapJson(mapData);
+      const tooLarge = mapSizeError(json);
+      if (tooLarge) {
+        editorOverlay.showToast(tooLarge, true);
+        return;
+      }
       const blob = new Blob([json], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -3597,6 +3646,8 @@ function bootstrap(): void {
             if (res.action === 'rejected' && res.reason) {
               editorOverlay.showToast(res.reason, true);
             }
+          } else if (editorSession.tool === 'box') {
+            editorSession.startBox(hit);
           } else if (isFortEditorTool(editorSession.tool)) {
             // Handled on short left-click in pointerup so drags/pans never misfire Fort markers
           } else {
@@ -3610,6 +3661,7 @@ function bootstrap(): void {
             } else {
               editorFlattenY = null;
               editorSession.beginStroke();
+              editorSession.lockStrokePlane(hit);
             }
             applyEditorDabAtHit(editorSession, hit, true);
             diorama.mesher.syncDirtyChunks(editorSession.grid);
@@ -3688,6 +3740,17 @@ function bootstrap(): void {
       dragState.lastX = e.clientX;
       dragState.lastY = e.clientY;
       dragState.totalDist += Math.hypot(dx, dy);
+
+      if (editorSession.boxDragging) {
+        // A second button pressed mid-drag arrives here, not as a pointerdown: right cancels
+        if (e.buttons & 2) {
+          editorSession.cancelBox();
+        } else {
+          const ray = editorPointerRay(e.clientX, e.clientY);
+          if (ray) editorSession.dragBox(ray.origin, ray.dir);
+        }
+        return;
+      }
 
       if (editorSculpting) {
         if (editorSession.tool !== 'raise') {
@@ -3807,6 +3870,9 @@ function bootstrap(): void {
         !dragState.shift &&
         !e.shiftKey &&
         dragState.totalDist <= PLACEMENT_CLICK_DRAG_PX;
+      if (e.button === 0 && editorSession.boxDragging && editorSession.finishBox() > 0) {
+        diorama.mesher.syncDirtyChunks(editorSession.grid);
+      }
       commitActiveEditorStroke();
       if (dragState.active && (dragState.pointerId === -1 || e.pointerId === dragState.pointerId)) {
         dragState.active = false;
@@ -4066,6 +4132,7 @@ function bootstrap(): void {
       }
 
       if (e.code === 'Escape' && !e.repeat) {
+        editorSession.cancelBox();
         if (editorSession.fortBridgeSourceId !== null) {
           editorSession.fortBridgeSourceId = null;
           editorOverlay.sync(
@@ -4087,7 +4154,7 @@ function bootstrap(): void {
       switch (action.kind) {
         case 'tool':
           commitActiveEditorStroke();
-          if (isFortEditorTool(action.tool) && editorCreativeFly) {
+          if (needsOrbitView(action.tool) && editorCreativeFly) {
             setEditorCreativeMode(false);
           }
           editorSession.tool = action.tool;
@@ -4096,7 +4163,7 @@ function bootstrap(): void {
           stepEditorMaterial(action.step);
           break;
         case 'radius':
-          editorSession.radius = clamp(editorSession.radius + action.step, 0, 10);
+          editorSession.radius = clamp(editorSession.radius + action.step * 0.5, 0.5, 10);
           break;
         case 'pick':
           pickEditorBlockUnderCrosshair();
@@ -4987,7 +5054,7 @@ function bootstrap(): void {
       );
 
       const useBlockCursor =
-        editorSession.radius <= 0 &&
+        editorSession.singleBlock &&
         (editorSession.tool === 'add' || editorSession.tool === 'carve');
       if (useBlockCursor) {
         const { breakVoxel, placeVoxel } = computeBlockTargets(
@@ -5003,7 +5070,7 @@ function bootstrap(): void {
         );
       } else {
         editorRenderer.updateBlockCursor(false, null, null, editorSession.material);
-        const brushPos = editorHoverHit
+        const brushPos = editorHoverHit && editorSession.tool !== 'box'
           ? editorSession.brushCenter(editorHoverHit.point, editorHoverHit.normal)
           : null;
         const tunnelDir =
@@ -5014,7 +5081,7 @@ function bootstrap(): void {
           brushPos !== null,
           brushPos,
           editorSession.shape,
-          Math.max(1, editorSession.radius),
+          editorSession.dabRadius,
           editorSession.tool,
           editorSession.material,
           tunnelDir,
@@ -5076,6 +5143,21 @@ function bootstrap(): void {
         editorRenderer.setFortHoverPreview(null, sessionRef.tool, sessionRef.fortSlots, null, null);
         editorOverlay.setFortHoverHint(null);
       }
+
+      // Box tool: the dragged box with its size, or the block the box would start at.
+      // Re-aimed every frame, so moving the camera mid-drag moves the far corner too
+      if (sessionRef.boxDragging && lastPointerClient) {
+        const ray = editorPointerRay(lastPointerClient.x, lastPointerClient.y);
+        if (ray) sessionRef.dragBox(ray.origin, ray.dir);
+      }
+      let boxRange = sessionRef.boxPreview;
+      if (boxRange) {
+        const { min, max } = boxRange;
+        editorOverlay.setFortHoverHint(`${max.x - min.x + 1} × ${max.y - min.y + 1} × ${max.z - min.z + 1}`);
+      } else if (sessionRef.tool === 'box' && !editorCreativeFly && editorHoverHit) {
+        boxRange = sessionRef.boxHover(editorHoverHit);
+      }
+      editorRenderer.updateBoxPreview(boxRange);
 
       editorOverlay.sync(
         sessionRef,

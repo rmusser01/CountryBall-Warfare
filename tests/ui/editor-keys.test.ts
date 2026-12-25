@@ -8,6 +8,12 @@ describe('editorKeyAction', () => {
     }
     expect(editorKeyAction('Digit0')).toEqual({ kind: 'tool', tool: 'fort_bridge' });
   });
+  it('maps B to the Box tool and names it in the hints', () => {
+    expect(editorKeyAction('KeyB')).toEqual({ kind: 'tool', tool: 'box' });
+    expect(editorControlsHint(false)).toContain('B Box');
+    expect(editorControlsHintShort(false)).toContain('B Box');
+  });
+
   it('maps the other keys', () => {
     expect(editorKeyAction('KeyQ')).toEqual({ kind: 'material', step: -1 });
     expect(editorKeyAction('KeyE')).toEqual({ kind: 'material', step: 1 });
@@ -29,7 +35,7 @@ describe('editorKeyAction', () => {
   });
   it('hint strings', () => {
     expect(editorControlsHint(false)).toBe(
-      '1–7 Tools · 8–0 Forts · Q/E Material · [ ] Size · LMB Sculpt · RMB Orbit · MMB/Shift+Drag Pan · WASD Pan · Wheel Zoom · P Pick · X X-ray · Del Pin · H Home · V Fly · Ctrl+Z/Y Undo/Redo · Ctrl+S Save',
+      '1–7 Tools · 8–0 Forts · B Box · Q/E Material · [ ] Size · LMB Sculpt · RMB Orbit · MMB/Shift+Drag Pan · WASD Pan · Wheel Zoom · P Pick · X X-ray · Del Pin · H Home · V Fly · Ctrl+Z/Y Undo/Redo · Ctrl+S Save',
     );
     expect(editorControlsHint(false, true)).toBe(
       'LMB Place/Toggle · 8 Keep · 9 Slot · 0 Bridge · M Mirror X · Esc Cancel Bridge · RMB Orbit · MMB/Shift+Drag Pan · WASD Pan · Wheel Zoom · H Home · Ctrl+Z/Y Undo/Redo · Ctrl+S Save',
@@ -49,7 +55,7 @@ describe('editorControlsHintShort', () => {
       'LMB Place · 8 Keep · 9 Slot · 0 Bridge · M Mirror · RMB Orbit · Ctrl+Z Undo',
     );
     expect(editorControlsHintShort(false)).toBe(
-      '1–7 Tools · LMB Sculpt · RMB Orbit · WASD Pan · Wheel Zoom · V Fly · Ctrl+Z Undo',
+      '1–7 Tools · B Box · LMB Sculpt · RMB Orbit · WASD Pan · Wheel Zoom · V Fly · Ctrl+Z Undo',
     );
     for (const [f, t] of [[true, false], [false, true], [false, false]] as const) {
       expect(editorControlsHintShort(f, t).length).toBeLessThan(editorControlsHint(f, t).length);

@@ -69,6 +69,9 @@ export function mirrorMarkers(args: {
   const slots: FortSlotDef[] = fortSlots
     .filter((s) => sharedSlot(s) || onKeptHalf(s.x))
     .map(({ bridgeTargetSlotId: _, ...s }) => ({ ...s, neighbors: [] }));
+  // Noted before the copies exist: a copy can take the id and spot of a slot being removed
+  const keptIds = new Set(slots.map((s) => s.id));
+  const sharedIds = new Set(slots.filter(sharedSlot).map((s) => s.id));
 
   // A slot and its mirror image, by id both ways; a shared slot is its own
   const pair = new Map<string, string>();
@@ -104,6 +107,11 @@ export function mirrorMarkers(args: {
         (s.isKeep || c.isKeep ? KEEP_MIN_SEPARATION : SLOT_MIN_SEPARATION),
     ),
   );
+  const hasKeep = (list: readonly FortSlotDef[], team: number): boolean =>
+    list.some((s) => s.isKeep && s.ownerTeamIndex === team);
+  if (hasKeep(fortSlots, 0) && slotCopies.some((c) => c.isKeep) && !hasKeep(slots, 0) && !hasKeep(slotCopies, 0)) {
+    return { ok: false, reason: 'Copying that half would leave Teams 1 and 2 without Keeps.' };
+  }
   if (pinClash || slotClash) return { ok: false, reason: TOO_CLOSE };
   if (pins.length + pinCopies.length > MAX_CUSTOM_SPAWNS) {
     return { ok: false, reason: `Mirroring would pass the limit of ${MAX_CUSTOM_SPAWNS} spawn pins.` };
@@ -113,49 +121,68 @@ export function mirrorMarkers(args: {
   }
 
   const all = [...slots, ...slotCopies];
-  relink(fortSlots, all, pair, getFortMaxBridgeSpan(sizeX));
+  if (!relink(fortSlots, all, { pair, keptIds, sharedIds, maxSpan: getFortMaxBridgeSpan(sizeX) })) {
+    return { ok: false, reason: 'Those bridges cannot all be copied: a slot would need more than it can hold.' };
+  }
   return { ok: true, spawns: [...pins, ...pinCopies], fortSlots: all };
 }
 
-/** Rebuilds bridge links on `next` from the links the map had. */
+/** Rebuilds bridge links on `next` from the links the map had. False if one of them does not fit. */
 function relink(
   old: readonly FortSlotDef[],
   next: FortSlotDef[],
-  pair: ReadonlyMap<string, string>,
-  maxSpan: number,
-): void {
+  from: {
+    pair: ReadonlyMap<string, string>;
+    keptIds: ReadonlySet<string>;
+    sharedIds: ReadonlySet<string>;
+    maxSpan: number;
+  },
+): boolean {
+  const { pair, keptIds, sharedIds, maxSpan } = from;
   const byId = new Map(next.map((s) => [s.id, s]));
   const oldById = new Map(old.map((s) => [s.id, s]));
-  // A link lives on an end that is not a Keep and has no outgoing link yet
-  const link = (aId: string, bId: string): void => {
+  // A link lives on an end that is not a Keep, one per slot. To free an end, hand its link to the other end.
+  const free = (s: FortSlotDef, seen: Set<FortSlotDef>): boolean => {
+    if (s.isKeep) return false;
+    if (s.bridgeTargetSlotId === undefined) return true;
+    const t = byId.get(s.bridgeTargetSlotId)!;
+    if (seen.has(t)) return false;
+    seen.add(t);
+    if (!free(t, seen)) return false;
+    t.bridgeTargetSlotId = s.id;
+    delete s.bridgeTargetSlotId;
+    return true;
+  };
+  const link = (aId: string, bId: string): boolean => {
     const a = byId.get(aId)!;
     const b = byId.get(bId)!;
-    if (a === b || a.bridgeTargetSlotId === b.id || b.bridgeTargetSlotId === a.id) return;
-    if (!a.isKeep && a.bridgeTargetSlotId === undefined) a.bridgeTargetSlotId = b.id;
-    else if (!b.isKeep && b.bridgeTargetSlotId === undefined) b.bridgeTargetSlotId = a.id;
+    if (a === b || a.bridgeTargetSlotId === b.id || b.bridgeTargetSlotId === a.id) return true;
+    // No bridge can run between two Keeps (a crossing link can point there after the copy)
+    if (a.isKeep && b.isKeep) return true;
+    if (free(a, new Set([a]))) a.bridgeTargetSlotId = b.id;
+    else if (free(b, new Set([b]))) b.bridgeTargetSlotId = a.id;
+    else return false;
+    return true;
   };
-  // pair only holds surviving slots and their copies; old ids of removed slots are not in it
-  const survives = (s: FortSlotDef): boolean => pair.has(s.id) && onSameSpot(s, byId.get(s.id));
 
   const internal: Array<[string, string]> = [];
   const crossing: Array<[FortSlotDef, FortSlotDef]> = [];
   for (const s of old) {
     const t = s.bridgeTargetSlotId === undefined ? undefined : oldById.get(s.bridgeTargetSlotId);
     if (!t) continue;
-    if (survives(s) && survives(t)) internal.push([s.id, t.id]);
-    else if (survives(s)) crossing.push([s, t]);
-    else if (survives(t)) crossing.push([t, s]);
+    if (keptIds.has(s.id) && keptIds.has(t.id)) internal.push([s.id, t.id]);
+    // From a shared slot to a removed one, the link belongs to the replaced half and goes with it
+    else if (keptIds.has(s.id) && !sharedIds.has(s.id)) crossing.push([s, t]);
+    else if (keptIds.has(t.id) && !sharedIds.has(t.id)) crossing.push([t, s]);
   }
-  for (const [a, b] of internal) link(a, b);
-  for (const [a, b] of internal) link(pair.get(a)!, pair.get(b)!);
+  let fits = true;
+  for (const [a, b] of internal) fits = link(a, b) && fits;
+  for (const [a, b] of internal) fits = link(pair.get(a)!, pair.get(b)!) && fits;
   for (const [k, removed] of crossing) {
     const c = next.find((s) => s.id !== k.id && Math.hypot(s.x - removed.x, s.z - removed.z) <= BRIDGE_SNAP_RADIUS);
     if (!c || Math.hypot(k.x - c.x, k.z - c.z) > maxSpan) continue;
-    link(k.id, c.id);
-    link(pair.get(k.id)!, pair.get(c.id)!);
+    fits = link(k.id, c.id) && fits;
+    fits = link(pair.get(k.id)!, pair.get(c.id)!) && fits;
   }
-}
-
-function onSameSpot(a: FortSlotDef, b: FortSlotDef | undefined): boolean {
-  return b !== undefined && a.x === b.x && a.z === b.z;
+  return fits;
 }

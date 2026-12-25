@@ -200,3 +200,75 @@ describe('mirroring bridges', () => {
     expect(linkCount(s)).toBe(0);
   });
 });
+
+describe('mirroring again after editing', () => {
+  it('never brings back a bridge deleted on the kept half', () => {
+    const s = ocean();
+    s.fortSlots = [slot('t0_s1', 20, 30, 0, 't0_s2'), slot('t0_s2', 40, 30, 0)];
+    mirrored(s);
+    delete at(s, 20, 30).bridgeTargetSlotId;
+    mirrored(s);
+    expect(linkCount(s)).toBe(0);
+  });
+
+  it('drops a bridge added only on the replaced half', () => {
+    const s = ocean();
+    s.fortSlots = [slot('t0_s1', 20, 30, 0), slot('t0_s2', 40, 30, 0)];
+    mirrored(s);
+    at(s, 107, 30).bridgeTargetSlotId = at(s, 87, 30).id;
+    mirrored(s);
+    expect(linkCount(s)).toBe(0);
+  });
+
+  it('a centre slot does not regain a bridge from the replaced half', () => {
+    const s = ocean();
+    s.fortSlots = [slot('t0_s1', 50, 30, 0), slot('neutral_1', 64, 30, null, 'old'), slot('old', 77, 30, 1)];
+    mirrored(s);
+    expect(linkCount(s)).toBe(0);
+  });
+});
+
+describe('bridges at a shared centre slot', () => {
+  it('both sides keep their bridge whatever order the links were made in', () => {
+    const s = ocean();
+    s.fortSlots = [
+      slot('t0_s1', 20, 30, 0, 't0_s2'),
+      slot('t0_s2', 40, 30, 0),
+      slot('neutral_1', 64, 30, null, 't0_s1'),
+    ];
+    mirrored(s);
+    expect(linked(at(s, 64, 30), at(s, 20, 30))).toBe(true);
+    expect(linked(at(s, 64, 30), at(s, 107, 30))).toBe(true);
+    expect(linked(at(s, 20, 30), at(s, 40, 30))).toBe(true);
+    expect(linked(at(s, 107, 30), at(s, 87, 30))).toBe(true);
+    expect(linkCount(s)).toBe(4);
+  });
+
+  it('refuses when the slots cannot hold every copied bridge', () => {
+    const s = ocean();
+    s.fortSlots = [
+      slot('t0_s1', 20, 30, 0, 't0_s2'),
+      slot('t0_s2', 20, 50, 0, 'neutral_1'),
+      slot('neutral_1', 64, 40, null, 't0_s1'),
+    ];
+    const before = structuredClone(s.fortSlots);
+    expect(s.mirrorMap('low')).toEqual({
+      ok: false,
+      reason: 'Those bridges cannot all be copied: a slot would need more than it can hold.',
+    });
+    expect(s.fortSlots).toEqual(before);
+    expect(s.history.canUndo).toBe(false);
+  });
+});
+
+describe('mirroring a map that is ready to play', () => {
+  it('refuses a half that would leave Teams 1 and 2 without Keeps', () => {
+    const s = ocean();
+    s.fortSlots = [keep(2, 20, 30), keep(0, 100, 30), keep(1, 100, 90)];
+    expect(s.mirrorMap('low')).toEqual({
+      ok: false,
+      reason: 'Copying that half would leave Teams 1 and 2 without Keeps.',
+    });
+    expect(s.fortSlots).toHaveLength(3);
+  });
+});

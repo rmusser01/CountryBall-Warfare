@@ -1857,6 +1857,12 @@ function bootstrap(): void {
             if (speaker?.teamIndex !== onlineRemoteView?.localTeamIndex) break;
           }
           speechBubbles.push(ev.unitId, ev.text, ev.teamColor);
+          // the bubble of an off-screen ball can end up behind the HUD, so say it up top too
+          if (ev.phrase) {
+            const speaker = view?.units.find((u) => u.id === ev.unitId);
+            const team = speaker && view?.teams[speaker.teamIndex];
+            if (team) matchHud.showSiegeToast(`${team.name}: ${ev.text}`);
+          }
           break;
         }
         default:

@@ -289,6 +289,7 @@ export class MatchHud {
   private readonly teamPanel = new TeamPanel();
   private shownLegend: ReadonlyArray<[string, string]> | null = null;
   private phrases: PhraseMenu | null = null;
+  private actionsEl!: HTMLDivElement;
 
   // Bottom-center weapon card, charge meter, hotbar & arsenal drawer
   private weaponIconEl!: HTMLSpanElement;
@@ -867,6 +868,7 @@ export class MatchHud {
     this.skipBtn = skip.btn;
     this.skipBtn.title = 'Skip turn [Backspace]';
 
+    this.actionsEl = actions;
     actions.appendChild(this.fortBuildToggle.btn);
     actions.appendChild(this.arsenalToggle.btn);
     actions.appendChild(this.skipBtn);
@@ -931,10 +933,11 @@ export class MatchHud {
   }
 
   /** Online only: created the first time it is needed, and part of the HUD so it hides with it. */
-  private syncPhrases(online: boolean): void {
+  private syncPhrases(online: boolean, turn: number): void {
     const say = this.callbacks.onPhrase;
-    if (online && say && !this.phrases) this.phrases = new PhraseMenu(this.root, say);
-    if (this.phrases) this.phrases.root.style.display = online ? '' : 'none';
+    // in the action grid, so it never sits on top of the Build button
+    if (online && say && !this.phrases) this.phrases = new PhraseMenu(this.actionsEl, say);
+    this.phrases?.sync(online, turn);
   }
 
   togglePhrases(): void {
@@ -1212,7 +1215,7 @@ export class MatchHud {
     // Team roster (bottom-left)
     this.teamPanel.update(engine, netStatus?.teamControllers ?? []);
     this.fillControlsLegend(engine.grid.strip ? SIDE_CONTROLS_LEGEND : CONTROLS_LEGEND);
-    this.syncPhrases(netStatus !== null);
+    this.syncPhrases(netStatus !== null, engine.turnCount);
 
     // Top-center: Round, Timer / Phase status, Sudden Death, contextual prompt
     this.roundBadgeEl.textContent = `Round ${engine.roundNumber}`;

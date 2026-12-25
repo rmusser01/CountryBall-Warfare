@@ -2143,6 +2143,36 @@ button.tp-head {
   font-weight: 700;
 }
 
+.first-hint {
+  position: absolute;
+  top: 112px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: min(560px, 80vw);
+  padding: 8px 10px 8px 16px;
+  border-radius: 14px;
+  border: 3px solid var(--ink);
+  background: var(--gold);
+  color: var(--ink);
+  font-size: 1rem;
+  box-shadow: 0 4px 0 rgba(0, 0, 0, 0.35);
+}
+
+.first-hint-skip {
+  flex: none;
+  cursor: pointer;
+  padding: 4px 10px;
+  border-radius: 9px;
+  border: 2px solid var(--ink);
+  background: #ffffff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.8rem;
+}
+
 .speech-bubble {
   position: absolute;
   transform: translate(-50%, -100%);

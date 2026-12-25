@@ -1,5 +1,6 @@
 import {
   MAP_SIZE_PRESETS,
+  getBoardPreset,
   TEAM_COLORS,
   MAX_VOXEL_MATERIAL,
   VoxelMaterial,
@@ -19,6 +20,8 @@ export { MAX_CUSTOM_FORT_SLOTS };
 
 /** 2 adds the building materials; a version 1 map is still valid. */
 export const CUSTOM_MAP_VERSION = 2 as const;
+/** A side view (strip) map. Its own version, so an older build refuses it instead of misreading it. */
+export const CUSTOM_STRIP_VERSION = 3 as const;
 export const CUSTOM_WATER_MIN = 2.0;
 export const CUSTOM_WATER_MAX = 14.0;
 export const MAX_CUSTOM_SPAWNS = 20;
@@ -49,7 +52,9 @@ const BASE64_DECODE_TABLE = (() => {
 })();
 
 export interface CustomMapData {
-  version: 2;
+  version: 2 | 3;
+  /** Side view maps only; `mapSize` then names a strip size. */
+  view?: 'side';
   id: string;
   name: string;
   mapSize: MapSizeId;
@@ -435,14 +440,16 @@ export function serializeCustomMap(params: {
   fortSlots?: readonly FortSlotDef[];
   fortTeamCount?: number;
 }): CustomMapData {
-  const preset = MAP_SIZE_PRESETS[params.mapSize];
+  const strip = params.grid.strip;
+  const preset = getBoardPreset(strip ? 'side' : undefined, params.mapSize);
   const waterLevel = Number.isFinite(params.waterLevel)
     ? clamp(params.waterLevel, CUSTOM_WATER_MIN, CUSTOM_WATER_MAX)
     : preset.initialWaterLevel;
   const rle = encodeVoxelsRle(params.grid.rawData());
 
   const data: CustomMapData = {
-    version: CUSTOM_MAP_VERSION,
+    version: strip ? CUSTOM_STRIP_VERSION : CUSTOM_MAP_VERSION,
+    ...(strip ? { view: 'side' as const } : {}),
     id: sanitizeMapId(params.id),
     name: sanitizeMapName(params.name),
     mapSize: params.mapSize,
@@ -456,7 +463,7 @@ export function serializeCustomMap(params: {
         : Date.now(),
   };
 
-  if (params.fortSlots && params.fortSlots.length > 0) {
+  if (!strip && params.fortSlots && params.fortSlots.length > 0) {
     const sanitizedFortSlots = sanitizeFortSlots(
       params.fortSlots,
       preset.sizeX,
@@ -515,7 +522,8 @@ export function parseCustomMapJson(
 
   const obj = parsed as Record<string, unknown>;
 
-  if (obj.version !== 1 && obj.version !== CUSTOM_MAP_VERSION) {
+  const strip = obj.version === CUSTOM_STRIP_VERSION;
+  if (strip ? obj.view !== 'side' : obj.version !== 1 && obj.version !== CUSTOM_MAP_VERSION) {
     return { ok: false, error: `Unsupported map version: ${String(obj.version)}.` };
   }
 
@@ -543,7 +551,7 @@ export function parseCustomMapJson(
     return { ok: false, error: 'Invalid fortSlots list.' };
   }
 
-  const preset = MAP_SIZE_PRESETS[obj.mapSize];
+  const preset = getBoardPreset(strip ? 'side' : undefined, obj.mapSize);
   const rleBytes = decodeBase64(obj.voxelsRleBase64);
   if (rleBytes === null) {
     return { ok: false, error: 'Corrupt base64 voxel data.' };
@@ -555,22 +563,32 @@ export function parseCustomMapJson(
     return { ok: false, error: 'Corrupt or oversized RLE voxel data.' };
   }
 
-  const grid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ);
+  const grid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ, { strip });
   const gridData = grid.rawData();
   gridData.set(rawVoxels);
+  if (strip) {
+    // A file is free to disagree with itself across the depth; the middle slice wins
+    for (let y = 0; y < preset.sizeY; y++) {
+      const row = (z: number): number => (y * preset.sizeZ + z) * preset.sizeX;
+      for (let z = 0; z < preset.sizeZ; z++) gridData.copyWithin(row(z), row(grid.planeZ), row(grid.planeZ) + preset.sizeX);
+    }
+  }
   // Enforce indestructible bedrock floor at y = 0
   gridData.fill(VoxelMaterial.BEDROCK, 0, preset.sizeX * preset.sizeZ);
   grid.markAllDirty();
 
   const map: CustomMapData = {
-    version: CUSTOM_MAP_VERSION,
+    version: strip ? CUSTOM_STRIP_VERSION : CUSTOM_MAP_VERSION,
+    ...(strip ? { view: 'side' as const } : {}),
     id: sanitizeMapId(obj.id),
     name: sanitizeMapName(obj.name),
     mapSize: obj.mapSize,
     biome: obj.biome,
     waterLevel: clamp(obj.waterLevel, CUSTOM_WATER_MIN, CUSTOM_WATER_MAX),
     spawns: Array.isArray(obj.spawns)
-      ? sanitizeSpawns(obj.spawns, preset.sizeX, preset.sizeY, preset.sizeZ)
+      ? sanitizeSpawns(obj.spawns, preset.sizeX, preset.sizeY, preset.sizeZ).map((pin) =>
+          strip ? { ...pin, z: grid.planeZ } : pin,
+        )
       : [],
     voxelsRleBase64: obj.voxelsRleBase64,
     updatedAt:
@@ -579,7 +597,7 @@ export function parseCustomMapJson(
         : Date.now(),
   };
 
-  if (Array.isArray(obj.fortSlots)) {
+  if (!strip && Array.isArray(obj.fortSlots)) {
     const sanitizedFortSlots = sanitizeFortSlots(
       obj.fortSlots,
       preset.sizeX,

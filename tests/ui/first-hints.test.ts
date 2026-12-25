@@ -29,7 +29,7 @@ const memory = () => {
 function setup(storage = memory()) {
   const parent = new El();
   const hints = new FirstHints(parent as unknown as HTMLElement, storage);
-  const unit = { pos: { x: 10, y: 5, z: 10 }, aimYaw: 0, aimPitch: 0 };
+  const unit = { pos: { x: 10, y: 5, z: 10 }, aimYaw: 0, aimPitch: 0, hp: 100 };
   const view = {
     phase: 'ACTING' as HintView['phase'],
     turnCount: 1,
@@ -104,3 +104,58 @@ describe('first-match hints', () => {
     expect(setup(storage).tick()).toBe('');
   });
 });
+
+describe('first-match hints after review', () => {
+  const atFireHint = (weapon: HintView['selectedWeapon']) => {
+    const game = setup();
+    game.tick();
+    game.unit.pos.x += 2;
+    game.tick();
+    game.unit.aimPitch += 0.3;
+    game.tick();
+    game.view.selectedWeapon = weapon;
+    return { ...game, words: game.tick() };
+  };
+
+  it('tells you how to use the weapon you picked', () => {
+    expect(atFireHint('grenade').words).toMatch(/Hold F to charge/);
+    for (const clicked of ['airstrike', 'napalm_strike', 'teleport', 'girder', 'obelisk'] as const) {
+      expect(atFireHint(clicked).words).toMatch(/Click the island/);
+    }
+    for (const pressed of ['shotgun', 'dynamite', 'falcon'] as const) {
+      expect(atFireHint(pressed).words).toMatch(/[Pp]ress F/);
+      expect(atFireHint(pressed).words).not.toMatch(/charge/);
+    }
+  });
+
+  it('keeps the fire hint when a fall ends your turn', () => {
+    const { unit, view, tick } = atFireHint('grenade');
+    unit.hp -= 20;
+    view.phase = 'RESOLVING';
+    tick();
+    view.phase = 'ACTING';
+    view.turnCount++;
+    expect(tick()).toMatch(/Hold F/);
+  });
+
+  it('counts a shot that needs no charging', () => {
+    const { view, tick } = atFireHint('shotgun');
+    view.phase = 'RETREAT';
+    tick();
+    view.phase = 'ACTING';
+    view.turnCount++;
+    expect(tick()).toBe('');
+  });
+
+  it('does not count being blown about as learning to walk', () => {
+    const { unit, view, tick } = setup();
+    tick();
+    view.phase = 'RESOLVING';
+    unit.pos.x += 5;
+    tick();
+    view.phase = 'ACTING';
+    view.turnCount++;
+    expect(tick()).toMatch(/W A S D/);
+  });
+});
+

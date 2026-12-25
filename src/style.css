@@ -2144,10 +2144,6 @@ button.tp-head {
 }
 
 .first-hint {
-  position: absolute;
-  top: 112px;
-  left: 50%;
-  transform: translateX(-50%);
   display: flex;
   align-items: center;
   gap: 14px;

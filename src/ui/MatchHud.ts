@@ -284,7 +284,7 @@ export class MatchHud {
 
   // Bottom-left team roster panel
   private readonly teamPanel = new TeamPanel();
-  private readonly firstHints: FirstHints;
+  private firstHints!: FirstHints;
   private shownLegend: ReadonlyArray<[string, string]> | null = null;
 
   // Bottom-center weapon card, charge meter, hotbar & arsenal drawer
@@ -340,7 +340,6 @@ export class MatchHud {
 
     this.root = el('div', 'hud-layer');
     this.root.style.display = 'none';
-    this.firstHints = new FirstHints(this.root);
 
     this.buildTurnBanner();
     this.buildTopLeft();
@@ -480,6 +479,7 @@ export class MatchHud {
     topCenter.appendChild(this.sdBannerEl);
     topCenter.appendChild(this.airstrikePromptEl);
     topCenter.appendChild(this.siegeToastEl);
+    this.firstHints = new FirstHints(topCenter); // last, so it sits below the prompts
     this.root.appendChild(topCenter);
   }
 

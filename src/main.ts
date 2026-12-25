@@ -4033,6 +4033,12 @@ function bootstrap(): void {
     }
     if (hybridCamera.freeLook) return; // no pointer to click with
 
+    // a second finger (a pinch) is not a tap, and neither is the drag it joins
+    if (e.pointerType === 'touch' && dragState.active) {
+      dragState.totalDist = Infinity;
+      return;
+    }
+
     dragState.active = true;
     dragState.pointerId = e.pointerId;
     dragState.button = e.button;
@@ -5088,18 +5094,25 @@ function bootstrap(): void {
   // Phones and tablets: a coarse pointer, or the first real touch on a hybrid screen
   const touchControls = new TouchControls(appRoot, {
     key: (type, code) => window.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true })),
-    charging: () => Boolean(session?.view.isCharging) && isHumanControlling(),
+    cancelShot: () => {
+      if (!session?.view.isCharging || !isHumanControlling()) return false;
+      cancelActiveCharge();
+      return true;
+    },
   });
   let touching = false;
-  const useTouch = (): void => {
-    touching = true;
-    document.documentElement.classList.add('touch');
+  const useTouch = (on: boolean): void => {
+    touching = on;
+    document.documentElement.classList.toggle('touch', on);
   };
-  if (window.matchMedia?.('(pointer: coarse)').matches) useTouch();
+  const touchFirst = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+  if (touchFirst) useTouch(true);
   window.addEventListener(
     'pointerdown',
     (e) => {
-      if (e.pointerType === 'touch') useTouch();
+      if (e.pointerType === 'touch') useTouch(true);
+      // a touch laptop goes back to its own screen as soon as the mouse is used
+      else if (e.pointerType === 'mouse' && !touchFirst) useTouch(false);
     },
     true,
   );

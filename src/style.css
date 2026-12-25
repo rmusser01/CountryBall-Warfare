@@ -4628,7 +4628,6 @@ html.touch .touch-controls > div {
 
 html.touch .touch-controls > .touch-extra {
   right: max(10px, env(safe-area-inset-right));
-  bottom: 106px;
   display: flex;
 }
 
@@ -4653,8 +4652,35 @@ html.touch .hud-bottom-right {
   right: auto;
   bottom: 8px;
   transform: translateX(-50%);
-  flex-direction: row;
+  display: flex; /* it is a grid for the mouse, which put Say on a row of its own, over the weapon */
   white-space: nowrap;
+}
+
+html.touch .phrase-list {
+  max-height: calc(100dvh - 90px);
+  overflow-y: auto;
+}
+
+/* pull-to-refresh must not fire from the top of a list */
+html.touch body {
+  overscroll-behavior: none;
+}
+
+/* the title menu is taller than many touch screens: it scrolls on all of them */
+html.touch .setup-menu {
+  max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+  padding: 4px 8px 8px;
+}
+
+/* leave the Ball to Drop row clear of the weapon card and charge bar */
+html.touch .touch-controls > .touch-extra {
+  bottom: 128px;
+}
+
+html.touch .charge-bar-wrap {
+  width: clamp(160px, calc(100vw - 470px), 300px);
 }
 
 html.touch .hud-bottom-center {
@@ -4733,6 +4759,7 @@ html.touch canvas {
   .overlay-backdrop .victory-banner { margin-top: 8px; }
 
   .setup-overlay { padding-top: 8px; padding-bottom: 8px; }
+  html.touch .setup-menu { max-height: calc(100dvh - 16px); }
 }
 
 /* upright, a phone is too narrow for the match screen */

@@ -3,7 +3,8 @@
 
 export interface TouchControlsDeps {
   key(type: 'keydown' | 'keyup', code: string): void;
-  charging(): boolean;
+  /** Drop a charging shot without firing it. False if none was charging. */
+  cancelShot(): boolean;
 }
 
 /** [label, key, extra class] per cluster: walk and aim, jump and fire, and the rarer ones. */
@@ -16,14 +17,21 @@ const CLUSTERS: ReadonlyArray<[string, ReadonlyArray<[string, string, string?]>]
 const BUTTON_FOR: Record<string, string> = {
   F: 'Fire', R: 'Flip', G: 'Fuse', X: 'Drop', Space: 'Jump',
   'A/D': '◀▶', 'W/S': '▲▼', '↑/↓': '▲▼',
-  WASD: '◀▶▲▼', 'A D / I J K L': '◀▶▲▼', 'WASD / I J K L': '◀▶▲▼',
+  WASD: '◀▶▲▼', 'WASD/Arrows': '◀▶▲▼', 'A D / I J K L': '◀▶▲▼', 'WASD / I J K L': '◀▶▲▼',
 };
 
 /** A match prompt in touch words: "[R] rotate" names the Flip button, and a click is a tap. */
 export function touchWording(prompt: string): string {
   return prompt
-    .replace(/\[([^\]]+)\]/g, (all, key: string) => (BUTTON_FOR[key] ? `${BUTTON_FOR[key]}:` : all))
-    .replace(/\b(Left-click|Click)\b/g, 'Tap');
+    .replace(/(^|· )?\[([^\]]+)\]/g, (all, start: string | undefined, key: string) => {
+      const name = BUTTON_FOR[key];
+      if (!name) return all;
+      // a colon where the key heads its part of the prompt, none in the middle of a sentence
+      return start === undefined ? name : `${start}${name}:`;
+    })
+    .replace(/\bhold Space\b/g, 'hold Jump')
+    .replace(/\b(Left-click|Click)\b/g, 'Tap')
+    .replace(/\bclick\b/g, 'tap');
 }
 
 export class TouchControls {
@@ -62,6 +70,8 @@ export class TouchControls {
     button.addEventListener('contextmenu', (e) => e.preventDefault()); // a long press is just a hold
     button.addEventListener('pointerdown', (e) => {
       e.preventDefault(); // no focus, no text selection
+      // a second finger clicks nothing on the page, so Drop is how a charge is called off
+      if (code === 'KeyX' && this.deps.cancelShot()) return;
       if (this.held.has(code)) return;
       button.setPointerCapture(e.pointerId); // the finger may slide off the button
       this.held.set(code, e.pointerId);
@@ -74,10 +84,7 @@ export class TouchControls {
     button.addEventListener('lostpointercapture', lift);
     button.addEventListener('pointercancel', (e) => {
       // the touch was taken away, not lifted: a charging shot must not fire itself
-      if (code === 'KeyF' && this.held.get(code) === e.pointerId && this.deps.charging()) {
-        this.deps.key('keydown', 'Escape');
-        this.deps.key('keyup', 'Escape');
-      }
+      if (code === 'KeyF' && this.held.get(code) === e.pointerId) this.deps.cancelShot();
       lift(e);
     });
     return button;

@@ -181,14 +181,13 @@ function applyAdd(
   const maxX = clampInt(Math.ceil(center.x + radius), 1, grid.sizeX - 2);
   const minY = clampInt(center.y - radius, 1, grid.sizeY - 3);
   const maxY = clampInt(Math.ceil(center.y + radius), 1, grid.sizeY - 3);
-  const minZ = clampInt(center.z - radius, 1, grid.sizeZ - 2);
-  const maxZ = clampInt(Math.ceil(center.z + radius), 1, grid.sizeZ - 2);
+  const [minZ, maxZ] = footprintZ(grid, center, radius);
 
   const smartGrass = autoGrass && material === VoxelMaterial.GRASS;
   let changed = 0;
 
   for (let z = minZ; z <= maxZ; z++) {
-    const dz = z + 0.5 - center.z;
+    const dz = grid.strip ? 0 : z + 0.5 - center.z;
     for (let x = minX; x <= maxX; x++) {
       const dx = x + 0.5 - center.x;
       let depth = grid.isSolid(x, maxY + 1, z) ? 1 : 0;
@@ -245,14 +244,13 @@ function applyCarve(
   const maxX = clampInt(Math.ceil(center.x + radius), 1, grid.sizeX - 2);
   const minY = clampInt(center.y - radius, 1, grid.sizeY - 3);
   const maxY = clampInt(Math.ceil(center.y + radius), 1, grid.sizeY - 3);
-  const minZ = clampInt(center.z - radius, 1, grid.sizeZ - 2);
-  const maxZ = clampInt(Math.ceil(center.z + radius), 1, grid.sizeZ - 2);
+  const [minZ, maxZ] = footprintZ(grid, center, radius);
 
   let changed = 0;
   for (let y = minY; y <= maxY; y++) {
     const dy = y + 0.5 - center.y;
     for (let z = minZ; z <= maxZ; z++) {
-      const dz = z + 0.5 - center.z;
+      const dz = grid.strip ? 0 : z + 0.5 - center.z;
       for (let x = minX; x <= maxX; x++) {
         const dx = x + 0.5 - center.x;
         if (!isInsideShape(dx, dy, dz, radius, shape)) continue;
@@ -330,14 +328,13 @@ function applyPaint(
   const maxX = clampInt(Math.ceil(center.x + radius), 1, grid.sizeX - 2);
   const minY = clampInt(center.y - radius, 1, grid.sizeY - 3);
   const maxY = clampInt(Math.ceil(center.y + radius), 1, grid.sizeY - 3);
-  const minZ = clampInt(center.z - radius, 1, grid.sizeZ - 2);
-  const maxZ = clampInt(Math.ceil(center.z + radius), 1, grid.sizeZ - 2);
+  const [minZ, maxZ] = footprintZ(grid, center, radius);
 
   let changed = 0;
   for (let y = minY; y <= maxY; y++) {
     const dy = y + 0.5 - center.y;
     for (let z = minZ; z <= maxZ; z++) {
-      const dz = z + 0.5 - center.z;
+      const dz = grid.strip ? 0 : z + 0.5 - center.z;
       for (let x = minX; x <= maxX; x++) {
         const dx = x + 0.5 - center.x;
         if (!isInsideShape(dx, dy, dz, radius, shape)) continue;
@@ -353,7 +350,10 @@ function applyPaint(
   return changed;
 }
 
-/** Rows a Raise or Flatten dab covers; a strip needs one, as a write there fills the whole depth. */
+/**
+ * Rows a dab covers. A strip needs one, as a write there fills the whole depth: touching a column
+ * twice would record it under two indices, and undo would then put back a half-made value.
+ */
 function footprintZ(grid: VoxelGrid, center: Vec3, radius: number): [number, number] {
   if (grid.strip) return [Math.floor(grid.planeZ), Math.floor(grid.planeZ)];
   return [

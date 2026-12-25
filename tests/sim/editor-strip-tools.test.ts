@@ -170,3 +170,30 @@ describe('drawing on a side view map', () => {
     for (let x = 0; x < sizeX; x++) expect(s.grid.get(x, 0, 4)).toBe(BEDROCK);
   });
 });
+
+describe('brush strokes on a side view map undo cleanly', () => {
+  it('add, carve and paint, with every shape, leave the map as it was', () => {
+    for (const tool of ['add', 'carve', 'paint'] as const) {
+      for (const shape of ['sphere', 'cube', 'cylinder'] as const) {
+        const s = cave();
+        const before = Uint8Array.from(s.grid.rawData());
+        Object.assign(s, { tool, shape, radius: 3, material: tool === 'paint' ? BRICK : VoxelMaterial.GRASS });
+        // a dragged stroke on the floor's surface, so buried grass is cleaned too
+        for (let x = 45; x <= 50; x++) s.applyDab(s.brushCenter(at(x, 11), ZERO), ZERO, AHEAD, x === 45);
+        s.commitStroke();
+        expect(uneven(s)).toBe(0);
+        s.undo();
+        expect([tool, shape, s.grid.rawData().filter((v, i) => v !== before[i]).length]).toEqual([tool, shape, 0]);
+      }
+    }
+  });
+
+  it('a round brush is as wide on the pointer row as its size says', () => {
+    const s = ocean();
+    s.radius = 3;
+    dab(s, 50, 40);
+    let across = 0;
+    for (let x = 40; x <= 60; x++) if (solid(s, x, 40)) across++;
+    expect(across).toBe(7);
+  });
+});

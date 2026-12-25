@@ -451,6 +451,23 @@ describe('facing and aim', () => {
     expect(r.ball.aimYaw).toBeLessThan(yaw - 0.5);
   });
 
+  it('in 3D the keys turn the aim again on landing, even with a jetpack still on', () => {
+    const r = setup(false);
+    hang(r);
+    place(r, { y: 23 });
+    r.engine.releaseRope();
+    tick(r);
+    r.engine.selectWeapon('jetpack');
+    tick(r, FIRE);
+    expect(r.engine.activeTool?.kind).toBe('jetpack');
+    land(r);
+    const yaw = r.ball.aimYaw;
+    tick(r, { ...IDLE, moveZ: 1 }, 10);
+    expect(r.engine.activeTool?.kind).toBe('jetpack');
+    expect(r.ball.aimYaw).toBeLessThan(yaw - 0.5);
+    expect(r.ball.yaw).toBeLessThan(yaw - 0.5);
+  });
+
   it('on a strip A/D turns the ball while hanging', () => {
     const r = setup(true);
     hang(r);

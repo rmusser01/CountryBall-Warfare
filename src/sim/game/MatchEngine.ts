@@ -2060,7 +2060,7 @@ export class MatchEngine implements MatchView {
 
     this.updateUnitEyes(dt);
     this.updateFog(dt);
-    if (this.ropeFlight && this.activeTool === null && this.getActiveUnit()?.grounded) this.ropeFlight = false;
+    if (this.ropeFlight && this.activeTool?.kind !== 'rope' && this.getActiveUnit()?.grounded) this.ropeFlight = false;
     this.prevFireHeld = input.fireHeld;
     this.prevJump = spaceHeld;
   }

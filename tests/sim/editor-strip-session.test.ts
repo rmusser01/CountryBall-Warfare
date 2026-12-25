@@ -1,0 +1,93 @@
+import { describe, it, expect } from 'vitest';
+import { parseCustomMapJson } from '../../src/sim/editor/CustomMapFormat';
+import { EditorSession } from '../../src/sim/editor/EditorSession';
+import { VoxelMaterial } from '../../src/sim/game/Types';
+import { generateStrip } from '../../src/sim/voxel/StripGenerator';
+import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
+
+/** Cells that differ from their column's first depth slice. */
+const uneven = (g: VoxelGrid): number => {
+  let n = 0;
+  for (let y = 0; y < g.sizeY; y++)
+    for (let z = 1; z < g.sizeZ; z++)
+      for (let x = 0; x < g.sizeX; x++) if (g.get(x, y, z) !== g.get(x, y, 0)) n++;
+  return n;
+};
+
+const strip = () => new EditorSession({ mapSize: 'small', biome: 'temperate', view: 'side' });
+const pin = { id: 'spawn_1', x: 96.5, y: 13, z: 4, teamIndex: null };
+
+describe('the editor session on a side view map', () => {
+  it('switching view is one undo step both ways', () => {
+    const s = new EditorSession({ mapSize: 'small', biome: 'temperate' });
+    const before = s.grid.rawData().slice();
+    s.spawns = [{ ...pin, x: 64.5, z: 64.5 }];
+    s.setView('side', 'v1');
+    expect([s.grid.strip, s.grid.sizeX, s.grid.sizeZ]).toEqual([true, 192, 8]);
+    expect([s.spawns.length, uneven(s.grid)]).toEqual([0, 0]);
+    expect(s.undo().sizeChanged).toBe(true);
+    expect(s.grid.strip).toBe(false);
+    expect(s.grid.rawData()).toEqual(before);
+    expect(s.spawns.length).toBe(1);
+    s.redo();
+    expect(s.grid.strip).toBe(true);
+  });
+
+  it('switching back makes a 3D island, and hidden tools never stay picked', () => {
+    const s = new EditorSession({ mapSize: 'small', biome: 'temperate' });
+    s.setTool('tunnel');
+    s.setView('side', 'v1');
+    expect(s.tool).toBe('add');
+    s.setTool('tunnel');
+    s.setTool('fort_keep');
+    expect(s.tool).toBe('add');
+    s.undo();
+    s.setTool('tunnel');
+    s.redo();
+    expect(s.tool).toBe('add');
+    s.setView('3d', 'v2');
+    expect([s.grid.strip, s.grid.sizeZ > 8, s.grid.getSurfaceY(64, 64) >= 0]).toEqual([false, true, true]);
+  });
+
+  it('resize stays a strip and keeps the middle', () => {
+    const s = strip();
+    s.grid.set(96, 20, 0, VoxelMaterial.STEEL);
+    s.spawns = [{ ...pin }];
+    expect(s.resizeMapSize('medium')).toBe(true);
+    expect([s.grid.strip, s.grid.sizeX, s.grid.sizeZ, uneven(s.grid)]).toEqual([true, 256, 8, 0]);
+    expect(s.grid.get(128, 20, 0)).toBe(VoxelMaterial.STEEL);
+    expect(s.spawns.map((p) => [p.x, p.z])).toEqual([[128.5, 4]]);
+    s.undo();
+    expect([s.grid.strip, s.grid.sizeX]).toEqual([true, 192]);
+  });
+
+  it('flat and ocean are even, and flat has sea at both ends', () => {
+    const s = strip();
+    expect(uneven(s.grid)).toBe(0);
+    expect(s.grid.getSurfaceY(5, 4)).toBeLessThan(s.waterLevel);
+    expect(s.grid.getSurfaceY(96, 4)).toBe(12);
+    expect(s.grid.getSurfaceY(186, 4)).toBeLessThan(s.waterLevel);
+    s.applyBlankOceanTemplate();
+    expect([uneven(s.grid), s.grid.getSurfaceY(96, 4) < s.waterLevel]).toEqual([0, true]);
+    s.applyFlatIslandTemplate();
+    expect([uneven(s.grid), s.grid.getSurfaceY(96, 4)]).toEqual([0, 12]);
+  });
+
+  it('roll generates the asked style', () => {
+    const s = strip();
+    s.applyStripTemplate('construction', 'r');
+    const want = new VoxelGrid(192, 72, 8, { strip: true });
+    generateStrip(want, { seed: 'r', style: 'construction', biome: 'temperate', waterLevel: s.waterLevel });
+    expect(s.grid.rawData()).toEqual(want.rawData());
+    s.undo();
+    expect(s.grid.getSurfaceY(96, 4)).toBe(12);
+  });
+
+  it('a saved strip comes back as a strip', () => {
+    const data = strip().toCustomMapData('a');
+    const parsed = parseCustomMapJson(JSON.stringify(data));
+    if (!parsed.ok) throw new Error(parsed.error);
+    const back = EditorSession.fromCustomMap(parsed.map, parsed.grid);
+    expect([back.grid.strip, back.mapSize, data.view]).toEqual([true, 'small', 'side']);
+  });
+});

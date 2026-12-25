@@ -3,6 +3,7 @@ import { lobbyPreviewKey, inferBoardSize } from './ui/lobbyPreview';
 import { aimKeys, mapSideViewKeys, clickToPlane, sideTeleportTarget } from './ui/sideControls';
 import { fastForwardFactor } from './ui/fastForward';
 import { spendDirectionKeys } from './ui/spentKeys';
+import { JumpTaps, pointingDelta, reelInput, reelKeys } from './ui/ropeKeys';
 import {
   edgePanInput,
   isAwaitingTarget,
@@ -482,11 +483,15 @@ function bootstrap(): void {
   // Input controller state
   const heldKeys = new Set<string>();
   let pendingJump = false;
+  let pendingBackflip = false;
+  const jumpTaps = new JumpTaps();
+  // I/J/K/L stop the rope following the mouse until it moves again
+  let pointingPaused = false;
   let shiftDragged = false;
   let fireReleaseSuppressed = false;
-  // Direction keys still down when our blowtorch stopped; inert until released (see spendDirectionKeys)
+  // Keys still down when our blowtorch stopped or rope let go; inert until released (see spendDirectionKeys)
   const spentKeys = new Set<string>();
-  let torchBurning = false;
+  let prevOwnTool: string | null = null;
   // Online hold timing for `releaseCharge` (see buildHumanInput)
   let onlineHoldStartMs: number | null = null;
   let onlineHoldKey = '';
@@ -559,10 +564,15 @@ function bootstrap(): void {
   /** Behind-the-ball and first-person cameras cannot slide, so there the arrows keep aiming. */
   const arrowsAim = (): boolean => hybridCamera.mode === 'behind' || hybridCamera.mode === 'fps';
 
+  /** The local player's ball is on the rope, standing or swinging. */
+  const isHanging = (view: MatchView): boolean =>
+    view.activeTool?.kind === 'rope' && view.isLocalPlayerControllingTurn();
+
   /** Arrows look around the map, on any turn. While a target is being picked, buildHumanInput pans. */
   const lookWithArrows = (dt: number): void => {
     if (paused || endOverlay.isOpen() || matchHud.isArsenalDrawerOpen() || arrowsAim()) return;
     if (isAwaitingPick()) return;
+    if (session && isHanging(session.view)) return; // up/down reel
     const has = (c: string): number => (heldKeys.has(c) ? 1 : 0);
     const forward = has('ArrowUp') - has('ArrowDown');
     const right = has('ArrowRight') - has('ArrowLeft');
@@ -706,8 +716,11 @@ function bootstrap(): void {
   const resetInputState = (): void => {
     heldKeys.clear();
     spentKeys.clear();
-    torchBurning = false;
+    prevOwnTool = null;
     pendingJump = false;
+    pendingBackflip = false;
+    jumpTaps.reset();
+    pointingPaused = false;
     shiftDragged = false;
     fireReleaseSuppressed = false;
     pendingAimDeltaYaw = 0;
@@ -1316,7 +1329,7 @@ function bootstrap(): void {
   };
 
   /** The camera ray under the pointer (the box preview may be dragged off the terrain). */
-  const editorPointerRay = (clientX: number, clientY: number): { origin: Vec3; dir: Vec3 } | null => {
+  const pointerRay = (clientX: number, clientY: number): { origin: Vec3; dir: Vec3 } | null => {
     const rect = diorama.canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
     pointerNdc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
@@ -3734,6 +3747,7 @@ function bootstrap(): void {
 
   window.addEventListener('pointermove', (e) => {
     lastPointerClient = { x: e.clientX, y: e.clientY };
+    pointingPaused = false;
     if (appMode !== 'editor') pointerOverCanvas = e.target === diorama.canvas;
 
     if (appMode === 'editor' && editorSession) {
@@ -3774,7 +3788,7 @@ function bootstrap(): void {
         if (e.buttons & 2) {
           editorSession.cancelBox();
         } else {
-          const ray = editorPointerRay(e.clientX, e.clientY);
+          const ray = pointerRay(e.clientX, e.clientY);
           if (ray) editorSession.dragBox(ray.origin, ray.dir);
         }
         return;
@@ -4415,7 +4429,21 @@ function bootstrap(): void {
       !matchHud.isFortBuildTrayOpen() &&
       fortPlacement === null
     ) {
-      pendingJump = true;
+      if (isHanging(view)) {
+        // This press lets go: it never counts towards a backflip
+        pendingJump = true;
+        jumpTaps.reset();
+      } else {
+        const unit = view.getActiveUnit();
+        const canHop =
+          Boolean(unit?.grounded) &&
+          unit?.moveState !== 'knocked' &&
+          view.activeTool === null &&
+          !view.isCharging &&
+          !isAwaitingPick();
+        if (jumpTaps.press(performance.now(), canHop) === 'backflip') pendingBackflip = true;
+        else pendingJump = true;
+      }
     }
   });
 
@@ -4433,6 +4461,8 @@ function bootstrap(): void {
         wasHeld &&
         !shiftDragged &&
         isHumanControlling() &&
+        session &&
+        !isHanging(session.view) && // moving the camera must not drop the ball
         !matchHud.isArsenalDrawerOpen() &&
         !matchHud.isFortBuildTrayOpen() &&
         fortPlacement === null
@@ -4456,18 +4486,23 @@ function bootstrap(): void {
     sound.updateChargeHum(false, 0);
   });
 
-  const noteTorchBurn = (view: ActiveMatchSession['view']): void => {
-    const burning = view.activeTool?.kind === 'blowtorch' && view.isLocalPlayerControllingTurn();
-    if (torchBurning && !burning) spendDirectionKeys(heldKeys, spentKeys);
-    torchBurning = burning;
+  // When our burn or rope ends, the keys that were working it go inert until pressed again
+  const noteToolEnd = (view: ActiveMatchSession['view']): void => {
+    const tool = view.isLocalPlayerControllingTurn() ? (view.activeTool?.kind ?? null) : null;
+    if (prevOwnTool === 'blowtorch' && tool !== 'blowtorch') spendDirectionKeys(heldKeys, spentKeys);
+    if (prevOwnTool === 'rope' && tool !== 'rope') {
+      spendDirectionKeys(heldKeys, spentKeys, reelKeys(Boolean(view.grid.strip)));
+    }
+    prevOwnTool = tool;
   };
 
   // Build PlayerInput for a locally human-controlled turn
   const buildHumanInput = (activeSession: ActiveMatchSession, stepDt: number): PlayerInput => {
     const view = activeSession.view;
-    noteTorchBurn(view);
+    noteToolEnd(view);
     if (matchHud.isArsenalDrawerOpen() || matchHud.isFortBuildTrayOpen()) {
       pendingJump = false;
+      pendingBackflip = false;
       pendingAimDeltaYaw = 0;
       pendingAimDeltaPitch = 0;
       return IDLE_INPUT;
@@ -4484,6 +4519,7 @@ function bootstrap(): void {
       pendingAimDeltaYaw = 0;
       pendingAimDeltaPitch = 0;
       pendingJump = false;
+      pendingBackflip = false;
       const fireHeld = heldKeys.has('KeyF') && !fireReleaseSuppressed;
       return { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw, aimDeltaPitch, fireHeld };
     }
@@ -4493,7 +4529,8 @@ function bootstrap(): void {
     const aimRelative = (hybridCamera.mode === 'behind' || hybridCamera.mode === 'fps') && active;
     const refYaw = aimRelative ? active.aimYaw : hybridCamera.getCameraYaw();
     const sideView = view.grid.strip;
-    const sideKeys = mapSideViewKeys(heldKeys);
+    const hanging = isHanging(view);
+    const sideKeys = mapSideViewKeys(heldKeys, hanging);
 
     const forwardInput = (heldKeys.has('KeyW') ? 1 : 0) - (heldKeys.has('KeyS') ? 1 : 0);
     const rightInput = (heldKeys.has('KeyD') ? 1 : 0) - (heldKeys.has('KeyA') ? 1 : 0);
@@ -4538,7 +4575,7 @@ function bootstrap(): void {
       pendingAimDeltaPitch = 0;
     }
 
-    const aim = aimKeys(heldKeys, arrowsAim());
+    const aim = aimKeys(heldKeys, arrowsAim(), hanging);
     const keyYawDelta = sideView || awaitingPick ? 0 : aim.yaw * KEY_AIM_YAW_SPEED * stepDt;
     const keyPitchDelta =
       (awaitingPick ? 0 : sideView ? sideKeys.aimPitchDir : aim.pitch) * KEY_AIM_PITCH_SPEED * stepDt;
@@ -4560,6 +4597,29 @@ function bootstrap(): void {
     }
     pendingAimDeltaYaw = 0;
     pendingAimDeltaPitch = 0;
+
+    // 3D Tabletop: with the rope selected the ball aims at the block under the mouse pointer
+    if (['KeyI', 'KeyJ', 'KeyK', 'KeyL'].some((k) => heldKeys.has(k))) pointingPaused = true;
+    let pointing = false;
+    if (
+      active &&
+      hybridCamera.mode === 'tabletop' &&
+      view.selectedWeapon === 'rope' &&
+      isHumanActing() &&
+      !pointingPaused &&
+      !dragState.active &&
+      pointerOverCanvas &&
+      lastPointerClient
+    ) {
+      const ray = pointerRay(lastPointerClient.x, lastPointerClient.y);
+      const hit = ray && raycastVoxels(view.grid, ray.origin, ray.dir, PLACEMENT_RAY_MAX_DIST);
+      if (hit?.hit) {
+        const delta = pointingDelta(active, hit.point, hit.normal);
+        aimDeltaYaw = delta.yaw;
+        aimDeltaPitch = delta.pitch;
+        pointing = true;
+      }
+    }
 
     if (
       activeSession.mode === 'online' &&
@@ -4584,6 +4644,8 @@ function bootstrap(): void {
       !awaitingPick &&
       (pendingJump || (view.activeTool?.kind === 'jetpack' && heldKeys.has('Space')));
     pendingJump = false;
+    const backflip = !awaitingPick && pendingBackflip;
+    pendingBackflip = false;
 
     const fireHeld =
       fortPlacement === null &&
@@ -4617,11 +4679,14 @@ function bootstrap(): void {
       moveX,
       moveZ,
       jump,
+      backflip,
+      reel: hanging ? reelInput(heldKeys, sideView) : 0,
       aimDeltaYaw,
       aimDeltaPitch,
       fireHeld,
       releaseCharge,
-      strafe: Boolean(aimRelative),
+      // Pointing holds the aim, so walking mustn't turn it
+      strafe: Boolean(aimRelative) || pointing,
     };
   };
 
@@ -4658,6 +4723,7 @@ function bootstrap(): void {
             const humanInput = controlling ? buildHumanInput(activeSession, FIXED_DT) : null;
             if (!controlling) {
               pendingJump = false;
+              pendingBackflip = false;
               pendingAimDeltaYaw = 0;
               pendingAimDeltaPitch = 0;
             }
@@ -4702,6 +4768,7 @@ function bootstrap(): void {
         if (!canControl) {
           onlineHoldStartMs = null;
           pendingJump = false;
+          pendingBackflip = false;
           pendingAimDeltaYaw = 0;
           pendingAimDeltaPitch = 0;
         }
@@ -4709,7 +4776,7 @@ function bootstrap(): void {
         processSimEvents(events);
       }
 
-      noteTorchBurn(activeSession.view);
+      noteToolEnd(activeSession.view);
       lookWithArrows(frameDt);
 
       // Incremental dirty chunk meshing after explosions
@@ -5169,7 +5236,7 @@ function bootstrap(): void {
       // Box tool: the dragged box with its size, or the block the box would start at.
       // Re-aimed every frame, so moving the camera mid-drag moves the far corner too
       if (sessionRef.boxDragging && lastPointerClient) {
-        const ray = editorPointerRay(lastPointerClient.x, lastPointerClient.y);
+        const ray = pointerRay(lastPointerClient.x, lastPointerClient.y);
         if (ray) sessionRef.dragBox(ray.origin, ray.dir);
       }
       let boxRange = sessionRef.boxPreview;

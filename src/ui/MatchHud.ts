@@ -144,6 +144,8 @@ const SIDE_CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['H', 'Recenter'],
   ['P', 'Say (online)'],
   ['Esc', 'Menu'],
+  ['Pad RT / A', 'Fire / jump'],
+  ['Pad Y / Start', 'Weapons / menu'],
 ];
 
 const ropeLabel = (latches: number): string => `ROPE · ${latches} ${latches === 1 ? 'latch' : 'latches'} left`;

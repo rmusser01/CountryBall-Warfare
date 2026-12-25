@@ -3,6 +3,7 @@ import { ObjectLibrary } from './storage/ObjectLibrary';
 import type { MirrorKeep } from './sim/editor/MapMirror';
 import { lobbyPreviewKey, inferBoardSize } from './ui/lobbyPreview';
 import { aimKeys, mapSideViewKeys, clickToPlane, sideTeleportTarget } from './ui/sideControls';
+import { connectGamepad, type PadMode } from './ui/gamepad';
 import { createTurnAlert } from './ui/turnAlert';
 import { fastForwardFactor } from './ui/fastForward';
 import { spendDirectionKeys } from './ui/spentKeys';
@@ -5012,6 +5013,20 @@ function bootstrap(): void {
     };
   };
 
+  /** What the game controller's buttons mean right now; the editor is mouse and keyboard only. */
+  const padMode = (): PadMode | null => {
+    if (appMode === 'editor') return null;
+    const view = session?.view ?? null;
+    if (appMode !== 'match' || !view || paused || endOverlay.isOpen() || view.phase === 'MATCH_OVER') return 'menu';
+    if (matchHud.isArsenalDrawerOpen()) return 'menu';
+    return isAwaitingPick() || fortPlacement !== null ? 'pick' : 'play';
+  };
+  const pollGamepad = connectGamepad(
+    diorama.canvas,
+    padMode,
+    () => Boolean(session?.view.isCharging) && isHumanControlling(),
+  );
+
   // Fixed-timestep simulation + render loop
   const frame = (now: number): void => {
     requestAnimationFrame(frame);
@@ -5023,6 +5038,7 @@ function bootstrap(): void {
     lastFrameMs = now;
     const frameDt = Math.min(rawDt, MAX_FRAME_DT);
     elapsedTime += frameDt;
+    pollGamepad(frameDt);
 
     const activeSession = session;
     const view = activeSession?.view ?? null;

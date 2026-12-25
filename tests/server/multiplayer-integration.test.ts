@@ -1442,6 +1442,34 @@ describe('Authoritative Multiplayer Server Integration', () => {
     expect(p1Lobby.players.every((p) => p.connected && !p.ready)).toBe(true);
   });
 
+  it('limits how often one socket can start watching', async () => {
+    const srv = await startServer();
+    const [host, guest, nosy] = [await connectClient(srv.port), await connectClient(srv.port), await connectClient(srv.port)];
+    const next = (c: TestWsClient, type: ServerMessage['type']) => c.waitForNext((m) => m.type === type);
+    let pending = next(host, 'session_assigned');
+    host.send({ type: 'create_room', playerName: 'Host' });
+    const { roomCode } = (await pending) as Extract<ServerMessage, { type: 'session_assigned' }>;
+    pending = next(guest, 'session_assigned');
+    guest.send({ type: 'join_room', roomCode, playerName: 'Guest' });
+    await pending;
+    pending = next(guest, 'room_state');
+    guest.send({ type: 'set_ready', ready: true });
+    await pending;
+    pending = next(host, 'match_init');
+    host.send({ type: 'start_match' });
+    await pending;
+
+    let refused = '';
+    for (let i = 0; i < 12 && !refused; i++) {
+      pending = nosy.waitForNext((m) => m.type === 'session_assigned' || m.type === 'error');
+      nosy.send({ type: 'join_room', roomCode, playerName: 'Nosy', watch: true });
+      const answer = await pending;
+      if (answer.type === 'error') refused = answer.code;
+      else nosy.send({ type: 'leave_room' });
+    }
+    expect(refused).toBe('RATE_LIMITED');
+  });
+
   it('7. Caps, rate limits, ping/pong, invalid token, empty lobby eviction, and all-offline grace expiry cleanup', async () => {
     const srv = await startServer({
       maxRooms: 1,

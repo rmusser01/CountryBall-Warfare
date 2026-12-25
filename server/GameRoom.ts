@@ -159,7 +159,7 @@ export interface GameRoomOptions {
 }
 
 export type JoinRoomResult =
-  | { ok: true; playerId: string; replacedSocket: WebSocket | null }
+  | { ok: true; playerId: string; replacedSocket: WebSocket | null; watching?: boolean }
   | { ok: false; code: string; message: string };
 
 function createEmptyHumanInput(): HumanInputState {
@@ -263,6 +263,7 @@ export class GameRoom {
   private status: RoomStatus = 'LOBBY';
   private hostPlayerId = '';
   private nextJoinOrder = 1;
+  private readonly watcherTokens = new Set<string>();
   private closed = false;
 
   private configSummary: RoomConfigSummary = {
@@ -384,12 +385,26 @@ export class GameRoom {
       return { ok: false, code: 'ROOM_CLOSED', message: 'Room is closed.' };
     }
 
+    // a watcher has no team to take back: outside the lobby their token only starts them watching again
+    let returningWatcher = false;
+    let replacedSocket: WebSocket | null = null;
     if (reconnectToken !== undefined) {
-      return this.handleReconnect(ws, playerName, reconnectToken);
+      const held = [...this.players.values()].find((p) => tokensEqual(p.reconnectToken, reconnectToken));
+      returningWatcher = held ? held.watching === true && this.status !== 'LOBBY' : this.watcherTokens.has(reconnectToken);
+      if (!returningWatcher) return this.handleReconnect(ws, playerName, reconnectToken);
+      this.watcherTokens.delete(reconnectToken);
+      if (held) {
+        replacedSocket = held.socket !== ws ? held.socket : null;
+        this.players.delete(held.playerId);
+      }
+      watch = true;
     }
 
     if (this.status !== 'LOBBY') {
-      if (watch && this.status === 'PLAYING') return this.addWatcher(ws, playerName);
+      if (watch) {
+        const result = this.addWatcher(ws, playerName);
+        return result.ok ? { ...result, replacedSocket } : result;
+      }
       return {
         ok: false,
         code: 'MATCH_IN_PROGRESS',
@@ -397,13 +412,14 @@ export class GameRoom {
       };
     }
 
-    if ([...this.players.values()].filter((p) => !p.watching).length >= MAX_HUMAN_PLAYERS) {
+    const openSlot = this.teamSlots.find((s) => s.kind === 'human' && s.playerId === null);
+    const staysWatching = returningWatcher && !openSlot;
+    if (!staysWatching && [...this.players.values()].filter((p) => !p.watching).length >= MAX_HUMAN_PLAYERS) {
       return { ok: false, code: 'ROOM_FULL', message: 'Room is full.' };
     }
 
     const playerId = this.generatePlayerId();
     const token = this.generateReconnectToken();
-    const openSlot = this.teamSlots.find((s) => s.kind === 'human' && s.playerId === null);
     const assignedTeamIndex = openSlot ? openSlot.teamIndex : null;
 
     const player: RoomPlayer = {
@@ -419,6 +435,7 @@ export class GameRoom {
       graceTimer: null,
       cpuTakeover: false,
       pendingHumanReclaim: false,
+      watching: staysWatching,
     };
 
     this.players.set(playerId, player);
@@ -477,7 +494,7 @@ export class GameRoom {
     this.broadcastRoomState();
     this.sendMatchInitToPlayer(player, -1, this.buildRleTerrainInit(engine.grid));
     this.broadcastNotice(`${player.name} is watching`, 'info');
-    return { ok: true, playerId: player.playerId, replacedSocket: null };
+    return { ok: true, playerId: player.playerId, replacedSocket: null, watching: true };
   }
 
   private handleReconnect(
@@ -635,6 +652,7 @@ export class GameRoom {
     if (player.socket !== closingSocket) return;
 
     player.socket = null;
+    if (player.watching) return this.removeWatcher(player);
 
     if (this.status === 'LOBBY' || this.status === 'MATCH_OVER') {
       const name = player.name;
@@ -652,8 +670,6 @@ export class GameRoom {
       }
       return;
     }
-
-    if (player.watching) return this.removeWatcher(player);
 
     // PLAYING: unexpected drop enters grace period
     this.clearPlayerGraceTimer(player);
@@ -712,6 +728,9 @@ export class GameRoom {
   }
 
   private removeWatcher(player: RoomPlayer): void {
+    this.watcherTokens.add(player.reconnectToken);
+    // ponytail: the last 64 departed watchers can come back by token; more than that is churn
+    if (this.watcherTokens.size > 64) this.watcherTokens.delete(this.watcherTokens.values().next().value!);
     player.socket = null;
     player.connected = false;
     this.players.delete(player.playerId);
@@ -1415,8 +1434,12 @@ export class GameRoom {
     for (const p of this.players.values()) {
       if (p.connected && p.teamIndex !== null) {
         this.sendMatchInitToPlayer(p, p.teamIndex, terrainInit);
-      } else if (p.connected && p.watching && !this.engine.fog.enabled) {
-        this.sendMatchInitToPlayer(p, -1, terrainInit);
+      } else if (p.connected && p.watching) {
+        if (this.engine.fog.enabled) {
+          sendJson(p.socket, { type: 'notice', text: 'This match uses fog of war, so it can’t be watched.', level: 'warn' });
+        } else {
+          this.sendMatchInitToPlayer(p, -1, terrainInit);
+        }
       }
     }
 
@@ -1462,14 +1485,7 @@ export class GameRoom {
       }
     }
 
-    // watchers take whatever seats are open, in the order they arrived
-    for (const p of this.players.values()) {
-      const seat = p.watching ? this.teamSlots.find((s) => s.kind === 'human' && s.playerId === null) : undefined;
-      if (!seat) continue;
-      seat.playerId = p.playerId;
-      p.teamIndex = seat.teamIndex;
-      p.watching = false;
-    }
+    this.seatWatchers(); // in the order they arrived
 
     this.status = 'LOBBY';
     this.broadcastRoomState();
@@ -2037,7 +2053,22 @@ export class GameRoom {
     }
   }
 
+  private seatWatchers(): void {
+    for (const p of this.players.values()) {
+      const seat = p.watching ? this.teamSlots.find((s) => s.kind === 'human' && s.playerId === null) : undefined;
+      if (!seat) continue;
+      seat.playerId = p.playerId;
+      p.teamIndex = seat.teamIndex;
+      p.watching = false;
+    }
+  }
+
   private migrateHostIfNeeded(): void {
+    if (this.status === 'LOBBY' && this.getConnectedHumanCount() === 0) {
+      this.seatWatchers();
+      for (const p of this.players.values()) p.watching = false;
+    }
+
     const currentHost = this.players.get(this.hostPlayerId);
     if (currentHost && currentHost.connected) {
       return;

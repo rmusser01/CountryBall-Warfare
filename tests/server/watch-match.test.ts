@@ -43,7 +43,17 @@ function running(fogOfWar = false) {
     const result = room.joinPlayer(ws(socket), name, undefined, true);
     return { socket, result, id: result.ok ? result.playerId : '' };
   };
-  return { room, host, guest, hostId, guestId: joined.playerId, internal, step, watch };
+  const tokenOf = (socket: Socket) => (socket.of('session_assigned')[0] as { reconnectToken?: string }).reconnectToken!;
+  /** A second socket presenting that token, as a refresh or a dropped connection does. */
+  const comeBack = (token: string) => {
+    const socket = new Socket();
+    return { socket, result: room.joinPlayer(ws(socket), 'Nosy', token) };
+  };
+  const endMatch = () => {
+    internal.engine.phase = 'MATCH_OVER';
+    internal.stepSimulationOnce();
+  };
+  return { room, host, guest, hostId, guestId: joined.playerId, internal, step, watch, tokenOf, comeBack, endMatch };
 }
 
 describe('watching a match in progress', () => {
@@ -113,5 +123,62 @@ describe('watching a match in progress', () => {
     room.handleMessage(id, { type: 'set_ready', ready: true });
     room.handleMessage(hostId, { type: 'start_match' });
     expect(socket.of('match_init').at(-1)!.localTeamIndex).toBe(1);
+  });
+
+  it('a watcher who comes back with their token is only ever a watcher', () => {
+    const { room, watch, tokenOf, comeBack } = running();
+    const first = watch();
+    const again = comeBack(tokenOf(first.socket));
+    expect(again.result).toMatchObject({ ok: true, replacedSocket: first.socket });
+    expect(again.socket.of('match_init')[0].localTeamIndex).toBe(-1);
+    expect(room.getConnectedHumanCount()).toBe(2);
+  });
+
+  it('a watcher’s token shows nothing once the next match has fog', () => {
+    const { room, hostId, guestId, watch, tokenOf, comeBack, endMatch } = running();
+    const first = watch();
+    endMatch();
+    room.handleMessage(hostId, { type: 'rematch' });
+    room.handleMessage(hostId, { type: 'update_room_config', fogOfWar: true });
+    room.handleMessage(guestId, { type: 'set_ready', ready: true });
+    room.handleMessage(hostId, { type: 'start_match' });
+    // told why they are not seeing it
+    expect(first.socket.of('notice').at(-1)).toMatchObject({ text: expect.stringContaining('fog of war') });
+    const again = comeBack(tokenOf(first.socket));
+    expect(again.result).toMatchObject({ ok: false, code: 'WATCH_UNAVAILABLE' });
+    expect(again.socket.of('match_init')).toHaveLength(0);
+  });
+
+  it('lets a watcher whose connection dropped watch again', () => {
+    const { room, watch, tokenOf, comeBack } = running();
+    const first = watch();
+    room.handleSocketClose(first.id, ws(first.socket));
+    const again = comeBack(tokenOf(first.socket));
+    expect(again.result.ok).toBe(true);
+    expect(again.socket.of('match_init')[0].localTeamIndex).toBe(-1);
+  });
+
+  it('can be watched from the end screen too', () => {
+    const { watch, endMatch } = running();
+    endMatch();
+    const { result, socket } = watch();
+    expect(result.ok).toBe(true);
+    expect(socket.of('match_init')[0].localTeamIndex).toBe(-1);
+  });
+
+  it('hands the room to a watcher when every player has left the lobby', () => {
+    const { room, host, hostId, guestId, watch, endMatch } = running();
+    const { socket, id } = watch();
+    endMatch();
+    room.handleMessage(hostId, { type: 'rematch' });
+    room.handleMessage(guestId, { type: 'leave_room' });
+    room.handleMessage(hostId, { type: 'leave_room' });
+    expect(host.sent.length).toBeGreaterThan(0);
+    const me = socket.of('room_state').at(-1)!.players!;
+    expect(me).toEqual([expect.objectContaining({ name: 'Nosy', isHost: true })]);
+    expect(me[0].watching).toBeFalsy();
+    room.handleMessage(id, { type: 'update_room_config', turnSeconds: 20 });
+    expect((socket.of('room_state').at(-1) as { configSummary?: { turnSeconds: number } }).configSummary?.turnSeconds).toBe(20);
+    expect(room.getConnectedHumanCount()).toBe(1);
   });
 });

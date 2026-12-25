@@ -35,6 +35,7 @@ import {
   swapMirroredTeamIndex,
   validateCustomFortSlots,
 } from './FortSlotGraph';
+import { mirrorMarkers, mirrorVoxels, type MirrorKeep } from './MapMirror';
 import {
   applyBrushDab,
   BrushShape,
@@ -511,6 +512,35 @@ export class EditorSession {
     return changed;
   }
 
+  /** Whether the next click picks the half of the map to keep. */
+  mirrorPicking = false;
+
+  /** Copies the kept half of the map over the other as one undo step, or changes nothing and says why. */
+  mirrorMap(keep: MirrorKeep): { ok: true } | { ok: false; reason: string } {
+    this.cancelBox();
+    this.commitStroke();
+    const markers = mirrorMarkers({
+      keep,
+      sizeX: this.grid.sizeX,
+      spawns: this.spawns,
+      fortSlots: this.fortSlots,
+      nextSpawnId: () => `spawn_${this.spawnSeq++}`,
+    });
+    if (!markers.ok) return markers;
+
+    const before = EditorHistory.captureSnapshot(this);
+    mirrorVoxels(this.grid, keep);
+    this.spawns = markers.spawns;
+    this.fortSlots = markers.fortSlots;
+    this.fortBridgeSourceId = null;
+    this.mirrorPicking = false;
+    if (this.fortSlots.length > 0) this.syncFortSlotsToTerrain();
+    else this.fortSlotsVersion++;
+    this.history.pushSnapshot(before, EditorHistory.captureSnapshot(this));
+    this.dirty = true;
+    return { ok: true };
+  }
+
   /** The picked object, as turned and flipped so far. */
   stampShape: EditorObject | null = null;
   private capture = false;
@@ -586,6 +616,7 @@ export class EditorSession {
   setTool(nextTool: EditorToolId): void {
     if (this._tool === nextTool) return;
     this.cancelCapture();
+    this.mirrorPicking = false;
     if (this._tool === 'fort_bridge' && nextTool !== 'fort_bridge') {
       this.fortBridgeSourceId = null;
     }

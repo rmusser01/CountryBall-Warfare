@@ -1,5 +1,5 @@
 import { clientLibraryApiBase, toLibraryId, type LibraryItem } from '../net/LibraryApi';
-import { parseCustomMapJson, type CustomMapData } from '../sim/editor/CustomMapFormat';
+import { mapSizeError, parseCustomMapJson, type CustomMapData } from '../sim/editor/CustomMapFormat';
 import {
   generateMapId,
   resolveFortTeamCount,
@@ -168,6 +168,8 @@ export class MapLibrary {
 
   async saveMap(map: CustomMapData): Promise<{ ok: true; meta: CustomMapMeta } | Fail> {
     if (!this.isOnline || this.isReadOnly) return this.local.saveMap(map);
+    const tooLarge = mapSizeError(JSON.stringify(map));
+    if (tooLarge) return { ok: false, error: tooLarge };
     const id = toLibraryId(map.id) || generateMapId();
     const res = await this.put(id, map);
     if (!res.ok) return res;

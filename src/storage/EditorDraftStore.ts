@@ -29,7 +29,8 @@ export class EditorDraftStore {
     try {
       const raw = this.storage.getItem(EDITOR_DRAFT_KEY);
       if (raw === null) return null;
-      const parsed = parseCustomMapJson(raw);
+      // No size limit: unsaved work that Save refuses as too large must still come back.
+      const parsed = parseCustomMapJson(raw, Infinity);
       if (parsed.ok) return { map: parsed.map, grid: parsed.grid };
     } catch {
       /* fall through to clear */

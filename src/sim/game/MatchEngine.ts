@@ -1144,6 +1144,17 @@ export class MatchEngine implements MatchView {
     this.resolveIdleTimer = 0;
   }
 
+  /**
+   * The turn ends without an attack: no retreat and no turret shot. A ball still in the air lands first,
+   * so its fall counts in this turn.
+   */
+  private endTurnIdle(active: UnitState | null): void {
+    this.retreatTaken = true;
+    this.turnSkippedThisTurn = true;
+    if (active?.alive && !active.grounded) this.enterResolving();
+    else this.enterTurnEnd();
+  }
+
   private enterTurnEnd(): void {
     this.phase = 'TURN_END';
     this.lastWeaponByTeam.set(this.activeTeamIndex, this.selectedWeapon);
@@ -1285,11 +1296,10 @@ export class MatchEngine implements MatchView {
     ) {
       return;
     }
-    this.turnSkippedThisTurn = true;
     this.cancelCharge();
     this.activeTool = null;
     this.shotgunPendingSecondShot = false;
-    this.enterTurnEnd();
+    this.endTurnIdle(this.getActiveUnit());
   }
 
   cancelCharge(): void {
@@ -2138,7 +2148,7 @@ export class MatchEngine implements MatchView {
         this.shotgunPendingSecondShot = false;
         const shellFired = this.shotgunShotsLeft < WEAPONS.shotgun.shotsPerTurn;
         if (shellFired && this.config.retreatSeconds) this.enterResolving();
-        else this.enterTurnEnd();
+        else this.endTurnIdle(active);
       }
       return;
     }
@@ -2389,7 +2399,7 @@ export class MatchEngine implements MatchView {
           pos: { ...active.pos },
         });
         this.emitQuip(active, 'fire');
-        this.enterTurnEnd();
+        this.endTurnIdle(active);
         break;
       case 'low_gravity':
         if (this.lowGravityUsedThisTurn) break;
@@ -2731,7 +2741,7 @@ export class MatchEngine implements MatchView {
     if (this.turnTimer <= 0) {
       this.activeTool = null;
       this.parachuteUsedThisTurn = true;
-      this.enterResolving();
+      this.endTurnIdle(active);
     }
   }
 
@@ -3246,11 +3256,7 @@ export class MatchEngine implements MatchView {
 
     if (this.turnTimer <= 0) {
       this.activeTool = null;
-      if (!active.grounded) {
-        this.enterResolving();
-      } else {
-        this.enterTurnEnd();
-      }
+      this.endTurnIdle(active);
     }
   }
 

@@ -363,8 +363,17 @@ export function stepUnitMovement(
     const targetVx = (moveDir.x / moveMag) * MOVE_SPEED;
     const targetVz = (moveDir.z / moveMag) * MOVE_SPEED;
     const airBlend = Math.min(1, 3 * dt);
+    const before = Math.hypot(unit.vel.x, unit.vel.z);
+    const along = unit.vel.x * moveDir.x + unit.vel.z * moveDir.z;
     unit.vel.x += (targetVx - unit.vel.x) * airBlend;
     unit.vel.z += (targetVz - unit.vel.z) * airBlend;
+    // Keys steer a ball flying faster than they can push but never brake it, unless held against the flight.
+    // The epsilon keeps a walking-speed jump out of this despite float rounding.
+    if (before > MOVE_SPEED + 1e-6 && along >= 0) {
+      const keep = before / Math.hypot(unit.vel.x, unit.vel.z);
+      unit.vel.x *= keep;
+      unit.vel.z *= keep;
+    }
   }
 
   // Jump

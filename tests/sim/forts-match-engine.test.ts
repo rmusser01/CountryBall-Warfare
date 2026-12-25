@@ -890,6 +890,30 @@ describe('MatchEngine — Forts Mode Integration', () => {
     expect(events.some((e) => e.type === 'FORT_TURRET_FIRE')).toBe(true);
   });
 
+  it.each(['jump', 'jetpack'])(
+    'a turret does not fire at a ball that ran out of time in the air: %s',
+    (how) => {
+      const { engine, active0 } = setupTurretAmbush();
+      if (how === 'jump') {
+        engine.step({ ...IDLE_INPUT, jump: true }, FIXED_DT);
+      } else {
+        engine.teams[0].ammo.jetpack = 1;
+        engine.selectWeapon('jetpack');
+        engine.step({ ...IDLE_INPUT, fireHeld: true }, FIXED_DT);
+        expect(engine.activeTool?.kind).toBe('jetpack');
+        active0.pos.y += 3;
+        active0.grounded = false;
+        active0.settled = false;
+      }
+      expect(active0.grounded).toBe(false);
+      engine.drainEvents();
+      engine.turnTimer = FIXED_DT;
+      const events = stepUntil(engine, () => engine.phase === 'ACTING' && engine.activeTeamIndex === 1, 15);
+      expect(engine.activeTeamIndex).toBe(1);
+      expect(events.some((e) => e.type === 'FORT_TURRET_FIRE')).toBe(false);
+    },
+  );
+
   it('fires real Turret overwatch shell with isTurretShell and ownerTeamIndex during RESOLVING and credits totalDamageByTeam', () => {
     const { engine, active0 } = setupTurretAmbush();
 

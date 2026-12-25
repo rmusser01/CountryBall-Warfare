@@ -6,6 +6,8 @@ import { findSpawnPoints } from '../../src/sim/voxel/SpawnValidator';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 
 const WATER = 6;
+/** Far enough that one bazooka blast (about 7 blocks' reach) cannot hit two balls. */
+const BLAST_APART = 10;
 
 /** Flat ground 12 high on x0..x1 × z0..z1, sea everywhere else. */
 function island(x0: number, x1: number, z0: number, z1: number): VoxelGrid {
@@ -40,7 +42,17 @@ describe('ball starting spots and water', () => {
     const pts = findSpawnPoints(grid, 8, WATER, createRng('room'), undefined, true);
     expect(pts).toHaveLength(8);
     for (const p of pts) expect(fromWater(grid, WATER, p)).toBeGreaterThanOrEqual(10);
-    expect(Math.min(...gaps(pts))).toBeGreaterThanOrEqual(8);
+    expect(Math.min(...gaps(pts))).toBeGreaterThanOrEqual(BLAST_APART);
+  });
+
+  it('uses other land rather than bunching balls within one blast on the broad island', () => {
+    const grid = island(16, 45, 16, 45);
+    for (let z = 8; z <= 87; z++) {
+      for (let x = 68; x <= 75; x++) for (let y = 0; y < 12; y++) grid.set(x, y, z, VoxelMaterial.ROCK); // too thin to stand back
+    }
+    const pts = findSpawnPoints(grid, 8, WATER, createRng('two-islands'), undefined, true);
+    expect(pts).toHaveLength(8);
+    expect(Math.min(...gaps(pts))).toBeGreaterThanOrEqual(BLAST_APART);
   });
 
   it('goes nearer the water rather than crowding a small middle', () => {

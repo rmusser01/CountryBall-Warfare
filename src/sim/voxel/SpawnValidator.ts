@@ -142,8 +142,8 @@ export function standingSpots(grid: VoxelGrid, waterLevel: number): Vec3[] {
 
 /** How far in from the sea a ball would rather start: a hit throws it about 6-13 blocks. */
 const INLAND_TIERS = [10, 6];
-/** Balls move nearer the water rather than start closer together than this. */
-const INLAND_GAP = 8;
+/** Balls move nearer the water rather than start closer than this, where one blast would hit two. */
+const INLAND_GAP = 10;
 
 /** Per column, how many blocks (square rings) to the nearest one with no ground above the water, up to `max`. */
 function blocksFromWater(grid: VoxelGrid, waterLevel: number, max: number): Uint8Array {

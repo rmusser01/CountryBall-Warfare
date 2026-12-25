@@ -626,18 +626,28 @@ export class MatchEngine implements MatchView {
         }
       }
     } else if (isSideMode) {
-      // The strip is always built here; any passed grid is ignored.
       this.countryOwnerMask = null;
-      this.waterLevel = mapPreset.initialWaterLevel;
-      this.stripStyle = resolveStripStyle(config.stripStyle, config.seed);
-      this.grid = new VoxelGrid(mapPreset.sizeX, mapPreset.sizeY, mapPreset.sizeZ, { strip: true });
-      generateStrip(this.grid, {
-        seed: config.seed,
-        style: this.stripStyle,
-        biome: config.biome,
-        waterLevel: this.waterLevel,
-        ropeAnchors: config.ropeAnchors,
-      });
+      if (existingGrid?.strip) {
+        // A saved side view map
+        this.grid = existingGrid;
+        this.waterLevel =
+          config.customWaterLevel !== undefined && Number.isFinite(config.customWaterLevel)
+            ? clamp(config.customWaterLevel, CUSTOM_WATER_MIN, CUSTOM_WATER_MAX)
+            : mapPreset.initialWaterLevel;
+      } else {
+        // Built here; a passed 3D grid is ignored, and its pins with it
+        if (existingGrid) honorCustomSpawns = false;
+        this.waterLevel = mapPreset.initialWaterLevel;
+        this.stripStyle = resolveStripStyle(config.stripStyle, config.seed);
+        this.grid = new VoxelGrid(mapPreset.sizeX, mapPreset.sizeY, mapPreset.sizeZ, { strip: true });
+        generateStrip(this.grid, {
+          seed: config.seed,
+          style: this.stripStyle,
+          biome: config.biome,
+          waterLevel: this.waterLevel,
+          ropeAnchors: config.ropeAnchors,
+        });
+      }
     } else {
       this.waterLevel =
         config.customWaterLevel !== undefined && Number.isFinite(config.customWaterLevel)
@@ -771,7 +781,7 @@ export class MatchEngine implements MatchView {
       }
     }
 
-    return { x: gx + 0.5, y: gy, z: gz + 0.5 };
+    return { x: gx + 0.5, y: gy, z: this.grid.strip ? this.grid.planeZ : gz + 0.5 };
   }
 
   private spawnInitialUnits(

@@ -2087,6 +2087,7 @@ export class EditorSession {
       teamCount,
     );
     this.grid.rawData().set(arena.grid.rawData());
+    this.grid.structureColumns = arena.grid.structureColumns;
     this.grid.markAllDirty();
 
     this.waterLevel = clamp(arena.waterLevel, CUSTOM_WATER_MIN, CUSTOM_WATER_MAX);

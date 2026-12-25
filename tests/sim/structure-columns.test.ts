@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { EditorSession } from '../../src/sim/editor/EditorSession';
 import { VoxelMaterial } from '../../src/sim/game/Types';
+import { generateFortArena } from '../../src/sim/voxel/FortMapGenerator';
 import { findSpawnPoints } from '../../src/sim/voxel/SpawnValidator';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 import { createRng } from '../../src/sim/voxel/Prng';
@@ -44,5 +45,25 @@ describe('structure columns', () => {
     mark(s.grid, 3);
     s.applyBlankOceanTemplate();
     expect(s.grid.structureColumns).toBeNull();
+  });
+
+  it('follow the map through undo and redo', () => {
+    const s = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'ocean' });
+    mark(s.grid, 3);
+    const marks = s.grid.structureColumns!.slice();
+    s.applyFlatIslandTemplate();
+    s.undo();
+    expect(s.grid.structureColumns).toEqual(marks);
+    s.redo();
+    expect(s.grid.structureColumns).toBeNull();
+  });
+
+  it('a Fort starter brings its own', () => {
+    const s = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'ocean' });
+    mark(s.grid, 3);
+    s.loadFortTemplate('twin_citadels', 2, 'f1');
+    expect(s.grid.structureColumns).toEqual(
+      generateFortArena('f1', 'twin_citadels', 'temperate', 'small', 2).grid.structureColumns,
+    );
   });
 });

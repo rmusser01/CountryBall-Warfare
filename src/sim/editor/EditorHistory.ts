@@ -9,6 +9,7 @@ export interface EditorSnapshot {
   waterLevel: number;
   biome: BiomeId;
   mapSize: MapSizeId;
+  structureColumns: Uint8Array | null;
 }
 
 export interface EditorHistoryState {
@@ -124,6 +125,7 @@ function applySnapshot(
 
   raw.set(decoded);
   raw.fill(VoxelMaterial.BEDROCK, 0, nextGrid.sizeX * nextGrid.sizeZ);
+  nextGrid.structureColumns = target.structureColumns?.slice() ?? null;
   nextGrid.markAllDirty();
   state.grid = nextGrid;
   state.mapSize = target.mapSize;
@@ -192,6 +194,7 @@ export class EditorHistory {
   static captureSnapshot(state: EditorHistoryState): EditorSnapshot {
     return {
       voxelsRle: encodeVoxelsRle(state.grid.rawData()),
+      structureColumns: state.grid.structureColumns?.slice() ?? null,
       spawns: cloneSpawns(state.spawns),
       fortSlots: cloneFortSlots(state.fortSlots),
       waterLevel: state.waterLevel,
@@ -260,6 +263,7 @@ export class EditorHistory {
         waterLevel: before.waterLevel,
         biome: before.biome,
         mapSize: before.mapSize,
+        structureColumns: before.structureColumns,
       },
       after: {
         voxelsRle: after.voxelsRle,
@@ -268,6 +272,7 @@ export class EditorHistory {
         waterLevel: after.waterLevel,
         biome: after.biome,
         mapSize: after.mapSize,
+        structureColumns: after.structureColumns,
       },
     });
   }

@@ -350,12 +350,13 @@ export class OnlineMatchSession implements ActiveMatchSession {
     const reel = clamp(input.reel ?? 0, -1, 1);
     const backflip = Boolean(input.backflip);
 
+    const tool = this.remoteView.activeTool;
     if (
       !isSmgBurst &&
       !isDrill &&
       !this.remoteView.isCharging &&
-      // Swinging doesn't turn the aim, so the server has none to show.
-      this.remoteView.activeTool?.kind !== 'rope' &&
+      // Swinging doesn't turn the aim, so the server has none to show. Walking with the rope on does.
+      !(tool?.kind === 'rope' && !tool.standing) &&
       Math.hypot(moveX, moveZ) > 0.1 &&
       !this.aimDirty
     ) {

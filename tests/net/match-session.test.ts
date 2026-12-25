@@ -347,7 +347,7 @@ describe('MatchSession rope and backflip', () => {
     session.dispose();
   });
 
-  function online(tool: { kind: 'rope' } | null = null) {
+  function online(tool: { kind: 'rope'; standing: boolean } | null = null) {
     const sent: Extract<ClientMessage, { type: 'input' }>[] = [];
     const view = {
       phase: 'ACTING',
@@ -387,11 +387,17 @@ describe('MatchSession rope and backflip', () => {
   });
 
   it('online, moving keeps the local aim while the rope is out', () => {
-    const roped = online({ kind: 'rope' });
+    const roped = online({ kind: 'rope', standing: false });
     roped.session.step(DT, { ...still, moveX: 1 });
     expect(roped.view.clearLocalAimOverride).not.toHaveBeenCalled();
     const free = online();
     free.session.step(DT, { ...still, moveX: 1 });
     expect(free.view.clearLocalAimOverride).toHaveBeenCalled();
+  });
+
+  it('online, walking with the rope attached drops the local aim: the server turns the ball', () => {
+    const walking = online({ kind: 'rope', standing: true });
+    walking.session.step(DT, { ...still, moveX: 1 });
+    expect(walking.view.clearLocalAimOverride).toHaveBeenCalled();
   });
 });

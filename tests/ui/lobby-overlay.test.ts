@@ -1484,7 +1484,7 @@ describe('LobbyOverlay', () => {
       lobby.dispose();
     });
 
-    it('offers Side View with strip styles: host patches mode and style, hides Forts/preset/custom fields; guests see a read-only summary', () => {
+    it('offers Side View with strip styles: host patches mode and style, hides Forts/preset fields; guests see a read-only summary', () => {
       const parent = new FakeElement('div');
       const cbs = makeCallbacks();
       const lobby = new LobbyOverlay(parent as unknown as HTMLElement, cbs);
@@ -1503,7 +1503,6 @@ describe('LobbyOverlay', () => {
       lobby.syncRoomState(sideRoom, 'p1');
       expect(parent.find((el) => el.dataset.preset === 'shattered_archipelago')).toBeUndefined();
       expect(parent.find((el) => el.dataset.fortTemplate === 'twin_citadels')).toBeUndefined();
-      expect(parent.find((el) => el.classList.contains('setup-custom-maps'))).toBeUndefined();
       expect(parent.find((el) => el.dataset.stripStyle === 'cavern')!.classList.contains('active')).toBe(true);
       parent.find((el) => el.dataset.stripStyle === 'spires')!.click();
       expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({ stripStyle: 'spires' });
@@ -1514,6 +1513,28 @@ describe('LobbyOverlay', () => {
       expect(rows.find((r) => r.textContent.includes('Game Mode'))?.textContent).toContain('Side View');
       expect(rows.find((r) => r.textContent.includes('Strip Style'))?.textContent).toContain('Cavern');
 
+      lobby.dispose();
+    });
+
+    it('offers a host only the maps that fit the mode: side view maps in Side View', () => {
+      const parent = new FakeElement('div');
+      const lobby = new LobbyOverlay(parent as unknown as HTMLElement, makeCallbacks());
+      lobby.show();
+      const base = { biome: 'temperate' as const, waterLevel: 6, spawnCount: 4, updatedAt: 1, mapSize: 'small' as const };
+      lobby.setCustomMaps([
+        { ...base, id: 'flat', name: 'Island' },
+        { ...base, id: 'strip', name: 'Strip', view: 'side' },
+      ]);
+      const chips = () => parent.findAll((el) => el.dataset.customMapId !== undefined).map((el) => el.dataset.customMapId);
+      const generated = () => parent.find((el) => el.dataset.customMap === 'procedural')!.textContent;
+
+      lobby.syncRoomState(makeRoomState(), 'p1');
+      expect([chips(), generated()]).toEqual([['flat'], 'Procedural']);
+
+      const sideRoom = makeRoomState({ configSummary: { ...makeRoomState().configSummary, gameMode: 'side' } });
+      lobby.syncRoomState(sideRoom, 'p1');
+      expect([chips(), generated()]).toEqual([['strip'], 'Generated strip']);
+      expect(parent.find((el) => el.dataset.customMapId === 'strip')!.title).toContain('Small (192)');
       lobby.dispose();
     });
 

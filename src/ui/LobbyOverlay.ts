@@ -19,7 +19,6 @@ import {
   VICTORY_LABELS,
 } from './teamIdentityLabels';
 import {
-  MAP_SIZE_PRESETS,
   getBoardPreset,
   type BiomeId,
   type CpuDifficulty,
@@ -41,7 +40,7 @@ import {
   isCountryMapId,
   resolveCountryMap,
 } from '../sim/voxel/CountryShapes';
-import type { CustomMapMeta } from '../storage/CustomMapStore';
+import { mapFitsMode, type CustomMapMeta } from '../storage/CustomMapStore';
 import { loadPlayerName, savePlayerName } from '../storage/PlayerName';
 import type { CountryEntry } from '../storage/CountryLibrary';
 import type { LibraryItem } from '../net/LibraryApi';
@@ -1111,7 +1110,7 @@ export class LobbyOverlay {
     procBtn.type = 'button';
     procBtn.className = 'pill-btn custom-map-procedural-btn';
     procBtn.dataset.customMap = 'procedural';
-    procBtn.textContent = 'Procedural';
+    procBtn.textContent = isSide ? 'Generated strip' : 'Procedural';
     procBtn.classList.toggle('active', !isCustom);
     procBtn.addEventListener('click', (e) => {
       blurTarget(e);
@@ -1120,7 +1119,7 @@ export class LobbyOverlay {
     });
     mapsList.appendChild(procBtn);
 
-    for (const map of this.customMaps) {
+    for (const map of this.customMaps.filter((m) => mapFitsMode(m, cfg.gameMode))) {
       const isSelected =
         room.customMapSummary !== null &&
         room.customMapSummary.name === map.name &&
@@ -1132,7 +1131,8 @@ export class LobbyOverlay {
       mapBtn.className = 'pill-btn lobby-custom-map-btn';
       mapBtn.classList.toggle('active', isSelected);
       mapBtn.dataset.customMapId = map.id;
-      mapBtn.title = `${map.name} (${MAP_SIZE_PRESETS[map.mapSize].label} · ${formatBiomeLabel(map.biome)})`;
+      mapBtn.title = `${map.name} (${getBoardPreset(map.view, map.mapSize).label} · ${formatBiomeLabel(map.biome)})`;
+      if (map.view === 'side') mapBtn.title += ' · Side View';
 
       const nameSpan = document.createElement('span');
       nameSpan.className = 'custom-map-name';
@@ -1179,7 +1179,7 @@ export class LobbyOverlay {
       badge.className = 'lobby-custom-map-badge';
       badge.setAttribute('data-testid', 'lobby-custom-map-badge');
       const labelSpan = document.createElement('span');
-      labelSpan.textContent = `Custom Map: ${room.customMapSummary.name} (${MAP_SIZE_PRESETS[room.customMapSummary.mapSize].label} · ${formatBiomeLabel(room.customMapSummary.biome)})`;
+      labelSpan.textContent = `Custom Map: ${room.customMapSummary.name} (${getBoardPreset(room.customMapSummary.view, room.customMapSummary.mapSize).label} · ${formatBiomeLabel(room.customMapSummary.biome)})`;
       badge.appendChild(labelSpan);
       if (customFortCount >= 2) {
         const fortsBadge = document.createElement('span');
@@ -1190,8 +1190,7 @@ export class LobbyOverlay {
       customField.appendChild(badge);
     }
 
-    // The server refuses custom maps in Side View
-    if (!isSide) section.appendChild(customField);
+    section.appendChild(customField);
 
     // Procedural fields
     const procFields = document.createElement('div');
@@ -1702,7 +1701,7 @@ export class LobbyOverlay {
       mapBadge.className = 'lobby-custom-map-badge';
       mapBadge.setAttribute('data-testid', 'lobby-custom-map-badge');
       const labelSpan = document.createElement('span');
-      labelSpan.textContent = `Custom Map: ${map.name} (${MAP_SIZE_PRESETS[map.mapSize].label} · ${formatBiomeLabel(map.biome)})`;
+      labelSpan.textContent = `Custom Map: ${map.name} (${getBoardPreset(map.view, map.mapSize).label} · ${formatBiomeLabel(map.biome)})`;
       mapBadge.appendChild(labelSpan);
       if ((map.fortTeamCount ?? 0) >= 2) {
         const fortsBadge = document.createElement('span');
@@ -1786,7 +1785,7 @@ export class LobbyOverlay {
 
     const rows: Array<[string, string]> = room.customMapSummary
       ? [
-          ['Map Size', MAP_SIZE_PRESETS[room.customMapSummary.mapSize].label],
+          ['Map Size', getBoardPreset(room.customMapSummary.view, room.customMapSummary.mapSize).label],
           ['Biome', formatBiomeLabel(room.customMapSummary.biome)],
         ]
       : [

@@ -14,9 +14,11 @@ import {
   VoxelMaterial,
 } from '../game/Types';
 import { measurePadSupport } from '../game/FortBlueprints';
+import { createRng } from '../voxel/Prng';
 import { resolveCountryMap } from '../voxel/CountryShapes';
 import { generateFortArena } from '../voxel/FortMapGenerator';
 import { generateIsland } from '../voxel/IslandGenerator';
+import { findSpawnPoints } from '../voxel/SpawnValidator';
 import { generateStrip, resolveStripStyle, STRIP_SEA_MARGIN } from '../voxel/StripGenerator';
 import { VoxelGrid } from '../voxel/VoxelGrid';
 import {
@@ -1267,6 +1269,10 @@ export class EditorSession {
     if (minSpawns <= 0) return true;
     if (this.getValidSpawnCount() >= minSpawns) {
       return true;
+    }
+    // A side view map's floors can lie under roofs: ask the search the match itself uses
+    if (this.grid.strip) {
+      return findSpawnPoints(this.grid, minSpawns, this.waterLevel, createRng('playable')).length >= minSpawns;
     }
 
     const margin = Math.max(8, Math.round(this.grid.sizeX * 0.065));

@@ -287,7 +287,7 @@ describe('UI Overlays (Task 10)', () => {
         modeBtn('side').click();
         expect(field('Terrain').style.display).toBe('none');
         expect(field('Fort Template').style.display).toBe('none');
-        expect(parent.find((el) => el.classList.contains('setup-custom-maps'))!.style.display).toBe('none');
+        expect(parent.find((el) => el.classList.contains('setup-custom-maps'))!.style.display).not.toBe('none');
         expect(field('Map Size').style.display).not.toBe('none');
         modeBtn('classic').click();
         expect(field('Terrain').style.display).not.toBe('none');
@@ -379,6 +379,41 @@ describe('UI Overlays (Task 10)', () => {
         modeBtn('side').click();
         expect(onSelectCustomMap).toHaveBeenLastCalledWith(null);
         setup.setCustomMaps([], null);
+        expect(setup.getCurrentConfig().customMapId).toBeUndefined();
+      });
+
+      const meta = { biome: 'alpine' as const, waterLevel: 6, spawnCount: 4, updatedAt: 1, mapSize: 'small' as const };
+      const both = [
+        { ...meta, id: 'flat', name: 'Island' },
+        { ...meta, id: 'strip', name: 'Strip', view: 'side' as const },
+      ];
+
+      it('lists only the maps that fit the mode, and drops a picked one that no longer does', () => {
+        const onSelectCustomMap = vi.fn();
+        const { parent, setup, modeBtn } = mk({ onSelectCustomMap });
+        const chips = () => parent.findAll((el) => el.dataset.customMapId !== undefined).map((el) => el.dataset.customMapId);
+        const generated = () => parent.find((el) => el.dataset.customMap === 'procedural')!.textContent;
+        setup.setCustomMaps(both, null);
+        expect([chips(), generated()]).toEqual([['flat'], 'Procedural Island']);
+
+        modeBtn('side').click();
+        expect([chips(), generated()]).toEqual([['strip'], 'Generated strip']);
+        parent.find((el) => el.dataset.customMapId === 'strip')!.click();
+        expect(onSelectCustomMap).toHaveBeenLastCalledWith('strip');
+        const config = setup.getCurrentConfig();
+        expect([config.gameMode, config.customMapId, config.mapSize]).toEqual(['side', 'strip', 'small']);
+
+        modeBtn('forts').click();
+        expect(onSelectCustomMap).toHaveBeenLastCalledWith(null);
+        expect([setup.getCurrentConfig().customMapId, chips()]).toEqual([undefined, ['flat']]);
+      });
+
+      it('does not keep a selection handed to it for the wrong mode', () => {
+        const { setup, modeBtn } = mk();
+        setup.setCustomMaps(both, 'strip');
+        expect(setup.getCurrentConfig().customMapId).toBeUndefined();
+        modeBtn('side').click();
+        setup.setCustomMaps(both, 'flat');
         expect(setup.getCurrentConfig().customMapId).toBeUndefined();
       });
 

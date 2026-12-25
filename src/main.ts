@@ -82,7 +82,7 @@ import { generateFortArena } from './sim/voxel/FortMapGenerator';
 import { generateStrip, resolveStripStyle } from './sim/voxel/StripGenerator';
 import { generateIsland } from './sim/voxel/IslandGenerator';
 import { hasRoofOverhead, VoxelGrid } from './sim/voxel/VoxelGrid';
-import { CustomMapStore, generateMapId, slugifyMapName } from './storage/CustomMapStore';
+import { CustomMapStore, generateMapId, mapFitsMode, slugifyMapName } from './storage/CustomMapStore';
 import { MapLibrary } from './storage/MapLibrary';
 import { TeamLibrary } from './storage/TeamLibrary';
 import { CountryLibrary } from './storage/CountryLibrary';
@@ -959,7 +959,11 @@ function bootstrap(): void {
     ) {
       const mapSize = activeCustomMapSize ?? params.mapSize;
       const biome = activeCustomBiome ?? params.biome;
-      const customPreset = ensureBoardSize(mapSize, activeCustomWaterLevel);
+      const customPreset = ensureBoardSize(
+        mapSize,
+        activeCustomWaterLevel,
+        activeCustomGridTemplate.strip ? 'side' : undefined,
+      );
       const waterLevel = activeCustomWaterLevel ?? customPreset.initialWaterLevel;
       const clonedPreview =
         params.gameMode === 'forts' && activeCustomFortSlots && activeCustomFortSlots.length > 0
@@ -1034,8 +1038,9 @@ function bootstrap(): void {
     const maps = mapLibrary.listMaps();
     const validSelected =
       selectedId !== null && maps.some((m) => m.id === selectedId) ? selectedId : null;
-    selectedSetupCustomMapId = validSelected;
     setupOverlay.setCustomMaps(maps, validSelected);
+    // The overlay refuses a map that does not fit its mode: take its word for what is picked
+    selectedSetupCustomMapId = setupOverlay.getCurrentConfig().customMapId ?? null;
   };
 
   const loadSetupCustomMapPreview = (mapId: string): boolean => {
@@ -1088,7 +1093,13 @@ function bootstrap(): void {
       if (sel !== null && sel === selectedBefore) {
         const now = mapLibrary.listMaps().find((m) => m.id === sel);
         if (!now || now.updatedAt !== updatedBefore) {
-          loadSetupCustomMapPreview(sel);
+          refreshSetupCustomMaps(sel); // it may be gone, or now be the other kind of map
+          if (selectedSetupCustomMapId !== null) {
+            loadSetupCustomMapPreview(sel);
+          } else {
+            clearCustomMapMatchTemplate();
+            buildPreviewIsland(setupOverlay.getPreviewParams());
+          }
           return;
         }
       }
@@ -2043,7 +2054,8 @@ function bootstrap(): void {
         loaded.ok &&
         loaded.map.name === custom.name &&
         loaded.map.biome === custom.biome &&
-        loaded.map.mapSize === custom.mapSize
+        loaded.map.mapSize === custom.mapSize &&
+        loaded.map.view === custom.view
       ) {
         const lobbyPreviewGrid =
           room.configSummary.gameMode === 'forts' &&
@@ -2058,7 +2070,7 @@ function bootstrap(): void {
             : loaded.grid.clone();
         previewGrid = lobbyPreviewGrid;
         previewGridDirty = true;
-        ensureBoardSize(loaded.map.mapSize, loaded.map.waterLevel);
+        ensureBoardSize(loaded.map.mapSize, loaded.map.waterLevel, loaded.map.view);
         diorama.mesher.setBiome(loaded.map.biome);
         lobbyPreviewGrid.markAllDirty();
         diorama.mesher.syncDirtyChunks(lobbyPreviewGrid);
@@ -2079,9 +2091,10 @@ function bootstrap(): void {
       biome: custom.biome,
       mapSize: custom.mapSize,
       seed: room.configSummary.seed,
-      gameMode: 'classic',
+      gameMode: custom.view ?? 'classic',
       fortTemplate: room.configSummary.fortTemplate,
       teamCount: room.teamSlots.length,
+      ...(custom.view === 'side' ? { stripStyle: room.configSummary.stripStyle } : {}),
       ...(room.configSummary.countryMap ? { countryMap: room.configSummary.countryMap } : {}),
       ...(fallbackResolved ? { resolvedCountryMap: fallbackResolved } : {}),
     });
@@ -2886,9 +2899,9 @@ function bootstrap(): void {
       returnToEditorAfterMatch = false;
       setHiddenCustomFlags([]);
       config.customNations = countryLibrary.customNationsFor(config.teams.flatMap((t) => t.nations));
-      // Side View is a strip map: a custom map picked in Custom Match must not win.
-      const targetCustomId =
-        config.gameMode === 'side' ? null : (selectedSetupCustomMapId ?? config.customMapId ?? null);
+      // The config is the word on it: the quick Side View button strips the map picked in Custom
+      // Match, and the overlay only ever names a map that fits its mode.
+      const targetCustomId = config.customMapId ?? null;
       if (targetCustomId !== null) {
         if (!activeCustomGridTemplate || activeCustomMapId !== targetCustomId) {
           if (!loadSetupCustomMapPreview(targetCustomId)) {
@@ -3009,11 +3022,15 @@ function bootstrap(): void {
         setupOverlay.showCustomMapNotice(imported.error, true);
         return;
       }
+      const fits = mapFitsMode(imported.meta, setupOverlay.getPreviewParams().gameMode);
       if (appMode === 'setup') {
-        refreshSetupCustomMaps(imported.meta.id);
-        loadSetupCustomMapPreview(imported.meta.id);
+        refreshSetupCustomMaps(fits ? imported.meta.id : selectedSetupCustomMapId);
+        if (fits) loadSetupCustomMapPreview(imported.meta.id);
       }
-      setupOverlay.showCustomMapNotice(`Imported "${imported.meta.name}"!`);
+      const where = imported.meta.view === 'side' ? 'Side View' : 'the 3D modes';
+      setupOverlay.showCustomMapNotice(
+        `Imported "${imported.meta.name}"!${fits ? '' : ` It is listed under ${where}.`}`,
+      );
     },
   });
 

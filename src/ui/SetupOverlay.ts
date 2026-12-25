@@ -7,7 +7,6 @@ import {
   DEFAULT_ISLAND_PRESET,
   GRAVE_STYLES,
   LOSER_SOUNDS,
-  MAP_SIZE_PRESETS,
   getBoardPreset,
   TEAM_COLORS,
   VICTORY_SOUNDS,
@@ -31,7 +30,7 @@ import {
   type VictorySoundId,
 } from '../sim/game/Types';
 import { countryMapKey, resolveCountryMap } from '../sim/voxel/CountryShapes';
-import { resolveDefaultStorage, type CustomMapMeta, type StorageLike } from '../storage/CustomMapStore';
+import { mapFitsMode, resolveDefaultStorage, type CustomMapMeta, type StorageLike } from '../storage/CustomMapStore';
 import { loadSetup, saveSetup, type SavedSetup } from '../storage/SetupPrefs';
 import type { LibraryItem } from '../net/LibraryApi';
 import { assetUrl, type SavedTeam } from '../net/TeamLibraryFormat';
@@ -343,7 +342,6 @@ export class SetupOverlay {
   private fortTemplateFieldEl!: HTMLDivElement;
   private stripStyleFieldEl!: HTMLDivElement;
   private ropeAnchorsFieldEl!: HTMLDivElement;
-  private customMapsFieldEl!: HTMLDivElement;
   private readonly stripStyleButtons = new Map<StripStyleChoice, HTMLButtonElement>();
   private fortsCustomMapNoteEl!: HTMLDivElement;
   private customMapsListEl!: HTMLDivElement;
@@ -451,7 +449,7 @@ export class SetupOverlay {
     // A map that has since been deleted, or that this mode can't use, falls back to the generated island.
     const map = this.customMaps.find((m) => m.id === setup.customMapId);
     const usable =
-      map && this.gameMode !== 'side' && (this.gameMode !== 'forts' || (map.fortTeamCount ?? 0) >= 2);
+      map && mapFitsMode(map, this.gameMode) && (this.gameMode !== 'forts' || (map.fortTeamCount ?? 0) >= 2);
     const previousMapId = this.selectedCustomMapId;
     this.selectedCustomMapId = usable ? map.id : null;
 
@@ -747,19 +745,18 @@ export class SetupOverlay {
         this.gameMode = item.id;
         let clearedCustomMap = false;
         const selected = this.getSelectedCustomMap();
+        const kept = selected !== null && mapFitsMode(selected, item.id) ? selected : null;
+        if (selected !== null && kept === null) {
+          this.selectedCustomMapId = null;
+          clearedCustomMap = true;
+        }
         if (item.id === 'side') {
           this.fogOfWar = false; // only on entering; the player can turn it back on
-          if (selected !== null) {
-            this.selectedCustomMapId = null;
-            clearedCustomMap = true;
-            this.renderCustomMaps();
-          }
         } else if (item.id === 'forts') {
-          if (selected !== null) {
-            if ((selected.fortTeamCount ?? 0) < 2) {
+          if (kept !== null) {
+            if ((kept.fortTeamCount ?? 0) < 2) {
               this.selectedCustomMapId = null;
               clearedCustomMap = true;
-              this.renderCustomMaps();
               this.showCustomMapNotice(
                 'Add ≥ 2 Keep markers in Level Editor for Forts Siege',
                 false,
@@ -769,6 +766,7 @@ export class SetupOverlay {
             this.mapSize = 'medium';
           }
         }
+        this.renderCustomMaps(); // the list depends on the mode
         this.renderTeams();
         this.syncMapAndRulesDom();
         if (clearedCustomMap) {
@@ -789,7 +787,6 @@ export class SetupOverlay {
     // Custom Maps library (Procedural Island pill + saved custom map chips + Import .cbmap)
     const customMapsField = document.createElement('div');
     customMapsField.className = 'setup-field setup-custom-maps';
-    this.customMapsFieldEl = customMapsField;
 
     const customHead = document.createElement('div');
     customHead.className = 'custom-maps-head';
@@ -1442,7 +1439,9 @@ export class SetupOverlay {
     const prevSelectedId = this.selectedCustomMapId;
     this.customMaps = [...maps];
     this.selectedCustomMapId =
-      selectedId !== null && this.customMaps.some((m) => m.id === selectedId) ? selectedId : null;
+      selectedId !== null && this.customMaps.some((m) => m.id === selectedId && mapFitsMode(m, this.gameMode))
+        ? selectedId
+        : null;
     const selected = this.getSelectedCustomMap();
     if (selected !== null && this.gameMode === 'forts' && (selected.fortTeamCount ?? 0) < 2) {
       this.gameMode = 'classic';
@@ -1507,7 +1506,7 @@ export class SetupOverlay {
     procBtn.type = 'button';
     procBtn.className = 'pill-btn custom-map-procedural-btn';
     procBtn.dataset.customMap = 'procedural';
-    procBtn.textContent = 'Procedural Island';
+    procBtn.textContent = this.gameMode === 'side' ? 'Generated strip' : 'Procedural Island';
     procBtn.classList.toggle('active', this.selectedCustomMapId === null);
     procBtn.addEventListener('click', (e) => {
       blurTarget(e);
@@ -1522,7 +1521,7 @@ export class SetupOverlay {
     });
     this.customMapsListEl.appendChild(procBtn);
 
-    for (const map of this.customMaps) {
+    for (const map of this.customMaps.filter((m) => mapFitsMode(m, this.gameMode))) {
       const chip = document.createElement('div');
       chip.className = 'custom-map-chip';
       chip.classList.toggle('active', map.id === this.selectedCustomMapId);
@@ -1531,7 +1530,7 @@ export class SetupOverlay {
       selectBtn.type = 'button';
       selectBtn.className = 'custom-map-select-btn';
       selectBtn.dataset.customMapId = map.id;
-      selectBtn.title = `${map.name} (${MAP_SIZE_PRESETS[map.mapSize].label} · ${map.biome})`;
+      selectBtn.title = `${map.name} (${getBoardPreset(map.view, map.mapSize).label} · ${map.biome})`;
 
       const nameSpan = document.createElement('span');
       nameSpan.className = 'custom-map-name';
@@ -1543,6 +1542,7 @@ export class SetupOverlay {
 
       selectBtn.appendChild(nameSpan);
       selectBtn.appendChild(sizeSpan);
+      if (map.view === 'side') selectBtn.title += ' · Side View';
       if ((map.fortTeamCount ?? 0) >= 2) {
         const fortsBadge = document.createElement('span');
         fortsBadge.className = 'custom-map-forts-badge';
@@ -1563,7 +1563,7 @@ export class SetupOverlay {
         if (this.selectedCustomMapId === map.id) return;
         this.clearSeedDebounce();
         this.selectedCustomMapId = map.id;
-        if ((map.fortTeamCount ?? 0) < 2 && this.gameMode !== 'classic') {
+        if ((map.fortTeamCount ?? 0) < 2 && this.gameMode === 'forts') {
           this.gameMode = 'classic';
         }
         this.renderCustomMaps();
@@ -1631,10 +1631,10 @@ export class SetupOverlay {
     this.fortTemplateFieldEl.style.display = isForts ? '' : 'none';
     this.stripStyleFieldEl.style.display = isSide ? '' : 'none';
     this.ropeAnchorsFieldEl.style.display = isSide ? '' : 'none';
-    this.customMapsFieldEl.style.display = isSide ? 'none' : '';
     this.fortsCustomMapNoteEl.style.display = isForts && !isFortCustom ? 'block' : 'none';
     for (const [id, btn] of this.stripStyleButtons) {
       btn.classList.toggle('active', id === this.stripStyle);
+      btn.disabled = isCustom;
     }
     for (const [on, btn] of this.ropeAnchorsButtons) {
       btn.classList.toggle('active', on === this.ropeAnchors);

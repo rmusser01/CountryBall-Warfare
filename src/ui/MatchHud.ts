@@ -1,4 +1,5 @@
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
+import { PhraseMenu } from './PhraseMenu';
 import type { CameraMode } from '../render/HybridCamera';
 import { BRIDGE_SHAPE_LABELS } from '../sim/game/BridgeBuilder';
 import { effectiveHp } from '../sim/game/Damage';
@@ -18,6 +19,7 @@ import {
 import { QUICK_BAR_WEAPONS, WEAPON_CATEGORIES, WEAPON_ORDER, WEAPONS } from '../sim/game/Weapons';
 import { HpCountdown, pendingTint } from './hpCountdown';
 import { TeamPanel } from './TeamPanel';
+import { FirstHints } from './FirstHints';
 import { isTabletopForcedWeapon } from './targetPan';
 
 export interface MatchHudNetStatus {
@@ -38,6 +40,7 @@ export interface MatchHudCallbacks {
   onToggleMute: () => void;
   onDetachJetpack?: () => void;
   onDetachParachute?: () => void;
+  onPhrase?: (index: number) => void;
   onFortSelectBuild?: (kind: ConstructibleFortKind) => void;
   onFortSelectUpgrade?: () => void;
   onFortSelectRepair?: () => void;
@@ -111,6 +114,7 @@ const CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['V', 'FPS aim'],
   ['C', 'Camera'],
   ['H', 'Recenter'],
+  ['P', 'Say (online)'],
   ['Esc', 'Menu'],
 ];
 
@@ -132,6 +136,7 @@ const SIDE_CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['G', 'Fuse / shape'],
   ['X', 'Detach'],
   ['H', 'Recenter'],
+  ['P', 'Say (online)'],
   ['Esc', 'Menu'],
 ];
 
@@ -290,7 +295,10 @@ export class MatchHud {
 
   // Bottom-left team roster panel
   private readonly teamPanel = new TeamPanel();
+  private firstHints!: FirstHints;
   private shownLegend: ReadonlyArray<[string, string]> | null = null;
+  private phrases: PhraseMenu | null = null;
+  private actionsEl!: HTMLDivElement;
 
   // Bottom-center weapon card, charge meter, hotbar & arsenal drawer
   private weaponIconEl!: HTMLSpanElement;
@@ -484,6 +492,7 @@ export class MatchHud {
     topCenter.appendChild(this.sdBannerEl);
     topCenter.appendChild(this.airstrikePromptEl);
     topCenter.appendChild(this.siegeToastEl);
+    this.firstHints = new FirstHints(topCenter); // last, so it sits below the prompts
     this.root.appendChild(topCenter);
   }
 
@@ -869,6 +878,7 @@ export class MatchHud {
     this.skipBtn = skip.btn;
     this.skipBtn.title = 'Skip turn [Backspace]';
 
+    this.actionsEl = actions;
     actions.appendChild(this.fortBuildToggle.btn);
     actions.appendChild(this.arsenalToggle.btn);
     actions.appendChild(this.skipBtn);
@@ -932,8 +942,32 @@ export class MatchHud {
     this.teamPanel.markKeepDestroyed(teamIndex);
   }
 
+  /** Online only: created the first time it is needed, and part of the HUD so it hides with it. */
+  private syncPhrases(online: boolean, turn: number): void {
+    const say = this.callbacks.onPhrase;
+    // in the action grid, so it never sits on top of the Build button
+    if (online && say && !this.phrases) this.phrases = new PhraseMenu(this.actionsEl, say);
+    this.phrases?.sync(online, turn);
+  }
+
+  togglePhrases(): void {
+    this.phrases?.toggle();
+  }
+
+  /** False if the list was not open. */
+  closePhrases(): boolean {
+    return this.phrases?.close() ?? false;
+  }
+
+  /** A number key while the list is open. */
+  pickPhrase(number: number): boolean {
+    return this.phrases?.pick(number) ?? false;
+  }
+
   show(): void {
+    this.firstHints.start();
     this.root.style.display = 'block';
+    this.phrases?.close();
   }
 
   hide(): void {
@@ -1191,7 +1225,9 @@ export class MatchHud {
 
     // Team roster (bottom-left)
     this.teamPanel.update(engine, netStatus?.teamControllers ?? []);
+    this.firstHints.update(engine, camMode);
     this.fillControlsLegend(engine.grid.strip ? SIDE_CONTROLS_LEGEND : CONTROLS_LEGEND);
+    this.syncPhrases(netStatus !== null, engine.turnCount);
 
     // Top-center: Round, Timer / Phase status, Sudden Death, contextual prompt
     this.roundBadgeEl.textContent = `Round ${engine.roundNumber}`;

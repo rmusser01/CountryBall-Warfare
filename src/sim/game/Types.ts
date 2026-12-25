@@ -764,7 +764,8 @@ export type SimEvent =
   | { type: 'MINE_TRIGGERED'; mineId: string; pos: Vec3 }
   | { type: 'CRATE_COLLECTED'; unitId: string; pos: Vec3; kind: 'health' | 'weapon'; weaponId?: WeaponId }
   | { type: 'SUDDEN_DEATH'; waterLevel: number; firstTrigger: boolean }
-  | { type: 'SPEECH'; unitId: string; text: string; teamColor: string }
+  /** `phrase`: said by a player (online), so a client can mute it. */
+  | { type: 'SPEECH'; unitId: string; text: string; teamColor: string; phrase?: boolean }
   | { type: 'TURN_STARTED'; teamIndex: number; unitId: string; roundNumber: number }
   | { type: 'MATCH_ENDED'; winnerTeamIndex: number | null; isDraw: boolean }
   | { type: 'HOLY_CHOIR'; pos: Vec3 }

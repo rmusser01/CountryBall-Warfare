@@ -91,6 +91,8 @@ import { prepareClip, recordClip, canRecord } from './audio/ClipPrep';
 import { preparePicture } from './ui/PicturePrep';
 import { loadPlayerName } from './storage/PlayerName';
 import { loadShowOthersMedia, saveShowOthersMedia } from './storage/MediaPrefs';
+import { loadShotGhost, saveShotGhost } from './storage/ShotGhostPrefs';
+import { ShotGhost } from './render/ShotGhost';
 import { visibleCustomNations, visibleMedia } from './ui/teamMedia';
 import { assetUrl } from './net/TeamLibraryFormat';
 import { EditorDraftStore, UNSAVED_DRAFT_ID } from './storage/EditorDraftStore';
@@ -108,6 +110,7 @@ import {
 } from './ui/FortTargeting';
 import { formatMapSummary } from './ui/MapSelectorControl';
 import { MatchHud, type MatchHudNetStatus } from './ui/MatchHud';
+import { loadPhrasesMuted } from './ui/PhraseMenu';
 import { SetupOverlay, type PreviewParams } from './ui/SetupOverlay';
 import { RadarOverlay, visibleRadarScan } from './ui/RadarOverlay';
 import { SpeechBubbles } from './ui/SpeechBubbles';
@@ -385,6 +388,9 @@ function bootstrap(): void {
   const diorama = new DioramaScene(appRoot);
   const effects = new EffectsRenderer();
   diorama.scene.add(effects.group);
+  const shotGhost = new ShotGhost();
+  let shotGhostOn = loadShotGhost();
+  diorama.scene.add(shotGhost.points);
   const fortRenderer = new FortRenderer();
   diorama.scene.add(fortRenderer.group);
   const graveField = new GraveField();
@@ -683,6 +689,7 @@ function bootstrap(): void {
     session?.dispose();
     session = null;
     onlineRemoteView = null;
+    shotGhost.reset(); // or its dots hang over the title screen
   };
 
   const isLocalHost = (): boolean => {
@@ -1867,8 +1874,23 @@ function bootstrap(): void {
           }
           break;
         }
+        case 'WEAPON_FIRED': {
+          if (view) shotGhost.fired(ev.unitId, ev.weaponId, view.turnCount);
+          break;
+        }
         case 'SPEECH': {
+          // muting hides what other players say, never your own or the balls' own chatter
+          if (ev.phrase && loadPhrasesMuted()) {
+            const speaker = view?.units.find((u) => u.id === ev.unitId);
+            if (speaker?.teamIndex !== onlineRemoteView?.localTeamIndex) break;
+          }
           speechBubbles.push(ev.unitId, ev.text, ev.teamColor);
+          // the bubble of an off-screen ball can end up behind the HUD, so say it up top too
+          if (ev.phrase) {
+            const speaker = view?.units.find((u) => u.id === ev.unitId);
+            const team = speaker && view?.teams[speaker.teamIndex];
+            if (team) matchHud.showSiegeToast(`${team.name}: ${ev.text}`);
+          }
           break;
         }
         default:
@@ -1952,7 +1974,7 @@ function bootstrap(): void {
           activeCustomGridTemplate !== null ||
           editorSession !== null,
       );
-    endOverlay.showPause(sound.getVolume(), sound.isMuted(), isCustomMap, { isOnline });
+    endOverlay.showPause(sound.getVolume(), sound.isMuted(), isCustomMap, { isOnline, shotGhost: shotGhostOn });
   };
 
   const resumeMatch = (): void => {
@@ -2386,6 +2408,7 @@ function bootstrap(): void {
     syncAllUnitVisuals(elapsedTime, 1.0, false, viewerTeam);
     effects.syncEntities(view, elapsedTime, false, viewerTeam);
     fortRenderer.sync(view, elapsedTime, viewerTeam, null);
+    shotGhost.reset();
 
     matchHud.show();
     matchHud.update(
@@ -3434,6 +3457,9 @@ function bootstrap(): void {
   });
 
   const matchHud = new MatchHud(appRoot, {
+    onPhrase: (index) => {
+      if (session?.mode === 'online') networkClient.send({ type: 'action', kind: 'phrase', index });
+    },
     onSelectWeapon: (weaponId) => {
       sound.unlock();
       if (!session || paused || endOverlay.isOpen() || !isHumanTurn()) return;
@@ -3613,6 +3639,10 @@ function bootstrap(): void {
       sound.unlock();
       sound.setMuted(!sound.isMuted());
       rememberAudio();
+    },
+    onShotGhostToggle: () => {
+      shotGhostOn = !shotGhostOn;
+      saveShotGhost(shotGhostOn);
     },
   });
 
@@ -4379,6 +4409,8 @@ function bootstrap(): void {
     if (e.code === 'Escape' && !e.repeat) {
       if (fortPlacement !== null) {
         clearFortPlacement();
+      } else if (matchHud.closePhrases()) {
+        // the list is shut: nothing else
       } else if (matchHud.isFortBuildTrayOpen()) {
         matchHud.closeFortBuildTray();
       } else if (matchHud.isArsenalDrawerOpen()) {
@@ -4440,6 +4472,13 @@ function bootstrap(): void {
       }
       return;
     }
+
+    // Saying something (online) works on anyone's turn
+    if (e.code === 'KeyP') {
+      if (!e.repeat) matchHud.togglePhrases();
+      return;
+    }
+    if (e.code.startsWith('Digit') && matchHud.pickPhrase(Number(e.code.slice(5)))) return;
 
     // Human turn discrete commands
     if (!isHumanTurn()) {
@@ -5119,6 +5158,7 @@ function bootstrap(): void {
 
       const freezeVisuals = paused && activeSession.mode === 'local';
       effects.update(freezeVisuals ? 0 : frameDt);
+      shotGhost.update(view, shotGhostOn);
       fortRenderer.update(freezeVisuals ? 0 : frameDt);
       updateDeathsAndGraves(view, freezeVisuals ? 0 : frameDt);
 

@@ -309,7 +309,8 @@ export class RemoteMatchView implements MatchView {
     cratesCollected: 0,
   };
 
-  private localTeamIndex = 0;
+  /** The team this client plays; set by `applyMatchInit`. */
+  localTeamIndex = 0;
   private lastAppliedTick = -1;
   private readonly teamTotalHp = new Map<number, number>();
   private readonly pendingEvents: SimEvent[] = [];

@@ -1,4 +1,5 @@
 import { cleanCustomNations } from '../src/net/CountryLibraryFormat';
+import { PHRASE_COOLDOWN_MS, PHRASES } from '../src/net/Phrases';
 import type { SavedTeam } from '../src/net/TeamLibraryFormat';
 import crypto from 'node:crypto';
 import WebSocket from 'ws';
@@ -301,6 +302,7 @@ export class GameRoom {
   private tick = 0;
   private ticksSinceBroadcast = 0;
   private pendingEvents: SimEvent[] = [];
+  private readonly lastPhraseAt = new Map<number, number>();
   private pendingVoxelDeltas: number[] = [];
   private forceImmediateBroadcast = false;
   private humanInput: HumanInputState = createEmptyHumanInput();
@@ -1442,8 +1444,27 @@ export class GameRoom {
     }
   }
 
+  /** Says a ready-made phrase over one of the player's balls; fog filters it like other speech. */
+  private handlePhrase(player: RoomPlayer, index: number): void {
+    const engine = this.engine;
+    if (!engine || player.teamIndex === null) return;
+    const now = Date.now();
+    if (now - (this.lastPhraseAt.get(player.teamIndex) ?? -Infinity) < PHRASE_COOLDOWN_MS) return;
+    const active = engine.getActiveUnit();
+    const unit =
+      active?.alive && active.teamIndex === player.teamIndex
+        ? active
+        : engine.units.find((u) => u.alive && u.teamIndex === player.teamIndex);
+    if (!unit) return;
+    this.lastPhraseAt.set(player.teamIndex, now);
+    const teamColor = engine.teams[player.teamIndex].color;
+    this.pendingEvents.push({ type: 'SPEECH', unitId: unit.id, text: PHRASES[index], teamColor, phrase: true });
+    this.forceImmediateBroadcast = true;
+  }
+
   private handleAction(player: RoomPlayer, action: ClientActionPayload): void {
     if (this.status !== 'PLAYING' || !this.engine) return;
+    if (action.kind === 'phrase') return this.handlePhrase(player, action.index); // any time, any turn
     if (this.engine.phase === 'MATCH_OVER') return;
     if (player.teamIndex === null || player.teamIndex !== this.engine.activeTeamIndex) return;
     const activeTeam = this.engine.teams[this.engine.activeTeamIndex];

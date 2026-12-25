@@ -1597,6 +1597,50 @@ describe('HybridCamera', () => {
       expect(Math.abs(hybrid.getTarget().x - 80)).toBeLessThan(1);
     });
 
+    it('zooms out on a high shot so the ground under it stays in view, then comes back', () => {
+      const engine = sideEngine();
+      const { cam, hybrid, grid } = sideRig();
+      for (let x = 0; x < grid.sizeX; x++) {
+        for (let z = 0; z < grid.sizeZ; z++) {
+          for (let y = 0; y <= 10; y++) grid.set(x, y, z, VoxelMaterial.ROCK);
+        }
+      }
+      const planeZ = SMALL.sizeZ / 2;
+      const active = engine.getActiveUnit()!;
+      active.pos = { x: 90, y: 11, z: planeZ };
+      engine.phase = 'ACTING';
+      hybrid.recenter(active.pos);
+      run(hybrid, cam, engine, grid, 120);
+      const rest = cam.position.z;
+
+      const shot = {
+        id: 'p1', weaponId: 'bazooka' as const, ownerId: active.id, pos: { x: 90, y: 58, z: planeZ },
+        vel: { x: 0, y: 0, z: 0 }, fuse: 8, age: 0.1, bounces: false, windFactor: 1, blastRadius: 3, maxDamage: 40,
+      };
+      engine.phase = 'RESOLVING';
+      engine.projectiles.push(shot);
+      run(hybrid, cam, engine, grid, 180);
+      expect(inFrustum(cam, shot.pos)).toBe(true);
+      expect(inFrustum(cam, { x: 90, y: 11, z: planeZ })).toBe(true);
+
+      engine.projectiles.length = 0;
+      engine.phase = 'ACTING';
+      run(hybrid, cam, engine, grid, 240);
+      expect(cam.position.z).toBeCloseTo(rest, 0);
+    });
+
+    it('leaves room for the team panel: the whole strip fits to its right', () => {
+      const { cam, hybrid, grid } = sideRig();
+      hybrid.recenter({ x: 96, y: 30, z: 4 });
+      hybrid.setSideInset(0.2);
+      run(hybrid, cam, null, grid, 1); // the zoom limit follows on the next frame
+      hybrid.zoom(1e6);
+      run(hybrid, cam, null, grid, 30);
+      // screen x runs -1 to 1, so a fifth of the width ends at -0.6
+      expect(onScreen(cam, { x: 0, y: 30, z: SMALL.sizeZ }).x).toBeGreaterThan(-0.6);
+      expect(onScreen(cam, { x: SMALL.sizeX, y: 30, z: SMALL.sizeZ }).x).toBeLessThanOrEqual(1);
+    });
+
     it('looks along -z with up +y from the +z side, so screen-right is +x, with a narrow field of view', () => {
       const { cam, hybrid, grid } = sideRig();
       hybrid.recenter({ x: 96, y: 30, z: 4 });

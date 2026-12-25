@@ -111,6 +111,25 @@ const CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['Esc', 'Menu'],
 ];
 
+/** Side View has one camera, walks left and right only and aims with the right button. */
+const SIDE_CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
+  ['A D', 'Roll'],
+  ['Space', 'Jump'],
+  ['Hold Space', 'Speed up CPU turn'],
+  ['W S / I K', 'Aim'],
+  ['Right-drag', 'Aim with mouse'],
+  ['Arrows / drag', 'Look around'],
+  ['Scroll', 'Zoom'],
+  ['F', 'Hold to fire'],
+  ['Tab', 'Switch ball'],
+  ['T', 'Arsenal'],
+  ['Q / E', 'Cycle weapon'],
+  ['G', 'Fuse / shape'],
+  ['X', 'Detach'],
+  ['H', 'Recenter'],
+  ['Esc', 'Menu'],
+];
+
 const QUICK_BAR_SET = new Set<WeaponId>(QUICK_BAR_WEAPONS);
 
 const SIEGE_TOAST_MS = 3000;
@@ -264,6 +283,7 @@ export class MatchHud {
 
   // Bottom-left team roster panel
   private readonly teamPanel = new TeamPanel();
+  private shownLegend: ReadonlyArray<[string, string]> | null = null;
 
   // Bottom-center weapon card, charge meter, hotbar & arsenal drawer
   private weaponIconEl!: HTMLSpanElement;
@@ -329,6 +349,22 @@ export class MatchHud {
     this.buildBottomRight();
 
     this.parent.appendChild(this.root);
+  }
+
+  private fillControlsLegend(legend: ReadonlyArray<[string, string]>): void {
+    if (legend === this.shownLegend) return;
+    this.shownLegend = legend;
+    this.controlsLegendEl.textContent = '';
+    for (const [key, action] of legend) {
+      this.controlsLegendEl.appendChild(el('kbd', 'kbd', key));
+      this.controlsLegendEl.appendChild(el('span', 'hud-controls-action', action));
+    }
+  }
+
+  /** Right edge of the team panel as a share of the screen width, for framing Side View beside it. */
+  leftPanelShare(): number {
+    const right = this.teamPanel.root.getBoundingClientRect?.().right ?? 0;
+    return typeof window === 'undefined' ? 0 : right / window.innerWidth;
   }
 
   private buildTurnBanner(): void {
@@ -484,10 +520,7 @@ export class MatchHud {
 
     this.controlsLegendEl = el('div', 'hud-controls-legend');
     this.controlsLegendEl.style.display = 'none';
-    for (const [key, action] of CONTROLS_LEGEND) {
-      this.controlsLegendEl.appendChild(el('kbd', 'kbd', key));
-      this.controlsLegendEl.appendChild(el('span', 'hud-controls-action', action));
-    }
+    this.fillControlsLegend(CONTROLS_LEGEND);
 
     controlsWrap.appendChild(this.controlsToggleBtn);
     controlsWrap.appendChild(this.controlsLegendEl);
@@ -1151,6 +1184,7 @@ export class MatchHud {
 
     // Team roster (bottom-left)
     this.teamPanel.update(engine, netStatus?.teamControllers ?? []);
+    this.fillControlsLegend(engine.grid.strip ? SIDE_CONTROLS_LEGEND : CONTROLS_LEGEND);
 
     // Top-center: Round, Timer / Phase status, Sudden Death, contextual prompt
     this.roundBadgeEl.textContent = `Round ${engine.roundNumber}`;

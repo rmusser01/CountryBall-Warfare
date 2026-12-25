@@ -2075,7 +2075,7 @@ button.tp-head {
   position: fixed;
   inset: 0;
   pointer-events: none;
-  z-index: 15;
+  z-index: 9; /* under .hud-layer (10) so a bubble never covers a button */
 }
 
 .radar-layer {

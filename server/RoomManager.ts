@@ -268,7 +268,7 @@ export class RoomManager {
     }
 
     if (msg.type === 'join_room') {
-      this.handleJoinRoom(session, msg.roomCode, msg.playerName, msg.reconnectToken);
+      this.handleJoinRoom(session, msg.roomCode, msg.playerName, msg.reconnectToken, msg.watch);
       return;
     }
 
@@ -361,6 +361,7 @@ export class RoomManager {
     roomCode: string,
     playerName: string,
     reconnectToken?: string,
+    watch?: boolean,
   ): void {
     if (this.isJoinRateLimited(session)) {
       sendJson(session.ws, {
@@ -398,7 +399,7 @@ export class RoomManager {
       return;
     }
 
-    const result = room.joinPlayer(session.ws, playerName, reconnectToken);
+    const result = room.joinPlayer(session.ws, playerName, reconnectToken, watch);
     if (!result.ok) {
       this.recordFailedJoin(session);
       sendJson(session.ws, {

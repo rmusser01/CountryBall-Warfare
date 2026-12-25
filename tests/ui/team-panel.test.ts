@@ -87,6 +87,17 @@ describe('team panel model', () => {
     expect(rows[1].totalKnown).toBe(true);
   });
 
+  it('shows each team its gun game step, and nobody as out while their balls are on the way back', () => {
+    const engine = makeEngine({ fogOfWar: false });
+    expect(buildTeamPanelModel(engine, new Map(), [], new Map()).map((r) => r.gun)).toEqual([null, null]);
+    engine.teams[0].gunStep = 2;
+    engine.teams[1].gunStep = 0;
+    for (const u of engine.units.filter((u) => u.teamIndex === 1)) Object.assign(u, { alive: false, hp: 0 });
+    const rows = buildTeamPanelModel(engine, new Map(), [], new Map());
+    expect(rows.map((r) => r.gun)).toEqual(['3/8 Shotgun', '1/8 Bazooka']);
+    expect(rows[1].eliminated).toBe(false);
+  });
+
   it('shows ? for enemies never seen by this viewer', () => {
     const engine = makeEngine({ fogOfWar: true }); // enemies spawned out of vision
     engine.phase = 'ACTING';

@@ -1,4 +1,5 @@
 import type { WeaponId } from './Types';
+import { WEAPONS } from './Weapons';
 
 /** Gun game: each team holds one weapon at a time and works up this list by beating balls. */
 export const GUN_LADDER: readonly WeaponId[] = [
@@ -11,6 +12,11 @@ export const GUN_GAME_HP = 50;
 
 export const GUN_GAME_HINT =
   'Beat a ball to move up a weapon. Beaten balls come back. Win with a ball beaten by the bat.';
+
+/** "3/8 Shotgun". */
+export function gunStepLabel(step: number): string {
+  return `${step + 1}/${GUN_LADDER.length} ${WEAPONS[GUN_LADDER[step]].name}`;
+}
 
 export function gunAmmo(step: number, usual: Record<WeaponId, number>): Record<WeaponId, number> {
   const ammo = {} as Record<WeaponId, number>;

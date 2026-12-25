@@ -1,4 +1,5 @@
 import { HpCountdown, pendingTint } from './hpCountdown';
+import { gunStepLabel } from '../sim/game/GunGame';
 import { flagImg, safeMiniFlagUrl } from './teamMedia';
 import { effectiveHp } from '../sim/game/Damage';
 import { ballNames } from '../sim/game/Roster';
@@ -38,6 +39,8 @@ export interface TeamRow {
   expanded: boolean;
   keep: TeamKeepStatus | null;
   wonderTurnsLeft: number | null;
+  /** Gun game: "3/8 Shotgun"; null otherwise. */
+  gun: string | null;
 }
 
 /** Last-seen ball state, keyed `${viewerTeam ?? 'all'}|${unitId}`. */
@@ -140,7 +143,9 @@ export function buildTeamPanelModel(
       total: living.reduce((sum, b) => sum + (b.hp ?? 0), 0),
       totalKnown: living.every((b) => b.hp !== null),
       balls,
-      eliminated: living.length === 0,
+      // gun game puts nobody out: beaten balls return
+      eliminated: team.gunStep === undefined && living.length === 0,
+      gun: team.gunStep === undefined ? null : gunStepLabel(team.gunStep),
       expanded: !many || (expandOverrides.get(t) ?? (t === focusTeam || t === view.activeTeamIndex)),
       keep,
       wonderTurnsLeft,
@@ -175,6 +180,7 @@ interface TeamNodes {
   keepBadge: HTMLSpanElement;
   wonderBadge: HTMLSpanElement;
   total: HTMLSpanElement;
+  gun: HTMLDivElement;
   caret: HTMLSpanElement | null;
   balls: BallNodes[];
 }
@@ -220,6 +226,8 @@ export class TeamPanel {
       n.block.classList.toggle('collapsed', !row.expanded);
       if (n.caret) n.caret.textContent = row.expanded ? '▾' : '▸';
       n.who.textContent = row.controller ? `· ${row.controller}` : '';
+      n.gun.textContent = row.gun ?? '';
+      n.gun.style.display = row.gun ? '' : 'none';
       if (row.keep !== null) {
         n.keepBadge.style.display = 'inline-flex';
         n.keepBadge.textContent = row.keep.known
@@ -321,9 +329,10 @@ export class TeamPanel {
         return { row: ballRow, fill, hp };
       });
 
-      add(block, head, roster);
+      const gun = el('div', 'tp-gun');
+      add(block, head, gun, roster);
       this.root.appendChild(block);
-      return { block, who, keepBadge, wonderBadge, total, caret, balls };
+      return { block, who, keepBadge, wonderBadge, total, caret, balls, gun };
     });
   }
 }

@@ -912,6 +912,7 @@ export class MatchEngine implements MatchView {
           this.waterLevel,
           this.rng,
           { ownerMask: this.countryOwnerMask, requiredOwner: t },
+          true,
         );
 
         let candIdx = 0;
@@ -942,7 +943,7 @@ export class MatchEngine implements MatchView {
     const hasUnassigned = assignedPoints.some((p) => p === null);
     if (hasUnassigned) {
       const requestCount = occupiedPoints.length > 0 ? totalUnits + 8 : totalUnits;
-      const autoCandidates = findSpawnPoints(this.grid, requestCount, this.waterLevel, this.rng);
+      const autoCandidates = findSpawnPoints(this.grid, requestCount, this.waterLevel, this.rng, undefined, true);
 
       let candidateIdx = 0;
       for (let i = 0; i < totalUnits; i++) {

@@ -1876,6 +1876,25 @@ describe('Authoritative Multiplayer Server Integration', () => {
     expect(sameGrid(re.grid.rawData(), room.engine.grid.rawData())).toBe(true);
   });
 
+  it('with it on in a 3D room, both clients and the server have the same island', async () => {
+    const srv = await startServer();
+    const { p1, p2, s1 } = await openSideRoom(srv);
+    p1.send({ type: 'update_room_config', gameMode: 'classic', ropeAnchors: true });
+    await p2.waitForNext((m) => m.type === 'room_state' && m.configSummary.gameMode === 'classic' && m.configSummary.ropeAnchors);
+    p2.send({ type: 'set_ready', ready: true });
+    await p1.waitForNext((m) => m.type === 'room_state' && m.players.some((p) => !p.isHost && p.ready));
+    p1.send({ type: 'start_match' });
+    const [init1, init2] = await Promise.all([
+      p1.waitFor<MatchInitMsg>((m) => m.type === 'match_init'),
+      p2.waitFor<MatchInitMsg>((m) => m.type === 'match_init'),
+    ]);
+    expect(init1.config.ropeAnchors).toBe(true);
+    const room = srv.roomManager.getRoom(s1.roomCode) as unknown as { engine: { grid: VoxelGrid } };
+    const server = room.engine.grid;
+    expect(sameGrid(replay(init1, []).grid.rawData(), server.rawData())).toBe(true);
+    expect(sameGrid(replay(init2, []).grid.rawData(), server.rawData())).toBe(true);
+  });
+
   it('with it on, both clients and the server have the same strip', async () => {
     const srv = await startServer();
     const { p1, p2, s1 } = await openSideRoom(srv);

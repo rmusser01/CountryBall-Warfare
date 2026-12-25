@@ -1554,6 +1554,23 @@ describe('LobbyOverlay', () => {
       lobby.dispose();
     });
 
+    it('offers Rope Anchors in 3D modes too, and says so to guests', () => {
+      const parent = new FakeElement('div');
+      const cbs = makeCallbacks();
+      const lobby = new LobbyOverlay(parent as unknown as HTMLElement, cbs);
+      lobby.show();
+      for (const gameMode of ['classic', 'forts'] as const) {
+        const room = makeRoomState({ configSummary: { ...makeRoomState().configSummary, gameMode, ropeAnchors: false } });
+        lobby.syncRoomState(room, 'p1');
+        parent.find((el) => el.dataset.ropeAnchors === 'everywhere')!.click();
+        expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({ ropeAnchors: true });
+        lobby.syncRoomState(room, 'p2');
+        const rows = parent.findAll((el) => el.classList.contains('lobby-summary-row'));
+        expect(rows.find((r) => r.textContent.includes('Rope Anchors'))?.textContent).toContain('Off');
+      }
+      lobby.dispose();
+    });
+
     it('offers a host only the maps that fit the mode: side view maps in Side View', () => {
       const parent = new FakeElement('div');
       const lobby = new LobbyOverlay(parent as unknown as HTMLElement, makeCallbacks());
@@ -1576,7 +1593,7 @@ describe('LobbyOverlay', () => {
       lobby.dispose();
     });
 
-    it('Rope Anchors (Off / Everywhere) shows only for Side View, starts Off, and reaches the match config', () => {
+    it('Rope Anchors (Off / Everywhere) starts Off and is patched by the host', () => {
       const parent = new FakeElement('div');
       const cbs = makeCallbacks();
       const lobby = new LobbyOverlay(parent as unknown as HTMLElement, cbs);
@@ -1587,9 +1604,6 @@ describe('LobbyOverlay', () => {
         makeRoomState({
           configSummary: { ...makeRoomState().configSummary, gameMode: 'side', ropeAnchors },
         });
-
-      lobby.syncRoomState(makeRoomState(), 'p1');
-      expect(pills()).toHaveLength(0);
 
       lobby.syncRoomState(room(false), 'p1');
       expect(pills().map((p) => [p.dataset.ropeAnchors, p.textContent])).toEqual([

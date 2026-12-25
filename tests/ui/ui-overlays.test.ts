@@ -331,7 +331,7 @@ describe('UI Overlays (Task 10)', () => {
         expect(setup.getCurrentConfig().stripStyle).toBeUndefined();
       });
 
-      it('Rope Anchors (Off / Everywhere) shows only for Side View, starts Off, and reaches the match config', () => {
+      it('Rope Anchors (Off / Everywhere) starts Off and reaches the match config in every mode', () => {
         const { parent, modeBtn, field, setup } = mk();
         const pills = () => parent.findAll((el) => el.dataset.ropeAnchors !== undefined);
         const on = () => pills().map((p) => p.classList.contains('active'));
@@ -339,19 +339,20 @@ describe('UI Overlays (Task 10)', () => {
           ['off', 'Off'],
           ['everywhere', 'Everywhere'],
         ]);
-        expect(field('Rope Anchors').style.display).toBe('none');
-        expect(setup.getCurrentConfig().ropeAnchors).toBeUndefined();
-        expect(setup.getPreviewParams().ropeAnchors).toBeUndefined();
-        modeBtn('side').click();
         expect(field('Rope Anchors').style.display).not.toBe('none');
         expect(on()).toEqual([true, false]);
-        expect(setup.getCurrentConfig().ropeAnchors).toBe(false);
+        expect(setup.getCurrentConfig().ropeAnchors).toBeUndefined(); // 3D configs are as they were
+        expect(setup.getPreviewParams().ropeAnchors).toBeUndefined();
         pills()[1].click();
         expect(on()).toEqual([false, true]);
-        expect(setup.getCurrentConfig().ropeAnchors).toBe(true);
-        modeBtn('classic').click();
-        expect(setup.getCurrentConfig().ropeAnchors).toBeUndefined();
-        expect(field('Rope Anchors').style.display).toBe('none');
+        for (const mode of ['classic', 'forts', 'side']) {
+          modeBtn(mode).click();
+          expect(field('Rope Anchors').style.display).not.toBe('none');
+          expect(setup.getCurrentConfig().ropeAnchors).toBe(true);
+          expect(setup.getPreviewParams().ropeAnchors).toBe(true);
+        }
+        pills()[0].click();
+        expect(setup.getCurrentConfig().ropeAnchors).toBe(false); // Side View says so either way
       });
 
       it('the map preview changes when it does', () => {

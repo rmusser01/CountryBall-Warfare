@@ -348,7 +348,6 @@ export class SetupOverlay {
   private presetFieldEl!: HTMLDivElement;
   private fortTemplateFieldEl!: HTMLDivElement;
   private stripStyleFieldEl!: HTMLDivElement;
-  private ropeAnchorsFieldEl!: HTMLDivElement;
   private readonly stripStyleButtons = new Map<StripStyleChoice, HTMLButtonElement>();
   private fortsCustomMapNoteEl!: HTMLDivElement;
   private customMapsListEl!: HTMLDivElement;
@@ -961,10 +960,9 @@ export class SetupOverlay {
     stripStyleField.appendChild(stripStyleGroup);
     this.proceduralFieldsEl.appendChild(stripStyleField);
 
-    // Rope anchors (Side View)
+    // Rope anchors
     const ropeField = document.createElement('div');
     ropeField.className = 'setup-field';
-    this.ropeAnchorsFieldEl = ropeField;
     const ropeLabel = document.createElement('span');
     ropeLabel.className = 'setup-label';
     ropeLabel.textContent = 'Rope Anchors';
@@ -1665,7 +1663,6 @@ export class SetupOverlay {
     this.presetFieldEl.style.display = isForts || isSide ? 'none' : '';
     this.fortTemplateFieldEl.style.display = isForts ? '' : 'none';
     this.stripStyleFieldEl.style.display = isSide ? '' : 'none';
-    this.ropeAnchorsFieldEl.style.display = isSide ? '' : 'none';
     this.fortsCustomMapNoteEl.style.display = isForts && !isFortCustom ? 'block' : 'none';
     for (const [id, btn] of this.stripStyleButtons) {
       btn.classList.toggle('active', id === this.stripStyle);
@@ -2373,9 +2370,9 @@ export class SetupOverlay {
       params.gameMode === 'forts'
         ? `forts|${params.fortTemplate}|${params.teamCount}`
         : params.gameMode === 'side'
-          ? `side|${params.stripStyle}|${params.ropeAnchors}`
+          ? `side|${params.stripStyle}`
           : 'classic';
-    return `${params.seed}|${modeKey}|${params.preset}|${params.biome}|${params.mapSize}|${resolvedKey}`;
+    return `${params.seed}|${modeKey}|${params.ropeAnchors ? 'ropes' : ''}|${params.preset}|${params.biome}|${params.mapSize}|${resolvedKey}`;
   }
 
   private emitPreviewChange(): void {
@@ -2420,7 +2417,12 @@ export class SetupOverlay {
 
   getPreviewParams(): PreviewParams {
     const seed = this.seed.trim() || 'clay-1914';
-    const strip = this.gameMode === 'side' ? { stripStyle: this.stripStyle, ropeAnchors: this.ropeAnchors } : {};
+    const strip =
+      this.gameMode === 'side'
+        ? { stripStyle: this.stripStyle, ropeAnchors: this.ropeAnchors }
+        : this.ropeAnchors
+          ? { ropeAnchors: true } // 3D: said only when on
+          : {};
     if (this.preset !== 'country') {
       return {
         seed,
@@ -2465,7 +2467,11 @@ export class SetupOverlay {
       seed: preview.seed,
       gameMode: this.gameMode,
       fortTemplate: this.fortTemplate,
-      ...(this.gameMode === 'side' ? { stripStyle: this.stripStyle, ropeAnchors: this.ropeAnchors } : {}),
+      ...(this.gameMode === 'side'
+        ? { stripStyle: this.stripStyle, ropeAnchors: this.ropeAnchors }
+        : this.ropeAnchors
+          ? { ropeAnchors: true }
+          : {}),
       preset: preview.preset,
       biome: selectedCustom ? selectedCustom.biome : preview.biome,
       mapSize: selectedCustom ? selectedCustom.mapSize : preview.mapSize,

@@ -1,3 +1,4 @@
+import { withAppBasePath } from '../net/LibraryApi';
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
 import { ballNames, customNationId, getNationDef, MAX_BALL_NAME_LEN, registerCustomNations, registeredCustomNations, ROSTER } from '../sim/game/Roster';
 import { EXTRA_TEAM_NATIONS, MIN_BALLS_PER_TEAM, capTeamRoster, teamSizeCap } from '../sim/game/TeamRules';
@@ -530,7 +531,16 @@ export class SetupOverlay {
       this.callbacks.onStartMatch(this.getCurrentConfig());
     });
 
+    // Some sounds are CC BY and must be credited.
+    const credits = document.createElement('a');
+    credits.className = 'setup-footer-hint';
+    credits.href = withAppBasePath('/sounds/credits.html');
+    credits.target = '_blank';
+    credits.rel = 'noopener';
+    credits.textContent = 'Sound credits';
+
     footer.appendChild(this.footerHintEl);
+    footer.appendChild(credits);
     footer.appendChild(this.startBtn);
     container.appendChild(footer);
 

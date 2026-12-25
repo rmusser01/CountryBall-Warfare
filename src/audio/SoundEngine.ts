@@ -7,6 +7,7 @@ import type {
   VictorySoundId,
 } from '../sim/game/Types';
 import { assetUrl } from '../net/TeamLibraryFormat';
+import { withAppBasePath } from '../net/LibraryApi';
 
 const MAX_EXPLOSION_VOICES = 3;
 const EXPLOSION_CAP_WINDOW_SEC = 0.25;
@@ -17,6 +18,11 @@ const FORT_DAMAGE_COOLDOWN_SEC = 0.14;
 const CHARGE_HUM_MIN_HZ = 180;
 const CHARGE_HUM_MAX_HZ = 520;
 const NOISE_BUFFER_SECONDS = 1.5;
+
+/** The file behind a built-in sound; null for the raspberry, which is only synthesized. */
+export function soundFileUrl(id: VictorySoundId | LoserSoundId): string | null {
+  return id === 'raspberry' ? null : withAppBasePath(`/sounds/${id}.mp3`);
+}
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -880,8 +886,10 @@ export class SoundEngine {
       if (vUrl && this.playClip(vUrl, 0)) {
         delay = Math.max(1.6, (this.clipDuration(vUrl) ?? 0) + 0.2);
       } else {
-        this.playVictorySound(t.victorySound ?? 'fanfare', 0);
-        delay = 1.6;
+        const id = t.victorySound ?? 'fanfare';
+        const file = soundFileUrl(id);
+        this.playVictorySound(id, 0);
+        delay = Math.max(1.6, ((file ? this.clipDuration(file) : null) ?? 0) + 0.2);
       }
     }
     const seen = new Set<string>();
@@ -956,17 +964,30 @@ export class SoundEngine {
   }
 
   playVictorySound(id: VictorySoundId, delaySeconds = 0): void {
-    if (this.disposed || this.muted || !this.ensureContext()) return;
-    if (id === 'cheer') this.synthCheer(delaySeconds);
-    else if (id === 'airhorn') this.synthAirHorn(delaySeconds);
-    else this.synthBrassFanfare(delaySeconds);
+    this.playBuiltIn(id, delaySeconds, (delay) => {
+      if (id.startsWith('cheer')) this.synthCheer(delay);
+      else if (id.startsWith('airhorn')) this.synthAirHorn(delay);
+      else this.synthBrassFanfare(delay);
+    });
   }
 
   playLoserSound(id: LoserSoundId, delaySeconds = 0): void {
+    this.playBuiltIn(id, delaySeconds, (delay) => {
+      if (id.startsWith('boo')) this.synthBoo(delay);
+      else if (id === 'raspberry') this.synthRaspberry(delay);
+      else this.synthTrombone(delay);
+    });
+  }
+
+  /** Plays the sound's file, waiting for it to load if need be; `synth` covers a file that won't. */
+  private playBuiltIn(id: VictorySoundId | LoserSoundId, delaySeconds: number, synth: (delay: number) => void): void {
     if (this.disposed || this.muted || !this.ensureContext()) return;
-    if (id === 'boo') this.synthBoo(delaySeconds);
-    else if (id === 'raspberry') this.synthRaspberry(delaySeconds);
-    else this.synthTrombone(delaySeconds);
+    const url = soundFileUrl(id);
+    if (!url) return synth(delaySeconds);
+    if (this.playClip(url, delaySeconds)) return;
+    void this.loadClip(url).then(() => {
+      if (!this.playClip(url, delaySeconds) && !this.disposed && !this.muted) synth(delaySeconds);
+    });
   }
 
   /** One enveloped oscillator (optionally lowpassed) into the master bus. */

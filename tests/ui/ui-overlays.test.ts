@@ -426,6 +426,18 @@ describe('UI Overlays (Task 10)', () => {
       expect(onStartMatch.mock.calls[0][0].retreatSeconds).toBe(10);
     });
 
+    it('offers Ball Select and starts the match with it, on unless changed', () => {
+      const parent = new FakeElement('div');
+      const onStartMatch = vi.fn();
+      new SetupOverlay(parent as unknown as HTMLElement, { onPreviewChange: vi.fn(), onStartMatch });
+      const pill = (v: string) => parent.find((el) => el.dataset.ballSelect === v)!;
+      expect(pill('on').classList.contains('active')).toBe(true);
+      pill('off').click();
+      expect(pill('off').classList.contains('active')).toBe(true);
+      parent.find((el) => el.classList.contains('setup-start-btn'))!.click();
+      expect(onStartMatch.mock.calls[0][0].ballSelect).toBe(false);
+    });
+
     it('debounces seed input by 250ms while Preset/Biome/Randomize trigger instant preview', () => {
       vi.useFakeTimers();
       const parent = new FakeElement('div');

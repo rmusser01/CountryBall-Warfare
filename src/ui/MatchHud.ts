@@ -100,7 +100,8 @@ const CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['I J K L', 'Aim'],
   ['F', 'Hold to fire'],
   ['B', 'Fort build'],
-  ['Tab', 'Arsenal'],
+  ['Tab', 'Switch ball'],
+  ['T', 'Arsenal'],
   ['Q / E', 'Cycle weapon'],
   ['G', 'Fuse / shape'],
   ['X', 'Detach'],
@@ -820,7 +821,7 @@ export class MatchHud {
     this.arsenalToggle = this.makeAction('🧰', 'Arsenal', 'Tab', 'arsenal-toggle-btn', () =>
       this.toggleArsenalDrawer(),
     );
-    this.arsenalToggle.btn.title = `Open full ${WEAPON_ORDER.length}-weapon Arsenal [Tab]`;
+    this.arsenalToggle.btn.title = `Open full ${WEAPON_ORDER.length}-weapon Arsenal [T]`;
 
     const skip = this.makeAction('⏭', 'Skip turn', null, 'hud-skip-btn', () =>
       this.callbacks.onSkipTurn(),

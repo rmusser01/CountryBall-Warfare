@@ -4335,6 +4335,10 @@ function bootstrap(): void {
       return;
     }
     if (e.code === 'Tab') {
+      if (!e.repeat && isHumanActing()) session.cycleUnit();
+      return;
+    }
+    if (e.code === 'KeyT') {
       clearFortPlacement();
       matchHud.closeFortBuildTray();
       matchHud.toggleArsenalDrawer();

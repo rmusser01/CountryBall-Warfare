@@ -14,14 +14,17 @@ export type MirrorKeep = 'low' | 'high';
 
 /** Overwrites the other half with the kept one, row by row. */
 export function mirrorVoxels(grid: VoxelGrid, keep: MirrorKeep): void {
-  const raw = grid.rawData();
   const { sizeX } = grid;
-  for (let row = 0; row < raw.length; row += sizeX) {
-    for (let x = 0; x < sizeX / 2; x++) {
-      const low = row + x;
-      const high = row + sizeX - 1 - x;
-      if (keep === 'low') raw[high] = raw[low];
-      else raw[low] = raw[high];
+  // The structure marks go with their blocks
+  for (const data of [grid.rawData(), grid.structureColumns]) {
+    if (!data) continue;
+    for (let row = 0; row < data.length; row += sizeX) {
+      for (let x = 0; x < sizeX / 2; x++) {
+        const low = row + x;
+        const high = row + sizeX - 1 - x;
+        if (keep === 'low') data[high] = data[low];
+        else data[low] = data[high];
+      }
     }
   }
   grid.markAllDirty();

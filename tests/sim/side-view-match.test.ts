@@ -39,14 +39,15 @@ const fingerprint = (c: MatchConfig): string => {
   );
 };
 
+// Recorded with 3D structures on (TASK-31); a change here means seeds build different maps
 describe('Classic and Forts are unchanged', () => {
   it('classic seeds', () => {
     const got = ['a', 'b'].map((s) => fingerprint(cfg({ seed: s, mapSize: 'small' })));
-    expect(got).toEqual(['df2cf50a', '853779b']);
+    expect(got).toEqual(['7f7771d9', '65cb8cab']);
   });
   it('forts seeds', () => {
     const got = ['a', 'b'].map((s) => fingerprint(cfg({ seed: s, gameMode: 'forts', mapSize: 'small' })));
-    expect(got).toEqual(['bdcfab09', '4cdef729']);
+    expect(got).toEqual(['503a1571', '1015f831']);
   });
 });
 

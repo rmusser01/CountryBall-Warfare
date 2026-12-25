@@ -19,6 +19,9 @@ export class VoxelGrid {
   /** World-space z of the strip's mid-plane (the boundary between the two middle cells). */
   readonly planeZ: number;
 
+  /** 1 per column (`z * sizeX + x`) a generated structure is in; spawns avoid them. Not saved in maps. */
+  structureColumns: Uint8Array | null = null;
+
   private readonly data: Uint8Array;
   private readonly dirtyChunks: Uint8Array;
   private deltaMap: Map<number, number> | null = null;
@@ -165,6 +168,17 @@ export class VoxelGrid {
       if (this.isSolid(ix, iy, iz) && !this.isSolid(ix, iy + 1, iz)) return iy;
     }
     return -1;
+  }
+
+  /**
+   * The ground for something at height `y`: the floor below it, seeing past anything overhead;
+   * when `y` is inside solid (a wall), the top of that run.
+   */
+  groundAt(x: number, y: number, z: number): number {
+    if (!this.isSolid(x, y, z)) return this.floorBelow(x, y, z);
+    let top = Math.floor(y);
+    while (this.isSolid(x, top + 1, z)) top++;
+    return top;
   }
 
   /** Returns the highest solid `y` in `0..sizeY-1` for column `(x, z)`, or `-1` if empty. */
@@ -351,6 +365,7 @@ export class VoxelGrid {
   /** Resets all voxels to `AIR` and marks all chunks dirty. */
   clear(): void {
     this.data.fill(VoxelMaterial.AIR);
+    this.structureColumns = null;
     this.markAllDirty();
   }
 
@@ -358,6 +373,7 @@ export class VoxelGrid {
   clone(): VoxelGrid {
     const copy = new VoxelGrid(this.sizeX, this.sizeY, this.sizeZ, { strip: this.strip });
     copy.data.set(this.data);
+    copy.structureColumns = this.structureColumns?.slice() ?? null;
     copy.markAllDirty();
     return copy;
   }

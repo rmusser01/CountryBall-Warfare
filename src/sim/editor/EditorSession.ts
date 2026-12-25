@@ -123,6 +123,7 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 }
 
 function fillBlankOcean(grid: VoxelGrid): void {
+  grid.structureColumns = null;
   const data = grid.rawData();
   data.fill(VoxelMaterial.AIR);
   const layerSize = grid.sizeX * grid.sizeZ;
@@ -168,6 +169,7 @@ function fillFlatIsland(grid: VoxelGrid, biome: BiomeId, waterLevel: number): vo
   const sizeX = grid.sizeX;
   const sizeY = grid.sizeY;
   const sizeZ = grid.sizeZ;
+  grid.structureColumns = null;
   const data = grid.rawData();
   data.fill(VoxelMaterial.AIR);
 
@@ -2085,6 +2087,7 @@ export class EditorSession {
       teamCount,
     );
     this.grid.rawData().set(arena.grid.rawData());
+    this.grid.structureColumns = arena.grid.structureColumns;
     this.grid.markAllDirty();
 
     this.waterLevel = clamp(arena.waterLevel, CUSTOM_WATER_MIN, CUSTOM_WATER_MAX);
@@ -2288,6 +2291,16 @@ export class EditorSession {
       }
 
       dstData.fill(VoxelMaterial.BEDROCK, 0, dstLayer);
+    }
+
+    const marks = oldGrid.structureColumns;
+    if (marks && rowLen > 0) {
+      const moved = new Uint8Array(newGrid.sizeX * newGrid.sizeZ);
+      for (let sz = srcStartZ; sz < srcEndZ; sz++) {
+        const from = sz * oldGrid.sizeX + srcStartX;
+        moved.set(marks.subarray(from, from + rowLen), (sz + offsetZ) * newGrid.sizeX + srcStartX + offsetX);
+      }
+      newGrid.structureColumns = moved;
     }
 
     newGrid.markAllDirty();

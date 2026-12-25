@@ -45,6 +45,8 @@ This replaces "left-drag slides the view" of 2026-12-24-playtest-controls-design
   in the behind and first-person views you already look at the hit.
 - **Behind view** looks over the ball instead of up along the aim, which hid the ball under the weapon bar and
   showed only sky for a lob.
+  Where the ground behind the ball would hide it, the view rises until the ball shows, and comes down again only
+  as far as the ball stays in sight. If the ball gets hidden and the normal height shows it, it goes back to that.
 - **Tabletop hides your own name tag and marker while you aim**, because they covered the aim arrow. Other players
   still see them, and your health is on the card at the top left.
 - **Aim keys** start at a fifth of their speed and reach full speed after 0.35 s, so a tap turns about 1°.

@@ -466,6 +466,62 @@ describe('HybridCamera', () => {
     if (pitch >= 0) expect(onScreen(cam, { x: 64.5, y: cam.position.y, z: 400 }).y).toBeLessThan(0.9);
   });
 
+  it('behind view: ground right behind the ball does not hide it, and the view holds still as you aim higher', () => {
+    const grid = createFlatGrid(14);
+    for (let x = 40; x <= 90; x++) for (let z = 40; z <= 62; z++) for (const y of [15, 16]) grid.set(x, y, z, VoxelMaterial.GRASS);
+    const engine = new MatchEngine(createTestConfig(), grid);
+    engine.phase = 'ACTING';
+    const active = engine.getActiveUnit()!;
+    active.pos = { x: 64.5, y: 16.2, z: 64.5 };
+    active.aimYaw = 0;
+    const cam = new THREE.PerspectiveCamera(44, 1.6, 0.5, 500);
+    const hybrid = new HybridCamera();
+    hybrid.toggleMode();
+    const heights = [0.3, 0.56, 1.2].map((pitch) => {
+      active.aimPitch = pitch;
+      for (let i = 0; i < 90; i++) hybrid.update(cam, engine, grid, 1 / 60);
+      const toEye = cam.position.clone().sub(new THREE.Vector3(active.pos.x, active.pos.y, active.pos.z));
+      expect(raycastVoxels(grid, active.pos, toEye, toEye.length()).hit).toBe(false);
+      expect(onScreen(cam, active.pos).y).toBeGreaterThan(-0.4); // still clear of the weapon bar
+      return cam.position.y;
+    });
+    expect(Math.max(...heights) - Math.min(...heights)).toBeLessThan(0.1);
+  });
+
+  it('behind view: stays over a ledge while the way down would hide the ball, and drops in front of it when it must', () => {
+    const grid = createFlatGrid(14);
+    for (let x = 40; x <= 90; x++) for (let z = 40; z <= 61; z++) for (let y = 15; y <= 18; y++) grid.set(x, y, z, VoxelMaterial.ROCK);
+    const engine = new MatchEngine(createTestConfig(), grid);
+    engine.phase = 'ACTING';
+    const active = engine.getActiveUnit()!;
+    active.pos = { x: 64.5, y: 16.2, z: 65 };
+    active.aimYaw = 0;
+    const cam = new THREE.PerspectiveCamera(44, 1.6, 0.5, 500);
+    const hybrid = new HybridCamera();
+    hybrid.toggleMode();
+    let hidden = 0;
+    const run = (pitch: number) => {
+      active.aimPitch = pitch;
+      hybrid.update(cam, engine, grid, 1 / 60);
+      const toEye = cam.position.clone().sub(new THREE.Vector3(active.pos.x, active.pos.y, active.pos.z));
+      if (raycastVoxels(grid, active.pos, toEye, toEye.length()).hit) hidden++;
+      return toEye.length();
+    };
+    const heights: number[] = [];
+    for (let pitch = -1.3; pitch < 1.2; pitch += 1.25 / 60) {
+      run(pitch);
+      heights.push(cam.position.y);
+    }
+    expect(Math.max(...heights.slice(40)) - Math.min(...heights.slice(40))).toBeLessThan(0.1);
+    expect(run(1.2)).toBeGreaterThan(10);
+    expect(hidden).toBe(0);
+    // the ledge grows one block: the ball now shows from far higher, or from right in front of the rock
+    for (let x = 40; x <= 90; x++) for (let z = 40; z <= 61; z++) grid.set(x, 19, z, VoxelMaterial.ROCK);
+    for (let i = 0; i < 60; i++) run(1.2);
+    expect(run(1.2)).toBeLessThan(5);
+    expect(hidden).toBeLessThan(20);
+  });
+
   it('FPS Aim mode positions camera at eye center, hides active ball/indicators, zooms FOV, and falls back on CPU turns', () => {
     const grid = createFlatGrid(14);
     const config = createTestConfig();

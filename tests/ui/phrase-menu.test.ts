@@ -62,3 +62,28 @@ describe('phrase menu', () => {
     expect(mute.textContent).toMatch(/Unmute/);
   });
 });
+
+describe('phrase menu between turns and matches', () => {
+  it('cannot be opened once you are no longer online', () => {
+    const { menu, say, list } = setup();
+    menu.sync(true, 3);
+    menu.toggle();
+    menu.sync(false, 1); // a local match now
+    expect(list.style.display).toBe('none');
+    menu.toggle();
+    expect(menu.pick(2)).toBe(false); // 2 must pick a weapon
+    expect(say).not.toHaveBeenCalled();
+  });
+
+  it('shuts when the turn changes, so number keys pick weapons again', () => {
+    const { menu } = setup();
+    menu.sync(true, 3);
+    menu.toggle();
+    menu.sync(true, 3);
+    expect(menu.pick(1)).toBe(true);
+    menu.toggle();
+    menu.sync(true, 4);
+    expect(menu.pick(1)).toBe(false);
+  });
+});
+

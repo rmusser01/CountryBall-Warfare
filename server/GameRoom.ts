@@ -1515,7 +1515,8 @@ export class GameRoom {
     this.humanInput.moveX = msg.moveX;
     this.humanInput.moveZ = msg.moveZ;
     this.humanInput.jumpHeld = msg.jumpHeld;
-    this.humanInput.fireHeld = msg.fireHeld;
+    // Held inputs are cleared when a shot resolves; F still down from before that is not a new press
+    this.humanInput.fireHeld = msg.fireHeld && (msg.firePressed || this.humanInput.fireHeld);
     this.humanInput.strafe = msg.strafe === true;
     this.humanInput.reel = msg.reel ?? 0;
     if (msg.backflipPressed) {

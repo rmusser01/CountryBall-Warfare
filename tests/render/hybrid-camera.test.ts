@@ -212,7 +212,6 @@ describe('HybridCamera', () => {
 
   it.each([
     ['follows an opponent\'s live grenade', true, 'grenade', true],
-    ['returns to your own ball after your grenade', false, 'grenade', false],
     ['leaves dynamite alone, as before', true, 'dynamite', false],
   ] as const)('during RETREAT it %s', (_name, cpu, weaponId, follows) => {
     const grid = createFlatGrid(14);
@@ -241,6 +240,230 @@ describe('HybridCamera', () => {
     const before = cam.position.clone();
     for (let i = 0; i < 60; i++) hybrid.update(cam, engine, grid, 1 / 60);
     expect(cam.position.distanceTo(before) > 10).toBe(follows);
+  });
+
+  describe('your own shot lands', () => {
+    function landed(mode: 'tabletop' | 'behind' | 'fps' = 'tabletop', followed = true) {
+      const grid = createFlatGrid(14);
+      const engine = new MatchEngine(createTestConfig(), grid);
+      const active = engine.getActiveUnit()!;
+      active.pos = { x: 40, y: 16, z: 40 };
+      const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+      const hybrid = new HybridCamera();
+      hybrid.recenter(active.pos);
+      hybrid.setMode(mode);
+      const run = (seconds: number) => { for (let i = 0; i < Math.round(seconds * 60); i++) hybrid.update(cam, engine, grid, 1 / 60); };
+      const hit = { x: 80, y: 15, z: 80 };
+      if (followed) {
+        engine.phase = 'RESOLVING';
+        engine.projectiles.push({ id: 'p', weaponId: 'bazooka', ownerId: active.id, pos: { ...hit }, vel: { x: 0, y: 0, z: 0 }, fuse: 3, age: 1, bounces: false, windFactor: 0, blastRadius: 4, maxDamage: 45 });
+        run(1);
+        engine.projectiles.length = 0;
+      } else {
+        engine.phase = 'ACTING';
+        run(0.1);
+      }
+      hybrid.focusExplosion(hit);
+      engine.phase = 'RETREAT';
+      const from = (p: { x: number; z: number }) => Math.hypot(hybrid.getTarget().x - p.x, hybrid.getTarget().z - p.z);
+      return { engine, active, hybrid, hit, run, atHit: () => from(hit), atBall: () => from(active.pos) };
+    }
+
+    it('stays on the hit for a moment, then glides back to your ball', () => {
+      const { run, atHit, atBall } = landed();
+      run(1.3);
+      expect(atHit()).toBeLessThan(1);
+      run(0.4);
+      expect(atBall()).toBeGreaterThan(15); // no whip
+      run(1.2);
+      expect(atBall()).toBeLessThan(1);
+    });
+
+    it('comes straight back once you move', () => {
+      const { active, run, atBall } = landed();
+      run(0.3);
+      active.pos = { x: 40.5, y: 16, z: 40 };
+      run(0.5);
+      expect(atBall()).toBeLessThan(5);
+    });
+
+    it('recentring ends it, and so does sliding the view', () => {
+      const { active, hybrid, run, atBall } = landed();
+      run(0.3);
+      hybrid.recenter(active.pos);
+      run(0.3);
+      expect(atBall()).toBeLessThan(0.5);
+
+      const slid = landed();
+      slid.run(0.3);
+      slid.hybrid.pan(-300, 0);
+      const there = slid.hybrid.getTarget();
+      slid.run(0.5);
+      expect(slid.hybrid.getTarget()).toEqual(there);
+    });
+
+    it('a grenade: stays with it while it rolls and on its explosion, or until you move', () => {
+      const thrown = () => {
+        const s = landed('tabletop', false);
+        const grenade = { id: 'g', weaponId: 'grenade' as const, ownerId: s.active.id, pos: { ...s.hit }, vel: { x: 0, y: 0, z: 0 }, fuse: 3, age: 1, bounces: true, windFactor: 0, blastRadius: 4, maxDamage: 45 };
+        s.engine.phase = 'RESOLVING';
+        s.engine.projectiles.push(grenade);
+        s.run(1);
+        s.engine.phase = 'RETREAT'; // from its first bounce
+        s.run(2);
+        return s;
+      };
+      const wait = thrown();
+      expect(wait.atHit()).toBeLessThan(1);
+      wait.engine.projectiles.length = 0;
+      wait.hybrid.focusExplosion(wait.hit);
+      wait.run(1.3);
+      expect(wait.atHit()).toBeLessThan(1);
+      wait.run(1.6);
+      expect(wait.atBall()).toBeLessThan(1);
+
+      const walk = thrown();
+      walk.active.pos = { x: 40.5, y: 16, z: 40 };
+      walk.run(1);
+      expect(walk.atBall()).toBeLessThan(1);
+    });
+
+    it('goes back to your ball even if you slid the view before firing', () => {
+      const { engine, active, hybrid, hit, run, atBall } = landed('tabletop', false);
+      engine.phase = 'ACTING';
+      run(0.1);
+      hybrid.panWorld(20, 0);
+      run(0.1);
+      hybrid.focusExplosion(hit);
+      engine.phase = 'RETREAT';
+      run(3);
+      expect(active.alive).toBe(true);
+      expect(atBall()).toBeLessThan(1);
+    });
+
+    it('an instant shot shows its hit from above, but not when you already look at it', () => {
+      const above = landed('tabletop', false);
+      above.run(1);
+      expect(above.atHit()).toBeLessThan(2);
+      const eye = landed('fps', false);
+      eye.run(1);
+      expect(eye.atBall()).toBeLessThan(0.1);
+    });
+  });
+
+  it('a new ball: the view sets off gently instead of whipping across', () => {
+    const grid = createFlatGrid(14);
+    const engine = new MatchEngine(createTestConfig(), grid);
+    const [a, b] = engine.units;
+    a.pos = { x: 40, y: 16, z: 40 };
+    b.pos = { x: 80, y: 16, z: 64 };
+    engine.activeUnitId = a.id;
+    engine.phase = 'ACTING';
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const hybrid = new HybridCamera();
+    hybrid.recenter(a.pos);
+    for (let i = 0; i < 60; i++) hybrid.update(cam, engine, grid, 1 / 60);
+    engine.activeUnitId = b.id;
+    engine.phase = 'TURN_INTRO';
+    let last = hybrid.getTarget();
+    let fastest = 0;
+    for (let i = 0; i < 66; i++) {
+      hybrid.update(cam, engine, grid, 1 / 60);
+      const t = hybrid.getTarget();
+      fastest = Math.max(fastest, Math.hypot(t.x - last.x, t.z - last.z));
+      last = t;
+    }
+    expect(fastest).toBeLessThan(2); // blocks a frame; 46.6 blocks away
+    expect(Math.hypot(last.x - 80, last.z - 64)).toBeLessThan(1); // there before the turn starts
+  });
+
+  it("an enemy's far explosion: the view goes there, and back, without whipping", () => {
+    const grid = createFlatGrid(14);
+    const config = createTestConfig();
+    config.teams[0].isCpu = true;
+    const engine = new MatchEngine(config, grid);
+    const active = engine.getActiveUnit()!;
+    active.pos = { x: 40, y: 16, z: 40 };
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const hybrid = new HybridCamera();
+    hybrid.recenter(active.pos);
+    engine.phase = 'RESOLVING';
+    hybrid.update(cam, engine, grid, 1 / 60);
+    hybrid.focusExplosion({ x: 80, y: 15, z: 64 });
+    let last = hybrid.getTarget();
+    let fastest = 0;
+    let nearest = Infinity;
+    for (let i = 0; i < 180; i++) {
+      hybrid.update(cam, engine, grid, 1 / 60);
+      const t = hybrid.getTarget();
+      fastest = Math.max(fastest, Math.hypot(t.x - last.x, t.z - last.z));
+      nearest = Math.min(nearest, Math.hypot(t.x - 80, t.z - 64));
+      last = t;
+    }
+    expect(nearest).toBeLessThan(4);
+    expect(fastest).toBeLessThan(2.2); // blocks a frame; at full speed from the start it is 5.1
+    expect(Math.hypot(last.x - 40, last.z - 40)).toBeLessThan(1);
+  });
+
+  it('a fast-forwarded shell is still followed at 30 frames a second', () => {
+    const grid = createFlatGrid(14);
+    const engine = new MatchEngine(createTestConfig(), grid);
+    const active = engine.getActiveUnit()!;
+    active.pos = { x: 20, y: 16, z: 64 };
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const hybrid = new HybridCamera();
+    hybrid.recenter(active.pos);
+    engine.phase = 'RESOLVING';
+    const shell = { id: 'p', weaponId: 'bazooka' as const, ownerId: active.id, pos: { x: 20, y: 20, z: 64 }, vel: { x: 50, y: 0, z: 0 }, fuse: 9, age: 1, bounces: false, windFactor: 0, blastRadius: 4, maxDamage: 45 };
+    engine.projectiles.push(shell);
+    for (let i = 0; i < 15; i++) {
+      hybrid.update(cam, engine, grid, 1 / 30);
+      shell.pos.x += (4 * 50) / 30;
+    }
+    expect(hybrid.getTarget().x).toBeGreaterThan(80); // the shell is at 120
+  });
+
+  it('behind view: a wall behind the ball does not push it under the weapon bar, and a blast does not swing the view', () => {
+    const grid = createFlatGrid(14);
+    const engine = new MatchEngine(createTestConfig(), grid);
+    engine.phase = 'ACTING';
+    const active = engine.getActiveUnit()!;
+    active.pos = { x: 64.5, y: 16.2, z: 64.5 };
+    active.aimYaw = active.aimPitch = 0;
+    for (let x = 50; x <= 80; x++) for (let y = 14; y <= 40; y++) grid.set(x, y, 59, VoxelMaterial.ROCK);
+    const cam = new THREE.PerspectiveCamera(44, 1.6, 0.5, 500);
+    const hybrid = new HybridCamera();
+    hybrid.toggleMode();
+    hybrid.update(cam, engine, grid, 1 / 60);
+    expect(cam.position.distanceTo(new THREE.Vector3(64.5, 17.7, 64.5))).toBeLessThan(5);
+    expect(onScreen(cam, { x: 64.5, y: 15.3, z: 64.5 }).y).toBeGreaterThan(-0.62); // the weapon card starts at -0.6
+    const before = cam.getWorldDirection(new THREE.Vector3());
+    hybrid.addShake(0.9);
+    let swing = 0;
+    for (let i = 0; i < 30; i++) {
+      hybrid.update(cam, engine, grid, 1 / 60);
+      swing = Math.max(swing, before.angleTo(cam.getWorldDirection(new THREE.Vector3())));
+    }
+    expect((swing * 180) / Math.PI).toBeLessThan(6);
+  });
+
+  it.each([-0.6, 0, 0.6, 1.2])('behind view, aim %s: your ball stays clear of the weapon bar and the horizon in sight', (pitch) => {
+    const grid = createFlatGrid(14);
+    const engine = new MatchEngine(createTestConfig(), grid);
+    engine.phase = 'ACTING';
+    const active = engine.getActiveUnit()!;
+    active.pos = { x: 64.5, y: 16.2, z: 64.5 };
+    active.aimYaw = 0;
+    active.aimPitch = pitch;
+    const cam = new THREE.PerspectiveCamera(44, 1.6, 0.5, 500);
+    const hybrid = new HybridCamera();
+    hybrid.toggleMode();
+    hybrid.update(cam, engine, grid, 1 / 60);
+    const ball = onScreen(cam, active.pos);
+    expect(ball.x).toBeCloseTo(0, 2);
+    expect(ball.y).toBeGreaterThan(-0.4);
+    expect(ball.y).toBeLessThan(-0.2);
+    if (pitch >= 0) expect(onScreen(cam, { x: 64.5, y: cam.position.y, z: 400 }).y).toBeLessThan(0.9);
   });
 
   it('FPS Aim mode positions camera at eye center, hides active ball/indicators, zooms FOV, and falls back on CPU turns', () => {
@@ -1055,7 +1278,7 @@ describe('HybridCamera', () => {
     it('a ball at the bottom of a deep roofless shaft is sightBlocked, with no sight lift', () => {
       const { grid, engine, cam, hybrid } = setup();
       carveShaft(grid);
-      hybrid.zoom(48); // keeps the original 72 distance so the orbit eye stays above the rock and the shaft geometry is unchanged
+      hybrid.zoom(50 * Math.log(72 / 24)); // keeps the original 72 distance so the orbit eye stays above the rock and the shaft geometry is unchanged
       for (let i = 0; i < 120; i++) hybrid.update(cam, engine, grid, 1 / 60);
       expect(hybrid.sightBlocked).toBe(true);
       expect(effPitch(cam, hybrid.getOrbitView().target, hybrid.getOrbitView().distance)).toBeCloseTo(hybrid.getOrbitView().pitch, 2);
@@ -1211,7 +1434,7 @@ describe('HybridCamera', () => {
       cam.recenter({ x: 64, y: 15, z: 64 });
       cam.update(three, null, grid, 0);
       expect(moved(() => cam.panByInput(1, 0, 0.1))).toBeCloseTo(1.56, 2);
-      cam.zoom(-8);
+      cam.zoom(50 * Math.log(16 / 24)); // distance 24 -> 16
       expect(moved(() => cam.panByInput(1, 0, 0.1))).toBeCloseTo(1.04, 2);
       cam.setMinDistance(8);
       cam.zoom(-100);
@@ -1223,7 +1446,7 @@ describe('HybridCamera', () => {
       for (let x = 0; x < grid.sizeX; x++)
         for (let z = 100; z < grid.sizeZ; z++)
           for (let y = 0; y <= 34; y++) grid.set(x, y, z, VoxelMaterial.ROCK);
-      cam.zoom(-2); // distance 22
+      cam.zoom(50 * Math.log(22 / 24)); // distance 22
       cam.orbit(0, -1000);
       const step = () => {
         cam.update(three, null, grid, 0.016);
@@ -1352,7 +1575,7 @@ describe('HybridCamera', () => {
       const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
       const hybrid = new HybridCamera();
       hybrid.recenter({ x: 64, y: 18, z: 64 });
-      hybrid.zoom(16); // distance = 24 + 16 = 40
+      hybrid.zoom(50 * Math.log(40 / 24)); // distance 24 -> 40
       hybrid.update(cam, null, grid, 0.016);
       const islandCenter = new THREE.Vector3(64, 18, 64);
       expect(cam.position.distanceTo(islandCenter)).toBeCloseTo(40, 1);

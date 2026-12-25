@@ -31,6 +31,26 @@ export function aimKeys(
   };
 }
 
+const RAMP_START = 0.2;
+const RAMP_SECONDS = 0.35;
+
+/** Keyboard aim starts slow, so a tap turns about a degree, and is at full speed once held a moment. */
+export class KeyRamp {
+  private dir: Dir = 0;
+  private held = 0;
+
+  /** The share of full speed to turn at this step, signed like `dir`. */
+  step(dir: Dir, dt: number): number {
+    if (dir !== this.dir) {
+      this.dir = dir;
+      this.held = 0;
+    }
+    const speed = Math.min(1, RAMP_START + ((1 - RAMP_START) * this.held) / RAMP_SECONDS);
+    this.held += dt;
+    return dir * speed;
+  }
+}
+
 /**
  * Side View keys: A/D walk along x, W/S or I/K tilt the aim. Opposites cancel. While the rope is
  * attached ←/→ swing too, and W/S reel instead of tilting.

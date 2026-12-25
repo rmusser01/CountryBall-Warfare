@@ -166,6 +166,64 @@ function expectWaitsForLanding(engine: MatchEngine, active: UnitState): void {
   expect(engine.phase).toBe('TURN_END');
 }
 
+describe('jump pressed just before landing', () => {
+  /** Hops, presses again `early` seconds before touching down, and says whether that made a second hop. */
+  function hopsAgain(early: number, before: (engine: MatchEngine, active: UnitState) => void = () => {}): boolean {
+    let airTicks = 0;
+    const dry = setup();
+    for (const active = jump(dry); !active.grounded; airTicks++) dry.step(IDLE, FIXED_DT);
+    const engine = setup();
+    const active = jump(engine);
+    for (let i = 0; i < airTicks - Math.round(early / FIXED_DT); i++) engine.step(IDLE, FIXED_DT);
+    before(engine, active);
+    engine.step({ ...IDLE, jump: true }, FIXED_DT);
+    engine.drainEvents();
+    for (let i = 0; i < 30; i++) engine.step(IDLE, FIXED_DT);
+    return engine.drainEvents().some((e) => e.type === 'JUMP');
+  }
+
+  it('hops on landing if it was at most 0.15 s early', () => {
+    expect(hopsAgain(0.1)).toBe(true);
+    expect(hopsAgain(0.25)).toBe(false);
+  });
+
+  it('not for a knocked ball', () => {
+    expect(hopsAgain(0.1, (_engine, active) => (active.moveState = 'knocked'))).toBe(false);
+  });
+
+  it('is forgotten while a shot resolves', () => {
+    const engine = setup('bazooka');
+    const active = jump(engine);
+    for (let i = 0; i < 20; i++) engine.step(IDLE, FIXED_DT);
+    engine.step({ ...IDLE, jump: true }, FIXED_DT);
+    active.aimPitch = 0.9;
+    engine.step(FIRE, FIXED_DT);
+    engine.step(IDLE, FIXED_DT);
+    expect(engine.phase).toBe('RESOLVING');
+    engine.drainEvents();
+    for (let i = 0; i < 900 && engine.phase !== 'TURN_END'; i++) engine.step(IDLE, FIXED_DT);
+    expect(engine.phase).toBe('TURN_END');
+    expect(engine.drainEvents().some((e) => e.type === 'JUMP')).toBe(false);
+  });
+
+  it("never carries over to the next ball's turn", () => {
+    const engine = setup();
+    jump(engine);
+    for (let i = 0; i < 20; i++) engine.step(IDLE, FIXED_DT);
+    engine.turnTimer = FIXED_DT;
+    engine.step({ ...IDLE, jump: true }, FIXED_DT); // the turn ends on this very press
+    engine.drainEvents();
+    const events: SimEvent[] = [];
+    for (let i = 0; i < 1200 && !(engine.phase === 'ACTING' && events.some((e) => e.type === 'TURN_STARTED')); i++) {
+      engine.step(IDLE, FIXED_DT);
+      events.push(...engine.drainEvents());
+    }
+    expect(engine.phase).toBe('ACTING');
+    for (let i = 0; i < 30; i++) engine.step(IDLE, FIXED_DT);
+    expect([...events, ...engine.drainEvents()].some((e) => e.type === 'JUMP')).toBe(false);
+  });
+});
+
 describe('a turn that runs out in the air waits for the landing', () => {
   it('time running out mid-jump waits for the landing', () => {
     const engine = setup();

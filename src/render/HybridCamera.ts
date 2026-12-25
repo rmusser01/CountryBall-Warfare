@@ -3,6 +3,7 @@ import {
   GRID_X,
   GRID_Y,
   GRID_Z,
+  UNIT_COLLISION_RADIUS,
   type MatchView,
   type TurnPhase,
   type Vec3,
@@ -101,7 +102,7 @@ const SIDE_HOP_SLACK = 3; // a jump peaks ~2.9 blocks up: the camera height igno
 const SIDE_KEEP_IN_FRAME = 0.7; // the followed point never lags past this share of the view's half-extent
 const SIDE_SHOT_FIT = 1.2; // zoom out until a shot is at most this many half-heights above the ground under it
 const SIDE_PAN_SENSITIVITY = 0.0005;
-const SIDE_ZOOM_RATE = 0.02;
+const ZOOM_RATE = 0.02; // a wheel notch is ~7.2: about 15%
 // Where the ball and the rope's point are brought to, as shares of the view's half-extent from its centre:
 // just inside the part clear of the timer above (0.65), the weapon bar below (0.6) and the sides (0.85).
 const SIDE_ROPE_TOP = 0.62;
@@ -112,6 +113,11 @@ const SIDE_ROPE_RATE = 5;
 // world units the ball must move from where it stood at the pan to re-engage follow
 const FOLLOW_REENGAGE_DIST = 0.25;
 const EXPLOSION_HOLD_DURATION = 0.8;
+const OWN_HIT_HOLD_DURATION = 1.5; // your own shot: longer, but moving ends it
+// When what the view follows jumps further than this (another ball, a crate, a far explosion), it sets off gently
+const GLIDE_MIN_JUMP = 6;
+const GLIDE_MIN_SPEED = 400; // blocks a second: the fastest shell, fast-forwarded, is still followed closely
+const GLIDE_SECONDS = 0.6; // and is up to speed after this long
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -201,7 +207,7 @@ export class HybridCamera {
   /** Free look in the behind and first-person views: how far the view is turned from the aim. */
   private lookYaw = 0;
   private lookPitch = 0;
-  private lookAhead = 1; // behind view: 1 looks ahead along the aim, 0 at the ball (free look)
+  private lookAhead = 1; // behind view: 1 looks over the ball, 0 at the ball (free look)
   private lookHeld = false; // turned this frame, so it does not ease back yet
   private viewRidesAim = false; // the last frame was drawn from one of those two views
   private wasHussarChase = false;
@@ -210,6 +216,10 @@ export class HybridCamera {
   private lastActionFocus: Vec3 | null = null;
   private hadActionObject = false;
   private explosionHoldTimer = 0;
+  /** Where your ball stood when your shot landed, while the view stays on the hit. */
+  private ownHitFrom: Vec3 | null = null;
+  private followed: Vec3 | null = null; // what the view went after last frame
+  private glide = 1; // 0 just setting off for somewhere else, 1 up to speed
   private preBarrageDistance: number | null = null;
 
   private shakeTrauma = 0;
@@ -459,6 +469,7 @@ export class HybridCamera {
       z: clamp(target.z, 0, this.boardSizeZ),
     };
     this.userControlledThisTurn = false;
+    this.ownHitFrom = null;
   }
 
   /**
@@ -559,8 +570,7 @@ export class HybridCamera {
       const sideScale = this.distance * SIDE_PAN_SENSITIVITY;
       this.target.x = clamp(this.target.x - dx * sideScale, 0, this.boardSizeX);
       this.target.y = clamp(this.target.y + dy * sideScale, SIDE_VIEW_FLOOR, this.boardSizeY + SIDE_VIEW_HEADROOM);
-      this.userControlledThisTurn = true;
-      this.panAnchor = null;
+      this.notePan();
       return;
     }
     const scale = this.distance * PAN_SENSITIVITY;
@@ -579,8 +589,7 @@ export class HybridCamera {
       0,
       this.boardSizeZ,
     );
-    this.userControlledThisTurn = true;
-    this.panAnchor = null;
+    this.notePan();
   }
 
   /**
@@ -590,8 +599,14 @@ export class HybridCamera {
     if (!Number.isFinite(dx) || !Number.isFinite(dz)) return;
     this.target.x = clamp(this.target.x + dx, 0, this.boardSizeX);
     this.target.z = clamp(this.target.z + dz, 0, this.boardSizeZ);
+    this.notePan();
+  }
+
+  /** The player slid the view: leave it there until the ball moves. */
+  private notePan(): void {
     this.userControlledThisTurn = true;
     this.panAnchor = null;
+    this.ownHitFrom = null;
   }
 
   /** While on, the camera never re-follows the active ball; turning it off follows again on the next update. */
@@ -666,8 +681,7 @@ export class HybridCamera {
         SIDE_VIEW_FLOOR,
         this.boardSizeY + SIDE_VIEW_HEADROOM,
       );
-      this.userControlledThisTurn = true;
-      this.panAnchor = null;
+      this.notePan();
       return;
     }
     const sinY = Math.sin(this.cameraForwardYaw);
@@ -684,7 +698,7 @@ export class HybridCamera {
   }
 
   /**
-   * Adjust tabletop orbit distance in world units (positive zooms out, negative zooms in).
+   * Zoom by a share of the distance (positive zooms out, negative zooms in), so a notch feels the same near and far.
    */
   zoom(delta: number): void {
     if (!Number.isFinite(delta)) return;
@@ -694,12 +708,11 @@ export class HybridCamera {
     }
     this.preBarrageDistance = null;
     if (this.mode === 'side') {
-      // multiplicative: the side range spans ~30 to several hundred blocks
-      const next = this.distance * Math.exp(delta * SIDE_ZOOM_RATE);
+      const next = this.distance * Math.exp(delta * ZOOM_RATE);
       this.distance = clamp(next, this.sideMinDistance, this.sideMaxDistance);
       return;
     }
-    this.distance = clamp(this.distance + delta, this.minDistance, this.maxDistance);
+    this.distance = clamp(this.distance * Math.exp(delta * ZOOM_RATE), this.minDistance, this.maxDistance);
   }
 
   getFpsFov(): number {
@@ -719,7 +732,47 @@ export class HybridCamera {
    */
   focusExplosion(pos: Vec3): void {
     this.lastActionFocus = { x: pos.x, y: pos.y, z: pos.z };
-    this.explosionHoldTimer = EXPLOSION_HOLD_DURATION;
+    this.explosionHoldTimer = this.ownHitFrom ? OWN_HIT_HOLD_DURATION : EXPLOSION_HOLD_DURATION;
+  }
+
+  /** The share of the way to `focus` to cover this frame; a jump sets off gently instead of whipping over. */
+  private followBlend(focus: Vec3, rate: number, dt: number): number {
+    const last = this.followed;
+    const jump = last ? Math.hypot(focus.x - last.x, focus.y - last.y, focus.z - last.z) : 0;
+    if (jump > Math.max(GLIDE_MIN_JUMP, GLIDE_MIN_SPEED * dt)) {
+      this.glide = 0;
+      this.sideReturning = this.mode === 'side';
+    }
+    this.followed = { ...focus };
+    this.glide = Math.min(1, this.glide + dt / GLIDE_SECONDS);
+    return 1 - Math.exp(-rate * this.glide * dt);
+  }
+
+  /** Your retreat: the view stays with your shot until it has gone off, and a moment longer, or until you move. */
+  private updateOwnHit(engine: MatchView): void {
+    const ball = engine.getActiveUnit();
+    if (engine.phase !== 'RETREAT' || !engine.isLocalPlayerControllingTurn() || !ball) {
+      this.ownHitFrom = null;
+      return;
+    }
+    if (this.lastPhase !== 'RETREAT') {
+      // An instant shot follows nothing; in the behind and first-person views you already look at its hit
+      const fromAbove = this.mode === 'tabletop' || this.mode === 'side';
+      if (this.hadActionObject || (this.explosionHoldTimer > 0 && fromAbove)) {
+        this.ownHitFrom = { ...ball.pos };
+        this.userControlledThisTurn = false; // back to your ball afterwards, even if you slid the view before firing
+        if (this.explosionHoldTimer > 0) this.explosionHoldTimer = OWN_HIT_HOLD_DURATION;
+      }
+      return;
+    }
+    if (!this.ownHitFrom) return;
+    const { x, y, z } = this.ownHitFrom;
+    const moved = Math.hypot(ball.pos.x - x, ball.pos.y - y, ball.pos.z - z) > FOLLOW_REENGAGE_DIST;
+    if (moved) {
+      this.explosionHoldTimer = 0;
+      this.followed = { ...ball.pos }; // straight back, no gentle start
+    }
+    if (moved || (!this.hadActionObject && this.explosionHoldTimer <= 0)) this.ownHitFrom = null;
   }
 
   /**
@@ -795,6 +848,7 @@ export class HybridCamera {
         this.lastActiveUnitId = engine.activeUnitId;
         this.lookYaw = this.lookPitch = 0;
       }
+      this.updateOwnHit(engine);
       this.lastPhase = engine.phase;
 
       // Re-follow once the ball is FOLLOW_REENGAGE_DIST from where it stood at the pan (any mode).
@@ -843,7 +897,10 @@ export class HybridCamera {
         engine.projectiles.some((p) => p.weaponId !== 'dynamite'));
     const isActionPhase =
       engine !== null &&
-      (engine.phase === 'RESOLVING' || engine.phase === 'CRATE_DROP' || watchingRetreat);
+      (engine.phase === 'RESOLVING' ||
+        engine.phase === 'CRATE_DROP' ||
+        watchingRetreat ||
+        this.ownHitFrom !== null);
     const barrageActive =
       isActionPhase &&
       engine !== null &&
@@ -884,7 +941,7 @@ export class HybridCamera {
       this.applyCameraFov(camera, DEFAULT_FOV);
       const focus = this.resolveActionFocus(engine, safeDt);
       if (focus) {
-        const blend = 1 - Math.exp(-7.0 * safeDt);
+        const blend = this.followBlend(focus, 7.0, safeDt);
         const maxY = Math.max(8, this.boardSizeY - 8);
         this.target.x += (clamp(focus.x, 0, this.boardSizeX) - this.target.x) * blend;
         this.target.y += (clamp(focus.y, 2, maxY) - this.target.y) * blend;
@@ -1030,6 +1087,7 @@ export class HybridCamera {
       this.target.x = active.pos.x;
       this.target.y = active.pos.y;
       this.target.z = active.pos.z;
+      this.followed = { ...active.pos };
 
       return { activeUnitOpacity: 0, hideActiveIndicators: true, fpsActive: true };
     }
@@ -1080,20 +1138,26 @@ export class HybridCamera {
       const camY = pivot.y + armDir.y * this.behindDist + shakeOffsetY;
       const camZ = pivot.z + armDir.z * this.behindDist + shakeOffsetZ;
 
+      // Over the ball, not up along the aim: a lob would show only sky, with the ball under the weapon bar.
+      // Less far over it when a wall pushes the camera in, so its underside stays at the same height on screen.
+      const over =
+        ((1.5 + UNIT_COLLISION_RADIUS) * this.behindDist) / BEHIND_ARM_DIST - UNIT_COLLISION_RADIUS;
+      // A shake turns the view as little as if it looked 14 blocks past the ball
       const ahead = 14 * this.lookAhead;
-      const cosAim = Math.cos(active.aimPitch);
-      const lookX = pivot.x + Math.sin(viewYaw) * cosAim * ahead;
-      const lookY = active.pos.y + (1.5 + Math.sin(active.aimPitch) * 14) * this.lookAhead;
-      const lookZ = pivot.z + Math.cos(viewYaw) * cosAim * ahead;
-
+      const steady = ahead / (this.behindDist + ahead);
       camera.position.set(camX, camY, camZ);
-      camera.lookAt(lookX, lookY, lookZ);
+      camera.lookAt(
+        pivot.x + shakeOffsetX * steady,
+        active.pos.y + over * this.lookAhead + shakeOffsetY * steady,
+        pivot.z + shakeOffsetZ * steady,
+      );
       this.updateCameraForwardYaw(camera);
 
       // Keep tabletop target synced so toggling back to tabletop feels seamless
       this.target.x = active.pos.x;
       this.target.y = active.pos.y;
       this.target.z = active.pos.z;
+      this.followed = { ...active.pos };
 
       const activeUnitOpacity =
         this.behindDist < BEHIND_FADE_THRESHOLD ? BEHIND_FADE_OPACITY : 1.0;
@@ -1104,7 +1168,7 @@ export class HybridCamera {
 
     // 5. Tabletop Orbit mode (default, and fallback during CPU turns / TURN_INTRO when FPS is selected)
     if (activeVisibleToViewer && active && !this.userControlledThisTurn) {
-      const blend = 1 - Math.exp(-5.5 * safeDt);
+      const blend = this.followBlend(active.pos, 5.5, safeDt);
       this.target.x += (active.pos.x - this.target.x) * blend;
       this.target.y += (active.pos.y - this.target.y) * blend;
       this.target.z += (active.pos.z - this.target.z) * blend;
@@ -1172,7 +1236,7 @@ export class HybridCamera {
     const halfH = (this.distance - this.sidePlaneZ) * SIDE_HALF_TAN;
     const halfW = halfH * camera.aspect;
     if (focus) {
-      const blend = 1 - Math.exp(-(isActionPhase ? 7.0 : 5.5) * dt);
+      const blend = this.followBlend(focus, isActionPhase ? 7.0 : 5.5, dt);
       this.target.x += (focus.x - this.target.x) * blend;
       // during the action aim low enough to keep the ground above the weapon bar
       const aimY = ground === null ? focus.y : Math.min(focus.y, ground + 0.2 * halfH);
@@ -1421,10 +1485,10 @@ export class HybridCamera {
       }
     }
 
-    // Priority 4: Hold last explosion / impact location for 0.8s
+    // Priority 4: Hold last explosion / impact location for a moment
     if (this.hadActionObject) {
       this.hadActionObject = false;
-      this.explosionHoldTimer = EXPLOSION_HOLD_DURATION;
+      this.explosionHoldTimer = this.ownHitFrom ? OWN_HIT_HOLD_DURATION : EXPLOSION_HOLD_DURATION;
     }
 
     if (this.explosionHoldTimer > 0 && this.lastActionFocus) {

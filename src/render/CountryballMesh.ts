@@ -1574,6 +1574,11 @@ export class CountryballMesh {
     }
   }
 
+  /** Hides the active diamond until the next sync. */
+  hideMarker(): void {
+    this.activeIndicator.visible = false;
+  }
+
   /** Raises the active diamond so a scaled-up nameplate doesn't cover it. */
   setIndicatorLift(lift: number): void {
     this.indicatorLift = lift;

@@ -1,7 +1,7 @@
 ---
 id: TASK-45
 title: First-match hints
-status: To Do
+status: Done
 created_date: 2026-12-24 13:56
 labels:
 - ui
@@ -16,9 +16,9 @@ Nothing teaches the controls. The only help is the Controls list, which starts c
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 On a first match, hints cover moving, aiming, charging and picking a weapon, one at a time
-- [ ] #2 Each hint goes away once the player has done it, and they can all be skipped
-- [ ] #3 They match the current view, and do not come back on later matches
+- [x] #1 On a first match, hints cover moving, aiming, charging and picking a weapon, one at a time
+- [x] #2 Each hint goes away once the player has done it, and they can all be skipped
+- [x] #3 They match the current view, and do not come back on later matches
 <!-- AC:END -->
 
 ## Implementation Notes

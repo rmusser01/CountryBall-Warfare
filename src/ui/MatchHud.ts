@@ -18,6 +18,7 @@ import {
 import { QUICK_BAR_WEAPONS, WEAPON_CATEGORIES, WEAPON_ORDER, WEAPONS } from '../sim/game/Weapons';
 import { HpCountdown, pendingTint } from './hpCountdown';
 import { TeamPanel } from './TeamPanel';
+import { FirstHints } from './FirstHints';
 import { isTabletopForcedWeapon } from './targetPan';
 
 export interface MatchHudNetStatus {
@@ -283,6 +284,7 @@ export class MatchHud {
 
   // Bottom-left team roster panel
   private readonly teamPanel = new TeamPanel();
+  private readonly firstHints: FirstHints;
   private shownLegend: ReadonlyArray<[string, string]> | null = null;
 
   // Bottom-center weapon card, charge meter, hotbar & arsenal drawer
@@ -338,6 +340,7 @@ export class MatchHud {
 
     this.root = el('div', 'hud-layer');
     this.root.style.display = 'none';
+    this.firstHints = new FirstHints(this.root);
 
     this.buildTurnBanner();
     this.buildTopLeft();
@@ -926,6 +929,7 @@ export class MatchHud {
   }
 
   show(): void {
+    this.firstHints.start();
     this.root.style.display = 'block';
   }
 
@@ -1184,6 +1188,7 @@ export class MatchHud {
 
     // Team roster (bottom-left)
     this.teamPanel.update(engine, netStatus?.teamControllers ?? []);
+    this.firstHints.update(engine, camMode);
     this.fillControlsLegend(engine.grid.strip ? SIDE_CONTROLS_LEGEND : CONTROLS_LEGEND);
 
     // Top-center: Round, Timer / Phase status, Sudden Death, contextual prompt

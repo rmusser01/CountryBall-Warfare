@@ -1724,7 +1724,7 @@ describe('UI Overlays (Task 10)', () => {
 
       const initialButtons = parent.findAll((el) => el.tagName === 'BUTTON');
       // 8 quick-bar slots + arsenal drawer items + Arsenal toggle + Build toggle + 6 Fort cards + Upgrade + Repair + [?] + Cam + FPS + Skip + Mute + Menu
-      expect(initialButtons.length).toBe(QUICK_BAR_WEAPONS.length + WEAPON_ORDER.length + 16);
+      expect(initialButtons.length).toBe(QUICK_BAR_WEAPONS.length + WEAPON_ORDER.length + 17);
 
       // Update again — exact same button instances must remain
       hud.update(engine, 'behind', true);

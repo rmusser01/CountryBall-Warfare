@@ -4447,8 +4447,13 @@ export class MatchEngine implements MatchView {
       const open = spots.filter((s) => g.getSurfaceY(Math.floor(s.x), g.planeZ) === Math.floor(s.y) - 1);
       if (open.length > 0) spots = open;
       else {
+        const row = Math.floor(g.planeZ) * g.sizeX;
         let bestX = 0;
-        for (let x = 0; x < g.sizeX; x++) if (g.getSurfaceY(x, g.planeZ) > g.getSurfaceY(bestX, g.planeZ)) bestX = x;
+        let bestY = -Infinity;
+        for (let x = 0; x < g.sizeX; x++) {
+          const y = g.getSurfaceY(x, g.planeZ);
+          if (!g.structureColumns?.[row + x] && y > bestY) [bestX, bestY] = [x, y];
+        }
         spots = [{ x: bestX + 0.5, y: g.getSurfaceY(bestX, g.planeZ) + 1, z: g.planeZ }];
       }
     }

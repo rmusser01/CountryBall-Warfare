@@ -88,7 +88,7 @@ function serves(grid: VoxelGrid, { profile, x0, y0 }: Rock, spot: Spot): boolean
 
 /**
  * Adds floating rocks (5 to 7 wide) until no ground is left out of reach, or nothing more fits.
- * Returns them.
+ * Marks their columns in `grid.structureColumns`, so spawns avoid them. Returns the rocks.
  */
 export function addRopeAnchors(
   grid: VoxelGrid,
@@ -177,5 +177,7 @@ export function addRopeAnchors(
     for (let x = x0; x < x0 + profile.width; x++) covered.add(x);
     pending = pending.filter((s) => isOutOfReach(grid, s));
   }
+  const marks = (grid.structureColumns ??= new Uint8Array(grid.sizeX * grid.sizeZ));
+  for (const x of covered) for (let row = 0; row < grid.sizeZ; row++) marks[row * grid.sizeX + x] = 1;
   return rocks;
 }

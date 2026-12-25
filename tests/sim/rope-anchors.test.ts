@@ -1,6 +1,14 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { getBoardPreset, VoxelMaterial, type MapSizeId, type StripStyleId } from '../../src/sim/game/Types';
+import { MatchEngine } from '../../src/sim/game/MatchEngine';
+import {
+  getBoardPreset,
+  VoxelMaterial,
+  type MapSizeId,
+  type MatchConfig,
+  type StripStyleId,
+  type TeamConfig,
+} from '../../src/sim/game/Types';
 import { ROPE_REACH } from '../../src/sim/physics/RopePhysics';
 import { createRng } from '../../src/sim/voxel/Prng';
 import { addRopeAnchors, groundWithoutAnchor } from '../../src/sim/voxel/RopeAnchors';
@@ -252,6 +260,75 @@ describe('rope anchors', () => {
         expect(p.y - 1, c.label).toBeGreaterThanOrEqual(c.waterLevel + 2);
       }
     }
+  });
+
+  const team = (name: string): TeamConfig => ({
+    name,
+    color: '#f00',
+    isCpu: false,
+    cpuDifficulty: 'normal',
+    nations: ['poland', 'usa', 'uk', 'italy', 'france', 'germany'],
+  });
+  const match = (style: StripStyleId, size: MapSizeId, seed: string) =>
+    new MatchEngine({
+      seed,
+      preset: 'shattered_archipelago',
+      biome: 'temperate',
+      gameMode: 'side',
+      stripStyle: style,
+      ropeAnchors: true,
+      mapSize: size,
+      turnSeconds: 45,
+      retreatSeconds: 5,
+      suddenDeathRound: 0,
+      suddenDeathOneHp: false,
+      crateIntervalTurns: 0,
+      teams: [team('A'), team('B'), team('C'), team('D')],
+    } satisfies MatchConfig);
+  const dropCrate = (engine: MatchEngine) => {
+    (engine.crates as unknown[]).length = 0;
+    expect((engine as unknown as { spawnParachuteCrate(): boolean }).spawnParachuteCrate()).toBe(true);
+    return engine.crates[0];
+  };
+
+  it('no ball or crate of a match starts on an added rock', () => {
+    const onRock: string[] = [];
+    for (const style of STYLES)
+      for (const size of SIZES)
+        for (const seed of SEEDS.slice(0, 4)) {
+          const { rocks, label } = withRocks(style, size, seed);
+          const engine = match(style, size, seed);
+          const check = (what: string, pos: { x: number; y: number }) => {
+            const x = Math.floor(pos.x);
+            let y = Math.floor(pos.y);
+            while (y > 0 && !engine.grid.isSolid(x, y, 4)) y--;
+            if (rocks.some((r) => x >= r.x0 && x < r.x0 + r.width && y >= r.y0 && y < r.y0 + r.height))
+              onRock.push(`${label} ${what} ${x},${y}`);
+          };
+          expect(engine.units, label).toHaveLength(24);
+          for (const u of engine.units) check('ball', u.pos);
+          for (let i = 0; i < 20; i++) check('crate', dropCrate(engine).pos);
+        }
+    expect(onRock).toEqual([]);
+  });
+
+  it('a crate with no open spot drops on the highest column that is not a rock', () => {
+    const engine = match('spires', 'small', 'anchor-0');
+    const { grid, waterLevel } = engine;
+    grid.rawData().fill(VoxelMaterial.AIR);
+    // Floor under a stepped roof (no pad on top of it), and a marked rock over the left end, highest of all.
+    for (let x = 0; x < grid.sizeX; x++) {
+      for (let y = 0; y < waterLevel + 5; y++) grid.set(x, y, 4, VoxelMaterial.ROCK);
+      if (x >= 8 && x < grid.sizeX - 8) grid.set(x, waterLevel + 15 + (x % 2), 4, VoxelMaterial.ROCK);
+    }
+    grid.structureColumns = new Uint8Array(grid.sizeX * grid.sizeZ);
+    for (let x = 0; x < 7; x++) {
+      grid.set(x, waterLevel + 30, 4, VoxelMaterial.ROCK);
+      for (let z = 0; z < grid.sizeZ; z++) grid.structureColumns[z * grid.sizeX + x] = 1;
+    }
+    const x = Math.floor(dropCrate(engine).pos.x);
+    expect(x).toBeGreaterThanOrEqual(7);
+    expect(grid.getSurfaceY(x, grid.planeZ)).toBe(waterLevel + 16);
   });
 
   it('the largest strip takes under 1 s of CPU time', () => {

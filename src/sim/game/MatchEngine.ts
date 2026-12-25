@@ -1951,6 +1951,7 @@ export class MatchEngine implements MatchView {
       unit.alive = false;
       unit.frozen = false;
       unit.settled = true;
+      unit.moveState = 'normal';
       unit.vel = { x: 0, y: 0, z: 0 };
       unit.eyeState = 'dead';
       this.deathHoldTimer = DEATH_ANIM_SECONDS;
@@ -4550,7 +4551,7 @@ export class MatchEngine implements MatchView {
     input: PlayerInput,
     dt: number,
   ): { activeDamaged: boolean } {
-    const keys = { x: input.moveX, z: input.moveZ };
+    const keys = input.turnOnly ? { x: 0, z: 0 } : { x: input.moveX, z: input.moveZ };
     // Hold still while charging a shot.
     let move = this.isCharging ? { x: 0, z: 0 } : keys;
     let jump = !this.isCharging && input.jump;
@@ -4647,6 +4648,7 @@ export class MatchEngine implements MatchView {
     unit.alive = false;
     unit.frozen = false;
     unit.settled = true;
+    unit.moveState = 'normal';
     unit.grounded = false;
     unit.vel = { x: 0, y: 0, z: 0 };
     unit.eyeState = 'dead';

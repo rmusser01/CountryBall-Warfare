@@ -1596,6 +1596,36 @@ describe('HybridCamera', () => {
       }
     });
 
+    it('stays zoomed all the way out when the window changes shape', () => {
+      const { cam, hybrid, grid } = sideRig(16 / 9);
+      hybrid.zoom(10000);
+      run(hybrid, cam, null, grid, 1);
+      cam.aspect = 1; // narrower: the whole strip now needs more distance
+      cam.updateProjectionMatrix();
+      run(hybrid, cam, null, grid, 1);
+      expect(inFrustum(cam, { x: 1, y: 20, z: grid.sizeZ })).toBe(true);
+      expect(inFrustum(cam, { x: grid.sizeX - 1, y: 20, z: grid.sizeZ })).toBe(true);
+    });
+
+    it('a closer zoom is left alone when the window changes shape', () => {
+      const { cam, hybrid, grid } = sideRig(16 / 9);
+      hybrid.zoom(10000);
+      hybrid.zoom(-40);
+      run(hybrid, cam, null, grid, 1);
+      const before = hybrid.getOrbitView().distance;
+      cam.aspect = 1;
+      run(hybrid, cam, null, grid, 1);
+      expect(hybrid.getOrbitView().distance).toBeCloseTo(before, 5);
+    });
+
+    it('a free target dropped before Side View does not loosen the follow', () => {
+      const hybrid = new HybridCamera();
+      hybrid.setFreeTarget(true);
+      hybrid.setFreeTarget(false);
+      hybrid.setSideBoard(SMALL.sizeX, SMALL.sizeY, SMALL.sizeZ / 2);
+      expect((hybrid as any).sideReturning).toBe(false);
+    });
+
     it('free target: panByInput moves up and along x inside the strip; following resumes smoothly', () => {
       const { cam, hybrid, grid } = sideRig();
       const engine = sideEngine();

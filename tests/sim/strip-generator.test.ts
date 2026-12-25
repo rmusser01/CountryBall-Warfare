@@ -77,8 +77,12 @@ describe('generateStrip', () => {
   it('places every structure kind in every style, and construction has at least 4 girders', () => {
     for (const c of cases) {
       for (const kind of KINDS) expect(c.structures.some((s) => s.kind === kind), `${c.label} ${kind}`).toBe(true);
-      if (c.style === 'construction')
+      if (c.style === 'construction') {
         expect(c.structures.filter((s) => s.kind === 'girder').length, c.label).toBeGreaterThanOrEqual(4);
+        // and they are in the ground, not only in the list: nothing else is steel
+        const steel = c.grid.rawData().filter((v) => v === VoxelMaterial.STEEL).length;
+        expect(steel / c.grid.sizeZ, c.label).toBeGreaterThanOrEqual(4 * 4);
+      }
     }
   });
 
@@ -125,12 +129,22 @@ describe('generateStrip', () => {
     for (const c of cases.filter((k) => k.style === 'cavern')) {
       let land = 0;
       let roofed = 0;
+      let run = 0;
+      let longest = 0;
       for (let x = 0; x < c.grid.sizeX; x++) {
-        if (!isLand(c.grid, x, c.size.waterLevel)) continue;
+        if (!isLand(c.grid, x, c.size.waterLevel)) {
+          run = 0;
+          continue;
+        }
         land++;
-        if (roofedPocket(c.grid, x, c.size.waterLevel)) roofed++;
+        const under = roofedPocket(c.grid, x, c.size.waterLevel);
+        if (under) roofed++;
+        run = under ? run + 1 : 0;
+        longest = Math.max(longest, run);
       }
       expect(roofed / land, c.label).toBeGreaterThanOrEqual(0.4);
+      // one real cave to walk into, not a scatter of nooks
+      expect(longest / land, c.label).toBeGreaterThanOrEqual(0.2);
     }
   });
 

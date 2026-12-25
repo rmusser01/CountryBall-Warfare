@@ -1626,7 +1626,11 @@ button.tp-head {
 }
 
 .hud-aim-angle {
+  min-width: 3.5em; /* "-90°" and "+0°" alike, so the card doesn't twitch while aiming */
+  margin-left: auto;
+  text-align: right;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   color: #fff;
   text-shadow: 0 2px 0 rgba(0, 0, 0, 0.6);
 }

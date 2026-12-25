@@ -2643,7 +2643,7 @@ export class EffectsRenderer {
           this.spawnBatSwingVfx(event.pos, event.dir);
           break;
         case 'UNIT_DAMAGED':
-          this.spawnDamagePopupVfx(event.pos, event.damage, event.source);
+          if (event.damage > 0) this.spawnDamagePopupVfx(event.pos, event.damage, event.source);
           break;
         case 'HOLY_CHOIR':
           this.spawnHolyChoirVfx(event.pos);

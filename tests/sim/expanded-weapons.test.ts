@@ -1,3 +1,4 @@
+import { effectiveHp } from '../../src/sim/game/Damage';
 import { describe, it, expect } from 'vitest';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
@@ -86,7 +87,7 @@ describe('Expanded Offensive Arsenal', () => {
     const events = engine.drainEvents();
     expect(events.some((e) => e.type === 'SNIPER_TRACE')).toBe(true);
     expect(events.some((e) => e.type === 'WEAPON_FIRED' && e.weaponId === 'sniper')).toBe(true);
-    expect(enemy.hp).toBe(55);
+    expect(effectiveHp(enemy)).toBe(55);
     expect(team.ammo.sniper).toBe(startAmmo - 1);
     expect(Math.hypot(enemy.vel.x, enemy.vel.y, enemy.vel.z)).toBeGreaterThan(10);
     expect(engine.phase).toBe('RESOLVING');

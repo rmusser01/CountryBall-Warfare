@@ -1,3 +1,4 @@
+import { effectiveHp } from '../../src/sim/game/Damage';
 import { describe, expect, it } from 'vitest';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import { generateFortArena } from '../../src/sim/voxel/FortMapGenerator';
@@ -747,7 +748,7 @@ describe('MatchEngine — Forts Mode Integration', () => {
       stepUntil(engine, () => !engine.projectiles.some((p) => p.id === 'test_blast'), 2);
       // Confirm bunker stayed standing so we measure pure explosion reduction
       expect(engine.forts!.buildings.find((b) => b.id === bunker.id)!.alive).toBe(true);
-      const blastDmg = hpBeforeBlast - victim.hp;
+      const blastDmg = hpBeforeBlast - effectiveHp(victim);
 
       // Also test direct hitscan damage (shotgun) on next Team 0 turn with victim still in bunker
       stepUntil(engine, () => engine.phase === 'ACTING' && engine.activeTeamIndex === 1, 15);
@@ -763,7 +764,7 @@ describe('MatchEngine — Forts Mode Integration', () => {
       const hpBeforeDirect = victim.hp;
       engine.selectWeapon('shotgun');
       engine.step({ ...IDLE_INPUT, fireHeld: true }, FIXED_DT);
-      const directDmg = hpBeforeDirect - victim.hp;
+      const directDmg = hpBeforeDirect - effectiveHp(victim);
 
       return { blastDmg, directDmg };
     };
@@ -1194,7 +1195,7 @@ describe('MatchEngine — Forts Mode Integration', () => {
     expect(interruptedTick).toBe(true);
     expect(engine.activeTool).toBeNull();
     expect(active0.alive).toBe(true);
-    expect(active0.hp).toBeLessThan(100);
+    expect(effectiveHp(active0)).toBeLessThan(100);
     // Knockback from collapse blast was preserved (not zeroed by Blowtorch continuing to run!)
     expect(knockbackMag).toBeGreaterThan(2);
   });

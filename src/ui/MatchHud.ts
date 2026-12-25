@@ -1,6 +1,7 @@
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
 import type { CameraMode } from '../render/HybridCamera';
 import { BRIDGE_SHAPE_LABELS } from '../sim/game/BridgeBuilder';
+import { effectiveHp } from '../sim/game/Damage';
 import { FORT_BUILDING_DEFS, FORT_CONSTRUCTIBLE_KINDS } from '../sim/game/FortBlueprints';
 import {
   FORT_BRIDGE_CAP,
@@ -15,6 +16,7 @@ import {
   type WeaponId,
 } from '../sim/game/Types';
 import { QUICK_BAR_WEAPONS, WEAPON_CATEGORIES, WEAPON_ORDER, WEAPONS } from '../sim/game/Weapons';
+import { HpCountdown, pendingTint } from './hpCountdown';
 import { TeamPanel } from './TeamPanel';
 import { isTabletopForcedWeapon } from './targetPan';
 
@@ -223,6 +225,7 @@ export class MatchHud {
   private unitTeamSpan!: HTMLSpanElement;
   private unitHpSpan!: HTMLSpanElement;
   private unitHpFillEl!: HTMLDivElement;
+  private readonly hpCounts = new HpCountdown();
   private unitPoisonBadgeSpan!: HTMLSpanElement;
   private overchargeBadgeSpan!: HTMLSpanElement;
   private lowgBadgeSpan!: HTMLSpanElement;
@@ -1055,11 +1058,17 @@ export class MatchHud {
     }
 
     const hp = activeUnit ? Math.max(0, Math.ceil(activeUnit.hp)) : 0;
-    this.unitHpSpan.textContent = isActiveHiddenByFog ? '???' : activeUnit ? `${hp} HP` : '';
+    this.unitHpSpan.textContent = isActiveHiddenByFog
+      ? '???'
+      : activeUnit
+        ? `${this.hpCounts.next(activeUnit.id, hp)} HP`
+        : '';
+    const left = activeUnit ? Math.max(0, Math.ceil(effectiveHp(activeUnit))) : 0;
+    this.unitHpFillEl.style.backgroundImage = isActiveHiddenByFog ? '' : pendingTint(hp, hp - left);
     this.unitHpFillEl.style.width = isActiveHiddenByFog
       ? '0%'
       : `${Math.round(clamp(hp / UNIT_START_HP, 0, 1) * 100)}%`;
-    this.unitHpFillEl.classList.toggle('low', hp <= 35);
+    this.unitHpFillEl.classList.toggle('low', left <= 35);
 
     const showPoisonBadge =
       !isActiveHiddenByFog && Boolean(activeUnit && activeUnit.alive && activeUnit.poisoned);

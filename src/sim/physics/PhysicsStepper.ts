@@ -1,3 +1,4 @@
+import { addPendingDamage } from '../game/Damage';
 import {
   GRID_X,
   GRID_Z,
@@ -503,11 +504,7 @@ export function stepUnitMovement(
       FALL_DAMAGE_MAX,
       Math.floor((effectiveFallDist - FALL_DAMAGE_MIN_DIST) * FALL_DAMAGE_SCALE),
     );
-    fallDamage = Math.min(fallDamage, unit.hp);
-    unit.hp -= fallDamage;
-    if (unit.hp === 0) {
-      unit.alive = false;
-    }
+    fallDamage = addPendingDamage(unit, fallDamage);
   }
 
   // Sleep / settle check

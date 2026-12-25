@@ -1,4 +1,6 @@
+import { HpCountdown, pendingTint } from './hpCountdown';
 import { flagImg, safeMiniFlagUrl } from './teamMedia';
+import { effectiveHp } from '../sim/game/Damage';
 import { ballNames } from '../sim/game/Roster';
 import type { MatchView } from '../sim/game/Types';
 
@@ -7,6 +9,8 @@ export interface BallRow {
   nationId: string;
   name: string;
   hp: number | null;
+  /** Part of `hp` that comes off when the turn settles. */
+  pending: number;
   alive: boolean;
   isNext: boolean;
   isActive: boolean;
@@ -35,7 +39,7 @@ export interface TeamRow {
 }
 
 /** Last-seen ball state, keyed `${viewerTeam ?? 'all'}|${unitId}`. */
-export type BallMemory = Map<string, { hp: number; alive: boolean }>;
+export type BallMemory = Map<string, { hp: number; pending: number; alive: boolean }>;
 
 /**
  * Full roster for every team. Names are always shown; HP and fallen state come
@@ -64,7 +68,9 @@ export function buildTeamPanelModel(
         unit !== undefined &&
         (viewer === null || unit.teamIndex === viewer || view.fog.isUnitVisibleToTeam(viewer, unit));
       if (seen) {
-        memory.set(key, { hp: unit.alive ? Math.max(0, Math.ceil(unit.hp)) : 0, alive: unit.alive });
+        const hp = unit.alive ? Math.max(0, Math.ceil(unit.hp)) : 0;
+        const pending = hp > 0 ? hp - Math.max(0, Math.ceil(effectiveHp(unit))) : 0;
+        memory.set(key, { hp, pending, alive: unit.alive });
       }
       const known = memory.get(key);
       return {
@@ -72,6 +78,7 @@ export function buildTeamPanelModel(
         nationId,
         name: names[slot],
         hp: known?.hp ?? null,
+        pending: known?.pending ?? 0,
         alive: known?.alive ?? true,
         isNext: false,
         // Matches the server's redaction of a hidden active unit
@@ -171,6 +178,7 @@ interface TeamNodes {
 export class TeamPanel {
   readonly root: HTMLDivElement;
   private readonly memory: BallMemory = new Map();
+  private readonly counts = new HpCountdown();
   private readonly overrides = new Map<number, boolean>();
   private readonly destroyedKeepTeams = new Set<number>();
   private rows: TeamRow[] = [];
@@ -234,14 +242,16 @@ export class TeamPanel {
         n.wonderBadge.style.display = 'none';
         n.wonderBadge.textContent = '';
       }
-      n.total.textContent = row.totalKnown ? `${row.total}` : `${row.total}+?`;
+      const total = this.counts.next(`t${row.teamIndex}`, row.total);
+      n.total.textContent = row.totalKnown ? `${total}` : `${total}+?`;
       row.balls.forEach((ball, j) => {
         const b = n.balls[j];
         b.row.classList.toggle('fallen', !ball.alive);
         b.row.classList.toggle('next', ball.isNext);
         b.row.classList.toggle('active', ball.isActive);
         b.fill.style.width = `${Math.min(100, ball.hp ?? 0)}%`;
-        b.hp.textContent = ball.hp === null ? '?' : `${ball.hp}`;
+        b.fill.style.backgroundImage = pendingTint(ball.hp ?? 0, ball.pending);
+        b.hp.textContent = ball.hp === null ? '?' : `${this.counts.next(ball.unitId, ball.hp)}`;
       });
     });
   }

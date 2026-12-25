@@ -7,7 +7,7 @@ The owner wants cities, suburbs and forts ("a city with skyscrapers, a 'valley' 
 ## Goals
 
 - Twelve pieces in the Objects panel, picked, turned, flipped and stamped like a saved object.
-- Pieces in three groups: City (skyscraper, office block, apartment block), Suburb (small house, two-storey house, garage, tree, fence), Fort (wall section, corner tower, gatehouse, keep).
+- Pieces in three groups: City (skyscraper, office block, apartment block), Suburb (small house, two-storey house, garage, tree, fence), Fort (wall section, corner tower, gatehouse, castle keep; not plain "Keep", which is the marker tool).
 
 ## Sizes
 
@@ -31,4 +31,4 @@ Valleys and hills (stamping only adds blocks; use Raise and Lower), sharing or e
 ## Behaviour
 
 - Ready-made pieces are listed by group under the saved objects. They cannot be renamed or deleted.
-- On side view maps they stamp flat, showing their front (the +z face), so each front has windows or openings that read from the side.
+- On side view maps they stamp flat, showing their front (the +z face), so each front has windows or openings that read from the side. A door or slit has wood behind it, which is what shows in its place.

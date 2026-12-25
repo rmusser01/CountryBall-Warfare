@@ -59,6 +59,27 @@ describe('ready-made objects', () => {
     }
   });
 
+  it('show their way in and slits when pressed flat too', () => {
+    const flatAt = (name: string, x: number, y: number) => {
+      const o = flattenShape(piece(name), 8);
+      return o.voxels[y * o.d * o.w + x];
+    };
+    for (const name of ['skyscraper', 'office', 'apartments', 'house', 'two_storey', 'garage', 'tower', 'keep']) {
+      expect(flatAt(name, piece(name).w / 2, 0), name).toBe(VoxelMaterial.WOOD);
+    }
+    expect(flatAt('gatehouse', 14, 0)).toBe(VoxelMaterial.AIR); // right through
+    for (const [name, x, y] of [['tower', 7, 10], ['tower', 7, 18], ['keep', 13, 12], ['keep', 25, 12], ['gatehouse', 3, 10]] as const) {
+      expect(flatAt(name, x, y), `${name} slit`).toBe(VoxelMaterial.WOOD);
+    }
+  });
+
+  it('gives the gatehouse towers battlements with gaps', () => {
+    const o = piece('gatehouse');
+    const front = (x: number) => at(o, x, o.h - 1, o.d - 1) !== VoxelMaterial.AIR;
+    expect([0, 3, 4, 7].map(front)).toEqual([true, false, false, true]);
+    expect([20, 23, 24, 27].map(front)).toEqual([true, false, false, true]);
+  });
+
   it('can cover a Large map and still save', () => {
     const s = new EditorSession({ mapSize: 'large', biome: 'temperate', starter: 'ocean' });
     s.tool = 'objects';

@@ -1,3 +1,4 @@
+import { effectiveHp } from '../../src/sim/game/Damage';
 import { describe, expect, it } from 'vitest';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
@@ -324,13 +325,13 @@ describe('Wave 4 super weapons — fireSuperStrike', () => {
     const { engine, active, enemy } = setupArena();
     enemy.hp = 7;
     internals(engine).triggerExplosion({ ...enemy.pos }, 3, 50, 12, active.teamIndex, 'bazooka');
-    expect(engine.drainEvents().find((e) => e.type === 'UNIT_DAMAGED' && e.unitId === enemy.id)).toMatchObject({ damage: 7, killed: true });
+    expect(engine.drainEvents().find((e) => e.type === 'UNIT_DAMAGED' && e.unitId === enemy.id)).toMatchObject({ damage: 7, killed: false });
     expect(engine.stats.totalDamageByTeam[active.teamIndex]).toBe(7);
     expect(engine.stats.biggestSingleHit.damage).toBe(7);
     const b = setupArena();
     b.enemy.hp = 10;
     internals(b.engine).applyDirectDamage(b.enemy, 45, b.active.teamIndex, 'sniper');
-    expect(b.engine.drainEvents().find((e) => e.type === 'UNIT_DAMAGED')).toMatchObject({ damage: 10, killed: true });
+    expect(b.engine.drainEvents().find((e) => e.type === 'UNIT_DAMAGED')).toMatchObject({ damage: 10, killed: false });
   });
 
   it('the safety timeout clears disasters', () => {
@@ -444,9 +445,9 @@ describe('Wave 4 super weapons — instant fire-key supers', () => {
 
     expect(ammoOf(engine, active.teamIndex, 'nuke')).toBe(0);
     expect(healthy.poisoned).toBe(true);
-    expect(healthy.hp).toBe(95);
+    expect(effectiveHp(healthy)).toBe(95);
     expect(weak.poisoned).toBe(true);
-    expect(weak.hp).toBe(1);
+    expect(effectiveHp(weak)).toBe(1);
     expect(iced.poisoned).toBe(false);
     expect(iced.hp).toBe(100);
     expect(active.poisoned).toBe(false);

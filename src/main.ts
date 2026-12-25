@@ -1073,7 +1073,7 @@ function bootstrap(): void {
       const showNameplate = !(isActive && hideActiveIndicators);
       visual.nameplate.sprite.visible = showNameplate;
       if (showNameplate) {
-        visual.nameplate.update(unit.hp, isActive, time);
+        visual.nameplate.update(unit.hp, isActive, time, unit.pendingDamage);
         visual.nameplate.sprite.position.set(
           unit.pos.x,
           unit.pos.y + unit.capsuleHeight - UNIT_COLLISION_RADIUS + 0.25,

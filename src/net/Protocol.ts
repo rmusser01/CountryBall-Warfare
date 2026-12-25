@@ -1348,6 +1348,8 @@ function validateUnitState(raw: unknown): raw is UnitState {
     typeof raw.name === 'string' &&
     isFiniteNumber(raw.hp) &&
     raw.hp >= 0 &&
+    (raw.pendingDamage === undefined ||
+      (isFiniteNumber(raw.pendingDamage) && raw.pendingDamage >= 0)) &&
     isFiniteNumber(raw.maxHp) &&
     typeof raw.alive === 'boolean' &&
     typeof raw.poisoned === 'boolean' &&

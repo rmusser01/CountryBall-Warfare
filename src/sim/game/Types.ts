@@ -537,6 +537,8 @@ export interface UnitState {
   nationId: string;
   name: string;
   hp: number;
+  /** Hits this turn that come off `hp` when it settles; see game/Damage.ts. */
+  pendingDamage?: number;
   maxHp: number;
   alive: boolean;
   poisoned: boolean;

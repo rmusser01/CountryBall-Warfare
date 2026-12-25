@@ -153,6 +153,10 @@ const ropeLabel = (latches: number): string => `ROPE · ${latches} ${latches ===
 
 const QUICK_BAR_SET = new Set<WeaponId>(QUICK_BAR_WEAPONS);
 
+/** Text that names keys, reworded on a touch screen. */
+const inHandWords = (text: string): string =>
+  globalThis.document?.documentElement?.classList?.contains('touch') ? touchWording(text) : text;
+
 const SIEGE_TOAST_MS = 3000;
 
 const FORT_CARD_PERKS: Readonly<Record<ConstructibleFortKind, string>> = {
@@ -954,7 +958,7 @@ export class MatchHud {
     const def = WEAPONS[weaponId];
     this.arsenalDetailIcon.textContent = WEAPON_ICONS[weaponId];
     this.arsenalDetailName.textContent = def.name;
-    this.arsenalDetailTip.textContent = crateOnly ? `${def.tip} · Crate only` : def.tip;
+    this.arsenalDetailTip.textContent = inHandWords(crateOnly ? `${def.tip} · Crate only` : def.tip);
   }
 
   /** Forget per-match HUD memory (last-seen enemy HP, expanded teams). */
@@ -1205,7 +1209,7 @@ export class MatchHud {
       this.turnBannerEl.style.borderColor = teamColor;
       this.turnBannerName.textContent = isActiveHiddenByFog ? activeTeam.name : unitLabel;
       this.turnBannerSub.textContent = isCpuTurn
-        ? `${activeTeam.name} · CPU turn${netStatus ? '' : ' · hold Space to speed up'}`
+        ? inHandWords(`${activeTeam.name} · CPU turn${netStatus ? '' : ' · hold Space to speed up'}`)
         : netStatus?.watching
           ? `${activeTeam.name} · Turn`
           : isRemoteHumanTurn
@@ -1250,7 +1254,7 @@ export class MatchHud {
       this.weaponIconEl.textContent = WEAPON_ICONS[weaponId];
       this.weaponNameSpan.textContent = `${weaponDef.name}${fuseText}`;
       this.weaponAmmoSpan.textContent = ammoText;
-      this.tipLineEl.textContent = weaponDef.tip;
+      this.tipLineEl.textContent = inHandWords(weaponDef.tip);
     }
 
     // Wind dial: arrow points the way the wind blows (+X = east/right, +Z = south/down)
@@ -1402,8 +1406,7 @@ export class MatchHud {
       promptText = `FREE LOOK · [Z] stop${promptText ? ` · ${promptText}` : ''}`;
     }
     if (promptText) {
-      const touch = globalThis.document?.documentElement?.classList.contains('touch');
-      this.airstrikePromptEl.textContent = touch ? touchWording(promptText) : promptText;
+      this.airstrikePromptEl.textContent = inHandWords(promptText);
       this.airstrikePromptEl.style.display = 'block';
     } else {
       this.airstrikePromptEl.style.display = 'none';

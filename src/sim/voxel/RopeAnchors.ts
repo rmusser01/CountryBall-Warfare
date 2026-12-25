@@ -260,6 +260,7 @@ export function addRopeAnchors3D(
         const z0 = Math.floor(spot.z) + dz - (s.d >> 1);
         const y0 = Math.floor(spot.y) + up;
         const straddles = mirrorX && x0 <= sizeX / 2 && x0 + s.w >= sizeX / 2;
+        if (straddles && s.w % 2) continue; // an odd one cannot be its own mirror image
         if (straddles) x0 = (sizeX - s.w) / 2;
         const sides = mirrorX && !straddles ? [x0, sizeX - x0 - s.w] : [x0];
         const centre = (left: number) => ({ x: left + s.w / 2 - spot.x, y: y0 + s.h / 2 - spot.y, z: z0 + s.d / 2 - spot.z });

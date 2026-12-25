@@ -1889,6 +1889,8 @@ describe('Authoritative Multiplayer Server Integration', () => {
       p2.waitFor<MatchInitMsg>((m) => m.type === 'match_init'),
     ]);
     expect(init1.config.ropeAnchors).toBe(true);
+    // sent whole: rocks are placed by ray maths, which browsers need not round alike
+    expect(init1.terrain.kind).toBe('rle');
     const room = srv.roomManager.getRoom(s1.roomCode) as unknown as { engine: { grid: VoxelGrid } };
     const server = room.engine.grid;
     expect(sameGrid(replay(init1, []).grid.rawData(), server.rawData())).toBe(true);

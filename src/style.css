@@ -2659,31 +2659,37 @@ button.tp-head {
   gap: 5px;
 }
 
-/* Saved objects: a row per object, name first */
+/* Saved objects: the name on its own line, its buttons under it */
 .editor-object-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 8px;
   font-size: 12px;
 }
 
 .editor-object-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
 }
 
-.editor-object-row > .editor-object-name {
-  flex: 1;
+.editor-object-name {
+  flex: 1 0 100%;
   min-width: 0;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 2px solid var(--ink);
+  background: var(--panel-lo);
+  color: var(--text);
+  font: inherit;
+  font-weight: 700;
 }
 
 .editor-object-row > .pill-btn {
-  padding-inline: 6px;
-}
-
-.editor-object-row > .editor-object-turn,
-.editor-object-row > .editor-object-flip {
   flex: 1;
+  width: auto;
+  min-width: 0;
+  padding-inline: 6px;
 }
 
 .editor-section-label {
@@ -2703,8 +2709,8 @@ button.tp-head {
 .editor-tool-btn {
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 5px 7px;
+  gap: 4px;
+  padding: 5px 4px;
   border-radius: 10px;
   border: 2px solid var(--ink);
   background: var(--panel-lo);

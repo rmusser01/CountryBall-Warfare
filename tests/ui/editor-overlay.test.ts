@@ -187,7 +187,7 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     expect(cbs.onSelectShape).toHaveBeenCalledWith('cube');
 
     const matBtns = findAll(root, (e) => Boolean(e.dataset.material));
-    expect(matBtns).toHaveLength(6);
+    expect(matBtns).toHaveLength(11);
     matBtns[2].click(); // ROCK
     expect(cbs.onSelectMaterial).toHaveBeenCalledWith(VoxelMaterial.ROCK);
 
@@ -278,7 +278,7 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     overlay.dispose();
   });
 
-  it('toggles Creative Fly button, shows crosshair when pointer-locked, and renders 6-slot Material Hotbar + 1x1 readout', () => {
+  it('toggles Creative Fly button, shows crosshair when pointer-locked, and renders the Material Hotbar + 1x1 readout', () => {
     const root = new FakeEl('DIV');
     const onToggleCreativeFly = vi.fn();
     const onSelectMaterial = vi.fn();
@@ -321,7 +321,7 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     expect(hotbar.textContent).toContain('2.2×');
 
     const hotbarSlots = findAll(root, (e) => Boolean(e.dataset.hotbarMaterial));
-    expect(hotbarSlots).toHaveLength(6);
+    expect(hotbarSlots).toHaveLength(11);
     hotbarSlots[4].click(); // SNOW
     expect(onSelectMaterial).toHaveBeenCalledWith(VoxelMaterial.SNOW);
     expect(hotbarSlots[4].blurCount).toBeGreaterThan(0);

@@ -659,11 +659,11 @@ export class EditorSession {
 
   /**
    * Minecraft Pick-Block eyedropper: samples the material at `(gx, gy, gz)` and selects it
-   * if it is a paintable material (`GRASS..CHARRED`).
+   * unless it is air or bedrock.
    */
   pickMaterialAt(gx: number, gy: number, gz: number): VoxelMaterial | null {
     const mat = this.grid.get(Math.floor(gx), Math.floor(gy), Math.floor(gz));
-    if (mat >= VoxelMaterial.GRASS && mat <= VoxelMaterial.CHARRED) {
+    if (mat !== VoxelMaterial.AIR && mat !== VoxelMaterial.BEDROCK) {
       this.material = mat;
       return mat;
     }

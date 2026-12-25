@@ -74,7 +74,19 @@ const MATERIALS: ReadonlyArray<{ id: VoxelMaterial; label: string }> = [
   { id: VoxelMaterial.SAND, label: 'Sand' },
   { id: VoxelMaterial.SNOW, label: 'Snow' },
   { id: VoxelMaterial.CHARRED, label: 'Charred' },
+  { id: VoxelMaterial.BRICK, label: 'Brick' },
+  { id: VoxelMaterial.CONCRETE, label: 'Concrete' },
+  { id: VoxelMaterial.GLASS, label: 'Glass' },
+  { id: VoxelMaterial.WOOD, label: 'Wood' },
+  { id: VoxelMaterial.STEEL, label: 'Steel' },
 ];
+
+const BUILDING_SWATCHES: Record<number, string> = {
+  [VoxelMaterial.BRICK]: '#b5543f',
+  [VoxelMaterial.CONCRETE]: '#b9bcc0',
+  [VoxelMaterial.GLASS]: '#9fd0e8',
+  [VoxelMaterial.WOOD]: '#a9743f',
+};
 
 const SWATCH_COLORS_BY_BIOME: Record<BiomeId, Record<number, string>> = {
   temperate: {
@@ -84,6 +96,8 @@ const SWATCH_COLORS_BY_BIOME: Record<BiomeId, Record<number, string>> = {
     [VoxelMaterial.SAND]: '#e6cc86',
     [VoxelMaterial.SNOW]: '#edf4fa',
     [VoxelMaterial.CHARRED]: '#3a3638',
+    ...BUILDING_SWATCHES,
+    [VoxelMaterial.STEEL]: '#8fa3b8',
   },
   alpine: {
     [VoxelMaterial.GRASS]: '#4f8f52',
@@ -92,6 +106,8 @@ const SWATCH_COLORS_BY_BIOME: Record<BiomeId, Record<number, string>> = {
     [VoxelMaterial.SAND]: '#b7b09d',
     [VoxelMaterial.SNOW]: '#f2f7fc',
     [VoxelMaterial.CHARRED]: '#34343a',
+    ...BUILDING_SWATCHES,
+    [VoxelMaterial.STEEL]: '#8da0b8',
   },
   desert: {
     [VoxelMaterial.GRASS]: '#8fa848',
@@ -100,6 +116,8 @@ const SWATCH_COLORS_BY_BIOME: Record<BiomeId, Record<number, string>> = {
     [VoxelMaterial.SAND]: '#e8c374',
     [VoxelMaterial.SNOW]: '#f2ece1',
     [VoxelMaterial.CHARRED]: '#3c302c',
+    ...BUILDING_SWATCHES,
+    [VoxelMaterial.STEEL]: '#93a1b0',
   },
   volcanic: {
     [VoxelMaterial.GRASS]: '#5f6b47',
@@ -108,6 +126,8 @@ const SWATCH_COLORS_BY_BIOME: Record<BiomeId, Record<number, string>> = {
     [VoxelMaterial.SAND]: '#6b6560',
     [VoxelMaterial.SNOW]: '#cfd4db',
     [VoxelMaterial.CHARRED]: '#2b272c',
+    ...BUILDING_SWATCHES,
+    [VoxelMaterial.STEEL]: '#7d8ea3',
   },
 };
 
@@ -1098,7 +1118,7 @@ export class EditorOverlay {
     this.reachHintEl.textContent = 'Out of reach — fly closer';
     this.reachHintEl.style.display = 'none';
 
-    // Bottom 6-slot Minecraft Material Hotbar
+    // Bottom Material Hotbar, one slot per material
     this.hotbarEl = document.createElement('div');
     this.hotbarEl.className = 'editor-hotbar';
     this.hotbarEl.style.display = 'none';

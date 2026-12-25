@@ -215,6 +215,11 @@ const EDITOR_MATERIALS: readonly VoxelMaterial[] = [
   VoxelMaterial.SAND,
   VoxelMaterial.SNOW,
   VoxelMaterial.CHARRED,
+  VoxelMaterial.BRICK,
+  VoxelMaterial.CONCRETE,
+  VoxelMaterial.GLASS,
+  VoxelMaterial.WOOD,
+  VoxelMaterial.STEEL,
 ];
 
 const EDITOR_MATERIAL_NAMES: Record<number, string> = {
@@ -224,6 +229,11 @@ const EDITOR_MATERIAL_NAMES: Record<number, string> = {
   [VoxelMaterial.SAND]: 'Sand',
   [VoxelMaterial.SNOW]: 'Snow',
   [VoxelMaterial.CHARRED]: 'Charred',
+  [VoxelMaterial.BRICK]: 'Brick',
+  [VoxelMaterial.CONCRETE]: 'Concrete',
+  [VoxelMaterial.GLASS]: 'Glass',
+  [VoxelMaterial.WOOD]: 'Wood',
+  [VoxelMaterial.STEEL]: 'Steel',
 };
 
 const KEY_AIM_YAW_SPEED = 1.65;

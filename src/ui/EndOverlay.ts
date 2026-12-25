@@ -11,6 +11,7 @@ export interface EndOverlayCallbacks {
   onEditMap?: () => void;
   onVolumeChange: (v: number) => void;
   onMuteToggle: () => void;
+  onShotGhostToggle?: () => void;
 }
 
 type OverlayMode = 'closed' | 'pause' | 'match_over';
@@ -90,7 +91,7 @@ export class EndOverlay {
     volume: number,
     muted: boolean,
     isCustomMap = false,
-    opts?: { isOnline?: boolean },
+    opts?: { isOnline?: boolean; shotGhost?: boolean },
   ): void {
     const isOnline = Boolean(opts?.isOnline);
     this.mode = 'pause';
@@ -151,6 +152,15 @@ export class EndOverlay {
       this.callbacks.onMuteToggle();
     });
     actions.appendChild(muteBtn);
+
+    let ghost = opts?.shotGhost ?? true;
+    const ghostLabel = (): string => `Last-shot ghost: ${ghost ? 'On' : 'Off'}`;
+    const ghostBtn = makeButton(ghostLabel(), 'btn', () => {
+      ghost = !ghost;
+      ghostBtn.textContent = ghostLabel();
+      this.callbacks.onShotGhostToggle?.();
+    });
+    actions.appendChild(ghostBtn);
 
     // Match-ending actions sit apart and need a confirming second click
     const danger = document.createElement('div');

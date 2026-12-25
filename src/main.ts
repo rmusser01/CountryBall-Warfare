@@ -88,6 +88,8 @@ import { prepareClip, recordClip, canRecord } from './audio/ClipPrep';
 import { preparePicture } from './ui/PicturePrep';
 import { loadPlayerName } from './storage/PlayerName';
 import { loadShowOthersMedia, saveShowOthersMedia } from './storage/MediaPrefs';
+import { loadShotGhost, saveShotGhost } from './storage/ShotGhostPrefs';
+import { ShotGhost } from './render/ShotGhost';
 import { visibleCustomNations, visibleMedia } from './ui/teamMedia';
 import { assetUrl } from './net/TeamLibraryFormat';
 import { EditorDraftStore, UNSAVED_DRAFT_ID } from './storage/EditorDraftStore';
@@ -382,6 +384,9 @@ function bootstrap(): void {
   const diorama = new DioramaScene(appRoot);
   const effects = new EffectsRenderer();
   diorama.scene.add(effects.group);
+  const shotGhost = new ShotGhost();
+  let shotGhostOn = loadShotGhost();
+  diorama.scene.add(shotGhost.points);
   const fortRenderer = new FortRenderer();
   diorama.scene.add(fortRenderer.group);
   const graveField = new GraveField();
@@ -1911,7 +1916,7 @@ function bootstrap(): void {
           activeCustomGridTemplate !== null ||
           editorSession !== null,
       );
-    endOverlay.showPause(sound.getVolume(), sound.isMuted(), isCustomMap, { isOnline });
+    endOverlay.showPause(sound.getVolume(), sound.isMuted(), isCustomMap, { isOnline, shotGhost: shotGhostOn });
   };
 
   const resumeMatch = (): void => {
@@ -2342,6 +2347,7 @@ function bootstrap(): void {
     syncAllUnitVisuals(elapsedTime, 1.0, false, viewerTeam);
     effects.syncEntities(view, elapsedTime, false, viewerTeam);
     fortRenderer.sync(view, elapsedTime, viewerTeam, null);
+    shotGhost.reset();
 
     matchHud.show();
     matchHud.update(
@@ -3528,6 +3534,10 @@ function bootstrap(): void {
       sound.unlock();
       sound.setMuted(!sound.isMuted());
       rememberAudio();
+    },
+    onShotGhostToggle: () => {
+      shotGhostOn = !shotGhostOn;
+      saveShotGhost(shotGhostOn);
     },
   });
 
@@ -4936,6 +4946,7 @@ function bootstrap(): void {
 
       const freezeVisuals = paused && activeSession.mode === 'local';
       effects.update(freezeVisuals ? 0 : frameDt);
+      shotGhost.update(view, shotGhostOn);
       fortRenderer.update(freezeVisuals ? 0 : frameDt);
       updateDeathsAndGraves(view, freezeVisuals ? 0 : frameDt);
 

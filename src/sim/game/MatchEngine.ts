@@ -19,6 +19,7 @@ import { CritterSystem, type CritterStepCallbacks } from './CritterSystem';
 import { DisasterSystem, type DisasterCallbacks } from './DisasterSystem';
 import { DEFAULT_FOG_VISION_RADIUS, FogOfWar } from './FogOfWar';
 import { FORT_MAX_COLLAPSE_QUEUE, FortSystem, type FortDamageResult } from './FortSystem';
+import { backflip, startLeap, steerLeap, type Leap } from './Leap';
 import { GAS_CLOUD_RADIUS, HazardSystem, type HazardStepCallbacks } from './HazardSystem';
 import { scanRadar } from './Radar';
 import { ballNames, pickQuip, resolveNation } from './Roster';
@@ -357,6 +358,8 @@ export class MatchEngine implements MatchView {
   lowGravityUsedThisTurn = false;
   damageMultiplier = 1;
   doubleDamageUsedThisTurn = false;
+  /** The active ball's jump in flight; null on the ground, when knocked or with a tool out. */
+  private leap: Leap | null = null;
   radarScan: RadarScan | null = null;
   homingTarget: Vec3 | null = null;
   suddenDeathActive = false;
@@ -1030,6 +1033,7 @@ export class MatchEngine implements MatchView {
     this.actingHp = this.getActiveUnit()?.hp ?? 0;
     this.chargeSuppressed = false;
     this.activeTool = null;
+    this.leap = null;
     this.jetpackUsedThisTurn = false;
     this.bridgeUsedThisTurn = false;
     this.parachuteUsedThisTurn = false;
@@ -2104,6 +2108,7 @@ export class MatchEngine implements MatchView {
     }
 
     if (this.activeTool !== null) {
+      this.leap = null;
       this.stepActiveTool(active, input, dt);
       return;
     }
@@ -2112,10 +2117,8 @@ export class MatchEngine implements MatchView {
     this.applyUnitLookAndHeading(active, input, dt, !this.isCharging);
 
     // Step movement (hold still while charging a shot)
-    const moveDir = this.isCharging ? { x: 0, z: 0 } : { x: input.moveX, z: input.moveZ };
-    const jump = this.isCharging ? false : input.jump;
     const activeHpBefore = active.hp;
-    const unitStep = this.stepAllUnits(moveDir, jump, dt);
+    const unitStep = this.stepLeaping(active, input, dt);
 
     // Step crates & pickups
     this.stepCrates(dt);
@@ -3895,7 +3898,7 @@ export class MatchEngine implements MatchView {
       this.applyUnitLookAndHeading(active, input, dt, true);
     }
 
-    const unitStep = this.stepAllUnits({ x: input.moveX, z: input.moveZ }, input.jump, dt);
+    const unitStep = this.stepLeaping(active, input, dt);
     this.stepProjectiles(dt);
     this.stepHazards(dt);
     this.stepMines(dt, true);
@@ -4343,6 +4346,46 @@ export class MatchEngine implements MatchView {
       });
     }
     return true;
+  }
+
+  /** `stepAllUnits` with the player's keys, plus the active ball's hop and backflip. */
+  private stepLeaping(
+    active: UnitState | null | undefined,
+    input: PlayerInput,
+    dt: number,
+  ): { activeDamaged: boolean } {
+    const keys = { x: input.moveX, z: input.moveZ };
+    // Hold still while charging a shot.
+    let move = this.isCharging ? { x: 0, z: 0 } : keys;
+    let jump = !this.isCharging && input.jump;
+    let flip = !this.isCharging && Boolean(input.backflip);
+    if (!active?.alive) return this.stepAllUnits(move, jump, dt);
+
+    if (active.grounded || active.moveState === 'knocked') this.leap = null;
+    // A backflip press with no hop left to turn is an ordinary jump press.
+    if (flip && (!this.leap || this.leap.flipped)) {
+      jump = true;
+      flip = input.jump; // unless the hop it turns starts in this very step
+    }
+    if (jump && active.grounded && active.moveState !== 'knocked') this.leap = startLeap(active, move);
+
+    if (this.leap) {
+      const { ignoreHeld } = this.leap;
+      move = steerLeap(this.leap, active, move);
+      // Charging zeroes the movement; that isn't the player letting go of the key.
+      if (this.isCharging) this.leap.ignoreHeld = ignoreHeld;
+    }
+    const result = this.stepAllUnits(move, jump, dt);
+
+    // After the step, so a take-off and a flip in the same tick don't overwrite each other.
+    if (flip && this.leap && !active.grounded && active.moveState !== 'knocked') {
+      const keyHeld = Math.hypot(keys.x, keys.z) > 0.01;
+      const gravityScale = this.lowGravityActive ? LOW_GRAVITY_SCALE : 1.0;
+      if (backflip(this.leap, active, keyHeld, gravityScale)) {
+        this.events.push({ type: 'JUMP', pos: { ...active.pos }, flipUnitId: active.id });
+      }
+    }
+    return result;
   }
 
   private stepAllUnits(

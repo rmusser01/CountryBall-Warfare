@@ -508,6 +508,8 @@ export interface PlayerInput {
   moveX: number;
   moveZ: number;
   jump: boolean;
+  /** Second quick press of jump: turns the hop in flight into a backflip, else the same as `jump`. */
+  backflip?: boolean;
   aimDeltaYaw: number;
   aimDeltaPitch: number;
   fireHeld: boolean;
@@ -734,7 +736,7 @@ export type SimEvent =
   | { type: 'BAT_SWING'; pos: Vec3; dir: Vec3 }
   | { type: 'BOUNCE'; pos: Vec3 }
   | { type: 'SPLASH'; pos: Vec3 }
-  | { type: 'JUMP'; pos: Vec3 }
+  | { type: 'JUMP'; pos: Vec3; flipUnitId?: string }
   | { type: 'MINE_TRIGGERED'; mineId: string; pos: Vec3 }
   | { type: 'CRATE_COLLECTED'; unitId: string; pos: Vec3; kind: 'health' | 'weapon'; weaponId?: WeaponId }
   | { type: 'SUDDEN_DEATH'; waterLevel: number; firstTrigger: boolean }

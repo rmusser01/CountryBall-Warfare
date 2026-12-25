@@ -278,6 +278,53 @@ describe('box tool', () => {
     expect(s.boxPreview?.max).toEqual({ x: 24, y: 2, z: 34 });
   });
 
+  it.each(['undo', 'redo'] as const)('is dropped by %s, writing nothing on release', (step) => {
+    const s = boxSession(1);
+    box(s, 50, 50, 52, 52);
+    s.finishBox();
+    if (step === 'redo') s.undo();
+    box(s, 20, 30, 24, 34);
+    s[step]();
+    expect(s.boxDragging).toBe(false);
+    expect(s.finishBox()).toBe(0);
+  });
+
+  // A box begun on the side of a wall, pressed near the top of that block
+  it.each([
+    ['+x', 1, 0],
+    ['-x', -1, 0],
+    ['+z', 0, 1],
+    ['-z', 0, -1],
+  ])('never grows back into the %s face it started on', (_face, nx, nz) => {
+    const s = boxSession(3);
+    const press = { x: nx ? 60 : 64.5, y: 5.9, z: nz ? 60 : 64.5 };
+    const eye = { x: press.x + 30 * nx, y: press.y + 24, z: press.z + 30 * nz };
+    const aim = (x: number, y: number, z: number) => s.dragBox(eye, { x: x - eye.x, y: y - eye.y, z: z - eye.z });
+    s.startBox({ point: press, normal: { x: nx, y: 0, z: nz } });
+    const first = s.boxPreview!;
+    aim(press.x, press.y, press.z); // the pointer has not moved
+    expect(s.boxPreview).toEqual(first);
+    aim(press.x, 9, press.z); // drifting up the wall
+    expect(s.boxPreview).toEqual(first);
+    // Out from the face and along it, at the pressed height
+    aim(press.x + 3.5 * nx + 6 * Math.abs(nz), press.y, press.z + 3.5 * nz + 6 * Math.abs(nx));
+    const out = s.boxPreview!;
+    expect([out.max.x - out.min.x, out.max.z - out.min.z]).toEqual(nx ? [3, 6] : [6, 3]);
+    expect([Math.min(first.min.x, out.min.x), Math.min(first.min.z, out.min.z)]).toEqual(
+      [nx < 0 ? out.min.x : first.min.x, nz < 0 ? out.min.z : first.min.z],
+    );
+  });
+
+  it('shows the cursor the size a dab really covers', () => {
+    const s = brush(1);
+    s.tool = 'flatten';
+    expect(s.dabRadius).toBe(1);
+    s.tool = 'raise';
+    expect(s.dabRadius).toBe(1);
+    s.tool = 'paint';
+    expect(s.dabRadius).toBe(0.5);
+  });
+
   it('is dropped by cancel or by switching tool, writing nothing', () => {
     const drop = [(s: EditorSession) => s.cancelBox(), (s: EditorSession) => s.setTool('add')];
     for (const stop of drop) {

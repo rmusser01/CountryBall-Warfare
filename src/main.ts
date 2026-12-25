@@ -5074,7 +5074,7 @@ function bootstrap(): void {
           brushPos !== null,
           brushPos,
           editorSession.shape,
-          Math.max(editorSession.tool === 'paint' || editorSession.shape === 'cube' ? 0.5 : 1, editorSession.radius),
+          editorSession.dabRadius,
           editorSession.tool,
           editorSession.material,
           tunnelDir,

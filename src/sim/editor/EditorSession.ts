@@ -399,7 +399,8 @@ export class EditorSession {
   /** Box tool: height in blocks, and whether to fill only the four walls. */
   boxHeight = 5;
   boxHollow = false;
-  private boxDrag: { a: Vec3; b: Vec3 } | null = null;
+  // a, b: corner cells. plane: height the pointer is read at. face: the normal pressed on.
+  private boxDrag: { a: Vec3; b: Vec3; plane: number; face: Vec3 } | null = null;
 
   /** The empty block next to the clicked face. */
   boxCorner(hit: { point: Vec3; normal: Vec3 }): Vec3 {
@@ -412,16 +413,25 @@ export class EditorSession {
 
   startBox(hit: { point: Vec3; normal: Vec3 }): void {
     const a = this.boxCorner(hit);
-    this.boxDrag = { a, b: { ...a } };
+    this.boxDrag = { a, b: { ...a }, plane: hit.point.y, face: hit.normal };
   }
 
-  /** Second corner, on the first one's level. A ray that misses the level keeps the last corner. */
+  /**
+   * Second corner, read on the plane at the pressed height. A box begun on a side face never grows
+   * back into it. A ray that misses the plane keeps the last corner.
+   */
   dragBox(origin: Vec3, dir: Vec3): void {
     const drag = this.boxDrag;
     if (!drag || Math.abs(dir.y) < 1e-6) return;
-    const t = (drag.a.y - origin.y) / dir.y;
+    const t = (drag.plane - origin.y) / dir.y;
     if (t <= 0) return;
-    drag.b = { x: Math.floor(origin.x + dir.x * t), y: drag.a.y, z: Math.floor(origin.z + dir.z * t) };
+    const outside = (cell: number, first: number, normal: number): number =>
+      normal > 0 ? Math.max(cell, first) : normal < 0 ? Math.min(cell, first) : cell;
+    drag.b = {
+      x: outside(Math.floor(origin.x + dir.x * t), drag.a.x, drag.face.x),
+      y: drag.a.y,
+      z: outside(Math.floor(origin.z + dir.z * t), drag.a.z, drag.face.z),
+    };
   }
 
   get boxDragging(): boolean {
@@ -497,6 +507,12 @@ export class EditorSession {
   /** Size is `radius * 2` blocks across; at Size 1 the tools work on single blocks. */
   get singleBlock(): boolean {
     return this.radius <= 0.5;
+  }
+
+  /** The radius a dab uses (and the cursor shows): tunnel, raise and flatten need a footprint. */
+  get dabRadius(): number {
+    const fine = this.tool === 'add' || this.tool === 'carve' || this.tool === 'paint';
+    return Math.max(fine ? 0.5 : 1, this.radius);
   }
 
   /** Where a dab lands for a raycast hit (Add/Carve offsets, Raise on the column top). */
@@ -666,8 +682,7 @@ export class EditorSession {
         tool: this.tool,
         shape: this.shape,
         material: this.material,
-        // Add, Carve and Paint honour small sizes; tunnel, raise and flatten need a footprint
-        radius: Math.max(this.tool === 'add' || this.tool === 'carve' || this.tool === 'paint' ? 0.5 : 1, this.radius),
+        radius: this.dabRadius,
         center: hitPoint,
         hitNormal,
         cameraDir,
@@ -2222,6 +2237,7 @@ export class EditorSession {
 
   /** Undoes the most recent history entry, syncs Fort slots/links, and marks the session dirty. */
   undo(): HistoryApplyResult {
+    this.cancelBox();
     this.commitStroke();
     const result = this.history.undo(this);
     this.applyPostHistorySync(result);
@@ -2230,6 +2246,7 @@ export class EditorSession {
 
   /** Redoes the most recently undone history entry, syncs Fort slots/links, and marks dirty. */
   redo(): HistoryApplyResult {
+    this.cancelBox();
     this.commitStroke();
     const result = this.history.redo(this);
     this.applyPostHistorySync(result);

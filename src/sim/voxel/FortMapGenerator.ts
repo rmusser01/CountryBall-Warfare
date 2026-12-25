@@ -8,6 +8,8 @@ import {
   VoxelMaterial,
 } from '../game/Types';
 import { createNoise2D, createRng } from './Prng';
+import { placeStructures3D } from './Structures3D';
+import { recomputeFortSlotNeighbors } from '../editor/FortSlotGraph';
 import { VoxelGrid } from './VoxelGrid';
 
 export interface GeneratedFortArena {
@@ -118,6 +120,36 @@ function linkSymmetric(slots: Map<string, FortSlotDef>, idA: string, idB: string
   if (!a || !b || idA === idB) return;
   if (!a.neighbors.includes(idB)) a.neighbors.push(idB);
   if (!b.neighbors.includes(idA)) b.neighbors.push(idA);
+}
+
+/** Columns structures stay out of: round slots and spawn anchors, and along every walkway between slots. */
+function fortKeepClear(
+  grid: VoxelGrid,
+  slots: readonly FortSlotDef[],
+  anchors: readonly Vec3[],
+  waterLevel: number,
+): (x: number, z: number) => boolean {
+  // The editor re-links walkways from the ground, so clear those lines as well as the generator's own
+  const relinked = slots.map((s) => ({ ...s }));
+  recomputeFortSlotNeighbors(relinked, grid, waterLevel);
+  const byId = new Map(slots.map((s) => [s.id, s]));
+  const lines = [...slots, ...relinked].flatMap((s) =>
+    s.neighbors.map((id) => [byId.get(s.id)!, byId.get(id)!] as const),
+  );
+  const round = [
+    ...slots.map((s) => ({ x: s.x, z: s.z, r: s.isKeep ? 14 : 8 })),
+    ...anchors.map((a) => ({ x: Math.floor(a.x), z: Math.floor(a.z), r: 4 })),
+  ];
+  return (x, z) =>
+    round.some((c) => Math.max(Math.abs(x - c.x), Math.abs(z - c.z)) <= c.r) ||
+    lines.some(([a, b]) => {
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const t = clamp(((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz), 0, 1);
+      const ex = a.x + t * dx - x;
+      const ez = a.z + t * dz - z;
+      return ex * ex + ez * ez <= 16;
+    });
 }
 
 /**
@@ -821,6 +853,13 @@ export function generateFortArena(
       collectTeamSpawnAnchors(grid, sh, keepSlot, teamSlots, slotScale, waterLevel),
     );
   }
+
+  // 8. Structures go last, well away from anything Forts needs
+  placeStructures3D(grid, createRng(`${seed}:structures:${template}:${biome}:${mapSize}:${teams}`), {
+    waterLevel,
+    keepClear: fortKeepClear(grid, allSlots, teamSpawnAnchors.flat(), waterLevel),
+    mirrorX: mirrorTwoTeam,
+  });
 
   grid.markAllDirty();
 

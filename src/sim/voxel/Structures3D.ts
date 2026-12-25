@@ -92,15 +92,23 @@ function turned(s: Shape3D): Shape3D {
 export function placeStructures3D(
   grid: VoxelGrid,
   rng: Rng,
-  opts: { waterLevel: number; keepClear?: (x: number, z: number) => boolean },
+  opts: {
+    waterLevel: number;
+    keepClear?: (x: number, z: number) => boolean;
+    /** Build on the low x half and copy each one across, for mirrored arenas. */
+    mirrorX?: boolean;
+  },
 ): Structure3D[] {
   const { sizeX, sizeY, sizeZ } = grid;
-  const { waterLevel, keepClear } = opts;
+  const { waterLevel, keepClear, mirrorX } = opts;
   const covered = (grid.structureColumns ??= new Uint8Array(sizeX * sizeZ));
   const placed: Structure3D[] = [];
+  let hasLand = false;
+  for (let z = 0; z < sizeZ && !hasLand; z++)
+    for (let x = 0; x < sizeX && !hasLand; x++) hasLand = grid.getSurfaceY(x, z) > waterLevel;
 
   /** Where the shape's floor goes with its corner at (x0, z0), or null if it does not fit there. */
-  const floorFor = (kind: StructureKind, s: Shape3D, x0: number, z0: number): number | null => {
+  const floorFor = (kind: StructureKind, s: Shape3D, x0: number, z0: number, overSea: boolean): number | null => {
     let lowestFoot = Infinity;
     let highest = 0;
     for (let z = 0; z < s.d; z++) {
@@ -108,7 +116,7 @@ export function placeStructures3D(
         let used = false;
         for (let y = 0; y < s.h && !used; y++) used = s.cells[(y * s.d + z) * s.w + x] !== 0;
         if (!used) continue;
-        if (keepClear?.(x0 + x, z0 + z)) return null;
+        if (keepClear?.(x0 + x, z0 + z) || (mirrorX && keepClear?.(sizeX - 1 - x0 - x, z0 + z))) return null;
         const ground = grid.getSurfaceY(x0 + x, z0 + z);
         highest = Math.max(highest, ground);
         if (kind !== 'floating' && s.cells[z * s.w + x] !== 0) {
@@ -118,36 +126,46 @@ export function placeStructures3D(
       }
     }
     if (kind !== 'floating') return lowestFoot === Infinity ? null : lowestFoot - 1;
-    if (grid.getSurfaceY(x0 + (s.w >> 1), z0 + (s.d >> 1)) <= waterLevel) return null;
-    return highest + 7 + ri(rng, 0, 12);
+    // A rock looks for land under it first; on a crowded map it may hang over the sea
+    if (!overSea && grid.getSurfaceY(x0 + (s.w >> 1), z0 + (s.d >> 1)) <= waterLevel) return null;
+    return Math.max(highest, Math.ceil(waterLevel)) + 7 + ri(rng, 0, 12);
+  };
+
+  const write = (x: number, y: number, z: number, m: number): void => {
+    if (grid.get(x, y, z) !== VoxelMaterial.AIR) return;
+    grid.set(x, y, z, m);
+    covered[z * sizeX + x] = 1;
   };
 
   const tryPlace = (kind: StructureKind): void => {
     for (let attempt = 0; attempt < 60; attempt++) {
       let s = makeShape(kind, rng);
       if (rng() < 0.5) s = turned(s);
-      const x0 = ri(rng, 1, sizeX - 1 - s.w);
+      // Mirrored: stay a block short of the middle, so a structure never meets its own copy
+      const x0 = ri(rng, 1, (mirrorX ? sizeX / 2 : sizeX) - 1 - s.w);
       const z0 = ri(rng, 1, sizeZ - 1 - s.d);
       const overlaps = placed.some(
         (o) => x0 < o.x0 + o.w + 2 && x0 + s.w + 2 > o.x0 && z0 < o.z0 + o.d + 2 && z0 + s.d + 2 > o.z0,
       );
       if (overlaps) continue;
-      const y0 = floorFor(kind, s, x0, z0);
+      const y0 = floorFor(kind, s, x0, z0, hasLand && attempt >= 30);
       if (y0 === null || y0 + s.h > sizeY - 2) continue;
 
       for (let y = 0; y < s.h; y++)
         for (let z = 0; z < s.d; z++)
           for (let x = 0; x < s.w; x++) {
             const m = s.cells[(y * s.d + z) * s.w + x];
-            if (!m || grid.get(x0 + x, y0 + y, z0 + z) !== VoxelMaterial.AIR) continue;
-            grid.set(x0 + x, y0 + y, z0 + z, m);
-            covered[(z0 + z) * sizeX + x0 + x] = 1;
+            if (!m) continue;
+            write(x0 + x, y0 + y, z0 + z, m);
+            if (mirrorX) write(sizeX - 1 - x0 - x, y0 + y, z0 + z, m);
           }
       placed.push({ kind, x0, y0, z0, w: s.w, h: s.h, d: s.d });
+      if (mirrorX) placed.push({ kind, x0: sizeX - x0 - s.w, y0, z0, w: s.w, h: s.h, d: s.d });
       return;
     }
   };
 
-  for (let i = 0; i < structureCount(sizeX); i++) tryPlace(KINDS[i % KINDS.length]);
+  const tries = mirrorX ? Math.ceil(structureCount(sizeX) / 2) : structureCount(sizeX);
+  for (let i = 0; i < tries; i++) tryPlace(KINDS[i % KINDS.length]);
   return placed;
 }

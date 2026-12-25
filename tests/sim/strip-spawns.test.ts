@@ -82,8 +82,8 @@ describe('3D spawns', () => {
     const grid = new VoxelGrid(128, 64, 128);
     generateIsland(grid, { seed: 'pin-3d', preset: 'fjord_strait', biome: 'alpine' });
     expect(findSpawnPoints(grid, 6, 6, createRng('pin-3d-spawn'))).toEqual([
-      { x: 77.5, y: 13, z: 40.5 }, { x: 27.5, y: 10, z: 99.5 }, { x: 90.5, y: 28, z: 101.5 },
-      { x: 23.5, y: 22, z: 31.5 }, { x: 48.5, y: 25, z: 63.5 }, { x: 108.5, y: 14, z: 60.5 },
+      { x: 38.5, y: 27, z: 39.5 }, { x: 82.5, y: 29, z: 109.5 }, { x: 98.5, y: 12, z: 33.5 },
+      { x: 27.5, y: 10, z: 99.5 }, { x: 96.5, y: 25, z: 71.5 }, { x: 69.5, y: 13, z: 44.5 },
     ]);
   });
 });

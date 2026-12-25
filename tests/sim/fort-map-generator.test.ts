@@ -48,7 +48,7 @@ describe('FortMapGenerator', () => {
         expect(arena.grid.sizeZ).toBe(MAP_SIZE_PRESETS.small.sizeZ);
         expect(arena.waterLevel).toBe(MAP_SIZE_PRESETS.small.initialWaterLevel);
 
-        // 1. y = 0 is 100% BEDROCK across entire grid and all voxels use ONLY 0..7
+        // 1. y = 0 is 100% BEDROCK across entire grid and all voxels use ONLY 0..8 (steel)
         const raw = arena.grid.rawData();
         const sliceStride = arena.grid.sizeX * arena.grid.sizeZ;
         let bedrockIntact = true;
@@ -62,7 +62,7 @@ describe('FortMapGenerator', () => {
 
         let allValidMaterials = true;
         for (let i = 0; i < raw.length; i++) {
-          if (raw[i] > 7) {
+          if (raw[i] > VoxelMaterial.STEEL) {
             allValidMaterials = false;
             break;
           }

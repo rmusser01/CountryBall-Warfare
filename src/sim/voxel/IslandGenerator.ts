@@ -8,6 +8,7 @@ import {
 import { composeCountryTerrain } from './CountryComposer';
 import { resolveCountryMap } from './CountryShapes';
 import { createNoise2D, createNoise3D, createRng } from './Prng';
+import { placeStructures3D } from './Structures3D';
 import {
   buildProceduralHeightfield,
   getProceduralTerraceStrength,
@@ -259,6 +260,9 @@ export function generateIsland(
       }
     }
   }
+
+  // Last, from their own stream, so a seed's terrain is what it always was
+  placeStructures3D(grid, createRng(`${options.seed}:structures:${options.preset}:${options.biome}`), { waterLevel });
 
   grid.markAllDirty();
   return { countryOwnerMask };

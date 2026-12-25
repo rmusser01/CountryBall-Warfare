@@ -21,6 +21,8 @@ This replaces "left-drag slides the view" of 2026-12-24-playtest-controls-design
   Arrows, middle-drag and Shift-drag still slide it; it snaps back once the ball moves, or on H.
 - **Picking a target** (airstrike, napalm, supers, teleport, bridge, fort slots, homing and falcon until
   they are locked): left-drag moves the map, right-drag turns it. Up to 6 px still counts as a click.
+- **Homing and falcon in first person** (owner, 2026-12-25): the view changes to Tabletop to pick the target,
+  and stays there. First person can be chosen again once the target is set.
 - **Free look, Z or the eye button:** the mouse turns the view with no button held, and the pointer is
   captured. Z or Esc ends it.
   - Tabletop and behind: circles the ball. First person: turns on the spot.

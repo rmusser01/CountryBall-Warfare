@@ -5113,6 +5113,8 @@ function bootstrap(): void {
         diorama.fogTexture.update(fogGrid, frameDt);
       }
 
+      // First person sees too little to pick a target (homing, falcon): pick it from above
+      if (hybridCamera.mode === 'fps' && isTargetNeeded()) hybridCamera.setMode('tabletop');
       if (!canFreeLook()) setFreeLook(false);
       hybridCamera.setFreeTarget(isAwaitingPick());
       if (hybridCamera.mode === 'side') {

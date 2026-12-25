@@ -1586,6 +1586,16 @@ describe('HybridCamera', () => {
       for (let i = 0; i < frames; i++) hybrid.update(cam, engine, grid, 1 / 60);
     }
 
+    it('frameBoard shows the whole strip, both ends, whatever the screen shape', () => {
+      for (const aspect of [16 / 9, 4 / 3]) {
+        const { cam, hybrid, grid } = sideRig(aspect);
+        hybrid.frameBoard({ x: grid.sizeX / 2, y: 20, z: grid.planeZ }, aspect);
+        run(hybrid, cam, null, grid, 60);
+        expect(inFrustum(cam, { x: 1, y: 20, z: grid.sizeZ })).toBe(true);
+        expect(inFrustum(cam, { x: grid.sizeX - 1, y: 20, z: grid.sizeZ })).toBe(true);
+      }
+    });
+
     it('free target: panByInput moves up and along x inside the strip; following resumes smoothly', () => {
       const { cam, hybrid, grid } = sideRig();
       const engine = sideEngine();

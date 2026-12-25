@@ -2,7 +2,7 @@ import { clientLibraryApiBase, toLibraryId, type LibraryItem } from '../net/Libr
 import { mapSizeError, parseCustomMapJson, type CustomMapData } from '../sim/editor/CustomMapFormat';
 import {
   generateMapId,
-  resolveFortTeamCount,
+  extractMeta,
   type CustomMapMeta,
   type CustomMapStore,
 } from './CustomMapStore';
@@ -138,14 +138,8 @@ export class MapLibrary {
   listMaps(): CustomMapMeta[] {
     if (!this.isOnline) return this.local.listMaps();
     const serverMaps: CustomMapMeta[] = [...this.cache.values()].map(({ id, savedBy, data }) => ({
+      ...extractMeta(data),
       id,
-      name: data.name,
-      mapSize: data.mapSize,
-      biome: data.biome,
-      waterLevel: data.waterLevel,
-      spawnCount: data.spawns.length,
-      updatedAt: data.updatedAt,
-      fortTeamCount: resolveFortTeamCount(data),
       savedBy,
     }));
     if (!this.isReadOnly) return serverMaps;

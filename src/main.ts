@@ -883,8 +883,8 @@ function bootstrap(): void {
     const { grid } = editorSession;
     if (grid.strip) {
       hybridCamera.setSideBoard(grid.sizeX, grid.sizeY, grid.planeZ);
-      hybridCamera.setSideInset(0);
-      hybridCamera.recenter(center);
+      hybridCamera.setSideInset(216 / window.innerWidth); // the tool rail covers the left edge
+      hybridCamera.frameBoard(center, diorama.camera.aspect);
       diorama.setFogForViewDistance(hybridCamera.getOrbitView().distance);
       return;
     }

@@ -644,6 +644,7 @@ export class RemoteMatchView implements MatchView {
         cpuDifficulty: t.cpuDifficulty,
         ammo: expandTeamAmmo(t.ammo),
         nextUnitCursor: t.nextUnitCursor ?? -1,
+        gunStep: t.gunStep,
       };
     });
 

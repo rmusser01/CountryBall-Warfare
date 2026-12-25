@@ -1,4 +1,5 @@
 import { MAX_CUSTOM_FORT_SLOTS } from '../sim/editor/FortSlotGraph';
+import { GUN_LADDER } from '../sim/game/GunGame';
 import { isAmmoRules, isStartHp, type AmmoRules } from '../sim/game/Rules';
 import { PHRASES } from './Phrases';
 import { GAS_CLOUD_TURN_ENDS } from '../sim/game/HazardSystem';
@@ -112,6 +113,7 @@ export interface RoomConfigPatch {
   turnSeconds?: number;
   retreatSeconds?: number;
   ballSelect?: boolean;
+  gunGame?: boolean;
   startHp?: number;
   ammo?: AmmoRules;
   suddenDeathRound?: number;
@@ -136,6 +138,7 @@ export interface RoomConfigSummary {
   turnSeconds: number;
   retreatSeconds: number;
   ballSelect: boolean;
+  gunGame: boolean;
   startHp: number;
   ammo: AmmoRules;
   suddenDeathRound: number;
@@ -211,6 +214,8 @@ export interface TeamSnapshot {
   nextUnitCursor: number | null;
   /** null = hidden by fog (enemy team). */
   totalHp: number | null;
+  /** Gun game only; no secret, so fog leaves it. */
+  gunStep?: number;
 }
 
 export interface FilteredMatchSnapshot {
@@ -748,6 +753,13 @@ function parseRoomConfigPatch(
     }
     patch.ballSelect = obj.ballSelect;
   }
+
+  if (obj.gunGame !== undefined) {
+    if (typeof obj.gunGame !== 'boolean') {
+      return { ok: false, error: 'Invalid gunGame' };
+    }
+    patch.gunGame = obj.gunGame;
+  }
   if (obj.startHp !== undefined) {
     if (!isStartHp(obj.startHp)) return { ok: false, error: 'Invalid startHp' };
     patch.startHp = obj.startHp;
@@ -1198,6 +1210,7 @@ function validateRoomStatePayload(obj: Record<string, unknown>): obj is Record<s
     !isFiniteNumber(cfg.turnSeconds) ||
     !isFiniteNumber(cfg.retreatSeconds) ||
     typeof cfg.ballSelect !== 'boolean' ||
+    typeof cfg.gunGame !== 'boolean' ||
     !isStartHp(cfg.startHp) ||
     !isAmmoRules(cfg.ammo) ||
     !isFiniteNumber(cfg.suddenDeathRound) ||
@@ -1298,6 +1311,7 @@ function validateMatchConfig(raw: unknown): raw is MatchConfig {
   }
   if (raw.retreatSeconds !== undefined && !isFiniteNumber(raw.retreatSeconds)) return false;
   if (raw.ballSelect !== undefined && typeof raw.ballSelect !== 'boolean') return false;
+  if (raw.gunGame !== undefined && typeof raw.gunGame !== 'boolean') return false;
   if (raw.startHp !== undefined && !isStartHp(raw.startHp)) return false;
   if (raw.ammo !== undefined && !isAmmoRules(raw.ammo)) return false;
   if (raw.gameMode !== undefined && !isGameMode(raw.gameMode)) return false;
@@ -1819,7 +1833,8 @@ function validateSnapshot(raw: unknown): raw is FilteredMatchSnapshot {
       typeof team.isCpu !== 'boolean' ||
       !isCpuDifficulty(team.cpuDifficulty) ||
       (team.nextUnitCursor !== null && !isFiniteNumber(team.nextUnitCursor)) ||
-      (team.totalHp !== null && !isFiniteNumber(team.totalHp))
+      (team.totalHp !== null && !isFiniteNumber(team.totalHp)) ||
+      (team.gunStep !== undefined && !isIntInRange(team.gunStep, 0, GUN_LADDER.length - 1))
     ) {
       return false;
     }

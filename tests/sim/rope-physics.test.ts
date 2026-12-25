@@ -272,6 +272,31 @@ describe('rope', () => {
     expect(r.length).toBeCloseTo(15, 1);
   });
 
+  it('bends around a ledge edge in 3D, at an angle to the grid', () => {
+    const g = new VoxelGrid(80, 70, 80);
+    for (let x = 30; x < 40; x++) {
+      for (let y = 40; y < 43; y++) for (let z = 10; z < 70; z++) g.set(x, y, z, VoxelMaterial.ROCK);
+    }
+    // Released 60° out, towards +x and +z, so the swing crosses the edge (which runs along z) at a slant.
+    const out = 15 * Math.sin(rad(60));
+    const u = ball(40.5 + out * Math.cos(rad(30)), 50 - 15 * Math.cos(rad(60)), false, 40 + out * Math.sin(rad(30)));
+    const anchor = { x: 40.5, y: 50, z: 40 };
+    const r: RopeLine = { pivots: [anchor], length: dist(anchor, u.pos), pull: 0, reeling: false };
+    const counts = [1];
+    let bend: Vec3 | undefined;
+    run(g, u, r, 4, {}, () => {
+      if (r.pivots.length !== counts[counts.length - 1]) counts.push(r.pivots.length);
+      bend ??= r.pivots[1];
+    });
+    expect(counts).toEqual([1, 2, 1]);
+    expect(r.length).toBeCloseTo(15, 1);
+    // Just outside the ledge's lower edge, at the point along it on the shortest way (between anchor and ball).
+    expect(bend?.x).toBeCloseTo(40.05, 6);
+    expect(bend?.y).toBeCloseTo(39.95, 6);
+    expect(bend?.z).toBeGreaterThan(39.5);
+    expect(bend?.z).toBeLessThan(39.9);
+  });
+
   it('counts bends in the 30 blocks', () => {
     const peg = strip((x, y) => y < 3 || (x === 59 && y === 42));
     const u = ball(60 + 15 * Math.sin(rad(60)), 50 - 15 * Math.cos(rad(60)));
@@ -368,6 +393,7 @@ describe('random swings', () => {
     const rng = createRng(`rope-swings:${name}`);
     const faults = { ballInRock: 0, ropeInRock: 0, tooLong: 0, notFinite: 0 };
     let ropes = 0;
+    let bentTicks = 0;
     for (let tries = 0; ropes < 40 && tries < 20_000; tries++) {
       // A random spot on top of dry land, standing on it or somewhere above it.
       const x = 13 + rng() * (g.sizeX - 26);
@@ -395,6 +421,7 @@ describe('random swings', () => {
         const { drowned } = stepRope(g, u, r, push, reel, water, FIXED_DT);
         if (![u.pos.x, u.pos.y, u.pos.z, u.vel.x, u.vel.y, u.vel.z, r.length].every(Number.isFinite)) faults.notFinite++;
         if (inRock(g, u.pos)) faults.ballInRock++;
+        if (r.pivots.length > 1) bentTicks++;
         const line = [...r.pivots, u.pos];
         if (line.some((p, i) => i > 0 && !lineIsClear(g, line[i - 1], p))) faults.ropeInRock++;
         if (ropeTotal(r, u.pos) > 30.5) faults.tooLong++;
@@ -402,6 +429,7 @@ describe('random swings', () => {
       }
     }
     expect(ropes).toBe(40);
+    expect(bentTicks).toBeGreaterThan(0);
     expect(faults).toEqual({ ballInRock: 0, ropeInRock: 0, tooLong: 0, notFinite: 0 });
   });
 });

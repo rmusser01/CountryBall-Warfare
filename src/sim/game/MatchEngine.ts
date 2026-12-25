@@ -19,7 +19,7 @@ import { CritterSystem, type CritterStepCallbacks } from './CritterSystem';
 import { DisasterSystem, type DisasterCallbacks } from './DisasterSystem';
 import { DEFAULT_FOG_VISION_RADIUS, FogOfWar } from './FogOfWar';
 import { FORT_MAX_COLLAPSE_QUEUE, FortSystem, type FortDamageResult } from './FortSystem';
-import { backflip, startLeap, steerLeap, type Leap } from './Leap';
+import { backflip, held, ignoresKeys, startLeap, steerLeap, type Leap } from './Leap';
 import { GAS_CLOUD_RADIUS, HazardSystem, type HazardStepCallbacks } from './HazardSystem';
 import { scanRadar } from './Radar';
 import { ballNames, pickQuip, resolveNation } from './Roster';
@@ -2114,7 +2114,7 @@ export class MatchEngine implements MatchView {
     }
 
     // Aiming & motion heading
-    this.applyUnitLookAndHeading(active, input, dt, !this.isCharging);
+    this.applyUnitLookAndHeading(active, input, dt, !this.isCharging && !ignoresKeys(this.leap, active));
 
     // Step movement (hold still while charging a shot)
     const activeHpBefore = active.hp;
@@ -3895,7 +3895,7 @@ export class MatchEngine implements MatchView {
 
     const activeHpBefore = active ? active.hp : 0;
     if (active && active.alive) {
-      this.applyUnitLookAndHeading(active, input, dt, true);
+      this.applyUnitLookAndHeading(active, input, dt, !ignoresKeys(this.leap, active));
     }
 
     const unitStep = this.stepLeaping(active, input, dt);
@@ -4379,9 +4379,8 @@ export class MatchEngine implements MatchView {
 
     // After the step, so a take-off and a flip in the same tick don't overwrite each other.
     if (flip && this.leap && !active.grounded && active.moveState !== 'knocked') {
-      const keyHeld = Math.hypot(keys.x, keys.z) > 0.01;
       const gravityScale = this.lowGravityActive ? LOW_GRAVITY_SCALE : 1.0;
-      if (backflip(this.leap, active, keyHeld, gravityScale)) {
+      if (backflip(this.leap, active, held(keys), gravityScale)) {
         this.events.push({ type: 'JUMP', pos: { ...active.pos }, flipUnitId: active.id });
       }
     }

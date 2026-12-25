@@ -20,7 +20,14 @@ export interface Leap {
   ignoreHeld: boolean;
 }
 
-const held = (move: { x: number; z: number }) => Math.hypot(move.x, move.z) > 0.01;
+export const held = (move: { x: number; z: number }) => Math.hypot(move.x, move.z) > 0.01;
+
+/** Movement keys neither steer nor turn a flipped ball while it rises, or while one held since before is still down. */
+export function ignoresKeys(leap: Leap | null, unit: UnitState): boolean {
+  // A leap outlives its landing or knock until the next step clears it; it holds nothing back by then.
+  if (!leap?.flipped || unit.grounded || unit.moveState === 'knocked') return false;
+  return unit.vel.y > 0 || leap.ignoreHeld;
+}
 
 export function startLeap(unit: UnitState, move: { x: number; z: number }): Leap {
   const face = { x: Math.sin(unit.aimYaw), z: Math.cos(unit.aimYaw) };
@@ -58,7 +65,7 @@ export function steerLeap(
   move: { x: number; z: number },
 ): { x: number; z: number } {
   if (!held(move)) leap.ignoreHeld = false;
-  const deaf = leap.flipped && (unit.vel.y > 0 || leap.ignoreHeld);
+  const deaf = ignoresKeys(leap, unit);
   if (!deaf && held(move)) {
     leap.push = null;
     return move;

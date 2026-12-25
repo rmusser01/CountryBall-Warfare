@@ -179,6 +179,36 @@ describe.each([
     expect(speedAhead(r)).toBeLessThan(0);
   });
 
+  it.each(['ACTING', 'RETREAT'])('movement keys turn the ball only after the top of the flip (%s)', (phase) => {
+    const r = setup(strip, yaw);
+    if (phase === 'RETREAT') r.engine['enterRetreat'](5);
+    const back: PlayerInput = { ...IDLE, moveX: -r.walk.moveX, moveZ: -r.walk.moveZ };
+    const facing = { yaw: r.ball.yaw, aimYaw: r.ball.aimYaw };
+    tick(r, JUMP);
+    tick(r, FLIP);
+    while (r.ball.vel.y > 1) {
+      tick(r, back);
+      expect({ yaw: r.ball.yaw, aimYaw: r.ball.aimYaw }).toEqual(facing);
+    }
+    for (let i = 0; i < 10; i++) tick(r, back);
+    expect(r.engine.phase).toBe(phase);
+    expect(Math.abs(r.ball.yaw - facing.yaw)).toBeGreaterThan(1);
+    expect(Math.abs(r.ball.aimYaw - facing.aimYaw)).toBeGreaterThan(1);
+  });
+
+  it.each(['ACTING', 'RETREAT'])('a key held since before the flip stops turning the ball (%s)', (phase) => {
+    const r = setup(strip, yaw);
+    if (phase === 'RETREAT') r.engine['enterRetreat'](5);
+    const back: PlayerInput = { ...IDLE, moveX: -r.walk.moveX, moveZ: -r.walk.moveZ };
+    tick(r, JUMP);
+    tick(r, back);
+    tick(r, { ...back, backflip: true });
+    const facing = { yaw: r.ball.yaw, aimYaw: r.ball.aimYaw };
+    for (let i = 0; i < 45; i++) tick(r, back);
+    expect(r.ball.vel.y).toBeLessThan(0);
+    expect({ yaw: r.ball.yaw, aimYaw: r.ball.aimYaw }).toEqual(facing);
+  });
+
   it('no second flip, and none while knocked or charging', () => {
     const again = setup(strip, yaw);
     tick(again, JUMP);
@@ -254,6 +284,16 @@ describe.each([
     tick(r, FLIP);
     expect(jumps()).toEqual([{ type: 'JUMP', pos: expect.anything(), flipUnitId: r.ball.id }]);
   });
+});
+
+it('aiming still works during a flip', () => {
+  const r = setup(false, 0.6);
+  tick(r, JUMP);
+  tick(r, FLIP);
+  const { aimYaw, aimPitch } = r.ball;
+  tick(r, { ...r.walk, aimDeltaYaw: 0.1, aimDeltaPitch: 0.1 });
+  expect(r.ball.aimYaw).toBeCloseTo(aimYaw + 0.1);
+  expect(r.ball.aimPitch).toBeCloseTo(aimPitch + 0.1);
 });
 
 describe.each([

@@ -31,9 +31,18 @@ export type TeamColor = (typeof TEAM_COLORS)[number];
 
 export const GRAVE_STYLES = ['headstone', 'cross', 'flag', 'statue', 'obelisk', 'helmet'] as const;
 export type GraveStyle = (typeof GRAVE_STYLES)[number];
-export const VICTORY_SOUNDS = ['fanfare', 'cheer', 'airhorn'] as const;
+// All but the raspberry are files: public/sounds/<id>.mp3.
+export const VICTORY_SOUNDS = [
+  'fanfare', 'fanfare2', 'fanfare3', 'fanfare4',
+  'cheer', 'cheer2', 'cheer3', 'cheer4',
+  'airhorn', 'airhorn2', 'airhorn3', 'airhorn4', 'airhorn5',
+] as const;
 export type VictorySoundId = (typeof VICTORY_SOUNDS)[number];
-export const LOSER_SOUNDS = ['trombone', 'boo', 'raspberry'] as const;
+export const LOSER_SOUNDS = [
+  'trombone', 'trombone2', 'trombone3', 'trombone4', 'trombone5',
+  'boo', 'boo2', 'boo3', 'boo4',
+  'raspberry',
+] as const;
 export type LoserSoundId = (typeof LOSER_SOUNDS)[number];
 
 export interface Vec3 {

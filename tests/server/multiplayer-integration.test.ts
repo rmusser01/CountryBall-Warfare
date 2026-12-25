@@ -1296,6 +1296,9 @@ describe('Authoritative Multiplayer Server Integration', () => {
     expect(okRes.headers['content-type']).toContain('text/html');
     expect(okRes.body).toContain('OK');
 
+    fs.writeFileSync(path.join(distDir, 'a.mp3'), 'ID3');
+    expect((await httpGet(srv.port, '/a.mp3')).headers['content-type']).toBe('audio/mpeg');
+
     const trav1 = await httpGet(srv.port, '/../../package.json');
     expect(trav1.status).toBe(404);
 

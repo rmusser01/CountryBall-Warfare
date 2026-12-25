@@ -280,6 +280,7 @@ export class GameRoom {
     turnSeconds: 45,
     retreatSeconds: 5,
     ballSelect: true,
+    gunGame: false,
     startHp: 100,
     ammo: {},
     suddenDeathRound: 10,
@@ -928,6 +929,7 @@ export class GameRoom {
     if (patch.turnSeconds !== undefined) this.configSummary.turnSeconds = patch.turnSeconds;
     if (patch.retreatSeconds !== undefined) this.configSummary.retreatSeconds = patch.retreatSeconds;
     if (patch.ballSelect !== undefined) this.configSummary.ballSelect = patch.ballSelect;
+    if (patch.gunGame !== undefined) this.configSummary.gunGame = patch.gunGame;
     if (patch.startHp !== undefined) this.configSummary.startHp = patch.startHp;
     if (patch.ammo !== undefined) this.configSummary.ammo = patch.ammo;
     if (patch.suddenDeathRound !== undefined) {
@@ -1368,6 +1370,7 @@ export class GameRoom {
       turnSeconds: this.configSummary.turnSeconds,
       retreatSeconds: this.configSummary.retreatSeconds,
       ballSelect: this.configSummary.ballSelect,
+      gunGame: this.configSummary.gunGame,
       startHp: this.configSummary.startHp,
       ammo: { ...this.configSummary.ammo },
       suddenDeathRound: this.configSummary.suddenDeathRound,

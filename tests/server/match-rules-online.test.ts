@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type WebSocket from 'ws';
 import { GameRoom } from '../../server/GameRoom';
+import { parseClientMessage, parseServerMessage } from '../../src/net/Protocol';
 
 const socket = () => ({ readyState: 1, send() {}, close() {} }) as unknown as WebSocket;
 
@@ -20,5 +21,34 @@ describe('match rules online', () => {
     }).engine;
     expect(engine.units.every((u) => u.hp === 200)).toBe(true);
     expect(engine.teams.map((t) => t.ammo.bazooka)).toEqual([2, 2]);
+  });
+});
+
+describe('gun game online', () => {
+  it('refuses a switch that is not on or off', () => {
+    const send = (gunGame: unknown) =>
+      parseClientMessage(JSON.stringify({ type: 'update_room_config', gunGame }));
+    expect(send('yes').ok).toBe(false);
+    const ok = send(true);
+    expect(ok.ok && ok.msg).toMatchObject({ gunGame: true });
+  });
+
+  it('starts on the ladder and tells every player each team its step, fog or not', () => {
+    const room = new GameRoom({ roomCode: 'RUL39B' });
+    const sent: string[] = [];
+    const recording = { readyState: 1, send: (m: string) => sent.push(m), close() {} } as unknown as WebSocket;
+    const hostId = room.addHostPlayer(socket(), 'Host');
+    const joined = room.joinPlayer(recording, 'Guest');
+    if (!joined.ok) throw new Error('join failed');
+    room.handleMessage(hostId, { type: 'update_room_config', gunGame: true, startHp: 50, fogOfWar: true });
+    room.handleMessage(joined.playerId, { type: 'set_ready', ready: true });
+    room.handleMessage(hostId, { type: 'start_match' });
+    const snapshots = sent.flatMap((raw) => {
+      const parsed = parseServerMessage(raw);
+      expect(parsed.ok).toBe(true);
+      return parsed.ok && 'snapshot' in parsed.msg && parsed.msg.snapshot ? [parsed.msg.snapshot] : [];
+    });
+    expect(snapshots.length).toBeGreaterThan(0);
+    expect(snapshots.at(-1)!.teams.map((t) => t.gunStep)).toEqual([0, 0]);
   });
 });

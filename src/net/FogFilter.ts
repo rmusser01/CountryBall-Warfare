@@ -265,6 +265,7 @@ export function buildTeamSnapshot(
       ammo: hidden ? {} : { ...team.ammo },
       nextUnitCursor: hidden ? null : team.nextUnitCursor,
       totalHp: hidden ? null : engine.getTeamTotalHp(team.index),
+      ...(team.gunStep !== undefined ? { gunStep: team.gunStep } : {}),
     };
   });
 

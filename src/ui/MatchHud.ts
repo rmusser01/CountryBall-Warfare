@@ -1,4 +1,5 @@
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
+import { gunStepLabel } from '../sim/game/GunGame';
 import { PhraseMenu } from './PhraseMenu';
 import type { CameraMode } from '../render/HybridCamera';
 import { BRIDGE_SHAPE_LABELS } from '../sim/game/BridgeBuilder';
@@ -1222,13 +1223,16 @@ export class MatchHud {
       this.turnBannerEl.style.display = 'flex';
       this.turnBannerEl.style.borderColor = teamColor;
       this.turnBannerName.textContent = isActiveHiddenByFog ? activeTeam.name : unitLabel;
+      // the team panel is hidden on phones, so the banner says the step too
+      const gunStep = activeTeam.gunStep;
+      const side = gunStep === undefined ? activeTeam.name : `${activeTeam.name} · ${gunStepLabel(gunStep)}`;
       this.turnBannerSub.textContent = isCpuTurn
-        ? inHandWords(`${activeTeam.name} · CPU turn${netStatus ? '' : ' · hold Space to speed up'}`)
+        ? inHandWords(`${side} · CPU turn${netStatus ? '' : ' · hold Space to speed up'}`)
         : netStatus?.watching
-          ? `${activeTeam.name} · Turn`
+          ? `${side} · Turn`
           : isRemoteHumanTurn
-            ? `${activeTeam.name} · Opponent's turn`
-            : `${activeTeam.name} · Your turn!`;
+            ? `${side} · Opponent's turn`
+            : `${side} · Your turn!`;
       this.turnBannerSub.style.backgroundColor = teamColor;
     } else {
       this.turnBannerEl.style.display = 'none';

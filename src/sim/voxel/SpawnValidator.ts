@@ -140,6 +140,39 @@ export function standingSpots(grid: VoxelGrid, waterLevel: number): Vec3[] {
   return cells.map((c) => ({ x: c.x + 0.5, y: c.y + 1, z: c.z + 0.5 }));
 }
 
+/** How far in from the sea a ball would rather start: a hit throws it about 6-13 blocks. */
+const INLAND_TIERS = [10, 6];
+/** Balls move nearer the water rather than start closer together than this. */
+const INLAND_GAP = 8;
+
+/** Per column, how many blocks (square rings) to the nearest one with no ground above the water, up to `max`. */
+function blocksFromWater(grid: VoxelGrid, waterLevel: number, max: number): Uint8Array {
+  const { sizeX, sizeZ } = grid;
+  const dist = new Uint8Array(sizeX * sizeZ).fill(max);
+  const queue: number[] = [];
+  for (let i = 0; i < dist.length; i++) {
+    if (grid.getSurfaceY(i % sizeX, Math.floor(i / sizeX)) < waterLevel) {
+      dist[i] = 0;
+      queue.push(i);
+    }
+  }
+  for (let head = 0; head < queue.length; head++) {
+    const i = queue[head];
+    const next = dist[i] + 1;
+    const x = i % sizeX;
+    const z = (i - x) / sizeX;
+    for (let nz = Math.max(0, z - 1); next < max && nz <= Math.min(sizeZ - 1, z + 1); nz++) {
+      for (let nx = Math.max(0, x - 1); nx <= Math.min(sizeX - 1, x + 1); nx++) {
+        if (dist[nz * sizeX + nx] > next) {
+          dist[nz * sizeX + nx] = next;
+          queue.push(nz * sizeX + nx);
+        }
+      }
+    }
+  }
+  return dist;
+}
+
 export interface SpawnOwnerFilter {
   ownerMask: Int8Array;
   requiredOwner: number;
@@ -151,6 +184,9 @@ export interface SpawnOwnerFilter {
  * fallback if strict `3×3` pads are scarce. When `ownerFilter` is provided, restricts candidates
  * to cells matching `ownerFilter.requiredOwner`. A strip ignores the filter: its candidates come from
  * every floor of the mid-plane, and territory (Forts Mode) never plays on a strip.
+ *
+ * `inland` (ball starts, not on a strip) takes spots 10, then 6, blocks in from the sea first, while
+ * they can be spaced out.
  */
 export function findSpawnPoints(
   grid: VoxelGrid,
@@ -158,6 +194,7 @@ export function findSpawnPoints(
   waterLevel: number,
   rng: () => number,
   ownerFilter?: SpawnOwnerFilter,
+  inland = false,
 ): Vec3[] {
   if (count <= 0) return [];
 
@@ -195,21 +232,40 @@ export function findSpawnPoints(
     return [];
   }
 
+  let tiers: SpawnCandidate[][] = [];
+  if (inland && !grid.strip) {
+    const dist = blocksFromWater(grid, waterLevel, INLAND_TIERS[0]);
+    tiers = INLAND_TIERS.map((min) => strict.filter((c) => dist[c.z * sizeX + c.x] >= min));
+  }
+
   const strictUsed = new Uint8Array(strict.length);
   const fallbackUsed = new Uint8Array(fallback.length);
   const selected: SpawnCandidate[] = [];
 
   if (strict.length > 0) {
-    const first = Math.floor(rng() * strict.length);
-    strictUsed[first] = 1;
-    selected.push(strict[first]);
+    const pool = tiers.find((tier) => tier.length > 0) ?? strict;
+    const first = pool[Math.floor(rng() * pool.length)];
+    strictUsed[strict.indexOf(first)] = 1;
+    selected.push(first);
   } else {
     const first = Math.floor(rng() * fallback.length);
     fallbackUsed[first] = 1;
     selected.push(fallback[first]);
   }
 
+  const spaced = (c: SpawnCandidate) =>
+    selected.every((s) => (c.x - s.x) ** 2 + (c.z - s.z) ** 2 >= INLAND_GAP ** 2);
+
   while (selected.length < count) {
+    let open: SpawnCandidate[] = [];
+    for (let t = 0; t < tiers.length && open.length === 0; t++) open = tiers[t].filter(spaced);
+    if (open.length > 0) {
+      const next = open[selectFarthestNext(open, new Uint8Array(open.length), selected, maxSpread)];
+      strictUsed[strict.indexOf(next)] = 1;
+      selected.push(next);
+      continue;
+    }
+
     const nextStrict = selectFarthestNext(strict, strictUsed, selected, maxSpread);
     if (nextStrict !== -1) {
       strictUsed[nextStrict] = 1;

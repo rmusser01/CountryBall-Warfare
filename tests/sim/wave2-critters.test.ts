@@ -162,7 +162,15 @@ describe('Wave 2 Critters MatchEngine Integration', () => {
   });
 
   it('Winged Hussar unfolds wings on rising-edge Space, steers in flight, scouts 16v Fog of War, and detonates on rising-edge Space', () => {
-    const { engine } = setupArena({ fogOfWar: true, fogVisionRadius: 20 });
+    // pinned where the arena puts them, so neither ball's first spot has already seen the target
+    const { engine } = setupArena({
+      fogOfWar: true,
+      fogVisionRadius: 20,
+      customSpawns: [
+        { id: 'spawn_1', x: 30.5, y: 17, z: 64.5, teamIndex: 0 },
+        { id: 'spawn_2', x: 80.5, y: 17, z: 64.5, teamIndex: 1 },
+      ],
+    });
     const active = engine.getActiveUnit()!;
 
     // Pick a cell far along +X that is initially UNEXPLORED by team 0

@@ -426,6 +426,18 @@ describe('UI Overlays (Task 10)', () => {
       expect(onStartMatch.mock.calls[0][0].retreatSeconds).toBe(10);
     });
 
+    it('offers Ball Select and starts the match with it, on unless changed', () => {
+      const parent = new FakeElement('div');
+      const onStartMatch = vi.fn();
+      new SetupOverlay(parent as unknown as HTMLElement, { onPreviewChange: vi.fn(), onStartMatch });
+      const pill = (v: string) => parent.find((el) => el.dataset.ballSelect === v)!;
+      expect(pill('on').classList.contains('active')).toBe(true);
+      pill('off').click();
+      expect(pill('off').classList.contains('active')).toBe(true);
+      parent.find((el) => el.classList.contains('setup-start-btn'))!.click();
+      expect(onStartMatch.mock.calls[0][0].ballSelect).toBe(false);
+    });
+
     it('debounces seed input by 250ms while Preset/Biome/Randomize trigger instant preview', () => {
       vi.useFakeTimers();
       const parent = new FakeElement('div');
@@ -2333,7 +2345,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     expect(hussarEngine.getControlledCritter()?.flying).toBe(true);
     hud.update(hussarEngine, 'tabletop', false, false, null);
     expect(promptEl.style.display).toBe('block');
-    expect(promptEl.textContent).toBe('WINGED HUSSAR · [WASD/Arrows] Steer · [F] Detonate');
+    expect(promptEl.textContent).toBe('WINGED HUSSAR · [WASD / I J K L] Steer · [F] Detonate');
     expect(fpsBtn.disabled).toBe(true);
 
     hud.dispose();

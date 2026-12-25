@@ -300,6 +300,8 @@ export class SetupOverlay {
   private biome: BiomeId = 'temperate';
   private turnSeconds = 45;
   private retreatSeconds = 5;
+  private ballSelect = true;
+  private readonly ballSelectButtons = new Map<boolean, HTMLButtonElement>();
   private suddenDeathRound = 10;
   private suddenDeathOneHp = false;
   private fogOfWar = true;
@@ -396,6 +398,7 @@ export class SetupOverlay {
         seed: this.seed,
         turnSeconds: this.turnSeconds,
         retreatSeconds: this.retreatSeconds,
+        ballSelect: this.ballSelect,
         suddenDeathRound: this.suddenDeathRound,
         suddenDeathOneHp: this.suddenDeathOneHp,
         fogOfWar: this.fogOfWar,
@@ -421,6 +424,7 @@ export class SetupOverlay {
     this.seed = c.seed ?? this.seed;
     this.turnSeconds = c.turnSeconds ?? this.turnSeconds;
     this.retreatSeconds = c.retreatSeconds ?? this.retreatSeconds;
+    this.ballSelect = c.ballSelect ?? this.ballSelect;
     this.suddenDeathRound = c.suddenDeathRound ?? this.suddenDeathRound;
     this.suddenDeathOneHp = c.suddenDeathOneHp ?? this.suddenDeathOneHp;
     this.fogOfWar = c.fogOfWar ?? this.fogOfWar;
@@ -1089,6 +1093,30 @@ export class SetupOverlay {
     retreatField.appendChild(retreatLabel);
     retreatField.appendChild(retreatGroup);
 
+    const ballField = document.createElement('div');
+    ballField.className = 'setup-field';
+    const ballLabel = document.createElement('span');
+    ballLabel.className = 'setup-label';
+    ballLabel.textContent = 'Ball Select (Tab)';
+    const ballGroup = document.createElement('div');
+    ballGroup.className = 'pill-group';
+    for (const on of [false, true]) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.textContent = on ? 'On' : 'Off';
+      btn.dataset.ballSelect = on ? 'on' : 'off';
+      btn.addEventListener('click', (e) => {
+        blurTarget(e);
+        this.ballSelect = on;
+        this.syncMapAndRulesDom();
+      });
+      this.ballSelectButtons.set(on, btn);
+      ballGroup.appendChild(btn);
+    }
+    ballField.appendChild(ballLabel);
+    ballField.appendChild(ballGroup);
+
     const sdField = document.createElement('div');
     sdField.className = 'setup-field';
     const sdLabel = document.createElement('span');
@@ -1117,6 +1145,7 @@ export class SetupOverlay {
 
     rulesRow.appendChild(timerField);
     rulesRow.appendChild(retreatField);
+    rulesRow.appendChild(ballField);
     rulesRow.appendChild(sdField);
     section.appendChild(rulesRow);
 
@@ -1608,6 +1637,9 @@ export class SetupOverlay {
 
     for (const [sec, btn] of this.retreatButtons) {
       btn.classList.toggle('active', sec === this.retreatSeconds);
+    }
+    for (const [on, btn] of this.ballSelectButtons) {
+      btn.classList.toggle('active', on === this.ballSelect);
     }
     for (const [sec, btn] of this.timerButtons) {
       btn.classList.toggle('active', sec === this.turnSeconds);
@@ -2370,6 +2402,7 @@ export class SetupOverlay {
         : {}),
       turnSeconds: this.turnSeconds,
       retreatSeconds: this.retreatSeconds,
+      ballSelect: this.ballSelect,
       suddenDeathRound: this.suddenDeathRound,
       suddenDeathOneHp: this.suddenDeathOneHp,
       crateIntervalTurns: DEFAULT_CRATE_INTERVAL_TURNS,

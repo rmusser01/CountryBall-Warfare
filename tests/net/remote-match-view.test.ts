@@ -1204,6 +1204,7 @@ describe('NetworkClient', () => {
         seed: 'seed',
         turnSeconds: 45,
         retreatSeconds: 5,
+        ballSelect: true,
         suddenDeathRound: 0,
         suddenDeathOneHp: false,
         crateIntervalTurns: 0,

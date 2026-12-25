@@ -275,7 +275,8 @@ export class CustomMapStore {
       return { ok: false, error: `Saved map "${id}" was not found.` };
     }
 
-    return parseCustomMapJson(raw);
+    // No size limit on our own copy: a map saved over it must still open, so it can be trimmed.
+    return parseCustomMapJson(raw, Infinity);
   }
 
   deleteMap(id: string): void {

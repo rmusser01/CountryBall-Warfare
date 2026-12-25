@@ -97,10 +97,12 @@ const CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['WASD', 'Roll'],
   ['Space', 'Jump'],
   ['Hold Space', 'Speed up CPU turn'],
-  ['Arrows', 'Aim'],
+  ['Arrows / drag', 'Look around'],
+  ['I J K L', 'Aim'],
   ['F', 'Hold to fire'],
   ['B', 'Fort build'],
-  ['Tab', 'Arsenal'],
+  ['Tab', 'Switch ball'],
+  ['T', 'Arsenal'],
   ['Q / E', 'Cycle weapon'],
   ['G', 'Fuse / shape'],
   ['X', 'Detach'],
@@ -566,7 +568,7 @@ export class MatchHud {
     const drawerHead = el('div', 'arsenal-drawer-header');
     drawerHead.appendChild(el('span', 'arsenal-drawer-title', `Arsenal · ${WEAPON_ORDER.length}`));
     const closeHint = el('span', 'arsenal-drawer-hint');
-    closeHint.appendChild(el('kbd', 'kbd', 'Tab'));
+    closeHint.appendChild(el('kbd', 'kbd', 'T'));
     closeHint.appendChild(el('span', '', ' or '));
     closeHint.appendChild(el('kbd', 'kbd', 'Esc'));
     closeHint.appendChild(el('span', '', ' to close'));
@@ -817,10 +819,10 @@ export class MatchHud {
     this.fortBuildToggle.btn.title = 'Open Fort Build Tray [B]';
     this.fortBuildToggle.btn.style.display = 'none';
 
-    this.arsenalToggle = this.makeAction('🧰', 'Arsenal', 'Tab', 'arsenal-toggle-btn', () =>
+    this.arsenalToggle = this.makeAction('🧰', 'Arsenal', 'T', 'arsenal-toggle-btn', () =>
       this.toggleArsenalDrawer(),
     );
-    this.arsenalToggle.btn.title = `Open full ${WEAPON_ORDER.length}-weapon Arsenal [Tab]`;
+    this.arsenalToggle.btn.title = `Open full ${WEAPON_ORDER.length}-weapon Arsenal [T]`;
 
     const skip = this.makeAction('⏭', 'Skip turn', null, 'hud-skip-btn', () =>
       this.callbacks.onSkipTurn(),
@@ -1229,14 +1231,14 @@ export class MatchHud {
       } else if (activeTool?.kind === 'parachute') {
         promptText = 'GLIDE CHUTE · [WASD] steer · [X] detach';
       } else if (activeTool?.kind === 'blowtorch' || activeTool?.kind === 'drill') {
-        promptText = 'TUNNELING · [Arrows] steer · [F] stop early';
+        promptText = 'TUNNELING · [A D / I J K L] steer · [F] stop early';
       } else if (activeTool?.kind === 'critter_control') {
         const controlled = engine.getControlledCritter();
         if (controlled?.kind === 'ram') {
           promptText = 'WOOLLY RAM · [F] Detonate';
         } else if (controlled?.kind === 'hussar') {
           promptText = controlled.flying
-            ? 'WINGED HUSSAR · [WASD/Arrows] Steer · [F] Detonate'
+            ? 'WINGED HUSSAR · [WASD / I J K L] Steer · [F] Detonate'
             : 'WINGED HUSSAR · [F] Unfold Wings';
         }
       } else if (activeTool === null) {

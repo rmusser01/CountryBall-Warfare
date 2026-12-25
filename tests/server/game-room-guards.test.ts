@@ -828,6 +828,28 @@ describe('GameRoom Forts Mode integration & authoritative guards', () => {
     room.close();
   });
 
+  it('cycle_unit switches the ball for the player whose turn it is, and nobody else', () => {
+    const room = new GameRoom({ roomCode: 'PCK23B' });
+    const hostId = room.addHostPlayer(new FakeServerSocket().asWs(), 'Host');
+    const guest = room.joinPlayer(new FakeServerSocket().asWs(), 'Guest');
+    expect(guest.ok).toBe(true);
+    if (!guest.ok) return;
+    room.handleMessage(guest.playerId, { type: 'set_ready', ready: true });
+    room.handleMessage(hostId, { type: 'start_match' });
+    const internal = room as unknown as {
+      engine: { phase: string; activeUnitId: string | null; activeTeamIndex: number };
+      stepSimulationOnce: () => void;
+    };
+    for (let i = 0; i < 300 && internal.engine.phase !== 'ACTING'; i++) internal.stepSimulationOnce();
+    expect(internal.engine.activeTeamIndex).toBe(0);
+    const first = internal.engine.activeUnitId;
+
+    room.handleMessage(guest.playerId, { type: 'action', kind: 'cycle_unit' });
+    expect(internal.engine.activeUnitId).toBe(first);
+    room.handleMessage(hostId, { type: 'action', kind: 'cycle_unit' });
+    expect(internal.engine.activeUnitId).not.toBe(first);
+  });
+
   it('authoritatively executes valid fort_build/upgrade/repair, rejects out-of-turn/duplicate actions, and dispatches CPU fortAction', () => {
     const room = new GameRoom({ roomCode: 'FRT45B' });
     const hostWs = new FakeServerSocket();

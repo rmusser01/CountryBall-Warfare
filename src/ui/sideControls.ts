@@ -1,15 +1,30 @@
 import type { Vec3 } from '../sim/game/Types';
 import type { VoxelGrid } from '../sim/voxel/VoxelGrid';
 
-/** Side View keys: A/D (or arrows) walk along x, W/S (or arrows) tilt the aim. Opposites cancel. */
-export function mapSideViewKeys(held: ReadonlySet<string>): {
-  moveX: -1 | 0 | 1;
-  aimPitchDir: -1 | 0 | 1;
-} {
-  const has = (...codes: string[]): number => (codes.some((c) => held.has(c)) ? 1 : 0);
+type Dir = -1 | 0 | 1;
+
+const axis = (held: ReadonlySet<string>, plus: string[], minus: string[]): Dir => {
+  const has = (codes: string[]): number => (codes.some((c) => held.has(c)) ? 1 : 0);
+  return (has(plus) - has(minus)) as Dir;
+};
+
+/**
+ * Keyboard aim: J/L turn (yaw, left positive) and I/K tilt. The arrows aim too only where the
+ * camera cannot slide (behind-the-ball and first person); elsewhere they look around.
+ */
+export function aimKeys(held: ReadonlySet<string>, arrowsAim: boolean): { yaw: Dir; pitch: Dir } {
+  const also = (code: string): string[] => (arrowsAim ? [code] : []);
   return {
-    moveX: (has('KeyD', 'ArrowRight') - has('KeyA', 'ArrowLeft')) as -1 | 0 | 1,
-    aimPitchDir: (has('KeyW', 'ArrowUp') - has('KeyS', 'ArrowDown')) as -1 | 0 | 1,
+    yaw: axis(held, ['KeyJ', ...also('ArrowLeft')], ['KeyL', ...also('ArrowRight')]),
+    pitch: axis(held, ['KeyI', ...also('ArrowUp')], ['KeyK', ...also('ArrowDown')]),
+  };
+}
+
+/** Side View keys: A/D walk along x, W/S or I/K tilt the aim. Opposites cancel. */
+export function mapSideViewKeys(held: ReadonlySet<string>): { moveX: Dir; aimPitchDir: Dir } {
+  return {
+    moveX: axis(held, ['KeyD'], ['KeyA']),
+    aimPitchDir: axis(held, ['KeyW', 'KeyI'], ['KeyS', 'KeyK']),
   };
 }
 

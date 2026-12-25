@@ -27,7 +27,7 @@ import {
   MAX_CUSTOM_SPAWNS,
   serializeCustomMap,
 } from './CustomMapFormat';
-import { captureObject, flipObject, MAX_OBJECT_SPAN, turnObject, type EditorObject } from './EditorObject';
+import { captureObject, flattenShape, flipObject, MAX_OBJECT_SPAN, turnObject, type EditorObject } from './EditorObject';
 import { EditorHistory, HistoryApplyResult } from './EditorHistory';
 import {
   type FortValidationReport,
@@ -430,9 +430,9 @@ export class EditorSession {
   boxHover(hit: { point: Vec3; normal: Vec3 }): BoxRange | null {
     const c = this.boxCorner(hit);
     const inside = (v: number, last: number): boolean => v >= 1 && v <= last;
-    return inside(c.x, this.grid.sizeX - 2) && inside(c.y, this.grid.sizeY - 3) && inside(c.z, this.grid.sizeZ - 2)
-      ? { min: c, max: c }
-      : null;
+    if (!inside(c.x, this.grid.sizeX - 2) || !inside(c.y, this.grid.sizeY - 3)) return null;
+    if (this.grid.strip) return { min: { ...c, z: 0 }, max: { ...c, z: this.grid.sizeZ - 1 } };
+    return inside(c.z, this.grid.sizeZ - 2) ? { min: c, max: c } : null;
   }
 
   /** The empty block next to the clicked face. */
@@ -457,7 +457,14 @@ export class EditorSession {
    */
   dragBox(origin: Vec3, dir: Vec3): void {
     const drag = this.boxDrag;
-    if (!drag || Math.abs(dir.y) < 1e-6) return;
+    if (!drag) return;
+    if (this.grid.strip) {
+      // Side on, the two corners are read on the middle plane
+      const hit = this.planeHit(origin, dir);
+      if (hit) drag.b = { x: hit.voxel.x, y: hit.voxel.y, z: drag.a.z };
+      return;
+    }
+    if (Math.abs(dir.y) < 1e-6) return;
     const t = (drag.plane - origin.y) / dir.y;
     if (t <= 0) return;
     const outside = (cell: number, first: number, normal: number): number =>
@@ -478,6 +485,16 @@ export class EditorSession {
     const drag = this.boxDrag;
     if (!drag) return null;
     const { a, b } = drag;
+    if (this.grid.strip) {
+      // A rectangle in the picture, the full depth of the strip
+      const min = { x: Math.max(1, Math.min(a.x, b.x)), y: Math.max(1, Math.min(a.y, b.y)), z: 0 };
+      const max = {
+        x: Math.min(this.grid.sizeX - 2, Math.max(a.x, b.x)),
+        y: Math.min(this.grid.sizeY - 3, Math.max(a.y, b.y)),
+        z: this.grid.sizeZ - 1,
+      };
+      return min.x <= max.x && min.y <= max.y ? { min, max } : null;
+    }
     const min = { x: Math.max(1, Math.min(a.x, b.x)), y: Math.max(1, a.y), z: Math.max(1, Math.min(a.z, b.z)) };
     const max = {
       x: Math.min(this.grid.sizeX - 2, Math.max(a.x, b.x)),
@@ -501,14 +518,16 @@ export class EditorSession {
     if (!drag || !range) return 0;
     // Walls come from the uncut corners, so a box past the edge gets no extra wall there
     const { a, b } = drag;
-    const isWall = (x: number, z: number): boolean => x === a.x || x === b.x || z === a.z || z === b.z;
+    const { strip } = this.grid;
+    const isWall = (x: number, y: number, z: number): boolean =>
+      x === a.x || x === b.x || (strip ? y === a.y || y === b.y : z === a.z || z === b.z);
 
     const { material } = this;
     return this.editAsOneStep((set) => {
       for (let y = range.min.y; y <= range.max.y; y++) {
         for (let z = range.min.z; z <= range.max.z; z++) {
           for (let x = range.min.x; x <= range.max.x; x++) {
-            if (!this.boxHollow || isWall(x, z)) set(x, y, z, material);
+            if (!this.boxHollow || isWall(x, y, z)) set(x, y, z, material);
           }
         }
       }
@@ -588,7 +607,8 @@ export class EditorSession {
     if (!this.capture || !this.boxDrag) return null;
     const range = this.boxPreview;
     this.cancelCapture();
-    return range ? captureObject(this.grid, range) : { ok: false, error: 'Nothing solid in that rectangle.' };
+    // A strip's rectangle bounds the height too: there is no "everything above it" side on
+    return range ? captureObject(this.grid, range, this.grid.strip ? range.max.y : undefined) : { ok: false, error: 'Nothing solid in that rectangle.' };
   }
 
   /** Highest solid cell in the rectangle, at least `min.y`; one layer when it is too wide to save. */
@@ -609,16 +629,28 @@ export class EditorSession {
     if (this.stampShape) this.stampShape = flipObject(this.stampShape);
   }
 
+  private flatStamp: { from: EditorObject; to: EditorObject } | null = null;
+
+  /** The picked object as it will be placed: pressed flat on a side view map. */
+  get placedShape(): EditorObject | null {
+    const from = this.stampShape;
+    if (!from || !this.grid.strip) return from;
+    // Kept so the preview is not rebuilt every frame
+    if (this.flatStamp?.from !== from) this.flatStamp = { from, to: flattenShape(from, this.grid.sizeZ) };
+    return this.flatStamp.to;
+  }
+
   /** Lowest corner of a stamp: centred on the pointed block, sitting on it. */
   stampOrigin(hit: { point: Vec3; normal: Vec3 }): Vec3 {
     const c = this.boxCorner(hit);
-    const shape = this.stampShape;
-    return shape ? { x: c.x - Math.floor(shape.w / 2), y: c.y, z: c.z - Math.floor(shape.d / 2) } : c;
+    const shape = this.placedShape;
+    if (!shape) return c;
+    return { x: c.x - Math.floor(shape.w / 2), y: c.y, z: this.grid.strip ? 0 : c.z - Math.floor(shape.d / 2) };
   }
 
   /** Places the picked object as one undo step; empty cells leave the map alone. */
   stampObject(hit: { point: Vec3; normal: Vec3 }): number {
-    const shape = this.stampShape;
+    const shape = this.placedShape;
     if (!shape) return 0;
     const o = this.stampOrigin(hit);
     return this.editAsOneStep((set) => {
@@ -686,10 +718,24 @@ export class EditorSession {
         z: point.z - normal.z * 0.35 * r,
       };
     }
-    if (this.tool === 'raise') {
+    if (this.tool === 'raise' && !this.grid.strip) {
       return { x: point.x, y: this.grid.getSurfaceY(point.x, point.z) + 1, z: point.z };
     }
     return point;
+  }
+
+  /**
+   * Where a pointer ray meets a side view map's middle plane, in empty sky too. There is no face
+   * there, so the normal is zero. Null off the map.
+   */
+  planeHit(origin: Vec3, dir: Vec3): { point: Vec3; normal: Vec3; voxel: Vec3 } | null {
+    const { planeZ, sizeX, sizeY } = this.grid;
+    if (Math.abs(dir.z) < 1e-6) return null;
+    const t = (planeZ - origin.z) / dir.z;
+    const point = { x: origin.x + dir.x * t, y: origin.y + dir.y * t, z: planeZ };
+    if (t <= 0 || point.x < 0 || point.x >= sizeX || point.y < 0 || point.y >= sizeY) return null;
+    const voxel = { x: Math.floor(point.x), y: Math.floor(point.y), z: Math.floor(planeZ) };
+    return { point, normal: { x: 0, y: 0, z: 0 }, voxel };
   }
 
   /** Axis plane of the current cube stroke's first click. */
@@ -1090,6 +1136,14 @@ export class EditorSession {
    * on ceilings (a side click snaps up its column instead), underwater, or without 3 clear `AIR` voxels of headroom.
    */
   placeOrToggleSpawn(hitPoint: Vec3, hitNormal: Vec3): SpawnToggleResult {
+    if (this.grid.strip) {
+      // Side on there is no top face to click: the pin goes on the ground under the pointer
+      const x = Math.floor(hitPoint.x);
+      const ground = this.grid.groundAt(x, hitPoint.y, Math.floor(this.grid.planeZ));
+      if (ground < 0) return { action: 'rejected', reason: 'No ground under that point.' };
+      hitPoint = { x: hitPoint.x, y: ground + 1, z: this.grid.planeZ };
+      hitNormal = { x: 0, y: 1, z: 0 };
+    }
     const existing = this.findNearestSpawn(hitPoint, SPAWN_TOGGLE_RADIUS);
     if (existing !== null) {
       const before = this.spawns.map((pin) => ({ ...pin }));

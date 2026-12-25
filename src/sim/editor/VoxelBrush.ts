@@ -353,6 +353,20 @@ function applyPaint(
   return changed;
 }
 
+/** Rows a Raise or Flatten dab covers; a strip needs one, as a write there fills the whole depth. */
+function footprintZ(grid: VoxelGrid, center: Vec3, radius: number): [number, number] {
+  if (grid.strip) return [Math.floor(grid.planeZ), Math.floor(grid.planeZ)];
+  return [
+    clampInt(center.z - radius, 1, grid.sizeZ - 2),
+    clampInt(Math.ceil(center.z + radius), 1, grid.sizeZ - 2),
+  ];
+}
+
+/** The height Raise and Flatten work from: a column's top in 3D, the ground at `y` on a strip. */
+function groundUnder(grid: VoxelGrid, x: number, y: number, z: number): number {
+  return grid.strip ? grid.groundAt(x, y, z) : grid.getSurfaceY(x, z);
+}
+
 function applyRaise(
   grid: VoxelGrid,
   params: BrushDabParams,
@@ -366,18 +380,17 @@ function applyRaise(
 
   const minX = clampInt(center.x - radius, 1, grid.sizeX - 2);
   const maxX = clampInt(Math.ceil(center.x + radius), 1, grid.sizeX - 2);
-  const minZ = clampInt(center.z - radius, 1, grid.sizeZ - 2);
-  const maxZ = clampInt(Math.ceil(center.z + radius), 1, grid.sizeZ - 2);
+  const [minZ, maxZ] = footprintZ(grid, center, radius);
   const maxAllowedY = grid.sizeY - 3;
 
   let changed = 0;
   for (let z = minZ; z <= maxZ; z++) {
-    const dz = z + 0.5 - center.z;
+    const dz = grid.strip ? 0 : z + 0.5 - center.z;
     for (let x = minX; x <= maxX; x++) {
       const dx = x + 0.5 - center.x;
       if (!isInsideHorizontalFootprint(dx, dz, radius, shape)) continue;
 
-      const surfY = grid.getSurfaceY(x, z);
+      const surfY = groundUnder(grid, x, center.y, z);
       if (surfY < 0 || surfY >= maxAllowedY) continue;
 
       const nextY = surfY + 1;
@@ -410,8 +423,7 @@ function applyFlatten(
 
   const minX = clampInt(center.x - radius, 1, grid.sizeX - 2);
   const maxX = clampInt(Math.ceil(center.x + radius), 1, grid.sizeX - 2);
-  const minZ = clampInt(center.z - radius, 1, grid.sizeZ - 2);
-  const maxZ = clampInt(Math.ceil(center.z + radius), 1, grid.sizeZ - 2);
+  const [minZ, maxZ] = footprintZ(grid, center, radius);
 
   const smartGrass = autoGrass && material === VoxelMaterial.GRASS;
   const fallbackFill =
@@ -421,12 +433,12 @@ function applyFlatten(
 
   let changed = 0;
   for (let z = minZ; z <= maxZ; z++) {
-    const dz = z + 0.5 - center.z;
+    const dz = grid.strip ? 0 : z + 0.5 - center.z;
     for (let x = minX; x <= maxX; x++) {
       const dx = x + 0.5 - center.x;
       if (!isInsideHorizontalFootprint(dx, dz, radius, shape)) continue;
 
-      const surfY = grid.getSurfaceY(x, z);
+      const surfY = groundUnder(grid, x, targetY, z);
       if (surfY > targetY) {
         for (let y = surfY; y > targetY; y--) {
           if (writeClampedVoxel(grid, x, y, z, VoxelMaterial.AIR, record)) {

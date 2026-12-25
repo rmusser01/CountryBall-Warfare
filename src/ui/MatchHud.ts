@@ -30,6 +30,10 @@ export interface MatchHudNetStatus {
   bannerWarn?: boolean;
   /** Per team index: the connected player's name (online only). */
   teamControllers?: readonly (string | null)[];
+  /** This player has no team and is only looking on. */
+  watching?: boolean;
+  /** Names of everyone looking on. */
+  watchers?: readonly string[];
 }
 
 export interface MatchHudCallbacks {
@@ -1106,7 +1110,14 @@ export class MatchHud {
         netStatus.pingMs !== null && Number.isFinite(netStatus.pingMs)
           ? ` · ${Math.round(netStatus.pingMs)}ms`
           : '';
-      this.netPillEl.textContent = `ROOM ${netStatus.roomCode}${pingSuffix}`;
+      const watchers = netStatus.watchers ?? [];
+      const watchSuffix = netStatus.watching
+        ? ' · Watching'
+        : watchers.length
+          ? ` · ${watchers.length} watching`
+          : '';
+      this.netPillEl.textContent = `ROOM ${netStatus.roomCode}${pingSuffix}${watchSuffix}`;
+      this.netPillEl.title = watchers.length ? `Watching: ${watchers.join(', ')}` : '';
       this.netPillEl.style.display = 'inline-flex';
     } else {
       this.netPillEl.textContent = '';
@@ -1204,9 +1215,11 @@ export class MatchHud {
     } else if (isRemoteHumanTurn) {
       // Never leak the opponent's loadout on their turn
       this.weaponIconEl.textContent = '⏳';
-      this.weaponNameSpan.textContent = 'Opponent Turn';
+      this.weaponNameSpan.textContent = netStatus?.watching ? 'Watching' : 'Opponent Turn';
       this.weaponAmmoSpan.textContent = '';
-      this.tipLineEl.textContent = `Waiting for ${activeTeam ? activeTeam.name : 'opponent'}...`;
+      this.tipLineEl.textContent = netStatus?.watching
+        ? `${activeTeam ? activeTeam.name : 'A team'} to play`
+        : `Waiting for ${activeTeam ? activeTeam.name : 'opponent'}...`;
     } else {
       this.weaponIconEl.textContent = WEAPON_ICONS[weaponId];
       this.weaponNameSpan.textContent = `${weaponDef.name}${fuseText}`;
@@ -1228,7 +1241,7 @@ export class MatchHud {
     this.teamPanel.update(engine, netStatus?.teamControllers ?? []);
     this.firstHints.update(engine, camMode);
     this.fillControlsLegend(engine.grid.strip ? SIDE_CONTROLS_LEGEND : CONTROLS_LEGEND);
-    this.syncPhrases(netStatus !== null, engine.turnCount);
+    this.syncPhrases(netStatus !== null && !netStatus.watching, engine.turnCount);
 
     // Top-center: Round, Timer / Phase status, Sudden Death, contextual prompt
     this.roundBadgeEl.textContent = `Round ${engine.roundNumber}`;

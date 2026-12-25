@@ -325,6 +325,20 @@ describe('LobbyOverlay', () => {
     setHiddenCustomFlags([]);
   });
 
+  it('offers to watch a match that has already started', () => {
+    const onWatch = vi.fn();
+    const parent = new FakeElement('div');
+    const lobby = new LobbyOverlay(parent as unknown as HTMLElement, makeCallbacks());
+    lobby.show();
+    lobby.offerWatch('Match is already in progress.', onWatch);
+    const button = () => parent.find((el) => el.classList.contains('lobby-status-watch')) ?? null;
+    expect(button()?.textContent).toBe('Watch instead');
+    button()!.click();
+    expect(onWatch).toHaveBeenCalledOnce();
+    lobby.setConnectionStatus('Connecting...');
+    expect(button()).toBeNull();
+  });
+
   it('a reload status shows a Reload button that survives re-render', () => {
     const parent = new FakeElement('div');
     const onReload = vi.fn();

@@ -339,6 +339,7 @@ export class LobbyOverlay {
   private statusText = '';
   private statusIsError = false;
   private statusReload = false;
+  private statusWatch: (() => void) | null = null;
   private openPickerTeamIndex: number | null = null;
   private teamNameDraft: { teamIndex: number; serverName: string; draftValue: string; sent?: string } | null = null;
   /** Unsent ball-name edits keyed `${teamIndex}:${ballIndex}`; dropped when the shown nations change. */
@@ -407,6 +408,14 @@ export class LobbyOverlay {
     this.statusText = text;
     this.statusIsError = isError;
     this.statusReload = reload;
+    this.statusWatch = null;
+    this.syncStatusElement();
+  }
+
+  /** A join refused because the match has started: say so, and offer to watch it instead. */
+  offerWatch(message: string, watch: () => void): void {
+    this.setConnectionStatus(message, true);
+    this.statusWatch = watch;
     this.syncStatusElement();
   }
 
@@ -574,6 +583,15 @@ export class LobbyOverlay {
       reload.setAttribute('aria-label', 'Reload the page');
       reload.addEventListener('click', () => this.callbacks.onReload?.());
       this.statusEl.appendChild(reload);
+    }
+    const watch = this.statusWatch;
+    if (watch) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn btn-sm lobby-status-watch';
+      button.textContent = 'Watch instead';
+      button.addEventListener('click', () => watch());
+      this.statusEl.appendChild(button);
     }
   }
 

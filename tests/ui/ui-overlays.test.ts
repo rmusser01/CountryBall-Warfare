@@ -516,16 +516,13 @@ describe('UI Overlays (Task 10)', () => {
       expect(second.setup.getCurrentConfig().ropeAnchors).toBe(false);
     });
 
-    it('starts a practice range from the title screen, in 3D or Side View', () => {
+    it('starts a Side View practice range on the remembered ground from the title screen', () => {
       const parent = new FakeElement('div');
       const onStartMatch = vi.fn();
-      new SetupOverlay(parent as unknown as HTMLElement, { onPreviewChange: vi.fn(), onStartMatch });
+      const storage = { getItem: () => 'my-range', setItem: () => {}, removeItem: () => {} };
+      new SetupOverlay(parent as unknown as HTMLElement, { onPreviewChange: vi.fn(), onStartMatch, storage });
       parent.find((el) => el.classList.contains('setup-practice-btn'))!.click();
-      parent.find((el) => el.classList.contains('setup-practice-side-btn'))!.click();
-      expect(onStartMatch.mock.calls.map((c) => [c[0].practice, c[0].gameMode])).toEqual([
-        [true, 'classic'],
-        [true, 'side'],
-      ]);
+      expect(onStartMatch.mock.calls[0][0]).toMatchObject({ practice: true, gameMode: 'side', seed: 'my-range' });
     });
 
     it('the title screen\'s Side View button starts with it off', () => {

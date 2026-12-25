@@ -8,6 +8,9 @@ export interface PracticeWind {
 export interface PracticePanelCallbacks {
   onWind: (fraction: number, angle: number) => void;
   onReset: () => void;
+  /** Same ground, the other view. */
+  onSwitchView: () => void;
+  onNewGround: () => void;
 }
 
 /** The practice range's own controls: set the wind, or put everything back. */
@@ -16,6 +19,7 @@ export class PracticePanel {
   /** Outlives a reset, so the wind you set comes back with the range. */
   readonly wind: PracticeWind = { fraction: 0, angle: 0 };
   private turnStep = Math.PI / 4;
+  private viewButton!: HTMLButtonElement;
 
   constructor(parent: HTMLElement, callbacks: PracticePanelCallbacks) {
     this.root.className = 'practice-panel hud-interactive';
@@ -55,12 +59,16 @@ export class PracticePanel {
       callbacks.onWind(this.wind.fraction, this.wind.angle);
     }));
     this.root.appendChild(button('practice-reset', 'Reset range', () => callbacks.onReset()));
+    this.root.appendChild(button('practice-ground', 'New ground', () => callbacks.onNewGround()));
+    this.viewButton = button('practice-view', 'Switch to 3D', () => callbacks.onSwitchView());
+    this.root.appendChild(this.viewButton);
     parent.appendChild(this.root);
   }
 
   /** Side View wind only blows left or right. */
   show(side: boolean): void {
     this.turnStep = side ? Math.PI : Math.PI / 4;
+    this.viewButton.textContent = side ? 'Switch to 3D' : 'Switch to Side View';
     this.root.style.display = '';
   }
 

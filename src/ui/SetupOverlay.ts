@@ -1,3 +1,4 @@
+import { loadPracticeSeed } from '../storage/PracticeSeed';
 import { practiceConfig } from '../sim/game/Practice';
 import { withAppBasePath } from '../net/LibraryApi';
 import type { AmmoRules } from '../sim/game/Rules';
@@ -588,12 +589,7 @@ export class SetupOverlay {
     const buttons = document.createElement('div');
     buttons.className = 'setup-menu-buttons';
 
-    const menuButton = (
-      className: string,
-      label: string,
-      sub: string,
-      parent: HTMLElement = buttons,
-    ): HTMLButtonElement => {
+    const menuButton = (className: string, label: string, sub: string): HTMLButtonElement => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `btn menu-btn ${className}`;
@@ -605,7 +601,7 @@ export class SetupOverlay {
       subEl.textContent = sub;
       btn.appendChild(labelEl);
       btn.appendChild(subEl);
-      parent.appendChild(btn);
+      buttons.appendChild(btn);
       return btn;
     };
 
@@ -657,20 +653,17 @@ export class SetupOverlay {
       });
     });
 
-    const practiceRow = document.createElement('div');
-    practiceRow.className = 'setup-practice-row';
-    buttons.appendChild(practiceRow);
-    for (const [className, label, sub, mode] of [
-      ['setup-practice-btn', '🎯 Practice', 'No clock, targets come back', 'classic'],
-      ['setup-practice-side-btn', '🎯 Side View range', 'Learn shots and the rope', 'side'],
-    ] as const) {
-      menuButton(className, label, sub, practiceRow).addEventListener('click', (e) => {
-        blurTarget(e);
-        this.clearSeedDebounce();
-        this.clearCustomMapNotice();
-        this.callbacks.onStartMatch(practiceConfig(generateRandomSeed(), mode));
-      });
-    }
+    const practiceBtn = menuButton(
+      'setup-practice-btn',
+      '🎯 Practice',
+      'Learn shots · no clock, targets come back',
+    );
+    practiceBtn.addEventListener('click', (e) => {
+      blurTarget(e);
+      this.clearSeedDebounce();
+      this.clearCustomMapNotice();
+      this.callbacks.onStartMatch(practiceConfig(loadPracticeSeed(this.storage), 'side'));
+    });
 
     const customBtn = menuButton(
       'setup-custom-btn',

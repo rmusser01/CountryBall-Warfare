@@ -1180,7 +1180,7 @@ export class MatchHud {
         : 'none';
 
     // Turn banner during the intro beat (CSS animates it in each time it appears)
-    if (engine.phase === 'TURN_INTRO' && activeTeam) {
+    if (engine.phase === 'TURN_INTRO' && activeTeam && !engine.config.practice) {
       this.turnBannerEl.style.display = 'flex';
       this.turnBannerEl.style.borderColor = teamColor;
       this.turnBannerName.textContent = isActiveHiddenByFog ? activeTeam.name : unitLabel;

@@ -354,21 +354,6 @@ body {
   font-size: 1.4rem;
 }
 
-/* The two practice ranges share one row of the title menu */
-.setup-practice-row {
-  display: flex;
-  gap: 10px;
-}
-
-.setup-practice-row .menu-btn {
-  flex: 1;
-  padding: 10px 14px;
-}
-
-.setup-practice-row .menu-btn-label {
-  font-size: 1.05rem;
-}
-
 .practice-panel {
   position: fixed;
   left: 12px;

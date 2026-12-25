@@ -126,6 +126,20 @@ function stripCandidates(grid: VoxelGrid, minX: number, maxX: number, waterLevel
   return out;
 }
 
+/** Every dry spot a ball can stand on, unlike `findSpawnPoints`, which picks a spread of them. */
+export function standingSpots(grid: VoxelGrid, waterLevel: number): Vec3[] {
+  const margin = Math.max(8, Math.round(grid.sizeX * 0.065));
+  const cells = grid.strip ? stripCandidates(grid, margin, grid.sizeX - 1 - margin, waterLevel) : [];
+  for (let z = margin; !grid.strip && z <= grid.sizeZ - 1 - margin; z++) {
+    for (let x = margin; x <= grid.sizeX - 1 - margin; x++) {
+      if (grid.structureColumns?.[z * grid.sizeX + x]) continue;
+      const y = grid.getSurfaceY(x, z);
+      if (y >= waterLevel + 2 && y <= grid.sizeY - 8 && hasStrictFootprint(grid, x, y, z)) cells.push({ x, y, z });
+    }
+  }
+  return cells.map((c) => ({ x: c.x + 0.5, y: c.y + 1, z: c.z + 0.5 }));
+}
+
 export interface SpawnOwnerFilter {
   ownerMask: Int8Array;
   requiredOwner: number;

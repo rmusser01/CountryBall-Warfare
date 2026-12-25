@@ -13,6 +13,7 @@ import {
 } from '../voxel/FortMapGenerator';
 import { generateIsland } from '../voxel/IslandGenerator';
 import { createRng } from '../voxel/Prng';
+import { rangeSpots } from './Practice';
 import { findSpawnPoints } from '../voxel/SpawnValidator';
 import { generateStrip, resolveStripStyle, STRIP_SEA_MARGIN } from '../voxel/StripGenerator';
 import { VoxelGrid } from '../voxel/VoxelGrid';
@@ -706,7 +707,7 @@ export class MatchEngine implements MatchView {
     };
 
     this.spawnInitialUnits(fortTeamSpawnAnchors, honorCustomSpawns);
-    if (config.practice) for (const u of this.units) this.practiceSpawns.set(u.id, { ...u.pos });
+    if (config.practice) this.layOutRange();
     this.fog = new FogOfWar(
       this.teams.length,
       Boolean(config.fogOfWar),
@@ -1017,6 +1018,18 @@ export class MatchEngine implements MatchView {
     return { x: x + 0.5, y: sy + 1, z: z + 0.5 };
   }
 
+  /** Practice: stands you and the targets at their ranges and remembers where. */
+  private layOutRange(): void {
+    const spots = rangeSpots(this.grid, this.waterLevel);
+    this.units.forEach((u, i) => {
+      if (spots.length >= this.units.length) u.pos = { ...spots[i] };
+      this.practiceSpawns.set(u.id, { ...u.pos });
+    });
+    const me = this.units[0];
+    const target = this.units[2] ?? this.units[1];
+    if (me && target) me.yaw = me.aimYaw = Math.atan2(target.pos.x - me.pos.x, target.pos.z - me.pos.z);
+  }
+
   /** Practice only: `fraction` of the strongest wind, blowing toward `angle` (radians from +x). */
   setPracticeWind(fraction: number, angle: number): void {
     if (!this.config.practice) return;
@@ -1094,7 +1107,8 @@ export class MatchEngine implements MatchView {
 
   private beginTurnIntro(): void {
     this.phase = 'TURN_INTRO';
-    this.phaseTimer = TURN_INTRO_DURATION;
+    // no pause to announce whose turn it is on a practice range: it is always yours
+    this.phaseTimer = this.config.practice ? 0 : TURN_INTRO_DURATION;
     this.isCharging = false;
     this.chargeRatio = 0;
     this.shotgunPendingSecondShot = false;

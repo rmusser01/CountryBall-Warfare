@@ -1,3 +1,4 @@
+import { effectiveHp } from '../../src/sim/game/Damage';
 import { describe, it, expect, vi } from 'vitest';
 import {
   scaleBallSize,
@@ -353,7 +354,7 @@ describe('Low-G & Frozen physics/damage hooks', () => {
       stepUnitMovement(grid, lunarDrop, { x: 0, z: 0 }, false, 4, FIXED_DT, 0.48);
     }
 
-    expect(normalDrop.hp).toBe(88);
+    expect(effectiveHp(normalDrop)).toBe(88);
     expect(lunarDrop.hp).toBe(100);
   });
 
@@ -419,7 +420,7 @@ describe('Low-G & Frozen physics/damage hooks', () => {
     expect(blast.hits.some((h) => h.unitId === 'norm-blast')).toBe(true);
     expect(frozenTarget.hp).toBe(100);
     expect(frozenTarget.vel).toEqual({ x: 0, y: 0, z: 0 });
-    expect(normalTarget.hp).toBeLessThan(100);
+    expect(effectiveHp(normalTarget)).toBeLessThan(100);
 
     // 4. HazardSystem fire embers, gas clouds, and turn-end poison ticks skip frozen units
     const hs = new HazardSystem();

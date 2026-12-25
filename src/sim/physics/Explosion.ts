@@ -1,3 +1,4 @@
+import { addPendingDamage } from '../game/Damage';
 import type { UnitState, Vec3 } from '../game/Types';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
 import { applyKnockback, rangedPush } from './PhysicsStepper';
@@ -22,7 +23,6 @@ export interface ExplosionHit {
   unitId: string;
   /** HP actually removed (capped at the unit's remaining HP). */
   damage: number;
-  killed: boolean;
 }
 
 export interface ExplosionOptions {
@@ -89,13 +89,8 @@ export function applyExplosion(
       remainingDamage[unit.id] -= damage;
     }
 
-    // Report only the HP actually removed (the budget above keeps the requested amount).
-    damage = Math.min(damage, unit.hp);
-    unit.hp -= damage;
-    const killed = unit.hp === 0;
-    if (killed) {
-      unit.alive = false;
-    }
+    // Report only what was actually recorded (the budget above keeps the requested amount).
+    damage = addPendingDamage(unit, damage);
 
     const rx = unit.pos.x - center.x;
     const ry = unit.pos.y - center.y;
@@ -120,7 +115,7 @@ export function applyExplosion(
     const kbMag = (1 - KNOCKBACK_FALLOFF_FACTOR * falloffRatio) * rangedPush(grid, knockbackStrength);
     applyKnockback(unit, { x: kx * kbMag, y: ky * kbMag, z: kz * kbMag });
 
-    hits.push({ unitId: unit.id, damage, killed });
+    hits.push({ unitId: unit.id, damage });
   }
 
   return { carvedCount, rubble, hits };

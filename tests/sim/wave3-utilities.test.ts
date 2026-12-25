@@ -1,3 +1,4 @@
+import { effectiveHp } from '../../src/sim/game/Damage';
 import { describe, expect, it } from 'vitest';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
@@ -682,7 +683,7 @@ describe('Wave 3 Tactical Utilities & Buffs', () => {
       stepTicks(shotSetup.engine, 1, IDLE);
       shotSetup.engine.selectWeapon('shotgun');
       stepTicks(shotSetup.engine, 1, { ...IDLE, fireHeld: true });
-      expect(sEnemy.hp).toBe(50); // 100 - (25 * 2)
+      expect(effectiveHp(sEnemy)).toBe(50); // 100 - (25 * 2)
 
       // Sniper 2x test
       const snipSetup = setupArena();
@@ -697,7 +698,7 @@ describe('Wave 3 Tactical Utilities & Buffs', () => {
       stepTicks(snipSetup.engine, 1, IDLE);
       snipSetup.engine.selectWeapon('sniper');
       stepTicks(snipSetup.engine, 1, { ...IDLE, fireHeld: true });
-      expect(nEnemy.hp).toBe(10); // 100 - (45 * 2)
+      expect(effectiveHp(nEnemy)).toBe(10); // 100 - (45 * 2)
     });
 
     it('does NOT double fall damage or poison damage', () => {

@@ -71,10 +71,15 @@ export enum VoxelMaterial {
   CHARRED = 6,
   BEDROCK = 7,
   STEEL = 8,
+  // Building materials for the map maker; they behave like rock in a match
+  BRICK = 9,
+  CONCRETE = 10,
+  GLASS = 11,
+  WOOD = 12,
 }
 
 /** Highest valid voxel material id; decoders reject anything above. */
-export const MAX_VOXEL_MATERIAL = VoxelMaterial.STEEL;
+export const MAX_VOXEL_MATERIAL = VoxelMaterial.WOOD;
 
 export type ProceduralPreset =
   | 'shattered_archipelago'
@@ -539,6 +544,8 @@ export interface UnitState {
   nationId: string;
   name: string;
   hp: number;
+  /** Hits this turn that come off `hp` when it settles; see game/Damage.ts. */
+  pendingDamage?: number;
   maxHp: number;
   alive: boolean;
   poisoned: boolean;

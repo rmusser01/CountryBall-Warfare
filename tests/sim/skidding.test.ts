@@ -1,3 +1,4 @@
+import { effectiveHp } from '../../src/sim/game/Damage';
 import { describe, expect, it } from 'vitest';
 import { DisasterSystem, LASER_LOCK, type DisasterCallbacks } from '../../src/sim/game/DisasterSystem';
 import { HazardSystem } from '../../src/sim/game/HazardSystem';
@@ -180,7 +181,7 @@ describe('knocked balls skid further down slopes', () => {
     skid(grid, u, { x: 14, y: 0, z: 0 });
     expect(u.pos.x).toBeGreaterThan(30);
     expect(u.pos.y).toBeLessThan(20);
-    expect(u.hp).toBeLessThan(100);
+    expect(effectiveHp(u)).toBeLessThan(100);
   });
 
   it('in Side View a ball knocked on a 1:1 slope above the sea slides in and drowns', () => {
@@ -222,7 +223,7 @@ describe('in 3D a knocked ball grips more', () => {
     const u = standingBall(grid, 26.5);
     skid(grid, u, { x: 20, y: 0, z: 0 });
     expect(u.pos.x).toBeGreaterThan(30);
-    expect(u.hp).toBeLessThan(100);
+    expect(effectiveHp(u)).toBeLessThan(100);
   });
 });
 

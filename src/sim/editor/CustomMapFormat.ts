@@ -17,7 +17,8 @@ import {
 
 export { MAX_CUSTOM_FORT_SLOTS };
 
-export const CUSTOM_MAP_VERSION = 1 as const;
+/** 2 adds the building materials; a version 1 map is still valid. */
+export const CUSTOM_MAP_VERSION = 2 as const;
 export const CUSTOM_WATER_MIN = 2.0;
 export const CUSTOM_WATER_MAX = 14.0;
 export const MAX_CUSTOM_SPAWNS = 20;
@@ -48,7 +49,7 @@ const BASE64_DECODE_TABLE = (() => {
 })();
 
 export interface CustomMapData {
-  version: 1;
+  version: 2;
   id: string;
   name: string;
   mapSize: MapSizeId;
@@ -479,17 +480,25 @@ export function serializeCustomMap(params: {
   return data;
 }
 
+/** Why a serialized map must not be written: it could never be loaded again. `null` when it fits. */
+export function mapSizeError(json: string): string | null {
+  return json.length > MAX_CBMAP_BYTES
+    ? 'Map is too large to save (over the 2 MB limit). Remove some detail and try again.'
+    : null;
+}
+
 /**
  * Parses and validates a `.cbmap` JSON string into a sanitized `CustomMapData` and hydrated `VoxelGrid`.
  * Forces `y = 0` to `BEDROCK` and marks all chunks dirty.
  */
 export function parseCustomMapJson(
   rawJson: string,
+  maxLength = MAX_CBMAP_BYTES,
 ): { ok: true; map: CustomMapData; grid: VoxelGrid } | { ok: false; error: string } {
   if (typeof rawJson !== 'string') {
     return { ok: false, error: 'Map payload must be a JSON string.' };
   }
-  if (rawJson.length > MAX_CBMAP_BYTES) {
+  if (rawJson.length > maxLength) {
     return { ok: false, error: 'Map file exceeds maximum 2 MB limit.' };
   }
 
@@ -506,7 +515,7 @@ export function parseCustomMapJson(
 
   const obj = parsed as Record<string, unknown>;
 
-  if (obj.version !== CUSTOM_MAP_VERSION) {
+  if (obj.version !== 1 && obj.version !== CUSTOM_MAP_VERSION) {
     return { ok: false, error: `Unsupported map version: ${String(obj.version)}.` };
   }
 

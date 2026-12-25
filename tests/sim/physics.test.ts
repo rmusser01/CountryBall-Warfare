@@ -1,3 +1,4 @@
+import { effectiveHp } from '../../src/sim/game/Damage';
 import { describe, it, expect } from 'vitest';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 import {
@@ -258,7 +259,7 @@ describe('PhysicsStepper', () => {
 
     expect(recordedFallDist).toBeCloseTo(14.0, 1);
     expect(totalFallDamage).toBe(12);
-    expect(dropper.hp).toBe(88);
+    expect(effectiveHp(dropper)).toBe(88);
     expect(dropper.alive).toBe(true);
 
     // Short drop of 8 voxels should deal 0 fall damage
@@ -439,7 +440,7 @@ describe('PhysicsStepper', () => {
       if (r.fallDamage > maxFallDmg) maxFallDmg = r.fallDamage;
     }
     expect(maxFallDmg).toBe(35);
-    expect(skydiver.hp).toBe(65);
+    expect(effectiveHp(skydiver)).toBe(65);
 
     // Fall damage counts only the HP actually lost
     const frail = makeUnit({
@@ -454,8 +455,8 @@ describe('PhysicsStepper', () => {
       if (r.fallDamage > frailDmg) frailDmg = r.fallDamage;
     }
     expect(frailDmg).toBe(10);
-    expect(frail.hp).toBe(0);
-    expect(frail.alive).toBe(false);
+    expect(effectiveHp(frail)).toBe(0);
+    expect(frail.alive).toBe(true); // beaten, but in play until the turn settles
   });
 
   it('handles projectile owner grace period, direct unit hits, wind, and drowning', () => {
@@ -550,7 +551,7 @@ describe('Explosion', () => {
     expect(outOfRange.hp).toBe(100);
   });
 
-  it('kills units when explosion damage drops hp to 0 and skips already dead units', () => {
+  it('records damage to come off at the settle, leaving a beaten ball in play, and skips dead units', () => {
     const grid = new VoxelGrid();
     fillFlatFloor(grid, 35, 45, 35, 45, 10);
 
@@ -560,9 +561,10 @@ describe('Explosion', () => {
     const res = applyExplosion(grid, [lowHp, dead], { x: 40.5, y: 11.5, z: 40.5 }, 4.5, 45, 24);
     expect(res.hits).toHaveLength(1);
     expect(res.hits[0].unitId).toBe('low');
-    expect(res.hits[0].killed).toBe(true);
-    expect(lowHp.hp).toBe(0);
-    expect(lowHp.alive).toBe(false);
+    expect(res.hits[0].damage).toBe(20);
+    expect(lowHp.hp).toBe(20);
+    expect(lowHp.pendingDamage).toBe(20);
+    expect(lowHp.alive).toBe(true);
   });
 
   it('the damage budget spends the requested damage', () => {
@@ -589,7 +591,7 @@ describe('Explosion', () => {
 
     const res = applyExplosion(grid, [rimUnit, outsideUnit], { x: 40.5, y: 11.5, z: 40.5 }, carveRadius, 45, 24);
     expect(res.hits.some((h) => h.unitId === 'rim')).toBe(true);
-    expect(rimUnit.hp).toBeLessThan(100);
+    expect(effectiveHp(rimUnit)).toBeLessThan(100);
     expect(outsideUnit.hp).toBe(100);
   });
 });

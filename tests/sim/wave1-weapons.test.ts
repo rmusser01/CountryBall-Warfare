@@ -1,3 +1,4 @@
+import { effectiveHp } from '../../src/sim/game/Damage';
 import { describe, expect, it } from 'vitest';
 import { GAS_CLOUD_RADIUS, isInsideGasCloud, type HazardSystem } from '../../src/sim/game/HazardSystem';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
@@ -166,7 +167,7 @@ describe('Wave 1 Arsenal MatchEngine Simulation', () => {
       expect(active.grounded).toBe(true);
       expect(engine.activeTool).toBeNull();
       expect(engine.phase).toBe('RESOLVING');
-      expect(enemy.hp).toBeLessThan(100);
+      expect(effectiveHp(enemy)).toBeLessThan(100);
     });
 
     it('carves terrain voxels when SMG rounds strike solid ground', () => {
@@ -231,7 +232,7 @@ describe('Wave 1 Arsenal MatchEngine Simulation', () => {
       expect(traces.length).toBeLessThan(10);
       expect(engine.activeTool).toBeNull();
       expect(engine.phase).toBe('RESOLVING');
-      expect(active.hp).toBeLessThan(100);
+      expect(effectiveHp(active)).toBeLessThan(100);
     });
   });
 
@@ -264,7 +265,7 @@ describe('Wave 1 Arsenal MatchEngine Simulation', () => {
         expect(strike.hitUnitId).toBe(enemy.id);
       }
 
-      expect(enemy.hp).toBe(70);
+      expect(effectiveHp(enemy)).toBe(70);
       expect(enemy.vel.y).toBeGreaterThan(20);
       expect(active.vel.y).toBeCloseTo(13.0, 5);
       expect(grid.isSolid(ox, oy, oz)).toBe(false);
@@ -362,8 +363,8 @@ describe('Wave 1 Arsenal MatchEngine Simulation', () => {
         const events = engine.drainEvents();
 
         expect(team.ammo.battle_axe).toBe(startAmmo - 1);
-        expect(enemy.hp).toBe(tc.expectedHp);
-        expect(enemy.alive).toBe(tc.expectedAlive);
+        expect(effectiveHp(enemy)).toBe(tc.expectedHp);
+        expect(effectiveHp(enemy) > 0).toBe(tc.expectedAlive);
         const strike = events.find((e) => e.type === 'MELEE_STRIKE');
         expect(strike?.type === 'MELEE_STRIKE' && strike.kind === 'battle_axe').toBe(true);
         expect(engine.phase).toBe('RESOLVING');
@@ -783,7 +784,7 @@ describe('Wave 1 Arsenal MatchEngine Simulation', () => {
       const events = stepFor(engine, 30, IDLE);
       expect(events.some((e) => e.type === 'EXPLOSION')).toBe(true);
       expect(events.some((e) => e.type === 'STICKY_ATTACH')).toBe(false);
-      expect(enemy.hp).toBeLessThan(100);
+      expect(effectiveHp(enemy)).toBeLessThan(100);
     });
   });
 

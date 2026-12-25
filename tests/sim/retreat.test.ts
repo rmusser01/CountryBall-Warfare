@@ -1,3 +1,4 @@
+import { effectiveHp } from '../../src/sim/game/Damage';
 import { describe, expect, it } from 'vitest';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
@@ -275,7 +276,7 @@ describe('retreat: rules', () => {
     enemies[0].hp = 1;
     enemies[0].pos = { x: active.pos.x + 8, y: GROUND, z: active.pos.z };
     engine.step(FIRE, FIXED_DT);
-    expect(enemies[0].alive).toBe(false);
+    expect(effectiveHp(enemies[0])).toBe(0);
     expect(engine.phase).toBe('RESOLVING');
     expect(outcome(engine)).toBe('NONE');
   });
@@ -360,7 +361,7 @@ describe('retreat: when the window has to close', () => {
     active.aimPitch = 0.3;
     engine.step(FIRE, FIXED_DT);
     until(engine, () => engine.phase !== 'RESOLVING');
-    expect(active.hp).toBeLessThan(100);
+    expect(effectiveHp(active)).toBeLessThan(100);
     expect(engine.phase).toBe('ACTING');
   });
 });

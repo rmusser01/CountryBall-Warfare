@@ -61,6 +61,12 @@ export interface EditorSessionOptions {
   grid?: VoxelGrid;
 }
 
+/** Integer cells a box covers, both ends included. */
+export interface BoxRange {
+  min: Vec3;
+  max: Vec3;
+}
+
 export interface SpawnToggleResult {
   action: 'placed' | 'removed' | 'rejected';
   reason?: string;
@@ -390,9 +396,109 @@ export class EditorSession {
     }
   }
 
+  /** Box tool: height in blocks, and whether to fill only the four walls. */
+  boxHeight = 5;
+  boxHollow = false;
+  // a, b: corner cells. plane: height the pointer is read at. face: the normal pressed on.
+  private boxDrag: { a: Vec3; b: Vec3; plane: number; face: Vec3 } | null = null;
+
+  /** The one block a box pressed here would start with; null outside the editable area. */
+  boxHover(hit: { point: Vec3; normal: Vec3 }): BoxRange | null {
+    const c = this.boxCorner(hit);
+    const inside = (v: number, last: number): boolean => v >= 1 && v <= last;
+    return inside(c.x, this.grid.sizeX - 2) && inside(c.y, this.grid.sizeY - 3) && inside(c.z, this.grid.sizeZ - 2)
+      ? { min: c, max: c }
+      : null;
+  }
+
+  /** The empty block next to the clicked face. */
+  private boxCorner(hit: { point: Vec3; normal: Vec3 }): Vec3 {
+    return {
+      x: Math.floor(hit.point.x + 0.5 * hit.normal.x),
+      y: Math.floor(hit.point.y + 0.5 * hit.normal.y),
+      z: Math.floor(hit.point.z + 0.5 * hit.normal.z),
+    };
+  }
+
+  startBox(hit: { point: Vec3; normal: Vec3 }): void {
+    const a = this.boxCorner(hit);
+    this.boxDrag = { a, b: { ...a }, plane: hit.point.y, face: hit.normal };
+  }
+
+  /**
+   * Second corner, read on the plane at the pressed height. A box begun on a side face never grows
+   * back into it. A ray that misses the plane keeps the last corner.
+   */
+  dragBox(origin: Vec3, dir: Vec3): void {
+    const drag = this.boxDrag;
+    if (!drag || Math.abs(dir.y) < 1e-6) return;
+    const t = (drag.plane - origin.y) / dir.y;
+    if (t <= 0) return;
+    const outside = (cell: number, first: number, normal: number): number =>
+      normal > 0 ? Math.max(cell, first) : normal < 0 ? Math.min(cell, first) : cell;
+    drag.b = {
+      x: outside(Math.floor(origin.x + dir.x * t), drag.a.x, drag.face.x),
+      y: drag.a.y,
+      z: outside(Math.floor(origin.z + dir.z * t), drag.a.z, drag.face.z),
+    };
+  }
+
+  get boxDragging(): boolean {
+    return this.boxDrag !== null;
+  }
+
+  /** The cells a release would fill, cut to the editable area. */
+  get boxPreview(): BoxRange | null {
+    const drag = this.boxDrag;
+    if (!drag) return null;
+    const { a, b } = drag;
+    const min = { x: Math.max(1, Math.min(a.x, b.x)), y: Math.max(1, a.y), z: Math.max(1, Math.min(a.z, b.z)) };
+    const max = {
+      x: Math.min(this.grid.sizeX - 2, Math.max(a.x, b.x)),
+      y: Math.min(this.grid.sizeY - 3, a.y + this.boxHeight - 1),
+      z: Math.min(this.grid.sizeZ - 2, Math.max(a.z, b.z)),
+    };
+    return min.x <= max.x && min.y <= max.y && min.z <= max.z ? { min, max } : null;
+  }
+
+  cancelBox(): void {
+    this.boxDrag = null;
+  }
+
+  /** Fills the dragged box with the selected material as one undo step; returns the cells changed. */
+  finishBox(): number {
+    const drag = this.boxDrag;
+    const range = this.boxPreview;
+    this.boxDrag = null;
+    if (!drag || !range) return 0;
+    // Walls come from the uncut corners, so a box past the edge gets no extra wall there
+    const { a, b } = drag;
+    const isWall = (x: number, z: number): boolean => x === a.x || x === b.x || z === a.z || z === b.z;
+
+    this.commitStroke();
+    this.beginStroke();
+    const { grid, material } = this;
+    for (let y = range.min.y; y <= range.max.y; y++) {
+      for (let z = range.min.z; z <= range.max.z; z++) {
+        for (let x = range.min.x; x <= range.max.x; x++) {
+          if (this.boxHollow && !isWall(x, z)) continue;
+          const before = grid.get(x, y, z);
+          if (before === material || before === VoxelMaterial.BEDROCK) continue;
+          grid.set(x, y, z, material);
+          this.recordStrokeDelta((y * grid.sizeZ + z) * grid.sizeX + x, before, material);
+        }
+      }
+    }
+    const changed = this.strokeDeltas.size;
+    this.cachedFortValidation = null;
+    this.commitStroke();
+    return changed;
+  }
+
   /** Switches the active editor tool, clearing any stale bridge-link source selection. */
   setTool(nextTool: EditorToolId): void {
     if (this._tool === nextTool) return;
+    this.boxDrag = null;
     if (this._tool === 'fort_bridge' && nextTool !== 'fort_bridge') {
       this.fortBridgeSourceId = null;
     }
@@ -407,9 +513,25 @@ export class EditorSession {
     return this.strokeActive && this.strokeStartGrid ? this.strokeStartGrid : this.grid;
   }
 
+  /** Size is `radius * 2` blocks across; at Size 1 the tools work on single blocks. */
+  get singleBlock(): boolean {
+    return this.radius <= 0.5;
+  }
+
+  /** The radius a dab uses (and the cursor shows): tunnel, raise and flatten need a footprint. */
+  get dabRadius(): number {
+    const fine = this.tool === 'add' || this.tool === 'carve' || this.tool === 'paint';
+    return Math.max(fine ? 0.5 : 1, this.radius);
+  }
+
   /** Where a dab lands for a raycast hit (Add/Carve offsets, Raise on the column top). */
   brushCenter(point: Vec3, normal: Vec3): Vec3 {
     const r = this.radius;
+    const t = this.tool;
+    if (this.singleBlock && (t === 'add' || t === 'carve')) return point; // the single-block path wants the surface
+    if ((this.shape === 'cube' && (t === 'add' || t === 'carve')) || (t === 'paint' && (this.shape === 'cube' || this.singleBlock))) {
+      return this.cubeCenter(point, normal);
+    }
     if (this.tool === 'add') {
       return {
         x: point.x + normal.x * 0.45 * r,
@@ -430,6 +552,60 @@ export class EditorSession {
     return point;
   }
 
+  /** Axis plane of the current cube stroke's first click. */
+  private strokePlane: { axis: 'x' | 'y' | 'z'; value: number; normal: Vec3 } | null = null;
+
+  /** Call after `beginStroke`: a cube Add/Carve drag then stays on the clicked face's plane. */
+  lockStrokePlane(hit: { point: Vec3; normal: Vec3 }): void {
+    if (this.shape !== 'cube' || (this.tool !== 'add' && this.tool !== 'carve')) return;
+    const axis = hit.normal.x !== 0 ? 'x' : hit.normal.y !== 0 ? 'y' : 'z';
+    this.strokePlane = { axis, value: hit.point[axis], normal: { ...hit.normal } };
+  }
+
+  get strokePlaneLocked(): boolean {
+    return this.strokePlane !== null;
+  }
+
+  /**
+   * Where a pointer ray meets the locked plane; null when it runs along it, points away, or meets
+   * it beyond `maxDist`.
+   */
+  strokePlaneHit(
+    origin: Vec3,
+    dir: Vec3,
+    maxDist = Infinity,
+  ): { point: Vec3; normal: Vec3; voxel: Vec3 } | null {
+    const plane = this.strokePlane;
+    if (!plane || Math.abs(dir[plane.axis]) < 1e-6) return null;
+    const t = (plane.value - origin[plane.axis]) / dir[plane.axis];
+    if (t <= 0 || t * Math.hypot(dir.x, dir.y, dir.z) > maxDist) return null;
+    const point = { x: origin.x + dir.x * t, y: origin.y + dir.y * t, z: origin.z + dir.z * t };
+    point[plane.axis] = plane.value;
+    const normal = { ...plane.normal };
+    const voxel = {
+      x: Math.floor(point.x - 0.5 * normal.x),
+      y: Math.floor(point.y - 0.5 * normal.y),
+      z: Math.floor(point.z - 0.5 * normal.z),
+    };
+    return { point, normal, voxel };
+  }
+
+  /**
+   * Centre of a cube of exactly Size blocks a side, lined up with the grid: flush on the clicked
+   * face for Add, straight into it for Carve and Paint.
+   */
+  private cubeCenter(point: Vec3, normal: Vec3): Vec3 {
+    const n = Math.max(1, Math.round(this.radius * 2));
+    const out = this.tool === 'add' ? 1 : -1;
+    const axis = (p: number, nrm: number): number => {
+      const anchor = Math.floor(p + nrm * 0.5 * out);
+      const dir = Math.round(nrm) * out;
+      const min = dir > 0 ? anchor : dir < 0 ? anchor - n + 1 : anchor - Math.floor((n - 1) / 2);
+      return min + n / 2;
+    };
+    return { x: axis(point.x, normal.x), y: axis(point.y, normal.y), z: axis(point.z, normal.z) };
+  }
+
   /** Starts a new brush stroke delta accumulator, optionally locking a `flatten` target Y. */
   beginStroke(flattenY?: number): void {
     // One stroke-start copy is reused per session so a brush stroke does not allocate a full map; it is freed with the session.
@@ -442,6 +618,7 @@ export class EditorSession {
     }
     this.strokeActive = true;
     this.strokeDeltas.clear();
+    this.strokePlane = null;
     this.lastDabCenter = null;
     this.strokeFlattenY = flattenY;
     this.raiseClock = 0;
@@ -476,7 +653,8 @@ export class EditorSession {
       this.tool === 'spawn' ||
       this.tool === 'fort_keep' ||
       this.tool === 'fort_slot' ||
-      this.tool === 'fort_bridge'
+      this.tool === 'fort_bridge' ||
+      this.tool === 'box'
     ) {
       return 0;
     }
@@ -485,7 +663,7 @@ export class EditorSession {
       this.beginStroke();
     }
 
-    if (this.radius <= 0 && (this.tool === 'add' || this.tool === 'carve')) {
+    if (this.singleBlock && (this.tool === 'add' || this.tool === 'carve')) {
       if (this.tool === 'add') {
         const gx = Math.floor(hitPoint.x + hitNormal.x * 0.5);
         const gy = Math.floor(hitPoint.y + hitNormal.y * 0.5);
@@ -520,7 +698,7 @@ export class EditorSession {
         tool: this.tool,
         shape: this.shape,
         material: this.material,
-        radius: Math.max(1, this.radius),
+        radius: this.dabRadius,
         center: hitPoint,
         hitNormal,
         cameraDir,
@@ -659,11 +837,11 @@ export class EditorSession {
 
   /**
    * Minecraft Pick-Block eyedropper: samples the material at `(gx, gy, gz)` and selects it
-   * if it is a paintable material (`GRASS..CHARRED`).
+   * unless it is air or bedrock.
    */
   pickMaterialAt(gx: number, gy: number, gz: number): VoxelMaterial | null {
     const mat = this.grid.get(Math.floor(gx), Math.floor(gy), Math.floor(gz));
-    if (mat >= VoxelMaterial.GRASS && mat <= VoxelMaterial.CHARRED) {
+    if (mat !== VoxelMaterial.AIR && mat !== VoxelMaterial.BEDROCK) {
       this.material = mat;
       return mat;
     }
@@ -679,6 +857,7 @@ export class EditorSession {
     this.strokeActive = false;
     this.lastDabCenter = null;
     this.strokeFlattenY = undefined;
+    this.strokePlane = null;
 
     const count = this.strokeDeltas.size;
     if (count === 0) {
@@ -2074,6 +2253,7 @@ export class EditorSession {
 
   /** Undoes the most recent history entry, syncs Fort slots/links, and marks the session dirty. */
   undo(): HistoryApplyResult {
+    this.cancelBox();
     this.commitStroke();
     const result = this.history.undo(this);
     this.applyPostHistorySync(result);
@@ -2082,6 +2262,7 @@ export class EditorSession {
 
   /** Redoes the most recently undone history entry, syncs Fort slots/links, and marks dirty. */
   redo(): HistoryApplyResult {
+    this.cancelBox();
     this.commitStroke();
     const result = this.history.redo(this);
     this.applyPostHistorySync(result);

@@ -61,6 +61,7 @@ export interface PadDeps {
   /** Drop the homing target so another can be picked. False if there is none to drop. */
   retarget(): boolean;
   key(type: 'keydown' | 'keyup', code: string): void;
+  skipTurn(): void;
   /** Menus: move the highlight, and press the highlighted button. */
   focus(dir: PadDir): void;
   activate(): void;
@@ -171,8 +172,7 @@ export class GamepadInput {
       const before = this.selectSeconds;
       this.selectSeconds += dt;
       if (before < SKIP_HOLD_SECONDS && this.selectSeconds >= SKIP_HOLD_SECONDS) {
-        this.deps.key('keydown', 'Backspace');
-        this.deps.key('keyup', 'Backspace');
+        this.deps.skipTurn();
       }
     } else {
       this.selectSeconds = 0;
@@ -251,6 +251,7 @@ export function connectGamepad(
   mode: () => PadMode | null,
   charging: () => boolean,
   retarget: () => boolean,
+  skipTurn: () => void,
 ): (dt: number) => void {
   let lastPad: number | null = null;
   let highlighted: HTMLButtonElement | null = null;
@@ -302,6 +303,10 @@ export function connectGamepad(
     mode,
     charging,
     retarget,
+    skipTurn: () => {
+      inUse = true;
+      skipTurn();
+    },
     key: (type, code) => {
       if (type === 'keydown') inUse = true;
       window.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true }));

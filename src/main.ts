@@ -118,7 +118,8 @@ import { formatMapSummary } from './ui/MapSelectorControl';
 import { practiceConfig } from './sim/game/Practice';
 import { loadPracticeSeed, savePracticeSeed } from './storage/PracticeSeed';
 import { PracticePanel } from './ui/PracticePanel';
-import { MatchHud, type MatchHudNetStatus } from './ui/MatchHud';
+import { MatchHud, SIEGE_TOAST_MS, type MatchHudNetStatus } from './ui/MatchHud';
+import { secondPress } from './ui/secondPress';
 import { loadPhrasesMuted } from './ui/PhraseMenu';
 import { SetupOverlay, type PreviewParams } from './ui/SetupOverlay';
 import { RadarOverlay, visibleRadarScan } from './ui/RadarOverlay';
@@ -565,6 +566,14 @@ function bootstrap(): void {
     const view = session?.view ?? null;
     return view !== null && view.isLocalPlayerControllingTurn();
   };
+
+  /** The HUD's Skip turn button, and the gamepad's held Back. */
+  const skipOwnTurn = (): void => {
+    sound.unlock();
+    if (!session || paused || endOverlay.isOpen() || !isHumanTurn()) return;
+    session.skipTurn();
+  };
+  const skipAsked = secondPress(SIEGE_TOAST_MS);
 
   const isHumanActing = (): boolean => {
     const view = session?.view ?? null;
@@ -3702,11 +3711,7 @@ function bootstrap(): void {
       sound.unlock();
       setFreeLook(!hybridCamera.freeLook);
     },
-    onSkipTurn: () => {
-      sound.unlock();
-      if (!session || paused || endOverlay.isOpen() || !isHumanTurn()) return;
-      session.skipTurn();
-    },
+    onSkipTurn: skipOwnTurn,
     onOpenPause: () => {
       sound.unlock();
       openPauseMenu();
@@ -4783,7 +4788,10 @@ function bootstrap(): void {
       }
     }
     if (e.code === 'Backspace') {
-      session.skipTurn();
+      // one stray press must not end a turn: the banner asks, a second press does it
+      if (e.repeat || (view.phase !== 'ACTING' && view.phase !== 'TURN_INTRO')) return;
+      if (skipAsked(`${view.turnCount}:${view.activeUnitId}`, performance.now())) session.skipTurn();
+      else matchHud.showSiegeToast('Press Backspace again to skip your turn', 'danger');
       return;
     }
     if (
@@ -5089,6 +5097,7 @@ function bootstrap(): void {
       session.clearHomingTarget();
       return true;
     },
+    skipOwnTurn,
   );
 
   // Phones and tablets: a coarse pointer, or the first real touch on a hybrid screen

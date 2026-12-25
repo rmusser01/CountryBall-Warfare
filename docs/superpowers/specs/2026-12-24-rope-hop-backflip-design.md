@@ -84,7 +84,7 @@ you land saves you. Touching the sea drowns you, on the rope or off it, as today
 mid-air, as they do after a jump today.
 
 **Camera in Side View.** While the rope is selected or in use, the view widens just enough to show the
-ball and the ring or the anchor, then goes back to the player's own zoom. At the normal zoom only about
+ball and the ring or the anchor, clear of the timer and the weapon bar, then goes back to the player's own zoom. At the normal zoom only about
 16 blocks above the ball fit on screen, so a long rope would stick somewhere you can't see.
 
 **Not in Retreat Time:** the rope can't be used then, like every other weapon-panel item. The hop

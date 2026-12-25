@@ -288,13 +288,13 @@ const t = (vy + Math.sqrt(vy * vy + 2 * g * Math.max(0, h))) / g; // time to fal
 - Produces: `setRopePoint(point: Vec3 | null): void`. `main.ts` calls it each frame: the anchor (`pivots[0]`) while hanging, else the hold under the aim while the rope is selected, else null. Only for the local player's own turn.
 
 - [ ] **Step 1: Write the failing tests**
-  - `an anchor 28 blocks above the ball comes into view with it`: within 1.5 s both are inside 95% of the frame.
+  - `an anchor 28 blocks above the ball comes into view with it`: within 1.5 s both are inside the free part of the screen: no higher than 0.65 of the half-height above the centre (the timer and prompt), no lower than 0.6 of it below (the weapon bar), and within 0.85 of the half-width.
   - `a point already in view moves nothing`
   - `with the point gone, the player's own zoom and height are back within 1.5 s`, also when they zoomed meanwhile.
   - `it never zooms out past the normal limit`
   - `after the player pans away, the rope doesn't pull the view back`
 - [ ] **Step 2: Run** `npx vitest run tests/render/hybrid-camera.test.ts`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Keep `distance` as the player's own zoom and add a separate eased `sideWiden`, used only in `updateSide`. Widen just enough to fit the box around the ball and the point plus 3 blocks. Then shift the view the least that brings both in.
+- [ ] **Step 3: Implement.** Keep `distance` as the player's own zoom and add a separate eased `sideWiden`, used only in `updateSide`. Widen just enough for the box around the ball and the point to fit the free part of the screen. Then shift the view the least that brings both in, as a separate eased offset that never changes `target`, so the player's own height comes back by itself. Where the zoom limit or the strip's edge stops both from fitting, the ball wins.
 - [ ] **Step 4: Run it again.** Expected: PASS.
 - [ ] **Step 5: Commit** `feat(camera): Side View widens to show the rope`
 

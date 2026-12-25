@@ -44,16 +44,21 @@ describe('practice panel', () => {
     expect(root.style.display).toBe('none');
   });
 
-  it('sets the wind, turns it an eighth at a time, and remembers it', () => {
+  it('steps the wind up, turns it an eighth at a time, and remembers it', () => {
     const { panel, root, onWind } = setup();
     panel.show(false);
     const strength = root.one('practice-wind');
-    strength.value = '0.5';
-    strength.fire('change');
+    expect(strength.textContent).toBe('No wind');
+    strength.fire('click');
+    strength.fire('click');
+    expect(strength.textContent).toBe('Medium wind');
     expect(onWind).toHaveBeenLastCalledWith(0.5, 0);
     root.one('practice-turn').fire('click');
     expect(onWind).toHaveBeenLastCalledWith(0.5, Math.PI / 4);
     expect(panel.wind).toEqual({ fraction: 0.5, angle: Math.PI / 4 });
+    strength.fire('click');
+    strength.fire('click'); // past the strongest, back to calm
+    expect(onWind).toHaveBeenLastCalledWith(0, Math.PI / 4);
   });
 
   it('turns the wind right round in Side View', () => {

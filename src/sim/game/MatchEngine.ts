@@ -14,7 +14,7 @@ import {
 import { generateIsland } from '../voxel/IslandGenerator';
 import { createRng } from '../voxel/Prng';
 import { rangeSpots } from './Practice';
-import { findSpawnPoints } from '../voxel/SpawnValidator';
+import { findSpawnPoints, standingSpots } from '../voxel/SpawnValidator';
 import { generateStrip, resolveStripStyle, STRIP_SEA_MARGIN } from '../voxel/StripGenerator';
 import { VoxelGrid } from '../voxel/VoxelGrid';
 import { stampBridgeVoxels, validateBridgePlacement } from './BridgeBuilder';
@@ -71,7 +71,9 @@ import {
   type TurnPhase,
   type UnitState,
   type Vec3,
-  type WeaponId, fullHp } from './Types';
+  type WeaponId,
+  fullHp,
+} from './Types';
 import { createFortsTeamAmmo, createInitialTeamAmmo, SUPER_WEAPONS, WEAPON_ORDER, RETREAT_TIMING, ROPE_LATCHES, ROPE_REST_SECONDS, WEAPONS } from './Weapons';
 
 const TURN_INTRO_DURATION = 1.2;
@@ -345,6 +347,7 @@ export class MatchEngine implements MatchView {
   /** Each team's weapon when its last turn ended, so one team's pick never carries to another. */
   private readonly lastWeaponByTeam = new Map<number, WeaponId>();
   private readonly practiceSpawns = new Map<string, Vec3>();
+  private practiceWater = 0;
   fuseSeconds: number = WEAPONS.grenade.defaultFuse;
   turnTimer: number;
   retreatTimer = 0;
@@ -708,6 +711,7 @@ export class MatchEngine implements MatchView {
 
     this.spawnInitialUnits(fortTeamSpawnAnchors, honorCustomSpawns);
     if (config.practice) this.layOutRange();
+    this.practiceWater = this.waterLevel;
     this.fog = new FogOfWar(
       this.teams.length,
       Boolean(config.fogOfWar),
@@ -1045,6 +1049,8 @@ export class MatchEngine implements MatchView {
 
   /** Practice: everyone is made whole and whoever was beaten is put back on the range. */
   private restockPractice(): void {
+    this.waterLevel = this.practiceWater; // drains whatever a nuke flooded
+    let spots: Vec3[] | undefined;
     for (const unit of this.units) {
       unit.hp = fullHp(unit);
       unit.pendingDamage = 0;
@@ -1052,11 +1058,17 @@ export class MatchEngine implements MatchView {
       unit.frozen = false;
       if (unit.alive) continue;
       const home = this.practiceSpawns.get(unit.id)!;
-      const ground = this.grid.getSurfaceY(Math.floor(home.x), Math.floor(home.z));
-      // the column it started on may be gone by now
-      const pos = ground > this.waterLevel + 1
-        ? { x: home.x, y: ground + 1, z: home.z }
-        : (findSpawnPoints(this.grid, 1, this.waterLevel, this.rng)[0] ?? home);
+      // floorBelow, not the column's top: a rock overhead is not where it stood
+      const floor = this.grid.floorBelow(home.x, home.y, home.z);
+      let pos: Vec3 = { x: home.x, y: floor + 1, z: home.z };
+      if (floor + 1 <= this.waterLevel + 1) {
+        // its ground is gone: the nearest place nobody else is standing
+        const from = (s: Vec3) => Math.hypot(s.x - home.x, s.z - home.z);
+        spots ??= standingSpots(this.grid, this.waterLevel);
+        pos = spots
+          .filter((s) => this.units.every((u) => !u.alive || Math.hypot(u.pos.x - s.x, u.pos.z - s.z) > 3))
+          .sort((a, b) => from(a) - from(b))[0] ?? home;
+      }
       Object.assign(unit, {
         alive: true,
         pos: { ...pos },
@@ -2136,6 +2148,12 @@ export class MatchEngine implements MatchView {
   step(input: PlayerInput, dt: number = FIXED_DT): void {
     if (this.phase === 'MATCH_OVER' || dt <= 0) {
       return;
+    }
+
+    // Practice: the tools that don't end a turn come back once you're done with them.
+    if (this.config.practice && !this.activeTool) {
+      this.ropeLatchesLeft = ROPE_LATCHES;
+      this.jetpackUsedThisTurn = this.parachuteUsedThisTurn = this.bridgeUsedThisTurn = false;
     }
     if (this.grid.strip && input.moveZ !== 0) input = { ...input, moveZ: 0 };
     this.deathHoldTimer = Math.max(0, this.deathHoldTimer - dt);

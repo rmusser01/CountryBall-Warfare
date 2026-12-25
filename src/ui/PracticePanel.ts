@@ -13,6 +13,8 @@ export interface PracticePanelCallbacks {
   onNewGround: () => void;
 }
 
+const WIND_LEVELS = [['No wind', 0], ['Light wind', 0.25], ['Medium wind', 0.5], ['Strong wind', 1]] as const;
+
 /** The practice range's own controls: set the wind, or put everything back. */
 export class PracticePanel {
   private readonly root = document.createElement('div');
@@ -24,22 +26,6 @@ export class PracticePanel {
   constructor(parent: HTMLElement, callbacks: PracticePanelCallbacks) {
     this.root.className = 'practice-panel hud-interactive';
     this.root.style.display = 'none';
-
-    const select = document.createElement('select');
-    select.className = 'practice-wind';
-    select.setAttribute('aria-label', 'Wind strength');
-    for (const [label, fraction] of [['No wind', 0], ['Light wind', 0.25], ['Medium wind', 0.5], ['Strong wind', 1]] as const) {
-      const option = document.createElement('option');
-      option.value = String(fraction);
-      option.textContent = label;
-      select.appendChild(option);
-    }
-    select.value = '0';
-    select.addEventListener('change', () => {
-      this.wind.fraction = Number(select.value);
-      select.blur(); // or Space and the arrows would drive the list instead of the ball
-      callbacks.onWind(this.wind.fraction, this.wind.angle);
-    });
 
     const button = (className: string, label: string, onClick: () => void) => {
       const b = document.createElement('button');
@@ -53,7 +39,16 @@ export class PracticePanel {
       return b;
     };
 
-    this.root.appendChild(select);
+    // a button that steps through, not a list: a list that keeps focus swallows the game's keys
+    let level = 0;
+    const windButton = button('practice-wind', WIND_LEVELS[0][0], () => {
+      level = (level + 1) % WIND_LEVELS.length;
+      const [label, fraction] = WIND_LEVELS[level];
+      windButton.textContent = label;
+      this.wind.fraction = fraction;
+      callbacks.onWind(fraction, this.wind.angle);
+    });
+    this.root.appendChild(windButton);
     this.root.appendChild(button('practice-turn', 'Turn wind', () => {
       this.wind.angle = (this.wind.angle + this.turnStep) % (Math.PI * 2);
       callbacks.onWind(this.wind.fraction, this.wind.angle);

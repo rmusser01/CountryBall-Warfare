@@ -358,21 +358,11 @@ body {
   position: fixed;
   left: 12px;
   top: 96px;
-  z-index: 11; /* over the HUD, under every menu and overlay */
+  z-index: 9; /* under the HUD layer (10), so the arsenal drawer covers it; that layer takes no clicks */
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 6px;
-}
-
-.practice-panel select {
-  font: inherit;
-  font-size: 0.85rem;
-  padding: 4px 8px;
-  border-radius: 8px;
-  border: 2px solid var(--ink);
-  background: #ffffff;
-  color: var(--ink);
 }
 
 .menu-btn-sub {

@@ -18,12 +18,13 @@ export function rangeSpots(grid: VoxelGrid, waterLevel: number): Vec3[] {
     if (best) free = free.filter((s) => Math.hypot(s.x - best.x, s.z - best.z) > 3);
     return best;
   };
-  const me = take((s) => Math.hypot(s.x - grid.sizeX * 0.3, grid.strip ? 0 : s.z - grid.sizeZ / 2));
+  const me = take((s) => Math.hypot(s.x - grid.sizeX * 0.3, grid.strip ? 0 : s.z - grid.sizeZ / 2) + s.y); // low ground, not a perch
   if (!me) return [];
   const targets = RANGES.map((range) =>
     take((s) =>
       Math.abs(Math.hypot(s.x - me.x, s.z - me.z) - range) +
       0.3 * Math.abs(s.z - me.z) +
+      Math.abs(s.y - me.y) +
       (s.x > me.x ? 0 : 1000)),
   );
   return targets.every((t) => t !== undefined) ? [me, ...(targets as Vec3[])] : [];

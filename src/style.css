@@ -4546,3 +4546,208 @@ button.tp-head {
   pointer-events: none;
   z-index: 60;
 }
+
+/* ---------- Touch screens (html.touch is set by the app) ---------- */
+.touch-controls,
+.arsenal-close {
+  display: none;
+}
+
+html.touch .touch-controls {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 11; /* over the HUD layer */
+  pointer-events: none;
+  font-family: var(--font-display);
+}
+
+html.touch .touch-controls > div {
+  position: absolute;
+  bottom: max(10px, env(safe-area-inset-bottom));
+  gap: 6px;
+}
+
+.touch-btn {
+  pointer-events: auto;
+  min-width: 56px;
+  height: 46px;
+  padding: 0 8px;
+  border: 3px solid var(--ink);
+  border-radius: 14px;
+  background: var(--panel-bg);
+  color: #fff;
+  font: inherit;
+  font-size: 1.1rem;
+  font-weight: 700;
+  opacity: 0.88;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.touch-btn:active {
+  background: var(--panel-hi);
+  opacity: 1;
+}
+
+.touch-move {
+  left: max(10px, env(safe-area-inset-left));
+  display: grid;
+  grid-template-columns: repeat(3, 56px);
+  grid-template-areas: '. up .' 'left . right' '. down .';
+}
+
+.touch-up { grid-area: up; }
+.touch-left { grid-area: left; }
+.touch-right { grid-area: right; }
+.touch-down { grid-area: down; }
+
+.touch-act {
+  right: max(10px, env(safe-area-inset-right));
+  display: flex;
+  align-items: flex-end;
+}
+
+.touch-jump,
+.touch-fire {
+  border-radius: 50%;
+}
+
+.touch-jump {
+  width: 68px;
+  height: 68px;
+}
+
+.touch-fire {
+  width: 86px;
+  height: 86px;
+  background: #b4233a;
+}
+
+html.touch .touch-controls > .touch-extra {
+  right: max(10px, env(safe-area-inset-right));
+  bottom: 106px;
+  display: flex;
+}
+
+.touch-extra .touch-btn {
+  min-width: 50px;
+  height: 40px;
+  font-size: 0.85rem;
+}
+
+/* the corners belong to the thumbs: no hotbar, team list or keyboard help */
+html.touch .weapon-hotbar,
+html.touch .hud-bottom-left,
+html.touch .hud-controls-wrap,
+html.touch .first-hint,
+html.touch .kbd,
+html.touch .arsenal-drawer-hint {
+  display: none !important;
+}
+
+html.touch .hud-bottom-right {
+  left: 50%;
+  right: auto;
+  bottom: 8px;
+  transform: translateX(-50%);
+  flex-direction: row;
+  white-space: nowrap;
+}
+
+html.touch .hud-bottom-center {
+  bottom: 66px;
+}
+
+html.touch .arsenal-close {
+  display: block;
+  min-width: 48px;
+  height: 40px;
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  background: var(--panel-hi);
+  color: #fff;
+  font-size: 1.2rem;
+}
+
+/* the open weapon list takes the whole screen */
+html.touch .hud-bottom-center.arsenal-open {
+  inset: 0;
+  transform: none;
+  justify-content: center;
+}
+
+html.touch .hud-bottom-center.arsenal-open .arsenal-drawer {
+  max-height: calc(100% - 16px);
+  touch-action: pan-y;
+}
+
+html.touch canvas {
+  touch-action: none; /* a drag pans the view, not the page */
+}
+
+/* a phone held sideways */
+@media (max-height: 500px) {
+  html.touch .hud-top-left { transform: scale(0.72); transform-origin: top left; top: 8px; }
+  html.touch .hud-top-center { transform: translateX(-50%) scale(0.72); transform-origin: top center; top: 6px; }
+  html.touch .hud-top-right { transform: scale(0.72); transform-origin: top right; top: 8px; }
+  html.touch .hud-line-tip { display: none; }
+
+  html.touch .practice-panel {
+    top: 68px;
+    flex-direction: row;
+    flex-wrap: wrap;
+    max-width: 60vw;
+  }
+
+  .setup-menu {
+    width: min(640px, 100%);
+    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
+    padding-bottom: 8px;
+  }
+
+  .setup-menu .setup-subtitle { display: none; }
+  .setup-title { flex-direction: row; gap: 10px; transform: none; }
+  .setup-title-top,
+  .setup-title-bottom { font-size: 1.6rem; }
+
+  .setup-menu-buttons {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  /* pause and end cards scroll, or their lower buttons are out of reach */
+  .overlay-backdrop { padding: 8px; }
+  .overlay-backdrop > * {
+    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
+  }
+
+  /* a scrolling card would clip the ribbon that sticks out of its top */
+  .overlay-backdrop .modal-title,
+  .overlay-backdrop .victory-banner { margin-top: 8px; }
+
+  .setup-overlay { padding-top: 8px; padding-bottom: 8px; }
+}
+
+/* upright, a phone is too narrow for the match screen */
+@media (orientation: portrait) and (max-width: 600px) {
+  html.touch .touch-controls:not([style*='none'])::after {
+    content: 'Turn your phone sideways';
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(8, 10, 24, 0.92);
+    color: #fff;
+    font-size: 1.3rem;
+    text-align: center;
+    pointer-events: auto;
+  }
+}

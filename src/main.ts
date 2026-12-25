@@ -5,6 +5,7 @@ import type { MirrorKeep } from './sim/editor/MapMirror';
 import { lobbyPreviewKey, inferBoardSize } from './ui/lobbyPreview';
 import { KeyRamp, aimKeys, mapSideViewKeys, clickToPlane, sideTeleportTarget } from './ui/sideControls';
 import { connectGamepad, type PadMode } from './ui/gamepad';
+import { TouchControls } from './ui/TouchControls';
 import { createTurnAlert } from './ui/turnAlert';
 import { fastForwardFactor } from './ui/fastForward';
 import { spendDirectionKeys } from './ui/spentKeys';
@@ -126,6 +127,8 @@ import { SpeechBubbles } from './ui/SpeechBubbles';
 const MAX_FRAME_DT = 0.1;
 const MAX_ACCUMULATOR = FIXED_DT * 6;
 const PLACEMENT_CLICK_DRAG_PX = 6;
+/** A finger tapping wanders further than a mouse clicking. */
+const PLACEMENT_TAP_DRAG_PX = 14;
 const PLACEMENT_RAY_MAX_DIST = 420;
 const CREATIVE_BLOCK_REACH = 48;
 const CREATIVE_BRUSH_REACH = 72;
@@ -4192,7 +4195,8 @@ function bootstrap(): void {
 
     // Tabletop and Side View. While a spot is being picked a drag this short is still a click
     const picking = fortPlacement !== null || isAwaitingPick();
-    if (picking && dragState.button === 0 && dragState.totalDist <= PLACEMENT_CLICK_DRAG_PX) return;
+    const clickPx = e.pointerType === 'touch' ? PLACEMENT_TAP_DRAG_PX : PLACEMENT_CLICK_DRAG_PX;
+    if (picking && dragState.button === 0 && dragState.totalDist <= clickPx) return;
     const shift = dragState.shift || e.shiftKey;
     if (dragAction(hybridCamera.mode, dragState.button, shift, picking) === 'orbit') {
       hybridCamera.orbit(dx, dy);
@@ -4298,7 +4302,9 @@ function bootstrap(): void {
     const wasShortLeftClick =
       dragState.button === 0 &&
       !dragState.shift &&
-      dragState.totalDist <= PLACEMENT_CLICK_DRAG_PX;
+      dragState.totalDist <= (e.pointerType === 'touch' ? PLACEMENT_TAP_DRAG_PX : PLACEMENT_CLICK_DRAG_PX);
+    // a lifted finger is nowhere: left set, a tap near the edge would scroll the view for ever
+    if (e.pointerType === 'touch') pointerOverCanvas = false;
 
     dragState.active = false;
     dragState.pointerId = -1;
@@ -5057,7 +5063,7 @@ function bootstrap(): void {
     };
   };
 
-  /** What the game controller's buttons mean right now. */
+  /** What the game controller's buttons mean right now, and whether the touch buttons show. */
   const padMode = (): PadMode | null => {
     // no editing by controller, but its buttons can be reached, so it is possible to get out
     if (appMode === 'editor') return 'menu';
@@ -5079,6 +5085,25 @@ function bootstrap(): void {
     },
   );
 
+  // Phones and tablets: a coarse pointer, or the first real touch on a hybrid screen
+  const touchControls = new TouchControls(appRoot, {
+    key: (type, code) => window.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true })),
+    charging: () => Boolean(session?.view.isCharging) && isHumanControlling(),
+  });
+  let touching = false;
+  const useTouch = (): void => {
+    touching = true;
+    document.documentElement.classList.add('touch');
+  };
+  if (window.matchMedia?.('(pointer: coarse)').matches) useTouch();
+  window.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (e.pointerType === 'touch') useTouch();
+    },
+    true,
+  );
+
   // Fixed-timestep simulation + render loop
   const frame = (now: number): void => {
     requestAnimationFrame(frame);
@@ -5091,6 +5116,8 @@ function bootstrap(): void {
     const frameDt = Math.min(rawDt, MAX_FRAME_DT);
     elapsedTime += frameDt;
     pollGamepad(frameDt);
+    const controls = padMode();
+    touchControls.show(touching && (controls === 'play' || controls === 'pick'));
 
     const activeSession = session;
     const view = activeSession?.view ?? null;

@@ -22,6 +22,7 @@ import { HpCountdown, pendingTint } from './hpCountdown';
 import { TeamPanel } from './TeamPanel';
 import { FirstHints } from './FirstHints';
 import { isAwaitingTarget, isFreeTargetCamera, isTabletopForcedWeapon } from './targetPan';
+import { touchWording } from './TouchControls';
 
 export interface MatchHudNetStatus {
   roomCode: string;
@@ -633,6 +634,15 @@ export class MatchHud {
     closeHint.appendChild(el('kbd', 'kbd', 'Esc'));
     closeHint.appendChild(el('span', '', ' to close'));
     drawerHead.appendChild(closeHint);
+    // touch screens have no Tab or Esc (shown only there)
+    const close = el('button', 'arsenal-close', '✕');
+    close.type = 'button';
+    close.setAttribute('aria-label', 'Close the weapon list');
+    close.addEventListener('click', (e) => {
+      blurTarget(e);
+      this.closeArsenalDrawer();
+    });
+    drawerHead.appendChild(close);
     this.arsenalDrawerEl.appendChild(drawerHead);
 
     const drawerGrid = el('div', 'arsenal-grid');
@@ -1392,7 +1402,8 @@ export class MatchHud {
       promptText = `FREE LOOK · [Z] stop${promptText ? ` · ${promptText}` : ''}`;
     }
     if (promptText) {
-      this.airstrikePromptEl.textContent = promptText;
+      const touch = globalThis.document?.documentElement?.classList.contains('touch');
+      this.airstrikePromptEl.textContent = touch ? touchWording(promptText) : promptText;
       this.airstrikePromptEl.style.display = 'block';
     } else {
       this.airstrikePromptEl.style.display = 'none';

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { EditorSession } from '../../src/sim/editor/EditorSession';
 import { VoxelMaterial, type CustomSpawnPin, type FortSlotDef, type MapSizeId } from '../../src/sim/game/Types';
+import { cpuMs } from '../cpu-time';
 
 /** Blank Ocean, small: 128 wide, so x mirrors to 127 - x. */
 const ocean = (mapSize: MapSizeId = 'small') =>
@@ -63,9 +64,10 @@ describe('mirroring blocks', () => {
   it('a Large map mirrors in under 2 seconds', () => {
     const s = ocean('large');
     s.grid.set(10, 5, 20, VoxelMaterial.BRICK);
-    const started = performance.now();
+    // processor time: on a busy machine the wall clock counts other processes' work
+    const started = cpuMs();
     mirrored(s);
-    expect(performance.now() - started).toBeLessThan(2000);
+    expect(cpuMs() - started).toBeLessThan(2000);
     expect(s.grid.get(245, 5, 20)).toBe(VoxelMaterial.BRICK);
   });
 });

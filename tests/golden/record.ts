@@ -2,12 +2,14 @@
 import { createHash } from 'node:crypto';
 import { LocalMatchSession } from '../../src/net/MatchSession';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
+import { swims } from '../../src/sim/game/Shoes';
 import {
   FIXED_DT,
   type MatchConfig,
   type PlayerInput,
   type TeamConfig,
   type TurnPhase,
+  type UnitState,
   type Vec3,
   type WeaponId,
 } from '../../src/sim/game/Types';
@@ -43,6 +45,31 @@ const CLOSE_RANGE: readonly WeaponId[] = [
 
 /** More presses of fire: the shotgun's second shot; the hussar's wings, then its bang. */
 const PRESS_AGAIN: readonly WeaponId[] = ['shotgun', 'hussar'];
+
+/** Used under water, so on a map with a deep sea. */
+const SEA_RUNS: readonly WeaponId[] = ['scuba', 'torpedo', 'depth_charge'];
+
+/** A spot in the open sea, this deep and clear for `run` blocks towards +x. */
+function openWater(engine: MatchEngine, run: number, deep: number): Vec3 {
+  const { grid, waterLevel } = engine;
+  const clear = (x: number, z: number) => {
+    for (let dx = 0; dx <= run; dx++) {
+      for (let dy = 1; dy <= deep; dy++) if (grid.isSolid(x + dx, waterLevel - dy, z)) return false;
+    }
+    return true;
+  };
+  for (let z = 4.5; z < grid.sizeZ - 4; z++) {
+    for (let x = 4.5; x + run < grid.sizeX - 4; x++) if (clear(x, z)) return { x, y: waterLevel - 3, z };
+  }
+  throw new Error('no open water');
+}
+
+/** Puts a ball there in diving gear. */
+function dive(unit: UnitState, pos: Vec3): void {
+  unit.shoes = { kind: 'scuba', turns: 3 };
+  unit.pos = { ...pos };
+  unit.grounded = false;
+}
 
 const team = (name: string, color: string, nations: string[]): TeamConfig => ({
   name,
@@ -91,7 +118,8 @@ function useOnMap(engine: MatchEngine, id: WeaponId, target: Vec3): void {
 /**
  * One turn in which a human picks the weapon, aims at an enemy, uses it, walks and jumps.
  * `seen` counts the events, damage also by its source (`UNIT_DAMAGED:bat`), and
- * holds what no event reports: DUG (terrain changed), ROSE and ROPE_HELD.
+ * holds what no event reports: DUG (terrain changed), ROSE, ROPE_HELD, and for the
+ * scuba gear SWAM (moved while under water) and SURFACED (then came back up).
  */
 export function recordWeapon(id: WeaponId): { hash: string; fired: boolean; seen: Record<string, number> } {
   const engine = new MatchEngine({
@@ -106,6 +134,7 @@ export function recordWeapon(id: WeaponId): { hash: string; fired: boolean; seen
     crateIntervalTurns: 0,
     superWeapons: 'sandbox',
     fogOfWar: id === 'radar',
+    sea: SEA_RUNS.includes(id) ? 'deep' : 'normal',
     teams: [team('A', '#e63946', ['usa', 'uk']), team('B', '#3a86ff', ['poland', 'germany'])],
   });
   const hash = createHash('sha256');
@@ -132,10 +161,17 @@ export function recordWeapon(id: WeaponId): { hash: string; fired: boolean; seen
     const gap = id === 'shotgun' ? 4 : 1.9;
     foe.pos = { x: me.pos.x + Math.sin(me.aimYaw) * gap, y: me.pos.y, z: me.pos.z + Math.cos(me.aimYaw) * gap };
   }
+  // The Torpedo runs level at a diver; the Depth Charge is let go from above one.
+  if (id === 'torpedo' || id === 'depth_charge') {
+    const spot = openWater(engine, 8, 13);
+    dive(me, spot);
+    dive(foe, id === 'torpedo' ? { ...spot, x: spot.x + 8 } : { ...spot, y: spot.y - 8 });
+  }
+  const sea = id === 'scuba' ? openWater(engine, 8, 13) : null;
   engine.selectWeapon(id);
   // A flat lob at the enemy lands on the island; straight ahead is mostly sea.
   // The rope aims up instead, at something to hang from.
-  if (!CLOSE_RANGE.includes(id) && id !== 'rope') {
+  if (!CLOSE_RANGE.includes(id) && !SEA_RUNS.includes(id) && id !== 'rope') {
     engine.setActiveAim(Math.atan2(foe.pos.x - me.pos.x, foe.pos.z - me.pos.z), 0.2);
   }
   const ground = engine.grid.rawData().slice();
@@ -146,6 +182,7 @@ export function recordWeapon(id: WeaponId): { hash: string; fired: boolean; seen
     me.grounded = false;
   }
   if (id === 'rope') engine.setActiveAim(-0.3, 0.45); // at the hill nearby
+  if (id === 'torpedo') engine.setActiveAim(Math.PI / 2, 0); // +x, where the diver is
 
   const startY = me.pos.y;
   const sample = () => {
@@ -154,7 +191,14 @@ export function recordWeapon(id: WeaponId): { hash: string; fired: boolean; seen
   };
   for (let i = 0; i < TOOL_STEPS && engine.turnCount === turn; i++) {
     const fireHeld = (i >= 2 && i < 40) || (PRESS_AGAIN.includes(id) && ((i >= 50 && i < 52) || (i >= 70 && i < 72)));
-    step({ fireHeld, moveZ: i > 60 && i < 160 ? 1 : 0, jump: i === 100 });
+    // Once the gear is on, the ball is put in the sea, swims along and down, then comes up.
+    if (sea && i === 40) Object.assign(me, { pos: { ...sea, y: sea.y - 3 }, grounded: false });
+    const reel = sea && i > 60 ? (i < 160 ? -1 : 1) : 0;
+    step({ fireHeld, moveX: sea && i > 60 && i < 160 ? 1 : 0, moveZ: !sea && i > 60 && i < 160 ? 1 : 0, jump: i === 100, reel });
+    if (sea && me.alive && swims(me, engine.waterLevel)) {
+      if (me.pos.x > sea.x + 3) seen.SWAM = 1;
+      if (seen.SWAM && me.pos.y > sea.y) seen.SURFACED = 1;
+    }
     if (me.pos.y > startY + 3) seen.ROSE = 1;
     if (engine.activeTool?.kind === 'rope') seen.ROPE_HELD = 1;
     if (i % 15 === 0) sample();

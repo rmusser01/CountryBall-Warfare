@@ -15,12 +15,13 @@ kind, drawn side by side, showed:
 ## Decided by the owner
 
 - Several layouts for each 2D style. No new 2D styles.
-- 3D gets new layouts and maps as well.
+- 3D gets new layouts and maps as well, with real closed caves where balls start underground.
 - Landmarks (trees, ruins, wrecks and so on, in 2D and 3D) come after this, with a design of their own.
 
 ## Order
 
-Two pull requests, each useful alone: **1.** 2D layouts and the map check. **2.** The new 3D maps and Random.
+Three pull requests, each useful alone: **1.** 2D layouts and the map check. **2.** The new open 3D maps and Random.
+**3.** Closed 3D caves.
 
 ## Part 1: 2D layouts
 
@@ -94,7 +95,7 @@ under 100 ms on the large size.
 - An old seed can give a different 2D map. Two recorded matches (`side`, `side-plain`) play on Spire field and are
   recorded again on purpose; no other recording may change. The session splitting the big files is told first.
 
-## Part 2: new 3D maps
+## Part 2: new open 3D maps
 
 Four new kinds, each with three layouts picked by the seed, in setup, online lobbies and the editor:
 
@@ -105,13 +106,14 @@ Four new kinds, each with three layouts picked by the seed, in setup, online lob
 | **Hollow mountain** | Caves big enough to fight in. **Tunnel**: one wide way through. **Crossing**: two tunnels meeting in a hall. **Open top**: a hall with a hole in its roof |
 | **Lakeland** | One broad land cut by water. **Delta**: rivers fanning out to the sea. **Ring lake**: a lake round a central hill. **Chain**: lakes joined by fords and rock bridges |
 
-- **Random** joins the 3D map list and picks among all nine kinds, not country maps. The default stays Shattered
+- **Random** joins the 3D map list and picks among all the generated kinds (nine, and ten after Part 3), not country maps. The default stays Shattered
   archipelago.
 - Each works in every size, biome and sea depth, with 24 starting spots.
 - Sky islands: a low island lies under at least half of the floating land, so many falls end on ground, not in the
   sea. Balls start on the floating islands and on low ground open to the sky. Neighbouring islands are close enough to
   rope across (30 blocks).
-- Hollow mountain: tunnels are at least 14 wide and 10 high, for the camera. Balls start and crates land on the
+- Hollow mountain is an open map you can go into; the closed one is Part 3. Its tunnels are at least 14 wide
+  and 10 high, for the camera. Balls start and crates land on the
   mountain, round it, and on the floor of the Open top hall. The caves are for cover and short cuts. Airstrikes stay,
   and hit the outside.
 - The map check runs on the new kinds' ground heights, before the blocks are filled in: 24 starting spots, at most 6
@@ -120,6 +122,45 @@ Four new kinds, each with three layouts picked by the seed, in setup, online lob
 - The five kinds of today do not change, seed for seed. Their outlines already vary, and the recorded matches and
   shared seeds depend on them.
 
+## Part 3: closed 3D caves
+
+One more 3D kind, **Underground**, with three layouts:
+
+| Layout | Shape |
+|---|---|
+| **Great cavern** | One high hall with rock pillars, a lake and ledges along the walls |
+| **Galleries** | Four to six rooms at different heights, joined by wide passages |
+| **Chasm** | Two sides of a deep rift with water at the bottom, joined by rock bridges |
+
+```
+Great cavern (cut through)     Galleries                      Chasm
+ ##########################     ##########################     ##########################
+ ##    ####      ##      ##     ##       ####          ###     ##                      ##
+ ##     ##               ##     ##        __            ##     ##                      ##
+ ##==   ##    __       ==##     ##____         ___      ##     #######==============#####
+ ##     ##___/  \__      ##     #######\____/####\_____##     #######              #####
+ ##____/###########~~~~__##     ##########################     ########~~~~~~~~~~~~######
+```
+
+- **Closed for the whole match.** Bedrock along the top and all four sides. The meaning of an inside map is widened:
+  any map whose whole top layer is solid, 2D or 3D. So the sky weapons are out of its arsenals and crates, and the
+  weapon panel, setup and the lobby say why, all as in the Grotto.
+- **Starts, crates and computer players are underground.** On an inside map "the ground" already means the highest
+  floor under the roof. That rule now also holds for closed 3D maps, and everything that asks for the ground follows:
+  starts, crates, teleports, the computer players' search. Open maps answer exactly as before. Where one floor is
+  above another, balls start and crates land on the upper one; the lower one is reached by walking.
+- **Seeing inside.** From above, the roof is not drawn and casts no shadow, so the usual camera looks down into the
+  cave. The roof shows when the camera is below it: first person and behind the ball. As a shot can hit a roof you do
+  not see, the roof shows faintly around a flying shot near it. The camera does not go outside the walls so far that
+  they hide the ball.
+- **Room to play.** Halls are at least 24 high and passages 14 wide and 10 high, so lobbed shots and the camera fit.
+- 24 starting spots, every size, biome and sea depth, the map check and the 1 second limit, as in Part 2.
+- In the editor an Underground map can be rolled, edited, resized and saved, with the roof not drawn. It stays an
+  inside map. As in 2D, a closed map cannot be drawn from nothing.
+
+**First step: one hand-made hall in the real game**, before any layout is built, to judge the view from above, behind the
+ball and in first person. The owner sees pictures of it. If it does not work, Part 3 stops there and the owner decides.
+
 ## Left to the builder
 
 Exact sizes and noise inside each layout, how a layout is drawn, and the scoring that picks the best of 6 draws.
@@ -127,8 +168,7 @@ Exact sizes and noise inside each layout, how a layout is drawn, and the scoring
 ## Non-goals
 
 New 2D styles; a layout picker; landmarks; new structures; changes to the five 3D kinds, country maps or forts maps;
-better computer players; closed 3D maps where balls start underground (the finder for starts, crates and computer
-players only knows the top of the ground).
+better computer players.
 
 ## Risks
 
@@ -137,9 +177,17 @@ players only knows the top of the ground).
 - The 3D camera inside Hollow mountain. One tunnel is tried in the game first. If the view is poor, the kind is
   dropped and Part 2 ships with three; camera changes are not part of this.
 
+- Closed 3D caves are the largest risk: a match is played mostly through the camera, and ours was made for open
+  islands. This is why Part 3 is last and starts with one test hall.
+- The big files are being split in another session. Part 3 touches the camera and terrain drawing, so it waits for
+  any of its files that are being split at the time.
+
 ## Approaches
 
 - **Several layouts inside each style, picked by the seed (chosen).** The names stay few and each match differs.
 - More styles with one layout each. A longer list, and each name soon feels repetitive.
 - More noise in today's layouts. Little work, but the outline stays the same, and that is what looks alike.
 - For 3D: new layouts for the five kinds. This changes old seeds and recordings, for kinds that already vary.
+- For closed 3D caves: not drawing the roof from above (chosen). The normal camera and controls keep working.
+  Keeping the camera inside the cave would make aiming and finding balls hard in narrow places, and a see-through
+  roof all the time hides the balls under a haze.

@@ -11,7 +11,7 @@ import type { HybridCamera } from '../render/HybridCamera';
 import type { RenderInterpolator } from '../render/RenderInterpolator';
 import type { ShotGhost } from '../render/ShotGhost';
 import type { ActiveMatchSession } from '../net/MatchSession';
-import type { SimEvent, Vec3 } from '../sim/game/Types';
+import type { Vec3 } from '../sim/game/Types';
 import type { CountryLibrary } from '../storage/CountryLibrary';
 import type { EditorDraftStore } from '../storage/EditorDraftStore';
 import type { MapLibrary } from '../storage/MapLibrary';
@@ -20,12 +20,13 @@ import type { TeamLibrary } from '../storage/TeamLibrary';
 import type { EditorOverlay } from '../ui/EditorOverlay';
 import type { EndOverlay } from '../ui/EndOverlay';
 import type { LobbyOverlay } from '../ui/LobbyOverlay';
-import type { MatchHud } from '../ui/MatchHud';
+import type { MatchHud, MatchHudNetStatus } from '../ui/MatchHud';
 import type { PracticePanel } from '../ui/PracticePanel';
 import type { RadarOverlay } from '../ui/RadarOverlay';
 import type { SetupOverlay } from '../ui/SetupOverlay';
 import type { SpeechBubbles } from '../ui/SpeechBubbles';
 import type { MapChoice } from './MapChoice';
+import type { MatchScene } from './MatchScene';
 import type { NetBanner } from './NetBanner';
 import type { Placement } from './Placement';
 import type { PlayerControls } from './PlayerControls';
@@ -60,17 +61,20 @@ export interface App {
   pointer: Pointer;
   drag: DragState;
   controls: PlayerControls;
-  // stand-ins that main.ts fills from its own variables until these modules exist
+  placement: Placement;
+  matchScene: MatchScene;
+  // stand-in that main.ts fills from its own variables until the modes have a module
   modes: {
     readonly mode: AppMode;
     readonly session: ActiveMatchSession | null;
     readonly paused: boolean;
     /** Seconds of frames so far: what idle animations run on. */
     readonly elapsedTime: number;
-  };
-  placement: Placement;
-  matchScene: {
-    handleEvents(events: readonly SimEvent[]): void;
+    /** Our team in an online match (-1 while watching); undefined offline. */
+    readonly onlineLocalTeamIndex: number | undefined;
+    netStatus(): MatchHudNetStatus | null;
+    /** The next CPU turn gets its thinking bubble again. */
+    clearCpuThinking(): void;
   };
 }
 

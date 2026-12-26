@@ -22,17 +22,14 @@ import {
   type ServerMessage,
 } from './net/Protocol';
 import { RemoteMatchView } from './net/RemoteMatchView';
-import { CountryballMesh } from './render/CountryballMesh';
 import { createCountryPreview } from './render/CountryPreview';
 import { DioramaScene } from './render/DioramaScene';
 import { EditorRenderer } from './render/EditorRenderer';
-import { EffectsRenderer, FIREWORK_DELAYS, ropeRingHold } from './render/EffectsRenderer';
-import { getFlagPalette } from './render/FlagCanvas';
+import { EffectsRenderer } from './render/EffectsRenderer';
 import { FortRenderer } from './render/FortRenderer';
-import { DEATH_EYES_SECONDS, GraveField, type GraveLook } from './render/GraveField';
+import { GraveField } from './render/GraveField';
 import { HybridCamera, type OrbitView, EDITOR_RAY_MAX_DIST } from './render/HybridCamera';
 import { RenderInterpolator } from './render/RenderInterpolator';
-import { NameplateSprite, nameplateScale } from './render/NameplateSprite';
 import { EditorSession } from './sim/editor/EditorSession';
 import {
   recomputeFortSlotNeighbors,
@@ -42,12 +39,9 @@ import { isHillTool, type EditorToolId } from './sim/editor/VoxelBrush';
 import { FortSystem } from './sim/game/FortSystem';
 import { MatchEngine } from './sim/game/MatchEngine';
 import {
-  fullHp,
-  BALL_SCALE,
   DEFAULT_ISLAND_PRESET,
   FIXED_DT,
   TEAM_COLORS,
-  UNIT_COLLISION_RADIUS,
   VoxelMaterial,
   getBoardPreset,
   type SeaDepth,
@@ -58,20 +52,17 @@ import {
   type FortSlotDef,
   type MapSizeId,
   type MatchConfig,
-  type MatchView,
-  type SimEvent,
   type TeamConfig,
   type LoserSoundId,
   type Vec3,
   type VictorySoundId,
 } from './sim/game/Types';
-import { GUNS, WEAPONS } from './sim/game/Weapons';
-import { raycastUnits, raycastVoxels } from './sim/physics/VoxelRaycast';
+import { raycastVoxels } from './sim/physics/VoxelRaycast';
 import { countryMapKey, resolveCountryMap } from './sim/voxel/CountryShapes';
 import { generateFortArena } from './sim/voxel/FortMapGenerator';
 import { generateStrip, resolveStripStyle } from './sim/voxel/StripGenerator';
 import { generateIsland } from './sim/voxel/IslandGenerator';
-import { hasRoofOverhead, VoxelGrid } from './sim/voxel/VoxelGrid';
+import { VoxelGrid } from './sim/voxel/VoxelGrid';
 import { CustomMapStore, generateMapId, mapFitsMode, slugifyMapName } from './storage/CustomMapStore';
 import { MapLibrary } from './storage/MapLibrary';
 import { TeamLibrary } from './storage/TeamLibrary';
@@ -84,7 +75,6 @@ import { packFromZip, pictureToTile } from './ui/ResourcePack';
 import { loadLandPack, saveLandPack, type SavedLandPack } from './storage/LandPackStore';
 import { loadPlayerName } from './storage/PlayerName';
 import { loadShowOthersMedia, saveShowOthersMedia } from './storage/MediaPrefs';
-import { loadShotGhost, saveShotGhost } from './storage/ShotGhostPrefs';
 import { ShotGhost } from './render/ShotGhost';
 import { visibleCustomNations, visibleMedia } from './ui/teamMedia';
 import { assetUrl } from './net/TeamLibraryFormat';
@@ -102,11 +92,10 @@ import { playedTeams, recordFinishedMatch } from './storage/SkinProgress';
 import { loadPracticeSeed, savePracticeSeed } from './storage/PracticeSeed';
 import { PracticePanel } from './ui/PracticePanel';
 import { MatchHud, type MatchHudNetStatus } from './ui/MatchHud';
-import { loadPhrasesMuted } from './ui/PhraseMenu';
 import { SetupOverlay, type PreviewParams } from './ui/SetupOverlay';
-import { RadarOverlay, visibleRadarScan } from './ui/RadarOverlay';
+import { RadarOverlay } from './ui/RadarOverlay';
 import { SpeechBubbles } from './ui/SpeechBubbles';
-import { clamp, getAimDirection } from './sim/core/math';
+import { clamp } from './sim/core/math';
 import {
   type App,
   type AppMode,
@@ -118,6 +107,7 @@ import {
 } from './app/App';
 import { MapChoice } from './app/MapChoice';
 import { NetBanner } from './app/NetBanner';
+import { createMatchScene } from './app/MatchScene';
 import { createPlacement } from './app/Placement';
 import { createPlayerControls } from './app/PlayerControls';
 
@@ -133,8 +123,6 @@ const DOUBLE_TAP_W_MS = 280;
 const EDITOR_MIN_CAMERA_DIST = 14;
 const DEFAULT_MIN_CAMERA_DIST = 16;
 const SPAWN_HOVER_RADIUS = 1.8;
-const SNIPER_RANGE_MAX_DIST = GUNS.sniper.range;
-const FPS_EYE_OFFSET_Y = 0.35;
 
 /** Tools that only work in the orbit view. */
 function needsOrbitView(tool: EditorToolId): boolean {
@@ -285,20 +273,6 @@ const RANDOM_SEED_WORDS = [
   'potassium',
 ] as const;
 
-interface UnitVisual {
-  mesh: CountryballMesh;
-  nameplate: NameplateSprite;
-}
-
-function graveLook(team: TeamConfig | undefined, nationId: string): GraveLook {
-  return {
-    style: team?.graveStyle ?? 'headstone',
-    nationId,
-    ...(team?.media?.grave && { pictureUrl: assetUrl(team.media.grave) }),
-    ...(team?.media?.flag && { flagUrl: assetUrl(team.media.flag) }),
-  };
-}
-
 function cloneMatchConfig(config: MatchConfig): MatchConfig {
   return {
     ...config,
@@ -355,7 +329,6 @@ function bootstrap(): void {
   const effects = (app.effects = new EffectsRenderer());
   diorama.scene.add(effects.group);
   const shotGhost = (app.shotGhost = new ShotGhost());
-  let shotGhostOn = loadShotGhost();
   diorama.scene.add(shotGhost.points);
   const fortRenderer = (app.fortRenderer = new FortRenderer());
   diorama.scene.add(fortRenderer.group);
@@ -373,9 +346,7 @@ function bootstrap(): void {
   };
   showLandPack(landPack);
 
-  const unitGroup = new THREE.Group();
-  unitGroup.name = 'units-root';
-  diorama.scene.add(unitGroup);
+  app.matchScene = createMatchScene(app);
 
   const hybridCamera = (app.camera = new HybridCamera());
   const sound = (app.sound = new SoundEngine());
@@ -438,7 +409,6 @@ function bootstrap(): void {
   let session: ActiveMatchSession | null = null;
   let onlineRemoteView: RemoteMatchView | null = null;
   let lastMatchConfig: MatchConfig | null = null;
-  let lastViewerTeamIndex: number | null = null;
   let wasCpuThinking = false;
   let paused = false;
   let matchOverShown = false;
@@ -450,7 +420,7 @@ function bootstrap(): void {
   let suppressLobbyDisconnectNotice = false;
   let silentAutoRejoinInFlight = false;
 
-  // stand-ins until modes and match drawing get their own modules
+  // stand-in until modes get their own module
   app.modes = {
     get mode() {
       return appMode;
@@ -464,16 +434,16 @@ function bootstrap(): void {
     get elapsedTime() {
       return elapsedTime;
     },
-  };
-  app.matchScene = {
-    handleEvents: (events) => processSimEvents(events),
+    get onlineLocalTeamIndex() {
+      return onlineRemoteView?.localTeamIndex;
+    },
+    netStatus: () => getCurrentNetStatus(),
+    clearCpuThinking: () => {
+      wasCpuThinking = false;
+    },
   };
   app.placement = createPlacement(app);
   const playerControls = (app.controls = createPlayerControls(app));
-
-  const unitVisuals = new Map<string, UnitVisual>();
-  // Deaths handled this match (render-only): X eyes -> poof + grave drop -> thud + ghost
-  const deathAnims = new Map<string, { t: number; drowned: boolean; poofed: boolean; pos: Vec3; viewer: number | null }>();
 
   app.drag = {
     active: false,
@@ -568,19 +538,6 @@ function bootstrap(): void {
     if (!silentAutoRejoinInFlight) return;
     silentAutoRejoinInFlight = false;
     networkClient.disconnect(true);
-  };
-
-  const disposeUnitVisuals = (): void => {
-    for (const visual of unitVisuals.values()) {
-      unitGroup.remove(visual.mesh.root);
-      unitGroup.remove(visual.nameplate.sprite);
-      visual.mesh.dispose();
-      visual.nameplate.dispose();
-    }
-    unitVisuals.clear();
-    // Always called next to effects.clear(): graves and death timelines are per match
-    graveField.clear();
-    deathAnims.clear();
   };
 
   const ensureBoardSize = (mapSize?: MapSizeId, baseWaterLevel?: number, gameMode?: GameMode, sea?: SeaDepth) => {
@@ -910,100 +867,6 @@ function bootstrap(): void {
       }
       refreshSetupCustomMaps(app.mapChoice.selectedId);
     });
-  };
-
-  const syncAllUnitVisuals = (
-    time: number,
-    activeUnitOpacity: number,
-    hideActiveIndicators = false,
-    viewerTeam: number | null = null,
-  ): void => {
-    const view = session?.view ?? null;
-    if (!view) return;
-    const activeBuffs = {
-      overcharge: view.damageMultiplier > 1,
-      lowGravity: view.lowGravityActive,
-    };
-
-    const viewH = diorama.canvas.clientHeight || window.innerHeight || 1;
-    const presentIds = new Set<string>();
-    for (const unit of view.units) {
-      presentIds.add(unit.id);
-      let visual = unitVisuals.get(unit.id);
-      if (!visual) {
-        const teamColor = view.teams[unit.teamIndex]?.color ?? '#ffffff';
-        const mesh = new CountryballMesh(unit.nationId, teamColor, BALL_SCALE, unit.skin);
-        const nameplate = new NameplateSprite(unit.name, unit.hp, teamColor, fullHp(unit));
-        unitGroup.add(mesh.root);
-        unitGroup.add(nameplate.sprite);
-        visual = { mesh, nameplate };
-        unitVisuals.set(unit.id, visual);
-      }
-
-      if (unit.alive && deathAnims.delete(unit.id)) graveField.lift(unit.id); // back on the range
-      const dying = deathAnims.get(unit.id);
-      if (!unit.alive && dying && !dying.drowned && dying.t < DEATH_EYES_SECONDS) {
-        visual.mesh.sync({ ...unit, alive: true, eyeState: 'dead' }, false, time, 1, true, {
-          overcharge: false,
-          lowGravity: false,
-        });
-        visual.nameplate.sprite.visible = false;
-        continue;
-      }
-
-      const visibleByFog = view.fog.isUnitVisibleToTeam(viewerTeam, unit);
-      if (!unit.alive || !visibleByFog) {
-        visual.mesh.root.visible = false;
-        visual.nameplate.sprite.visible = false;
-        continue;
-      }
-
-      const isActive = unit.id === view.activeUnitId;
-      const opacity = isActive ? activeUnitOpacity : 1.0;
-      visual.mesh.sync(
-        unit,
-        isActive,
-        time,
-        opacity,
-        isActive && hideActiveIndicators,
-        activeBuffs,
-      );
-
-      // Seen from above, your own name tag and marker would sit right on the aim arrow
-      const ownAim =
-        isActive &&
-        hybridCamera.mode === 'tabletop' &&
-        view.phase === 'ACTING' &&
-        view.isLocalPlayerControllingTurn() &&
-        !playerControls.isTargetNeeded();
-      if (ownAim) visual.mesh.hideMarker();
-      const showNameplate = !(isActive && hideActiveIndicators) && !ownAim;
-      visual.nameplate.sprite.visible = showNameplate;
-      if (showNameplate) {
-        visual.nameplate.update(unit.hp, isActive, time, unit.pendingDamage);
-        visual.nameplate.sprite.position.set(
-          unit.pos.x,
-          unit.pos.y + unit.capsuleHeight - UNIT_COLLISION_RADIUS + 0.25,
-          unit.pos.z,
-        );
-        const plate = visual.nameplate;
-        // The same size on screen in the scope as out of it, or it hides what is above the ball
-        const plateK = hybridCamera.aimScale * nameplateScale(
-          diorama.camera.position.distanceTo(plate.sprite.position) / hybridCamera.aimScale,
-          diorama.camera.fov,
-          viewH,
-        );
-        plate.setScale(plateK);
-        visual.mesh.setIndicatorLift(1.8 * (plateK - 1));
-      }
-    }
-
-    for (const [unitId, visual] of unitVisuals) {
-      if (!presentIds.has(unitId)) {
-        visual.mesh.root.visible = false;
-        visual.nameplate.sprite.visible = false;
-      }
-    }
   };
 
   const intersectHorizontalPlane = (
@@ -1424,301 +1287,6 @@ function bootstrap(): void {
     else if (draftSaveFailed && editorSession?.dirty) editorOverlay.showToast(DRAFT_FAILED_TOAST, true);
   });
 
-  const isSimEventVisuallyRevealed = (ev: SimEvent, viewerTeam: number | null): boolean => {
-    const view = session?.view ?? null;
-    if (!view || viewerTeam === null) return true;
-    switch (ev.type) {
-      case 'EXPLOSION':
-      case 'SPLASH':
-      case 'MINE_TRIGGERED':
-      case 'CRATE_COLLECTED':
-      case 'BOUNCE':
-      case 'JUMP':
-      case 'HOLY_CHOIR':
-      case 'POLAND_ROCKET_APEX':
-      case 'FIRE_SHATTER':
-      case 'GAS_RELEASE':
-      case 'STICKY_ATTACH':
-      case 'CRITTER_HOP':
-      case 'CRITTER_WING_DEPLOY':
-      case 'CRITTER_LAUNCH':
-      case 'BRIDGE_PLACED':
-        return view.fog.isPointVisible(viewerTeam, ev.pos);
-      case 'BUFF_ACTIVATED': {
-        if (ev.teamIndex === viewerTeam) return true;
-        return view.fog.isPointVisible(viewerTeam, ev.pos);
-      }
-      case 'DISASTER_WARNING':
-        return ev.ownerTeamIndex === viewerTeam || view.fog.isPointVisible(viewerTeam, ev.pos);
-      case 'OBELISK_SLAM':
-      case 'LASER_TICK':
-      case 'BOMB_EMBEDDED':
-        return view.fog.isPointVisible(viewerTeam, ev.pos);
-      case 'EARTHQUAKE_TICK':
-      case 'NUKE_DETONATED':
-      case 'FORT_KEEP_DESTROYED':
-      case 'FORT_WONDER_TICK':
-        return true;
-      case 'FORT_DEPOT_RESUPPLY':
-        return ev.teamIndex === viewerTeam;
-      case 'FORT_BUILDING_BUILT':
-      case 'FORT_BUILDING_REPAIRED':
-      case 'FORT_BUILDING_DAMAGED':
-      case 'FORT_BUILDING_COLLAPSED':
-        return ev.teamIndex === viewerTeam || view.fog.isPointVisible(viewerTeam, ev.pos);
-      case 'FORT_TURRET_FIRE':
-        return (
-          ev.teamIndex === viewerTeam ||
-          view.fog.isPointVisible(viewerTeam, ev.from) ||
-          view.fog.isPointVisible(viewerTeam, ev.targetPos)
-        );
-      case 'SHOTGUN_TRACE':
-      case 'SNIPER_TRACE':
-      case 'SMG_TRACE':
-        return (
-          view.fog.isPointVisible(viewerTeam, ev.from) ||
-          view.fog.isPointVisible(viewerTeam, ev.to)
-        );
-      case 'TELEPORT': {
-        const u = view.units.find((unit) => unit.id === ev.unitId);
-        if (u && u.teamIndex === viewerTeam) return true;
-        return (
-          view.fog.isPointVisible(viewerTeam, ev.from) ||
-          view.fog.isPointVisible(viewerTeam, ev.to)
-        );
-      }
-      case 'TOOL_TICK':
-      case 'MELEE_STRIKE': {
-        const u = view.units.find((unit) => unit.id === ev.unitId);
-        if (u && u.teamIndex === viewerTeam) return true;
-        return view.fog.isPointVisible(viewerTeam, ev.pos);
-      }
-      case 'BAT_SWING':
-        return view.fog.isPointVisible(viewerTeam, ev.pos);
-      case 'FIRE_TICK':
-      case 'POISON_TICK':
-      case 'CHUTE_DEPLOYED':
-      case 'UNIT_THAWED': {
-        const u = view.units.find((unit) => unit.id === ev.unitId);
-        if (u && u.teamIndex === viewerTeam) return true;
-        return u
-          ? view.fog.isUnitVisibleToTeam(viewerTeam, u)
-          : view.fog.isPointVisible(viewerTeam, ev.pos);
-      }
-      case 'UNIT_DAMAGED':
-      case 'UNIT_DROWNED':
-      case 'SPEECH': {
-        const u = view.units.find((unit) => unit.id === ev.unitId);
-        if (u && u.teamIndex === viewerTeam) return true;
-        return u
-          ? view.fog.isPointVisible(viewerTeam, u.pos)
-          : ev.type !== 'SPEECH' && view.fog.isPointVisible(viewerTeam, ev.pos);
-      }
-      default:
-        return true;
-    }
-  };
-
-  const processSimEvents = (events: readonly SimEvent[]): void => {
-    if (events.length === 0) return;
-
-    const view = session?.view ?? null;
-    const viewerTeam = view ? view.getViewerTeamIndex() : null;
-    const visibleEvents =
-      viewerTeam === null
-        ? events
-        : events.filter((ev) => isSimEventVisuallyRevealed(ev, viewerTeam));
-
-    effects.handleEvents(visibleEvents);
-    fortRenderer.handleEvents(visibleEvents);
-    sound.handleEvents(visibleEvents, view?.config.teams);
-
-    let fortTerrainDirty = false;
-    for (const ev of events) {
-      if (
-        ev.type === 'FORT_BUILDING_BUILT' ||
-        ev.type === 'FORT_BUILDING_REPAIRED' ||
-        ev.type === 'FORT_BUILDING_COLLAPSED' ||
-        ev.type === 'FORT_KEEP_DESTROYED'
-      ) {
-        fortTerrainDirty = true;
-      }
-
-      if (ev.type === 'TURN_STARTED') {
-        wasCpuThinking = false;
-        app.placement.clearHover();
-        app.placement.clearFort();
-        matchHud.closeFortBuildTray();
-        effects.setSuperStrikePreview(false, null, null);
-        app.placement.resetBridge();
-        playerControls.dropAimDelta();
-        if (view) app.placement.forceTabletopIfNeeded(view);
-        continue;
-      }
-
-      if (!isSimEventVisuallyRevealed(ev, viewerTeam)) {
-        continue;
-      }
-
-      switch (ev.type) {
-        case 'JUMP': {
-          if (ev.flipUnitId) unitVisuals.get(ev.flipUnitId)?.mesh.playBackflip();
-          break;
-        }
-        case 'EXPLOSION': {
-          hybridCamera.focusExplosion(ev.pos);
-          const shake = ev.radius >= 10 ? 1.6 : clamp(ev.radius * 0.16, 0.38, 1.25);
-          hybridCamera.addShake(shake);
-          graveField.knock(ev.pos, ev.radius);
-          break;
-        }
-        case 'EARTHQUAKE_TICK': {
-          hybridCamera.addShake(0.35);
-          break;
-        }
-        case 'OBELISK_SLAM': {
-          hybridCamera.addShake(0.8);
-          break;
-        }
-        case 'BOMB_EMBEDDED': {
-          hybridCamera.addShake(0.2);
-          break;
-        }
-        case 'NUKE_DETONATED': {
-          hybridCamera.addShake(1.2);
-          break;
-        }
-        case 'FORT_BUILDING_COLLAPSED': {
-          if (ev.kind !== 'keep') {
-            hybridCamera.addShake(0.9);
-          }
-          break;
-        }
-        case 'FORT_KEEP_DESTROYED': {
-          hybridCamera.addShake(1.5);
-          matchHud.markKeepDestroyed(ev.teamIndex);
-          const teamName = view?.teams[ev.teamIndex]?.name ?? `Team ${ev.teamIndex + 1}`;
-          matchHud.showSiegeToast(`${teamName} KEEP DESTROYED!`, 'danger');
-          break;
-        }
-        case 'FORT_WONDER_TICK': {
-          const teamName = view?.teams[ev.teamIndex]?.name ?? `Team ${ev.teamIndex + 1}`;
-          const msg =
-            ev.turnsLeft > 0
-              ? `${teamName} WONDER · ${ev.turnsLeft} TURNS TO VICTORY!`
-              : `${teamName} WONDER VICTORY!`;
-          matchHud.showSiegeToast(msg, 'gold');
-          break;
-        }
-        case 'FORT_DEPOT_RESUPPLY': {
-          const names = ev.weaponIds.map((id) => WEAPONS[id]?.shortName ?? WEAPONS[id]?.name ?? id);
-          if (names.length > 0) {
-            matchHud.showSiegeToast(`Supply Depot: +${names.join(', ')}`, 'info');
-          }
-          break;
-        }
-        case 'UNIT_DAMAGED':
-        case 'UNIT_DROWNED': {
-          if ((ev.type === 'UNIT_DROWNED' || ev.killed) && !deathAnims.has(ev.unitId)) {
-            deathAnims.set(ev.unitId, {
-              t: 0,
-              drowned: ev.type === 'UNIT_DROWNED',
-              poofed: false,
-              pos: { ...ev.pos },
-              viewer: viewerTeam, // the viewer who saw the kill; the poof lands 0.3 s later, possibly after the turn switched
-            });
-          }
-          break;
-        }
-        case 'WEAPON_FIRED': {
-          if (view) shotGhost.fired(ev.unitId, ev.weaponId, view.turnCount);
-          break;
-        }
-        case 'SPEECH': {
-          // muting hides what other players say, never your own or the balls' own chatter
-          if (ev.phrase && loadPhrasesMuted()) {
-            const speaker = view?.units.find((u) => u.id === ev.unitId);
-            if (speaker?.teamIndex !== onlineRemoteView?.localTeamIndex) break;
-          }
-          speechBubbles.push(ev.unitId, ev.text, ev.teamColor);
-          // the bubble of an off-screen ball can end up behind the HUD, so say it up top too
-          if (ev.phrase) {
-            const speaker = view?.units.find((u) => u.id === ev.unitId);
-            const team = speaker && view?.teams[speaker.teamIndex];
-            if (team) matchHud.showSiegeToast(`${team.name}: ${ev.text}`);
-          }
-          break;
-        }
-        default:
-          break;
-      }
-    }
-
-    if (fortTerrainDirty && view) {
-      diorama.mesher.syncDirtyChunks(view.grid);
-    }
-  };
-
-  // Ghosts spawned under the sea would never visibly clear it
-  const surfacePos = (pos: { x: number; y: number; z: number }, waterLevel: number) => ({
-    x: pos.x,
-    y: Math.max(pos.y, waterLevel),
-    z: pos.z,
-  });
-
-  const updateDeathsAndGraves = (view: MatchView, dt: number): void => {
-    const viewer = view.getViewerTeamIndex();
-    let fireworks = false;
-    for (const [unitId, anim] of deathAnims) {
-      anim.t += dt;
-      // A ball off the map is gone at once, so its fireworks don't wait for the X eyes
-      if (anim.poofed || (!anim.drowned && anim.t < DEATH_EYES_SECONDS)) continue;
-      anim.poofed = true;
-      const unit = view.units.find((u) => u.id === unitId);
-      const palette = unit ? getFlagPalette(unit.nationId) : [];
-      const teamColor = (unit && view.teams[unit.teamIndex]?.color) || '#ffffff';
-      const colors = palette.length > 0 ? palette : [teamColor, '#ffffff'];
-      if (anim.drowned) {
-        const pos = surfacePos(anim.pos, view.waterLevel);
-        effects.spawnFireworksVfx(pos, colors);
-        effects.spawnGhostVfx(pos);
-        fireworks = true;
-        continue;
-      }
-      effects.spawnDeathPoofVfx(anim.pos, colors);
-      sound.playDeathPoof();
-      const look = unit && graveLook(view.config.teams[unit.teamIndex], unit.nationId);
-      if (!graveField.add(unitId, anim.pos, view.grid, view.waterLevel, true, look, anim.viewer)) {
-        effects.spawnGhostVfx(surfacePos(anim.pos, view.waterLevel));
-      }
-    }
-
-    if (fireworks) sound.playFireworks(FIREWORK_DELAYS); // once, however many balls the sea took this frame
-
-    // Deaths the viewer never saw (e.g. in fog) get a quiet grave once their spot is visible
-    for (const unit of view.units) {
-      if (
-        !unit.alive &&
-        !deathAnims.has(unit.id) &&
-        !graveField.has(unit.id) &&
-        (viewer === null || view.fog.isPointVisible(viewer, unit.pos))
-      ) {
-        const look = graveLook(view.config.teams[unit.teamIndex], unit.nationId);
-        graveField.add(unit.id, unit.pos, view.grid, view.waterLevel, false, look, viewer);
-        // Handled once, so a grave knocked away and sunk does not pop back at the death spot
-        deathAnims.set(unit.id, { t: DEATH_EYES_SECONDS, drowned: false, poofed: true, pos: { ...unit.pos }, viewer });
-      }
-    }
-
-    graveField.syncVisibility(viewer, (p) => view.fog.isPointVisible(viewer, p));
-
-    for (const { pos } of graveField.update(dt, view.grid, view.waterLevel).landed) {
-      effects.spawnGhostVfx(pos);
-      sound.playGraveThud();
-      hybridCamera.addShake(0.15);
-    }
-  };
-
   /** A match started from the Level Editor, whose map is still open behind it. */
   const inTestMatch = (): boolean =>
     returnToEditorAfterMatch && editorSession !== null && session !== null && session.mode !== 'online';
@@ -1744,7 +1312,7 @@ function bootstrap(): void {
       );
     endOverlay.showPause(sound.getVolume(), sound.isMuted(), isCustomMap, {
       isOnline,
-      shotGhost: shotGhostOn,
+      shotGhost: app.matchScene.shotGhostOn,
       testMatch: inTestMatch(),
     });
   };
@@ -1870,7 +1438,7 @@ function bootstrap(): void {
     editorSession?.commitStroke();
     leaveEditorVisuals();
     sound.updateChargeHum(false, 0);
-    disposeUnitVisuals();
+    app.matchScene.clear();
     effects.clear();
     fortRenderer.clear();
     speechBubbles.clear();
@@ -1909,7 +1477,7 @@ function bootstrap(): void {
 
   const returnToOnlineLobby = (room: RoomStatePayload): void => {
     sound.updateChargeHum(false, 0);
-    disposeUnitVisuals();
+    app.matchScene.clear();
     effects.clear();
     fortRenderer.clear();
     speechBubbles.clear();
@@ -1972,7 +1540,7 @@ function bootstrap(): void {
     }
     cancelSilentAutoRejoin();
     sound.updateChargeHum(false, 0);
-    disposeUnitVisuals();
+    app.matchScene.clear();
     effects.clear();
     fortRenderer.clear();
     speechBubbles.clear();
@@ -2124,7 +1692,7 @@ function bootstrap(): void {
     const view = activeSession.view;
 
     sound.updateChargeHum(false, 0);
-    disposeUnitVisuals();
+    app.matchScene.clear();
     effects.clear();
     fortRenderer.clear();
     speechBubbles.clear();
@@ -2149,11 +1717,11 @@ function bootstrap(): void {
     // Drain initial turn-start event cleanly
     const initialEvents = activeSession.drainEvents?.() ?? [];
     if (initialEvents.length > 0) {
-      processSimEvents(initialEvents);
+      app.matchScene.handleEvents(initialEvents);
     }
 
     const viewerTeam = view.getViewerTeamIndex();
-    lastViewerTeamIndex = viewerTeam;
+    app.matchScene.noteViewerTeam(viewerTeam);
     diorama.fogTexture.setEnabled(viewerTeam !== null);
     diorama.fogTexture.setTerrainOutline(view.forts === null);
     diorama.fogTexture.resetImmediate(viewerTeam !== null ? view.fog.getGrid(viewerTeam) : null);
@@ -2180,7 +1748,7 @@ function bootstrap(): void {
     }
 
     diorama.setWaterLevel(view.waterLevel, true);
-    syncAllUnitVisuals(elapsedTime, 1.0, false, viewerTeam);
+    app.matchScene.syncUnits(elapsedTime, 1.0, false, viewerTeam);
     effects.syncEntities(view, elapsedTime, false, viewerTeam);
     fortRenderer.sync(view, elapsedTime, viewerTeam, null);
     shotGhost.reset();
@@ -2428,7 +1996,7 @@ function bootstrap(): void {
     editorSession?.commitStroke();
     leaveEditorVisuals();
     sound.updateChargeHum(false, 0);
-    disposeUnitVisuals();
+    app.matchScene.clear();
     effects.clear();
     fortRenderer.clear();
     speechBubbles.clear();
@@ -2527,7 +2095,7 @@ function bootstrap(): void {
       diorama.mesher.syncDirtyChunks(onlineRemoteView.grid);
       const drained = onlineRemoteView.drainEvents();
       if (drained.length > 0) {
-        processSimEvents(drained);
+        app.matchScene.handleEvents(drained);
       }
       app.placement.forceTabletopIfNeeded(onlineRemoteView);
       // Only server messages reach a hidden tab: the frame loop stops there.
@@ -3500,8 +3068,7 @@ function bootstrap(): void {
       rememberAudio();
     },
     onShotGhostToggle: () => {
-      shotGhostOn = !shotGhostOn;
-      saveShotGhost(shotGhostOn);
+      app.matchScene.setShotGhost(!app.matchScene.shotGhostOn);
     },
   }));
 
@@ -4300,7 +3867,7 @@ function bootstrap(): void {
             }
             wasCpuThinking = nowThinking;
 
-            processSimEvents(events);
+            app.matchScene.handleEvents(events);
 
             if (activeSession.view.phase === 'MATCH_OVER') {
               break;
@@ -4324,125 +3891,12 @@ function bootstrap(): void {
           playerControls.drop(view);
         }
         const events = activeSession.step(frameDt, humanInput);
-        processSimEvents(events);
+        app.matchScene.handleEvents(events);
       }
 
       playerControls.perFrame(activeSession.view, frameDt);
 
-      // Incremental dirty chunk meshing after explosions
-      diorama.mesher.syncDirtyChunks(view.grid);
-
-      // Continuous charge hum audio
-      const humActive =
-        !paused && !endOverlay.isOpen() && view.phase === 'ACTING' && view.isCharging;
-      sound.updateChargeHum(humActive, view.chargeRatio);
-
-      // Water level, Fog of War GPU texture & hybrid camera update
-      diorama.setWaterLevel(view.waterLevel);
-      const viewerTeam = view.getViewerTeamIndex();
-      const fogGrid = viewerTeam !== null ? view.fog.getGrid(viewerTeam) : null;
-      if (viewerTeam !== lastViewerTeamIndex) {
-        lastViewerTeamIndex = viewerTeam;
-        diorama.fogTexture.setEnabled(viewerTeam !== null);
-        diorama.fogTexture.resetImmediate(fogGrid);
-      } else {
-        diorama.fogTexture.setEnabled(viewerTeam !== null);
-        diorama.fogTexture.update(fogGrid, frameDt);
-      }
-
-      // First person sees too little to pick a target (homing, falcon): pick it from above
-      if (hybridCamera.mode === 'fps' && playerControls.isTargetNeeded()) hybridCamera.setMode('tabletop');
-      if (!playerControls.canFreeLook()) playerControls.setFreeLook(false);
-      hybridCamera.setFreeTarget(playerControls.isAwaitingPick());
-      if (hybridCamera.mode === 'side') {
-        hybridCamera.setSideInset(matchHud.leftPanelShare());
-        // the rope's anchor while hanging, else the hold the ring marks
-        const hung = playerControls.isHanging(view) && view.activeTool?.kind === 'rope' ? view.activeTool.pivots[0] : null;
-        hybridCamera.setRopePoint(hung ?? ropeRingHold(view)?.point ?? null);
-      }
-      const { activeUnitOpacity, hideActiveIndicators, fpsActive } = hybridCamera.update(
-        diorama.camera,
-        view,
-        view.grid,
-        frameDt,
-      );
-
-      // Strict Tabletop-only Roof-Cutaway (MUST be false in FPS, Behind-the-Ball, and Setup)
-      const active = view.getActiveUnit();
-      const cutawayAllowed =
-        hybridCamera.mode === 'tabletop' &&
-        !fpsActive &&
-        active !== null &&
-        active.alive &&
-        view.fog.isUnitVisibleToTeam(viewerTeam, active) &&
-        (hasRoofOverhead(view.grid, active.pos) || hybridCamera.sightBlocked);
-      diorama.fogTexture.setCutaway(cutawayAllowed, active?.pos);
-
-      // Sync countryball meshes, nameplates, projectiles, mines, crates, aim arrow & VFX
-      syncAllUnitVisuals(elapsedTime, activeUnitOpacity, hideActiveIndicators, viewerTeam);
-      effects.syncEntities(view, elapsedTime, fpsActive, viewerTeam, hybridCamera.aimScale);
-
-      app.placement.drawPreviews(view, viewerTeam);
-
-      const freezeVisuals = paused && activeSession.mode === 'local';
-      effects.update(freezeVisuals ? 0 : frameDt);
-      shotGhost.update(view, shotGhostOn);
-      fortRenderer.update(freezeVisuals ? 0 : frameDt);
-      updateDeathsAndGraves(view, freezeVisuals ? 0 : frameDt);
-
-      // Live FPS Sniper target distance raycast (up to 105 voxels)
-      let fpsTargetDistance: number | null = null;
-      if (fpsActive && view.selectedWeapon === 'sniper' && active && active.alive) {
-        const eyeOrigin: Vec3 = {
-          x: active.pos.x,
-          y: active.pos.y + FPS_EYE_OFFSET_Y,
-          z: active.pos.z,
-        };
-        const aimDir = getAimDirection(active.aimYaw, active.aimPitch);
-        const voxelHit = raycastVoxels(view.grid, eyeOrigin, aimDir, SNIPER_RANGE_MAX_DIST);
-        const visibleUnits = view.units.filter(
-          (u) => u.alive && view.fog.isUnitVisibleToTeam(viewerTeam, u),
-        );
-        const maxUnitDist = voxelHit.hit ? voxelHit.distance : SNIPER_RANGE_MAX_DIST;
-        const unitHit = raycastUnits(visibleUnits, eyeOrigin, aimDir, maxUnitDist, active.id);
-        if (unitHit !== null) {
-          fpsTargetDistance = unitHit.distance;
-        } else if (voxelHit.hit) {
-          fpsTargetDistance = voxelHit.distance;
-        }
-      }
-
-      // HUD & screen-projected speech bubbles
-      matchHud.setViewYaw(hybridCamera.getCameraYaw());
-      matchHud.update(
-        view,
-        hybridCamera.mode,
-        sound.isMuted(),
-        fpsActive,
-        fpsTargetDistance,
-        app.placement.getCurrentBridgeShape(),
-        getCurrentNetStatus(),
-        hybridCamera.freeLook,
-        hybridCamera.scopeZoom,
-      );
-      const viewW = diorama.canvas.clientWidth || window.innerWidth || 1;
-      const viewH = diorama.canvas.clientHeight || window.innerHeight || 1;
-      const radarScan = visibleRadarScan(view, viewerTeam);
-      radarOverlay.update(
-        radarScan,
-        diorama.camera,
-        viewW,
-        viewH,
-        radarScan && radarScan.pings.length > 0 ? matchHud.panelRects() : [],
-      );
-      speechBubbles.update(
-        freezeVisuals ? 0 : frameDt,
-        view.units,
-        diorama.camera,
-        viewW,
-        viewH,
-        (u) => view.fog.isUnitVisibleToTeam(viewerTeam, u),
-      );
+      app.matchScene.draw(view, frameDt, paused && activeSession.mode === 'local');
 
       // Match over modal trigger
       if (view.phase === 'MATCH_OVER' && !matchOverShown) {

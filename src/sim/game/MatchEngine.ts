@@ -23,8 +23,7 @@ import { DEFAULT_FOG_VISION_RADIUS, FogOfWar } from './FogOfWar';
 import { FortSystem } from './FortSystem';
 import { type Leap } from './Leap';
 import { HazardSystem, type HazardStepCallbacks } from './HazardSystem';
-import { scanRadar } from './Radar';
-import { isShoes, isSubmerged, shoeTurns } from '../physics/Shoes';
+import { isSubmerged } from '../physics/Shoes';
 import { ballNames, pickQuip, resolveNation } from './Roster';
 import { snapYawToPlane, STRIP_SEA_MARGIN } from '../voxel/StripPlane';
 import {
@@ -64,7 +63,6 @@ import {
   type RadarScan,
   type QuipCategory,
   type ResolvedCountryMap,
-  type ShoeId,
   type SimEvent,
   type TeamState,
   type TurnPhase,
@@ -109,45 +107,27 @@ import {
 import {
   executeTeleport,
   fireAirstrike,
-  fireFalloutSurge,
   fireNapalmStrike,
   fireSuperStrike,
-  launchDisaster,
   placeSteelBridge,
   validateTeleportTarget,
 } from './engine/Strikes';
-import { BLOWTORCH_CARVE_STEP, BLOWTORCH_DURATION, DRILL_CARVE_STEP, DRILL_DURATION, stepBlowtorch, stepDrill } from './engine/DigTools';
-import {
-  JETPACK_MAX_FUEL,
-  bouncePogo,
-  deployParachute,
-  endRope,
-  fireRope,
-  stepCritterControl,
-  stepJetpack,
-  stepParachute,
-  stepPogo,
-  stepRopeTool,
-} from './engine/MoveTools';
-import { dropDynamite, dropMine, performBattleAxe, performPoke, performUppercut, swingBat } from './engine/Melee';
-import { SMG_SHOT_COUNT, fireShotgun, fireSniper, stepSmg } from './engine/Guns';
+import { deployParachute, endRope } from './engine/MoveTools';
+import { CHARGE_DURATION, CHARGE_REPORT_WINDOW_SECONDS, handleActingWeaponInput, stepActiveTool } from './engine/WeaponInput';
 import { clamp, wrapAngle, getAimDirection, distance3 } from '../core/math';
 export { getAimDirection };
 export { SMG_RECOIL_PITCH } from './engine/Guns';
 export { AIM_ORIGIN_HEIGHT, DEFAULT_SAFETY_FUSE, HOMING_CLIMB_SECONDS, MUZZLE_OFFSET } from './engine/Projectiles';
+export { CHARGE_DURATION, CHARGE_REPORT_WINDOW_SECONDS };
 export { CRATE_WEAPON_POOL, CRATE_WEAPON_POOL_NO_FOG } from './engine/Items';
 
 const TURN_INTRO_DURATION = 1.2;
 const TURN_END_DURATION = 1.2;
-export const CHARGE_DURATION = 1.1;
-/** Online: a client-reported release charge counts only within this much hold time of the server's. */
-export const CHARGE_REPORT_WINDOW_SECONDS = 0.08;
 const CRATE_DROP_TIMEOUT = 2.5;
 const MAX_CRATES = 4;
 const RESOLVING_SAFETY_TIMEOUT = 15.0;
 const SUDDEN_DEATH_WATER_STEP = 2.5;
 const MAX_WIND_STRENGTH = 10.0;
-
 const PARACHUTE_AUTO_DEPLOY_VY = -2.5;
 
 /**
@@ -1838,7 +1818,7 @@ export class MatchEngine implements MatchView {
 
     if (this.activeTool !== null) {
       this.leap = null;
-      this.stepActiveTool(active, input, dt);
+      stepActiveTool(this, active, input, dt);
       return;
     }
 
@@ -1902,449 +1882,7 @@ export class MatchEngine implements MatchView {
     }
 
     // Weapon charging & firing
-    this.handleActingWeaponInput(active, input, dt);
-  }
-
-  private putOnShoes(active: UnitState, team: TeamState, kind: ShoeId): void {
-    if (active.shoes?.kind === kind) return;
-    team.ammo[kind]--; // Infinity stays Infinity
-    active.shoes = { kind, turns: shoeTurns(kind) };
-    this.unitCommitted = true;
-    this.events.push({ type: 'WEAPON_FIRED', unitId: active.id, weaponId: kind, pos: { ...active.pos } });
-    this.events.push({ type: 'BUFF_ACTIVATED', kind: 'shoes', unitId: active.id, teamIndex: this.activeTeamIndex, pos: { ...active.pos } });
-    this.chargeSuppressed = true;
-    this.selectPostFreeActionWeapon(team);
-  }
-
-  private handleActingWeaponInput(active: UnitState, input: PlayerInput, dt: number): void {
-    const team = this.teams[this.activeTeamIndex];
-    if (!team) return;
-
-    if (this.weaponsBlocked()) {
-      this.cancelCharge();
-      return;
-    }
-
-    const weaponId = this.selectedWeapon;
-    const def = WEAPONS[weaponId];
-    const shotgunPaidBurstContinuation =
-      weaponId === 'shotgun' &&
-      this.shotgunShotsLeft < WEAPONS.shotgun.shotsPerTurn &&
-      this.shotgunShotsLeft > 0;
-    if (team.ammo[weaponId] <= 0 && !shotgunPaidBurstContinuation) return;
-
-    const firePressed = input.fireHeld && !this.prevFireHeld;
-
-    // Under water a ball just lets a Depth Charge go; a throw it was charging as it fell in is off.
-    const dropping = weaponId === 'depth_charge' && this.isActiveUnderWater();
-    if (dropping) this.cancelCharge();
-    if (def.chargeable && !dropping) {
-      if (input.fireHeld && !this.chargeSuppressed) {
-        this.isCharging = true;
-        this.chargeRatio = Math.min(1, this.chargeRatio + dt / CHARGE_DURATION);
-      } else if (this.isCharging && !input.fireHeld) {
-        const reported = input.releaseCharge;
-        // Window is in seconds of hold time, so scale the ratio gap by the charge duration.
-        if (
-          reported !== undefined &&
-          Math.abs(reported - this.chargeRatio) * CHARGE_DURATION <= CHARGE_REPORT_WINDOW_SECONDS
-        ) {
-          this.chargeRatio = reported;
-        }
-        releaseChargedWeapon(this, active);
-      }
-      return;
-    }
-
-    if (!firePressed) return;
-    if (isShoes(weaponId)) {
-      this.putOnShoes(active, team, weaponId);
-      return;
-    }
-
-    switch (weaponId) {
-      case 'shotgun':
-        fireShotgun(this, active, team);
-        break;
-      case 'dynamite':
-        dropDynamite(this, active, team);
-        break;
-      case 'mine':
-        dropMine(this, active, team);
-        break;
-      case 'bat':
-        swingBat(this, active);
-        break;
-      case 'uppercut':
-        performUppercut(this, active, team);
-        break;
-      case 'poke':
-        performPoke(this, active);
-        break;
-      case 'battle_axe':
-        performBattleAxe(this, active, team);
-        break;
-      case 'smg':
-        if (Number.isFinite(team.ammo.smg)) {
-          team.ammo.smg--;
-        }
-        this.activeTool = {
-          kind: 'smg',
-          shotsRemaining: SMG_SHOT_COUNT,
-          shotCooldown: 0,
-          shotsFired: 0,
-        };
-        this.stats.shotsFired++;
-        this.events.push({
-          type: 'WEAPON_FIRED',
-          unitId: active.id,
-          weaponId: 'smg',
-          pos: { ...active.pos },
-        });
-        this.emitQuip(active, 'fire');
-        break;
-      case 'blowtorch':
-        if (Number.isFinite(team.ammo.blowtorch)) {
-          team.ammo.blowtorch--;
-        }
-        active.aimPitch = clamp(active.aimPitch, BLOWTORCH_PITCH_MIN, BLOWTORCH_PITCH_MAX);
-        this.torchCutting = true;
-        this.activeTool = {
-          kind: 'blowtorch',
-          timeLeft: BLOWTORCH_DURATION,
-          maxTime: BLOWTORCH_DURATION,
-          distSinceCarve: BLOWTORCH_CARVE_STEP,
-          burnCooldowns: {},
-        };
-        this.stats.shotsFired++;
-        this.events.push({
-          type: 'WEAPON_FIRED',
-          unitId: active.id,
-          weaponId: 'blowtorch',
-          pos: { ...active.pos },
-        });
-        this.emitQuip(active, 'fire');
-        break;
-      case 'drill':
-        if (Number.isFinite(team.ammo.drill)) {
-          team.ammo.drill--;
-        }
-        this.activeTool = {
-          kind: 'drill',
-          timeLeft: DRILL_DURATION,
-          maxTime: DRILL_DURATION,
-          distSinceCarve: DRILL_CARVE_STEP,
-        };
-        this.stats.shotsFired++;
-        this.events.push({
-          type: 'WEAPON_FIRED',
-          unitId: active.id,
-          weaponId: 'drill',
-          pos: { ...active.pos },
-        });
-        this.emitQuip(active, 'fire');
-        break;
-      case 'jetpack':
-        if (this.jetpackUsedThisTurn) break;
-        if (Number.isFinite(team.ammo.jetpack)) {
-          team.ammo.jetpack--;
-        }
-        this.jetpackUsedThisTurn = true;
-        this.activeTool = {
-          kind: 'jetpack',
-          fuel: JETPACK_MAX_FUEL,
-          maxFuel: JETPACK_MAX_FUEL,
-          thrusting: true,
-        };
-        this.events.push({
-          type: 'WEAPON_FIRED',
-          unitId: active.id,
-          weaponId: 'jetpack',
-          pos: { ...active.pos },
-        });
-        break;
-      case 'pogo':
-        if (this.pogoUsedThisTurn) break;
-        if (Number.isFinite(team.ammo.pogo)) team.ammo.pogo--;
-        this.pogoUsedThisTurn = true;
-        this.activeTool = { kind: 'pogo', bounce: 0, topY: active.pos.y };
-        this.events.push({ type: 'WEAPON_FIRED', unitId: active.id, weaponId: 'pogo', pos: { ...active.pos } });
-        if (active.grounded) bouncePogo(this, active, this.activeTool, 0);
-        break;
-      case 'rope':
-        fireRope(this, active);
-        break;
-      case 'teleport':
-        // Fired explicitly via executeTeleport(hitPoint, hitNormal)
-        break;
-      case 'girder':
-        // Fired explicitly via placeSteelBridge(hitPoint, yaw, shape)
-        break;
-      case 'parachute':
-        if (this.parachuteUsedThisTurn || team.ammo.parachute <= 0) break;
-        if (!active.grounded) {
-          deployParachute(this, active, team);
-        } else {
-          this.parachuteArmed = !this.parachuteArmed;
-        }
-        break;
-      case 'freeze':
-        if (Number.isFinite(team.ammo.freeze)) {
-          team.ammo.freeze--;
-        }
-        for (const u of this.units) {
-          if (u.alive && u.teamIndex === this.activeTeamIndex) {
-            u.frozen = true;
-          }
-        }
-        this.unitCommitted = true;
-        this.events.push({
-          type: 'WEAPON_FIRED',
-          unitId: active.id,
-          weaponId: 'freeze',
-          pos: { ...active.pos },
-        });
-        this.events.push({
-          type: 'BUFF_ACTIVATED',
-          kind: 'freeze',
-          unitId: active.id,
-          teamIndex: this.activeTeamIndex,
-          pos: { ...active.pos },
-        });
-        this.emitQuip(active, 'fire');
-        this.endTurnIdle(active);
-        break;
-      case 'low_gravity':
-        if (this.lowGravityUsedThisTurn) break;
-        if (Number.isFinite(team.ammo.low_gravity)) {
-          team.ammo.low_gravity--;
-        }
-        this.lowGravityActive = true;
-        this.lowGravityUsedThisTurn = true;
-        this.unitCommitted = true;
-        this.events.push({
-          type: 'WEAPON_FIRED',
-          unitId: active.id,
-          weaponId: 'low_gravity',
-          pos: { ...active.pos },
-        });
-        this.events.push({
-          type: 'BUFF_ACTIVATED',
-          kind: 'low_gravity',
-          unitId: active.id,
-          teamIndex: this.activeTeamIndex,
-          pos: { ...active.pos },
-        });
-        this.chargeSuppressed = true;
-        this.selectPostFreeActionWeapon(team);
-        break;
-      case 'double_damage':
-        if (this.doubleDamageUsedThisTurn) break;
-        if (Number.isFinite(team.ammo.double_damage)) {
-          team.ammo.double_damage--;
-        }
-        this.damageMultiplier = 2;
-        this.doubleDamageUsedThisTurn = true;
-        this.unitCommitted = true;
-        this.events.push({
-          type: 'WEAPON_FIRED',
-          unitId: active.id,
-          weaponId: 'double_damage',
-          pos: { ...active.pos },
-        });
-        this.events.push({
-          type: 'BUFF_ACTIVATED',
-          kind: 'double_damage',
-          unitId: active.id,
-          teamIndex: this.activeTeamIndex,
-          pos: { ...active.pos },
-        });
-        this.chargeSuppressed = true;
-        this.selectPostFreeActionWeapon(team);
-        break;
-      case 'radar':
-        if (this.radarScan) break;
-        this.radarScan = scanRadar(active.pos, active.teamIndex, this.units, this.fog, this.rng);
-        // owner 2A: an empty scan keeps the charge
-        if (this.radarScan.pings.length > 0 && Number.isFinite(team.ammo.radar)) {
-          team.ammo.radar--;
-        }
-        this.unitCommitted = true;
-        this.events.push({
-          type: 'WEAPON_FIRED',
-          unitId: active.id,
-          weaponId: 'radar',
-          pos: { ...active.pos },
-        });
-        this.events.push({
-          type: 'BUFF_ACTIVATED',
-          kind: 'radar',
-          unitId: active.id,
-          teamIndex: this.activeTeamIndex,
-          pos: { ...active.pos },
-        });
-        this.chargeSuppressed = true;
-        this.selectPostFreeActionWeapon(team);
-        break;
-      case 'airstrike':
-        // Fired explicitly via fireAirstrike(target, sweepYaw)
-        break;
-      case 'napalm_strike':
-        // Fired explicitly via fireNapalmStrike(target, sweepYaw)
-        break;
-      case 'bazooka':
-      case 'mortar':
-      case 'homing':
-      case 'grenade':
-      case 'cluster':
-      case 'banana':
-      case 'holy_grenade':
-      case 'poland_rocket':
-      case 'molotov':
-      case 'mustard_gas':
-      case 'sticky_clay':
-        // Handled in chargeable branch above
-        break;
-      case 'torpedo':
-      case 'depth_charge':
-        releaseChargedWeapon(this, active);
-        break;
-      case 'sniper':
-        fireSniper(this, active, team);
-        break;
-      case 'ram':
-      case 'hussar': {
-        if (Number.isFinite(team.ammo[weaponId])) {
-          team.ammo[weaponId]--;
-        }
-        const critter = this.critters.spawnCritter(weaponId, active, this.grid, active.aimYaw);
-        this.activeTool = {
-          kind: 'critter_control',
-          critterId: critter.id,
-          critterKind: weaponId,
-        };
-        this.stats.shotsFired++;
-        this.events.push({
-          type: 'WEAPON_FIRED',
-          unitId: active.id,
-          weaponId,
-          pos: { ...active.pos },
-        });
-        this.events.push({
-          type: 'CRITTER_LAUNCH',
-          kind: weaponId,
-          pos: { ...critter.pos },
-        });
-        this.emitQuip(active, 'fire');
-        this.updateFog(0);
-        break;
-      }
-      case 'babushka':
-      case 'bison': {
-        if (Number.isFinite(team.ammo[weaponId])) {
-          team.ammo[weaponId]--;
-        }
-        const critter = this.critters.spawnCritter(weaponId, active, this.grid, active.aimYaw);
-        this.stats.shotsFired++;
-        this.events.push({
-          type: 'WEAPON_FIRED',
-          unitId: active.id,
-          weaponId,
-          pos: { ...active.pos },
-        });
-        this.events.push({
-          type: 'CRITTER_LAUNCH',
-          kind: weaponId,
-          pos: { ...critter.pos },
-        });
-        this.emitQuip(active, 'fire');
-        this.enterResolving();
-        break;
-      }
-      case 'falcon': {
-        if (this.homingTarget === null) {
-          return;
-        }
-        if (Number.isFinite(team.ammo.falcon)) {
-          team.ammo.falcon--;
-        }
-        const lockedTarget = { ...this.homingTarget };
-        this.homingTarget = null;
-        const critter = this.critters.spawnCritter(
-          'falcon',
-          active,
-          this.grid,
-          active.aimYaw,
-          lockedTarget,
-        );
-        this.stats.shotsFired++;
-        this.events.push({
-          type: 'WEAPON_FIRED',
-          unitId: active.id,
-          weaponId: 'falcon',
-          pos: { ...active.pos },
-        });
-        this.events.push({
-          type: 'CRITTER_LAUNCH',
-          kind: 'falcon',
-          pos: { ...critter.pos },
-        });
-        this.emitQuip(active, 'fire');
-        this.enterResolving();
-        break;
-      }
-      case 'earthquake':
-      case 'meteor_barrage':
-        if (Number.isFinite(team.ammo[weaponId])) {
-          team.ammo[weaponId]--;
-        }
-        launchDisaster(this, weaponId, active, {
-          x: this.grid.sizeX / 2,
-          y: this.waterLevel,
-          z: this.grid.sizeZ / 2,
-        });
-        break;
-      case 'nuke':
-        fireFalloutSurge(this, active, team);
-        break;
-      case 'obelisk':
-      case 'orbital_laser':
-      case 'bomb_500kg':
-        // Fired explicitly via fireSuperStrike(target)
-        break;
-    }
-  }
-
-  private stepActiveTool(active: UnitState, input: PlayerInput, dt: number): void {
-    const tool = this.activeTool;
-    if (!tool) return;
-
-    switch (tool.kind) {
-      case 'blowtorch':
-        stepBlowtorch(this, active, tool, input, dt);
-        break;
-      case 'drill':
-        stepDrill(this, active, tool, input, dt);
-        break;
-      case 'jetpack':
-        stepJetpack(this, active, tool, input, dt);
-        break;
-      case 'smg':
-        stepSmg(this, active, tool, input, dt);
-        break;
-      case 'critter_control':
-        stepCritterControl(this, active, tool, input, dt);
-        break;
-      case 'parachute':
-        stepParachute(this, active, input, dt);
-        break;
-      case 'pogo':
-        stepPogo(this, active, tool, input, dt);
-        break;
-      case 'rope':
-        stepRopeTool(this, active, tool, input, dt);
-        break;
-    }
+    handleActingWeaponInput(this, active, input, dt);
   }
 
   private stepRetreat(input: PlayerInput, dt: number): void {

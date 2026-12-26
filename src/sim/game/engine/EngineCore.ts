@@ -76,4 +76,10 @@ export type EngineCore = Pick<
   | 'critters'
   | 'critterCallbacks'
   | 'stepCritters'
+  | 'cancelCharge'
+  | 'jetpackUsedThisTurn'
+  | 'pogoUsedThisTurn'
+  | 'lowGravityUsedThisTurn'
+  | 'doubleDamageUsedThisTurn'
+  | 'radarScan'
 >;

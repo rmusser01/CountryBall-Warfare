@@ -59,6 +59,7 @@ import { MAX_PLAYER_NAME_LEN, MAX_TEAM_NAME_LEN, sanitizeDisplayName } from './D
 import { LIBRARY_ID_RE } from './LibraryApi';
 import { cleanMedia } from './TeamLibraryFormat';
 import { POGO_HEIGHTS } from '../sim/game/Pogo';
+import { isShoes } from '../sim/game/Shoes';
 import { ROPE_LATCHES, WEAPONS } from '../sim/game/Weapons';
 import { ROPE_MAX_PIVOTS } from '../sim/physics/RopePhysics';
 import { MAX_SKIPS } from '../sim/physics/PhysicsStepper';
@@ -1466,6 +1467,11 @@ function validateUnitState(raw: unknown): raw is UnitState {
     isFiniteNumber(raw.sleepTimer) &&
     isFiniteNumber(raw.fallStartY) &&
     (raw.moveState === undefined || raw.moveState === 'normal' || raw.moveState === 'knocked') &&
+    (raw.shoes === undefined ||
+      (isRecord(raw.shoes) &&
+        isWeaponId(raw.shoes.kind) &&
+        isShoes(raw.shoes.kind) &&
+        isIntInRange(raw.shoes.turns, 1, 9))) &&
     (raw.lastShotPower === undefined ||
       (isFiniteNumber(raw.lastShotPower) && raw.lastShotPower >= 0 && raw.lastShotPower <= 1)) &&
     typeof raw.eyeState === 'string' &&

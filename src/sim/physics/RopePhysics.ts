@@ -1,5 +1,6 @@
 import { holdOnPlane, planarDir } from '../game/StripPlane';
-import { isUnderWaterline, UNIT_COLLISION_RADIUS, type UnitState, type Vec3 } from '../game/Types';
+import { drowns } from '../game/Shoes';
+import { UNIT_COLLISION_RADIUS, type UnitState, type Vec3 } from '../game/Types';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
 import {
   GRAVITY,
@@ -386,5 +387,5 @@ export function stepRope(
   unit.fallStartY = pos.y;
   unit.settled = false;
   unit.grounded = ballOverlaps(grid, pos.x, pos.y - GROUND_PROBE_DIST, pos.z);
-  return { drowned: isUnderWaterline(pos, waterLevel) || isOutOfBoard(pos, grid), standing };
+  return { drowned: drowns(unit, waterLevel) || isOutOfBoard(pos, grid), standing };
 }

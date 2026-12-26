@@ -27,6 +27,7 @@ import { bounceSpeed, landsOn, nextBounce, POGO_STEER_RATE, STOMP_LIFT, stompDam
 import { backflip, climbLeap, held, ignoresKeys, startLeap, startLongJump, steerLeap, type Leap } from './Leap';
 import { GAS_CLOUD_RADIUS, HazardSystem, type HazardStepCallbacks } from './HazardSystem';
 import { scanRadar } from './Radar';
+import { drowns, isShoes, isSubmerged, SHOE_TURNS, SHOES, wears } from './Shoes';
 import { ballNames, pickQuip, resolveNation } from './Roster';
 import { attachRope, findRopeHold, ledgeAbove, stepRope } from '../physics/RopePhysics';
 import { holdOnPlane, planarDir, snapYawToPlane } from './StripPlane';
@@ -39,7 +40,6 @@ import {
   getBoardPreset,
   type StripStyleId,
   INITIAL_WATER_LEVEL,
-  isUnderWaterline,
   scaleBallSize,
   UNIT_COLLISION_RADIUS,
   UNIT_MAX_HP,
@@ -68,6 +68,7 @@ import {
   type RadarScan,
   type QuipCategory,
   type ResolvedCountryMap,
+  type ShoeId,
   type SimEvent,
   type TeamState,
   type TurnPhase,
@@ -232,6 +233,7 @@ export const CRATE_WEAPON_POOL: readonly WeaponId[] = [
   'low_gravity',
   'double_damage',
   'radar',
+  ...SHOES,
 ];
 
 /** Fog-off matches never roll radar, so existing seeds draw identical crates. */
@@ -507,6 +509,8 @@ export class MatchEngine implements MatchView {
   stripStyle: StripStyleId | null = null;
   private fortCollapseDepth = 0;
   private resolveIdleTimer = 0;
+  /** Whether the map started with ice on it: ice shoes are only given out where they do something. */
+  private hasIce = false;
 
   constructor(
     config: MatchConfig,
@@ -711,7 +715,9 @@ export class MatchEngine implements MatchView {
     if (this.gunGame) {
       for (const t of this.teams) Object.assign(t, { gunStep: 0, ammo: gunAmmo(0, t.ammo) });
     }
+    this.hasIce = this.grid.rawData().includes(VoxelMaterial.ICE);
     for (const t of this.teams) {
+      if (!this.hasIce) t.ammo.ice_shoes = 0;
       for (const [id, n] of ammoRules) t.ammo[id] = n === UNLIMITED ? Infinity : n;
     }
 
@@ -1083,6 +1089,7 @@ export class MatchEngine implements MatchView {
       settled: false,
       moveState: 'normal',
       eyeState: 'normal',
+      shoes: undefined,
       hurtTimer: 0,
       fallStartY: pos.y,
     });
@@ -1343,7 +1350,7 @@ export class MatchEngine implements MatchView {
   private endTurnIdle(active: UnitState | null): void {
     this.retreatTaken = true;
     this.turnSkippedThisTurn = true;
-    const moving = active?.alive && (!active.grounded || (!active.settled && isSlippery(this.grid, active.pos)));
+    const moving = active?.alive && (!active.grounded || (!active.settled && isSlippery(this.grid, active.pos, active.shoes)));
     if (moving) this.enterResolving();
     else this.enterTurnEnd();
   }
@@ -1363,6 +1370,7 @@ export class MatchEngine implements MatchView {
     this.damageMultiplier = 1;
     this.parachuteArmed = false;
     this.radarScan = null;
+    this.wearShoes();
 
     this.hazards.applyTurnEndPoisonTicks(this.units, (unit, damage, cloudCredit) => {
       const owner = cloudCredit?.ownerTeamIndex ?? -1;
@@ -1385,6 +1393,26 @@ export class MatchEngine implements MatchView {
         amount: damage,
       });
     });
+  }
+
+  /** The end of the ball's own turn: it must be ashore, and its shoes have a turn less in them. */
+  private wearShoes(): void {
+    const active = this.getActiveUnit();
+    if (!active?.alive || !active.shoes) return;
+    if (isSubmerged(active, this.waterLevel)) this.drownUnit(active);
+    else if (--active.shoes.turns <= 0) active.shoes = undefined;
+  }
+
+  /** What a weapon crate can hold in this match. */
+  private crateWeaponPool(): WeaponId[] {
+    const pool = this.config.fogOfWar ? CRATE_WEAPON_POOL : CRATE_WEAPON_POOL_NO_FOG;
+    return pool.filter((w) => w !== 'ice_shoes' || this.hasIce);
+  }
+
+  /** No weapons or gear under water: the one place every way to fire asks. */
+  private weaponsBlocked(): boolean {
+    const active = this.getActiveUnit();
+    return Boolean(active && isSubmerged(active, this.waterLevel));
   }
 
   private isWeaponSwitchLocked(): boolean {
@@ -1419,7 +1447,7 @@ export class MatchEngine implements MatchView {
     if (weapon === 'low_gravity' && this.lowGravityUsedThisTurn) return true;
     if (weapon === 'double_damage' && this.doubleDamageUsedThisTurn) return true;
     if (weapon === 'radar' && this.radarScan !== null) return true;
-    return false;
+    return this.getActiveUnit()?.shoes?.kind === weapon; // already on
   }
 
   /** The team's last weapon, unless the match rules have left it empty. */
@@ -1465,6 +1493,7 @@ export class MatchEngine implements MatchView {
       this.isCharging ||
       this.activeTool !== null ||
       this.stats.shotsFired !== this.shotsAtTurnStart ||
+      this.weaponsBlocked() || // a ball under water is this turn's problem, not one to skip past
       this.forts?.fortActionUsedThisTurn;
     if (!this.config.ballSelect || this.phase !== 'ACTING' || acted) return false;
 
@@ -1640,6 +1669,7 @@ export class MatchEngine implements MatchView {
       this.phase !== 'ACTING' ||
       this.selectedWeapon !== 'girder' ||
       this.activeTool !== null ||
+      this.weaponsBlocked() ||
       this.bridgeUsedThisTurn
     ) {
       return false;
@@ -1736,7 +1766,7 @@ export class MatchEngine implements MatchView {
   }
 
   executeTeleport(hitPoint: Vec3, hitNormal: Vec3): boolean {
-    if (this.phase !== 'ACTING' || this.selectedWeapon !== 'teleport' || this.activeTool !== null) {
+    if (this.phase !== 'ACTING' || this.selectedWeapon !== 'teleport' || this.activeTool !== null || this.weaponsBlocked()) {
       return false;
     }
     const active = this.getActiveUnit();
@@ -1771,7 +1801,7 @@ export class MatchEngine implements MatchView {
   }
 
   fireAirstrike(target: Vec3, sweepYaw: number): boolean {
-    if (this.phase !== 'ACTING' || this.activeTool !== null) return false;
+    if (this.phase !== 'ACTING' || this.activeTool !== null || this.weaponsBlocked()) return false;
     if (this.selectedWeapon !== 'airstrike') return false;
     if (
       !Number.isFinite(target.x) ||
@@ -1835,7 +1865,7 @@ export class MatchEngine implements MatchView {
   }
 
   fireNapalmStrike(target: Vec3, sweepYaw: number): boolean {
-    if (this.phase !== 'ACTING' || this.activeTool !== null) return false;
+    if (this.phase !== 'ACTING' || this.activeTool !== null || this.weaponsBlocked()) return false;
     if (this.selectedWeapon !== 'napalm_strike') return false;
     if (
       !Number.isFinite(target.x) ||
@@ -1903,7 +1933,7 @@ export class MatchEngine implements MatchView {
 
   /** Tabletop-click super strike (Marble Obelisk, Orbital Laser, 500KG Bomb). Unexplored targets are allowed. */
   fireSuperStrike(target: Vec3): boolean {
-    if (this.phase !== 'ACTING' || this.activeTool !== null) return false;
+    if (this.phase !== 'ACTING' || this.activeTool !== null || this.weaponsBlocked()) return false;
     const weapon = this.selectedWeapon;
     if (weapon !== 'obelisk' && weapon !== 'orbital_laser' && weapon !== 'bomb_500kg') return false;
     if (
@@ -1944,7 +1974,7 @@ export class MatchEngine implements MatchView {
     // Simultaneous drowning check across all alive units
     for (const unit of this.units) {
       if (!unit.alive) continue;
-      if (isUnderWaterline(unit.pos, this.waterLevel)) {
+      if (drowns(unit, this.waterLevel)) {
         this.drownUnit(unit);
       }
     }
@@ -2394,6 +2424,19 @@ export class MatchEngine implements MatchView {
       input = { ...input, jump: false, backflip: false, fireHeld: false };
     }
 
+    if (this.activeTool !== null && this.weaponsBlocked()) {
+      const { kind } = this.activeTool;
+      this.endRope(active);
+      this.detachJetpack();
+      this.detachParachute();
+      if (kind === 'blowtorch' || kind === 'drill') {
+        // It was this turn's attack.
+        this.activeTool = null;
+        this.enterRetreat(this.attackRetreatSeconds());
+        return;
+      }
+    }
+
     if (this.activeTool !== null) {
       this.leap = null;
       this.stepActiveTool(active, input, dt);
@@ -2449,6 +2492,7 @@ export class MatchEngine implements MatchView {
       this.parachuteArmed &&
       this.selectedWeapon === 'parachute' &&
       !this.parachuteUsedThisTurn &&
+      !this.weaponsBlocked() &&
       !active.grounded &&
       active.vel.y < PARACHUTE_AUTO_DEPLOY_VY &&
       team &&
@@ -2517,9 +2561,25 @@ export class MatchEngine implements MatchView {
     }
   }
 
+  private putOnShoes(active: UnitState, team: TeamState, kind: ShoeId): void {
+    if (active.shoes?.kind === kind) return;
+    team.ammo[kind]--; // Infinity stays Infinity
+    active.shoes = { kind, turns: SHOE_TURNS };
+    this.stats.shotsFired++; // like the other free actions, so Ball Select sees that the ball has acted
+    this.events.push({ type: 'WEAPON_FIRED', unitId: active.id, weaponId: kind, pos: { ...active.pos } });
+    this.events.push({ type: 'BUFF_ACTIVATED', kind: 'shoes', unitId: active.id, teamIndex: this.activeTeamIndex, pos: { ...active.pos } });
+    this.chargeSuppressed = true;
+    this.selectPostFreeActionWeapon(team);
+  }
+
   private handleActingWeaponInput(active: UnitState, input: PlayerInput, dt: number): void {
     const team = this.teams[this.activeTeamIndex];
     if (!team) return;
+
+    if (this.weaponsBlocked()) {
+      this.cancelCharge();
+      return;
+    }
 
     const weaponId = this.selectedWeapon;
     const def = WEAPONS[weaponId];
@@ -2550,6 +2610,10 @@ export class MatchEngine implements MatchView {
     }
 
     if (!firePressed) return;
+    if (isShoes(weaponId)) {
+      this.putOnShoes(active, team, weaponId);
+      return;
+    }
 
     switch (weaponId) {
       case 'shotgun':
@@ -3324,7 +3388,7 @@ export class MatchEngine implements MatchView {
     this.checkCratePickups();
     const mineTriggered = this.stepMines(dt, true);
 
-    if (active.alive && isUnderWaterline(active.pos, this.waterLevel)) {
+    if (active.alive && drowns(active, this.waterLevel)) {
       this.activeTool = null;
       this.drownUnit(active);
       this.enterResolving();
@@ -4786,7 +4850,7 @@ export class MatchEngine implements MatchView {
     let weaponId: WeaponId | undefined;
     if (!isHealth) {
       const superMode = this.config.superWeapons ?? 'crates';
-      const pool = this.config.fogOfWar ? CRATE_WEAPON_POOL : CRATE_WEAPON_POOL_NO_FOG;
+      const pool = this.crateWeaponPool();
       weaponId =
         superMode !== 'off' && this.rng() < SUPER_WEAPON_CRATE_CHANCE
           ? SUPER_WEAPONS[Math.floor(this.rng() * SUPER_WEAPONS.length)]
@@ -4894,6 +4958,17 @@ export class MatchEngine implements MatchView {
     }
     const result = this.stepAllUnits(move, jump, dt);
 
+    // Climbing shoes: a wall that takes most of a long jump's speed ends it, so the held key can climb.
+    const flying = this.leap?.long;
+    if (
+      flying &&
+      !flying.landed &&
+      wears(active, 'climbing_shoes') &&
+      Math.hypot(active.vel.x, active.vel.z) < 0.75 * flying.speed
+    ) {
+      this.leap = null;
+    }
+
     // After the step, which has just given an ordinary jump's speed.
     if (longVy !== null && !active.grounded) active.vel.y = longVy;
     // The hop onto a ledge ends where it lands: against a wall, what is left of its push would fling the ball off.
@@ -4932,6 +5007,7 @@ export class MatchEngine implements MatchView {
         this.waterLevel,
         dt,
         gravityScale,
+        isActive && this.activeTool === null,
       );
 
       if (res.jumped) {
@@ -4971,6 +5047,7 @@ export class MatchEngine implements MatchView {
     unit.hp = 0;
     unit.alive = false;
     unit.frozen = false;
+    unit.shoes = undefined;
     unit.settled = true;
     unit.moveState = 'normal';
     unit.grounded = false;

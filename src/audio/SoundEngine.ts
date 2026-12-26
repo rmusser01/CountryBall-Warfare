@@ -2115,7 +2115,7 @@ export class SoundEngine {
     }
   }
 
-  private playBuffActivated(kind: 'freeze' | 'low_gravity' | 'double_damage' | 'radar'): void {
+  private playBuffActivated(kind: 'freeze' | 'low_gravity' | 'double_damage' | 'radar' | 'shoes'): void {
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
     const pitch = this.jitterPitch();

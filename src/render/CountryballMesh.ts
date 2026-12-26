@@ -4,6 +4,7 @@ import {
   AccessoryId,
   EyeState,
   NationShape,
+  ShoeId,
   UnitState,
 } from '../sim/game/Types';
 import {
@@ -13,6 +14,13 @@ import {
   getToonGradientMap,
 } from './FlagCanvas';
 import type { SkinId } from '../sim/game/Skins';
+
+const SHOE_COLORS: Record<ShoeId, number> = {
+  running_shoes: 0xe63946,
+  ice_shoes: 0xa8dcf0,
+  water_shoes: 0xffd23f,
+  climbing_shoes: 0x8a5a2b,
+};
 
 /** Model-space ball radius: the mesh is built at nation size and the root scales it for matches. */
 export const BALL_MODEL_RADIUS = 1.2;
@@ -276,6 +284,10 @@ export class CountryballMesh {
   private readonly scale: number;
   private readonly shape: NationShape;
   private readonly bodyGroup: THREE.Group;
+  private readonly shoes = new THREE.Group();
+  private readonly snorkel = new THREE.Group();
+  private readonly spikes = new THREE.Group();
+  private shoeMat!: THREE.MeshToonMaterial;
   private readonly eyeRig: EyeRig;
   private readonly groundRing: THREE.Mesh;
   private readonly groundRingMat: THREE.MeshBasicMaterial;
@@ -334,6 +346,7 @@ export class CountryballMesh {
     if (nation.accessory !== 'none') {
       this.buildAccessory(nation.accessory, nation.shape);
     }
+    this.buildShoes();
 
     // Build grounded team-colored ring
     const ringGeo = this.trackGeometry(new THREE.TorusGeometry(ringRadius, 0.11, 8, 32));
@@ -1552,6 +1565,60 @@ export class CountryballMesh {
     }
   }
 
+  /** One pair for all four kinds: `syncShoes` colours and stretches it. Big, so the ball doesn't hide them from behind. */
+  private buildShoes(): void {
+    this.shoes.name = 'shoes';
+    this.snorkel.name = 'snorkel';
+    this.spikes.name = 'spikes';
+    const toon = (color: number) =>
+      this.trackMaterial(new THREE.MeshToonMaterial({ color, gradientMap: getToonGradientMap() }));
+    this.shoeMat = toon(0xffffff);
+    const soleMat = toon(0xf4f4f4);
+    const upperGeo = this.trackGeometry(new THREE.BoxGeometry(0.62, 0.42, 1.5));
+    const soleGeo = this.trackGeometry(new THREE.BoxGeometry(0.72, 0.12, 1.64));
+    const spikeGeo = this.trackGeometry(new THREE.ConeGeometry(0.07, 0.32, 6));
+    spikeGeo.rotateX(Math.PI / 2);
+    const spikeMat = toon(0x6b7a86);
+    for (const side of [-1, 1]) {
+      for (const x of [-0.15, 0.15]) {
+        const spike = new THREE.Mesh(spikeGeo, spikeMat);
+        spike.position.set(side * 0.68 + x, 0.12, 1.08);
+        this.spikes.add(spike);
+      }
+      const foot = new THREE.Group();
+      foot.position.set(side * 0.68, 0, 0.15);
+      const upper = new THREE.Mesh(upperGeo, this.shoeMat);
+      upper.name = 'shoe';
+      upper.position.y = 0.33;
+      upper.add(this.createInkOutline(upperGeo, 0.05));
+      const sole = new THREE.Mesh(soleGeo, soleMat);
+      sole.position.y = 0.06;
+      foot.add(upper, sole);
+      this.shoes.add(foot);
+    }
+    this.shoes.add(this.spikes);
+
+    const pipeMat = toon(SHOE_COLORS.water_shoes);
+    const pipe = new THREE.Mesh(this.trackGeometry(new THREE.CylinderGeometry(0.09, 0.09, 1.7, 8)), pipeMat);
+    pipe.position.set(1.22, 1.75, 0.35);
+    const mouth = new THREE.Mesh(this.trackGeometry(new THREE.CylinderGeometry(0.08, 0.08, 0.9, 8)), pipeMat);
+    mouth.position.set(0.86, 0.9, 0.72);
+    mouth.rotation.set(0, 0.8, Math.PI / 2);
+    this.snorkel.add(pipe, mouth);
+
+    this.bodyGroup.add(this.shoes, this.snorkel);
+    this.syncShoes(undefined);
+  }
+
+  private syncShoes(kind: ShoeId | undefined): void {
+    this.shoes.visible = kind !== undefined;
+    this.snorkel.visible = kind === 'water_shoes';
+    this.spikes.visible = kind === 'ice_shoes';
+    if (!kind) return;
+    this.shoeMat.color.setHex(SHOE_COLORS[kind]);
+    this.shoes.scale.z = kind === 'water_shoes' ? 1.4 : 1; // flippers
+  }
+
   private applyOpacity(opacity: number): void {
     const clamped = clamp(opacity, 0, 1);
     if (Math.abs(clamped - this.lastOpacity) < 0.004) {
@@ -1620,6 +1687,8 @@ export class CountryballMesh {
       return;
     }
     this.root.visible = true;
+
+    this.syncShoes(unit.shoes?.kind);
 
     const fullyHiddenForFps = opacity <= 0.01;
     this.bodyGroup.visible = !fullyHiddenForFps;

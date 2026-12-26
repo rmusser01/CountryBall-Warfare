@@ -19,6 +19,7 @@ import {
   type MatchView,
   type WeaponId,
 } from '../sim/game/Types';
+import { isSubmerged } from '../sim/game/Shoes';
 import { QUICK_BAR_WEAPONS, WEAPON_CATEGORIES, WEAPON_ORDER, WEAPONS } from '../sim/game/Weapons';
 import { HpCountdown, pendingTint } from './hpCountdown';
 import { TeamPanel } from './TeamPanel';
@@ -99,6 +100,10 @@ export const WEAPON_ICONS: Record<WeaponId, string> = {
   parachute: '🪂',
   freeze: '🧊',
   low_gravity: '🌙',
+  running_shoes: '👟',
+  ice_shoes: '⛸️',
+  water_shoes: '🤿',
+  climbing_shoes: '🧗',
   double_damage: '💪',
   radar: '🧭',
   obelisk: '🗿',
@@ -292,6 +297,7 @@ export class MatchHud {
   private overchargeBadgeSpan!: HTMLSpanElement;
   private lowgBadgeSpan!: HTMLSpanElement;
   private iceBadgeSpan!: HTMLSpanElement;
+  private shoesBadgeSpan!: HTMLSpanElement;
   private chuteArmedBadgeSpan!: HTMLSpanElement;
 
   // Top-right wind + controls
@@ -465,6 +471,7 @@ export class MatchHud {
       '❄ ICE',
       'Permafrost Shell (invulnerable until next turn)',
     );
+    this.shoesBadgeSpan = this.makeBadge('hud-buff-badge hud-buff-shoes', '', '');
     this.chuteArmedBadgeSpan = this.makeBadge(
       'hud-buff-badge hud-buff-chute',
       'CHUTE ARMED',
@@ -477,6 +484,7 @@ export class MatchHud {
     lineUnit.appendChild(this.overchargeBadgeSpan);
     lineUnit.appendChild(this.lowgBadgeSpan);
     lineUnit.appendChild(this.iceBadgeSpan);
+    lineUnit.appendChild(this.shoesBadgeSpan);
     lineUnit.appendChild(this.chuteArmedBadgeSpan);
 
     // HP bar row
@@ -1227,6 +1235,12 @@ export class MatchHud {
       !isActiveHiddenByFog && Boolean(activeUnit && activeUnit.alive && activeUnit.frozen)
         ? 'inline-flex'
         : 'none';
+    const shoes = !isActiveHiddenByFog && activeUnit?.alive ? activeUnit.shoes : undefined;
+    this.shoesBadgeSpan.style.display = shoes ? 'inline-flex' : 'none';
+    if (shoes) {
+      this.shoesBadgeSpan.textContent = `${WEAPON_ICONS[shoes.kind]} ${shoes.turns}`;
+      this.shoesBadgeSpan.title = `${WEAPONS[shoes.kind].name}: ${shoes.turns} of this ball's turns left`;
+    }
     this.chuteArmedBadgeSpan.style.display =
       !isActiveHiddenByFog && engine.parachuteArmed && engine.activeTool === null
         ? 'inline-flex'
@@ -1365,7 +1379,9 @@ export class MatchHud {
     this.parachuteActiveNow = localControlsTurn && activeTool?.kind === 'parachute';
 
     let promptText = '';
-    if (engine.phase === 'ACTING' && localControlsTurn) {
+    if (localControlsTurn && activeUnit?.alive && isSubmerged(activeUnit, engine.waterLevel)) {
+      promptText = 'UNDER WATER · No weapons · Get ashore before your turn ends';
+    } else if (engine.phase === 'ACTING' && localControlsTurn) {
       if (
         this.fortPlacementMode !== null &&
         engine.forts !== null &&
@@ -1670,7 +1686,8 @@ export class MatchHud {
         (id === 'parachute' && engine.parachuteUsedThisTurn && !isParachuteDetachSlot) ||
         (id === 'low_gravity' && engine.lowGravityUsedThisTurn) ||
         (id === 'double_damage' && engine.doubleDamageUsedThisTurn) ||
-        (id === 'radar' && engine.radarScan !== null);
+        (id === 'radar' && engine.radarScan !== null) ||
+        engine.getActiveUnit()?.shoes?.kind === id;
       const isEmpty = slotAmmo <= 0 && !isDetachSlot;
       const isLockedOut =
         ((shotgunLocked && id !== 'shotgun') || switchBlockedByPhase || isFreeActionSpent) &&

@@ -2837,6 +2837,60 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     hud.dispose();
   });
 
+  it('MatchHud shows the worn shoes and their turns, greys that pair out, and says to get ashore', () => {
+    const root = new FakeElement('div');
+    const hud = new MatchHud(root as unknown as HTMLElement, {
+      onSelectWeapon: vi.fn(),
+      onToggleCamera: vi.fn(),
+      onToggleFps: vi.fn(),
+      onSkipTurn: vi.fn(),
+      onOpenPause: vi.fn(),
+      onToggleMute: vi.fn(),
+    });
+    const engine = new MatchEngine({
+      seed: 'hud-shoes',
+      preset: 'shattered_archipelago',
+      biome: 'temperate',
+      turnSeconds: 45,
+      suddenDeathRound: 0,
+      suddenDeathOneHp: false,
+      crateIntervalTurns: 0,
+      fogOfWar: true,
+      teams: [
+        { name: 'Red', color: TEAM_COLORS[0], isCpu: false, cpuDifficulty: 'normal', nations: ['poland'] },
+        { name: 'Blue', color: TEAM_COLORS[1], isCpu: true, cpuDifficulty: 'normal', nations: ['germany'] },
+      ],
+    });
+    for (let i = 0; i < 120 && engine.phase !== 'ACTING'; i++) {
+      engine.step({ moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false }, 1 / 60);
+    }
+    const unit = engine.getActiveUnit()!;
+    const refresh = () => hud.update(engine, 'tabletop', false, false, null);
+    refresh();
+    const badge = findAll(root, (el) => el.classList.contains('hud-buff-shoes'))[0];
+    const slot = (id: string) => findAll(root, (el) => el.dataset.weaponId === id || el.dataset.weapon === id)[0] as unknown as HTMLButtonElement;
+    const prompt = () => findAll(root, (el) => /Get ashore before your turn ends/.test(el.textContent) && el.style.display !== 'none').length > 0;
+    expect(badge.style.display).toBe('none');
+    expect(slot('water_shoes').disabled).toBe(false);
+
+    unit.shoes = { kind: 'water_shoes', turns: 2 };
+    refresh();
+    expect(badge.style.display).not.toBe('none');
+    expect(badge.textContent).toBe('🤿 2');
+    expect(slot('water_shoes').disabled).toBe(true);
+    expect(slot('running_shoes').disabled).toBe(false);
+    expect(prompt()).toBe(false);
+
+    engine.waterLevel = unit.pos.y + 3;
+    refresh();
+    expect(prompt()).toBe(true);
+
+    vi.spyOn(engine.fog, 'isUnitVisibleToTeam').mockReturnValue(false);
+    refresh();
+    expect(badge.style.display).toBe('none');
+    hud.dispose();
+  });
+
   it('MatchHud locks spent Wave 3 free-action utilities and supports parachute detach callback', () => {
     const root = new FakeElement('div');
     const onSelectWeapon = vi.fn();

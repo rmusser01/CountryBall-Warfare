@@ -2,13 +2,13 @@ import { addPendingDamage } from '../game/Damage';
 import {
   GRID_X,
   GRID_Z,
-  isUnderWaterline,
   UNIT_COLLISION_RADIUS,
   VoxelMaterial,
   type ProjectileState,
   type UnitState,
   type Vec3,
 } from '../game/Types';
+import { CLIMB_SPEED, drowns, isSubmerged, RUN_SCALE, wears } from '../game/Shoes';
 import { holdOnPlane } from '../game/StripPlane';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
 import { estimateSurfaceNormal } from './SurfaceNormal';
@@ -78,13 +78,15 @@ const GRIPS: Partial<Record<VoxelMaterial, GroundGrip>> = {
  * The grip under a ball's centre: its ground may be a block down, below a step edge, but no further.
  * Past the lip of a drop, the block the ball still rests on counts instead.
  */
-export function gripUnder(grid: VoxelGrid, pos: Vec3): GroundGrip {
+export function gripUnder(grid: VoxelGrid, pos: Vec3, shoes?: UnitState['shoes']): GroundGrip {
   const y = pos.y - UNIT_COLLISION_RADIUS - 0.5;
-  return GRIPS[grid.get(pos.x, y, pos.z) || grid.get(pos.x, y - 1, pos.z) || lipUnder(grid, pos)] ?? NORMAL_GRIP;
+  const mat = grid.get(pos.x, y, pos.z) || grid.get(pos.x, y - 1, pos.z) || lipUnder(grid, pos);
+  if (mat === VoxelMaterial.ICE && shoes?.kind === 'ice_shoes') return NORMAL_GRIP;
+  return GRIPS[mat] ?? NORMAL_GRIP;
 }
 /** Ground a ball slides on. */
-export function isSlippery(grid: VoxelGrid, pos: Vec3): boolean {
-  return gripUnder(grid, pos).brake < Infinity;
+export function isSlippery(grid: VoxelGrid, pos: Vec3, shoes?: UnitState['shoes']): boolean {
+  return gripUnder(grid, pos, shoes).brake < Infinity;
 }
 /** The nearest block at a ball's feet with nothing under its centre, or AIR. */
 function lipUnder(grid: VoxelGrid, pos: Vec3): VoxelMaterial {
@@ -384,6 +386,8 @@ export function stepUnitMovement(
   waterLevel: number,
   dt: number,
   gravityScale = 1.0,
+  /** Walking on its own feet, not driven by a tool: running and climbing shoes count. */
+  onFoot = false,
 ): { landedFallDist: number; fallDamage: number; drowned: boolean; jumped: boolean } {
   if (!unit.alive) {
     return { landedFallDist: 0, fallDamage: 0, drowned: false, jumped: false };
@@ -392,21 +396,24 @@ export function stepUnitMovement(
   const radius = UNIT_COLLISION_RADIUS;
   const wasGrounded = unit.grounded;
   let jumped = false;
+  const climber = onFoot && unit.moveState !== 'knocked' && wears(unit, 'climbing_shoes');
+  const climbing = climber && unit.vel.y === CLIMB_SPEED; // as the last step left it
 
   // Horizontal movement control. A knocked ball ignores walk input and skids on the ground.
   const moveMag = Math.hypot(moveDir.x, moveDir.z);
   if (unit.moveState === 'knocked') {
     if (unit.grounded) {
-      const grip = gripUnder(grid, unit.pos);
+      const grip = gripUnder(grid, unit.pos, unit.shoes);
       const mu = grid.strip ? SKID_MU * grip.skidStrip : SKID_MU_3D * grip.skid3D;
       skid(unit, groundNormalUnder(grid, unit.pos), GRAVITY * gravityScale, dt, mu);
     }
   } else if (unit.grounded) {
-    const grip = gripUnder(grid, unit.pos);
+    const grip = gripUnder(grid, unit.pos, unit.shoes);
     const { x: vx, z: vz } = unit.vel;
     if (moveMag > 0.01) {
-      const targetVx = (moveDir.x / moveMag) * MOVE_SPEED * grip.speed;
-      const targetVz = (moveDir.z / moveMag) * MOVE_SPEED * grip.speed;
+      const top = MOVE_SPEED * grip.speed * (onFoot && wears(unit, 'running_shoes') ? RUN_SCALE : 1);
+      const targetVx = (moveDir.x / moveMag) * top;
+      const targetVz = (moveDir.z / moveMag) * top;
       const blend = Math.min(1, 18 * dt);
       unit.vel.x += (targetVx - unit.vel.x) * blend;
       unit.vel.z += (targetVz - unit.vel.z) * blend;
@@ -461,8 +468,14 @@ export function stepUnitMovement(
   const subDt = dt / steps;
 
   let landedFallDist = 0;
+  /** How much of the keys' push a wall stopped in the last substep, of `moveMag` squared. */
+  let walled = 0;
+  /** A step one block high is not a wall, except to finish a climb over the top. */
+  const isWall = (x: number, z: number) =>
+    climber && (climbing || overlapsSolid(grid, x, unit.pos.y + 1, z, radius));
 
   for (let s = 0; s < steps; s++) {
+    walled = 0;
     const canStepUp =
       unit.grounded ||
       overlapsSolid(grid, unit.pos.x, unit.pos.y - NEAR_GROUND_PROBE_DIST, unit.pos.z, radius);
@@ -484,6 +497,7 @@ export function stepUnitMovement(
             unit.pos.x = tryX;
           } else if (!tryStepUp(grid, unit.pos, tryX, unit.pos.z, radius, canStepUp)) {
             unit.vel.x = 0;
+            if (isWall(tryX, unit.pos.z)) walled += moveDir.x ** 2;
           }
         }
         if (dz !== 0) {
@@ -492,6 +506,7 @@ export function stepUnitMovement(
             unit.pos.z = tryZ;
           } else if (!tryStepUp(grid, unit.pos, unit.pos.x, tryZ, radius, canStepUp)) {
             unit.vel.z = 0;
+            if (isWall(unit.pos.x, tryZ)) walled += moveDir.z ** 2;
           }
         }
       }
@@ -500,6 +515,7 @@ export function stepUnitMovement(
     // 2. Vertical movement
     const prevY = unit.pos.y;
     const nextY = prevY + unit.vel.y * subDt;
+    if (isSubmerged(unit, waterLevel)) unit.fallStartY = prevY; // water breaks the fall
 
     if (unit.vel.y <= 0) {
       const floorY = resolveLandingY(grid, unit.pos.x, prevY, nextY, unit.pos.z, radius);
@@ -545,7 +561,7 @@ export function stepUnitMovement(
     }
 
     // Check drowning / board bounds inside substep
-    if (isUnderWaterline(unit.pos, waterLevel) || isOutOfBoard(unit.pos, grid)) {
+    if (drowns(unit, waterLevel) || isOutOfBoard(unit.pos, grid)) {
       unit.hp = 0;
       unit.alive = false;
       unit.settled = true;
@@ -556,6 +572,13 @@ export function stepUnitMovement(
       unit.vel.z = 0;
       return { landedFallDist, fallDamage: 0, drowned: true, jumped };
     }
+  }
+
+  // Climbing shoes: straight up a wall that stops most of the push, not one merely brushed along.
+  if (moveMag > 0.01 && walled >= 0.5 * moveMag ** 2) {
+    unit.vel.y = CLIMB_SPEED;
+    unit.grounded = false;
+    unit.fallStartY = unit.pos.y;
   }
 
   // Final ground support check (ensures carved ground under a stationary ball wakes it immediately)

@@ -352,8 +352,12 @@ describe('Expanded Offensive Arsenal', () => {
       'freeze',
       'low_gravity',
       'double_damage',
+      // no ice_shoes: this map has no ice
+      'running_shoes',
+      'water_shoes',
+      'climbing_shoes',
     ]);
-    expect(expectedNewPool.size).toBe(31);
+    expect(expectedNewPool.size).toBe(34);
 
     const smallGrid = new VoxelGrid(64, 32, 64);
     for (let z = 8; z < 56; z++) {

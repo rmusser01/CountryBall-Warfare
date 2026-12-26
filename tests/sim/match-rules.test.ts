@@ -33,7 +33,8 @@ describe('match rules', () => {
   it('play exactly as before when nothing is set', () => {
     const e = engine();
     expect(e.units.every((u) => u.hp === 100 && u.maxHp === 150)).toBe(true);
-    expect(e.teams[0].ammo).toEqual(createInitialTeamAmmo('crates'));
+    // no ice on this map, so no ice shoes
+    expect(e.teams[0].ammo).toEqual({ ...createInitialTeamAmmo('crates'), ice_shoes: 0 });
     const standard = engine({ ...RULE_SETS.Standard });
     expect(standard.teams[0].ammo).toEqual(e.teams[0].ammo);
     expect(standard.units[0].maxHp).toBe(150);

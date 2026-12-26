@@ -99,8 +99,10 @@ describe('practice range', () => {
     const me = engine.units.find((u) => u.teamIndex === 0)!;
     me.alive = false;
     me.hp = 0;
+    me.shoes = { kind: 'water_shoes', turns: 2 };
     nextTurn();
     expect(me.alive).toBe(true);
+    expect(me.shoes).toBeUndefined();
     expect(engine.getActiveUnit()).toBe(me);
   });
 

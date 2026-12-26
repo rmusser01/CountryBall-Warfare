@@ -1081,6 +1081,19 @@ describe('OnlineMatchSession', () => {
     expect(view.getActiveUnit()!.aimYaw).toBeCloseTo(1.55, 5);
   });
 
+  it('does not send a pick of the shoes the ball already has on', () => {
+    const { sent, view, session } = createSession();
+    const snapshot = makeSnapshot({});
+    const active = snapshot.units.find((u) => u.id === snapshot.activeUnitId)!;
+    for (const t of snapshot.teams) Object.assign(t.ammo, { running_shoes: 1, climbing_shoes: 1 });
+    active.shoes = { kind: 'running_shoes', turns: 1 };
+    view.applyTick({ type: 'match_tick', tick: 31, snapshot, events: [] });
+    expect(session.selectWeapon('running_shoes')).toBe(false);
+    expect(sent).toHaveLength(0);
+    expect(session.selectWeapon('climbing_shoes')).toBe(true);
+    expect(sent).toHaveLength(1);
+  });
+
   it('pre-validates selectWeapon and cycleWeapon locally and rejects empty/locked weapons without sending', () => {
     const { sent, view, session } = createSession();
 

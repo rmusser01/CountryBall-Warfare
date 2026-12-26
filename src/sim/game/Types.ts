@@ -391,6 +391,10 @@ export type WeaponId =
   | 'low_gravity'
   | 'double_damage'
   | 'radar'
+  | 'running_shoes'
+  | 'ice_shoes'
+  | 'water_shoes'
+  | 'climbing_shoes'
   | 'obelisk'
   | 'earthquake'
   | 'nuke'
@@ -567,6 +571,8 @@ export interface RadarScan {
   pings: RadarPing[];
 }
 
+export type ShoeId = Extract<WeaponId, 'running_shoes' | 'ice_shoes' | 'water_shoes' | 'climbing_shoes'>;
+
 export interface UnitState {
   id: string;
   teamIndex: number;
@@ -592,6 +598,8 @@ export interface UnitState {
   fallStartY: number;
   /** 'knocked' from a knock until the ball settles: it skids and ignores walk input. Undefined means 'normal'. */
   moveState?: 'normal' | 'knocked';
+  /** The pair the ball has on, and how many of its own turns are left in them. See game/Shoes.ts. */
+  shoes?: { kind: ShoeId; turns: number };
   /** Charge ratio (0-1) of this unit's last charged shot; persists across turns. Undefined until it fires one. */
   lastShotPower?: number;
   eyeState: EyeState;
@@ -819,7 +827,7 @@ export type SimEvent =
   | { type: 'CRITTER_LAUNCH'; kind: CritterKind; pos: Vec3 }
   | { type: 'BRIDGE_PLACED'; pos: Vec3; yaw: number; shape: BridgeShape; voxelCount: number }
   | { type: 'CHUTE_DEPLOYED'; unitId: string; pos: Vec3 }
-  | { type: 'BUFF_ACTIVATED'; kind: 'freeze' | 'low_gravity' | 'double_damage' | 'radar'; unitId: string; teamIndex: number; pos: Vec3 }
+  | { type: 'BUFF_ACTIVATED'; kind: 'freeze' | 'low_gravity' | 'double_damage' | 'radar' | 'shoes'; unitId: string; teamIndex: number; pos: Vec3 }
   | { type: 'UNIT_THAWED'; unitId: string; pos: Vec3 }
   | { type: 'DISASTER_WARNING'; kind: DisasterKind; pos: Vec3; ownerTeamIndex: number }
   | { type: 'OBELISK_SLAM'; pos: Vec3 }

@@ -10,6 +10,7 @@ import {
 } from '../game/FortSystem';
 import { GAS_CLOUD_RADIUS } from '../game/HazardSystem';
 import { AIM_ORIGIN_HEIGHT, DEFAULT_SAFETY_FUSE, HOMING_CLIMB_SECONDS, MatchEngine, MUZZLE_OFFSET } from '../game/MatchEngine';
+import { isSubmerged } from '../game/Shoes';
 import { snapYawToPlane } from '../game/StripPlane';
 import {
   AIM_PITCH_MAX,
@@ -1438,6 +1439,13 @@ export class CpuPlanner {
       return this.tickCritterControl(engine);
     }
     this.lastCritterFireHeld = false;
+
+    // Computer players never dive, but can take over a ball whose player did.
+    const diver = engine.getActiveUnit();
+    if (diver?.alive && isSubmerged(diver, engine.waterLevel) && (engine.phase === 'ACTING' || engine.phase === 'RETREAT')) {
+      this.plannedTurnKey = ''; // think afresh once ashore
+      return this.wadeAshore(engine, diver);
+    }
 
     // Mid-SMG burst: hold steady with downward recoil counter without resetting stage or pressing fire
     if (engine.phase === 'ACTING' && engine.activeTool?.kind === 'smg') {
@@ -5306,6 +5314,24 @@ export class CpuPlanner {
     };
 
     this.enterAimingStage(SHOTGUN_SECOND_AIM_MIN_TICKS, SHOTGUN_SECOND_AIM_MAX_TICKS);
+  }
+
+  // ponytail: straight at the nearest dry land, jumping where stuck; needs a path search if balls drown below cliffs
+  private wadeAshore(engine: MatchEngine, active: UnitState): CpuCommand {
+    const { grid } = engine;
+    let near = Infinity;
+    let to = { x: 0, z: 0 };
+    for (let z = grid.strip ? grid.planeZ : 0.5; z < (grid.strip ? grid.planeZ + 1 : grid.sizeZ); z += 3) {
+      for (let x = 0.5; x < grid.sizeX; x += 3) {
+        const d = Math.hypot(x - active.pos.x, z - active.pos.z);
+        if (d > 0.01 && d < near && grid.getSurfaceY(x, z) + 1 >= engine.waterLevel) {
+          near = d;
+          to = { x: (x - active.pos.x) / d, z: (z - active.pos.z) / d };
+        }
+      }
+    }
+    const stuck = active.grounded && Math.hypot(active.vel.x, active.vel.z) < 1;
+    return { ...makeIdleCommand(), moveX: to.x, moveZ: to.z, jump: stuck };
   }
 
   private computeRetreatCommand(engine: MatchEngine): CpuCommand {

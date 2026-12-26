@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { LocalMatchSession } from '../../src/net/MatchSession';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
-import { swims } from '../../src/sim/game/Shoes';
+import { isSubmerged, swims } from '../../src/sim/game/Shoes';
 import {
   FIXED_DT,
   type MatchConfig,
@@ -117,7 +117,8 @@ function useOnMap(engine: MatchEngine, id: WeaponId, target: Vec3): void {
 
 /**
  * One turn in which a human picks the weapon, aims at an enemy, uses it, walks and jumps.
- * `seen` counts the events, damage also by its source (`UNIT_DAMAGED:bat`), and
+ * `seen` counts the events, damage to the enemy also by its source (`UNIT_DAMAGED:bat:foe`,
+ * which under water counts only while that ball is under water too), and
  * holds what no event reports: DUG (terrain changed), ROSE, ROPE_HELD, and for the
  * scuba gear SWAM (moved while under water) and SURFACED (then came back up).
  */
@@ -141,12 +142,16 @@ export function recordWeapon(id: WeaponId): { hash: string; fired: boolean; seen
   let fired = false;
   const seen: Record<string, number> = {};
   const count = (key: string) => (seen[key] = (seen[key] ?? 0) + 1);
+  let foe: UnitState | undefined;
   const step = (input: Partial<PlayerInput> = {}) => {
     engine.step({ ...IDLE, ...input });
     const events = engine.drainEvents();
     for (const e of events) {
       count(e.type);
-      if (e.type === 'UNIT_DAMAGED') count(`${e.type}:${e.source}`);
+      // The shooter's own blast must not pass for a hit.
+      if (e.type === 'UNIT_DAMAGED' && foe && e.unitId === foe.id) {
+        if (!SEA_RUNS.includes(id) || isSubmerged(foe, engine.waterLevel)) count(`${e.type}:${e.source}:foe`);
+      }
       if (e.type === 'WEAPON_FIRED' && e.weaponId === id) fired = true;
     }
     if (events.length) hash.update(JSON.stringify(events));
@@ -155,7 +160,7 @@ export function recordWeapon(id: WeaponId): { hash: string; fired: boolean; seen
   for (let i = 0; i < 600 && engine.phase !== 'ACTING'; i++) step();
   for (const t of engine.teams) t.ammo[id] = 5;
   const me = engine.getActiveUnit()!;
-  const foe = engine.units.find((u) => u.teamIndex !== me.teamIndex)!;
+  foe = engine.units.find((u) => u.teamIndex !== me.teamIndex)!;
   if (CLOSE_RANGE.includes(id)) {
     // Any nearer and the shotgun's own blast ends the turn before the second shot.
     const gap = id === 'shotgun' ? 4 : 1.9;

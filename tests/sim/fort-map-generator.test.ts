@@ -62,7 +62,7 @@ describe('FortMapGenerator', () => {
 
         let allValidMaterials = true;
         for (let i = 0; i < raw.length; i++) {
-          if (raw[i] > VoxelMaterial.STEEL) {
+          if (raw[i] > VoxelMaterial.STEEL && raw[i] !== VoxelMaterial.ICE && raw[i] !== VoxelMaterial.OIL) {
             allValidMaterials = false;
             break;
           }

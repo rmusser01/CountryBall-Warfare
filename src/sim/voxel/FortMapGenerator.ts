@@ -7,6 +7,7 @@ import {
   Vec3,
   VoxelMaterial,
 } from '../game/Types';
+import { PATCH_NOISE } from './IslandGenerator';
 import { createNoise2D, createRng } from './Prng';
 import { addRopeAnchors3D } from './RopeAnchors';
 import { placeStructures3D } from './Structures3D';
@@ -91,11 +92,14 @@ function pickBiomeMaterial(
         return VoxelMaterial.ROCK;
       }
       if (depth === 0) {
-        return VoxelMaterial.SNOW;
+        return pocketNoise > PATCH_NOISE ? VoxelMaterial.ICE : VoxelMaterial.SNOW;
       }
       return VoxelMaterial.DIRT;
 
     case 'desert':
+      if (depth === 0 && topY > waterLevel + 2 && pocketNoise > PATCH_NOISE) {
+        return VoxelMaterial.OIL;
+      }
       if (depth <= 2 || topY <= waterLevel + 5) {
         return VoxelMaterial.SAND;
       }
@@ -106,7 +110,8 @@ function pickBiomeMaterial(
 
     case 'volcanic':
       if (depth === 0 || topY <= waterLevel + 3) {
-        return slope >= 2.5 && topY > waterLevel + 4 ? VoxelMaterial.ROCK : VoxelMaterial.CHARRED;
+        if (slope >= 2.5 && topY > waterLevel + 4) return VoxelMaterial.ROCK;
+        return depth === 0 && topY > waterLevel + 3 && pocketNoise > PATCH_NOISE ? VoxelMaterial.OIL : VoxelMaterial.CHARRED;
       }
       if (depth <= 3 && pocketNoise > 0.15) {
         return VoxelMaterial.DIRT;

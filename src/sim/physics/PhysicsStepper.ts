@@ -4,6 +4,7 @@ import {
   GRID_Z,
   isUnderWaterline,
   UNIT_COLLISION_RADIUS,
+  VoxelMaterial,
   type ProjectileState,
   type UnitState,
   type Vec3,
@@ -55,6 +56,55 @@ export const SKID_FRICTION_ANGLE_DEG = 24;
 export const SKID_FRICTION_ANGLE_3D_DEG = 50;
 const SKID_MU = Math.tan((SKID_FRICTION_ANGLE_DEG * Math.PI) / 180);
 const SKID_MU_3D = Math.tan((SKID_FRICTION_ANGLE_3D_DEG * Math.PI) / 180);
+
+/** How a ball moves on a kind of ground. */
+export interface GroundGrip {
+  /** Walking speed, × `MOVE_SPEED`. */
+  speed: number;
+  /** The most walking can change the ball's speed with keys held, and with none (blocks/s²). */
+  push: number;
+  brake: number;
+  /** A knocked ball's skid friction, × the usual, in 3D and in Side View (where balls skid further anyway). */
+  skid3D: number;
+  skidStrip: number;
+}
+const NORMAL_GRIP: GroundGrip = { speed: 1, push: Infinity, brake: Infinity, skid3D: 1, skidStrip: 1 };
+const GRIPS: Partial<Record<VoxelMaterial, GroundGrip>> = {
+  [VoxelMaterial.SAND]: { ...NORMAL_GRIP, speed: 0.75, skid3D: 1.6, skidStrip: 1.6 },
+  [VoxelMaterial.ICE]: { speed: 1, push: 19, brake: 14.6, skid3D: 0.35, skidStrip: 0.5 },
+  [VoxelMaterial.OIL]: { speed: 1, push: 11.4, brake: 7.3, skid3D: 0.15, skidStrip: 0.25 },
+};
+/**
+ * The grip under a ball's centre: its ground may be a block down, below a step edge, but no further.
+ * Past the lip of a drop, the block the ball still rests on counts instead.
+ */
+export function gripUnder(grid: VoxelGrid, pos: Vec3): GroundGrip {
+  const y = pos.y - UNIT_COLLISION_RADIUS - 0.5;
+  return GRIPS[grid.get(pos.x, y, pos.z) || grid.get(pos.x, y - 1, pos.z) || lipUnder(grid, pos)] ?? NORMAL_GRIP;
+}
+/** Ground a ball slides on. */
+export function isSlippery(grid: VoxelGrid, pos: Vec3): boolean {
+  return gripUnder(grid, pos).brake < Infinity;
+}
+/** The nearest block at a ball's feet with nothing under its centre, or AIR. */
+function lipUnder(grid: VoxelGrid, pos: Vec3): VoxelMaterial {
+  const x0 = Math.floor(pos.x);
+  const y = pos.y - UNIT_COLLISION_RADIUS - 0.01;
+  const z0 = Math.floor(pos.z);
+  let nearest = UNIT_COLLISION_RADIUS;
+  let mat = VoxelMaterial.AIR;
+  for (let z = z0 - 1; z <= z0 + 1; z++) {
+    for (let x = x0 - 1; x <= x0 + 1; x++) {
+      const m = grid.get(x, y, z);
+      const d = Math.hypot(pos.x - clamp(pos.x, x, x + 1), pos.z - clamp(pos.z, z, z + 1));
+      if (m !== VoxelMaterial.AIR && d < nearest) {
+        nearest = d;
+        mat = m;
+      }
+    }
+  }
+  return mat;
+}
 /** Ranged hits (blasts and guns) push this much of their strength in 3D; Side View keeps the full push. */
 export const PUSH_SCALE_3D = 0.76;
 export function rangedPush(grid: VoxelGrid, strength: number): number {
@@ -346,11 +396,17 @@ export function stepUnitMovement(
   // Horizontal movement control. A knocked ball ignores walk input and skids on the ground.
   const moveMag = Math.hypot(moveDir.x, moveDir.z);
   if (unit.moveState === 'knocked') {
-    if (unit.grounded) skid(unit, groundNormalUnder(grid, unit.pos), GRAVITY * gravityScale, dt, grid.strip ? SKID_MU : SKID_MU_3D);
+    if (unit.grounded) {
+      const grip = gripUnder(grid, unit.pos);
+      const mu = grid.strip ? SKID_MU * grip.skidStrip : SKID_MU_3D * grip.skid3D;
+      skid(unit, groundNormalUnder(grid, unit.pos), GRAVITY * gravityScale, dt, mu);
+    }
   } else if (unit.grounded) {
+    const grip = gripUnder(grid, unit.pos);
+    const { x: vx, z: vz } = unit.vel;
     if (moveMag > 0.01) {
-      const targetVx = (moveDir.x / moveMag) * MOVE_SPEED;
-      const targetVz = (moveDir.z / moveMag) * MOVE_SPEED;
+      const targetVx = (moveDir.x / moveMag) * MOVE_SPEED * grip.speed;
+      const targetVz = (moveDir.z / moveMag) * MOVE_SPEED * grip.speed;
       const blend = Math.min(1, 18 * dt);
       unit.vel.x += (targetVx - unit.vel.x) * blend;
       unit.vel.z += (targetVz - unit.vel.z) * blend;
@@ -360,6 +416,13 @@ export function stepUnitMovement(
       const damp = Math.exp(-14 * dt);
       unit.vel.x *= damp;
       unit.vel.z *= damp;
+    }
+    // Slippery ground lets go: keys and braking change the speed only so fast.
+    const most = (moveMag > 0.01 ? grip.push : grip.brake) * dt;
+    const change = Math.hypot(unit.vel.x - vx, unit.vel.z - vz);
+    if (change > most) {
+      unit.vel.x = vx + ((unit.vel.x - vx) * most) / change;
+      unit.vel.z = vz + ((unit.vel.z - vz) * most) / change;
     }
   } else if (moveMag > 0.01) {
     const targetVx = (moveDir.x / moveMag) * MOVE_SPEED;

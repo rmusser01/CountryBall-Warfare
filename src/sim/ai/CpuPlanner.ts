@@ -32,7 +32,7 @@ import {
 } from '../game/Types';
 import { SKIPPING_WEAPONS, WEAPONS } from '../game/Weapons';
 import { getExplosionDamageRadius } from '../physics/Explosion';
-import { GRAVITY, stepProjectile, overlapsSolid } from '../physics/PhysicsStepper';
+import { GRAVITY, gripUnder, isSlippery, overlapsSolid, stepProjectile } from '../physics/PhysicsStepper';
 import { distanceToUnitCapsule, raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import { createRng } from '../voxel/Prng';
 import { hasRoofOverhead, type VoxelGrid } from '../voxel/VoxelGrid';
@@ -225,6 +225,8 @@ const HUSSAR_FWD_CLEARANCE = 3.2;
 const CLUSTER_EXPLOSIVE_NEARBY_DIST = 8;
 const CRATE_SEARCH_DIST = 7;
 const MINE_AVOID_DIST = 4.5;
+/** Spare ground a sliding CPU keeps between where it would stop and the sea. */
+const SLIDE_MARGIN = 1.9;
 const CLIFF_DROP_LIMIT = 4;
 const AIRSTRIKE_BOMB_COUNT = 5;
 const AIRSTRIKE_SPACING = 3.8;
@@ -518,32 +520,39 @@ function hasCliffOrWaterInDir(
   return false;
 }
 
-function isStepDirectionSafe(
+/** Dry ground with no big drop just ahead or, on slippery ground, as far as a ball moving at `vel` would slide. */
+export function isStepDirectionSafe(
   engine: MatchEngine,
   fromPos: Vec3,
   dirX: number,
   dirZ: number,
   checkMines: boolean,
+  vel: Vec3,
 ): boolean {
   const len = Math.hypot(dirX, dirZ);
   if (len <= 1e-6) return true;
   const nx = dirX / len;
   const nz = dirZ / len;
   const refFloor = getUnitFloorY(engine, fromPos);
-
-  for (const dist of [1.0, 2.0, 2.6]) {
+  let floor = refFloor;
+  let brake = gripUnder(engine.grid, fromPos).brake;
+  const clearAt = (dist: number, fromFloor: number): boolean => {
     const px = fromPos.x + nx * dist;
     const pz = fromPos.z + nz * dist;
-    if (!isTileDryAndSafe(engine, px, pz, refFloor)) {
-      return false;
-    }
-    if (checkMines) {
-      const sy = groundYAt(engine, px, pz, refFloor + PROBE_RISE);
-      const probePos: Vec3 = { x: px, y: sy + 1 + UNIT_COLLISION_RADIUS, z: pz };
-      if (hasArmedMineNear(engine, probePos, MINE_AVOID_DIST)) {
-        return false;
-      }
-    }
+    if (!isTileDryAndSafe(engine, px, pz, fromFloor)) return false;
+    floor = groundYAt(engine, px, pz, fromFloor + PROBE_RISE);
+    const probePos: Vec3 = { x: px, y: floor + 1 + UNIT_COLLISION_RADIUS, z: pz };
+    brake = Math.min(brake, gripUnder(engine.grid, probePos).brake);
+    return !(checkMines && hasArmedMineNear(engine, probePos, MINE_AVOID_DIST));
+  };
+
+  for (const dist of [1.0, 2.0, 2.6]) {
+    if (!clearAt(dist, refFloor)) return false;
+  }
+  const speed = Math.max(0, vel.x * nx + vel.z * nz);
+  const reach = SLIDE_MARGIN + (speed * speed) / (2 * brake); // brake is Infinity on ground that grips
+  for (let dist = 3.6; dist - 1 < reach; dist++) {
+    if (!clearAt(Math.min(dist, reach), floor)) return false;
   }
   return true;
 }
@@ -4493,7 +4502,7 @@ export class CpuPlanner {
     const dx = target.x - active.pos.x;
     const dz = target.z - active.pos.z;
     const far = Math.hypot(dx, dz);
-    if (far <= 1.2 || !isStepDirectionSafe(engine, active.pos, dx / far, dz / far, true)) return false;
+    if (far <= 1.2 || !isStepDirectionSafe(engine, active.pos, dx / far, dz / far, true, active.vel)) return false;
     this.moveTarget = { ...target };
     this.moveCrateId = null;
     this.moveStartPos = { ...active.pos };
@@ -4885,7 +4894,8 @@ export class CpuPlanner {
     if (this.brakingAfterMove) {
       this.brakeTicks++;
       const horizSpeed = Math.hypot(active.vel.x, active.vel.z);
-      if (horizSpeed <= 0.5 || this.brakeTicks >= 10) {
+      // On ice and oil a ball is still sliding after 10 ticks: wait for it, within reason.
+      if (horizSpeed <= 0.5 || this.brakeTicks >= (horizSpeed > 1 ? 120 : 10)) {
         this.finishMoving(engine, active);
       }
       return makeIdleCommand();
@@ -4914,7 +4924,7 @@ export class CpuPlanner {
     const dirZ = dz / horizDist;
 
     // Re-check cliff/water and armed mine safety every tick
-    if (!isStepDirectionSafe(engine, active.pos, dirX, dirZ, true)) {
+    if (!isStepDirectionSafe(engine, active.pos, dirX, dirZ, true, active.vel)) {
       this.beginPostMoveTransition(engine, active);
       return makeIdleCommand();
     }
@@ -5342,13 +5352,20 @@ export class CpuPlanner {
       return makeIdleCommand();
     }
 
+    // Sliding towards the sea or a drop: push back first, since a turn away would still carry the ball on.
+    const { x: vx, z: vz } = active.vel;
+    const speed = Math.hypot(vx, vz);
+    if (speed > 0.5 && isSlippery(engine.grid, active.pos) && !isStepDirectionSafe(engine, active.pos, vx, vz, false, active.vel)) {
+      return { ...makeIdleCommand(), moveX: -vx / speed, moveZ: -vz / speed };
+    }
+
     const refFloor = getUnitFloorY(engine, active.pos);
     let bestDir: { x: number; z: number } | null = null;
     let bestScore = -Infinity;
 
     for (const { x: dx, z: dz } of engine.grid.strip ? STRIP_HEADINGS : COMPASS_16) {
       // Must have dry ground (surfaceY >= waterLevel + 1) and no sheer drop (> 4) at 1..2.6 voxels ahead
-      if (!isStepDirectionSafe(engine, active.pos, dx, dz, false)) {
+      if (!isStepDirectionSafe(engine, active.pos, dx, dz, false, active.vel)) {
         continue;
       }
 

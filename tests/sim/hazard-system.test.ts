@@ -184,6 +184,31 @@ describe('HazardSystem', () => {
     expect(grid.drainDirtyChunks()).toHaveLength(0);
   });
 
+  it('oil burns to charred ground, block by block; ice does not', () => {
+    const grid = new VoxelGrid();
+    fillFlatSurface(grid, 20, 60, 20, 60, 9, VoxelMaterial.OIL);
+    grid.set(44, 9, 40, VoxelMaterial.ICE);
+    const hs = new HazardSystem();
+    const { callbacks } = makeCallbacks();
+    for (const x of [40.5, 44.5]) {
+      hs.fireEmbers.push({
+        id: `e_${x}`,
+        ownerTeamIndex: 0,
+        pos: { x, y: 10.1, z: 40.5 },
+        vel: { x: 0, y: 0, z: 0 },
+        life: 3.0,
+        maxLife: 3.0,
+        grounded: true,
+        lastScorchedKey: null,
+        burnCooldowns: {},
+      });
+    }
+    hs.step(FIXED_DT, grid, [], [], 2, { x: 0, z: 0 }, callbacks);
+    expect(grid.get(40, 9, 40)).toBe(VoxelMaterial.CHARRED);
+    expect(grid.get(41, 9, 40)).toBe(VoxelMaterial.OIL);
+    expect(grid.get(44, 9, 40)).toBe(VoxelMaterial.ICE);
+  });
+
   it('steel does not burn', () => {
     const grid = new VoxelGrid();
     fillFlatSurface(grid, 20, 60, 20, 60, 9, VoxelMaterial.GRASS);

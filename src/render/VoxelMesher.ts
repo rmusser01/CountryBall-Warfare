@@ -178,15 +178,19 @@ function buildPalette(colors: Record<Exclude<VoxelMaterial, VoxelMaterial.AIR>, 
     [VoxelMaterial.CONCRETE]: hexToLinearRgb(colors[VoxelMaterial.CONCRETE]),
     [VoxelMaterial.GLASS]: hexToLinearRgb(colors[VoxelMaterial.GLASS]),
     [VoxelMaterial.WOOD]: hexToLinearRgb(colors[VoxelMaterial.WOOD]),
+    [VoxelMaterial.ICE]: hexToLinearRgb(colors[VoxelMaterial.ICE]),
+    [VoxelMaterial.OIL]: hexToLinearRgb(colors[VoxelMaterial.OIL]),
   };
 }
 
-/** Building materials look the same in every biome. */
-const BUILDING_COLORS = {
+/** Building materials, ice and oil look the same in every biome. */
+const SHARED_COLORS = {
   [VoxelMaterial.BRICK]: '#b5543f',
   [VoxelMaterial.CONCRETE]: '#b9bcc0',
   [VoxelMaterial.GLASS]: '#9fd0e8',
   [VoxelMaterial.WOOD]: '#a9743f',
+  [VoxelMaterial.ICE]: '#8bdcf8',
+  [VoxelMaterial.OIL]: '#4b3288',
 };
 
 const BIOME_PALETTES: Record<BiomeId, BiomePalette> = {
@@ -199,7 +203,7 @@ const BIOME_PALETTES: Record<BiomeId, BiomePalette> = {
     [VoxelMaterial.CHARRED]: '#3a3638',
     [VoxelMaterial.BEDROCK]: '#3d4550',
     [VoxelMaterial.STEEL]: '#8fa3b8',
-    ...BUILDING_COLORS,
+    ...SHARED_COLORS,
   }),
   alpine: buildPalette({
     [VoxelMaterial.GRASS]: '#4f8f52',
@@ -210,7 +214,7 @@ const BIOME_PALETTES: Record<BiomeId, BiomePalette> = {
     [VoxelMaterial.CHARRED]: '#34343a',
     [VoxelMaterial.BEDROCK]: '#36404d',
     [VoxelMaterial.STEEL]: '#8da0b8',
-    ...BUILDING_COLORS,
+    ...SHARED_COLORS,
   }),
   desert: buildPalette({
     [VoxelMaterial.GRASS]: '#8fa848',
@@ -221,7 +225,7 @@ const BIOME_PALETTES: Record<BiomeId, BiomePalette> = {
     [VoxelMaterial.CHARRED]: '#3c302c',
     [VoxelMaterial.BEDROCK]: '#574336',
     [VoxelMaterial.STEEL]: '#93a1b0',
-    ...BUILDING_COLORS,
+    ...SHARED_COLORS,
   }),
   volcanic: buildPalette({
     [VoxelMaterial.GRASS]: '#5f6b47',
@@ -232,7 +236,7 @@ const BIOME_PALETTES: Record<BiomeId, BiomePalette> = {
     [VoxelMaterial.CHARRED]: '#2b272c',
     [VoxelMaterial.BEDROCK]: '#23242a',
     [VoxelMaterial.STEEL]: '#7d8ea3',
-    ...BUILDING_COLORS,
+    ...SHARED_COLORS,
   }),
 };
 

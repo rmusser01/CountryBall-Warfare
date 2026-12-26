@@ -102,6 +102,8 @@ const MATERIALS: ReadonlyArray<{ id: VoxelMaterial; label: string }> = [
   { id: VoxelMaterial.ROCK, label: 'Rock' },
   { id: VoxelMaterial.SAND, label: 'Sand' },
   { id: VoxelMaterial.SNOW, label: 'Snow' },
+  { id: VoxelMaterial.ICE, label: 'Ice' },
+  { id: VoxelMaterial.OIL, label: 'Oil' },
   { id: VoxelMaterial.CHARRED, label: 'Charred' },
   { id: VoxelMaterial.BRICK, label: 'Brick' },
   { id: VoxelMaterial.CONCRETE, label: 'Concrete' },
@@ -115,11 +117,13 @@ const blocksAcross = (radius: number): number => Math.max(1, Math.round(radius *
 const blocksText = (n: number): string => (n === 1 ? '1 block' : `${n} blocks`);
 const sizeText = (radius: number): string => blocksText(blocksAcross(radius));
 
-const BUILDING_SWATCHES: Record<number, string> = {
+const SHARED_SWATCHES: Record<number, string> = {
   [VoxelMaterial.BRICK]: '#b5543f',
   [VoxelMaterial.CONCRETE]: '#b9bcc0',
   [VoxelMaterial.GLASS]: '#9fd0e8',
   [VoxelMaterial.WOOD]: '#a9743f',
+  [VoxelMaterial.ICE]: '#8bdcf8',
+  [VoxelMaterial.OIL]: '#4b3288',
 };
 
 const SWATCH_COLORS_BY_BIOME: Record<BiomeId, Record<number, string>> = {
@@ -130,7 +134,7 @@ const SWATCH_COLORS_BY_BIOME: Record<BiomeId, Record<number, string>> = {
     [VoxelMaterial.SAND]: '#e6cc86',
     [VoxelMaterial.SNOW]: '#edf4fa',
     [VoxelMaterial.CHARRED]: '#3a3638',
-    ...BUILDING_SWATCHES,
+    ...SHARED_SWATCHES,
     [VoxelMaterial.STEEL]: '#8fa3b8',
   },
   alpine: {
@@ -140,7 +144,7 @@ const SWATCH_COLORS_BY_BIOME: Record<BiomeId, Record<number, string>> = {
     [VoxelMaterial.SAND]: '#b7b09d',
     [VoxelMaterial.SNOW]: '#f2f7fc',
     [VoxelMaterial.CHARRED]: '#34343a',
-    ...BUILDING_SWATCHES,
+    ...SHARED_SWATCHES,
     [VoxelMaterial.STEEL]: '#8da0b8',
   },
   desert: {
@@ -150,7 +154,7 @@ const SWATCH_COLORS_BY_BIOME: Record<BiomeId, Record<number, string>> = {
     [VoxelMaterial.SAND]: '#e8c374',
     [VoxelMaterial.SNOW]: '#f2ece1',
     [VoxelMaterial.CHARRED]: '#3c302c',
-    ...BUILDING_SWATCHES,
+    ...SHARED_SWATCHES,
     [VoxelMaterial.STEEL]: '#93a1b0',
   },
   volcanic: {
@@ -160,7 +164,7 @@ const SWATCH_COLORS_BY_BIOME: Record<BiomeId, Record<number, string>> = {
     [VoxelMaterial.SAND]: '#6b6560',
     [VoxelMaterial.SNOW]: '#cfd4db',
     [VoxelMaterial.CHARRED]: '#2b272c',
-    ...BUILDING_SWATCHES,
+    ...SHARED_SWATCHES,
     [VoxelMaterial.STEEL]: '#7d8ea3',
   },
 };

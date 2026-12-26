@@ -273,7 +273,7 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     expect(cbs.onSelectShape).toHaveBeenCalledWith('cube');
 
     const matBtns = findAll(root, (e) => Boolean(e.dataset.material));
-    expect(matBtns).toHaveLength(11);
+    expect(matBtns).toHaveLength(13);
     matBtns[2].click(); // ROCK
     expect(cbs.onSelectMaterial).toHaveBeenCalledWith(VoxelMaterial.ROCK);
 
@@ -421,7 +421,7 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     expect(hotbar.textContent).toContain('2.2×');
 
     const hotbarSlots = findAll(root, (e) => Boolean(e.dataset.hotbarMaterial));
-    expect(hotbarSlots).toHaveLength(11);
+    expect(hotbarSlots).toHaveLength(13);
     hotbarSlots[4].click(); // SNOW
     expect(onSelectMaterial).toHaveBeenCalledWith(VoxelMaterial.SNOW);
     expect(hotbarSlots[4].blurCount).toBeGreaterThan(0);

@@ -3,7 +3,7 @@ import { UNLIMITED } from './Rules';
 import { recomputeFortSlotNeighbors, validateCustomFortSlots } from '../editor/FortSlotGraph';
 import { applyExplosion } from '../physics/Explosion';
 import { addPendingDamage, effectiveHp } from './Damage';
-import { applyKnockback, MOVE_SPEED, rangedPush, stepFallingObject, stepProjectile, stepUnitMovement } from '../physics/PhysicsStepper';
+import { applyKnockback, isSlippery, MOVE_SPEED, rangedPush, stepFallingObject, stepProjectile, stepUnitMovement } from '../physics/PhysicsStepper';
 import { raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import { resolveCountryMap } from '../voxel/CountryShapes';
 import {
@@ -1336,12 +1336,13 @@ export class MatchEngine implements MatchView {
 
   /**
    * The turn ends without an attack: no retreat and no turret shot. A ball still in the air lands first,
-   * so its fall counts in this turn.
+   * and one sliding on ice or oil stops first, so a fall counts in this turn.
    */
   private endTurnIdle(active: UnitState | null): void {
     this.retreatTaken = true;
     this.turnSkippedThisTurn = true;
-    if (active?.alive && !active.grounded) this.enterResolving();
+    const moving = active?.alive && (!active.grounded || (!active.settled && isSlippery(this.grid, active.pos)));
+    if (moving) this.enterResolving();
     else this.enterTurnEnd();
   }
 

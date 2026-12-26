@@ -31,25 +31,15 @@ import { GraveField } from './render/GraveField';
 import { HybridCamera, type OrbitView, EDITOR_RAY_MAX_DIST } from './render/HybridCamera';
 import { RenderInterpolator } from './render/RenderInterpolator';
 import { EditorSession } from './sim/editor/EditorSession';
-import {
-  recomputeFortSlotNeighbors,
-  validateCustomFortSlots,
-} from './sim/voxel/FortSlotGraph';
 import { isHillTool, type EditorToolId } from './sim/editor/VoxelBrush';
-import { FortSystem } from './sim/game/FortSystem';
 import { MatchEngine } from './sim/game/MatchEngine';
 import {
-  DEFAULT_ISLAND_PRESET,
   FIXED_DT,
   TEAM_COLORS,
   VoxelMaterial,
-  getBoardPreset,
-  type SeaDepth,
   seaOf,
-  type GameMode,
   getMapSizePreset,
   STRIP_STYLE_LABELS,
-  type FortSlotDef,
   type MapSizeId,
   type MatchConfig,
   type TeamConfig,
@@ -59,8 +49,6 @@ import {
 } from './sim/game/Types';
 import { raycastVoxels } from './sim/physics/VoxelRaycast';
 import { countryMapKey, resolveCountryMap } from './sim/voxel/CountryShapes';
-import { generateFortArena } from './sim/voxel/FortMapGenerator';
-import { generateStrip, resolveStripStyle } from './sim/voxel/StripGenerator';
 import { generateIsland } from './sim/voxel/IslandGenerator';
 import { VoxelGrid } from './sim/voxel/VoxelGrid';
 import { CustomMapStore, generateMapId, mapFitsMode, slugifyMapName } from './storage/CustomMapStore';
@@ -105,7 +93,8 @@ import {
   pointerRay,
   raycaster,
 } from './app/App';
-import { MapChoice } from './app/MapChoice';
+import { MapChoice, cloneFortSlotDefs } from './app/MapChoice';
+import { createSetupPreview, stampPreviewFortsOnClone } from './app/SetupPreview';
 import { NetBanner } from './app/NetBanner';
 import { createMatchScene } from './app/MatchScene';
 import { createPlacement } from './app/Placement';
@@ -136,53 +125,6 @@ function isStampTool(tool: EditorToolId): boolean {
 
 function isFortEditorTool(tool: EditorToolId): boolean {
   return tool === 'fort_keep' || tool === 'fort_slot' || tool === 'fort_bridge';
-}
-
-function cloneFortSlotDefs(slots: readonly FortSlotDef[]): FortSlotDef[] {
-  return slots.map((slot) => ({
-    ...slot,
-    neighbors: slot.neighbors.slice(),
-  }));
-}
-
-function stampPreviewFortsOnClone(
-  templateGrid: VoxelGrid,
-  fortSlots: readonly FortSlotDef[] | null,
-  waterLevel: number,
-  teamCount: number,
-): VoxelGrid {
-  const clonedGrid = templateGrid.clone();
-  if (!fortSlots || fortSlots.length === 0) {
-    return clonedGrid;
-  }
-  const validation = validateCustomFortSlots(fortSlots, clonedGrid, waterLevel);
-  if (!validation.ready || validation.teamCount < 2) {
-    return clonedGrid;
-  }
-  const effectiveTeamCount = clamp(Math.round(teamCount || 2), 2, validation.teamCount);
-  const filteredRaw = fortSlots.filter(
-    (s) => s.ownerTeamIndex === null || s.ownerTeamIndex < effectiveTeamCount,
-  );
-  const activeIds = new Set(filteredRaw.map((s) => s.id));
-  const activeSlots: FortSlotDef[] = filteredRaw.map((s) => {
-    const cloned: FortSlotDef = {
-      id: s.id,
-      x: s.x,
-      y: s.y,
-      z: s.z,
-      ownerTeamIndex: s.ownerTeamIndex,
-      isKeep: s.isKeep,
-      neighbors: [],
-    };
-    if (!s.isKeep && s.bridgeTargetSlotId && activeIds.has(s.bridgeTargetSlotId)) {
-      cloned.bridgeTargetSlotId = s.bridgeTargetSlotId;
-    }
-    return cloned;
-  });
-  recomputeFortSlotNeighbors(activeSlots, clonedGrid, waterLevel);
-  const previewForts = new FortSystem(activeSlots, effectiveTeamCount);
-  previewForts.initializeKeeps(clonedGrid, waterLevel);
-  return clonedGrid;
 }
 
 const PLAYTEST_FORT_DEFAULT_TEAMS: ReadonlyArray<{ name: string; nations: string[] }> = [
@@ -375,19 +317,6 @@ function bootstrap(): void {
 
   // Mode & world/editor/match state
   let appMode: AppMode = 'setup';
-  let previewGrid = new VoxelGrid();
-  let previewCountryOwnerMask: Int8Array | null = null;
-  let previewParams: PreviewParams = {
-    seed: 'clay-1914',
-    preset: DEFAULT_ISLAND_PRESET,
-    biome: 'temperate',
-    mapSize: 'medium',
-    gameMode: 'classic',
-    fortTemplate: 'twin_citadels',
-    teamCount: 2,
-  };
-  let previewGridDirty = false;
-
   let editorSession: EditorSession | null = null;
   let editorXrayEnabled = false;
   let editorCentreLine = true;
@@ -442,6 +371,7 @@ function bootstrap(): void {
       wasCpuThinking = false;
     },
   };
+  app.setupPreview = createSetupPreview(app);
   app.placement = createPlacement(app);
   const playerControls = (app.controls = createPlayerControls(app));
 
@@ -502,7 +432,7 @@ function bootstrap(): void {
   }));
 
   const startRange = (seed: string | undefined, mode: 'classic' | 'side'): void => {
-    previewGridDirty = true; // the last range may be full of craters
+    app.setupPreview.markDirty(); // the last range may be full of craters
     startMatch(practiceConfig(seed ?? loadPracticeSeed(), mode));
   };
 
@@ -538,31 +468,6 @@ function bootstrap(): void {
     if (!silentAutoRejoinInFlight) return;
     silentAutoRejoinInFlight = false;
     networkClient.disconnect(true);
-  };
-
-  const ensureBoardSize = (mapSize?: MapSizeId, baseWaterLevel?: number, gameMode?: GameMode, sea?: SeaDepth) => {
-    const preset = getBoardPreset(gameMode, mapSize, sea);
-    const targetWater = baseWaterLevel ?? preset.initialWaterLevel;
-    const style = gameMode === 'side' ? 'side' : 'tabletop';
-    const cur = diorama.getBoardSize();
-    if (
-      cur.sizeX !== preset.sizeX ||
-      cur.sizeY !== preset.sizeY ||
-      cur.sizeZ !== preset.sizeZ ||
-      cur.style !== style
-    ) {
-      diorama.resizeBoard(preset.sizeX, preset.sizeY, preset.sizeZ, targetWater, style);
-    } else {
-      diorama.setBaseWaterLevel(targetWater);
-    }
-    hybridCamera.setBoardSize(
-      preset.sizeX,
-      preset.sizeY,
-      preset.sizeZ,
-      preset.maxOrbitDistance,
-      preset.setupOrbitDistance,
-    );
-    return preset;
   };
 
   const commitActiveEditorStroke = (): void => {
@@ -670,203 +575,6 @@ function bootstrap(): void {
     hybridCamera.setMinDistance(DEFAULT_MIN_CAMERA_DIST);
     diorama.setFogForViewDistance(0);
     diorama.fogTexture.setCutaway(false);
-  };
-
-  const buildPreviewIsland = (params: PreviewParams): void => {
-    const resolvedCountryMap =
-      params.gameMode !== 'forts' && params.preset === 'country'
-        ? (params.resolvedCountryMap ?? resolveCountryMap(params.countryMap, [], params.seed))
-        : undefined;
-    previewParams = {
-      seed: params.seed,
-      preset: params.preset,
-      biome: params.biome,
-      mapSize: params.mapSize,
-      gameMode: params.gameMode,
-      fortTemplate: params.fortTemplate,
-      teamCount: params.teamCount,
-      ...(params.stripStyle ? { stripStyle: params.stripStyle } : {}),
-      ropeAnchors: params.ropeAnchors,
-      sea: params.sea,
-      ...(params.countryMap
-        ? {
-            countryMap: {
-              ...params.countryMap,
-              countries: [...params.countryMap.countries],
-            },
-          }
-        : {}),
-      ...(resolvedCountryMap
-        ? {
-            resolvedCountryMap: {
-              layout: resolvedCountryMap.layout,
-              countries: [...resolvedCountryMap.countries],
-            },
-          }
-        : {}),
-    };
-
-    if (
-      appMode === 'setup' &&
-      app.mapChoice.selectedId !== null &&
-      app.mapChoice.active !== null
-    ) {
-      const mapSize = app.mapChoice.active.mapSize ?? params.mapSize;
-      const biome = app.mapChoice.active.biome ?? params.biome;
-      const customPreset = ensureBoardSize(
-        mapSize,
-        app.mapChoice.active.waterLevel,
-        app.mapChoice.active.grid.strip ? 'side' : undefined,
-      );
-      const waterLevel = app.mapChoice.active.waterLevel ?? customPreset.initialWaterLevel;
-      const clonedPreview =
-        params.gameMode === 'forts' && app.mapChoice.active.fortSlots && app.mapChoice.active.fortSlots.length > 0
-          ? stampPreviewFortsOnClone(
-              app.mapChoice.active.grid,
-              app.mapChoice.active.fortSlots,
-              waterLevel,
-              params.teamCount,
-            )
-          : app.mapChoice.active.grid.clone();
-      previewGrid = clonedPreview;
-      previewCountryOwnerMask = null;
-      previewGridDirty = true;
-      diorama.mesher.setBiome(biome);
-      clonedPreview.markAllDirty();
-      diorama.mesher.syncDirtyChunks(clonedPreview);
-      diorama.setWaterLevel(waterLevel, true);
-      diorama.fogTexture.setEnabled(false);
-      diorama.fogTexture.setCutaway(false);
-      diorama.fogTexture.resetImmediate(null);
-      return;
-    }
-
-    const sea = seaOf(params);
-    const preset = ensureBoardSize(params.mapSize, undefined, params.gameMode, sea);
-    diorama.mesher.setBiome(params.biome);
-    let waterLevel = preset.initialWaterLevel;
-    if (params.gameMode === 'side') {
-      // Same seed and resolved style as MatchEngine will use at match start.
-      previewGrid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ, { strip: true });
-      generateStrip(previewGrid, {
-        seed: params.seed,
-        style: resolveStripStyle(params.stripStyle, params.seed),
-        biome: params.biome,
-        waterLevel,
-        ropeAnchors: params.ropeAnchors,
-        sea,
-      });
-      previewCountryOwnerMask = null;
-    } else if (params.gameMode === 'forts') {
-      const teamCount = clamp(Math.round(params.teamCount || 2), 2, 4);
-      const arena = generateFortArena(
-        params.seed,
-        params.fortTemplate,
-        params.biome,
-        params.mapSize,
-        teamCount,
-        params.ropeAnchors,
-        sea,
-      );
-      const fortPreviewSystem = new FortSystem(arena.slots, teamCount);
-      fortPreviewSystem.initializeKeeps(arena.grid, arena.waterLevel);
-      previewGrid = arena.grid;
-      previewCountryOwnerMask = null;
-      waterLevel = arena.waterLevel;
-    } else {
-      previewGrid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ);
-      const genRes = generateIsland(previewGrid, {
-        seed: params.seed,
-        preset: params.preset,
-        biome: params.biome,
-        waterLevel: preset.initialWaterLevel,
-        countryMap: resolvedCountryMap,
-        ropeAnchors: params.ropeAnchors,
-        sea,
-      });
-      previewCountryOwnerMask = genRes.countryOwnerMask;
-    }
-    diorama.mesher.syncDirtyChunks(previewGrid);
-    diorama.setWaterLevel(waterLevel, true);
-    diorama.fogTexture.setEnabled(false);
-    diorama.fogTexture.setCutaway(false);
-    diorama.fogTexture.resetImmediate(null);
-    previewGridDirty = false;
-  };
-
-  const refreshSetupCustomMaps = (selectedId: string | null = app.mapChoice.selectedId): void => {
-    const maps = mapLibrary.listMaps();
-    const validSelected =
-      selectedId !== null && maps.some((m) => m.id === selectedId) ? selectedId : null;
-    setupOverlay.setCustomMaps(maps, validSelected);
-    // The overlay refuses a map that does not fit its mode: take its word for what is picked
-    app.mapChoice.selectedId = setupOverlay.getCurrentConfig().customMapId ?? null;
-  };
-
-  const loadSetupCustomMapPreview = (mapId: string): boolean => {
-    const loaded = mapLibrary.loadMap(mapId);
-    if (!loaded.ok) {
-      app.mapChoice.selectedId = null;
-      app.mapChoice.clear();
-      refreshSetupCustomMaps(null);
-      buildPreviewIsland(setupOverlay.getPreviewParams());
-      return false;
-    }
-
-    app.mapChoice.selectedId = loaded.map.id;
-    app.mapChoice.active = {
-      grid: loaded.grid,
-      spawns: loaded.map.spawns.map((pin) => ({ ...pin })),
-      fortSlots:
-        loaded.map.fortSlots && loaded.map.fortSlots.length > 0
-          ? cloneFortSlotDefs(loaded.map.fortSlots)
-          : null,
-      waterLevel: loaded.map.waterLevel,
-      id: loaded.map.id,
-      name: loaded.map.name,
-      biome: loaded.map.biome,
-      mapSize: loaded.map.mapSize,
-    };
-
-    previewCountryOwnerMask = null;
-    buildPreviewIsland(setupOverlay.getPreviewParams());
-    return true;
-  };
-
-  /**
-   * Re-sync the shared library, then re-render only if the player is still in `mode`.
-   * In setup, a selected map that vanished or changed on the server is reloaded so
-   * nobody plays a stale or deleted map.
-   */
-  const refreshLibraryFor = (mode: AppMode): void => {
-    const selectedBefore = app.mapChoice.selectedId;
-    const updatedBefore = mapLibrary.listMaps().find((m) => m.id === selectedBefore)?.updatedAt;
-    void Promise.all([countryLibrary.refresh(), teamLibrary.refresh()]).then(() => {
-      if (mode === 'setup' && appMode === 'setup') setupOverlay.refreshTeamLibrary();
-      if (mode === 'lobby' && appMode === 'lobby') lobbyOverlay.refreshTeamLibrary();
-    });
-    void mapLibrary.refresh().then(() => {
-      if (appMode !== mode) return;
-      if (mode === 'lobby') {
-        lobbyOverlay.setCustomMaps(mapLibrary.listMaps());
-        return;
-      }
-      const sel = app.mapChoice.selectedId;
-      if (sel !== null && sel === selectedBefore) {
-        const now = mapLibrary.listMaps().find((m) => m.id === sel);
-        if (!now || now.updatedAt !== updatedBefore) {
-          refreshSetupCustomMaps(sel); // it may be gone, or now be the other kind of map
-          if (app.mapChoice.selectedId !== null) {
-            loadSetupCustomMapPreview(sel);
-          } else {
-            app.mapChoice.clear();
-            buildPreviewIsland(setupOverlay.getPreviewParams());
-          }
-          return;
-        }
-      }
-      refreshSetupCustomMaps(app.mapChoice.selectedId);
-    });
   };
 
   const intersectHorizontalPlane = (
@@ -1186,7 +894,7 @@ function bootstrap(): void {
 
   /** The board for the editor's map: a side view map has its own sizes and backdrop. */
   const ensureEditorBoard = (s: EditorSession) =>
-    ensureBoardSize(s.mapSize, s.waterLevel, s.grid.strip ? 'side' : undefined);
+    app.setupPreview.ensureBoardSize(s.mapSize, s.waterLevel, s.grid.strip ? 'side' : undefined);
 
   /** Rebuilds the board for the session's current size and recentres the camera. */
   const refreshEditorBoard = () => {
@@ -1248,7 +956,7 @@ function bootstrap(): void {
     toast: (m, e) => editorOverlay.showToast(m, e),
     askChoice: (m, c, cb) => editorOverlay.askChoice(m, c, cb),
     onSaved: () => {
-      if (appMode === 'setup') refreshSetupCustomMaps(app.mapChoice.selectedId);
+      if (appMode === 'setup') app.setupPreview.refreshMaps(app.mapChoice.selectedId);
     },
   });
 
@@ -1336,7 +1044,7 @@ function bootstrap(): void {
       const key = lobbyPreviewKey(cfg, teamCount, countryMapKey(resolvedCountryMap));
       if (key === lastLobbyPreviewKey) return;
       lastLobbyPreviewKey = key;
-      buildPreviewIsland({
+      app.setupPreview.build({
         preset: cfg.preset,
         biome: cfg.biome,
         mapSize: cfg.mapSize,
@@ -1378,9 +1086,8 @@ function bootstrap(): void {
                 room.teamSlots.length,
               )
             : loaded.grid.clone();
-        previewGrid = lobbyPreviewGrid;
-        previewGridDirty = true;
-        ensureBoardSize(loaded.map.mapSize, loaded.map.waterLevel, loaded.map.view);
+        app.setupPreview.adopt({ grid: lobbyPreviewGrid });
+        app.setupPreview.ensureBoardSize(loaded.map.mapSize, loaded.map.waterLevel, loaded.map.view);
         diorama.mesher.setBiome(loaded.map.biome);
         lobbyPreviewGrid.markAllDirty();
         diorama.mesher.syncDirtyChunks(lobbyPreviewGrid);
@@ -1396,7 +1103,7 @@ function bootstrap(): void {
       room.configSummary.preset === 'country'
         ? resolveCountryMap(room.configSummary.countryMap, room.teamSlots, room.configSummary.seed)
         : undefined;
-    buildPreviewIsland({
+    app.setupPreview.build({
       preset: room.configSummary.preset,
       biome: custom.biome,
       mapSize: custom.mapSize,
@@ -1459,7 +1166,7 @@ function bootstrap(): void {
     lastLobbyPreviewKey = null;
     hybridCamera.setSetupPreview(true);
     lobbyOverlay.setCustomMaps(mapLibrary.listMaps());
-    refreshLibraryFor('lobby');
+    app.setupPreview.refreshLibraryFor('lobby');
     const currentRoom = activeRoom && networkClient.isConnected() ? activeRoom : null;
     lobbyRoomActive = currentRoom !== null;
     lobbyOverlay.syncRoomState(
@@ -1497,10 +1204,10 @@ function bootstrap(): void {
     appMode = 'lobby';
     lobbyRoomActive = true;
     lastLobbyPreviewKey = null;
-    previewGridDirty = true;
+    app.setupPreview.markDirty();
     hybridCamera.setSetupPreview(true);
     lobbyOverlay.setCustomMaps(mapLibrary.listMaps());
-    refreshLibraryFor('lobby');
+    app.setupPreview.refreshLibraryFor('lobby');
     lobbyOverlay.syncRoomState(room, networkClient.getLocalPlayerId());
     lobbyOverlay.setConnectionStatus('Connected', false);
     lobbyOverlay.show();
@@ -1559,6 +1266,7 @@ function bootstrap(): void {
     wasCpuThinking = false;
     simAccumulator = 0;
 
+    const previewParams = app.setupPreview.params;
     const editorCountryMap = previewParams.resolvedCountryMap ?? previewParams.countryMap;
     let toast = initialToast;
 
@@ -1587,9 +1295,10 @@ function bootstrap(): void {
         }
       }
     } else {
+      const previewGrid = app.setupPreview.grid;
       const preset = getMapSizePreset(previewParams.mapSize);
       const hasCleanPreview =
-        !previewGridDirty &&
+        !app.setupPreview.dirty &&
         previewGrid.sizeX === preset.sizeX &&
         previewGrid.sizeY === preset.sizeY &&
         previewGrid.sizeZ === preset.sizeZ;
@@ -1799,15 +1508,14 @@ function bootstrap(): void {
 
     // Board & voxel grid handoff (custom map clone vs Forts arena vs zero-stutter Setup preview reuse)
     const sea = seaOf(safeConfig);
-    const preset = ensureBoardSize(safeConfig.mapSize, safeConfig.customWaterLevel, safeConfig.gameMode, sea);
+    const preset = app.setupPreview.ensureBoardSize(safeConfig.mapSize, safeConfig.customWaterLevel, safeConfig.gameMode, sea);
 
     if ((safeConfig.gameMode === 'forts' || safeConfig.gameMode === 'side') && !customGrid) {
       const localEngine = new MatchEngine(safeConfig);
       diorama.mesher.setBiome(safeConfig.biome);
       localEngine.grid.markAllDirty();
       diorama.mesher.syncDirtyChunks(localEngine.grid);
-      previewGrid = localEngine.grid;
-      previewParams = {
+      const sidePreview: PreviewParams = {
         seed: safeConfig.seed,
         preset: safeConfig.preset,
         biome: safeConfig.biome,
@@ -1819,7 +1527,7 @@ function bootstrap(): void {
         ropeAnchors: safeConfig.ropeAnchors,
         sea,
       };
-      previewGridDirty = true;
+      app.setupPreview.adopt({ grid: localEngine.grid, params: sidePreview });
       session = new LocalMatchSession(localEngine);
       initMatchPresentation(session);
       startPracticeControls(safeConfig);
@@ -1831,34 +1539,33 @@ function bootstrap(): void {
 
     if (customGrid) {
       matchGrid = customGrid === app.mapChoice.active?.grid ? customGrid.clone() : customGrid;
-      previewGridDirty = true;
-      previewCountryOwnerMask = null;
+      app.setupPreview.adopt({ ownerMask: null });
     } else {
       const targetResolvedCountry =
         safeConfig.preset === 'country'
           ? resolveCountryMap(safeConfig.countryMap, safeConfig.teams, safeConfig.seed)
           : null;
       const previewResolvedCountry =
-        previewParams.preset === 'country'
-          ? (previewParams.resolvedCountryMap ??
-            resolveCountryMap(previewParams.countryMap, [], previewParams.seed))
+        app.setupPreview.params.preset === 'country'
+          ? (app.setupPreview.params.resolvedCountryMap ??
+            resolveCountryMap(app.setupPreview.params.countryMap, [], app.setupPreview.params.seed))
           : null;
 
       const canReusePreview =
-        !previewGridDirty &&
-        previewParams.gameMode === 'classic' &&
-        previewParams.seed === safeConfig.seed &&
-        previewParams.preset === safeConfig.preset &&
-        previewParams.biome === safeConfig.biome &&
-        previewParams.mapSize === preset.id &&
-        Boolean(previewParams.ropeAnchors) === Boolean(safeConfig.ropeAnchors) &&
-        seaOf(previewParams) === sea &&
+        !app.setupPreview.dirty &&
+        app.setupPreview.params.gameMode === 'classic' &&
+        app.setupPreview.params.seed === safeConfig.seed &&
+        app.setupPreview.params.preset === safeConfig.preset &&
+        app.setupPreview.params.biome === safeConfig.biome &&
+        app.setupPreview.params.mapSize === preset.id &&
+        Boolean(app.setupPreview.params.ropeAnchors) === Boolean(safeConfig.ropeAnchors) &&
+        seaOf(app.setupPreview.params) === sea &&
         countryMapKey(previewResolvedCountry) === countryMapKey(targetResolvedCountry);
 
       if (canReusePreview) {
-        matchGrid = previewGrid;
-        matchOwnerMask = previewCountryOwnerMask;
-        previewGridDirty = true;
+        matchGrid = app.setupPreview.grid;
+        matchOwnerMask = app.setupPreview.ownerMask;
+        app.setupPreview.markDirty();
       } else {
         matchGrid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ);
         diorama.mesher.setBiome(safeConfig.biome);
@@ -1873,9 +1580,7 @@ function bootstrap(): void {
         });
         matchOwnerMask = genRes.countryOwnerMask;
         diorama.mesher.syncDirtyChunks(matchGrid);
-        previewGrid = matchGrid;
-        previewCountryOwnerMask = matchOwnerMask;
-        previewParams = {
+        const classicPreview: PreviewParams = {
           seed: safeConfig.seed,
           preset: safeConfig.preset,
           biome: safeConfig.biome,
@@ -1902,7 +1607,7 @@ function bootstrap(): void {
               }
             : {}),
         };
-        previewGridDirty = true;
+        app.setupPreview.adopt({ grid: matchGrid, ownerMask: matchOwnerMask, params: classicPreview });
       }
     }
 
@@ -1923,7 +1628,7 @@ function bootstrap(): void {
     app.banner.clear();
     lobbyRoomActive = false;
     appMode = 'match';
-    previewGridDirty = true;
+    app.setupPreview.markDirty();
 
     const remoteView = new RemoteMatchView();
     const showOthers = loadShowOthersMedia();
@@ -1956,7 +1661,7 @@ function bootstrap(): void {
       init.config.customWaterLevel ??
       (init.terrain.kind === 'procedural' ? init.terrain.waterLevel : undefined);
 
-    ensureBoardSize(inferredMapSize, baseWater, init.config.gameMode, seaOf(init.config));
+    app.setupPreview.ensureBoardSize(inferredMapSize, baseWater, init.config.gameMode, seaOf(init.config));
     diorama.mesher.setBiome(init.config.biome);
     remoteView.grid.markAllDirty();
     diorama.mesher.syncDirtyChunks(remoteView.grid);
@@ -1971,7 +1676,7 @@ function bootstrap(): void {
       return;
     }
     // Mark preview dirty so a clean un-cratered island is regenerated for the same seed
-    previewGridDirty = true;
+    app.setupPreview.markDirty();
     startMatch(cloneMatchConfig(lastMatchConfig));
   };
 
@@ -1987,7 +1692,7 @@ function bootstrap(): void {
     delete nextConfig.customSpawns;
     delete nextConfig.customFortSlots;
     nextConfig.seed = generateRandomSeed();
-    previewGridDirty = true;
+    app.setupPreview.markDirty();
     startMatch(nextConfig);
   };
 
@@ -2017,13 +1722,13 @@ function bootstrap(): void {
     appMode = 'setup';
 
     setupOverlay.setRejoinRoomCode(networkClient.getLastSeat()?.roomCode ?? null);
-    refreshSetupCustomMaps(app.mapChoice.selectedId);
-    refreshLibraryFor('setup');
+    app.setupPreview.refreshMaps(app.mapChoice.selectedId);
+    app.setupPreview.refreshLibraryFor('setup');
     if (app.mapChoice.selectedId !== null) {
-      loadSetupCustomMapPreview(app.mapChoice.selectedId);
+      app.setupPreview.loadCustom(app.mapChoice.selectedId);
     } else {
       app.mapChoice.clear();
-      buildPreviewIsland(setupOverlay.getPreviewParams());
+      app.setupPreview.build(setupOverlay.getPreviewParams());
     }
     hybridCamera.setSetupPreview(true);
     setHiddenCustomFlags([]);
@@ -2251,7 +1956,7 @@ function bootstrap(): void {
     },
     onPreviewChange: (params) => {
       if (appMode !== 'setup') return;
-      buildPreviewIsland(params);
+      app.setupPreview.build(params);
     },
     onStartMatch: (config) => {
       returnToEditorAfterMatch = false;
@@ -2262,7 +1967,7 @@ function bootstrap(): void {
       const targetCustomId = config.customMapId ?? null;
       if (targetCustomId !== null) {
         if (!app.mapChoice.active || app.mapChoice.active.id !== targetCustomId) {
-          if (!loadSetupCustomMapPreview(targetCustomId)) {
+          if (!app.setupPreview.loadCustom(targetCustomId)) {
             return;
           }
         }
@@ -2339,9 +2044,9 @@ function bootstrap(): void {
       if (mapId === null) {
         app.mapChoice.selectedId = null;
         app.mapChoice.clear();
-        buildPreviewIsland(setupOverlay.getPreviewParams());
+        app.setupPreview.build(setupOverlay.getPreviewParams());
       } else {
-        loadSetupCustomMapPreview(mapId);
+        app.setupPreview.loadCustom(mapId);
       }
     },
     onEditCustomMap: (mapId) => {
@@ -2368,10 +2073,10 @@ function bootstrap(): void {
       if (appMode !== 'setup') return;
       if (wasSelected) {
         app.mapChoice.clear();
-        refreshSetupCustomMaps(null);
-        buildPreviewIsland(setupOverlay.getPreviewParams());
+        app.setupPreview.refreshMaps(null);
+        app.setupPreview.build(setupOverlay.getPreviewParams());
       } else {
-        refreshSetupCustomMaps(app.mapChoice.selectedId);
+        app.setupPreview.refreshMaps(app.mapChoice.selectedId);
       }
     },
     onImportCustomMapFile: async (rawJson) => {
@@ -2382,8 +2087,8 @@ function bootstrap(): void {
       }
       const fits = mapFitsMode(imported.meta, setupOverlay.getPreviewParams().gameMode);
       if (appMode === 'setup') {
-        refreshSetupCustomMaps(fits ? imported.meta.id : app.mapChoice.selectedId);
-        if (fits) loadSetupCustomMapPreview(imported.meta.id);
+        app.setupPreview.refreshMaps(fits ? imported.meta.id : app.mapChoice.selectedId);
+        if (fits) app.setupPreview.loadCustom(imported.meta.id);
       }
       const where = imported.meta.view === 'side' ? 'Side View' : 'the 3D modes';
       setupOverlay.showCustomMapNotice(
@@ -2779,7 +2484,7 @@ function bootstrap(): void {
         const keepRadius = editorSession?.radius ?? 0;
         editorSession = EditorSession.fromCustomMap(imported.map, imported.grid);
         editorSession.radius = keepRadius;
-        refreshSetupCustomMaps(app.mapChoice.selectedId);
+        app.setupPreview.refreshMaps(app.mapChoice.selectedId);
         refreshEditorBoard();
         editorOverlay.showToast(`Imported "${imported.map.name}"!`);
       });
@@ -3073,9 +2778,9 @@ function bootstrap(): void {
   }));
 
   // Boot into live 3D Setup Preview immediately
-  refreshSetupCustomMaps(null);
-  refreshLibraryFor('setup');
-  buildPreviewIsland(setupOverlay.getPreviewParams());
+  app.setupPreview.refreshMaps(null);
+  app.setupPreview.refreshLibraryFor('setup');
+  app.setupPreview.build(setupOverlay.getPreviewParams());
   hybridCamera.setSetupPreview(true);
   setupOverlay.show();
 
@@ -4131,7 +3836,7 @@ function bootstrap(): void {
     } else {
       // Live 3D Setup Preview turntable
       diorama.fogTexture.setCutaway(false);
-      hybridCamera.update(diorama.camera, null, previewGrid, frameDt);
+      hybridCamera.update(diorama.camera, null, app.setupPreview.grid, frameDt);
     }
 
     diorama.fitSideFog(); // Side View: haze and near/far planes from the camera's distance to the strip

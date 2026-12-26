@@ -24,3 +24,10 @@ export class MapChoice {
     this.active = null;
   }
 }
+
+export function cloneFortSlotDefs(slots: readonly FortSlotDef[]): FortSlotDef[] {
+  return slots.map((slot) => ({
+    ...slot,
+    neighbors: slot.neighbors.slice(),
+  }));
+}

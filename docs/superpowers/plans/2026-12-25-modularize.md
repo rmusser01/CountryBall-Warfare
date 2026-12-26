@@ -77,6 +77,9 @@ Hashes are stored with vitest's own `toMatchSnapshot()`. Each test file starts w
   - Weapon: two human teams, seed `sweep`, small classic map, `turnSeconds: 12`, `crateIntervalTurns: 0`, `superWeapons: 'sandbox'`, fog only for `radar`. Step to `ACTING`, set `ammo[id] = 5`, `selectWeapon(id)`. Hold fire from step 2 to 39, `moveZ: 1` from 61 to 159, `jump` at 100, until the turn count changes (at most 1,500 steps). Hash events every step and `[phase, units, projectiles, mines, activeTool, activeCritters]` every 15th.
   - Set-ups: for `bat uppercut poke battle_axe dynamite mine smg shotgun blowtorch`, first put an enemy 1.9 blocks ahead. `homing` and `falcon`: `setHomingTarget(enemy)`. `airstrike`, `napalm_strike`, `obelisk`, `orbital_laser`, `bomb_500kg`: their fire method on the enemy. `teleport`: the first valid spot 3–19 blocks along +x. `girder`: the first valid spot 2–13 blocks along +x at 0–2 blocks up. `parachute`: lift the ball 14 blocks first. `rope`: aim up 0.7 first.
 
+  - Every weapon must reach its effect, not the sea: aim at land or put the enemy in the path, so shells explode, cluster and banana split, the sniper hits and gas makes a cloud. The sweep checks, for each weapon, that the event which shows its effect was sent.
+  - After the last step, hash the state once more, so a change after the last sample is seen.
+
 - [ ] **Step 2: Write the tests**
 
 ```ts
@@ -104,6 +107,8 @@ it.each(Object.keys(WEAPONS) as WeaponId[])('%s fires and replays exactly', (id)
   expect(r.hash).toMatchSnapshot();
 }, 60_000);
 ```
+
+  Add three matches with `superWeapons: 'off'`, so they last longer and use ordinary weapons: classic with fog off, `side`, and `forts` (seeds `rec-6`, `rec-7`, `rec-8`). Together the matches should fire clearly more than the 13 weapons the first five do; try other seeds if they do not.
 
   Add one gun-game match (`gun-game`): classic, `gunGame: true`, seed `rec-5`. If it does not reach `MATCH_OVER` in 21,600 steps, assert the phase it does reach; the hash still counts.
 

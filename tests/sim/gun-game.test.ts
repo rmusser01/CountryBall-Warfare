@@ -137,9 +137,14 @@ describe('gun game match', () => {
       expect(u.hp).toBe(50);
       for (const foe of balls(0)) expect(Math.hypot(u.pos.x - foe.pos.x, u.pos.z - foe.pos.z)).toBeGreaterThan(20);
       expect(Math.hypot(u.pos.x - 100.5, u.pos.z - 100.5)).toBeGreaterThan(5);
+      // well inland: the island runs from 12 to 116, and a hit throws a ball up to 13 blocks
+      for (const v of [u.pos.x, u.pos.z]) {
+        expect(v).toBeGreaterThan(21);
+        expect(v).toBeLessThan(107);
+      }
     }
     const [a, b] = balls(1);
-    expect(Math.hypot(a.pos.x - b.pos.x, a.pos.z - b.pos.z)).toBeGreaterThan(3);
+    expect(Math.hypot(a.pos.x - b.pos.x, a.pos.z - b.pos.z)).toBeGreaterThan(9); // one blast, one ball
   });
 
   it('ends with a ball beaten on the bat step', () => {

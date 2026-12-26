@@ -65,6 +65,10 @@ export function buildTeamPanelModel(
   return view.teams.map((team, t) => {
     const nations = view.config.teams[t]?.nations ?? [];
     const names = ballNames(nations, view.config.teams[t]?.ballNames);
+    const returned =
+      team.gunStep !== undefined &&
+      t === view.activeTeamIndex &&
+      (view.phase === 'TURN_INTRO' || view.phase === 'CRATE_DROP');
     const balls: BallRow[] = nations.map((nationId, slot) => {
       const unitId = `t${t}_u${slot}`;
       const key = `${viewer ?? 'all'}|${unitId}`;
@@ -76,6 +80,9 @@ export function buildTeamPanelModel(
         const hp = unit.alive ? Math.max(0, Math.ceil(unit.hp)) : 0;
         const pending = hp > 0 ? hp - Math.max(0, Math.ceil(effectiveHp(unit))) : 0;
         memory.set(key, { hp, pending, alive: unit.alive });
+      } else if (memory.get(key)?.alive === false && returned) {
+        // gun game: its turn has started, so everyone knows it is up again, and whole
+        memory.set(key, { hp: fullHp(unit ?? view.units[0] ?? {}), pending: 0, alive: true });
       }
       const known = memory.get(key);
       return {

@@ -1333,6 +1333,7 @@ export class MatchHud {
       this.sdBannerEl.textContent = `⚠ SUDDEN DEATH — WATER RISING (${Math.round(engine.waterLevel)}m)`;
       this.sdBannerEl.style.display = 'block';
     } else if (
+      activeTeam?.gunStep === undefined && // gun game has no sudden death to warn of
       engine.config.suddenDeathRound > 0 &&
       engine.roundNumber === engine.config.suddenDeathRound - 1
     ) {

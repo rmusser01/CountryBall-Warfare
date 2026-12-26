@@ -140,6 +140,15 @@ export function standingSpots(grid: VoxelGrid, waterLevel: number): Vec3[] {
   return cells.map((c) => ({ x: c.x + 0.5, y: c.y + 1, z: c.z + 0.5 }));
 }
 
+/** `standingSpots` in order of preference: well in from the sea, then nearer, then any. Side View has one tier. */
+export function inlandSpotTiers(grid: VoxelGrid, waterLevel: number): Vec3[][] {
+  const all = standingSpots(grid, waterLevel);
+  if (grid.strip) return [all];
+  const dist = blocksFromWater(grid, waterLevel, INLAND_TIERS[0]);
+  const from = (s: Vec3) => dist[Math.floor(s.z) * grid.sizeX + Math.floor(s.x)];
+  return [...INLAND_TIERS.map((min) => all.filter((s) => from(s) >= min)), all];
+}
+
 /** How far in from the sea a ball would rather start: a hit throws it about 6-13 blocks. */
 const INLAND_TIERS = [10, 6];
 /** Balls move nearer the water rather than start closer than this, where one blast would hit two. */

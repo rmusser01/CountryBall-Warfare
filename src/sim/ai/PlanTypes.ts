@@ -56,3 +56,31 @@ export interface PlanContext {
   fortBuildings: readonly FortBuildingState[] | undefined;
   lastSuperRoundByTeam: ReadonlyMap<number, number>;
 }
+
+/** A ball the candidate sections are aiming at, and where it is from the ball of the turn. */
+export interface CandidateTarget {
+  enemy: UnitState;
+  dy: number;
+  dist: number;
+  horizDist: number;
+  directYaw: number;
+  directPitch: number;
+}
+
+/** A building the siege sections are aiming at, and where its aim point is from the ball of the turn. */
+export interface SiegeTarget {
+  sb: ScoredBuilding;
+  b: FortBuildingState;
+  aimPos: Vec3;
+  dist: number;
+  horizDist: number;
+  directYaw: number;
+}
+
+/** The candidates so far, in the lists they are put together from at the end. */
+export interface CandidateLists {
+  tactical: Candidate[];
+  specialBallistic: Candidate[];
+  siegeBallistic: Candidate[];
+  ballistic: Candidate[];
+}

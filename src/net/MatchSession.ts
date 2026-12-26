@@ -132,6 +132,9 @@ export class LocalMatchSession implements ActiveMatchSession {
           if (!fired) {
             this.engine.step(IDLE_INPUT, FIXED_DT);
           }
+        } else if (cmd.triggerTeleport) {
+          this.engine.selectWeapon('teleport');
+          if (!this.engine.executeTeleport(cmd.triggerTeleport, { x: 0, y: 1, z: 0 })) this.engine.skipTurn();
         } else if (cmd.triggerSuperStrike) {
           this.engine.selectWeapon(cmd.triggerSuperStrike.weaponId);
           const fired =

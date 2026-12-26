@@ -18,6 +18,8 @@ proposal until the owner approves it.
   Baseball Bat. A team holds only its current weapon, with unlimited ammo.
 - Movement tools stay, with their usual ammo: Blowtorch, Drill, Jetpack, Rope, Teleport,
   Steel Bridge, Glide Chute. Everything else is empty.
+  Changed while building: Teleport is unlimited (it still costs the turn). With two a match, balls
+  on separate islands or ledges never met and a computer team stalled for good.
 - An enemy ball beaten during your turn (blast, fall or sea) moves you up one step, at most one
   step a turn, so no weapon is skipped.
 - Losing one of your own balls on your turn moves you back one step.
@@ -42,7 +44,7 @@ limit, Forts support.
 ## To check while building
 - The computer player has all eight weapons in its plans, but the last two need it close. Watch a
   CPU match reach the Dynamite and Bat steps; if it stands still, it needs to walk or teleport in.
-- Teleport and Jetpack have limited ammo, which a long match may use up.
+- Jetpack has limited ammo, which a long match may use up.
 
 ## Left to the builder
 Field names, where the checkbox sits, the wording of the step line.

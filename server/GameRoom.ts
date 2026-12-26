@@ -777,6 +777,7 @@ export class GameRoom {
         this.resetHumanInput();
         this.engine.cancelCharge();
         this.engine.releaseRope();
+        this.engine.detachPogo();
         this.cpuPlanner.resetForTurn(this.engine);
       }
       this.forceImmediateBroadcast = true;
@@ -817,6 +818,7 @@ export class GameRoom {
         this.resetHumanInput();
         this.engine.cancelCharge();
         this.engine.releaseRope();
+        this.engine.detachPogo();
         this.cpuPlanner.resetForTurn(this.engine);
       }
       this.forceImmediateBroadcast = true;
@@ -1623,6 +1625,11 @@ export class GameRoom {
         break;
       case 'detach_jetpack':
         if (this.engine.detachJetpack()) {
+          this.forceImmediateBroadcast = true;
+        }
+        break;
+      case 'detach_pogo':
+        if (this.engine.detachPogo()) {
           this.forceImmediateBroadcast = true;
         }
         break;

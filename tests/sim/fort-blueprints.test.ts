@@ -116,6 +116,7 @@ describe('createFortsTeamAmmo', () => {
     expect(ammo.battle_axe).toBe(1);
     expect(ammo.girder).toBe(3);
     expect(ammo.jetpack).toBe(2);
+    expect(ammo.pogo).toBe(2);
     expect(ammo.parachute).toBe(3);
     expect(ammo.teleport).toBe(1);
     expect(ammo.mortar).toBe(1);

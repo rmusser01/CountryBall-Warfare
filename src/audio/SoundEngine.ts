@@ -245,7 +245,7 @@ export class SoundEngine {
           this.playCrateChime();
           break;
         case 'JUMP':
-          this.playJump();
+          this.playJump(event.pogo);
           break;
         case 'SUDDEN_DEATH':
           this.playSuddenDeathHorn();
@@ -843,14 +843,15 @@ export class SoundEngine {
     }
   }
 
-  private playJump(): void {
+  /** A hop, or with `pogo` a springier note that climbs with the bounce. */
+  private playJump(pogo?: number): void {
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
-    const pitch = this.jitterPitch();
+    const pitch = this.jitterPitch() * (pogo === undefined ? 1 : 0.6 * 1.25 ** pogo);
 
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
-    osc.type = 'sine';
+    osc.type = pogo === undefined ? 'sine' : 'triangle';
     osc.frequency.setValueAtTime(210 * pitch, now);
     osc.frequency.exponentialRampToValueAtTime(510 * pitch, now + 0.14);
 
@@ -1595,14 +1596,14 @@ export class SoundEngine {
     noise.stop(now + 0.11);
   }
 
-  private playMeleeStrike(kind: 'uppercut' | 'poke' | 'battle_axe'): void {
+  private playMeleeStrike(kind: 'uppercut' | 'poke' | 'battle_axe' | 'stomp'): void {
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
     const pitch = this.jitterPitch();
 
-    if (kind === 'uppercut') {
-      // Rising fiery whoosh + punch crack
-      if (this.noiseBuffer) {
+    if (kind === 'uppercut' || kind === 'stomp') {
+      // Punch crack, with a rising fiery whoosh for the uppercut
+      if (kind === 'uppercut' && this.noiseBuffer) {
         const whoosh = this.ctx.createBufferSource();
         whoosh.buffer = this.noiseBuffer;
 

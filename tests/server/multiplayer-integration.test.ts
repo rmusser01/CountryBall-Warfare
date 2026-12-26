@@ -2108,6 +2108,52 @@ describe('Authoritative Multiplayer Server Integration', () => {
     expect(p1.latestSnapshot()!.ropeLatchesLeft).toBe(4);
   });
 
+  const pogoOf = (m: ServerMessage) =>
+    m.type === 'match_tick' && m.snapshot.activeTool?.kind === 'pogo' ? m.snapshot.activeTool : null;
+
+  /** Gets on the Pogo Stick and holds Space until the second bounce, 5 blocks high. */
+  async function bounce({ p1, send }: Awaited<ReturnType<typeof openRopeRoom>>) {
+    p1.send({ type: 'action', kind: 'select_weapon', weaponId: 'pogo' });
+    send(p1, { firePressed: true });
+    await p1.waitFor((m) => pogoOf(m)?.bounce === 0, 8_000, 0, 'on the stick');
+    send(p1, { jumpPressed: true, jumpHeld: true });
+    await p1.waitFor((m) => pogoOf(m)?.bounce === 1, 8_000, 0, 'higher bounce');
+  }
+
+  it.each([false, true])('the Pogo Stick works online and fog hides it (fog %s)', async (fog) => {
+    const rig = await openRopeRoom({ fog });
+    const { p1, p2 } = rig;
+    await bounce(rig);
+    const from = p1.messages.length;
+    p1.send({ type: 'action', kind: 'detach_pogo' });
+    const off = await p1.waitFor<Tick>(
+      (m) => m.type === 'match_tick' && m.snapshot.activeTool === null, 8_000, from, 'got off',
+    );
+    expect(off.snapshot.phase).toBe('ACTING');
+    expect(off.snapshot.pogoUsedThisTurn).toBe(true);
+    expect(off.snapshot.teams[0].ammo.pogo).toBe(1);
+    await p2.waitFor((m) => m.type === 'match_tick' && m.tick >= off.tick, 8_000);
+    const theirs = p2.rawFrames.join('\n');
+    for (const sign of ['"kind":"pogo"', '"weaponId":"pogo"', '"pogoUsedThisTurn":true']) {
+      expect(theirs.includes(sign), sign).toBe(!fog);
+    }
+  });
+
+  it('a player leaving mid-bounce: the CPU takes over without the stick and the turn ends', async () => {
+    const rig = await openRopeRoom();
+    const { p1, p2 } = rig;
+    await bounce(rig);
+    const from = p2.messages.length;
+    p1.send({ type: 'leave_room' });
+    const taken = await p2.waitFor<Tick>(
+      (m) => m.type === 'match_tick' && m.snapshot.teams[0].isCpu, 8_000, from, 'CPU takeover',
+    );
+    expect(taken.snapshot.activeTool).toBeNull();
+    await p2.waitFor(
+      (m) => m.type === 'match_tick' && m.snapshot.activeTeamIndex === 1, 30_000, from, 'turn ends',
+    );
+  });
+
   it('jump and backflip in one batch still make a backflip', async () => {
     const { p1, ball, send } = await openRopeRoom();
     const id = ball.id;

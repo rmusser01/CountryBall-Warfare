@@ -59,15 +59,15 @@ describe('Roster & Weapons definitions', () => {
     expect(getMapSizePreset('large').sizeX).toBe(256);
   });
 
-  it('defines 44 weapons across 5 categories with spec-compliant ammo, renames, and quick bar', () => {
-    expect(WEAPON_ORDER).toHaveLength(44);
+  it('defines 45 weapons across 5 categories with spec-compliant ammo, renames, and quick bar', () => {
+    expect(WEAPON_ORDER).toHaveLength(45);
     expect(QUICK_BAR_WEAPONS).toHaveLength(9);
     expect(WEAPON_CATEGORIES).toHaveLength(5);
-    expect(WEAPON_CATEGORIES.map((c) => c.weapons.length)).toEqual([6, 14, 7, 11, 6]);
+    expect(WEAPON_CATEGORIES.map((c) => c.weapons.length)).toEqual([6, 14, 7, 12, 6]);
 
     const categorizedIds = WEAPON_CATEGORIES.flatMap((c) => [...c.weapons]);
-    expect(categorizedIds).toHaveLength(44);
-    expect(new Set(categorizedIds).size).toBe(44);
+    expect(categorizedIds).toHaveLength(45);
+    expect(new Set(categorizedIds).size).toBe(45);
     expect(WEAPON_ORDER).toEqual(categorizedIds);
 
     expect(WEAPON_CATEGORIES[0].weapons).toEqual([
@@ -107,6 +107,7 @@ describe('Roster & Weapons definitions', () => {
       'blowtorch',
       'drill',
       'jetpack',
+      'pogo',
       'rope',
       'teleport',
       'girder',
@@ -119,7 +120,7 @@ describe('Roster & Weapons definitions', () => {
     expect(WEAPON_CATEGORIES[4]).toMatchObject({ id: 'super', label: 'Super Weapons', accent: '#facc15' });
     expect(WEAPON_CATEGORIES[4].weapons).toEqual([...SUPER_WEAPONS]);
     expect(SUPER_WEAPONS).toEqual(['obelisk', 'orbital_laser', 'bomb_500kg', 'meteor_barrage', 'earthquake', 'nuke']);
-    expect(WEAPON_ORDER.slice(38)).toEqual([...SUPER_WEAPONS]);
+    expect(WEAPON_ORDER.slice(39)).toEqual([...SUPER_WEAPONS]);
 
     // Verify renamed display metadata while preserving internal WeaponId keys
     expect(WEAPONS.banana.name).toBe('Potassium Cluster');
@@ -160,6 +161,7 @@ describe('Roster & Weapons definitions', () => {
     expect(ammo.blowtorch).toBe(3);
     expect(ammo.drill).toBe(3);
     expect(ammo.jetpack).toBe(2);
+    expect(ammo.pogo).toBe(2);
     expect(ammo.teleport).toBe(2);
     expect(ammo.girder).toBe(3);
     expect(ammo.parachute).toBe(3);

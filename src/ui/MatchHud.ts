@@ -46,6 +46,7 @@ export interface MatchHudCallbacks {
   onOpenPause: () => void;
   onToggleMute: () => void;
   onDetachJetpack?: () => void;
+  onDetachPogo?: () => void;
   onDetachParachute?: () => void;
   onPhrase?: (index: number) => void;
   onFortSelectBuild?: (kind: ConstructibleFortKind) => void;
@@ -87,6 +88,7 @@ export const WEAPON_ICONS: Record<WeaponId, string> = {
   blowtorch: '🔦',
   drill: '🪛',
   jetpack: '🎒',
+  pogo: '🦘',
   rope: '🪢',
   teleport: '🌀',
   girder: '🌉',
@@ -347,6 +349,7 @@ export class MatchHud {
   private fortPlacementMode: 'build' | 'upgrade' | 'repair' | null = null;
   private fortBuildKind: ConstructibleFortKind | null = null;
   private jetpackActiveNow = false;
+  private pogoActiveNow = false;
 
   // Online room pill & transient disconnect/reclaim banner (top-right)
   private netPillEl!: HTMLDivElement;
@@ -619,6 +622,10 @@ export class MatchHud {
   private selectFromUi(weaponId: WeaponId): void {
     if (weaponId === 'jetpack' && this.jetpackActiveNow) {
       this.callbacks.onDetachJetpack?.();
+      return;
+    }
+    if (weaponId === 'pogo' && this.pogoActiveNow) {
+      this.callbacks.onDetachPogo?.();
       return;
     }
     if (weaponId === 'parachute' && this.parachuteActiveNow) {
@@ -1332,9 +1339,10 @@ export class MatchHud {
       this.sdBannerEl.style.display = 'none';
     }
 
-    // Contextual prompt (Jetpack / Glide Chute / Tunneling / Critter Control / Airstrike / Homing / Falcon / Teleport / Bridge)
+    // Contextual prompt (Jetpack / Pogo Stick / Glide Chute / Tunneling / Critter Control / Airstrike / Homing / Falcon / Teleport / Bridge)
     const activeTool = engine.activeTool;
     this.jetpackActiveNow = localControlsTurn && activeTool?.kind === 'jetpack';
+    this.pogoActiveNow = localControlsTurn && activeTool?.kind === 'pogo';
     this.parachuteActiveNow = localControlsTurn && activeTool?.kind === 'parachute';
 
     let promptText = '';
@@ -1361,6 +1369,8 @@ export class MatchHud {
           clamp(activeTool.maxFuel > 0 ? activeTool.fuel / activeTool.maxFuel : 0, 0, 1) * 100,
         );
         promptText = `JETPACK FUEL ${fuelPct}% · [Space] thrust · [WASD] steer · [X] detach`;
+      } else if (activeTool?.kind === 'pogo') {
+        promptText = `POGO STICK · hold [Space] higher · [${engine.grid.strip ? 'A/D' : 'WASD'}] steer · [X] get off`;
       } else if (activeTool?.kind === 'parachute') {
         promptText = 'GLIDE CHUTE · [WASD] steer · [X] detach';
       } else if (activeTool?.kind === 'blowtorch' || activeTool?.kind === 'drill') {
@@ -1632,9 +1642,11 @@ export class MatchHud {
         id === 'jetpack' && this.jetpackActiveNow && engine.phase === 'ACTING';
       const isParachuteDetachSlot =
         id === 'parachute' && this.parachuteActiveNow && engine.phase === 'ACTING';
-      const isDetachSlot = isJetpackDetachSlot || isParachuteDetachSlot;
+      const isPogoDetachSlot = id === 'pogo' && this.pogoActiveNow && engine.phase === 'ACTING';
+      const isDetachSlot = isJetpackDetachSlot || isParachuteDetachSlot || isPogoDetachSlot;
       const isFreeActionSpent =
         (id === 'jetpack' && engine.jetpackUsedThisTurn && !isJetpackDetachSlot) ||
+        (id === 'pogo' && engine.pogoUsedThisTurn && !isPogoDetachSlot) ||
         (id === 'girder' && engine.bridgeUsedThisTurn) ||
         (id === 'parachute' && engine.parachuteUsedThisTurn && !isParachuteDetachSlot) ||
         (id === 'low_gravity' && engine.lowGravityUsedThisTurn) ||

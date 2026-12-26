@@ -83,6 +83,7 @@ So on soft 3D ground a bazooka feels as it does now. On rocky maps, and with big
 
 **When it falls**
 - Sand with nothing under it drops, 20 blocks a second. Sand on a slope steeper than one block down per block across slides down it. So sand flows into craters and tunnels, and comes to rest in a heap.
+- A collapse slides for at most 3 seconds. Untouched slopes on desert maps are often a little too steep already, so without a limit one hit could set off a slide that creeps right across the map while everyone waits. After 3 seconds only sand with nothing under it still drops, so none is left hanging.
 - It only starts when a block next to it goes away. A map never collapses by itself at the start of a match, and a sand roof in a player's own map holds until something hits it.
 - The same in 3D and Side View, on land and under water. No sand is lost or made: it only moves.
 - Sand no longer turns black, from blasts or from fire. A black crust would hold the sand up.
@@ -90,7 +91,7 @@ So on soft 3D ground a bazooka feels as it does now. On rocky maps, and with big
 
 **Balls**
 - Sand doesn't pass through a ball. It lands on it, piles up round it and can bury it.
-- Sand that fell 3 blocks or more hurts the ball it lands on: 1 health for each block of sand in 3D, 2 in Side View (where a layer over a ball has half as many blocks). At most 35 for one collapse, the same as the most a fall can cost. The number appears when the sand stops.
+- Sand that came down 3 blocks or more, falling or sliding, hurts the ball it lands on: 1 health for each block of sand in 3D, 2 in Side View (where a layer over a ball has half as many blocks). At most 35 for one collapse, the same as the most a fall can cost. The number appears when the sand stops.
 - A buried ball climbs out on top of the sand when its turn comes, so nobody misses a turn. "Buried" means sand right above it and no room to move to any side. It can't climb through rock or other blocks.
 - A turn ends only once the sand has stopped.
 

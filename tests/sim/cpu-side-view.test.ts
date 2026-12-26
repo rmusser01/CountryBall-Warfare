@@ -509,7 +509,7 @@ describe('all-CPU Side View matches', () => {
   let walkTicks = 0;
 
   for (const style of STYLES) {
-    for (const seed of ['m1', 'm2']) {
+    for (const seed of ['m1', 'm6']) {
       it(`${style} ${seed}: 16 turns on plane, settled, no self-drowning`, () => {
         const log = playCpuMatch(longMatch({ seed: `${style}-${seed}`, stripStyle: style }), 16, NO_OPENERS);
         walkTicks += log.walkTicks;

@@ -5,7 +5,12 @@ import { overlapsSolid } from './PhysicsStepper';
 const { AIR, SAND } = VoxelMaterial;
 /** Seconds sand takes to move one block. */
 const SAND_TICK = 1 / 20;
-/** Sand that fell fewer blocks than this doesn't hurt. */
+/**
+ * How long one collapse may keep sliding. Untouched slopes can be too steep already, so a slide could
+ * creep across the whole map while everyone waits. After this, sand with nothing under it still drops.
+ */
+const SLIDE_SECONDS = 3;
+/** Sand that came down fewer blocks than this doesn't hurt. */
 const CRUSH_MIN_FALL = 3;
 /** Most health one collapse takes, the same as a fall. */
 const CRUSH_MAX = 35;
@@ -16,13 +21,15 @@ const CRUSH_MAX = 35;
  * collapses by itself. No randomness: the same grid always settles the same way.
  */
 export class FallingSand {
-  /** Sand that may move next, by grid index: how many blocks it has fallen so far. */
+  /** Sand that may move next, by grid index: how many blocks it has come down so far. */
   private readonly loose = new Map<number, number>();
   /** Blocks that fell on each ball in this collapse. */
   private readonly hits = new Map<UnitState, number>();
   private readonly emptied: number[] = [];
   private readonly layer: number;
   private clock = 0;
+  /** Seconds this collapse has run. */
+  private age = 0;
   private moving = false;
 
   constructor(private readonly grid: VoxelGrid) {
@@ -48,6 +55,7 @@ export class FallingSand {
       this.clock -= SAND_TICK;
       this.moving = this.tick(units);
     }
+    this.age = this.moving ? this.age + SAND_TICK : 0;
     if (this.moving || this.hits.size === 0) return [];
     // A ball has two rows of blocks over it in Side View and four columns in 3D.
     const each = this.grid.strip ? 2 : 1;
@@ -89,7 +97,7 @@ export class FallingSand {
         }
         this.put(at, AIR);
         this.put(to, SAND);
-        this.loose.set(to, to === at - this.layer ? fallen + 1 : 0);
+        this.loose.set(to, fallen + 1);
         moved.add(to);
       }
     }
@@ -101,6 +109,7 @@ export class FallingSand {
     if (at < this.layer) return -1;
     const open = (i: number) => this.grid.rawData()[i] === AIR && !held.has(i) && !this.inBuilding(i);
     if (open(at - this.layer)) return at - this.layer;
+    if (this.age > SLIDE_SECONDS) return -1;
     const sides = this.beside(at);
     const first = at + Math.floor(at / this.layer); // a different side first from block to block, so heaps are even
     for (let i = 0; i < sides.length; i++) {

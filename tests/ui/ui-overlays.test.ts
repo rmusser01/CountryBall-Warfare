@@ -4920,5 +4920,7 @@ describe('Land textures in Custom Match', () => {
     const ui = open(undefined, false);
     await ui.pick('Import pack…', 'big.zip');
     expect(ui.status()).toContain('until you close the game');
+    ui.button('Reset').click();
+    expect(ui.status()).not.toContain('until you close the game');
   });
 });

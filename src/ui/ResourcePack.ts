@@ -34,7 +34,13 @@ const viewOf = async (file: Blob, from: number, length: number): Promise<DataVie
 };
 
 async function inflate(packed: Blob): Promise<Blob> {
-  const reader = packed.stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+  let unpacker: DecompressionStream;
+  try {
+    unpacker = new DecompressionStream('deflate-raw');
+  } catch {
+    throw new Error("This browser can't open packs. Click a tile to choose a picture instead.");
+  }
+  const reader = packed.stream().pipeThrough(unpacker).getReader();
   const parts: Uint8Array<ArrayBuffer>[] = [];
   let size = 0;
   for (;;) {
@@ -117,17 +123,23 @@ export async function packFromZip(file: Blob, decode: (picture: Blob) => Promise
   return pack;
 }
 
-/** A PNG says its size up front, so a tiny file that opens into a giant picture is refused unopened. */
-export async function checkPngSize(picture: Blob): Promise<void> {
+/**
+ * A PNG says its size up front, so a tiny file that opens into a giant picture is refused unopened. `pngOnly` also
+ * refuses anything else: a pack holds only PNGs, while a player's own photo may be of any kind.
+ */
+export async function checkPngSize(picture: Blob, pngOnly = false): Promise<void> {
   const head = new DataView(await picture.slice(0, 24).arrayBuffer());
-  if (head.byteLength < 24 || head.getUint32(0) !== 0x89504e47) return;
+  if (head.byteLength < 24 || head.getUint32(0) !== 0x89504e47) {
+    if (pngOnly) throw new Error("That isn't a PNG picture.");
+    return;
+  }
   if (head.getUint32(16) > MAX_SIDE || head.getUint32(20) > MAX_SIDE) throw new Error('That picture is too big.');
 }
 
 /** Browser-only: a picture's middle square as a tile; the first frame of a Minecraft animation (a tall strip). */
-export async function pictureToTile(picture: Blob): Promise<Uint8Array> {
+export async function pictureToTile(picture: Blob, pngOnly = false): Promise<Uint8Array> {
   if (picture.size > 20 * 1024 * 1024) throw new Error('That picture is too big.');
-  await checkPngSize(picture);
+  await checkPngSize(picture, pngOnly);
   let bmp: ImageBitmap;
   try {
     bmp = await createImageBitmap(picture);

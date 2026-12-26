@@ -94,6 +94,15 @@ describe('WaterLook', () => {
     water.dispose();
   });
 
+  it('land level with the sea is shore again after the water drains back to it', () => {
+    const grid = makeSea();
+    for (let y = 2; y < 6; y++) grid.set(20, y, 20, VoxelMaterial.SAND);
+    // The surface eases down and never quite lands on 6
+    expect(shoreOf(grid, 6.000000000000007)(20, 20)).toEqual(shoreOf(grid, 6)(20, 20));
+    expect(shoreOf(grid, 6.009)(20, 20).shore).toBe(255);
+    expect(shoreOf(grid, 6.3)(20, 20).shore).toBe(0);
+  });
+
   it('is patched in after the fog, and gives nothing away where the sea is unexplored', () => {
     const water = new WaterLook();
     const fog = new FogTextureController();

@@ -68,7 +68,7 @@ export function buildLandTexturesControl(deps: LandTexturesDeps): { el: HTMLElem
   };
   const apply = (next: SavedLandPack): void => {
     const kept = deps.set(next);
-    sync(kept ? undefined : 'In use until you close the game: this browser has no room to remember them.');
+    sync(kept || Object.keys(next.pack).length === 0 ? undefined : 'In use until you close the game: this browser has no room to remember them.');
   };
   /** Runs a pick with every button off; its error message goes to the status line and nothing changes. */
   const run = async (job: () => Promise<SavedLandPack>): Promise<void> => {

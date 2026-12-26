@@ -31,13 +31,18 @@ export function loadLandPack(storage: StorageLike | null = resolveDefaultStorage
 
 /** False when it could not be written, so it will be gone after a reload. */
 export function saveLandPack(saved: SavedLandPack, storage: StorageLike | null = resolveDefaultStorage()): boolean {
+  if (!storage) return false;
   try {
-    if (!storage) return false;
     const tiles = Object.entries(saved.pack).map(([tile, bytes]) => [tile, encodeBase64(bytes!)]);
     if (tiles.length === 0) storage.removeItem(LAND_PACK_KEY);
     else storage.setItem(LAND_PACK_KEY, JSON.stringify({ name: saved.name, tiles: Object.fromEntries(tiles) }));
     return true;
   } catch {
+    try {
+      storage.removeItem(LAND_PACK_KEY); // or the pack before this one would be back after a reload
+    } catch {
+      // Storage is blocked altogether.
+    }
     return false;
   }
 }

@@ -33,6 +33,14 @@ describe('LandPackStore', () => {
     }
   });
 
+  it('does not bring an older pack back after one that would not fit', () => {
+    const storage = memory();
+    saveLandPack({ name: 'old', pack: { 2: tile(1) } }, storage);
+    storage.setItem = () => { throw new Error('QuotaExceededError'); };
+    expect(saveLandPack({ name: 'new', pack: { 2: tile(2) } }, storage)).toBe(false);
+    expect(loadLandPack(storage)).toEqual({ name: '', pack: {} });
+  });
+
   it('says so when there is no room, or no storage', () => {
     const full: StorageLike = { getItem: () => null, setItem: () => { throw new Error('QuotaExceededError'); }, removeItem: () => {} };
     expect(saveLandPack({ name: 'a', pack: { 2: tile(1) } }, full)).toBe(false);

@@ -15,14 +15,15 @@ export function computeShore(grid: VoxelGrid, waterLevel: number, out: Uint8Arra
   const { sizeX, sizeY, sizeZ } = grid;
   const data = grid.rawData();
   const layer = sizeX * sizeZ;
-  const surfaceY = Math.ceil(waterLevel) - 1; // the block the surface cuts through
+  // The block the surface cuts through. A draining sea eases down and stops a hair above its level, hence the margin
+  const surfaceY = Math.ceil(waterLevel - 0.02) - 1;
   const shoreStep = 255 / SHORE_SPAN;
 
   for (let i = 0; i < layer; i++) {
     let y = Math.min(surfaceY, sizeY - 1);
     while (y >= 0 && data[y * layer + i] === 0) y--;
     const land = y === surfaceY;
-    out[i * 2] = land ? 0 : Math.min(255, Math.round(((waterLevel - y - 1) / DEPTH_SPAN) * 255));
+    out[i * 2] = land ? 0 : Math.max(0, Math.min(255, Math.round(((waterLevel - y - 1) / DEPTH_SPAN) * 255)));
     out[i * 2 + 1] = land ? 255 : 0;
   }
 
@@ -151,7 +152,28 @@ ${shader.fragmentShader}`
         vec2 seaPixel = (floor(seaAt * 8.0) + 0.5) / 8.0; // foam in the blocks' own pixel size
         vec2 shoreData = texture2D(uShore, seaPixel / uFogGridSize).rg;
         float below = max(uWaterY - vFogWorldPos.y, 0.0);
-        float seaDepth = seaFront ? clamp(below / 12.0, 0.0, 1.0) : texture2D(uShore, seaAt / uFogGridSize).r;
+        // How well the sea is known here, and everywhere foam could have come from
+        float seaKnown = 1.0;
+        float seaNear = 1.0;
+        if (uFogEnabled > 0.5) {
+          seaKnown = texture2D(uFogMap, clamp(seaAt / uFogGridSize, 0.004, 0.996)).r;
+          seaNear = seaKnown;
+          for (int i = 0; i < 8; i++) {
+            float turn = float(i) * 0.7853982;
+            vec2 there = seaAt + vec2(cos(turn), sin(turn)) * 4.0;
+            seaNear = min(seaNear, texture2D(uFogMap, clamp(there / uFogGridSize, 0.004, 0.996)).r);
+          }
+          seaKnown = smoothstep(0.05, 0.48, seaKnown);
+          seaNear = smoothstep(0.05, 0.48, seaNear);
+        }
+        // Side View's front stops short of the darkest blue, so balls under water stand out
+        float seaDepth = seaFront
+          ? min(below / 12.0, 0.55)
+          : mix(
+              texture2D(uShore, (floor(seaAt) + 0.5) / uFogGridSize).r, // this column alone, telling nothing of the next
+              texture2D(uShore, seaAt / uFogGridSize).r,
+              seaNear
+            );
         vec3 rippleA = texture2D(uRipple, seaAt / 26.0 + uWaterTime * vec2(0.013, 0.009)).rgb;
         vec3 rippleB = texture2D(uRipple, seaAt.yx / 11.0 - uWaterTime * vec2(0.021, 0.014)).rgb;
         vec3 seaColor = mix(vec3(0.17, 0.72, 0.68), vec3(0.02, 0.33, 0.62), smoothstep(0.0, 0.3, seaDepth));
@@ -171,12 +193,10 @@ ${shader.fragmentShader}`
           float outer = 1.7 + swell * 1.1 + 0.25 * sin(uWaterTime * 0.8);
           foam = offShore < 0.42 ? 0.0 : offShore < edge ? 1.0 : (abs(offShore - outer) < 0.13 && swell > 0.45 ? 0.5 : 0.0);
         }
+        foam *= seaNear; // foam beside the mist would give away a coast inside it
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.97, 1.0), foam * 0.85);
         diffuseColor.a = mix(diffuseColor.a, 0.92, foam);
         // Nothing under the mist may show through as a thinner or thicker sea
-        float seaKnown = uFogEnabled > 0.5
-          ? smoothstep(0.05, 0.48, texture2D(uFogMap, clamp(seaAt / uFogGridSize, 0.004, 0.996)).r)
-          : 1.0;
         diffuseColor.a = mix(OPEN_SEA_ALPHA, diffuseColor.a, seaKnown);`,
         )
         .replace(

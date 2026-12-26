@@ -3137,8 +3137,8 @@ function bootstrap(): void {
         showLandPack(next);
         return saveLandPack(next);
       },
-      readPack: (file) => packFromZip(file, pictureToTile),
-      readPicture: pictureToTile,
+      readPack: (file) => packFromZip(file, (picture) => pictureToTile(picture, true)),
+      readPicture: (file) => pictureToTile(file),
     },
     createCountryPreview,
     countryLibrary: {

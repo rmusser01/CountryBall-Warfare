@@ -1,5 +1,5 @@
 import { deflateRawSync } from 'node:zlib';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MAX_PACK_BYTES, checkPngSize, packFromZip } from '../../src/ui/ResourcePack';
 import { GRASS_OVERLAY_TILE, GRASS_SIDE_TILE, TILE_BYTES } from '../../src/render/LandTiles';
 import { VoxelMaterial } from '../../src/sim/game/Types';
@@ -128,6 +128,14 @@ describe('packFromZip', () => {
   });
 });
 
+describe('packFromZip in an older browser', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it('says packs cannot be opened, not a script error', async () => {
+    vi.stubGlobal('DecompressionStream', undefined);
+    await expect(read(zip([block('dirt')]))).rejects.toThrow("This browser can't open packs. Click a tile to choose a picture instead.");
+  });
+});
+
 describe('checkPngSize', () => {
   const png = (w: number, h: number): Blob => {
     const b = Buffer.alloc(24);
@@ -141,5 +149,9 @@ describe('checkPngSize', () => {
     await expect(checkPngSize(png(30000, 30000))).rejects.toThrow('That picture is too big.');
     await expect(checkPngSize(png(16, 512))).resolves.toBeUndefined();
     await expect(checkPngSize(new Blob(['a jpeg, say']))).resolves.toBeUndefined();
+  });
+  it('in a pack, refuses a picture that only calls itself a PNG, as its size cannot be known', async () => {
+    await expect(checkPngSize(new Blob(['a jpeg, say']), true)).rejects.toThrow("That isn't a PNG picture.");
+    await expect(checkPngSize(png(16, 16), true)).resolves.toBeUndefined();
   });
 });

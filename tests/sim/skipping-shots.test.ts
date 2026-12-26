@@ -86,6 +86,37 @@ describe('a shot that meets the water', () => {
     expect(over.skips).toBe(1);
   });
 
+  it('bursts on a beach level with the sea, at any height of the sea', () => {
+    for (let water = 6; water <= 20; water++) {
+      const grid = new VoxelGrid(64, 64, 40);
+      for (let x = 0; x < 64; x++) for (let z = 0; z < 40; z++) for (let y = 0; y < water; y++) grid.set(x, y, z, ROCK);
+      for (let i = 0; i < 60; i++) {
+        const p = low(8 + (i % 20), 25 + i * 0.37, { pos: { x: 10 + i * 0.031, y: water + 0.2 + i * 0.013, z: 20 } });
+        let hit = false;
+        for (let t = 0; t < 60 && !hit; t++) hit = fly(grid, p, [], water).hit;
+        expect([hit, p.skips], `sea ${water}, shot ${i}`).toEqual([true, 0]);
+      }
+    }
+  });
+
+  it('leaves a sloping beach in the air, not rolling on under the surface', () => {
+    const grid = sea(); // land at 21, then a beach dropping one block in two
+    for (let x = 0; x < 60; x++) for (let z = 0; z < 40; z++) for (let y = 0; y <= (x < 30 ? 20 : Math.max(8, 20 - Math.ceil((x - 29) / 2))); y++) grid.set(x, y, z, ROCK);
+    for (let deg = 5; deg <= 35; deg += 3) {
+      for (let y = 21.3; y < 22.6; y += 0.1) {
+        const p = low(deg, 36, { bounces: true, bounceRestitution: 0.55, gravityScale: 1, pos: { x: 29.7, y, z: 20 }, weaponId: 'grenade' });
+        const at: number[] = [];
+        for (let t = 0; t < 300; t++) {
+          const before = p.skips!;
+          const { drowned } = fly(grid, p);
+          if (p.skips! > before) at.push(t);
+          if (drowned) break;
+        }
+        at.forEach((t, n) => expect(n === 0 || t - at[n - 1] > 3, `${deg} degrees from ${y}, skips at ${at}`).toBe(true));
+      }
+    }
+  });
+
   it('never ends up stuck at the surface while the sea rises', () => {
     const p = low(15, 40, { gravityScale: 1 });
     let water = SEA;
@@ -170,9 +201,15 @@ describe('fired low over the sea in a match', () => {
     expect(events.some((e) => e.type === 'SPLASH')).toBe(true);
   });
 
-  it.each<WeaponId>(['homing', 'poland_rocket'])('%s carries a skip count from the launch', (weapon) => {
+  it('homing skips when it is aimed a little down at the sea', () => {
     const engine = match();
-    launch(engine, weapon);
+    engine.getActiveUnit()!.aimPitch = -0.17;
+    expect(skipsOf(fireLow(engine, 'homing')).length).toBeGreaterThan(0);
+  });
+
+  it('poland_rocket may skip, though its steep dive all but never does', () => {
+    const engine = match();
+    launch(engine, 'poland_rocket');
     expect(engine.projectiles[0].skips).toBe(0);
   });
 

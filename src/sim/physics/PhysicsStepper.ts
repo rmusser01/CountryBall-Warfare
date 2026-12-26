@@ -634,11 +634,6 @@ function slideAlongFace(grid: VoxelGrid, pos: Vec3, dir: Vec3, dist: number, f: 
   }
 }
 
-/**
- * One tick of projectile flight. Bouncing projectiles bounce off the smoothed ground normal and,
- * once a bounce leaves too little speed, roll along the ground (`rolling`); `bounced` is true only
- * for real bounces, with `normal` the face last bounced off. A hit reports the face hit in `normal`.
- */
 /** How flat and how fast a shot must meet the water to skip, what it keeps, and how often. */
 export const MAX_SKIPS = 4;
 const SKIP_MAX_SINE = 0.5; // 30 degrees
@@ -652,6 +647,11 @@ function canSkip(proj: ProjectileState): boolean {
   return speed >= SKIP_MIN_SPEED && -proj.vel.y <= SKIP_MAX_SINE * speed;
 }
 
+/**
+ * One tick of projectile flight. Bouncing projectiles bounce off the smoothed ground normal and,
+ * once a bounce leaves too little speed, roll along the ground (`rolling`); `bounced` is true only
+ * for real bounces, with `normal` the face last bounced off. A hit reports the face hit in `normal`.
+ */
 export function stepProjectile(
   grid: VoxelGrid,
   units: readonly UnitState[],
@@ -725,12 +725,14 @@ export function stepProjectile(
     // Meets the water before any land or ball: skips off it like a flat stone.
     const toWater = stepDy < 0 ? ((proj.pos.y - waterLevel) / -stepDy) * segLen : Infinity;
     const toHit = Math.min(unitHit?.distance ?? Infinity, voxelHit.hit ? voxelHit.distance : Infinity);
-    if (toWater <= Math.min(segLen, toHit) && canSkip(proj)) {
+    // Land level with the sea is as far away as the water: it counts as land, whatever the rounding says.
+    if (toWater <= segLen && toWater < toHit - 1e-6 && canSkip(proj)) {
       proj.pos = { x: proj.pos.x + dir.x * toWater, y: waterLevel, z: proj.pos.z + dir.z * toWater };
       proj.vel.x *= SKIP_KEEPS_FORWARD;
       proj.vel.y *= -SKIP_KEEPS_BOUNCE;
       proj.vel.z *= SKIP_KEEPS_FORWARD;
       proj.skips!++;
+      proj.rolling = false;
       continue;
     }
 

@@ -268,6 +268,19 @@ for (const strip of [false, true]) {
       }
     });
 
+    it('climbs out from an uneven floor too, where it rests between two block heights', () => {
+      for (const up of [0, 0.1, 0.4, 0.6, 0.9]) {
+        const grid = ground(strip);
+        const unit = ball(20.5, 10 + up, strip ? grid.planeZ : 20.5);
+        fill(grid, [12, 28], [10, 18], [12, 28], M.SAND);
+        fill(grid, [19, 21], [10, 12], [19, 21], M.AIR); // the pocket it lies in
+        fill(grid, [19, 21], [Math.ceil(11.8 + up), 12], [19, 21], M.SAND);
+        expect([up, climbOut(grid, unit)]).toEqual([up, true]);
+        expect(unit.pos.y).toBeCloseTo(19 + R);
+        expect(climbOut(grid, unit)).toBe(false); // out for good
+      }
+    });
+
     it('stays when something other than sand is in the way', () => {
       const { grid, unit } = bury(M.ROCK);
       const { y } = unit.pos;

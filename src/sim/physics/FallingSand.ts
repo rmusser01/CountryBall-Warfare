@@ -237,7 +237,8 @@ export function climbOut(grid: VoxelGrid, unit: UnitState): boolean {
   if (grid.get(x, Math.floor(y + r - 1e-3) + 1, z) !== SAND) return false;
   const ways = grid.strip ? [[1, 0], [-1, 0]] : [[1, 0], [-1, 0], [0, 1], [0, -1]];
   if (ways.some(([dx, dz]) => !overlapsSolid(grid, x + dx, y, z + dz, r))) return false;
-  for (let floor = Math.floor(y - r) + 1; floor <= grid.sizeY; floor++) {
+  // a whole block up at least: for a ball resting on an edge, less than that is still the hole it lies in
+  for (let floor = Math.ceil(y - r - 1e-3) + 1; floor <= grid.sizeY; floor++) {
     const pos = { x, y: floor + r, z };
     const inWay = cellsIn(pos).map((c) => grid.get(c.x, c.y, c.z)).filter((m) => m !== AIR);
     if (inWay.some((m) => m !== SAND)) return false;

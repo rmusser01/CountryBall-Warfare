@@ -201,6 +201,33 @@ for (const side of [false, true]) {
       expect(active.hp).toBe(hp - 35);
     });
 
+    it('a ball that drilled itself in and got buried is on top and free on its next turn', () => {
+      for (const at of [48, 48.3, 48.5, 48.7]) {
+        const { engine, grid, active, step, z } = arena(side);
+        for (let x = 30; x < 68; x++) for (let zz = side ? 0 : z - 18; zz < (side ? 1 : z + 18); zz++) for (let y = 1; y < FLOOR; y++) grid.set(x, y, zz, M.SAND);
+        active.pos = { x: at, y: FLOOR + R, z: side ? z : at };
+        active.vel = { x: 0, y: 0, z: 0 };
+        active.fallStartY = active.pos.y;
+        engine.selectWeapon('drill');
+        step(1, { fireHeld: true });
+        step(90);
+        step(1, { fireHeld: true }); // stops it part of the way down
+        while (engine.phase !== 'ACTING' || engine.activeUnitId === active.id) step();
+        engine.skipTurn();
+        while (engine.phase !== 'ACTING' || engine.activeUnitId !== active.id) step();
+        step(60);
+        const { x, y } = active.pos;
+        expect([at, grid.isSolid(x, y + R + 0.5, active.pos.z)]).toEqual([at, false]); // nothing over it
+        let far = 0;
+        for (let i = 0; i < 480; i++) {
+          step(1, { moveX: i < 240 ? 1 : -1, jump: i % 40 === 0 });
+          far = Math.max(far, Math.abs(active.pos.x - x));
+        }
+        expect([at, far > 3]).toEqual([at, true]);
+        expect(y).toBeGreaterThan(5);
+      }
+    });
+
     it('leaves crates and mines on top', () => {
       const { engine, grid, step, hang, z } = arena(side);
       const at = (x: number, r: number) => ({ x, y: FLOOR + r, z });

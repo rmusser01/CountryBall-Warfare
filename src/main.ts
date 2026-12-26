@@ -1,6 +1,5 @@
 import './style.css';
 import { ObjectLibrary } from './storage/ObjectLibrary';
-import { READY_MADE } from './sim/editor/ReadyMadeObjects';
 import { lobbyPreviewKey, inferBoardSize } from './ui/lobbyPreview';
 import { connectGamepad, type PadMode } from './ui/gamepad';
 import { TouchControls } from './ui/TouchControls';
@@ -26,29 +25,23 @@ import { EditorRenderer } from './render/EditorRenderer';
 import { EffectsRenderer } from './render/EffectsRenderer';
 import { FortRenderer } from './render/FortRenderer';
 import { GraveField } from './render/GraveField';
-import { HybridCamera, type OrbitView, EDITOR_RAY_MAX_DIST } from './render/HybridCamera';
+import { HybridCamera } from './render/HybridCamera';
 import { RenderInterpolator } from './render/RenderInterpolator';
 import { EditorSession } from './sim/editor/EditorSession';
-import { isHillTool, type EditorToolId } from './sim/editor/VoxelBrush';
 import { MatchEngine } from './sim/game/MatchEngine';
 import {
   FIXED_DT,
-  TEAM_COLORS,
-  VoxelMaterial,
   seaOf,
-  getMapSizePreset,
-  STRIP_STYLE_LABELS,
   type MapSizeId,
   type MatchConfig,
   type TeamConfig,
   type LoserSoundId,
-  type Vec3,
   type VictorySoundId,
 } from './sim/game/Types';
 import { countryMapKey, resolveCountryMap } from './sim/voxel/CountryShapes';
 import { generateIsland } from './sim/voxel/IslandGenerator';
 import { VoxelGrid } from './sim/voxel/VoxelGrid';
-import { CustomMapStore, generateMapId, mapFitsMode, slugifyMapName } from './storage/CustomMapStore';
+import { CustomMapStore, mapFitsMode } from './storage/CustomMapStore';
 import { MapLibrary } from './storage/MapLibrary';
 import { TeamLibrary } from './storage/TeamLibrary';
 import { CountryLibrary } from './storage/CountryLibrary';
@@ -63,15 +56,11 @@ import { loadShowOthersMedia, saveShowOthersMedia } from './storage/MediaPrefs';
 import { ShotGhost } from './render/ShotGhost';
 import { visibleCustomNations, visibleMedia } from './ui/teamMedia';
 import { assetUrl } from './net/TeamLibraryFormat';
-import { EditorDraftStore, UNSAVED_DRAFT_ID } from './storage/EditorDraftStore';
+import { EditorDraftStore } from './storage/EditorDraftStore';
 import { mapSizeError } from './sim/editor/CustomMapFormat';
 import { EditorOverlay } from './ui/EditorOverlay';
-import { createWheelStepper, editorKeyAction, flyClickTool, flyInput, nextHillTool, toolHasSize } from './ui/editorKeys';
-import { strokeSamples } from './ui/strokeSamples';
-import { createEditorSaveFlow } from './ui/editorSaveFlow';
 import { EndOverlay } from './ui/EndOverlay';
 import { LobbyOverlay } from './ui/LobbyOverlay';
-import { formatMapSummary } from './ui/MapSelectorControl';
 import { practiceConfig } from './sim/game/Practice';
 import { playedTeams, recordFinishedMatch } from './storage/SkinProgress';
 import { loadPracticeSeed, savePracticeSeed } from './storage/PracticeSeed';
@@ -84,106 +73,23 @@ import { clamp } from './sim/core/math';
 import {
   type App,
   type AppMode,
-  type PlacementRayHit,
   Pointer,
-  pointerRay,
+  isEditableElementFocused,
+  PLACEMENT_CLICK_DRAG_PX,
 } from './app/App';
 import { MapChoice, cloneFortSlotDefs } from './app/MapChoice';
 import { createSetupPreview, stampPreviewFortsOnClone } from './app/SetupPreview';
 import { NetBanner } from './app/NetBanner';
-import {
-  computeBlockTargets,
-  computeEditorTunnelDir,
-  CREATIVE_BRUSH_REACH,
-  drawnEditorPin,
-  getEditorCameraDir,
-  isFortEditorTool,
-  isStampTool,
-  mirrorHalfAt,
-  needsOrbitView,
-  raycastEditorCenter,
-  raycastEditorCursor,
-  raycastEditorFromNdc,
-  SPAWN_HOVER_RADIUS,
-} from './app/EditorAim';
+import { drawEditorFrame } from './app/EditorFrame';
+import { createEditorMode, generateRandomSeed } from './app/EditorMode';
 import { createMatchScene } from './app/MatchScene';
 import { createPlacement } from './app/Placement';
 import { createPlayerControls } from './app/PlayerControls';
 
 const MAX_FRAME_DT = 0.1;
 const MAX_ACCUMULATOR = FIXED_DT * 6;
-const PLACEMENT_CLICK_DRAG_PX = 6;
 /** A finger tapping wanders further than a mouse clicking. */
 const PLACEMENT_TAP_DRAG_PX = 14;
-const CREATIVE_REPEAT_INTERVAL = 0.16;
-const DOUBLE_TAP_W_MS = 280;
-const EDITOR_MIN_CAMERA_DIST = 14;
-const DEFAULT_MIN_CAMERA_DIST = 16;
-
-const PLAYTEST_FORT_DEFAULT_TEAMS: ReadonlyArray<{ name: string; nations: string[] }> = [
-  { name: 'Allies', nations: ['poland', 'uk', 'usa', 'israel'] },
-  { name: 'Axis', nations: ['germany', 'russia', 'nepal', 'reichtangle'] },
-  { name: 'Coalition', nations: ['france', 'japan', 'kazakhstan'] },
-  { name: 'Entente', nations: ['canada', 'sweden', 'brazil'] },
-];
-
-function buildPlaytestFortTeams(
-  baseTeams: readonly TeamConfig[],
-  teamCount: number,
-): TeamConfig[] {
-  const clamped = clamp(Math.round(teamCount), 2, 4);
-  const teams: TeamConfig[] = [];
-  for (let i = 0; i < clamped; i++) {
-    const existing = baseTeams[i];
-    const fallback = PLAYTEST_FORT_DEFAULT_TEAMS[i] ?? PLAYTEST_FORT_DEFAULT_TEAMS[0];
-    teams.push({
-      name: existing?.name || fallback.name,
-      color: existing?.color || TEAM_COLORS[i % TEAM_COLORS.length],
-      isCpu: i > 0,
-      cpuDifficulty: existing?.cpuDifficulty ?? 'normal',
-      nations: existing?.nations?.length ? [...existing.nations] : [...fallback.nations],
-      ...(existing?.ballNames ? { ballNames: [...existing.ballNames] } : {}),
-      ...(existing?.ballSkins ? { ballSkins: [...existing.ballSkins] } : {}),
-      graveStyle: existing?.graveStyle ?? 'headstone',
-      victorySound: existing?.victorySound ?? 'fanfare',
-      loserSound: existing?.loserSound ?? 'trombone',
-      ...(existing?.media ? { media: { ...existing.media } } : {}),
-    });
-  }
-  return teams;
-}
-
-const EDITOR_MATERIALS: readonly VoxelMaterial[] = [
-  VoxelMaterial.GRASS,
-  VoxelMaterial.DIRT,
-  VoxelMaterial.ROCK,
-  VoxelMaterial.SAND,
-  VoxelMaterial.SNOW,
-  VoxelMaterial.ICE,
-  VoxelMaterial.OIL,
-  VoxelMaterial.CHARRED,
-  VoxelMaterial.BRICK,
-  VoxelMaterial.CONCRETE,
-  VoxelMaterial.GLASS,
-  VoxelMaterial.WOOD,
-  VoxelMaterial.STEEL,
-];
-
-const EDITOR_MATERIAL_NAMES: Record<number, string> = {
-  [VoxelMaterial.GRASS]: 'Grass',
-  [VoxelMaterial.DIRT]: 'Dirt',
-  [VoxelMaterial.ROCK]: 'Rock',
-  [VoxelMaterial.SAND]: 'Sand',
-  [VoxelMaterial.SNOW]: 'Snow',
-  [VoxelMaterial.ICE]: 'Ice',
-  [VoxelMaterial.OIL]: 'Oil',
-  [VoxelMaterial.CHARRED]: 'Charred',
-  [VoxelMaterial.BRICK]: 'Brick',
-  [VoxelMaterial.CONCRETE]: 'Concrete',
-  [VoxelMaterial.GLASS]: 'Glass',
-  [VoxelMaterial.WOOD]: 'Wood',
-  [VoxelMaterial.STEEL]: 'Steel',
-};
 
 const GAME_PREVENT_DEFAULT_CODES = new Set<string>([
   'Space',
@@ -194,19 +100,6 @@ const GAME_PREVENT_DEFAULT_CODES = new Set<string>([
   'ArrowRight',
   'Backspace',
 ]);
-
-const RANDOM_SEED_WORDS = [
-  'clay',
-  'plunger',
-  'island',
-  'voxel',
-  'bork',
-  'fjord',
-  'ridge',
-  'mesa',
-  'kurwa',
-  'potassium',
-] as const;
 
 function cloneMatchConfig(config: MatchConfig): MatchConfig {
   return {
@@ -231,24 +124,6 @@ function cloneMatchConfig(config: MatchConfig): MatchConfig {
       nations: [...t.nations],
     })),
   };
-}
-
-function generateRandomSeed(): string {
-  const word = RANDOM_SEED_WORDS[Math.floor(Math.random() * RANDOM_SEED_WORDS.length)];
-  const num = Math.floor(1000 + Math.random() * 9000);
-  return `${word}-${num}`;
-}
-
-function isEditableElementFocused(target: EventTarget | null): boolean {
-  const check = (node: unknown): boolean => {
-    if (!(node instanceof HTMLElement)) return false;
-    const tag = node.tagName;
-    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') {
-      return true;
-    }
-    return node.isContentEditable;
-  };
-  return check(target) || check(document.activeElement);
 }
 
 function bootstrap(): void {
@@ -305,27 +180,11 @@ function bootstrap(): void {
     if (!r.ok) throw new Error(r.error);
     return r.id;
   };
-  const draftStore = (app.draftStore = new EditorDraftStore());
-  const objectLibrary = (app.objectLibrary = new ObjectLibrary());
+  app.draftStore = new EditorDraftStore();
+  app.objectLibrary = new ObjectLibrary();
 
   // Mode & world/editor/match state
   let appMode: AppMode = 'setup';
-  let editorSession: EditorSession | null = null;
-  let editorXrayEnabled = false;
-  let editorCentreLine = true;
-  let editorHoverHit: PlacementRayHit | null = null;
-  let editorFlattenY: number | null = null;
-  let editorSculpting = false;
-  let editorCreativeFly = false;
-  /** What fly mode goes back to when the picked tool does not work in it. */
-  let lastFlyTool: EditorToolId = 'add';
-  let editorReturnView: { session: EditorSession; view: OrbitView } | null = null;
-  let editorFastFly = false;
-  let wSprintActive = false;
-  let lastWTapMs = 0;
-  let creativeHoldButton: 0 | 2 | null = null;
-  let creativeRepeatTimer = 0;
-
   let returnToEditorAfterMatch = false;
 
   let session: ActiveMatchSession | null = null;
@@ -363,8 +222,14 @@ function bootstrap(): void {
     clearCpuThinking: () => {
       wasCpuThinking = false;
     },
+    playtest: (config, grid) => {
+      returnToEditorAfterMatch = true;
+      startMatch(config, grid);
+    },
+    returnToSetup: () => returnToSetup(),
   };
   app.setupPreview = createSetupPreview(app);
+  app.editor = createEditorMode(app);
   app.placement = createPlacement(app);
   const playerControls = (app.controls = createPlayerControls(app));
 
@@ -461,303 +326,9 @@ function bootstrap(): void {
     networkClient.disconnect(true);
   };
 
-  const commitActiveEditorStroke = (): void => {
-    editorSession?.cancelBox();
-    if (editorSession && (editorSculpting || creativeHoldButton !== null)) {
-      editorSession.commitStroke();
-    }
-    editorSculpting = false;
-    creativeHoldButton = null;
-    creativeRepeatTimer = 0;
-    editorFlattenY = null;
-  };
-
-  const cancelEditorModes = (): void => {
-    if (!editorSession) return;
-    editorSession.cancelCapture();
-    editorSession.mirrorPicking = false;
-  };
-
-  const setEditorCreativeMode = (enabled: boolean): void => {
-    if (!editorSession || appMode !== 'editor') return;
-    if (editorCreativeFly === enabled) return;
-    if (enabled && editorSession.grid.strip) return; // a side view map is edited side on
-
-    commitActiveEditorStroke();
-    editorFastFly = false;
-    wSprintActive = false;
-
-    if (enabled) {
-      editorSession.mirrorPicking = false;
-      if (needsOrbitView(editorSession.tool)) {
-        editorSession.tool = lastFlyTool;
-      }
-      editorCreativeFly = true;
-      hybridCamera.setEditorFlyMode(true, editorSession.grid);
-    } else {
-      editorCreativeFly = false;
-      lastFlyTool = editorSession.tool;
-      playerControls.exitPointerLockSafe();
-      hybridCamera.setEditorFlyMode(false);
-      editorRenderer.updateBlockCursor(false, null, null, editorSession.material);
-    }
-    editorHoverHit = null;
-    diorama.setFogForViewDistance(enabled ? 0 : hybridCamera.getOrbitView().distance);
-  };
-
-  /** Pivot on the ground at the map centre. */
-  const editorHomeTarget = (): Vec3 => {
-    const { grid, waterLevel } = editorSession!;
-    const x = grid.sizeX * 0.5;
-    const z = grid.sizeZ * 0.5;
-    return { x, y: Math.max(grid.getSurfaceY(x, z) + 1, waterLevel), z };
-  };
-
-  const recenterEditorCamera = (center: Vec3): void => {
-    if (!editorSession) return;
-    const { grid } = editorSession;
-    if (grid.strip) {
-      hybridCamera.setSideBoard(grid.sizeX, grid.sizeY, grid.planeZ);
-      hybridCamera.setSideInset(216 / window.innerWidth); // the tool rail covers the left edge
-      hybridCamera.frameBoard(center, diorama.camera.aspect);
-      diorama.setFogForViewDistance(hybridCamera.getOrbitView().distance);
-      return;
-    }
-    if (editorCreativeFly) {
-      hybridCamera.setEditorFlyMode(false);
-      hybridCamera.recenter(center);
-      hybridCamera.update(diorama.camera, null, editorSession.grid, 0);
-      hybridCamera.setEditorFlyMode(true, editorSession.grid);
-    } else {
-      hybridCamera.frameBoard(center, diorama.camera.aspect);
-      diorama.setFogForViewDistance(hybridCamera.getOrbitView().distance);
-    }
-  };
-
-  /** Not while flying, where the mouse aims, nor on a side view map, which is always square. */
-  const squareUpEditorView = (): void => {
-    if (editorSession && !editorSession.grid.strip && !editorCreativeFly) hybridCamera.squareUp();
-  };
-
-  const leaveEditorVisuals = (): void => {
-    commitActiveEditorStroke();
-    // An armed mirror pick or capture must not be waiting when the editor comes back
-    cancelEditorModes();
-    playerControls.exitPointerLockSafe();
-    editorCreativeFly = false;
-    editorFastFly = false;
-    wSprintActive = false;
-    editorHoverHit = null;
-    editorXrayEnabled = false;
-    hybridCamera.setEditorFlyMode(false);
-    editorRenderer.updateBlockCursor(false, null, null, VoxelMaterial.GRASS);
-    editorRenderer.setFortHoverPreview(null, 'add', [], null, null);
-    editorRenderer.setVisible(false);
-    editorOverlay.setFortHoverHint(null);
-    editorOverlay.hide();
-    hybridCamera.setMinDistance(DEFAULT_MIN_CAMERA_DIST);
-    diorama.setFogForViewDistance(0);
-    diorama.fogTexture.setCutaway(false);
-  };
-
-  const applyEditorDabAtHit = (
-    session: EditorSession,
-    hit: PlacementRayHit,
-    isInitialClick: boolean,
-  ): void => {
-    if (session.singleBlock && (session.tool === 'add' || session.tool === 'carve')) {
-      const { breakVoxel, placeVoxel } = computeBlockTargets(
-        hit,
-        session.grid,
-        session.waterLevel,
-      );
-      if (session.tool === 'carve' && breakVoxel) {
-        session.breakSingleVoxel(breakVoxel.x, breakVoxel.y, breakVoxel.z);
-      } else if (session.tool === 'add' && placeVoxel) {
-        session.placeSingleVoxel(placeVoxel.x, placeVoxel.y, placeVoxel.z);
-      }
-      return;
-    }
-    const center = session.brushCenter(hit.point, hit.normal);
-    const camDir = getEditorCameraDir(diorama.camera);
-    session.applyDab(center, hit.normal, camDir, isInitialClick);
-  };
-
-  const executeCreativeAction = (button: 0 | 2, isInitialClick: boolean): void => {
-    if (!editorSession) return;
-    const tool = flyClickTool(editorSession.tool, button);
-    const hit = raycastEditorCenter(editorSession, diorama.camera, editorFlattenY);
-    editorHoverHit = hit;
-    if (!hit || !tool) return;
-
-    if (tool === 'spawn') {
-      if (isInitialClick) {
-        const res = editorSession.placeOrToggleSpawn(hit.point, hit.normal);
-        if (res.action === 'rejected' && res.reason) {
-          editorOverlay.showToast(res.reason, true);
-        }
-      }
-      return;
-    }
-
-    const addsOrCarves = tool === 'add' || tool === 'carve';
-    if (addsOrCarves && editorSession.singleBlock) {
-      const { breakVoxel, placeVoxel } = computeBlockTargets(
-        hit,
-        editorSession.grid,
-        editorSession.waterLevel,
-      );
-      if (tool === 'carve' && breakVoxel) {
-        editorSession.breakSingleVoxel(breakVoxel.x, breakVoxel.y, breakVoxel.z);
-      } else if (tool === 'add' && placeVoxel) {
-        editorSession.placeSingleVoxel(
-          placeVoxel.x,
-          placeVoxel.y,
-          placeVoxel.z,
-          hybridCamera.getEditorFlyPosition(),
-        );
-      }
-    } else {
-      const prevTool = editorSession.tool;
-      editorSession.tool = tool;
-      try {
-        if (isInitialClick && addsOrCarves) editorSession.lockStrokePlane(hit);
-        applyEditorDabAtHit(editorSession, hit, isInitialClick);
-      } finally {
-        editorSession.tool = prevTool;
-      }
-    }
-
-    diorama.mesher.syncDirtyChunks(editorSession.grid);
-  };
-
-  /** A box on a side view map is dragged to its height, so it has nothing to step. */
-  const setsBoxHeight = (s: EditorSession): boolean => s.tool === 'box' && !s.grid.strip;
-
-  /** One block bigger or smaller: the brush, or the height of a Box. */
-  const stepEditorSize = (step: 1 | -1): void => {
-    if (!editorSession) return;
-    if (setsBoxHeight(editorSession)) {
-      editorSession.boxHeight = clamp(editorSession.boxHeight + step, 1, 40);
-    } else if (toolHasSize(editorSession.tool)) {
-      editorSession.radius = clamp(editorSession.radius + step * 0.5, 0.5, 10);
-    }
-  };
-  const wheelStep = createWheelStepper();
-
-  const stepEditorMaterial = (step: 1 | -1): void => {
-    if (!editorSession) return;
-    const curIdx = Math.max(0, EDITOR_MATERIALS.indexOf(editorSession.material));
-    const nextIdx = (curIdx + step + EDITOR_MATERIALS.length) % EDITOR_MATERIALS.length;
-    editorSession.material = EDITOR_MATERIALS[nextIdx];
-  };
-
-  const pickEditorBlockUnderCrosshair = (): void => {
-    if (!editorSession) return;
-    const hit = editorCreativeFly
-      ? raycastEditorCenter(editorSession, diorama.camera, editorFlattenY)
-      : app.pointer.at
-        ? raycastEditorCursor(editorSession, diorama.camera, diorama.canvas, app.pointer.at.x, app.pointer.at.y, editorFlattenY)
-        : null;
-    if (!hit || !hit.voxel) return;
-    const picked = editorSession.pickMaterialAt(hit.voxel.x, hit.voxel.y, hit.voxel.z);
-    if (picked !== null) {
-      const label = EDITOR_MATERIAL_NAMES[picked] ?? 'Block';
-      editorOverlay.showToast(`Picked: ${label}`);
-    }
-  };
-
-  /** The board for the editor's map: a side view map has its own sizes and backdrop. */
-  const ensureEditorBoard = (s: EditorSession) =>
-    app.setupPreview.ensureBoardSize(s.mapSize, s.waterLevel, s.grid.strip ? 'side' : undefined);
-
-  /** Rebuilds the board for the session's current size and recentres the camera. */
-  const refreshEditorBoard = () => {
-    const session = editorSession!;
-    if (session.grid.strip) {
-      setEditorCreativeMode(false);
-      editorXrayEnabled = false;
-      diorama.fogTexture.setCutaway(false);
-    }
-    const preset = ensureEditorBoard(session);
-    diorama.mesher.setBiome(session.biome);
-    session.grid.markAllDirty();
-    diorama.mesher.syncDirtyChunks(session.grid);
-    diorama.setWaterLevel(session.waterLevel, true);
-    recenterEditorCamera(editorHomeTarget());
-    editorHoverHit = null;
-    editorFlattenY = null;
-    return preset;
-  };
-
-  const performEditorUndo = (): void => {
-    if (!editorSession) return;
-    const res = editorSession.undo();
-    if (!res.applied) return;
-    if (res.sizeChanged) {
-      refreshEditorBoard();
-    } else if (res.gridChanged) {
-      diorama.mesher.setBiome(editorSession.biome);
-      diorama.mesher.syncDirtyChunks(editorSession.grid);
-    }
-    if (res.waterChanged) {
-      diorama.setBaseWaterLevel(editorSession.waterLevel);
-      diorama.setWaterLevel(editorSession.waterLevel, true);
-    }
-  };
-
-  const performEditorRedo = (): void => {
-    if (!editorSession) return;
-    const res = editorSession.redo();
-    if (!res.applied) return;
-    if (res.sizeChanged) {
-      refreshEditorBoard();
-    } else if (res.gridChanged) {
-      diorama.mesher.setBiome(editorSession.biome);
-      diorama.mesher.syncDirtyChunks(editorSession.grid);
-    }
-    if (res.waterChanged) {
-      diorama.setBaseWaterLevel(editorSession.waterLevel);
-      diorama.setWaterLevel(editorSession.waterLevel, true);
-    }
-  };
-
-  const { save: saveEditorMap, confirmLeave: confirmLeaveEditor } = createEditorSaveFlow({
-    session: () => editorSession,
-    saveMap: (m) => mapLibrary.saveMap(m),
-    newMapId: generateMapId,
-    clearDraft: () => draftStore.clear(),
-    // editorOverlay is declared further down, so these stay arrow wrappers.
-    toast: (m, e) => editorOverlay.showToast(m, e),
-    askChoice: (m, c, cb) => editorOverlay.askChoice(m, c, cb),
-    onSaved: () => {
-      if (appMode === 'setup') app.setupPreview.refreshMaps(app.mapChoice.selectedId);
-    },
-  });
-
-  const DRAFT_FAILED_TOAST = "Autosave failed: the browser's storage is full or blocked.";
-  let draftSaveFailed = false;
-
-  /** Autosave unsaved editor work to the draft slot (no-op when clean). */
-  const saveEditorDraft = (): void => {
-    if (!editorSession?.dirty) return;
-    editorSession.commitStroke();
-    draftSaveFailed = !draftStore.save(
-      editorSession.toCustomMapData(editorSession.mapId ?? UNSAVED_DRAFT_ID),
-    );
-    if (draftSaveFailed) editorOverlay.showToast(DRAFT_FAILED_TOAST, true);
-  };
-
-  /** Every discard of the live editor session goes through here so dirty work survives as a draft. */
-  const dropEditorSession = (): void => {
-    saveEditorDraft();
-    editorSession = null;
-    editorReturnView = null;
-  };
-
   window.addEventListener('beforeunload', (e) => {
-    if (!editorSession?.dirty) return;
-    saveEditorDraft();
+    if (!app.editor.session?.dirty) return;
+    app.editor.saveDraft();
     e.preventDefault();
     e.returnValue = '';
   });
@@ -765,14 +336,14 @@ function bootstrap(): void {
     fortRenderer.dispose();
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') saveEditorDraft();
+    if (document.visibilityState === 'hidden') app.editor.saveDraft();
     // The warning raised while hidden has expired unseen: show it again.
-    else if (draftSaveFailed && editorSession?.dirty) editorOverlay.showToast(DRAFT_FAILED_TOAST, true);
+    else app.editor.repeatDraftWarning();
   });
 
   /** A match started from the Level Editor, whose map is still open behind it. */
   const inTestMatch = (): boolean =>
-    returnToEditorAfterMatch && editorSession !== null && session !== null && session.mode !== 'online';
+    returnToEditorAfterMatch && app.editor.session !== null && session !== null && session.mode !== 'online';
 
   const openPauseMenu = (): void => {
     const view = session?.view ?? null;
@@ -791,7 +362,7 @@ function bootstrap(): void {
           view.config.customMapId ||
           view.config.customMapName ||
           app.mapChoice.active !== null ||
-          editorSession !== null,
+          app.editor.session !== null,
       );
     endOverlay.showPause(sound.getVolume(), sound.isMuted(), isCustomMap, {
       isOnline,
@@ -917,8 +488,8 @@ function bootstrap(): void {
     activeRoom: RoomStatePayload | null = null,
   ): void => {
     cancelSilentAutoRejoin();
-    editorSession?.commitStroke();
-    leaveEditorVisuals();
+    app.editor.session?.commitStroke();
+    app.editor.leave();
     sound.updateChargeHum(false, 0);
     app.matchScene.clear();
     effects.clear();
@@ -993,33 +564,10 @@ function bootstrap(): void {
     fromCustomMapId?: string | null,
     initialToast?: { msg: string; isError?: boolean },
   ): void => {
-    const reusesLive =
-      editorSession !== null &&
-      (fromCustomMapId === undefined ||
-        (typeof fromCustomMapId === 'string' && editorSession.mapId === fromCustomMapId));
-    const draft = reusesLive ? null : draftStore.load();
-    if (draft) {
-      editorOverlay.askChoice(
-        `Resume your unsaved map \u201C${draft.map.name}\u201D?`,
-        [
-          { id: 'resume', label: 'Resume', primary: true },
-          { id: 'discard', label: 'Discard' },
-        ],
-        (id) => {
-          if (id === 'resume') {
-            const resumed = EditorSession.fromCustomMap(draft.map, draft.grid);
-            if (draft.map.id === UNSAVED_DRAFT_ID) resumed.mapId = null;
-            resumed.dirty = true;
-            editorSession = resumed;
-            enterEditorMode();
-          } else {
-            draftStore.clear();
-            enterEditorMode(fromCustomMapId, initialToast);
-          }
-        },
-      );
-      return;
-    }
+    const offered = app.editor.offerDraft(fromCustomMapId, (resumed) =>
+      resumed ? enterEditorMode() : enterEditorMode(fromCustomMapId, initialToast),
+    );
+    if (offered) return;
     cancelSilentAutoRejoin();
     sound.updateChargeHum(false, 0);
     app.matchScene.clear();
@@ -1041,135 +589,9 @@ function bootstrap(): void {
     wasCpuThinking = false;
     simAccumulator = 0;
 
-    const previewParams = app.setupPreview.params;
-    const editorCountryMap = previewParams.resolvedCountryMap ?? previewParams.countryMap;
-    let toast = initialToast;
-
-    if (fromCustomMapId === undefined && editorSession !== null) {
-      // Reuse preserved live EditorSession (unsaved edits + Undo/Redo intact)
-    } else if (typeof fromCustomMapId === 'string' && fromCustomMapId.length > 0) {
-      if (editorSession !== null && editorSession.mapId === fromCustomMapId) {
-        // Reuse preserved live EditorSession for the same map ID
-      } else {
-        const loaded = mapLibrary.loadMap(fromCustomMapId);
-        if (loaded.ok) {
-          editorSession = EditorSession.fromCustomMap(loaded.map, loaded.grid);
-        } else {
-          const fallbackPreset = getMapSizePreset(previewParams.mapSize);
-          editorSession = new EditorSession({
-            mapSize: previewParams.mapSize,
-            biome: previewParams.biome,
-            preset: previewParams.preset,
-            countryMap: editorCountryMap,
-            seed: previewParams.seed,
-            starter: 'procedural',
-            waterLevel: fallbackPreset.initialWaterLevel,
-            name: 'Untitled Island',
-          });
-          toast = { msg: loaded.error, isError: true };
-        }
-      }
-    } else {
-      const previewGrid = app.setupPreview.grid;
-      const preset = getMapSizePreset(previewParams.mapSize);
-      const hasCleanPreview =
-        !app.setupPreview.dirty &&
-        previewGrid.sizeX === preset.sizeX &&
-        previewGrid.sizeY === preset.sizeY &&
-        previewGrid.sizeZ === preset.sizeZ;
-      editorSession = new EditorSession({
-        mapSize: previewParams.mapSize,
-        biome: previewParams.biome,
-        preset: previewParams.preset,
-        countryMap: editorCountryMap,
-        seed: previewParams.seed,
-        starter: 'procedural',
-        waterLevel: preset.initialWaterLevel,
-        name: 'Untitled Island',
-        grid: hasCleanPreview ? previewGrid.clone() : undefined,
-      });
-    }
-
-    const activeEditor = editorSession;
     returnToEditorAfterMatch = false;
-    editorOverlay.setTeamSizes(setupOverlay.getCurrentConfig().teams.map((t) => t.nations.length));
     appMode = 'editor';
-    playerControls.exitPointerLockSafe();
-    editorHoverHit = null;
-    editorFlattenY = null;
-    editorSculpting = false;
-    editorXrayEnabled = false;
-    editorCreativeFly = false;
-    editorFastFly = false;
-    wSprintActive = false;
-    creativeHoldButton = null;
-    creativeRepeatTimer = 0;
-
-    ensureEditorBoard(activeEditor);
-    diorama.mesher.setBiome(activeEditor.biome);
-    activeEditor.grid.markAllDirty();
-    diorama.mesher.syncDirtyChunks(activeEditor.grid);
-    diorama.setWaterLevel(activeEditor.waterLevel, true);
-    diorama.fogTexture.setEnabled(false);
-    diorama.fogTexture.setCutaway(false);
-    diorama.fogTexture.resetImmediate(null);
-
-    hybridCamera.setSetupPreview(false);
-    hybridCamera.setEditorFlyMode(false);
-    hybridCamera.setMode('tabletop');
-    hybridCamera.setMinDistance(EDITOR_MIN_CAMERA_DIST);
-    // Frame first: it raises the zoom limit a saved zoomed-out view needs
-    recenterEditorCamera(editorHomeTarget());
-    if (editorReturnView?.session === activeEditor) {
-      hybridCamera.restoreOrbitView(editorReturnView.view);
-      diorama.setFogForViewDistance(editorReturnView.view.distance);
-    }
-    editorReturnView = null;
-
-    editorRenderer.setVisible(true);
-    editorRenderer.updateBoxPreview(null);
-    editorRenderer.updateObjectPreview(null, null, 'temperate');
-    editorRenderer.updateMirrorGuide(null);
-    editorRenderer.updateBlockCursor(false, null, null, activeEditor.material);
-    editorRenderer.updateBrushCursor(
-      false,
-      null,
-      activeEditor.shape,
-      activeEditor.radius,
-      activeEditor.tool,
-      activeEditor.material,
-      null,
-    );
-    editorRenderer.syncSpawnPins(
-      activeEditor.spawns,
-      (pin) => activeEditor.validateSpawnPin(pin),
-      null,
-      elapsedTime,
-      diorama.camera.position,
-    );
-    editorRenderer.syncFortMarkers(
-      activeEditor.fortSlots,
-      activeEditor.fortSlotsVersion,
-      activeEditor.getFortValidation(),
-      activeEditor.fortBridgeSourceId,
-      elapsedTime,
-    );
-    editorRenderer.setFortHoverPreview(
-      null,
-      activeEditor.tool,
-      activeEditor.fortSlots,
-      activeEditor.fortBridgeSourceId,
-      null,
-    );
-    editorOverlay.setFortHoverHint(null);
-
-    editorOverlay.setTerrainSelection(previewParams.preset, editorCountryMap);
-    editorOverlay.setObjects(objectLibrary.list());
-    editorOverlay.show();
-    editorOverlay.sync(activeEditor, editorXrayEnabled, null, false, false, false);
-    if (toast) {
-      editorOverlay.showToast(toast.msg, toast.isError);
-    }
+    app.editor.enter(fromCustomMapId, initialToast);
   };
 
   const initMatchPresentation = (activeSession: ActiveMatchSession): void => {
@@ -1271,7 +693,7 @@ function bootstrap(): void {
   const startMatch = (config: MatchConfig, customGrid?: VoxelGrid): void => {
     cancelSilentAutoRejoin();
     sound.unlock();
-    leaveEditorVisuals();
+    app.editor.leave();
     clearMatchSession();
     app.banner.clear();
     lobbyRoomActive = false;
@@ -1398,7 +820,7 @@ function bootstrap(): void {
   };
 
   const startOnlineMatch = (init: Extract<ServerMessage, { type: 'match_init' }>): void => {
-    leaveEditorVisuals();
+    app.editor.leave();
     clearMatchSession();
     app.banner.clear();
     lobbyRoomActive = false;
@@ -1459,7 +881,7 @@ function bootstrap(): void {
     if (!lastMatchConfig) return;
     returnToEditorAfterMatch = false;
     app.mapChoice.clear();
-    dropEditorSession();
+    app.editor.drop();
     const nextConfig = cloneMatchConfig(lastMatchConfig);
     delete nextConfig.customMapId;
     delete nextConfig.customMapName;
@@ -1473,8 +895,8 @@ function bootstrap(): void {
 
   const returnToSetup = (): void => {
     returnToEditorAfterMatch = false;
-    editorSession?.commitStroke();
-    leaveEditorVisuals();
+    app.editor.session?.commitStroke();
+    app.editor.leave();
     sound.updateChargeHum(false, 0);
     app.matchScene.clear();
     effects.clear();
@@ -1489,7 +911,7 @@ function bootstrap(): void {
     clearMatchSession();
     app.banner.clear();
     lobbyRoomActive = false;
-    dropEditorSession();
+    app.editor.drop();
     paused = false;
     matchOverShown = false;
     wasCpuThinking = false;
@@ -1782,7 +1204,7 @@ function bootstrap(): void {
       }
 
       app.mapChoice.clear();
-      dropEditorSession();
+      app.editor.drop();
       startMatch(config);
     },
     onOpenEditor: () => {
@@ -1829,7 +1251,7 @@ function bootstrap(): void {
       enterEditorMode(mapId);
     },
     onDeleteCustomMap: async (mapId) => {
-      const sessionAtStart = editorSession;
+      const sessionAtStart = app.editor.session;
       const deleted = await mapLibrary.deleteMap(mapId);
       if (!deleted.ok) {
         setupOverlay.showCustomMapNotice(deleted.error, true);
@@ -1837,11 +1259,11 @@ function bootstrap(): void {
       }
       if (
         appMode !== 'editor' &&
-        editorSession !== null &&
-        editorSession === sessionAtStart &&
-        editorSession.mapId === mapId
+        app.editor.session !== null &&
+        app.editor.session === sessionAtStart &&
+        app.editor.session.mapId === mapId
       ) {
-        dropEditorSession();
+        app.editor.drop();
       }
       const wasSelected = app.mapChoice.selectedId === mapId;
       if (wasSelected) app.mapChoice.selectedId = null;
@@ -2011,351 +1433,7 @@ function bootstrap(): void {
   }));
   lobbyOverlay.setShowOthersMedia(loadShowOthersMedia());
 
-  const editorOverlay = (app.editorOverlay = new EditorOverlay(appRoot, {
-    onNameChange: (name) => {
-      if (!editorSession) return;
-      editorSession.name = name;
-      editorSession.dirty = true;
-    },
-    onSelectTool: (tool) => {
-      if (!editorSession) return;
-      commitActiveEditorStroke();
-      if (needsOrbitView(tool) && editorCreativeFly) {
-        setEditorCreativeMode(false);
-      }
-      editorSession.mirrorPicking = false;
-      editorSession.tool = tool;
-    },
-    onNewObject: () => {
-      if (!editorSession) return;
-      commitActiveEditorStroke();
-      editorSession.mirrorPicking = false;
-      if (editorSession.capturingObject) editorSession.cancelCapture();
-      else editorSession.startObjectCapture();
-    },
-    onPickObject: (id) => {
-      const object = [...READY_MADE, ...objectLibrary.list()].find((o) => o.id === id);
-      if (!editorSession || !object) return;
-      commitActiveEditorStroke();
-      if (editorCreativeFly) setEditorCreativeMode(false);
-      editorSession.tool = 'objects';
-      cancelEditorModes();
-      editorSession.stampShape = object;
-    },
-    onRenameObject: (id, name) => {
-      const res = objectLibrary.rename(id, name);
-      if (!res.ok) editorOverlay.showToast(res.error, true);
-      // The box already shows the name; rebuilding would swallow the click that ended the typing
-      if (!res.ok || !name.trim()) editorOverlay.setObjects(objectLibrary.list());
-    },
-    onDeleteObject: (id) => {
-      const res = objectLibrary.remove(id);
-      if (!res.ok) editorOverlay.showToast(res.error, true);
-      else if (editorSession?.stampShape?.id === id) editorSession.stampShape = null;
-      editorOverlay.setObjects(objectLibrary.list());
-    },
-    onTurnObject: () => editorSession?.turnStamp(),
-    onFlipObject: () => editorSession?.flipStamp(),
-    onMirrorMap: () => {
-      if (!editorSession) return;
-      commitActiveEditorStroke();
-      if (editorCreativeFly) setEditorCreativeMode(false);
-      const picking = !editorSession.mirrorPicking;
-      cancelEditorModes();
-      editorSession.mirrorPicking = picking;
-    },
-    onSelectShape: (shape) => {
-      if (!editorSession) return;
-      editorSession.shape = shape;
-    },
-    onRadiusChange: (radius) => {
-      if (!editorSession) return;
-      const next = clamp(Math.round(radius * 2) / 2, 0.5, 10);
-      editorSession.radius = next;
-    },
-    onSelectMaterial: (material) => {
-      if (!editorSession) return;
-      editorSession.material = material;
-    },
-    onBoxHeightChange: (height) => {
-      if (!editorSession) return;
-      editorSession.boxHeight = clamp(Math.round(height), 1, 40);
-    },
-    onBoxHollowChange: (hollow) => {
-      if (!editorSession) return;
-      editorSession.boxHollow = hollow;
-    },
-    onToggleAutoGrass: (enabled) => {
-      if (!editorSession) return;
-      editorSession.autoGrass = enabled;
-    },
-    onToggleTunnelMode: (mode) => {
-      if (!editorSession) return;
-      editorSession.tunnelMode = mode;
-    },
-    onSelectSpawnTeam: (teamIndex) => {
-      if (!editorSession) return;
-      editorSession.spawnTeamIndex = teamIndex;
-    },
-    onSelectFortOwner: (ownerTeam) => {
-      if (!editorSession) return;
-      editorSession.fortOwnerTeam = ownerTeam;
-    },
-    onToggleFortMirrorX: (enabled) => {
-      if (!editorSession) return;
-      editorSession.fortMirrorX = enabled;
-    },
-    onClearFortMarkers: () => {
-      if (!editorSession) return;
-      if (editorSession.clearFortSlots()) {
-        saveEditorDraft();
-        editorOverlay.showToast('Cleared Fort markers (Ctrl+Z to undo)');
-      }
-    },
-    onToggleXray: () => {
-      editorXrayEnabled = !editorXrayEnabled;
-      if (!editorXrayEnabled) {
-        diorama.fogTexture.setCutaway(false);
-      }
-    },
-    onToggleCentreLine: () => {
-      editorCentreLine = !editorCentreLine;
-    },
-    onSquareUp: squareUpEditorView,
-    onToggleCreativeFly: () => {
-      setEditorCreativeMode(!editorCreativeFly);
-    },
-    onSelectMapSize: (nextSize) => {
-      if (!editorSession || editorSession.mapSize === nextSize) return;
-      const cropped = editorSession.wouldCropSolidTerrain(nextSize);
-      if (!editorSession.resizeMapSize(nextSize)) return;
-      const preset = refreshEditorBoard();
-      editorOverlay.showToast(
-        `Resized to ${preset.label}${cropped ? ' (outer terrain cropped)' : ''} (Ctrl+Z to undo)`,
-      );
-    },
-    onSelectBiome: (biome) => {
-      if (!editorSession) return;
-      editorSession.setBiome(biome);
-      diorama.mesher.setBiome(biome);
-      editorSession.grid.markAllDirty();
-      diorama.mesher.syncDirtyChunks(editorSession.grid);
-    },
-    onWaterPreview: (val) => {
-      if (!editorSession) return;
-      editorSession.setWaterLevelPreview(val);
-      diorama.setWaterLevel(editorSession.waterLevel, true);
-    },
-    onWaterCommit: (before, after) => {
-      if (!editorSession) return;
-      editorSession.commitWaterLevel(before, after);
-      diorama.setBaseWaterLevel(editorSession.waterLevel);
-      diorama.setWaterLevel(editorSession.waterLevel, true);
-    },
-    onApplyTemplate: (template) => {
-      if (!editorSession) return;
-      if (template === 'flat') {
-        editorSession.applyFlatIslandTemplate();
-      } else {
-        editorSession.applyBlankOceanTemplate();
-      }
-      diorama.mesher.setBiome(editorSession.biome);
-      editorSession.grid.markAllDirty();
-      diorama.mesher.syncDirtyChunks(editorSession.grid);
-      if (!editorCreativeFly) recenterEditorCamera(editorHomeTarget());
-      editorOverlay.showToast(
-        template === 'ocean'
-          ? 'Applied Blank Ocean (Ctrl+Z to undo)'
-          : 'Applied Flat Island (Ctrl+Z to undo)',
-      );
-    },
-    onLoadFortTemplate: (template, teamCount) => {
-      if (!editorSession) return;
-      editorSession.loadFortTemplate(template, teamCount);
-      const preset = ensureEditorBoard(editorSession);
-      diorama.mesher.setBiome(editorSession.biome);
-      editorSession.grid.markAllDirty();
-      diorama.mesher.syncDirtyChunks(editorSession.grid);
-      diorama.setBaseWaterLevel(editorSession.waterLevel);
-      diorama.setWaterLevel(editorSession.waterLevel, true);
-      recenterEditorCamera({
-        x: preset.sizeX * 0.5,
-        y: Math.max(10, editorSession.waterLevel + 4),
-        z: preset.sizeZ * 0.5,
-      });
-      editorHoverHit = null;
-      editorFlattenY = null;
-      editorOverlay.showToast(`Loaded Fort Arena starter (${teamCount}T · Ctrl+Z to undo)`);
-      // After the toast, so a failed autosave warning is not overwritten.
-      saveEditorDraft();
-    },
-    onRoll: (preset, countryMap) => {
-      if (!editorSession) return;
-      editorSession.applyProceduralTemplate(
-        preset,
-        editorSession.biome,
-        generateRandomSeed(),
-        countryMap,
-      );
-      diorama.mesher.setBiome(editorSession.biome);
-      editorSession.grid.markAllDirty();
-      diorama.mesher.syncDirtyChunks(editorSession.grid);
-      if (!editorCreativeFly) recenterEditorCamera(editorHomeTarget());
-      const summary = formatMapSummary(preset, countryMap);
-      editorOverlay.showToast(`Rolled ${summary} (Ctrl+Z to undo)`);
-    },
-    onSelectView: (view) => {
-      if (!editorSession || (view === 'side') === editorSession.grid.strip) return;
-      commitActiveEditorStroke();
-      cancelEditorModes();
-      setEditorCreativeMode(false);
-      editorSession.setView(view, generateRandomSeed());
-      refreshEditorBoard();
-      editorOverlay.showToast(`New ${view === 'side' ? 'Side View' : '3D'} map (Ctrl+Z to undo)`);
-    },
-    onRollStrip: (style) => {
-      if (!editorSession) return;
-      editorSession.applyStripTemplate(style, generateRandomSeed());
-      refreshEditorBoard();
-      editorOverlay.showToast(`Rolled ${STRIP_STYLE_LABELS[style]} (Ctrl+Z to undo)`);
-    },
-    onRemoveSpawn: (spawnId) => {
-      if (!editorSession) return;
-      editorSession.removeSpawnById(spawnId);
-    },
-    onUndo: () => performEditorUndo(),
-    onRedo: () => performEditorRedo(),
-    onSave: () => void saveEditorMap(),
-    onExport: () => {
-      if (!editorSession) return;
-      editorSession.commitStroke();
-      const mapData = editorSession.toCustomMapData(editorSession.mapId ?? generateMapId());
-      const json = mapLibrary.exportMapJson(mapData);
-      const tooLarge = mapSizeError(json);
-      if (tooLarge) {
-        editorOverlay.showToast(tooLarge, true);
-        return;
-      }
-      const blob = new Blob([json], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${slugifyMapName(mapData.name)}.cbmap`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      editorOverlay.showToast(`Exported ${link.download}`);
-    },
-    onImportFile: async (rawJson) => {
-      const imported = await mapLibrary.importMapJson(rawJson);
-      if (!imported.ok) {
-        editorOverlay.showToast(imported.error, true);
-        return;
-      }
-      if (appMode !== 'editor') return;
-      // Importing replaces the session: never silently discard unsaved edits
-      confirmLeaveEditor(() => {
-        const keepRadius = editorSession?.radius ?? 0;
-        editorSession = EditorSession.fromCustomMap(imported.map, imported.grid);
-        editorSession.radius = keepRadius;
-        app.setupPreview.refreshMaps(app.mapChoice.selectedId);
-        refreshEditorBoard();
-        editorOverlay.showToast(`Imported "${imported.map.name}"!`);
-      });
-    },
-    onPlayMap: () => {
-      if (!editorSession) return;
-      editorSession.commitStroke();
-      if (!editorSession.hasPlayableDryLand(2)) {
-        editorOverlay.showToast('Add dry terrain above water level before playing!', true);
-        return;
-      }
-
-      setEditorCreativeMode(false);
-      editorReturnView = { session: editorSession, view: hybridCamera.getOrbitView() };
-
-      const mapName = editorSession.name.trim() || 'Untitled Island';
-      app.mapChoice.active = {
-        grid: editorSession.grid.clone(),
-        spawns: editorSession.spawns.map((pin) => ({ ...pin })),
-        fortSlots: editorSession.fortSlots.length > 0 ? cloneFortSlotDefs(editorSession.fortSlots) : null,
-        waterLevel: editorSession.waterLevel,
-        id: editorSession.mapId ?? undefined,
-        name: mapName,
-        biome: editorSession.biome,
-        mapSize: editorSession.mapSize,
-      };
-      returnToEditorAfterMatch = true;
-
-      const baseConfig = setupOverlay.getCurrentConfig();
-      setHiddenCustomFlags([]);
-      const matchConfig: MatchConfig = {
-        ...baseConfig,
-        gameMode: editorSession.grid.strip ? 'side' : 'classic',
-        biome: editorSession.biome,
-        mapSize: editorSession.mapSize,
-        customWaterLevel: editorSession.waterLevel,
-        customSpawns: editorSession.spawns.map((pin) => ({ ...pin })),
-        customMapId: editorSession.mapId ?? undefined,
-        customMapName: mapName,
-        customNations: countryLibrary.customNationsFor(
-          baseConfig.teams.flatMap((t) => t.nations),
-        ),
-      };
-      delete matchConfig.customFortSlots;
-      startMatch(matchConfig, editorSession.grid.clone());
-    },
-    onPlaytestForts: () => {
-      if (!editorSession) return;
-      editorSession.commitStroke();
-      const validation = editorSession.getFortValidation();
-      if (!validation.ready || validation.teamCount < 2) {
-        editorOverlay.showToast(
-          validation.issues[0] ?? 'Need at least 2 valid team Keeps before playtesting Forts!',
-          true,
-        );
-        return;
-      }
-
-      setEditorCreativeMode(false);
-      editorReturnView = { session: editorSession, view: hybridCamera.getOrbitView() };
-
-      const mapName = editorSession.name.trim() || 'Untitled Island';
-      app.mapChoice.active = {
-        grid: editorSession.grid.clone(),
-        spawns: editorSession.spawns.map((pin) => ({ ...pin })),
-        fortSlots: cloneFortSlotDefs(editorSession.fortSlots),
-        waterLevel: editorSession.waterLevel,
-        id: editorSession.mapId ?? undefined,
-        name: mapName,
-        biome: editorSession.biome,
-        mapSize: editorSession.mapSize,
-      };
-      returnToEditorAfterMatch = true;
-
-      const baseConfig = setupOverlay.getCurrentConfig();
-      const playtestTeams = buildPlaytestFortTeams(baseConfig.teams, validation.teamCount);
-      setHiddenCustomFlags([]);
-      const matchConfig: MatchConfig = {
-        ...baseConfig,
-        gameMode: 'forts',
-        biome: editorSession.biome,
-        mapSize: editorSession.mapSize,
-        teams: playtestTeams,
-        customWaterLevel: editorSession.waterLevel,
-        customSpawns: editorSession.spawns.map((pin) => ({ ...pin })),
-        customFortSlots: cloneFortSlotDefs(editorSession.fortSlots),
-        customMapId: editorSession.mapId ?? undefined,
-        customMapName: mapName,
-        customNations: countryLibrary.customNationsFor(
-          playtestTeams.flatMap((t) => t.nations),
-        ),
-      };
-      startMatch(matchConfig, editorSession.grid.clone());
-    },
-    onBackToSetup: () => confirmLeaveEditor(returnToSetup),
-  }));
+  app.editorOverlay = new EditorOverlay(appRoot, app.editor.callbacks);
 
   const matchHud = (app.matchHud = new MatchHud(appRoot, {
     onPhrase: (index) => {
@@ -2511,7 +1589,7 @@ function bootstrap(): void {
         lobbyOverlay.syncRoomState(null, null);
         lobbyOverlay.hide();
         setupOverlay.setRejoinRoomCode(null);
-      } else if (returnToEditorAfterMatch && editorSession !== null) {
+      } else if (returnToEditorAfterMatch && app.editor.session !== null) {
         returnToEditorAfterMatch = false;
         enterEditorMode();
         return;
@@ -2520,12 +1598,12 @@ function bootstrap(): void {
     },
     onEditMap: () => {
       returnToEditorAfterMatch = false;
-      if (editorSession !== null) {
+      if (app.editor.session !== null) {
         enterEditorMode();
       } else if (lastMatchConfig?.customMapId) {
         enterEditorMode(lastMatchConfig.customMapId);
       } else if (app.mapChoice.active && lastMatchConfig) {
-        editorSession = new EditorSession({
+        app.editor.adopt(new EditorSession({
           name: lastMatchConfig.customMapName ?? 'Custom Map',
           mapSize: lastMatchConfig.mapSize,
           biome: lastMatchConfig.biome,
@@ -2533,7 +1611,7 @@ function bootstrap(): void {
           spawns: lastMatchConfig.customSpawns,
           fortSlots: app.mapChoice.active.fortSlots ? cloneFortSlotDefs(app.mapChoice.active.fortSlots) : undefined,
           grid: app.mapChoice.active.grid.clone(),
-        });
+        }));
         enterEditorMode();
       }
     },
@@ -2593,8 +1671,7 @@ function bootstrap(): void {
       if (appMode !== 'editor' && !hybridCamera.freeLook) playerControls.exitPointerLockSafe();
     } else {
       playerControls.setFreeLook(false); // Esc, or the window lost focus
-      commitActiveEditorStroke();
-      wSprintActive = false;
+      app.editor.pointerLockLost();
     }
   });
 
@@ -2608,9 +1685,7 @@ function bootstrap(): void {
 
   diorama.canvas.addEventListener('pointerleave', () => {
     app.pointer.over = false;
-    if (appMode === 'editor' && !editorSculpting && !editorCreativeFly) {
-      editorHoverHit = null;
-    }
+    if (appMode === 'editor') app.editor.pointerLeave();
   });
 
   diorama.canvas.addEventListener('pointerdown', (e) => {
@@ -2618,105 +1693,8 @@ function bootstrap(): void {
     app.pointer.over = true;
     app.pointer.at = { x: e.clientX, y: e.clientY };
 
-    if (appMode === 'editor' && editorSession) {
-      if (
-        document.activeElement instanceof HTMLElement &&
-        document.activeElement !== diorama.canvas
-      ) {
-        document.activeElement.blur();
-      }
-
-      if (editorCreativeFly) {
-        // First click acquiring Pointer Lock MUST NOT break or place a block
-        if (!playerControls.isPointerLocked()) {
-          if (e.button === 0) playerControls.requestPointerLockSafe();
-          return;
-        }
-
-        if (e.button === 1) {
-          e.preventDefault();
-          pickEditorBlockUnderCrosshair();
-          return;
-        }
-
-        if (e.button === 0 || e.button === 2) {
-          const hit = raycastEditorCenter(editorSession, diorama.camera, editorFlattenY);
-          editorHoverHit = hit;
-          if (!hit || !flyClickTool(editorSession.tool, e.button)) return;
-
-          if (editorSession.tool === 'box') {
-            editorSession.startBox(hit); // follows the crosshair until the button is let go
-            return;
-          }
-
-          if (editorSession.tool === 'spawn') {
-            executeCreativeAction(e.button, true);
-            return;
-          }
-
-          if (editorSession.tool === 'flatten' && e.button === 0) {
-            editorFlattenY = Math.round(hit.point.y);
-            const flattenTargetY = hit.fromSeaPlane
-              ? Math.round(hit.point.y)
-              : Math.max(1, Math.floor(hit.point.y - hit.normal.y * 0.5));
-            editorSession.beginStroke(flattenTargetY);
-          } else {
-            editorFlattenY = null;
-            editorSession.beginStroke();
-          }
-          editorSculpting = true;
-          creativeHoldButton = e.button;
-          creativeRepeatTimer = CREATIVE_REPEAT_INTERVAL;
-          executeCreativeAction(e.button, true);
-        }
-        return;
-      }
-
-      app.drag.active = true;
-      app.drag.pointerId = e.pointerId;
-      app.drag.button = e.button;
-      app.drag.startX = e.clientX;
-      app.drag.startY = e.clientY;
-      app.drag.lastX = e.clientX;
-      app.drag.lastY = e.clientY;
-      app.drag.totalDist = 0;
-      app.drag.shift = e.shiftKey;
-
-      if (e.button === 0 && !e.shiftKey && !editorSession.mirrorPicking) {
-        const hit = raycastEditorCursor(editorSession, diorama.camera, diorama.canvas, e.clientX, e.clientY, editorFlattenY);
-        editorHoverHit = hit;
-        const drawnPin =
-          editorSession.tool === 'spawn' ? drawnEditorPin(editorSession, diorama.camera, diorama.canvas, editorRenderer, editorCreativeFly, e.clientX, e.clientY, hit) : null;
-        if (drawnPin) {
-          editorSession.removeSpawnById(drawnPin.id);
-        } else if (hit) {
-          if (editorSession.tool === 'spawn') {
-            const res = editorSession.placeOrToggleSpawn(hit.point, hit.normal);
-            if (res.action === 'rejected' && res.reason) {
-              editorOverlay.showToast(res.reason, true);
-            }
-          } else if (editorSession.tool === 'box' || editorSession.capturingObject) {
-            editorSession.startBox(hit);
-          } else if (isStampTool(editorSession.tool) || isFortEditorTool(editorSession.tool)) {
-            // Handled on short left-click in pointerup so drags/pans never misfire Fort markers
-          } else {
-            editorSculpting = true;
-            if (editorSession.tool === 'flatten') {
-              editorFlattenY = Math.round(hit.point.y);
-              const flattenTargetY = hit.fromSeaPlane
-                ? Math.round(hit.point.y)
-                : Math.max(1, Math.floor(hit.point.y - hit.normal.y * 0.5));
-              editorSession.beginStroke(flattenTargetY);
-            } else {
-              editorFlattenY = null;
-              editorSession.beginStroke();
-              editorSession.lockStrokePlane(hit);
-            }
-            applyEditorDabAtHit(editorSession, hit, true);
-            diorama.mesher.syncDirtyChunks(editorSession.grid);
-          }
-        }
-      }
+    if (appMode === 'editor' && app.editor.session) {
+      app.editor.pointerDown(e);
       return;
     }
 
@@ -2752,65 +1730,8 @@ function bootstrap(): void {
     playerControls.resumePointing();
     if (appMode !== 'editor') app.pointer.over = e.target === diorama.canvas;
 
-    if (appMode === 'editor' && editorSession) {
-      if (editorCreativeFly) {
-        if (playerControls.isPointerLocked()) {
-          const { dx, dy } = playerControls.lookDelta(e);
-          hybridCamera.lookEditorFly(dx, dy);
-          if (editorSession.boxDragging && e.buttons & 2) cancelEditorModes(); // as in the orbit view
-        }
-        return;
-      }
-
-      app.pointer.over = e.target === diorama.canvas;
-      if (app.pointer.over || editorSculpting) {
-        editorHoverHit = raycastEditorCursor(editorSession, diorama.camera, diorama.canvas, e.clientX, e.clientY, editorFlattenY);
-      } else {
-        editorHoverHit = null;
-      }
-
-      if (
-        !app.drag.active ||
-        (app.drag.pointerId !== -1 && e.pointerId !== app.drag.pointerId)
-      ) {
-        return;
-      }
-
-      const dx = e.clientX - app.drag.lastX;
-      const dy = e.clientY - app.drag.lastY;
-      const from = { x: app.drag.lastX, y: app.drag.lastY };
-      app.drag.lastX = e.clientX;
-      app.drag.lastY = e.clientY;
-      app.drag.totalDist += Math.hypot(dx, dy);
-
-      if (editorSession.boxDragging) {
-        // A second button pressed mid-drag arrives here, not as a pointerdown: right cancels
-        if (e.buttons & 2) {
-          cancelEditorModes();
-        } else {
-          const ray = pointerRay(diorama, e.clientX, e.clientY);
-          if (ray) editorSession.dragBox(ray.origin, ray.dir);
-        }
-        return;
-      }
-
-      if (editorSculpting) {
-        if (!isHillTool(editorSession.tool)) {
-          // Pointer events skip pixels on a fast drag: brush the points in between too
-          for (const p of strokeSamples(from, { x: e.clientX, y: e.clientY })) {
-            const hit = raycastEditorCursor(editorSession, diorama.camera, diorama.canvas, p.x, p.y, editorFlattenY);
-            if (hit) applyEditorDabAtHit(editorSession, hit, false);
-          }
-          diorama.mesher.syncDirtyChunks(editorSession.grid);
-        }
-        return;
-      }
-
-      if (app.drag.button === 1 || app.drag.shift || e.shiftKey) {
-        hybridCamera.pan(dx, dy);
-      } else if (app.drag.button === 2) {
-        hybridCamera.orbit(dx, dy);
-      }
+    if (appMode === 'editor' && app.editor.session) {
+      app.editor.pointerMove(e);
       return;
     }
 
@@ -2866,96 +1787,8 @@ function bootstrap(): void {
   });
 
   window.addEventListener('pointerup', (e) => {
-    if (appMode === 'editor' && editorSession) {
-      if (editorCreativeFly) {
-        if (e.button === 0 && editorSession.finishBox() > 0) {
-          diorama.mesher.syncDirtyChunks(editorSession.grid);
-        }
-        if (creativeHoldButton === null || e.button === creativeHoldButton) {
-          commitActiveEditorStroke();
-        }
-        return;
-      }
-      const wasSculpting = editorSculpting;
-      const wasShortLeftClick =
-        !wasSculpting &&
-        app.drag.active &&
-        (app.drag.pointerId === -1 || e.pointerId === app.drag.pointerId) &&
-        app.drag.button === 0 &&
-        !app.drag.shift &&
-        !e.shiftKey &&
-        app.drag.totalDist <= PLACEMENT_CLICK_DRAG_PX;
-      // A short right click (a right drag orbits) drops a capture or a mirror pick
-      if (e.button === 2 && app.drag.button === 2 && app.drag.totalDist <= PLACEMENT_CLICK_DRAG_PX) {
-        cancelEditorModes();
-      }
-      const endsCapture = e.button === 0 && editorSession.capturingObject;
-      if (endsCapture) {
-        const captured = editorSession.finishCapture();
-        // The Move tool keeps what it lifted in hand; New object saves it
-        const added = captured?.ok && editorSession.tool !== 'move' ? objectLibrary.add(captured.shape) : captured;
-        if (added && !added.ok) {
-          editorOverlay.showToast(added.error, true);
-        } else if (added && 'object' in added) {
-          editorOverlay.setObjects(objectLibrary.list());
-          editorSession.stampShape = added.object;
-          editorOverlay.showToast(`Saved ${added.object.name}`);
-        }
-      }
-      if (e.button === 0 && editorSession.boxDragging && editorSession.finishBox() > 0) {
-        diorama.mesher.syncDirtyChunks(editorSession.grid);
-      }
-      commitActiveEditorStroke();
-      if (app.drag.active && (app.drag.pointerId === -1 || e.pointerId === app.drag.pointerId)) {
-        app.drag.active = false;
-        app.drag.pointerId = -1;
-        app.drag.button = -1;
-      }
-      if (wasShortLeftClick && editorSession.mirrorPicking) {
-        const keep = mirrorHalfAt(editorSession, raycastEditorCursor(editorSession, diorama.camera, diorama.canvas, e.clientX, e.clientY, editorFlattenY)?.point);
-        const res = keep ? editorSession.mirrorMap(keep) : null;
-        if (res && !res.ok) {
-          editorOverlay.showToast(res.reason, true);
-        } else if (res) {
-          diorama.mesher.syncDirtyChunks(editorSession.grid);
-          editorOverlay.showToast('Mirrored the map (Ctrl+Z to undo)');
-          saveEditorDraft();
-        }
-      } else if (wasShortLeftClick && !endsCapture && isStampTool(editorSession.tool)) {
-        const hit = raycastEditorCursor(editorSession, diorama.camera, diorama.canvas, e.clientX, e.clientY, editorFlattenY) ?? editorHoverHit;
-        if (hit && editorSession.stampObject(hit) > 0) {
-          diorama.mesher.syncDirtyChunks(editorSession.grid);
-          saveEditorDraft();
-        }
-      } else if (wasShortLeftClick && isFortEditorTool(editorSession.tool)) {
-        const hit = raycastEditorCursor(editorSession, diorama.camera, diorama.canvas, e.clientX, e.clientY, editorFlattenY) ?? editorHoverHit;
-        if (hit) {
-          const res =
-            editorSession.tool === 'fort_keep'
-              ? editorSession.toggleFortKeep(hit.point)
-              : editorSession.tool === 'fort_slot'
-                ? editorSession.toggleFortSlot(hit.point)
-                : editorSession.clickFortBridge(hit.point);
-          if (res.action === 'rejected' && res.reason) {
-            editorOverlay.showToast(res.reason, true);
-          } else if (
-            res.action === 'placed' ||
-            res.action === 'removed' ||
-            res.action === 'linked' ||
-            res.action === 'unlinked'
-          ) {
-            saveEditorDraft();
-          }
-          editorOverlay.sync(
-            editorSession,
-            editorXrayEnabled,
-            hit.point,
-            editorCreativeFly,
-            false,
-            false,
-          );
-        }
-      }
+    if (appMode === 'editor' && app.editor.session) {
+      app.editor.pointerUp(e);
       return;
     }
 
@@ -2978,9 +1811,7 @@ function bootstrap(): void {
   });
 
   window.addEventListener('pointercancel', () => {
-    if (appMode === 'editor' && editorSession) {
-      commitActiveEditorStroke();
-    }
+    if (appMode === 'editor') app.editor.pointerCancel();
     app.drag.active = false;
     app.drag.pointerId = -1;
     app.drag.button = -1;
@@ -2991,49 +1822,20 @@ function bootstrap(): void {
     (e) => {
       const canZoomMatch =
         appMode === 'match' && session !== null && !paused && !endOverlay.isOpen();
-      const canZoomEditor = appMode === 'editor' && editorSession !== null;
+      const canZoomEditor = appMode === 'editor' && app.editor.session !== null;
       if (!canZoomMatch && !canZoomEditor) return;
       e.preventDefault();
 
+      if (canZoomEditor) {
+        app.editor.wheel(e);
+        return;
+      }
       const lineMult = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
-      // Shift turns a wheel sideways on some systems. A trackpad pinch (ctrlKey) always zooms.
-      const rawDelta = (canZoomEditor && e.shiftKey && e.deltaY === 0 ? e.deltaX : e.deltaY) * lineMult;
-      if (
-        appMode === 'editor' &&
-        editorSession &&
-        !e.ctrlKey &&
-        (editorCreativeFly || e.shiftKey) &&
-        (toolHasSize(editorSession.tool) || setsBoxHeight(editorSession))
-      ) {
-        const step = wheelStep(rawDelta);
-        if (step !== 0) stepEditorSize(step);
-        return;
-      }
-      if (appMode === 'editor' && editorSession && editorCreativeFly) {
-        if (rawDelta !== 0) {
-          hybridCamera.moveEditorFly(
-            -Math.sign(rawDelta),
-            0,
-            0,
-            false,
-            Math.min(0.1, Math.abs(rawDelta) * 0.001),
-          );
-        }
-        return;
-      }
+      const rawDelta = e.deltaY * lineMult;
       // Trackpad pinch emits ctrlKey=true with finer deltas; mouse wheel & 2-finger scroll use standard scale
       const zoomScale = e.ctrlKey ? 0.28 : 0.06;
       const wheel = clamp(rawDelta * zoomScale, -16, 16);
-      if (appMode === 'editor' && editorSession) {
-        if (editorSession.grid.strip) {
-          hybridCamera.zoom(wheel);
-        } else {
-          const hit = raycastEditorCursor(editorSession, diorama.camera, diorama.canvas, e.clientX, e.clientY, editorFlattenY);
-          hybridCamera.zoomToward(Math.exp(wheel * 0.02), hit?.point ?? null);
-        }
-      } else {
-        playerControls.wheel(wheel);
-      }
+      playerControls.wheel(wheel);
     },
     { passive: false },
   );
@@ -3057,132 +1859,8 @@ function bootstrap(): void {
     }
 
     // Level Editor hotkeys & camera movement keys
-    if (appMode === 'editor' && editorSession) {
-      if (e.ctrlKey || e.metaKey) {
-        if (e.code === 'KeyZ') {
-          e.preventDefault();
-          if (e.shiftKey) {
-            performEditorRedo();
-          } else {
-            performEditorUndo();
-          }
-          return;
-        }
-        if (e.code === 'KeyY') {
-          e.preventDefault();
-          performEditorRedo();
-          return;
-        }
-        if (e.code === 'KeyS') {
-          e.preventDefault();
-          void saveEditorMap();
-          return;
-        }
-        return;
-      }
-
-      if (e.code === 'Space' || e.code === 'Backspace' || e.code === 'Delete') {
-        e.preventDefault();
-      }
-
-      playerControls.holdKey(e.code);
-
-      if (editorCreativeFly && !e.repeat && e.code === 'KeyW') {
-        const now = performance.now();
-        if (now - lastWTapMs <= DOUBLE_TAP_W_MS) {
-          wSprintActive = true;
-        }
-        lastWTapMs = now;
-        return;
-      }
-
-      if (e.code === 'Escape' && !e.repeat) {
-        cancelEditorModes();
-        if (editorSession.fortBridgeSourceId !== null) {
-          editorSession.fortBridgeSourceId = null;
-          editorOverlay.sync(
-            editorSession,
-            editorXrayEnabled,
-            editorHoverHit?.point ?? null,
-            editorCreativeFly,
-            playerControls.isPointerLocked(),
-            editorFastFly,
-          );
-        }
-        return;
-      }
-
-      const action = editorKeyAction(e.code);
-      if (!action || (e.repeat && action.kind !== 'radius')) {
-        return;
-      }
-      switch (action.kind) {
-        case 'tool':
-          commitActiveEditorStroke();
-          if (needsOrbitView(action.tool) && editorCreativeFly) {
-            setEditorCreativeMode(false);
-          }
-          editorSession.mirrorPicking = false;
-          editorSession.tool = action.tool === 'raise' ? nextHillTool(editorSession.tool) : action.tool;
-          break;
-        case 'material':
-          stepEditorMaterial(action.step);
-          break;
-        case 'radius':
-          stepEditorSize(action.step);
-          break;
-        case 'pick':
-          pickEditorBlockUnderCrosshair();
-          break;
-        case 'xray':
-          if (editorSession.grid.strip) break;
-          editorXrayEnabled = !editorXrayEnabled;
-          if (!editorXrayEnabled) {
-            diorama.fogTexture.setCutaway(false);
-          }
-          break;
-        case 'centreLine':
-          editorCentreLine = !editorCentreLine;
-          break;
-        case 'squareUp':
-          squareUpEditorView();
-          break;
-        case 'turnObject':
-          if (isStampTool(editorSession.tool)) editorSession.turnStamp();
-          break;
-        case 'flipObject':
-          if (isStampTool(editorSession.tool)) editorSession.flipStamp();
-          break;
-        case 'mirrorX':
-          if (isFortEditorTool(editorSession.tool)) {
-            editorSession.fortMirrorX = !editorSession.fortMirrorX;
-          }
-          break;
-        case 'deletePin': {
-          const hovered =
-            (app.pointer.over && app.pointer.at
-              ? drawnEditorPin(editorSession, diorama.camera, diorama.canvas, editorRenderer, editorCreativeFly, app.pointer.at.x, app.pointer.at.y, editorHoverHit)
-              : null) ??
-            (editorHoverHit
-              ? editorSession.findNearestSpawn(editorHoverHit.point, SPAWN_HOVER_RADIUS)
-              : null);
-          if (hovered) {
-            editorSession.removeSpawnById(hovered.id);
-          }
-          break;
-        }
-        case 'home':
-          recenterEditorCamera(editorHomeTarget());
-          break;
-        case 'toggleFly':
-          setEditorCreativeMode(!editorCreativeFly);
-          break;
-        case 'fastFly':
-          if (editorCreativeFly) {
-            editorFastFly = !editorFastFly;
-          }
-          break;
-      }
+    if (appMode === 'editor' && app.editor.session) {
+      app.editor.keyDown(e);
       return;
     }
 
@@ -3231,16 +1909,11 @@ function bootstrap(): void {
 
   window.addEventListener('keyup', (e) => {
     playerControls.keyUp(e);
-    if (e.code === 'KeyW') {
-      wSprintActive = false;
-    }
+    app.editor.keyUp(e);
   });
 
   window.addEventListener('blur', () => {
-    if (editorSession) {
-      commitActiveEditorStroke();
-    }
-    wSprintActive = false;
+    app.editor.blur();
     playerControls.blur();
   });
 
@@ -3390,224 +2063,8 @@ function bootstrap(): void {
           unlocked: newSkins,
         });
       }
-    } else if (appMode === 'editor' && editorSession !== null) {
-      const pointerLocked = playerControls.isPointerLocked();
-      const fastFlyActive = editorFastFly || wSprintActive;
-
-      if (editorCreativeFly) {
-        if (!isEditableElementFocused(null)) {
-          const { forward, right, up } = flyInput(playerControls.held);
-          if (forward !== 0 || right !== 0 || up !== 0) {
-            hybridCamera.moveEditorFly(forward, right, up, fastFlyActive, frameDt);
-          }
-        }
-
-        hybridCamera.update(diorama.camera, null, editorSession.grid, frameDt);
-
-        // Repeat held LMB / RMB while flying inside one stroke transaction
-        if (pointerLocked && creativeHoldButton !== null) {
-          creativeRepeatTimer -= frameDt;
-          if (creativeRepeatTimer <= 0) {
-            creativeRepeatTimer += CREATIVE_REPEAT_INTERVAL;
-            executeCreativeAction(creativeHoldButton, false);
-          }
-        } else if (!pointerLocked && creativeHoldButton !== null) {
-          commitActiveEditorStroke();
-        }
-
-        diorama.mesher.syncDirtyChunks(editorSession.grid);
-        editorHoverHit = pointerLocked ? raycastEditorCenter(editorSession, diorama.camera, editorFlattenY) : null;
-      } else {
-        // Continuous WASD world pan in Tabletop Orbit
-        if (!isEditableElementFocused(null)) {
-          const forwardInput = (playerControls.held.has('KeyW') ? 1 : 0) - (playerControls.held.has('KeyS') ? 1 : 0);
-          const rightInput = (playerControls.held.has('KeyD') ? 1 : 0) - (playerControls.held.has('KeyA') ? 1 : 0);
-          if (forwardInput !== 0 || rightInput !== 0) {
-            hybridCamera.panByInput(forwardInput, rightInput, frameDt);
-          }
-        }
-
-        if (!editorSculpting && !editorSession.grid.strip) {
-          hybridCamera.followGround(editorSession.grid, editorSession.waterLevel, frameDt);
-        }
-        diorama.mesher.syncDirtyChunks(editorSession.grid);
-        hybridCamera.update(diorama.camera, null, editorSculpting ? editorSession.aimGrid : editorSession.grid, frameDt);
-
-        if (app.pointer.at && (app.pointer.over || editorSculpting)) {
-          editorHoverHit = raycastEditorCursor(editorSession, diorama.camera, diorama.canvas, app.pointer.at.x, app.pointer.at.y, editorFlattenY);
-        } else if (!editorSculpting) {
-          editorHoverHit = null;
-        }
-        if (editorSculpting && isHillTool(editorSession.tool) && editorHoverHit) {
-          editorSession.holdRaise(
-            frameDt,
-            editorSession.brushCenter(editorHoverHit.point, editorHoverHit.normal),
-            editorHoverHit.normal,
-            getEditorCameraDir(diorama.camera),
-          );
-          diorama.mesher.syncDirtyChunks(editorSession.grid);
-        }
-      }
-
-      diorama.fogTexture.setCutaway(
-        editorXrayEnabled && editorHoverHit !== null,
-        editorHoverHit?.point,
-      );
-
-      // Side on, the cursors are drawn on the front face, where the pointer is read
-      const { strip, sizeZ } = editorSession.grid;
-      const onFront = (p: Vec3 | null, z: number): Vec3 | null => (p && strip ? { ...p, z } : p);
-      const useBlockCursor =
-        !editorSession.mirrorPicking &&
-        editorSession.singleBlock &&
-        (editorSession.tool === 'add' || editorSession.tool === 'carve');
-      if (useBlockCursor) {
-        const { breakVoxel, placeVoxel } = computeBlockTargets(
-          editorHoverHit,
-          editorSession.grid,
-          editorSession.waterLevel,
-        );
-        editorRenderer.updateBlockCursor(
-          breakVoxel !== null || placeVoxel !== null,
-          onFront(breakVoxel, sizeZ - 1),
-          onFront(placeVoxel, sizeZ - 1),
-          editorSession.material,
-        );
-      } else {
-        editorRenderer.updateBlockCursor(false, null, null, editorSession.material);
-        const brushPos =
-          editorHoverHit && !editorSession.mirrorPicking && editorSession.tool !== 'box' && !isStampTool(editorSession.tool)
-          ? editorSession.brushCenter(editorHoverHit.point, editorHoverHit.normal)
-          : null;
-        const tunnelDir =
-          editorSession.tool === 'tunnel' && editorHoverHit
-            ? computeEditorTunnelDir(editorSession, diorama.camera, editorHoverHit.normal)
-            : null;
-        editorRenderer.updateBrushCursor(
-          brushPos !== null,
-          onFront(brushPos, sizeZ),
-          editorSession.shape,
-          editorSession.dabRadius,
-          editorSession.tool,
-          editorSession.material,
-          tunnelDir,
-        );
-      }
-
-      const hoveredPin =
-        (app.pointer.over && app.pointer.at
-          ? drawnEditorPin(editorSession, diorama.camera, diorama.canvas, editorRenderer, editorCreativeFly, app.pointer.at.x, app.pointer.at.y, editorHoverHit)
-          : null) ??
-        (editorHoverHit !== null
-          ? editorSession.findNearestSpawn(editorHoverHit.point, SPAWN_HOVER_RADIUS)
-          : null);
-      const sessionRef = editorSession;
-      editorRenderer.syncSpawnPins(
-        sessionRef.spawns,
-        (pin) => sessionRef.validateSpawnPin(pin),
-        hoveredPin?.id ?? null,
-        elapsedTime,
-        diorama.camera.position,
-      );
-      editorRenderer.syncFortMarkers(
-        sessionRef.fortSlots,
-        sessionRef.fortSlotsVersion,
-        sessionRef.getFortValidation(),
-        sessionRef.fortBridgeSourceId,
-        elapsedTime,
-      );
-      if (!editorCreativeFly && !sessionRef.mirrorPicking && isFortEditorTool(sessionRef.tool)) {
-        const fortPreview = editorHoverHit
-          ? sessionRef.previewFortPlacement(editorHoverHit.point)
-          : null;
-        editorRenderer.setFortHoverPreview(
-          fortPreview,
-          sessionRef.tool,
-          sessionRef.fortSlots,
-          sessionRef.fortBridgeSourceId,
-          editorHoverHit?.point ?? null,
-        );
-        let fortHint: string | null = null;
-        if (fortPreview && !fortPreview.valid && fortPreview.reason) {
-          fortHint = fortPreview.reason;
-        } else if (sessionRef.tool === 'fort_bridge' && sessionRef.fortBridgeSourceId !== null) {
-          if (fortPreview?.action === 'unlink') {
-            fortHint = 'Click to unlink Bridge';
-          } else if (fortPreview?.action === 'link') {
-            fortHint = 'Click to link Bridge';
-          } else {
-            fortHint = 'Click destination slot to link Bridge';
-          }
-        } else if (fortPreview?.action === 'remove') {
-          fortHint =
-            sessionRef.tool === 'fort_keep'
-              ? 'Click to remove Keep'
-              : 'Click to remove Build Slot';
-        }
-        editorOverlay.setFortHoverHint(fortHint);
-      } else {
-        editorRenderer.setFortHoverPreview(null, sessionRef.tool, sessionRef.fortSlots, null, null);
-        editorOverlay.setFortHoverHint(null);
-      }
-
-      // Box tool: the dragged box with its size, or the block the box would start at.
-      // Re-aimed every frame, so moving the camera mid-drag moves the far corner too
-      if (sessionRef.boxDragging && editorCreativeFly) {
-        sessionRef.dragBox(diorama.camera.position, getEditorCameraDir(diorama.camera), CREATIVE_BRUSH_REACH);
-      } else if (sessionRef.boxDragging && app.pointer.at) {
-        const ray = pointerRay(diorama, app.pointer.at.x, app.pointer.at.y);
-        if (ray) sessionRef.dragBox(ray.origin, ray.dir);
-      }
-      let boxRange = sessionRef.boxPreview;
-      if (boxRange) {
-        const { min, max } = boxRange;
-        const across = `${max.x - min.x + 1} × ${max.y - min.y + 1}`;
-        editorOverlay.setFortHoverHint(strip ? across : `${across} × ${max.z - min.z + 1}`);
-      } else if ((sessionRef.tool === 'box' || sessionRef.capturingObject) && !sessionRef.mirrorPicking && editorHoverHit) {
-        boxRange = sessionRef.boxHover(editorHoverHit);
-      }
-      // While something is carried, the outline stays on its old spot
-      editorRenderer.updateBoxPreview(boxRange ?? sessionRef.carrying);
-
-      const stampHit = isStampTool(sessionRef.tool) && !sessionRef.mirrorPicking ? editorHoverHit : null;
-      const stampOverlaps = stampHit !== null && sessionRef.stampOverlaps(stampHit);
-      if (stampOverlaps) editorOverlay.setFortHoverHint('Runs into something already here');
-      editorRenderer.updateObjectPreview(
-        stampHit ? sessionRef.placedShape : null,
-        stampHit ? sessionRef.stampOrigin(stampHit) : null,
-        sessionRef.biome,
-        stampOverlaps,
-      );
-      const keepHalf = sessionRef.mirrorPicking ? mirrorHalfAt(sessionRef, editorHoverHit?.point) : null;
-      editorRenderer.updateMirrorGuide(
-        sessionRef.mirrorPicking
-          ? {
-              sizeX: sessionRef.grid.sizeX,
-              sizeZ: sessionRef.grid.sizeZ,
-              y: sessionRef.waterLevel + 0.3,
-              replace: keepHalf === 'low' ? 'high' : keepHalf === 'high' ? 'low' : null,
-            }
-          : null,
-      );
-      editorRenderer.updateCentreLine(editorCentreLine ? sessionRef.grid : null, sessionRef.waterLevel);
-      if (sessionRef.mirrorPicking) {
-        editorOverlay.setFortHoverHint('Click the half to keep');
-      } else if (sessionRef.capturingObject && !sessionRef.boxDragging && sessionRef.tool !== 'move') {
-        editorOverlay.setFortHoverHint('Drag around what you built');
-      }
-
-      editorOverlay.sync(
-        sessionRef,
-        editorXrayEnabled,
-        editorHoverHit?.point ?? null,
-        editorCreativeFly,
-        pointerLocked,
-        fastFlyActive,
-        pointerLocked &&
-          editorHoverHit === null &&
-          raycastEditorFromNdc(editorSession, diorama.camera, 0, 0, EDITOR_RAY_MAX_DIST, false, editorFlattenY) !== null,
-        editorCentreLine,
-      );
+    } else if (appMode === 'editor' && app.editor.session !== null) {
+      drawEditorFrame(app, frameDt);
     } else {
       // Live 3D Setup Preview turntable
       diorama.fogTexture.setCutaway(false);

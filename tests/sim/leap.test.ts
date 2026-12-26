@@ -401,4 +401,52 @@ describe.each([
     land(r, r.walk);
     expect(ahead(r, from)).toBeGreaterThan(11);
   });
+
+  it('a shot fired mid-flight leaves no skid for later', () => {
+    const r = setup(strip, yaw);
+    tick(r, r.walk);
+    tick(r, long(r.walk));
+    r.engine.selectWeapon('bazooka');
+    r.ball.aimPitch = 1.45; // high enough that the rocket is still flying when the ball has landed
+    for (let i = 0; i < 8; i++) tick(r, { ...IDLE, fireHeld: true });
+    for (let i = 0; i < 900 && r.engine.phase !== 'RETREAT'; i++) tick(r);
+    expect(r.engine.phase).toBe('RETREAT');
+    const at = { ...r.ball.pos };
+    expect(r.ball.grounded).toBe(true);
+    for (let i = 0; i < 40; i++) tick(r);
+    expect(ahead(r, at)).toBeCloseTo(0, 2);
+  });
+
+  it('a backflip pressed in flight does not stretch it', () => {
+    const free = longJump(setup(strip, yaw));
+    const flipped = longJump(setup(strip, yaw), FLIP);
+    expect(flipped.landed).toBeCloseTo(free.landed, 5);
+    expect(flipped.peak).toBeCloseTo(free.peak, 5);
+  });
+
+  it('pressed just before landing is still long when the button stays down a tick (online)', () => {
+    const r = setup(strip, yaw);
+    tick(r, { ...r.walk, jump: true });
+    while (!(r.ball.vel.y < 0 && r.ball.pos.y < GROUND + 1)) tick(r, r.walk);
+    tick(r, long(r.walk));
+    tick(r, { ...r.walk, jump: true });
+    while (!r.ball.grounded) tick(r, r.walk);
+    const from = { ...r.ball.pos };
+    tick(r, r.walk);
+    land(r, r.walk);
+    expect(ahead(r, from)).toBeGreaterThan(11);
+  });
+
+  it('a step down during the skid does not end it early', () => {
+    const r = setup(strip, yaw);
+    tick(r, r.walk);
+    tick(r, long(r.walk));
+    land(r);
+    tick(r, r.walk);
+    r.ball.pos.y += 1;
+    r.ball.grounded = false;
+    for (let i = 0; i < 20; i++) tick(r, r.walk);
+    expect(r.ball.grounded).toBe(true);
+    expect(speedAhead(r)).toBeLessThan(5.5);
+  });
 });

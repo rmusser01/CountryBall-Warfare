@@ -1258,6 +1258,7 @@ export class MatchEngine implements MatchView {
     this.isCharging = false;
     this.chargeRatio = 0;
     this.activeTool = null;
+    this.leap = null; // nothing steps it from here, so it would resume later
     this.resolveIdleTimer = 0;
   }
 
@@ -4649,23 +4650,23 @@ export class MatchEngine implements MatchView {
     if (active.moveState === 'knocked') this.leap = null;
     else if (this.leap?.long) {
       const long = this.leap.long;
-      if (active.grounded) {
-        long.landed = true;
-        long.skid -= dt;
-        if (long.skid <= 0) this.leap = null;
-      } else if (long.landed) this.leap = null; // skidded off a ledge
+      if (active.grounded) long.landed = true;
+      // Timed from touchdown, so a step down on the way doesn't cut it short.
+      if (long.landed) long.skid -= dt;
+      if (long.skid <= 0) this.leap = null;
     } else if (active.grounded) this.leap = null;
     // Nothing starts during a skid.
     if (this.leap?.long?.landed) jump = flip = false;
     let long = jump && Boolean(input.longJump);
     // A backflip press with no hop left to turn is an ordinary jump press.
-    if (flip && (!this.leap || this.leap.flipped)) {
+    if (flip && (!this.leap || this.leap.flipped || this.leap.long)) {
       jump = true;
       flip = input.jump; // unless the hop it turns starts in this very step
     }
     if (jump && !active.grounded && active.moveState !== 'knocked') {
+      // Online the button can stay down a tick longer than the long-jump flag does.
+      this.earlyLong = long || (this.earlyJump > 0 && this.earlyLong);
       this.earlyJump = EARLY_JUMP_SECONDS;
-      this.earlyLong = long;
     }
     if (active.grounded && !this.leap?.long) {
       if (this.earlyJump > 0 && !this.isCharging) {
@@ -4697,7 +4698,7 @@ export class MatchEngine implements MatchView {
     // After the step, which has just given an ordinary jump's speed.
     if (longVy !== null && !active.grounded) active.vel.y = longVy;
     // After the step, so a take-off and a flip in the same tick don't overwrite each other.
-    if (flip && this.leap && !active.grounded && active.moveState !== 'knocked') {
+    if (flip && this.leap && !this.leap.long && !active.grounded && active.moveState !== 'knocked') {
       const gravityScale = this.lowGravityActive ? LOW_GRAVITY_SCALE : 1.0;
       if (backflip(this.leap, active, held(keys), gravityScale)) {
         this.events.push({ type: 'JUMP', pos: { ...active.pos }, flipUnitId: active.id });

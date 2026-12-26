@@ -1379,8 +1379,9 @@ body {
   background: var(--gold);
 }
 
+/* two keys a row, so the list ends above the Arsenal and Skip buttons */
 .hud-controls-legend {
-  grid-template-columns: auto auto;
+  grid-template-columns: auto auto auto auto;
   align-items: center;
   gap: 5px 10px;
   padding: 10px 12px;
@@ -1728,6 +1729,10 @@ button.tp-head {
   text-overflow: ellipsis;
 }
 
+.hud-line-tip:empty {
+  display: none;
+}
+
 .weapon-hotbar {
   display: flex;
   gap: 6px;
@@ -1909,16 +1914,6 @@ button.tp-head {
   letter-spacing: 0.04em;
 }
 
-.arsenal-drawer-hint {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-family: var(--font-body);
-  font-size: 0.76rem;
-  font-weight: 700;
-  color: var(--text-dim);
-}
-
 .arsenal-grid {
   display: flex;
   flex-direction: column;
@@ -2090,8 +2085,7 @@ button.tp-head {
     width: 52px;
   }
 
-  .hud-system-row .hab-label,
-  .hud-system-row .kbd {
+  .hud-system-row .hab-label {
     display: none;
   }
 }
@@ -2566,12 +2560,6 @@ button.tp-head {
   color: var(--sky);
 }
 
-.fps-hint {
-  margin-top: 6px;
-  font-size: 0.76rem;
-  color: #ffffff;
-}
-
 /* 3D Voxel Level Editor — Two-Zone HUD (center viewport remains 100% interactive) */
 .editor-overlay {
   position: fixed;
@@ -2797,20 +2785,6 @@ button.tp-head {
 .editor-tool-btn.active {
   background: var(--gold);
   color: var(--ink);
-}
-
-.editor-tool-key {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
-  background: rgba(15, 23, 42, 0.68);
-  color: #ffd166;
-  font-size: 0.65rem;
-  font-weight: 900;
-  flex-shrink: 0;
 }
 
 .editor-tool-name {
@@ -3094,29 +3068,27 @@ button.tp-head {
   border-color: #fca5a5;
 }
 
-.editor-controls-hint {
+.editor-controls-toggle {
   margin-left: auto;
-  color: #cbd5e1;
-  font-size: 0.74rem;
-  white-space: normal;
-  line-height: 1.25;
-  max-height: 32px;
-  text-align: right;
-  overflow: hidden;
 }
 
-.editor-controls-hint .hint-tool {
-  color: #fde68a;
+/* above the bar and left of the map panel */
+.editor-controls-list {
+  position: absolute;
+  right: 254px;
+  bottom: 40px;
+  max-width: calc(100vw - 264px);
+  max-height: calc(100vh - 100px);
+  overflow: auto;
+  pointer-events: auto;
 }
 
-.editor-controls-hint .hint-view {
-  margin-left: 16px;
+.editor-controls-tool {
+  color: var(--gold);
 }
 
-@media (max-width: 900px) {
-  .editor-controls-hint .hint-view {
-    display: none;
-  }
+.editor-controls-tool::first-letter {
+  text-transform: uppercase;
 }
 
 .editor-fly-btn.active {
@@ -4580,8 +4552,7 @@ button.tp-head {
 }
 
 /* ---------- Touch screens (html.touch is set by the app) ---------- */
-.touch-controls,
-.arsenal-close {
+.touch-controls {
   display: none;
 }
 
@@ -4679,9 +4650,7 @@ html.touch .touch-controls > .touch-extra {
 html.touch .weapon-hotbar,
 html.touch .hud-bottom-left,
 html.touch .hud-controls-wrap,
-html.touch .first-hint,
-html.touch .kbd,
-html.touch .arsenal-drawer-hint {
+html.touch .first-hint {
   display: none !important;
 }
 
@@ -4725,8 +4694,8 @@ html.touch .hud-bottom-center {
   bottom: 66px;
 }
 
-html.touch .arsenal-close {
-  display: block;
+.arsenal-close {
+  cursor: pointer;
   min-width: 48px;
   height: 40px;
   border: 3px solid var(--ink);

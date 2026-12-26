@@ -115,20 +115,12 @@ describe('TouchControls', () => {
 describe('touchWording', () => {
   it('names the on-screen buttons instead of keys, and says tap', () => {
     for (const [keys, touch] of [
-      ['ROPE · 5 latches left · [F] fire', 'ROPE · 5 latches left · Fire: fire'],
-      ['ROPE · [A/D] swing · [Q/E] climb · [Space] let go', 'ROPE · ◀▶: swing · ▲▼: climb · Jump: let go'],
-      ['POGO STICK · hold [Space] higher · [X] get off', 'POGO STICK · hold Jump higher · Drop: get off'],
-      ['JETPACK · [WASD] steer · [X] detach', 'JETPACK · ◀▶▲▼: steer · Drop: detach'],
-      ['TUNNELING · [A D / I J K L] steer', 'TUNNELING · ◀▶▲▼: steer'],
-      ['Click island to drop Airstrike · [R] rotate sweep', 'Tap island to drop Airstrike · Flip: rotate sweep'],
-      ['HOMING MISSILE · Left-click target to lock · [F] launch', 'HOMING MISSILE · Tap target to lock · Fire: launch'],
-      ['STEEL BRIDGE · Click to place · [G] shape (ARCH)', 'STEEL BRIDGE · Tap to place · Fuse: shape (ARCH)'],
-      // mid sentence, as the weapon tips write it, there is no colon
+      ['Click island to drop Airstrike', 'Tap island to drop Airstrike'],
+      ['[WASD] swing, [Q/E] up / down, [Space] lets go.', '◀▶▲▼ swing, ▲▼ up / down, Jump lets go.'],
       ['Left-click target to lock beacon, then hold [F] to launch.', 'Tap target to lock beacon, then hold Fire to launch.'],
       ['Press [G] for 1–5s fuse.', 'Press Fuse for 1–5s fuse.'],
       ['Free action (1/turn): click to place bridge.', 'Free action (1/turn): tap to place bridge.'],
       ['fly with [WASD/Arrows]!', 'fly with ◀▶▲▼!'],
-      ['Red · CPU turn · hold Space to speed up', 'Red · CPU turn · hold Jump to speed up'],
     ]) {
       expect(touchWording(keys!)).toBe(touch);
     }

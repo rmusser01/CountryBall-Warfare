@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { READY_MADE } from '../../src/sim/editor/ReadyMadeObjects';
 import { EditorSession } from '../../src/sim/editor/EditorSession';
 import { VoxelMaterial } from '../../src/sim/game/Types';
-import { editorControlsHint, editorToolHelp, editorViewHelp } from '../../src/ui/editorKeys';
+import { EDITOR_TOOL_KEYS, editorControlsHelp, editorToolHelp } from '../../src/ui/editorKeys';
 import { EditorOverlay, type EditorOverlayCallbacks } from '../../src/ui/EditorOverlay';
 
 // Minimal FakeElement harness matching tests/ui/ui-overlays.test.ts
@@ -434,44 +434,51 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     }
     expect(hotbarSlots[0].title).toBe('Grass (Q / E)');
 
-    const hintEl = findAll(root, (e) => e.className === 'editor-controls-hint')[0];
-    const spanText = (cls: string) => hintEl.children.find((c) => c.className === cls)?.textContent;
-    expect(hintEl.title).toBe(editorControlsHint(true));
-    expect(spanText('hint-tool')).toBe(editorToolHelp(session.tool, true));
-    expect(spanText('hint-view')).toBe(editorViewHelp(true));
+    const list = findAll(root, (e) => e.className.includes('editor-controls-list'))[0];
+    const rows = () => list.children.flatMap((c, i) => (i % 2 ? [] : [`${c.textContent}: ${list.children[i + 1].textContent}`])).join(' · ');
+    const expected = (carrying = false, fly = false) =>
+      `${editorToolHelp(session.tool, fly, false, carrying)} · ${editorControlsHelp(fly)}`;
+    expect(rows()).toBe(expected(false, true));
     overlay.sync(session, false, null, false);
-    expect(hintEl.title).toBe(editorControlsHint(false));
-    expect(spanText('hint-tool')).toBe(editorToolHelp(session.tool, false));
-    expect(spanText('hint-view')).toBe(editorViewHelp(false));
+    expect(rows()).toBe(expected());
     session.tool = 'box';
     overlay.sync(session, false, null, false);
-    expect(spanText('hint-tool')).toBe(editorToolHelp('box', false));
+    expect(rows()).toBe(expected());
     session.tool = 'move';
     overlay.sync(session, false, null, false);
-    expect(spanText('hint-tool')).toBe(editorToolHelp('move', false));
+    expect(rows()).toBe(expected());
     // The drag starts level with the ground, so the ground is all it would need to catch: start a block lower
     session.startBox({ point: { x: 64.5, y: 8, z: 64.5 }, normal: { x: 0, y: 1, z: 0 } });
     expect(session.finishCapture()?.ok).toBe(true);
     overlay.sync(session, false, null, false);
-    expect(spanText('hint-tool')).toBe(editorToolHelp('move', false, false, true));
+    expect(rows()).toBe(expected(true));
 
     overlay.dispose();
   });
 
-  it('the hint bar keeps its spans when nothing changed', () => {
+  it('names keys only in the Controls list, which stays shut until asked for', () => {
     const root = new FakeEl('DIV');
     const overlay = new EditorOverlay(root as unknown as HTMLElement, makeCallbacks());
     const session = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
     overlay.show();
-    overlay.sync(session, false, null, false);
-    const hintEl = findAll(root, (e) => e.className === 'editor-controls-hint')[0];
-    const before = [...hintEl.children];
-    expect(before).toHaveLength(2);
-    overlay.sync(session, false, null, false);
-    expect(hintEl.children.every((c, k) => c === before[k])).toBe(true);
-    overlay.sync(session, false, { x: 64, y: 14, z: 64 }, true, true, true);
-    expect(hintEl.children.some((c, k) => c === before[k])).toBe(false);
-    expect(hintEl.title).toBe(editorControlsHint(true));
+    const list = findAll(root, (e) => e.className.includes('editor-controls-list'))[0];
+    const toggle = findAll(root, (e) => e.className.includes('editor-controls-toggle'))[0];
+    for (const fly of [false, true]) {
+      for (const tool of EDITOR_TOOL_KEYS) {
+        session.tool = tool;
+        overlay.sync(session, false, null, fly);
+        const named = findAll(root, (e) => e.children.length === 0 && (e.tagName === 'KBD' || /\[[^\]]+\]/.test(e.textContent)));
+        expect(named.filter((e) => !list.children.includes(e)).map((e) => e.textContent)).toEqual([]);
+      }
+    }
+    const before = [...list.children];
+    overlay.sync(session, false, null, true);
+    expect(list.children.every((c, k) => c === before[k])).toBe(true); // nothing changed: left alone
+    expect(list.style.display).toBe('none');
+    toggle.click();
+    expect(list.style.display).toBe('grid');
+    toggle.click();
+    expect(list.style.display).toBe('none');
     overlay.dispose();
   });
 
@@ -555,11 +562,8 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     const keepToolBtn = toolBtns.find((b) => b.dataset.editorTool === 'fort_keep')!;
     const slotToolBtn = toolBtns.find((b) => b.dataset.editorTool === 'fort_slot')!;
     const bridgeToolBtn = toolBtns.find((b) => b.dataset.editorTool === 'fort_bridge')!;
-    expect(keepToolBtn.textContent).toContain('8');
     expect(keepToolBtn.textContent).toContain('Keep');
-    expect(slotToolBtn.textContent).toContain('9');
     expect(slotToolBtn.textContent).toContain('Slot');
-    expect(bridgeToolBtn.textContent).toContain('0');
     expect(bridgeToolBtn.textContent).toContain('Bridge');
 
     // Raise, Lower and Smooth share one place in the list

@@ -16,20 +16,13 @@ const CLUSTERS: ReadonlyArray<[string, ReadonlyArray<[string, string, string?]>]
 
 const BUTTON_FOR: Record<string, string> = {
   F: 'Fire', R: 'Flip', G: 'Fuse', X: 'Drop', Space: 'Jump',
-  'A/D': '◀▶', 'W/S': '▲▼', '↑/↓': '▲▼', 'Q/E': '▲▼',
-  WASD: '◀▶▲▼', 'WASD/Arrows': '◀▶▲▼', 'A D / I J K L': '◀▶▲▼', 'WASD / I J K L': '◀▶▲▼',
+  'Q/E': '▲▼', WASD: '◀▶▲▼', 'WASD/Arrows': '◀▶▲▼',
 };
 
-/** A match prompt in touch words: "[R] rotate" names the Flip button, and a click is a tap. */
+/** A prompt or weapon tip in touch words: "[R]" is the Flip button, and a click is a tap. */
 export function touchWording(prompt: string): string {
   return prompt
-    .replace(/(^|· )?\[([^\]]+)\]/g, (all, start: string | undefined, key: string) => {
-      const name = BUTTON_FOR[key];
-      if (!name) return all;
-      // a colon where the key heads its part of the prompt, none in the middle of a sentence
-      return start === undefined ? name : `${start}${name}:`;
-    })
-    .replace(/\bhold Space\b/g, 'hold Jump')
+    .replace(/\[([^\]]+)\]/g, (all, key: string) => BUTTON_FOR[key] ?? all)
     .replace(/\b(Left-click|Click)\b/g, 'Tap')
     .replace(/\bclick\b/g, 'tap');
 }

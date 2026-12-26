@@ -788,7 +788,22 @@ function bootstrap(): void {
     netBannerWarn = warn;
   };
 
+  const countedSessions = new WeakSet<object>();
+  /** Counts the session's finished match toward skins, once; returns what it unlocked. */
+  const countForSkins = (): string[] => {
+    if (!session || session.view.phase !== 'MATCH_OVER' || countedSessions.has(session)) return [];
+    countedSessions.add(session);
+    if (returnToEditorAfterMatch) return []; // a map playtest is for trying the map, so it earns nothing
+    const online = session.mode === 'online';
+    return recordFinishedMatch(
+      session.view,
+      playedTeams(session.view.config, online ? (onlineRemoteView?.localTeamIndex ?? -1) : null),
+      online ? { room: networkClient.getRoomCode() } : {},
+    );
+  };
+
   const clearMatchSession = (): void => {
+    countForSkins(); // an online match can end in a hidden tab, which never drew its end screen
     session?.dispose();
     session = null;
     onlineRemoteView = null;
@@ -5620,17 +5635,7 @@ function bootstrap(): void {
         matchOverShown = true;
         sound.updateChargeHum(false, 0);
         const isOnline = activeSession.mode === 'online';
-        // A map playtest is for trying the map, so it earns nothing.
-        newSkins = returnToEditorAfterMatch
-          ? []
-          : recordFinishedMatch(
-              view,
-              playedTeams(view.config, isOnline ? (onlineRemoteView?.localTeamIndex ?? -1) : null),
-              // A reload or rejoin shows an online end screen again; the key counts it once.
-              isOnline
-                ? { key: `${networkClient.getRoomCode()}|${view.winnerTeamIndex}|${view.stats.totalDamageByTeam.join(',')}` }
-                : {},
-            );
+        newSkins = countForSkins();
         endOverlay.showMatchOver(view, {
           isOnline,
           isHost: isOnline ? isLocalHost() : false,

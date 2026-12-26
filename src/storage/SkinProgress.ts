@@ -54,17 +54,22 @@ export function playedTeams(config: MatchConfig, localTeamIndex: number | null):
 
 /**
  * Count a finished match for the teams you played and return the names of anything newly unlocked.
- * `key` names the match, so meeting its end screen again (a reload, a rejoin) counts nothing.
+ * With an online `room`, meeting the same end again (a reload, a rejoin) counts nothing.
  */
 export function recordFinishedMatch(
   view: MatchView,
   myTeams: number[],
-  opts: { storage?: StorageLike | null; key?: string } = {},
+  opts: { storage?: StorageLike | null; room?: string | null } = {},
 ): string[] {
   const storage = opts.storage === undefined ? resolveDefaultStorage() : opts.storage;
   if (myTeams.length === 0) return [];
   const { lastKey, ...before } = read(storage);
-  if (opts.key !== undefined && opts.key === lastKey) return [];
+  // Seat and shot count keep two tabs, and two rematches with the same damage, apart.
+  const key =
+    opts.room == null
+      ? undefined
+      : [opts.room, myTeams, view.winnerTeamIndex, view.turnCount, view.stats.shotsFired, view.stats.totalDamageByTeam].join('|');
+  if (key !== undefined && key === lastKey) return [];
 
   const winner = view.isDraw ? null : view.winnerTeamIndex;
   const won = winner !== null && myTeams.includes(winner);
@@ -74,7 +79,7 @@ export function recordFinishedMatch(
   const after = recordMatch(before, { won, damage, nations });
 
   try {
-    storage?.setItem(SKINS_KEY, JSON.stringify({ ...after, lastKey: opts.key }));
+    storage?.setItem(SKINS_KEY, JSON.stringify({ ...after, lastKey: key }));
   } catch {
     // Best-effort; a full or blocked storage must not break the end screen.
   }

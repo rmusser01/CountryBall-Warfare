@@ -463,6 +463,7 @@ export function createMatchScene(app: App) {
     app.diorama.mesher.syncDirtyChunks(view.grid);
 
     // Continuous charge hum audio
+    // `paused`, not `frozen`: an online match plays on behind the pause menu, but its hum stops
     const humActive =
       !app.modes.paused && !app.endOverlay.isOpen() && view.phase === 'ACTING' && view.isCharging;
     app.sound.updateChargeHum(humActive, view.chargeRatio);

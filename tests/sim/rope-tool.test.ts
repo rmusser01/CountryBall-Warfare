@@ -336,6 +336,113 @@ describe.each([
     expect(r.ball.pos.x).toBeGreaterThan(START - 1); // the rope holds it
   });
 
+  describe('climbing', () => {
+    const TOP = 31;
+    const CLIMB: PlayerInput = { ...IDLE, reel: 1 };
+    const AWAY: PlayerInput = { ...CLIMB, moveX: -1 };
+
+    /** Fires at (46, `y`) on whatever stands there and holds "up" until the rope is off and the ball down again. */
+    function climb(r: Rig, y: number, after = CLIMB) {
+      r.ball.aimPitch = Math.atan2(y - r.ball.pos.y, 46 - START);
+      tick(r, FIRE);
+      tick(r);
+      expect(roping(r)).toBe(true);
+      for (let i = 0; i < 180 && roping(r); i++) tick(r, CLIMB);
+      if (!roping(r)) land(r, after);
+    }
+
+    it.each([
+      ['a cliff', 60, 17],
+      ['a wall one block wide', 46, 17],
+      ['a shelf two blocks thick, from below its edge', 60, TOP - 2],
+    ])('holding "up" takes the ball onto %s', (_name, x1, y0) => {
+      const r = setup(strip, true);
+      fill(r.engine.grid, 46, x1, y0, TOP - 1);
+      climb(r, TOP - 1.5);
+      expect(r.ball.pos.y).toBeCloseTo(TOP + UNIT_COLLISION_RADIUS, 1);
+      expect(r.ball.pos.x).toBeGreaterThan(46);
+      expect(r.ball.pos.x).toBeLessThan(47.5);
+    });
+
+    it('keys still down from the climb do not spoil the hop onto the edge, nor does a double Space', () => {
+      for (const after of [AWAY, { ...CLIMB, jump: true, backflip: true }]) {
+        const r = setup(strip, true);
+        fill(r.engine.grid, 46, 60, 17, TOP - 1);
+        r.ball.aimPitch = Math.atan2(TOP - 1.5 - r.ball.pos.y, 46 - START);
+        tick(r, FIRE);
+        for (let i = 0; i < 180 && !(i > 1 && !roping(r)); i++) tick(r, CLIMB);
+        tick(r, CLIMB);
+        tick(r, after, 12); // the hop
+        for (let i = 0; i < 60 && !r.ball.grounded; i++) tick(r);
+        expect(r.ball.pos.y).toBeCloseTo(TOP + UNIT_COLLISION_RADIUS, 1);
+      }
+    });
+
+    it('stays on the ledge while a swing key is still down, and rolls once it is pressed again', () => {
+      const r = setup(strip, true);
+      fill(r.engine.grid, 46, 60, 17, TOP - 1);
+      climb(r, TOP - 1.5, AWAY);
+      const x = r.ball.pos.x;
+      const yaw = r.ball.aimYaw;
+      tick(r, AWAY, 60);
+      expect(r.ball.pos.x).toBeCloseTo(x, 1);
+      expect(r.ball.pos.y).toBeCloseTo(TOP + UNIT_COLLISION_RADIUS, 1);
+      expect(r.ball.aimYaw).toBeCloseTo(yaw, 5);
+      tick(r);
+      tick(r, AWAY, 60);
+      expect(r.ball.pos.y).toBeLessThan(TOP);
+    });
+
+    it('gets onto a ledge one block deep with rock behind it', () => {
+      const r = setup(strip, true);
+      fill(r.engine.grid, 46, 46, 17, TOP - 1);
+      fill(r.engine.grid, 47, 60, 17, TOP + 10);
+      climb(r, TOP - 1.5);
+      expect(r.ball.pos.y).toBeCloseTo(TOP + UNIT_COLLISION_RADIUS, 1);
+    });
+
+    it.each([0, 1, 2])('stands still where the hop lands, with a step %i high behind the ledge', (step) => {
+      const r = setup(strip, true);
+      fill(r.engine.grid, 46, 46, 17, TOP - 1);
+      fill(r.engine.grid, 47, 60, 17, TOP - 1 + step);
+      climb(r, TOP - 1.5);
+      const { x } = r.ball.pos;
+      tick(r, IDLE, 45);
+      expect(Math.abs(r.ball.pos.x - x)).toBeLessThan(0.1);
+    });
+
+    it('hops up a step it stands against, though the hold is out of arm\'s length', () => {
+      const r = setup(strip, true);
+      fill(r.engine.grid, 42, 43, 17, 17);
+      fill(r.engine.grid, 44, 60, 17, 18);
+      r.ball.aimPitch = Math.atan2(18.6 - r.ball.pos.y, 44 - START);
+      tick(r, FIRE);
+      for (let i = 0; i < 180 && !(i > 1 && !roping(r)); i++) tick(r, CLIMB);
+      land(r);
+      expect(r.ball.pos.y).toBeCloseTo(19 + UNIT_COLLISION_RADIUS, 1);
+    });
+
+    it('holding "up" with nowhere to go does not drop the rope', () => {
+      const r = setup(strip, true);
+      fill(r.engine.grid, 30, 60, 19, 30);
+      r.ball.aimPitch = 0.3;
+      tick(r, FIRE);
+      tick(r);
+      tool(r).swung = true;
+      tick(r, CLIMB, 120);
+      expect(roping(r)).toBe(true);
+    });
+
+    it('with the edge far above the hold it stays hanging there', () => {
+      const r = setup(strip, true);
+      fill(r.engine.grid, 46, 60, 17, TOP + 10);
+      climb(r, TOP - 1.5);
+      expect(roping(r)).toBe(true);
+      expect(r.ball.pos.y).toBeGreaterThan(TOP - 4);
+      expect(r.ball.pos.y).toBeLessThan(TOP);
+    });
+  });
+
   it('low gravity applies to the swing', () => {
     const r = setup(strip);
     hang(r);

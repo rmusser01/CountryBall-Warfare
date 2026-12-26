@@ -36,6 +36,7 @@ function setup(storage = memory()) {
     activeUnitId: 'u1',
     selectedWeapon: 'bazooka' as HintView['selectedWeapon'],
     isCharging: false,
+    activeTool: null as HintView['activeTool'],
     local: true,
     isLocalPlayerControllingTurn: () => view.local,
     getActiveUnit: () => unit,
@@ -62,6 +63,16 @@ describe('first-match hints', () => {
     expect(tick()).toMatch(/Hold F/);
     view.isCharging = true;
     expect(tick()).toBe('');
+  });
+
+  it('on the rope it says how to climb, swing and let go, not to press F again', () => {
+    const { view, tick } = setup();
+    view.selectedWeapon = 'rope';
+    view.activeTool = { kind: 'rope' };
+    expect(tick()).toBe('Swing with W A S D, Q up, E down, Space lets go');
+    expect(tick('side')).toBe('Swing with A D, Q up, E down, Space lets go');
+    view.activeTool = null;
+    expect(tick()).toMatch(/Roll/);
   });
 
   it('counts turning on the spot as aiming, but not the turn that walking brings', () => {

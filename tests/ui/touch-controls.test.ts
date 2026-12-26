@@ -116,7 +116,7 @@ describe('touchWording', () => {
   it('names the on-screen buttons instead of keys, and says tap', () => {
     for (const [keys, touch] of [
       ['ROPE · 5 latches left · [F] fire', 'ROPE · 5 latches left · Fire: fire'],
-      ['ROPE · [A/D] swing · [W/S] reel · [Space] let go', 'ROPE · ◀▶: swing · ▲▼: reel · Jump: let go'],
+      ['ROPE · [A/D] swing · [Q/E] climb · [Space] let go', 'ROPE · ◀▶: swing · ▲▼: climb · Jump: let go'],
       ['JETPACK · [WASD] steer · [X] detach', 'JETPACK · ◀▶▲▼: steer · Drop: detach'],
       ['TUNNELING · [A D / I J K L] steer', 'TUNNELING · ◀▶▲▼: steer'],
       ['Click island to drop Airstrike · [R] rotate sweep', 'Tap island to drop Airstrike · Flip: rotate sweep'],

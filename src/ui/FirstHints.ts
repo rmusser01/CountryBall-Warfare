@@ -12,11 +12,15 @@ export interface HintView {
   activeUnitId: string | null;
   selectedWeapon: MatchView['selectedWeapon'];
   isCharging: boolean;
+  activeTool: { kind: string } | null;
   isLocalPlayerControllingTurn(): boolean;
   getActiveUnit(): { pos: { x: number; z: number }; aimYaw: number; aimPitch: number; hp: number } | null;
 }
 
 type Hint = 'move' | 'aim' | 'weapon' | 'fire';
+
+const ropeText = (mode: CameraMode): string =>
+  `Swing with ${mode === 'side' ? 'A D' : 'W A S D'}, Q up, E down, Space lets go`;
 
 /** How the chosen weapon is used: not all of them charge, or even use F. */
 function fireText(weapon: WeaponId): string {
@@ -107,7 +111,8 @@ export class FirstHints {
     const hint = mine && view.phase === 'ACTING' ? this.left[0] : undefined;
     this.root.style.display = hint ? 'flex' : 'none';
     if (!hint) return;
-    const words = hintText(hint, mode, view.selectedWeapon);
+    const roping = view.activeTool?.kind === 'rope';
+    const words = roping ? ropeText(mode) : hintText(hint, mode, view.selectedWeapon);
     if (this.text.textContent !== words) this.text.textContent = words;
     this.markSeen();
   }

@@ -116,6 +116,7 @@ const CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['I J K L', 'Aim'],
   ['F', 'Hold to fire'],
   ['9', 'Rope'],
+  ['Q E', 'Rope up / down'],
   ['B', 'Fort build'],
   ['Tab', 'Arsenal'],
   ['T', 'Switch ball'],
@@ -141,6 +142,7 @@ const SIDE_CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['Scroll', 'Zoom'],
   ['F', 'Hold to fire'],
   ['9', 'Rope'],
+  ['Q E', 'Rope up / down'],
   ['Tab', 'Arsenal'],
   ['T', 'Switch ball'],
   ['G', 'Fuse / shape'],
@@ -1352,7 +1354,7 @@ export class MatchHud {
           promptText = 'FORT REPAIR (+30% HP) · Click a damaged building or Keep · [Esc] cancel';
         }
       } else if (activeTool?.kind === 'rope') {
-        const keys = engine.grid.strip ? '[A/D] swing · [W/S] reel' : '[WASD] swing · [↑/↓] reel';
+        const keys = engine.grid.strip ? '[A/D] swing · [Q/E] climb' : '[WASD] swing · [Q/E] climb';
         promptText = `${ropeLabel(engine.ropeLatchesLeft)} · ${keys} · [Space] let go`;
       } else if (activeTool?.kind === 'jetpack') {
         const fuelPct = Math.round(

@@ -132,6 +132,71 @@ describe('rope', () => {
     expect(r.reeling).toBe(false);
   });
 
+  it('climbing out of a swing does not whip it up', () => {
+    const a = { x: 60, y: 50 };
+    const u = ball(60 - 20 * Math.sin(rad(30)), 50 - 20 * Math.cos(rad(30)));
+    const r = rope(a, u);
+    run(open, u, r, 1.4, { reel: 1 });
+    expect(r.length).toBeLessThan(8);
+    let widest = 0;
+    run(open, u, r, 4, {}, () => {
+      widest = Math.max(widest, Math.abs(Math.atan2(u.pos.x - a.x, a.y - u.pos.y)));
+    });
+    expect(widest).toBeGreaterThan(rad(20));
+    expect(widest).toBeLessThan(rad(62));
+  });
+
+  it('going down is steady from the start, keeps the rope tight and stops when you do', () => {
+    const u = ball(60, 40);
+    const r = rope({ x: 60, y: 50 }, u);
+    run(open, u, r, 1, { reel: -1 }, () => {
+      expect(-u.vel.y).toBeCloseTo(10, 0);
+      expect(r.length - dist(r.pivots[0], u.pos)).toBeLessThan(0.05);
+    });
+    expect(u.pos.y).toBeCloseTo(30, 0);
+    const low = u.pos.y;
+    run(open, u, r, 0.5);
+    expect(u.pos.y).toBeCloseTo(low, 1);
+  });
+
+  it('going down onto the ground sets the ball down without bouncing it about', () => {
+    const u = ball(60, 10 + R + 4);
+    const r = rope({ x: 60, y: 30 }, u);
+    run(flat, u, r, 0.8, { reel: -1 });
+    let high = 0;
+    run(flat, u, r, 1, { reel: -1 }, () => { high = Math.max(high, u.pos.y); });
+    expect(high).toBeLessThan(10 + R + 0.1);
+  });
+
+  it('"up" works at once after the ball was set down with "down" still held', () => {
+    const u = ball(60, 10 + R + 4);
+    const r = rope({ x: 60, y: 30 }, u);
+    run(flat, u, r, 1.5, { reel: -1 });
+    expect(r.length - dist(r.pivots[0], u.pos)).toBeLessThan(0.3);
+    const low = u.pos.y;
+    run(flat, u, r, 0.25, { reel: 1 });
+    expect(u.pos.y).toBeGreaterThan(low + 1.5);
+  });
+
+  it('"up" takes in slack at once, without slowing the ball down', () => {
+    const u = ball(60, 40);
+    u.vel.x = 8;
+    const r = rope({ x: 60, y: 50 }, u, 18);
+    run(open, u, r, FIXED_DT, { reel: 1 });
+    expect(r.length).toBeLessThan(10);
+    expect(u.vel.x).toBeGreaterThan(7.5);
+  });
+
+  it('climbing goes out from under a ledge and up past its corner', () => {
+    const g = strip((x, y) => y >= 30 && y < 34 && x < 60);
+    const u = ball(58.5, 26);
+    const r: RopeLine = { pivots: [{ x: 60.05, y: 40, z: Z }, { x: 60.05, y: 29.95, z: Z }], length: 0, pull: 0, reeling: false };
+    r.length = dist(r.pivots[1], u.pos);
+    run(g, u, r, 2, { reel: 1 }, () => expect(inRock(g, u.pos)).toBe(false));
+    expect(r.pivots).toHaveLength(1);
+    expect(u.pos.y).toBeGreaterThan(36);
+  });
+
   it('stopping a reel stops the ball', () => {
     const u = ball(60, 30);
     const r = rope({ x: 60, y: 50 }, u);

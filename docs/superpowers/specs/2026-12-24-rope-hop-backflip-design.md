@@ -35,10 +35,23 @@ total, counted along its bends.
 | | Side View | 3D, Tabletop view | 3D, Behind and FPS views |
 |---|---|---|---|
 | Swing | A/D or ←/→ | W/A/S/D, relative to the camera | W/A/S/D, relative to the aim |
-| Reel in / out | W/S or ↑/↓ | ↑/↓ | ↑/↓ |
+| Climb / go down | Q/E, W/S or ↑/↓ | Q/E or ↑/↓ | Q/E or ↑/↓ |
 | Aim | I/K or right-drag, at any time; W/S when not hanging. The shot goes the way you last pressed A/D | Point at a block with the mouse, or I/J/K/L, at any time | I/J/K/L, mouse drag or ←/→, at any time |
 | Let go | Space or F | Space or F | Space or F |
 
+- **Climbing takes you onto the ledge** (added 2026-12-25). Keep holding "up" at the top and the ball hops onto
+  the edge by itself, if the rock ends within 2.5 blocks above the hold and there is room to stand. An
+  edge in the way doesn't stop the climb: the ball slides out from under it.
+- **Climbing keeps the swing calm** (2026-12-25). A shorter rope would swing the ball faster and faster; that
+  extra speed is taken off again.
+- **No slack in the way** (2026-12-25): "up" takes in a loose rope at once, and "down" pays out only a tight
+  one, so neither key seems dead and the ball isn't dropped and jerked.
+- **The hop onto a ledge ends where it lands** (2026-12-25): a swing key still down after it does nothing
+  until it is pressed again, so it doesn't roll the ball off again.
+- **Views** (2026-12-25): on a rope the behind view glides in front of a wall that swings past instead of
+  jumping there; in first person the rope starts 1.5 blocks ahead of the eye.
+- **Going down is as steady as going up** (2026-12-25): the ball keeps up with the rope instead of falling
+  after it. Going down doesn't let go, and holding "up" never does unless it ends on a ledge.
 - **The arrows look around, except while you hang** (updated for the controls of 2026-12-24). The view
   snaps back whenever the ball moves, so sliding it during a swing would do nothing anyway.
 - **Pointing in Tabletop:** with the rope selected, the ball aims at the block under the mouse pointer
@@ -46,16 +59,18 @@ total, counted along its bends.
   isn't over a block, the aim keys work as today.
 - **When you stop reeling in, you stop there.** The reel's speed doesn't throw you further up.
 - **Swinging never turns the aim** in 3D, and neither does steering in the air after letting go.
-- **A reel key still held when you let go** does nothing until you press it again. Otherwise it would
-  start tilting your aim.
+- **Q/E climb only while you hang** (2026-12-25, the owner's choice of keys); off the rope they turn the camera.
+- **A climbing key still held when you let go** does nothing until you press it again. Otherwise it would
+  start tilting your aim or turning the camera.
 - **In Side View, ←/→ still held when you let go** do nothing until you press them again. Otherwise the view
   would slide away from the flying ball. A and D keep steering.
 
 **Corners.** When the rope meets a corner it bends around it, and you swing from the corner. It
 straightens again when you swing back. It never passes through rock.
 
-**On screen.** The usual prompt line shows the latches left and the keys: swing, reel, let go. The
-Controls panel lists the rope, the hop and the backflip.
+**On screen.** The usual prompt line shows the latches left and the keys: swing, up and down, let go. A
+first-time player's hint says the same while they hang. The Controls panel lists the rope, climbing it, the hop
+and the backflip.
 
 **Bumping into things.** Hitting a wall, ceiling or the ground bounces the ball off softly, without
 damage. Skimming the ground doesn't end the swing.
@@ -198,7 +213,8 @@ Rough throwaway tests on today's code:
 - F lets go too, not only Space, so one key can fire, let go and fire again.
 - Touching the ground doesn't end the rope; coming to rest on it does.
 - The rope bends around corners. The outline didn't say.
-- In 3D all four movement keys swing, and ↑/↓ reel. The outline only had left and right for swinging.
+- In 3D all four movement keys swing. The outline only had left and right for swinging. Q/E climb since
+  2026-12-25; before that only ↑/↓ did, which still work and are the controller's right stick.
 - The ring that marks where the rope would stick is new, and so is pointing at a block in Tabletop.
 - The Side View camera widens for the rope.
 - The rope has its own quick-bar slot, key 9.

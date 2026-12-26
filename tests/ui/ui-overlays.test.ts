@@ -2922,8 +2922,8 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
       };
       expect(prompt()).toBe(
         side
-          ? 'ROPE · 4 latches left · [A/D] swing · [W/S] reel · [Space] let go'
-          : 'ROPE · 4 latches left · [WASD] swing · [↑/↓] reel · [Space] let go',
+          ? 'ROPE · 4 latches left · [A/D] swing · [Q/E] climb · [Space] let go'
+          : 'ROPE · 4 latches left · [WASD] swing · [Q/E] climb · [Space] let go',
       );
       engine.activeTool = null;
       engine.ropeLatchesLeft = 0;

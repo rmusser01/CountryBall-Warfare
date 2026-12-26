@@ -22,11 +22,11 @@ import { CritterSystem, type CritterStepCallbacks } from './CritterSystem';
 import { DisasterSystem, type DisasterCallbacks } from './DisasterSystem';
 import { DEFAULT_FOG_VISION_RADIUS, FogOfWar } from './FogOfWar';
 import { FORT_MAX_COLLAPSE_QUEUE, FortSystem, type FortDamageResult } from './FortSystem';
-import { backflip, held, ignoresKeys, startLeap, startLongJump, steerLeap, type Leap } from './Leap';
+import { backflip, climbLeap, held, ignoresKeys, startLeap, startLongJump, steerLeap, type Leap } from './Leap';
 import { GAS_CLOUD_RADIUS, HazardSystem, type HazardStepCallbacks } from './HazardSystem';
 import { scanRadar } from './Radar';
 import { ballNames, pickQuip, resolveNation } from './Roster';
-import { attachRope, findRopeHold, stepRope } from '../physics/RopePhysics';
+import { attachRope, findRopeHold, ledgeAbove, stepRope } from '../physics/RopePhysics';
 import { holdOnPlane, planarDir, snapYawToPlane } from './StripPlane';
 import {
   AIM_PITCH_MAX,
@@ -3524,7 +3524,15 @@ export class MatchEngine implements MatchView {
 
     tool.standing = standing;
     if (!standing) tool.swung = true;
-    const still = standing && !held(keys) && Math.hypot(active.vel.x, active.vel.y, active.vel.z) < 0.5;
+    const reel = input.reel ?? 0;
+    const ledge = reel > 0 ? ledgeAbove(this.grid, tool, active.pos) : null;
+    if (ledge) {
+      this.endRope(active);
+      active.grounded = false;
+      this.leap = climbLeap(active, ledge, gravityScale);
+      this.events.push({ type: 'JUMP', pos: { ...active.pos } });
+    }
+    const still = standing && !held(keys) && reel === 0 && Math.hypot(active.vel.x, active.vel.y, active.vel.z) < 0.5;
     tool.restTime = tool.swung && still ? tool.restTime + dt : 0;
     if (tool.restTime >= ROPE_REST_SECONDS) this.endRope(active);
 
@@ -4654,7 +4662,10 @@ export class MatchEngine implements MatchView {
       // Timed from touchdown, so a step down on the way doesn't cut it short.
       if (long.landed) long.skid -= dt;
       if (long.skid <= 0) this.leap = null;
-    } else if (active.grounded) this.leap = null;
+    } else if (active.grounded) {
+      // On a ledge just climbed the leap stays until the swing key is let go: see `ignoresKeys`.
+      if (!(this.leap?.spot && this.leap.ignoreHeld && held(keys))) this.leap = null;
+    }
     // Nothing starts during a skid.
     if (this.leap?.long?.landed) jump = flip = false;
     let long = jump && Boolean(input.longJump);
@@ -4697,6 +4708,8 @@ export class MatchEngine implements MatchView {
 
     // After the step, which has just given an ordinary jump's speed.
     if (longVy !== null && !active.grounded) active.vel.y = longVy;
+    // The hop onto a ledge ends where it lands: against a wall, what is left of its push would fling the ball off.
+    if (this.leap?.spot && active.grounded && active.moveState !== 'knocked') active.vel.x = active.vel.z = 0;
     // After the step, so a take-off and a flip in the same tick don't overwrite each other.
     if (flip && this.leap && !this.leap.long && !active.grounded && active.moveState !== 'knocked') {
       const gravityScale = this.lowGravityActive ? LOW_GRAVITY_SCALE : 1.0;

@@ -20,6 +20,10 @@ export const ROPE_BOUNCE = 0.35;
 export const ROPE_CLEARANCE = 1.5;
 export const ROPE_MIN_LENGTH = 1.5;
 export const ROPE_MAX_PIVOTS = 16;
+/** Climbing on from this close to the anchor takes the ball over the edge above it, */
+const LEDGE_REACH = 3;
+/** if the rock ends no more than this far above the anchor. */
+const LEDGE_RISE = 2.5;
 
 /** Only a hold at least this steep (the sine of 30°) pulls a standing ball off the ground. */
 const PULL_MIN_SINE = 0.5;
@@ -113,15 +117,38 @@ function reelRope(unit: UnitState, rope: RopeLine, reel: number, dt: number): vo
     rope.length = Math.max(shortest, rope.length - pulled);
     rope.pull -= pulled;
   } else if (reel > 0) {
-    rope.length = Math.max(shortest, rope.length - step);
-  } else if (reel < 0) {
+    // Slack comes in at once, or "up" would seem dead until the rope is tight.
+    const tight = Math.max(shortest, Math.min(rope.length, dist(pivot, unit.pos)));
+    rope.length = Math.max(shortest, tight - step);
+    keepSwingSpeed(unit, pivot, rope.length / tight);
+  } else if (reel < 0 && dist(pivot, unit.pos) >= before - TAUT_SLACK) {
+    // Only a tight rope pays out: a loose one would let the ball drop and then jerk it.
     const bent = ropeTotal(rope, unit.pos) - dist(pivot, unit.pos);
     rope.length += Math.min(step, Math.max(0, ROPE_REACH - bent - rope.length));
+    if (rope.length > before) letDown(unit, pivot);
   }
 
   const reeling = rope.length < before - 1e-9;
   if (rope.reeling && !reeling) stopReelSpeed(unit, pivot);
   rope.reeling = reeling;
+}
+
+/** Going down is as steady as going up: the ball keeps up with the rope instead of falling after it. */
+function letDown(unit: UnitState, pivot: Vec3): void {
+  const to = sub(pivot, unit.pos);
+  if (to.y <= 0) return;
+  const length = Math.hypot(to.x, to.y, to.z);
+  const away = -(unit.vel.x * to.x + unit.vel.y * to.y + unit.vel.z * to.z) / length;
+  const add = Math.max(0, ROPE_REEL_SPEED - away) / length;
+  for (const axis of AXES) unit.vel[axis] -= to[axis] * add;
+}
+
+/** A shorter rope would swing the ball faster and faster: climbing takes that extra speed off again. */
+function keepSwingSpeed(unit: UnitState, pivot: Vec3, shortened: number): void {
+  const to = sub(pivot, unit.pos);
+  const square = to.x * to.x + to.y * to.y + to.z * to.z || 1;
+  const along = (unit.vel.x * to.x + unit.vel.y * to.y + unit.vel.z * to.z) / square;
+  for (const axis of AXES) unit.vel[axis] = to[axis] * along + (unit.vel[axis] - to[axis] * along) * shortened;
 }
 
 /** When a reel stops, the speed it gave the ball towards the pivot goes with it: that wasn't the swing. */
@@ -143,6 +170,7 @@ function hang(
   push: { x: number; z: number },
   dt: number,
   gravityScale: number,
+  climbing: boolean,
 ): void {
   const { pos, vel } = unit;
   const pivot = rope.pivots[rope.pivots.length - 1];
@@ -170,14 +198,15 @@ function hang(
     for (const axis of AXES) vel[axis] *= ROPE_MAX_SPEED / speed;
   }
 
-  if (moveBall(grid, pos, vel, sub(next, pos), dt)) rope.length = Math.max(rope.length, dist(pos, pivot));
+  if (moveBall(grid, pos, vel, sub(next, pos), dt, climbing)) rope.length = Math.max(rope.length, dist(pos, pivot));
 }
 
 /**
  * Moves the ball by `move` (no further than top speed allows) in short sub-steps, one axis at a time.
- * A blocked axis stops and bounces its velocity. Returns whether anything was hit.
+ * A blocked axis stops and bounces its velocity; a climbing ball slides out from under an edge instead.
+ * Returns whether anything was hit.
  */
-function moveBall(grid: VoxelGrid, pos: Vec3, vel: Vec3, move: Vec3, dt: number): boolean {
+function moveBall(grid: VoxelGrid, pos: Vec3, vel: Vec3, move: Vec3, dt: number, climbing: boolean): boolean {
   let length = Math.hypot(move.x, move.y, move.z);
   const longest = ROPE_MAX_SPEED * dt;
   if (length > longest) {
@@ -193,12 +222,55 @@ function moveBall(grid: VoxelGrid, pos: Vec3, vel: Vec3, move: Vec3, dt: number)
       pos[axis] += move[axis] / steps;
       if (!ballOverlaps(grid, pos.x, pos.y, pos.z)) continue;
       pos[axis] = from;
-      move[axis] = 0;
-      vel[axis] *= -ROPE_BOUNCE;
       hit = true;
+      if (climbing && axis === 'y' && move.y > 0 && slideOut(grid, pos, move.y / steps)) continue;
+      move[axis] = 0;
+      vel[axis] *= climbing ? 0 : -ROPE_BOUNCE;
     }
   }
   return hit;
+}
+
+/** Moves a ball whose way up is blocked by an edge sideways, `step` at most. False if no edge is near enough. */
+function slideOut(grid: VoxelGrid, pos: Vec3, step: number): boolean {
+  for (let away = 0.1; away <= UNIT_COLLISION_RADIUS + 0.1; away += 0.1) {
+    for (const [dx, dz] of sideways(grid)) {
+      if (ballOverlaps(grid, pos.x + dx * away, pos.y + step, pos.z + dz * away)) continue;
+      const slide = Math.min(step, away);
+      if (ballOverlaps(grid, pos.x + dx * slide, pos.y, pos.z + dz * slide)) continue;
+      pos.x += dx * slide;
+      pos.z += dz * slide;
+      return true;
+    }
+  }
+  return false;
+}
+
+const sideways = (grid: VoxelGrid): readonly (readonly [number, number])[] =>
+  grid.strip ? [[1, 0], [-1, 0]] : [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+/** How far in from the edge the ball gets off, best first; the last one is for ledges one block wide. */
+const LEDGE_SPOTS = [UNIT_COLLISION_RADIUS, 0.5, 0.15];
+
+/** Where a ball that has climbed right up to the anchor can get onto the rock: a spot to stand on above it. */
+export function ledgeAbove(grid: VoxelGrid, rope: RopeLine, ball: Vec3): Vec3 | null {
+  const anchor = rope.pivots[0];
+  if (rope.pivots.length > 1 || dist(anchor, ball) > LEDGE_REACH) return null;
+  const free = (x: number, y: number, z: number): boolean => !ballOverlaps(grid, x, y, z);
+  for (const inward of LEDGE_SPOTS) {
+    for (const [dx, dz] of sideways(grid)) {
+      const rim = { x: anchor.x + dx * 2 * SURFACE_GAP, z: anchor.z + dz * 2 * SURFACE_GAP };
+      let top = Math.floor(anchor.y - 2 * SURFACE_GAP);
+      if (!grid.isSolid(rim.x, top, rim.z)) continue;
+      while (grid.isSolid(rim.x, top, rim.z)) top++;
+      if (top - anchor.y > LEDGE_RISE) continue;
+      const spot = { x: anchor.x + dx * inward, y: top + UNIT_COLLISION_RADIUS, z: anchor.z + dz * inward };
+      let clear = free(spot.x, spot.y, spot.z) && free((ball.x + spot.x) / 2, spot.y, (ball.z + spot.z) / 2);
+      for (let y = ball.y; clear && y < spot.y; y += 0.5) clear = free(ball.x, y, ball.z);
+      if (clear) return spot;
+    }
+  }
+  return null;
 }
 
 /**
@@ -289,7 +361,7 @@ export function stepRope(
       vel.z = 0;
     }
   } else {
-    hang(grid, unit, rope, push, dt, gravityScale);
+    hang(grid, unit, rope, push, dt, gravityScale, reel > 0);
   }
 
   if (!lineIsClear(grid, pivot, pos)) {

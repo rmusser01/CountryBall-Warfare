@@ -16,7 +16,7 @@ const CLUSTERS: ReadonlyArray<[string, ReadonlyArray<[string, string, string?]>]
 
 const BUTTON_FOR: Record<string, string> = {
   F: 'Fire', R: 'Flip', G: 'Fuse', X: 'Drop', Space: 'Jump',
-  'A/D': '◀▶', 'W/S': '▲▼', '↑/↓': '▲▼',
+  'A/D': '◀▶', 'W/S': '▲▼', '↑/↓': '▲▼', 'Q/E': '▲▼',
   WASD: '◀▶▲▼', 'WASD/Arrows': '◀▶▲▼', 'A D / I J K L': '◀▶▲▼', 'WASD / I J K L': '◀▶▲▼',
 };
 

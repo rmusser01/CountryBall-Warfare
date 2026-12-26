@@ -26,7 +26,7 @@ describe('spendDirectionKeys', () => {
   });
 
   it('when the rope lets go in 3D, the arrows that look and aim stay live', () => {
-    const held = new Set(['ArrowLeft', 'ArrowRight', 'KeyW', 'ArrowUp']);
+    const held = new Set(['ArrowLeft', 'ArrowRight', 'KeyW', 'ArrowUp', 'KeyQ']);
     spendDirectionKeys(held, new Set(), releaseSpentKeys(false));
     expect([...held].sort()).toEqual(['ArrowLeft', 'ArrowRight', 'KeyW']);
   });

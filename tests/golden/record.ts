@@ -1,5 +1,7 @@
-/** Plays a seeded match headless and hashes everything that happened in it. */
+/** Plays a seeded match headless and hashes everything that happened in it; also what the CPU considers. */
 import { createHash } from 'node:crypto';
+import { CpuPlanner, type CpuCommand } from '../../src/sim/ai/CpuPlanner';
+import { cpuViewOf } from '../../src/sim/ai/CpuView';
 import { LocalMatchSession } from '../../src/net/MatchSession';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import { isSubmerged, swims } from '../../src/sim/physics/Shoes';
@@ -213,4 +215,71 @@ export function recordWeapon(id: WeaponId): { hash: string; fired: boolean; shot
   if (after.some((v, i) => v !== ground[i])) seen.DUG = 1;
   hash.update(after);
   return { hash: hash.digest('hex'), fired, shots: engine.stats.shotsFired, seen };
+}
+
+/** Every field, keys sorted; JSON would write -Infinity and NaN as null and drop the sign of -0. */
+function stable(value: unknown): string {
+  return JSON.stringify(value, (_key, v) => {
+    if (typeof v === 'number') return Object.is(v, -0) ? '-0' : Number.isFinite(v) ? v : String(v);
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return v;
+    return Object.fromEntries(Object.keys(v).sort().map((k) => [k, (v as Record<string, unknown>)[k]]));
+  });
+}
+
+export interface Considered {
+  weaponId: WeaponId;
+  targetUnitId: string;
+}
+
+/** What the planner keeps to itself and the recording reads: the one place to change when it moves. */
+interface PlannerInsides {
+  candidateQueue: Considered[];
+  evaluateCandidate(view: MatchEngine, active: UnitState, cand: Considered): number;
+  topTargets: { unit: UnitState; priority: number }[];
+  topBuildings: { building: { id: string }; aimPoint: Vec3; priority: number; bonus: number }[];
+  chosenPlan: { weaponId: WeaponId; skip: boolean; teleportTo?: Vec3 } | null;
+  moveTarget: Vec3 | null;
+}
+
+/** The planner thinks for at most 20 ticks, after one for a Forts action. */
+const THINK_TICKS = 25;
+
+/**
+ * Starts the computer player on this turn and hashes what it considers: its targets, every
+ * candidate in order, each one's score (also those it would run out of time for), then the
+ * commands it gives while thinking and the plan it settles on.
+ */
+export function recordThinking(engine: MatchEngine, planner = new CpuPlanner()) {
+  const state = () => {
+    const { phase, units, teams, mines, crates, projectiles, wind } = engine;
+    return stable([phase, units, teams, mines, crates, projectiles, wind]);
+  };
+  const before = state();
+  const ground = engine.grid.rawData().slice();
+  const insides = planner as unknown as PlannerInsides;
+
+  planner.resetForTurn(engine);
+  const view = cpuViewOf(engine, engine.activeTeamIndex);
+  const active = view.getActiveUnit()!;
+  const queue = [...insides.candidateQueue];
+  const scores = queue.map((c) => insides.evaluateCandidate(view, active, c));
+  const targets = insides.topTargets.map((t) => [t.unit.id, t.priority]);
+  const buildings = insides.topBuildings.map((b) => [b.building.id, b.aimPoint, b.priority, b.bonus]);
+
+  const commands: CpuCommand[] = [];
+  do commands.push(planner.tick(engine));
+  while (planner.isThinking() && commands.length < THINK_TICKS);
+  const plan = insides.chosenPlan;
+
+  return {
+    hash: createHash('sha256')
+      .update(stable([targets, buildings, queue, scores, commands, plan, insides.moveTarget]))
+      .digest('hex'),
+    queue,
+    scores,
+    commands,
+    plan,
+    moveTarget: insides.moveTarget,
+    untouched: state() === before && engine.grid.rawData().every((v, i) => v === ground[i]),
+  };
 }

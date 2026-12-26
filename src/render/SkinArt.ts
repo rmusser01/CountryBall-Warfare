@@ -36,27 +36,28 @@ function wash(ctx: Ctx, w: number, h: number, mode: GlobalCompositeOperation, co
 
 const PAINTERS: Record<Exclude<SkinId, 'classic'>, (ctx: Ctx, w: number, h: number) => void> = {
   camo(ctx, w, h) {
+    // One blotch per grid cell, nudged off centre, so the flag shows through evenly.
     const next = rng(7);
-    const colors = ['rgba(62,82,38,0.8)', 'rgba(112,94,52,0.75)', 'rgba(32,38,24,0.75)'];
-    for (let i = 0; i < 26; i++) {
-      const x = next() * w;
-      const y = next() * h;
-      const r = (0.035 + next() * 0.045) * w;
+    const colors = ['rgba(70,92,40,0.72)', 'rgba(128,108,60,0.68)', 'rgba(34,42,24,0.68)'];
+    for (let i = 0; i < 24; i++) {
+      const x = (((i % 6) + 0.2 + next() * 0.6 + (Math.floor(i / 6) % 2) * 0.5) / 6) * w;
+      const y = ((Math.floor(i / 6) + 0.2 + next() * 0.6) / 4) * h;
+      const r = (0.027 + next() * 0.022) * w;
       for (let j = 0; j < 3; j++) {
-        dot(ctx, x + (next() - 0.5) * r * 2, y + (next() - 0.5) * r, r * (0.5 + next() * 0.5), colors[i % 3]);
+        dot(ctx, x + (next() - 0.5) * r * 2.4, y + (next() - 0.5) * r, r * (0.55 + next() * 0.45), colors[i % 3]);
       }
     }
   },
   warpaint(ctx, w, h) {
     // Two cheek stripes under the eyes, with the same pair round the back.
     for (const cx of [0.5, 0]) {
-      for (const [y, color] of [[0.6, '#c1121f'], [0.69, '#141414']] as const) {
+      for (const [y, color] of [[0.6, '#c1121f'], [0.72, '#141414']] as const) {
         for (const at of cx === 0 ? [0, 1] : [cx]) {
           poly(ctx, color, [
             [(at - 0.17) * w, (y - 0.03) * h],
             [(at + 0.17) * w, (y + 0.02) * h],
-            [(at + 0.17) * w, (y + 0.075) * h],
-            [(at - 0.17) * w, (y + 0.025) * h],
+            [(at + 0.17) * w, (y + 0.1) * h],
+            [(at - 0.17) * w, (y + 0.045) * h],
           ]);
         }
       }
@@ -86,7 +87,7 @@ const PAINTERS: Record<Exclude<SkinId, 'classic'>, (ctx: Ctx, w: number, h: numb
     }
   },
   midnight(ctx, w, h) {
-    wash(ctx, w, h, 'multiply', '#32429c');
+    wash(ctx, w, h, 'multiply', '#5b6fd0');
     ctx.globalCompositeOperation = 'source-over';
     const next = rng(41);
     for (let i = 0; i < 46; i++) dot(ctx, next() * w, next() * h, (0.003 + next() * 0.007) * w, i % 5 === 0 ? '#ffe9a8' : '#ffffff');
@@ -95,6 +96,7 @@ const PAINTERS: Record<Exclude<SkinId, 'classic'>, (ctx: Ctx, w: number, h: numb
     // 'color' turns the flag's colours gold; 'multiply' then gilds its white parts too.
     wash(ctx, w, h, 'color', '#d4a017');
     wash(ctx, w, h, 'multiply', '#ffd766');
+    wash(ctx, w, h, 'screen', '#7a5c00'); // lifts black and dark colours out of mud
     ctx.globalCompositeOperation = 'source-over';
     for (const [x, width] of [[0.2, 0.07], [0.32, 0.025], [0.72, 0.05]]) {
       poly(ctx, 'rgba(255,250,215,0.5)', [

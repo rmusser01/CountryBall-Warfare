@@ -61,4 +61,8 @@ export type EngineCore = Pick<
   | 'enterTurnEnd'
   | 'bridgeUsedThisTurn'
   | 'selectPostFreeActionWeapon'
+  | 'prevFireHeld'
+  | 'torchCutting'
+  | 'mineRetreatSeconds'
+  | 'turnTimer'
 >;

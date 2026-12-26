@@ -25,7 +25,7 @@ import { bounceSpeed, landsOn, nextBounce, POGO_STEER_RATE, STOMP_LIFT, stompDam
 import { climbLeap, held, type Leap } from './Leap';
 import { HazardSystem, type HazardStepCallbacks } from './HazardSystem';
 import { scanRadar } from './Radar';
-import { drowns, isShoes, isSubmerged, shoeTurns } from '../physics/Shoes';
+import { isShoes, isSubmerged, shoeTurns } from '../physics/Shoes';
 import { ballNames, pickQuip, resolveNation } from './Roster';
 import { attachRope, findRopeHold, ledgeAbove, stepRope } from '../physics/RopePhysics';
 import { snapYawToPlane, STRIP_SEA_MARGIN } from '../voxel/StripPlane';
@@ -119,6 +119,7 @@ import {
   placeSteelBridge,
   validateTeleportTarget,
 } from './engine/Strikes';
+import { BLOWTORCH_CARVE_STEP, BLOWTORCH_DURATION, DRILL_CARVE_STEP, DRILL_DURATION, stepBlowtorch, stepDrill } from './engine/DigTools';
 import { dropDynamite, dropMine, performBattleAxe, performPoke, performUppercut, swingBat } from './engine/Melee';
 import { SMG_SHOT_COUNT, fireShotgun, fireSniper, stepSmg } from './engine/Guns';
 import { clamp, wrapAngle, scale3, normalize3, getAimDirection, distance3 } from '../core/math';
@@ -137,21 +138,6 @@ const MAX_CRATES = 4;
 const RESOLVING_SAFETY_TIMEOUT = 15.0;
 const SUDDEN_DEATH_WATER_STEP = 2.5;
 const MAX_WIND_STRENGTH = 10.0;
-
-const BLOWTORCH_DURATION = 2.6;
-const BLOWTORCH_SPEED = 6.5;
-const BLOWTORCH_RADIUS = 2.0;
-const BLOWTORCH_CARVE_STEP = 0.75;
-const BLOWTORCH_BURN_RANGE = 3.0;
-const BLOWTORCH_BURN_COOLDOWN = 0.55;
-const BLOWTORCH_NOZZLE_OFFSET = 1.15;
-const BLOWTORCH_TURN_RATE = 1.8;
-
-const DRILL_DURATION = 2.6;
-const DRILL_SPEED = 5.5;
-const DRILL_RADIUS = 2.2;
-const DRILL_CARVE_STEP = 0.75;
-const FORT_DIG_TOOL_VOXEL_DAMAGE = 6;
 
 const JETPACK_MAX_FUEL = 4.5;
 const JETPACK_THRUST_ACCEL = 48; // offsets GRAVITY=32 for crisp +16 upward climb
@@ -329,7 +315,7 @@ export class MatchEngine implements MatchView {
   readonly fortSystem: FortSystem | null = null; // engine/*
   private readonly sand: FallingSand;
   private nextEntitySeq = 1;
-  private prevFireHeld = false;
+  prevFireHeld = false; // engine/*
   private chargeSuppressed = false;
   private prevJump = false;
   /** Set on letting go of the rope: that Space press doesn't also hop or flip. */
@@ -345,7 +331,7 @@ export class MatchEngine implements MatchView {
   private turnSkippedThisTurn = false;
   private retreatTaken = false;
   /** The torch drives the ball only while its flame is cutting; otherwise the ball walks and falls. */
-  private torchCutting = false;
+  torchCutting = false; // engine/*
   /** The turn's ball has moved, jumped, fired or used gear, so the team can no longer pick another. */
   unitCommitted = false; // engine/*
   private shotsAtTurnStart = 0;
@@ -1164,7 +1150,7 @@ export class MatchEngine implements MatchView {
   }
 
   /** A mine tripped mid-attack still owes the attack's window; tripped before one, it is just the fuse. */
-  private mineRetreatSeconds(attacking: boolean): number {
+  mineRetreatSeconds(attacking: boolean): number { // engine/*
     if (!attacking || !this.config.retreatSeconds) return MINE_FUSE_TIME;
     return Math.max(MINE_FUSE_TIME, this.attackRetreatSeconds());
   }
@@ -2369,10 +2355,10 @@ export class MatchEngine implements MatchView {
 
     switch (tool.kind) {
       case 'blowtorch':
-        this.stepBlowtorch(active, tool, input, dt);
+        stepBlowtorch(this, active, tool, input, dt);
         break;
       case 'drill':
-        this.stepDrill(active, tool, input, dt);
+        stepDrill(this, active, tool, input, dt);
         break;
       case 'jetpack':
         this.stepJetpack(active, tool, input, dt);
@@ -2505,284 +2491,6 @@ export class MatchEngine implements MatchView {
     if (this.critters.getCritterById(tool.critterId) === null || activeDamagedAfterControl) {
       this.activeTool = null;
       this.enterResolving();
-    }
-  }
-
-  private stepBlowtorch(
-    active: UnitState,
-    tool: Extract<ActiveToolState, { kind: 'blowtorch' }>,
-    input: PlayerInput,
-    dt: number,
-  ): void {
-    // Early stop on second edge-triggered fire press
-    if (input.fireHeld && !this.prevFireHeld) {
-      this.activeTool = null;
-      this.enterRetreat(this.attackRetreatSeconds());
-      return;
-    }
-
-    // Steer yaw via aimDeltaYaw + lateral input projected onto aimYaw's right vector (-cos(yaw), sin(yaw)); clamp pitch to the torch's own limits
-    const rightDot =
-      -Math.cos(active.aimYaw) * input.moveX + Math.sin(active.aimYaw) * input.moveZ;
-    const steerYaw = input.aimDeltaYaw - rightDot * BLOWTORCH_TURN_RATE * dt;
-    if (this.grid.strip) {
-      // Side View: A/D turns the torch round to tunnel that way.
-      if (input.moveX !== 0) {
-        active.yaw = active.aimYaw = snapYawToPlane(input.moveX * (Math.PI / 2));
-      }
-    } else if (steerYaw !== 0) {
-      active.aimYaw = wrapAngle(active.aimYaw + steerYaw);
-      active.yaw = active.aimYaw;
-    }
-    active.aimPitch = clamp(
-      active.aimPitch + input.aimDeltaPitch,
-      BLOWTORCH_PITCH_MIN,
-      BLOWTORCH_PITCH_MAX,
-    );
-
-    const dir = getAimDirection(active.aimYaw, active.aimPitch);
-    const stepDist = BLOWTORCH_SPEED * dt;
-
-    // While cutting, drive along the carved centerline (overriding gravity so uphill tunnels climb smoothly)
-    if (this.torchCutting) {
-      active.pos.x = clamp(active.pos.x + dir.x * stepDist, 2, this.grid.sizeX - 3);
-      active.pos.y = clamp(
-        active.pos.y + dir.y * stepDist,
-        1 + UNIT_COLLISION_RADIUS,
-        this.grid.sizeY - 2,
-      );
-      active.pos.z = clamp(active.pos.z + dir.z * stepDist, 2, this.grid.sizeZ - 3);
-      active.vel = { x: 0, y: 0, z: 0 };
-      active.fallStartY = active.pos.y;
-      active.grounded = true;
-      active.settled = false;
-      active.sleepTimer = 0;
-    }
-
-    const activeHpBefore = effectiveHp(active);
-
-    // Carve R=2.0 every 0.75 voxels ahead of the nozzle
-    tool.distSinceCarve += stepDist;
-    while (tool.distSinceCarve >= BLOWTORCH_CARVE_STEP) {
-      tool.distSinceCarve -= BLOWTORCH_CARVE_STEP;
-      const nozzleCenter: Vec3 = {
-        x: active.pos.x + dir.x * BLOWTORCH_NOZZLE_OFFSET,
-        y: active.pos.y + dir.y * BLOWTORCH_NOZZLE_OFFSET,
-        z: active.pos.z + dir.z * BLOWTORCH_NOZZLE_OFFSET,
-      };
-      const { carvedCount } = this.grid.carveCrater(nozzleCenter, BLOWTORCH_RADIUS, undefined, true);
-
-      if (this.fortSystem && carvedCount > 0) {
-        const dmg = Math.max(1, Math.round(FORT_DIG_TOOL_VOXEL_DAMAGE * this.damageMultiplier));
-        const fortRes = this.fortSystem.onVoxelDamage(nozzleCenter, dmg, 'blowtorch', this.grid);
-        processFortDamageResult(this, fortRes, active.teamIndex);
-        if (!active.alive || effectiveHp(active) < activeHpBefore) {
-          this.activeUnitDamagedThisTurn = true;
-          this.activeTool = null;
-          this.enterResolving();
-          return;
-        }
-      }
-
-      // Nothing to bite: stop driving and let the ball walk and fall with the flame still lit
-      if (carvedCount === 0 && this.torchCutting) {
-        active.vel = { x: dir.x * BLOWTORCH_SPEED, y: 0, z: dir.z * BLOWTORCH_SPEED };
-        active.fallStartY = active.pos.y;
-      }
-      // A falling ball cannot catch itself on the flame: it takes hold again only once landed
-      this.torchCutting = carvedCount > 0 && (this.torchCutting || active.grounded);
-    }
-
-    // Offensive roast on nearby units with per-unit cooldown
-    for (const id of Object.keys(tool.burnCooldowns)) {
-      tool.burnCooldowns[id] = Math.max(0, tool.burnCooldowns[id] - dt);
-    }
-    for (const target of this.units) {
-      if (!target.alive || target.id === active.id) continue;
-      const dx = target.pos.x - active.pos.x;
-      const dy = target.pos.y - active.pos.y;
-      const dz = target.pos.z - active.pos.z;
-      const dist = Math.hypot(dx, dy, dz);
-      if (dist > BLOWTORCH_BURN_RANGE) continue;
-
-      if (dist > 1e-6) {
-        const dot = (dx * dir.x + dy * dir.y + dz * dir.z) / dist;
-        if (dot <= 0.35) continue;
-      }
-      if ((tool.burnCooldowns[target.id] ?? 0) > 0) continue;
-
-      applyDirectDamage(this, target, WEAPONS.blowtorch.maxDamage, active.teamIndex, 'blowtorch');
-      if (!target.frozen) {
-        const pushDir = normalize3({ x: dir.x, y: dir.y + 0.35, z: dir.z });
-        applyKnockback(target, scale3(pushDir, WEAPONS.blowtorch.knockbackStrength));
-      }
-      tool.burnCooldowns[target.id] = BLOWTORCH_BURN_COOLDOWN;
-    }
-
-    this.events.push({
-      type: 'TOOL_TICK',
-      tool: 'blowtorch',
-      unitId: active.id,
-      pos: { ...active.pos },
-      dir: { ...dir },
-      active: true,
-    });
-
-    if (this.torchCutting) {
-      stepAllUnits(this, { x: 0, z: 0 }, false, dt, true);
-    } else {
-      stepAllUnits(this, { x: dir.x, z: dir.z }, false, dt);
-    }
-    stepCrates(this, dt);
-    checkCratePickups(this);
-    const mineTriggered = stepMines(this, dt, true);
-
-    if (active.alive && drowns(active, this.waterLevel)) {
-      this.activeTool = null;
-      drownUnit(this, active);
-      this.enterResolving();
-      return;
-    }
-
-    if (effectiveHp(active) < activeHpBefore || !active.alive) {
-      this.activeUnitDamagedThisTurn = true;
-      this.activeTool = null;
-      this.enterResolving();
-      return;
-    }
-
-    if (mineTriggered) {
-      this.activeTool = null;
-      this.enterRetreat(this.mineRetreatSeconds(true));
-      return;
-    }
-
-    tool.timeLeft = Math.max(0, tool.timeLeft - dt);
-    if (tool.timeLeft <= 0) {
-      this.activeTool = null;
-      this.enterRetreat(this.attackRetreatSeconds());
-      return;
-    }
-
-    if (this.turnTimer <= 0) {
-      this.activeTool = null;
-      // A ball burning out in the open may be falling: the next turn waits for the landing.
-      if (this.config.retreatSeconds || !active.grounded) this.enterResolving();
-      else this.enterTurnEnd();
-    }
-  }
-
-  private stepDrill(
-    active: UnitState,
-    tool: Extract<ActiveToolState, { kind: 'drill' }>,
-    input: PlayerInput,
-    dt: number,
-  ): void {
-    // Early stop on second edge-triggered fire press
-    if (input.fireHeld && !this.prevFireHeld) {
-      this.activeTool = null;
-      this.enterRetreat(this.attackRetreatSeconds());
-      return;
-    }
-
-    const stepDist = DRILL_SPEED * dt;
-    active.pos.y -= stepDist;
-    active.vel = { x: 0, y: 0, z: 0 };
-    active.fallStartY = active.pos.y;
-    active.grounded = true;
-    active.settled = false;
-    active.sleepTimer = 0;
-
-    // Safety auto-stop at bedrock or water buffer
-    const minSafeY = Math.max(1 + UNIT_COLLISION_RADIUS, this.waterLevel + 1.5);
-    if (active.pos.y <= minSafeY) {
-      active.pos.y = minSafeY;
-      active.fallStartY = active.pos.y;
-      this.activeTool = null;
-      this.enterRetreat(this.attackRetreatSeconds());
-      return;
-    }
-
-    const activeHpBefore = effectiveHp(active);
-
-    tool.distSinceCarve += stepDist;
-    while (tool.distSinceCarve >= DRILL_CARVE_STEP) {
-      tool.distSinceCarve -= DRILL_CARVE_STEP;
-      const keepFloorY = Math.ceil(this.waterLevel - 2.1);
-      const minCarveCenterY = keepFloorY + 0.5 + DRILL_RADIUS + 0.05;
-      const carveCenter: Vec3 = {
-        x: active.pos.x,
-        y: Math.max(active.pos.y - 0.6, minCarveCenterY),
-        z: active.pos.z,
-      };
-      const { carvedCount } = this.grid.carveCrater(carveCenter, DRILL_RADIUS, undefined, true);
-
-      if (this.fortSystem && carvedCount > 0) {
-        const dmg = Math.max(1, Math.round(FORT_DIG_TOOL_VOXEL_DAMAGE * this.damageMultiplier));
-        const fortRes = this.fortSystem.onVoxelDamage(carveCenter, dmg, 'drill', this.grid);
-        processFortDamageResult(this, fortRes, active.teamIndex);
-        if (!active.alive || effectiveHp(active) < activeHpBefore) {
-          this.activeUnitDamagedThisTurn = true;
-          this.activeTool = null;
-          this.enterResolving();
-          return;
-        }
-      }
-
-      // Open-air arch breakout check
-      if (carvedCount === 0) {
-        const footY = active.pos.y - UNIT_COLLISION_RADIUS;
-        const solidBelow1 = this.grid.isSolid(active.pos.x, footY - 0.6, active.pos.z);
-        const solidBelow2 = this.grid.isSolid(active.pos.x, footY - 1.5, active.pos.z);
-        if (!solidBelow1 && !solidBelow2) {
-          this.activeTool = null;
-          active.grounded = false;
-          active.settled = false;
-          active.fallStartY = active.pos.y;
-          this.enterResolving();
-          return;
-        }
-      }
-    }
-
-    this.events.push({
-      type: 'TOOL_TICK',
-      tool: 'drill',
-      unitId: active.id,
-      pos: { ...active.pos },
-      dir: { x: 0, y: -1, z: 0 },
-      active: true,
-    });
-
-    stepAllUnits(this, { x: 0, z: 0 }, false, dt, true);
-    stepCrates(this, dt);
-    checkCratePickups(this);
-    const mineTriggered = stepMines(this, dt, true);
-
-    if (effectiveHp(active) < activeHpBefore || !active.alive) {
-      this.activeUnitDamagedThisTurn = true;
-      this.activeTool = null;
-      this.enterResolving();
-      return;
-    }
-
-    if (mineTriggered) {
-      this.activeTool = null;
-      this.enterRetreat(this.mineRetreatSeconds(true));
-      return;
-    }
-
-    tool.timeLeft = Math.max(0, tool.timeLeft - dt);
-    if (tool.timeLeft <= 0) {
-      this.activeTool = null;
-      this.enterRetreat(this.attackRetreatSeconds());
-      return;
-    }
-
-    if (this.turnTimer <= 0) {
-      this.activeTool = null;
-      if (this.config.retreatSeconds) this.enterResolving();
-      else this.enterTurnEnd();
     }
   }
 

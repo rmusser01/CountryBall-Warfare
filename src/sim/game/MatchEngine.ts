@@ -17,7 +17,6 @@ import { findSpawnPoints, inlandSpotTiers, standingSpots } from '../voxel/SpawnV
 import { GUN_LADDER, gunAmmo, scoreTurn } from './GunGame';
 import { generateStrip, resolveStripStyle } from '../voxel/StripGenerator';
 import { VoxelGrid } from '../voxel/VoxelGrid';
-import { stampBridgeVoxels, validateBridgePlacement } from './BridgeBuilder';
 import { CritterSystem, type CritterStepCallbacks } from './CritterSystem';
 import { DisasterSystem, type DisasterCallbacks } from './DisasterSystem';
 import { DEFAULT_FOG_VISION_RADIUS, FogOfWar } from './FogOfWar';
@@ -52,7 +51,6 @@ import {
   type CrateState,
   type CritterState,
   type CustomSpawnPin,
-  type DisasterKind,
   type DisasterState,
   type FireEmberState,
   type FortSlotDef,
@@ -111,6 +109,16 @@ import {
   releaseChargedWeapon,
   stepProjectiles,
 } from './engine/Projectiles';
+import {
+  executeTeleport,
+  fireAirstrike,
+  fireFalloutSurge,
+  fireNapalmStrike,
+  fireSuperStrike,
+  launchDisaster,
+  placeSteelBridge,
+  validateTeleportTarget,
+} from './engine/Strikes';
 import { dropDynamite, dropMine, performBattleAxe, performPoke, performUppercut, swingBat } from './engine/Melee';
 import { SMG_SHOT_COUNT, fireShotgun, fireSniper, stepSmg } from './engine/Guns';
 import { clamp, wrapAngle, scale3, normalize3, getAimDirection, distance3 } from '../core/math';
@@ -126,9 +134,6 @@ export const CHARGE_DURATION = 1.1;
 export const CHARGE_REPORT_WINDOW_SECONDS = 0.08;
 const CRATE_DROP_TIMEOUT = 2.5;
 const MAX_CRATES = 4;
-const AIRSTRIKE_BOMB_COUNT = 5;
-const AIRSTRIKE_SPACING = 3.8;
-const AIRSTRIKE_DROP_SPEED = -6;
 const RESOLVING_SAFETY_TIMEOUT = 15.0;
 const SUDDEN_DEATH_WATER_STEP = 2.5;
 const MAX_WIND_STRENGTH = 10.0;
@@ -157,10 +162,6 @@ const PARACHUTE_MAX_FALL_SPEED = 2.5;
 const PARACHUTE_STEER_SPEED = 5.5;
 const PARACHUTE_WIND_FACTOR = 0.45;
 const PARACHUTE_AUTO_DEPLOY_VY = -2.5;
-
-const NUKE_RADIATION_DAMAGE = 5;
-const NUKE_WATER_RISE = 3.5;
-const MAX_WATER_LEVEL_RATIO = 0.6;
 
 /**
  * Authoritative pure-TypeScript match simulation engine.
@@ -282,7 +283,7 @@ export class MatchEngine implements MatchView {
       });
     },
   };
-  private readonly disasters = new DisasterSystem();
+  readonly disasters = new DisasterSystem(); // engine/*
   private readonly disasterCallbacks: DisasterCallbacks = {
     explode: (pos, radius, maxDamage, knockback, ownerTeamIndex, source, remainingDamage) => {
       triggerExplosion(this, pos, radius, maxDamage, knockback, ownerTeamIndex, source, remainingDamage);
@@ -346,7 +347,7 @@ export class MatchEngine implements MatchView {
   /** The torch drives the ball only while its flame is cutting; otherwise the ball walks and falls. */
   private torchCutting = false;
   /** The turn's ball has moved, jumped, fired or used gear, so the team can no longer pick another. */
-  private unitCommitted = false;
+  unitCommitted = false; // engine/*
   private shotsAtTurnStart = 0;
   shotLanded = false; // engine/*
   private actingHp = 0;
@@ -623,7 +624,7 @@ export class MatchEngine implements MatchView {
   }
 
   /** Side View: a client target moved onto the centre plane. Off strips it is returned untouched. */
-  private onPlane(v: Vec3): Vec3 {
+  onPlane(v: Vec3): Vec3 { // engine/*
     return this.grid.strip ? { ...v, z: this.grid.planeZ } : v;
   }
 
@@ -1207,7 +1208,7 @@ export class MatchEngine implements MatchView {
     else this.enterTurnEnd();
   }
 
-  private enterTurnEnd(): void {
+  enterTurnEnd(): void { // engine/*
     // Before the poison ticks, so their 1 HP floor is measured from what the hits left.
     settleDamage(this);
     this.phase = 'TURN_END';
@@ -1265,7 +1266,7 @@ export class MatchEngine implements MatchView {
   }
 
   /** Few weapons and no gear work under water: the one place every way to fire asks. */
-  private weaponsBlocked(): boolean {
+  weaponsBlocked(): boolean { // engine/*
     return this.isActiveUnderWater() && !UNDERWATER_WEAPONS.has(this.selectedWeapon);
   }
 
@@ -1313,7 +1314,7 @@ export class MatchEngine implements MatchView {
     else this.selectPostFreeActionWeapon(team);
   }
 
-  private selectPostFreeActionWeapon(team: TeamState): void {
+  selectPostFreeActionWeapon(team: TeamState): void { // engine/*
     if (team.ammo.bazooka > 0) {
       this.selectedWeapon = 'bazooka';
       this.parachuteArmed = false;
@@ -1519,68 +1520,7 @@ export class MatchEngine implements MatchView {
   }
 
   placeSteelBridge(hitPoint: Vec3, yaw: number, shape: BridgeShape): boolean {
-    if (
-      this.phase !== 'ACTING' ||
-      this.selectedWeapon !== 'girder' ||
-      this.activeTool !== null ||
-      this.weaponsBlocked() ||
-      this.bridgeUsedThisTurn
-    ) {
-      return false;
-    }
-    if (
-      !Number.isFinite(hitPoint.x) ||
-      !Number.isFinite(hitPoint.y) ||
-      !Number.isFinite(hitPoint.z) ||
-      !Number.isFinite(yaw)
-    ) {
-      return false;
-    }
-    const active = this.getActiveUnit();
-    const team = this.teams[this.activeTeamIndex];
-    if (!active || !active.alive || !team || team.ammo.girder <= 0) {
-      return false;
-    }
-    if (this.grid.strip) {
-      // Bridge yaw 0 lays the span along +x (BridgeBuilder's frame), so Side View keeps 0 or π.
-      hitPoint = this.onPlane(hitPoint);
-      yaw = Math.cos(yaw) >= 0 ? 0 : Math.PI;
-    }
-
-    const check = validateBridgePlacement(
-      hitPoint,
-      yaw,
-      shape,
-      this.grid,
-      this.waterLevel,
-      this.units,
-      this.fog,
-      active.teamIndex,
-    );
-    if (!check.valid) return false;
-
-    if (Number.isFinite(team.ammo.girder)) {
-      team.ammo.girder--;
-    }
-    const voxelCount = stampBridgeVoxels(this.grid, check.voxels);
-    this.bridgeUsedThisTurn = true;
-    this.unitCommitted = true;
-    this.events.push({
-      type: 'WEAPON_FIRED',
-      unitId: active.id,
-      weaponId: 'girder',
-      pos: { ...active.pos },
-    });
-    this.events.push({
-      type: 'BRIDGE_PLACED',
-      pos: { ...hitPoint },
-      yaw,
-      shape,
-      voxelCount,
-    });
-    this.emitQuip(active, 'fire');
-    this.selectPostFreeActionWeapon(team);
-    return true;
+    return placeSteelBridge(this, hitPoint, yaw, shape);
   }
 
   validateTeleportTarget(
@@ -1588,233 +1528,24 @@ export class MatchEngine implements MatchView {
     hitNormal: Vec3,
     viewerTeam: number | null,
   ): { valid: boolean; landingPos: Vec3 } {
-    const gx = Math.floor(hitPoint.x);
-    const gy = Math.round(hitPoint.y);
-    const gz = Math.floor(this.grid.strip ? this.grid.planeZ : hitPoint.z);
-    const landingPos: Vec3 = {
-      x: gx + 0.5,
-      y: gy + UNIT_COLLISION_RADIUS,
-      z: this.grid.strip ? this.grid.planeZ : gz + 0.5,
-    };
-
-    if (hitNormal.y <= 0.5) return { valid: false, landingPos };
-    if (gx < 2 || gx >= this.grid.sizeX - 2 || gz < 2 || gz >= this.grid.sizeZ - 2) {
-      return { valid: false, landingPos };
-    }
-    if (gy < this.waterLevel + 0.5 || gy + 3 >= this.grid.sizeY) {
-      return { valid: false, landingPos };
-    }
-    if (!this.grid.isSolid(gx, gy - 1, gz)) {
-      return { valid: false, landingPos };
-    }
-    for (let dy = 0; dy < 3; dy++) {
-      if (this.grid.isSolid(gx, gy + dy, gz)) {
-        return { valid: false, landingPos };
-      }
-    }
-    if (this.fog.enabled && !this.fog.isPointExplored(viewerTeam, landingPos)) {
-      return { valid: false, landingPos };
-    }
-
-    return { valid: true, landingPos };
+    return validateTeleportTarget(this, hitPoint, hitNormal, viewerTeam);
   }
 
   executeTeleport(hitPoint: Vec3, hitNormal: Vec3): boolean {
-    if (this.phase !== 'ACTING' || this.selectedWeapon !== 'teleport' || this.activeTool !== null || this.weaponsBlocked()) {
-      return false;
-    }
-    const active = this.getActiveUnit();
-    const team = this.teams[this.activeTeamIndex];
-    if (!active || !active.alive || !team || team.ammo.teleport <= 0) {
-      return false;
-    }
-    const check = this.validateTeleportTarget(hitPoint, hitNormal, active.teamIndex);
-    if (!check.valid) return false;
-
-    if (Number.isFinite(team.ammo.teleport)) {
-      team.ammo.teleport--;
-    }
-
-    const from = { ...active.pos };
-    active.pos = { ...check.landingPos };
-    active.vel = { x: 0, y: 0, z: 0 };
-    active.grounded = true;
-    active.settled = true;
-    active.fallStartY = active.pos.y;
-
-    this.unitCommitted = true;
-    this.events.push({
-      type: 'TELEPORT',
-      unitId: active.id,
-      from,
-      to: { ...active.pos },
-    });
-    this.emitQuip(active, 'fire');
-    this.enterTurnEnd();
-    return true;
+    return executeTeleport(this, hitPoint, hitNormal);
   }
 
   fireAirstrike(target: Vec3, sweepYaw: number): boolean {
-    if (this.phase !== 'ACTING' || this.activeTool !== null || this.weaponsBlocked()) return false;
-    if (this.selectedWeapon !== 'airstrike') return false;
-    if (
-      !Number.isFinite(target.x) ||
-      !Number.isFinite(target.y) ||
-      !Number.isFinite(target.z) ||
-      !Number.isFinite(sweepYaw) ||
-      target.x < 0 ||
-      target.x >= this.grid.sizeX ||
-      target.z < 0 ||
-      target.z >= this.grid.sizeZ
-    ) {
-      return false;
-    }
-
-    const active = this.getActiveUnit();
-    const team = this.teams[this.activeTeamIndex];
-    if (!active || !active.alive || !team || team.ammo.airstrike <= 0) {
-      return false;
-    }
-
-    team.ammo.airstrike--;
-    const def = WEAPONS.airstrike;
-    if (this.grid.strip) sweepYaw = snapYawToPlane(sweepYaw);
-    const sx = Math.sin(sweepYaw);
-    const sz = Math.cos(sweepYaw);
-    const half = (AIRSTRIKE_BOMB_COUNT - 1) * 0.5;
-
-    for (let i = 0; i < AIRSTRIKE_BOMB_COUNT; i++) {
-      const offset = (i - half) * AIRSTRIKE_SPACING;
-      addProjectile(this, {
-        id: this.nextId('air'),
-        weaponId: 'airstrike',
-        ownerId: active.id,
-        pos: {
-          x: target.x + sx * offset,
-          y: this.grid.sizeY + 11,
-          z: target.z + sz * offset,
-        },
-        vel: { x: 0, y: AIRSTRIKE_DROP_SPEED, z: 0 },
-        fuse: DEFAULT_SAFETY_FUSE,
-        age: 0,
-        bounces: false,
-        bounceRestitution: 0,
-        windFactor: def.windFactor,
-        blastRadius: def.blastRadius,
-        maxDamage: def.maxDamage,
-        knockbackStrength: def.knockbackStrength,
-      });
-    }
-
-    this.stats.shotsFired++;
-    this.events.push({
-      type: 'WEAPON_FIRED',
-      unitId: active.id,
-      weaponId: 'airstrike',
-      pos: { ...active.pos },
-    });
-    this.emitQuip(active, 'fire');
-    this.enterResolving();
-    return true;
+    return fireAirstrike(this, target, sweepYaw);
   }
 
   fireNapalmStrike(target: Vec3, sweepYaw: number): boolean {
-    if (this.phase !== 'ACTING' || this.activeTool !== null || this.weaponsBlocked()) return false;
-    if (this.selectedWeapon !== 'napalm_strike') return false;
-    if (
-      !Number.isFinite(target.x) ||
-      !Number.isFinite(target.y) ||
-      !Number.isFinite(target.z) ||
-      !Number.isFinite(sweepYaw) ||
-      target.x < 0 ||
-      target.x >= this.grid.sizeX ||
-      target.z < 0 ||
-      target.z >= this.grid.sizeZ
-    ) {
-      return false;
-    }
-
-    const active = this.getActiveUnit();
-    const team = this.teams[this.activeTeamIndex];
-    if (!active || !active.alive || !team || team.ammo.napalm_strike <= 0) {
-      return false;
-    }
-
-    if (Number.isFinite(team.ammo.napalm_strike)) {
-      team.ammo.napalm_strike--;
-    }
-    const def = WEAPONS.napalm_strike;
-    if (this.grid.strip) sweepYaw = snapYawToPlane(sweepYaw);
-    const sx = Math.sin(sweepYaw);
-    const sz = Math.cos(sweepYaw);
-    const half = (AIRSTRIKE_BOMB_COUNT - 1) * 0.5;
-
-    for (let i = 0; i < AIRSTRIKE_BOMB_COUNT; i++) {
-      const offset = (i - half) * AIRSTRIKE_SPACING;
-      addProjectile(this, {
-        id: this.nextId('napalm'),
-        weaponId: 'napalm_strike',
-        ownerId: active.id,
-        pos: {
-          x: target.x + sx * offset,
-          y: this.grid.sizeY - 2,
-          z: target.z + sz * offset,
-        },
-        vel: { x: 0, y: AIRSTRIKE_DROP_SPEED, z: 0 },
-        fuse: DEFAULT_SAFETY_FUSE,
-        age: 0,
-        bounces: false,
-        bounceRestitution: 0,
-        windFactor: def.windFactor,
-        blastRadius: def.blastRadius,
-        maxDamage: def.maxDamage,
-        knockbackStrength: def.knockbackStrength,
-        isNapalmCanister: true,
-      });
-    }
-
-    this.stats.shotsFired++;
-    this.events.push({
-      type: 'WEAPON_FIRED',
-      unitId: active.id,
-      weaponId: 'napalm_strike',
-      pos: { ...active.pos },
-    });
-    this.emitQuip(active, 'fire');
-    this.enterResolving();
-    return true;
+    return fireNapalmStrike(this, target, sweepYaw);
   }
 
   /** Tabletop-click super strike (Marble Obelisk, Orbital Laser, 500KG Bomb). Unexplored targets are allowed. */
   fireSuperStrike(target: Vec3): boolean {
-    if (this.phase !== 'ACTING' || this.activeTool !== null || this.weaponsBlocked()) return false;
-    const weapon = this.selectedWeapon;
-    if (weapon !== 'obelisk' && weapon !== 'orbital_laser' && weapon !== 'bomb_500kg') return false;
-    if (
-      !Number.isFinite(target.x) ||
-      !Number.isFinite(target.y) ||
-      !Number.isFinite(target.z) ||
-      target.x < 0 ||
-      target.x >= this.grid.sizeX ||
-      target.z < 0 ||
-      target.z >= this.grid.sizeZ ||
-      target.y < 0 ||
-      target.y > this.grid.sizeY + 24
-    ) {
-      return false;
-    }
-
-    const active = this.getActiveUnit();
-    const team = this.teams[this.activeTeamIndex];
-    if (!active || !active.alive || !team || team.ammo[weapon] <= 0) {
-      return false;
-    }
-
-    if (Number.isFinite(team.ammo[weapon])) {
-      team.ammo[weapon]--;
-    }
-    this.launchDisaster(weapon, active, target);
-    return true;
+    return fireSuperStrike(this, target);
   }
 
   raiseWaterLevel(delta: number, cap?: number): void {
@@ -2615,14 +2346,14 @@ export class MatchEngine implements MatchView {
         if (Number.isFinite(team.ammo[weaponId])) {
           team.ammo[weaponId]--;
         }
-        this.launchDisaster(weaponId, active, {
+        launchDisaster(this, weaponId, active, {
           x: this.grid.sizeX / 2,
           y: this.waterLevel,
           z: this.grid.sizeZ / 2,
         });
         break;
       case 'nuke':
-        this.fireFalloutSurge(active, team);
+        fireFalloutSurge(this, active, team);
         break;
       case 'obelisk':
       case 'orbital_laser':
@@ -2630,57 +2361,6 @@ export class MatchEngine implements MatchView {
         // Fired explicitly via fireSuperStrike(target)
         break;
     }
-  }
-
-  private launchDisaster(kind: DisasterKind, active: UnitState, target: Vec3): void {
-    target = this.onPlane(target);
-    this.disasters.start(kind, active, target, this.grid, this.waterLevel, this.rng);
-    this.stats.shotsFired++;
-    this.events.push({
-      type: 'WEAPON_FIRED',
-      unitId: active.id,
-      weaponId: kind,
-      pos: { ...active.pos },
-    });
-    this.events.push({
-      type: 'DISASTER_WARNING',
-      kind,
-      pos: { ...target },
-      ownerTeamIndex: active.teamIndex,
-    });
-    this.emitQuip(active, 'fire');
-    this.enterResolving();
-  }
-
-  /** Fallout Surge: radiation + poison on unfrozen enemies (never lethal), then the ocean rises. */
-  private fireFalloutSurge(active: UnitState, team: TeamState): void {
-    if (Number.isFinite(team.ammo.nuke)) {
-      team.ammo.nuke--;
-    }
-    for (const unit of this.units) {
-      if (!unit.alive || unit.frozen || unit.teamIndex === active.teamIndex) continue;
-      unit.poisoned = true;
-      const radiation = Math.min(NUKE_RADIATION_DAMAGE, Math.max(0, effectiveHp(unit) - 1));
-      applyDirectDamage(this, unit, radiation, active.teamIndex, 'poison');
-    }
-    raiseWaterLevel(this, NUKE_WATER_RISE, this.grid.sizeY * MAX_WATER_LEVEL_RATIO);
-
-    this.stats.shotsFired++;
-    this.events.push({
-      type: 'WEAPON_FIRED',
-      unitId: active.id,
-      weaponId: 'nuke',
-      pos: { ...active.pos },
-    });
-    this.events.push({
-      type: 'NUKE_DETONATED',
-      waterLevel: this.waterLevel,
-      teamIndex: active.teamIndex,
-    });
-    if (active.alive) {
-      this.emitQuip(active, 'fire');
-    }
-    this.enterResolving();
   }
 
   private stepActiveTool(active: UnitState, input: PlayerInput, dt: number): void {

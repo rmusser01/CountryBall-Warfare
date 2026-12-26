@@ -52,4 +52,13 @@ export type EngineCore = Pick<
   | 'attackRetreatSeconds'
   | 'shotgunShotsLeft'
   | 'shotgunPendingSecondShot'
+  | 'phase'
+  | 'weaponsBlocked'
+  | 'getActiveUnit'
+  | 'onPlane'
+  | 'disasters'
+  | 'unitCommitted'
+  | 'enterTurnEnd'
+  | 'bridgeUsedThisTurn'
+  | 'selectPostFreeActionWeapon'
 >;

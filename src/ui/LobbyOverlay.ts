@@ -36,9 +36,10 @@ import {
   type GameMode,
   type MapSizeId,
   type NationShape,
-  type StripStyleChoice,
   INSIDE_MAP_HINT,
+  STRIP_STYLE_GROUPS,
   STRIP_STYLE_LABELS,
+  stripBase,
   type SuperWeaponMode,
   GRAVE_STYLES,
   LOSER_SOUNDS,
@@ -103,7 +104,6 @@ const GAME_MODES: ReadonlyArray<{ id: GameMode; label: string }> = [
   { id: 'side', label: 'Side View' },
 ];
 
-const STRIP_STYLES = Object.keys(STRIP_STYLE_LABELS) as StripStyleChoice[];
 
 const FORT_TEMPLATES: ReadonlyArray<{ id: FortTemplateId; label: string }> = [
   { id: 'twin_citadels', label: 'Twin Citadels' },
@@ -1241,28 +1241,30 @@ export class LobbyOverlay {
     if (isSide) {
       const styleField = document.createElement('div');
       styleField.className = 'setup-field';
-      const styleLabel = document.createElement('span');
-      styleLabel.className = 'setup-label';
-      styleLabel.textContent = 'Strip Style';
-      const styleGroup = document.createElement('div');
-      styleGroup.className = 'pill-group';
-      for (const id of STRIP_STYLES) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'pill-btn';
-        btn.textContent = STRIP_STYLE_LABELS[id];
-        btn.dataset.stripStyle = id;
-        btn.classList.toggle('active', cfg.stripStyle === id);
-        btn.addEventListener('click', (e) => {
-          blurTarget(e);
-          if (cfg.stripStyle === id) return;
-          this.callbacks.onUpdateConfig({ stripStyle: id });
-        });
-        styleGroup.appendChild(btn);
+      for (const { title, ids } of STRIP_STYLE_GROUPS) {
+        const label = document.createElement('span');
+        label.className = 'setup-label';
+        label.textContent = title;
+        const group = document.createElement('div');
+        group.className = 'pill-group';
+        for (const id of ids) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'pill-btn';
+          btn.textContent = STRIP_STYLE_LABELS[id];
+          btn.dataset.stripStyle = id;
+          btn.classList.toggle('active', cfg.stripStyle === id);
+          btn.addEventListener('click', (e) => {
+            blurTarget(e);
+            if (cfg.stripStyle === id) return;
+            this.callbacks.onUpdateConfig({ stripStyle: id });
+          });
+          group.appendChild(btn);
+        }
+        styleField.appendChild(label);
+        styleField.appendChild(group);
       }
-      styleField.appendChild(styleLabel);
-      styleField.appendChild(styleGroup);
-      if (cfg.stripStyle === 'grotto') {
+      if (stripBase(cfg.stripStyle) === 'grotto') {
         const note = document.createElement('div');
         note.className = 'setup-forts-custom-note';
         note.textContent = INSIDE_MAP_HINT;
@@ -1341,7 +1343,7 @@ export class LobbyOverlay {
     seaLabel.textContent = 'Sea';
     const seaGroup = document.createElement('div');
     seaGroup.className = 'pill-group';
-    const lagoon = isSide && cfg.stripStyle === 'lagoon'; // always deep
+    const lagoon = isSide && stripBase(cfg.stripStyle) === 'lagoon'; // always deep
     for (const sea of Object.keys(SEA_LABELS) as SeaDepth[]) {
       const btn = document.createElement('button');
       btn.type = 'button';

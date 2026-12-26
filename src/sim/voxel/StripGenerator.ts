@@ -1,20 +1,24 @@
-import { VoxelMaterial, type BiomeId, type SeaDepth, type StripStyleChoice, type StripStyleId } from '../core/Types';
+import {
+  isStripMap, stripBase, VoxelMaterial, type BiomeId, type SeaDepth, type StripBaseId, type StripStyleChoice, type StripStyleId,
+} from '../core/Types';
 import { withDeepSea } from './DeepSea';
 import { pickVoxelMaterial } from './IslandGenerator';
 import { createNoise2D, createRng } from './Prng';
 import { addRopeAnchors } from './RopeAnchors';
-import { drawShape, GROUND, type ShapeStyleId } from './StripShapes';
-import { placeStructures, type PlacedStructure, type StructureKind } from './Structures';
+import { stripFaults } from './StripCheck';
+import { drawPicture, reefSea } from './StripLayouts';
 import { STRIP_SEA_MARGIN } from './StripPlane';
+import { GROUND } from './StripShapes';
+import { placeStructures, type PlacedStructure, type StructureKind } from './Structures';
 import type { VoxelGrid } from './VoxelGrid';
 
-/** What Random picks from. The Lagoon plays so differently that it is only ever picked by name. */
+/** What Random picks from. The Lagoon plays so differently that it is only ever picked by name, as hand-made maps are. */
 const STYLES: StripStyleId[] = ['spires', 'construction', 'cavern', 'stacks', 'islands', 'grotto', 'twin_forts'];
 /** The practice range's: level enough for its targets, open to the sky, and the same ground for a seed as ever. */
 export const RANGE_STYLES: StripStyleId[] = ['spires', 'construction', 'cavern'];
 
 // Key order is placement order (round-robin), so each style's signature kind goes first.
-const MIX: Record<StripStyleId, Partial<Record<StructureKind, number>>> = {
+const MIX: Record<StripBaseId, Partial<Record<StructureKind, number>>> = {
   spires: { spire: 5, floating: 3, overhang: 2, arch: 1, girder: 1 },
   construction: { girder: 6, arch: 1, overhang: 1, floating: 1, spire: 1 },
   cavern: { overhang: 3, spire: 2, floating: 2, arch: 1, girder: 1 },
@@ -24,9 +28,6 @@ const MIX: Record<StripStyleId, Partial<Record<StructureKind, number>>> = {
   grotto: {},
   twin_forts: {},
 };
-
-const isShape = (style: StripStyleId): style is ShapeStyleId =>
-  style === 'stacks' || style === 'islands' || style === 'grotto' || style === 'twin_forts';
 
 export function resolveStripStyle(choice: StripStyleChoice | undefined, seed: string, from = STYLES): StripStyleId {
   if (choice && choice !== 'random') return choice;
@@ -47,15 +48,21 @@ interface StripOptions {
   ropeAnchors?: boolean;
   /** Unless normal (or absent), `waterLevel` and the grid are the deeper board's: see `getBoardPreset`. */
   sea?: SeaDepth;
+  /** Draw again while `stripFaults` finds any. Absent: hand-made maps only, so a style's map stays the seed's own. */
+  check?: boolean;
 }
+
+/** How often a map is drawn before the best so far has to do. */
+const DRAWS = 6;
 
 /** Lagoon: the columns of open sea in the middle. */
 const lagoonSea = (W: number): [number, number] => [Math.round(W * 0.3), Math.round(W * 0.7) - 1];
 
 /** The terrain alone (land, caves, biome materials) as an x–y plane `[y * W + x]`, plus the land top per column. */
-export function drawStripTerrain(W: number, H: number, opts: StripOptions): { plane: Uint8Array; top: Int16Array } {
+export function drawStripTerrain(W: number, H: number, opts: StripOptions): { plane: Uint8Array; top: Int16Array; drawn: boolean } {
   const { style, biome, waterLevel: water } = opts;
-  if (isShape(style)) return colourShape(style, W, H, opts);
+  const picture = drawPicture(style, W, H, water, opts.seed);
+  if (picture) return { ...colourPicture(picture, W, H, opts), drawn: true };
   const noise = createNoise2D(createRng(`${opts.seed}:strip:${style}:${biome}`));
   const n = (x: number, f: number, lane: number) => noise(x * f, lane + 0.5); // 1D noise lanes
 
@@ -117,13 +124,12 @@ export function drawStripTerrain(W: number, H: number, opts: StripOptions): { pl
       plane[y * W + x] = pickVoxelMaterial(biome, y, t, slope, pocket, water);
     }
   }
-  return { plane, top };
+  return { plane, top, drawn: false };
 }
 
-/** A picture style with the biome's materials on its natural ground. Up high it looks as it does lower down, not bare. */
-function colourShape(style: ShapeStyleId, W: number, H: number, opts: StripOptions): { plane: Uint8Array; top: Int16Array } {
-  const { biome, waterLevel: water, seed } = opts;
-  const plane = drawShape(style, W, H, water, seed);
+/** A picture with the biome's materials on its natural ground. Up high it looks as it does lower down, not bare. */
+function colourPicture(plane: Uint8Array, W: number, H: number, opts: StripOptions): { plane: Uint8Array; top: Int16Array } {
+  const { style, biome, waterLevel: water, seed } = opts;
   const noise = createNoise2D(createRng(`${seed}:strip:${style}:${biome}`));
   const top = new Int16Array(W);
   for (let x = 0; x < W; x++) {
@@ -145,7 +151,7 @@ function colourShape(style: ShapeStyleId, W: number, H: number, opts: StripOptio
       plane[i] = y === 0 ? VoxelMaterial.BEDROCK : pickVoxelMaterial(biome, y - low + 1, runTop - low + 1, 0, pocket, water);
     }
   }
-  if (style === 'twin_forts') {
+  if (stripBase(style) === 'twin_forts') {
     for (let y = 0; y < H; y++) for (let x = 0; x < W >> 1; x++) plane[y * W + W - 1 - x] = plane[y * W + x];
     for (let x = 0; x < W >> 1; x++) top[W - 1 - x] = top[x];
   }
@@ -171,28 +177,72 @@ export function sealShell(grid: VoxelGrid): void {
   grid.markAllDirty();
 }
 
-/** Columns too near a cliff in a picture style for a structure to stand on. */
+/** Columns too near a cliff in a picture for a structure to stand on. */
 function cliffs(top: Int16Array): Array<[number, number]> {
   const out: Array<[number, number]> = [];
   for (let x = 1; x < top.length; x++) if (Math.abs(top[x] - top[x - 1]) > 2) out.push([x - 1, x]);
   return out;
 }
 
-/** Fills a Side View strip: a land profile over the sea, caves, biome materials, then structures (and rope anchors if asked). */
+/** Takes the top off the Reef's pillars, which leaves them two blocks under water. */
+function sinkReef(grid: VoxelGrid, waterLevel: number): void {
+  const { sizeX: W, sizeZ: D } = grid;
+  const surface = Math.floor(waterLevel) - 1;
+  const [a, b] = reefSea(W);
+  for (let x = a + 4; x < b - 4; x++) {
+    for (let y = surface; y > surface - 2; y--) for (let z = 0; z < D; z++) grid.set(x, y, z, VoxelMaterial.AIR);
+  }
+}
+
+/** Fills a Side View strip: terrain, then structures (and rope anchors if asked). A poor hand-made map is drawn again. */
 export function generateStrip(grid: VoxelGrid, opts: StripOptions): { structures: PlacedStructure[] } {
   if (!grid.strip) throw new Error('generateStrip needs a strip grid');
-  const { sea = 'normal', seed } = opts;
+  const { sea = 'normal', seed, style } = opts;
   if (sea !== 'normal') {
     const result = withDeepSea(grid, opts.waterLevel, sea === 'random' ? seed : null, (shallow, waterLevel) =>
-      generateStrip(shallow, { ...opts, sea: 'normal', waterLevel }));
-    if (opts.style === 'grotto') closeRoof(grid);
+      drawChecked(shallow, { ...opts, sea: 'normal', waterLevel }));
+    if (stripBase(style) === 'grotto') closeRoof(grid);
+    if (style === 'reef') sinkReef(grid, opts.waterLevel);
     return result;
   }
+  const result = drawChecked(grid, opts);
+  if (style === 'reef') sinkReef(grid, opts.waterLevel);
+  return result;
+}
+
+/** The map, with rope anchors if asked. They come after the check, so the setting only ever adds rocks. */
+function drawChecked(grid: VoxelGrid, opts: StripOptions): { structures: PlacedStructure[] } {
+  const { structures, plane } = bestDraw(grid, opts);
+  if (!opts.ropeAnchors) return { structures };
+  const rng = createRng(`${opts.seed}:rope-anchors:${opts.style}`); // its own random stream
+  const rocks = addRopeAnchors(grid, rng, opts.waterLevel, (x, y) => plane[y * grid.sizeX + x] !== 0);
+  grid.markAllDirty();
+  return { structures: [...structures, ...rocks] };
+}
+
+/** The first draw that passes the check, or else the best. Always the same one for a seed, so online players agree. */
+function bestDraw(grid: VoxelGrid, opts: StripOptions): { structures: PlacedStructure[]; plane: Uint8Array } {
+  const draw = (i: number) => drawStrip(grid, i === 0 ? opts : { ...opts, seed: `${opts.seed}:redraw-${i}` });
+  let result = draw(0);
+  if (!(opts.check ?? isStripMap(opts.style))) return result;
+  let best = 0;
+  let fewest = Infinity;
+  for (let i = 0; ; ) {
+    const faults = stripFaults(grid, result.plane, opts.waterLevel, opts.seed);
+    if (faults === 0) return result;
+    if (faults < fewest) [best, fewest] = [i, faults];
+    if (++i === DRAWS) break;
+    result = draw(i);
+  }
+  return best === DRAWS - 1 ? result : draw(best);
+}
+
+function drawStrip(grid: VoxelGrid, opts: StripOptions): { structures: PlacedStructure[]; plane: Uint8Array } {
   const { sizeX: W, sizeY: H, sizeZ: D } = grid;
   const { style, waterLevel: water } = opts;
-  const { plane, top } = drawStripTerrain(W, H, opts);
+  const { plane, top, drawn } = drawStripTerrain(W, H, opts);
   const rng = createRng(`${opts.seed}:strip-structures:${style}:${opts.biome}`);
-  const mix = MIX[style];
+  const mix = MIX[stripBase(style)];
   const complete = (s: PlacedStructure[]) =>
     (Object.keys(mix) as StructureKind[]).every((k) => s.some((q) => q.kind === k)) &&
     (style !== 'construction' || s.filter((q) => q.kind === 'girder').length >= 4);
@@ -214,15 +264,10 @@ export function generateStrip(grid: VoxelGrid, opts: StripOptions): { structures
         [0, STRIP_SEA_MARGIN - 1],
         [W - STRIP_SEA_MARGIN, W - 1],
         ...(style === 'lagoon' ? [lagoonSea(W)] : []),
-        ...(isShape(style) ? cliffs(top) : []),
+        ...(drawn ? cliffs(top) : []),
       ],
     });
   }
-  if (opts.ropeAnchors) {
-    // Its own random stream, drawn after everything else: with the setting off, maps are as they were.
-    const anchorRng = createRng(`${opts.seed}:rope-anchors:${style}`);
-    structures = [...structures, ...addRopeAnchors(grid, anchorRng, water, (x, y) => plane[y * W + x] !== 0)];
-  }
   grid.markAllDirty();
-  return { structures };
+  return { structures, plane };
 }

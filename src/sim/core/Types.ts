@@ -169,7 +169,31 @@ export type FortActionCommand =
   | { action: 'repair'; buildingId: string };
 export type BiomeId = 'temperate' | 'alpine' | 'desert' | 'volcanic';
 export type MapSizeId = 'small' | 'medium' | 'large';
-export type StripStyleId = 'spires' | 'construction' | 'cavern' | 'stacks' | 'islands' | 'grotto' | 'twin_forts' | 'lagoon';
+export type StripBaseId = 'spires' | 'construction' | 'cavern' | 'stacks' | 'islands' | 'grotto' | 'twin_forts' | 'lagoon';
+/** Hand-made side view maps. Only ever picked by name: Random leaves them out. `base` is the style each is built from. */
+export const STRIP_MAPS = {
+  great_peak: { label: 'Great peak', base: 'spires' },
+  valley: { label: 'Valley', base: 'spires' },
+  pit: { label: 'Pit', base: 'construction' },
+  tower: { label: 'Tower', base: 'construction' },
+  split_yard: { label: 'Split yard', base: 'construction' },
+  chambers: { label: 'Chambers', base: 'cavern' },
+  sinkhole: { label: 'Sinkhole', base: 'cavern' },
+  bridged_stacks: { label: 'Bridged stacks', base: 'stacks' },
+  lone_giant: { label: 'Lone giant', base: 'stacks' },
+  mainland: { label: 'Mainland', base: 'islands' },
+  arches: { label: 'Arches', base: 'islands' },
+  shafts: { label: 'Shafts', base: 'grotto' },
+  great_hall: { label: 'Great hall', base: 'grotto' },
+  flooded_grotto: { label: 'Flooded grotto', base: 'grotto' },
+  keeps: { label: 'Keeps', base: 'twin_forts' },
+  bunkers: { label: 'Bunkers', base: 'twin_forts' },
+  two_bays: { label: 'Two bays', base: 'lagoon' },
+  reef: { label: 'Reef', base: 'lagoon' },
+} as const satisfies Record<string, { label: string; base: StripBaseId }>;
+export type StripMapId = keyof typeof STRIP_MAPS;
+export const STRIP_MAP_IDS = Object.keys(STRIP_MAPS) as StripMapId[];
+export type StripStyleId = StripBaseId | StripMapId;
 export type StripStyleChoice = StripStyleId | 'random';
 export const STRIP_STYLE_LABELS: Record<StripStyleChoice, string> = {
   random: 'Random',
@@ -181,7 +205,20 @@ export const STRIP_STYLE_LABELS: Record<StripStyleChoice, string> = {
   grotto: 'Grotto',
   twin_forts: 'Twin forts',
   lagoon: 'Lagoon',
+  ...(Object.fromEntries(STRIP_MAP_IDS.map((id) => [id, STRIP_MAPS[id].label])) as Record<StripMapId, string>),
 };
+export const isStripMap = (id: StripStyleChoice): id is StripMapId => id in STRIP_MAPS;
+/** The style whose rules a map follows: a named map's own, so every Grotto is roofed and every Lagoon deep. */
+export function stripBase(id: StripStyleId): StripBaseId;
+export function stripBase(id: StripStyleChoice | undefined): StripBaseId | 'random';
+export function stripBase(id: StripStyleChoice = 'random'): StripBaseId | 'random' {
+  return isStripMap(id) ? STRIP_MAPS[id].base : id;
+}
+/** The style list as the menus show it. */
+export const STRIP_STYLE_GROUPS: ReadonlyArray<{ title: string; ids: StripStyleChoice[] }> = [
+  { title: 'Strip Style', ids: (Object.keys(STRIP_STYLE_LABELS) as StripStyleChoice[]).filter((id) => !isStripMap(id)) },
+  { title: 'Named Maps', ids: STRIP_MAP_IDS },
+];
 export const INSIDE_MAP_HINT = 'Inside a cave: the roof is solid, so no airstrikes or other weapons from the sky.';
 /** How deep the water of a map built from a seed is. Random: 3 to 15 blocks, for each sea and lake on its own. */
 export type SeaDepth = 'random' | 'normal' | 'deep';

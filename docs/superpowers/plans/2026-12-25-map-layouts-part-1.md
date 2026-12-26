@@ -5,6 +5,9 @@
 **Architecture:** `StripShapes.ts` keeps today's picture styles and the drawing helpers. A new `StripLayouts.ts` holds the
 new layouts and the table of all of them. `generateStrip` picks a layout, draws, checks, and redraws up to 6 times.
 
+> Changed after building: the layouts became named maps (`STRIP_MAPS` in `core/Types.ts`), so there is no
+> `LAYOUTS`, `pickLayout` or `layout` option, only named maps are checked, and no recorded match changes.
+
 **Spec:** `docs/superpowers/specs/2026-12-25-map-layouts-design.md`, Part 1. Built in the owner's session (native).
 
 ## Constraints

@@ -16,6 +16,8 @@ kind, drawn side by side, showed:
 
 - Several layouts for each 2D style. No new 2D styles.
 - 3D gets new layouts and maps as well, with real closed caves where balls start underground.
+- Changed 2026-12-25: the new 2D layouts are **named maps**, picked by name in the map list. Random and the eight
+  styles stay as they were. A rule-based generator, designed in another session, is to make the random maps later.
 - Landmarks (trees, ruins, wrecks and so on, in 2D and 3D) come after this, with a design of their own.
 
 ## Order
@@ -25,8 +27,9 @@ Three pull requests, each useful alone: **1.** 2D layouts and the map check. **2
 
 ## Part 1: 2D layouts
 
-The seed picks the layout, evenly. The first layout of each style is today's map. There is no layout picker: a
-player who likes a map keeps its seed.
+Each new layout is a named map with its own entry in the list, under Named Maps. The seed still varies its shape and
+its details. A named map follows the rules of the style it is built from: the Grotto ones are inside maps, and the
+Lagoon ones always have a deep sea. Random never picks one, and today's styles do not change.
 
 | Style | Today's | New |
 |---|---|---|
@@ -72,13 +75,14 @@ Rules for every layout:
 
 ### The map check
 
-A 2D map is drawn, checked, and drawn again if it fails, up to 6 times with the same layout. The best one is kept,
+A named map is drawn, checked, and drawn again if it fails, up to 6 times with the same layout. The best one is kept,
 so a match always gets a map. It fails when:
 
-- the spawn finder gives fewer than 24 spots, or they all sit within half of the map's width;
+- the spawn finder gives fewer than 24 spots, or they all sit within a quarter of the map's width (on large maps it
+  keeps them within 165 columns on purpose);
 - too many of the 24 are on small ledges: natural ground less than 10 columns wide, measured before structures are
   placed. The aim is at most 6 of 24; or
-- more than a fifth of its width is one level stretch (tops within 3 blocks of each other). Structures and water
+- more than 22% of its width is one level stretch (tops within 3 blocks of each other). Structures and water
   end a stretch. It is measured on the outline seen from above, or on the cave floor in a Grotto.
 
 The limits are tuned by drawing many seeds: at least 3 of 4 first draws of every layout must pass, or the limit or the
@@ -90,10 +94,9 @@ under 100 ms on the large size.
 
 ### What stays the same
 
-- The practice range keeps today's layouts and skips the check, so saved ranges stay the same ground.
+- The practice range uses three of today's styles, so saved ranges stay the same ground.
 - Saved maps hold their own blocks and do not change.
-- An old seed can give a different 2D map. Two recorded matches (`side`, `side-plain`) play on Spire field and are
-  recorded again on purpose; no other recording may change. The session splitting the big files is told first.
+- An old seed gives the same map as before, and no recorded match changes. The session splitting the big files is told first.
 
 ## Part 2: new open 3D maps
 
@@ -167,7 +170,7 @@ Exact sizes and noise inside each layout, how a layout is drawn, and the scoring
 
 ## Non-goals
 
-New 2D styles; a layout picker; landmarks; new structures; changes to the five 3D kinds, country maps or forts maps;
+Changes to today's 2D styles or to Random in 2D; landmarks; new structures; changes to the five 3D kinds, country maps or forts maps;
 better computer players.
 
 ## Risks
@@ -184,7 +187,8 @@ better computer players.
 
 ## Approaches
 
-- **Several layouts inside each style, picked by the seed (chosen).** The names stay few and each match differs.
+- **Named maps next to the styles (chosen 2026-12-25).** Players pick the one they want, and Random is left to rules.
+- Several layouts inside each style, picked by the seed. Chosen first and built, then replaced by the line above.
 - More styles with one layout each. A longer list, and each name soon feels repetitive.
 - More noise in today's layouts. Little work, but the outline stays the same, and that is what looks alike.
 - For 3D: new layouts for the five kinds. This changes old seeds and recordings, for kinds that already vary.

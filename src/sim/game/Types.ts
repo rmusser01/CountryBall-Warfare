@@ -1,4 +1,5 @@
 export * from '../core/Types';
+import { stripBase } from '../core/Types';
 import type {
   Vec3,
   IslandPreset,
@@ -40,7 +41,7 @@ import type { RopeLine } from '../physics/RopePhysics';
  */
 export function seaOf(m: Pick<MatchConfig, 'gameMode' | 'stripStyle' | 'sea' | 'customWaterLevel'>): SeaDepth {
   if (m.customWaterLevel !== undefined) return 'normal';
-  return m.gameMode === 'side' && m.stripStyle === 'lagoon' ? 'deep' : (m.sea ?? 'normal');
+  return m.gameMode === 'side' && stripBase(m.stripStyle) === 'lagoon' ? 'deep' : (m.sea ?? 'normal');
 }
 
 export type ActiveToolState =

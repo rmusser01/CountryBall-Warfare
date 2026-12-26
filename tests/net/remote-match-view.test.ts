@@ -1459,6 +1459,111 @@ describe('NetworkClient', () => {
     client.dispose();
   });
 
+  it('leaves a seat in a running match behind when its tab closes, for that player only', async () => {
+    const seatStorage = createMemoryStorage();
+    const sockets: FakeWebSocket[] = [];
+    const tab = async (join?: { name: string; token: string }) => {
+      const client = new NetworkClient({}, {
+        webSocketFactory: (url) => {
+          const ws = new FakeWebSocket(url);
+          sockets.push(ws);
+          return ws;
+        },
+        storage: createMemoryStorage(),
+        seatStorage,
+      });
+      const p = client.connect('ws://localhost:8787/ws');
+      const ws = sockets.at(-1)!;
+      ws.triggerOpen();
+      await p;
+      const seated = (token: string) =>
+        ws.triggerMessage({ type: 'session_assigned', roomCode: 'ABC234', playerId: 'p1', reconnectToken: token, localTeamIndex: 0 });
+      const room = (status: 'LOBBY' | 'PLAYING' | 'MATCH_OVER') =>
+        ws.triggerMessage({ type: 'room_state', ...makePlayingRoomState(), status });
+      if (join) {
+        client.send({ type: 'join_room', roomCode: 'ABC234', playerName: join.name });
+        seated(join.token);
+        room('PLAYING');
+      }
+      return { client, ws, seated, room };
+    };
+    const host = await tab({ name: 'Alice', token: 'tok_host' });
+    const guest = await tab({ name: 'Bob', token: 'tok_guest' }); // a second player in the same browser
+    const next = await tab();
+    expect(next.client.getLastSeat()).toBeNull(); // both tabs are open: nothing to take over
+    for (const status of ['LOBBY', 'MATCH_OVER'] as const) {
+      host.room(status);
+      host.client.keepSeat();
+      expect(next.client.getLastSeat()).toBeNull();
+    }
+    host.room('PLAYING');
+    host.client.keepSeat();
+    guest.room('PLAYING');
+    expect(next.client.getSavedSession()).toBeNull(); // so a new tab does not rejoin by itself
+    const seat = { roomCode: 'ABC234', reconnectToken: 'tok_host', playerName: 'Alice', serverUrl: 'ws://localhost:8787/ws' };
+    expect(next.client.getLastSeat()).toEqual(seat);
+
+    // Neither a mistyped code nor leaving another room gives it up
+    next.client.send({ type: 'join_room', roomCode: 'ZZZZZZ', playerName: 'Alice' });
+    next.ws.triggerMessage({ type: 'error', code: 'ROOM_NOT_FOUND', message: 'No such room' });
+    expect(next.client.getLastSeat()).toEqual(seat);
+    guest.client.send({ type: 'leave_room' });
+    expect(next.client.getLastSeat()).toEqual(seat);
+
+    // Taking it back does, and so does being told that it is gone
+    const again = await tab();
+    again.seated('tok_host');
+    expect(next.client.getLastSeat()).toBeNull();
+    again.room('PLAYING');
+    again.client.keepSeat();
+    const late = await tab();
+    late.client.send({ type: 'join_room', roomCode: 'ABC234', playerName: 'Alice', reconnectToken: 'tok_host' });
+    late.ws.triggerMessage({ type: 'error', code: 'INVALID_TOKEN', message: 'Expired' });
+    expect(late.client.getLastSeat()).toBeNull();
+
+    again.client.keepSeat();
+    expect(next.client.getLastSeat()?.reconnectToken).toBe('tok_host');
+    vi.setSystemTime(Date.now() + 3 * 3600_000);
+    expect(next.client.getLastSeat()).toBeNull();
+    for (const t of [host, guest, next, again, late]) t.client.dispose();
+  });
+
+  it('leaves the seat to the tab that took it over, and comes back from a drop on the end screen', async () => {
+    const seatStorage = createMemoryStorage();
+    const sockets: FakeWebSocket[] = [];
+    const client = new NetworkClient({}, {
+      webSocketFactory: (url) => {
+        const ws = new FakeWebSocket(url);
+        sockets.push(ws);
+        return ws;
+      },
+      storage: createMemoryStorage(),
+      seatStorage,
+    });
+    const p = client.connect('ws://localhost:8787/ws');
+    sockets[0].triggerOpen();
+    await p;
+    const seat = { type: 'session_assigned', roomCode: 'ABC234', playerId: 'p1', reconnectToken: 'tok_two', localTeamIndex: 0 } as const;
+    sockets[0].triggerMessage(seat);
+    sockets[0].triggerMessage({ type: 'room_state', ...makePlayingRoomState(), status: 'MATCH_OVER' });
+    sockets[0].triggerUnexpectedClose();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(sockets).toHaveLength(2);
+    sockets[1].triggerOpen();
+    sockets[1].triggerMessage(seat);
+    sockets[1].triggerMessage({ type: 'room_state', ...makePlayingRoomState() });
+
+    sockets[1].readyState = FakeWebSocket.CLOSED;
+    sockets[1].onclose?.({ code: 1000, reason: 'replaced by reconnect' });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(sockets).toHaveLength(2);
+    expect(client.getConnectionState()).toBe('disconnected');
+    client.keepSeat(); // the other tab has it
+    expect(client.getLastSeat()).toEqual(client.getSavedSession());
+    expect(seatStorage.getItem('cbw_net_seat_v1')).toBeNull();
+    client.dispose();
+  });
+
   it('a reconnect to the default URL carries the build id', async () => {
     const sockets: FakeWebSocket[] = [];
     const client = new NetworkClient(

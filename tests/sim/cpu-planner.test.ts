@@ -148,19 +148,13 @@ describe('CpuPlanner', () => {
     expect(thinkTicks).toBeGreaterThanOrEqual(2);
     expect(thinkTicks).toBeLessThanOrEqual(25);
 
-    // Continue stepping until weapon is fired (max 5 seconds)
-    let fired = allEvents.some((e) => e.type === 'WEAPON_FIRED');
+    // Continue stepping until a shot is fired (max 5 seconds); an overcharge before it is no shot
     const maxActionTicks = Math.ceil(5 / FIXED_DT);
-    for (let i = 0; i < maxActionTicks && !fired; i++) {
-      const cmd = planner.tick(engine);
-      const events = applyCpuCommand(engine, cmd);
-      allEvents.push(...events);
-      if (events.some((e) => e.type === 'WEAPON_FIRED')) {
-        fired = true;
-      }
+    for (let i = 0; i < maxActionTicks && engine.stats.shotsFired === 0; i++) {
+      allEvents.push(...applyCpuCommand(engine, planner.tick(engine)));
     }
 
-    expect(fired).toBe(true);
+    expect(allEvents.some((e) => e.type === 'WEAPON_FIRED')).toBe(true);
     expect(engine.stats.shotsFired).toBeGreaterThanOrEqual(1);
   });
 
@@ -1053,29 +1047,28 @@ describe('CpuPlanner radar', () => {
     const startKey = engine.turnCount;
     let scanSeen = false;
     let radarSelected = false;
-    let secondShotYaw: number | null = null;
+    let shotYaw: number | null = null;
     const shots0 = engine.stats.shotsFired;
     for (let i = 0; i < 400 && engine.turnCount === startKey; i++) {
-      const before = engine.stats.shotsFired;
       const unit = engine.getActiveUnit();
       applyCpuCommand(engine, planner.tick(engine));
-      if (before - shots0 === 1 && engine.stats.shotsFired - shots0 === 2 && unit) secondShotYaw = unit.aimYaw;
+      if (shotYaw === null && engine.stats.shotsFired > shots0 && unit) shotYaw = unit.aimYaw;
       if (engine.radarScan) scanSeen = true;
       if (engine.selectedWeapon === 'radar') radarSelected = true;
     }
-    return { scanSeen, radarSelected, secondShotYaw };
+    return { scanSeen, radarSelected, shotYaw };
   }
 
   it('scans once with radar when no enemy is visible, then still fires a scout bazooka', () => {
     const { engine, team } = setup(true, 2);
     const shots = engine.stats.shotsFired;
-    const { scanSeen, secondShotYaw } = play(engine);
+    const { scanSeen, shotYaw } = play(engine);
     expect(scanSeen).toBe(true);
     // Enemies sit due +x of the shooter; engine yaw maps to (sin yaw, cos yaw) in (x, z), so ~PI/2.
-    expect(secondShotYaw).not.toBeNull();
-    expect(Math.abs(secondShotYaw! - Math.PI / 2)).toBeLessThan(Math.PI / 6);
+    expect(shotYaw).not.toBeNull();
+    expect(Math.abs(shotYaw! - Math.PI / 2)).toBeLessThan(Math.PI / 6);
     expect(team.ammo.radar).toBe(1);
-    expect(engine.stats.shotsFired - shots).toBe(2);
+    expect(engine.stats.shotsFired - shots).toBe(1);
   });
 
   it('still scans when every living enemy is hidden and frozen (frozen status of unseen enemies is not public)', () => {

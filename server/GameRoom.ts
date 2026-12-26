@@ -61,6 +61,8 @@ const SIM_INTERVAL_MS = 16;
 const MAX_SIM_ACCUMULATOR = FIXED_DT * 6;
 const BROADCAST_TICK_STRIDE = 3; // 60Hz / 3 = 20Hz
 const OFFLINE_TURN_TIMER_CAP = 10;
+/** Long enough to reload on the end screen, short enough that nobody is stuck waiting for an absent host. */
+const MATCH_OVER_GRACE_MS = 10_000;
 
 const DEFAULT_TEAM_NAMES = ['Red Squad', 'Blue Squad', 'Gold Squad', 'Teal Squad'] as const;
 const DEFAULT_TEAM_NATIONS: readonly (readonly string[])[] = [
@@ -320,6 +322,8 @@ export class GameRoom {
   private pendingVoxelDeltas: number[] = [];
   private forceImmediateBroadcast = false;
   private humanInput: HumanInputState = createEmptyHumanInput();
+  /** Time taken off the running turn while its player was away. */
+  private clockCut: { turn: number; seconds: number } | null = null;
 
   // Room eviction timers
   private idleLobbyTimer: ReturnType<typeof setTimeout> | null = null;
@@ -565,6 +569,7 @@ export class GameRoom {
       } else {
         if (matched.teamIndex === this.engine.activeTeamIndex) {
           this.resetHumanInput();
+          this.giveBackClock(this.engine);
         }
         this.broadcastNotice(`${matched.name} reconnected`, 'info');
       }
@@ -662,30 +667,15 @@ export class GameRoom {
     player.socket = null;
     if (player.watching) return this.removeWatcher(player);
 
-    if (this.status === 'LOBBY' || this.status === 'MATCH_OVER') {
-      const name = player.name;
-      this.removePlayerRecord(player);
-      this.migrateHostIfNeeded();
-      if (this.getConnectedHumanCount() === 0) {
-        if (this.status === 'MATCH_OVER') {
-          this.close();
-          return;
-        }
-        this.scheduleIdleLobbyEviction();
-      } else {
-        this.broadcastNotice(`${name} left the room`, 'info');
-        this.broadcastRoomState();
-      }
-      return;
-    }
+    if (this.status === 'LOBBY') return this.giveUpSeat(player);
 
-    // PLAYING: unexpected drop enters grace period
-    this.clearPlayerGraceTimer(player);
+    // A drop in a match, or on its end screen, holds the seat for a while
     player.connected = false;
     player.pendingHumanReclaim = false;
-    player.graceEndsAt = Date.now() + this.graceMs;
+    this.holdSeat(player);
 
     if (
+      this.status === 'PLAYING' &&
       this.engine &&
       player.teamIndex !== null &&
       this.engine.activeTeamIndex === player.teamIndex &&
@@ -693,13 +683,9 @@ export class GameRoom {
     ) {
       this.resetHumanInput();
       this.engine.cancelCharge();
-      this.engine.turnTimer = Math.min(this.engine.turnTimer, OFFLINE_TURN_TIMER_CAP);
+      this.capOfflineClock(this.engine);
       this.forceImmediateBroadcast = true;
     }
-
-    player.graceTimer = setTimeout(() => {
-      this.onGraceExpired(player.playerId);
-    }, this.graceMs);
 
     if (this.getConnectedHumanCount() === 0) {
       this.stopSimLoop();
@@ -753,22 +739,7 @@ export class GameRoom {
     player.socket = null;
     player.connected = false;
 
-    if (this.status === 'LOBBY' || this.status === 'MATCH_OVER') {
-      this.removePlayerRecord(player);
-      this.migrateHostIfNeeded();
-
-      if (this.getConnectedHumanCount() === 0) {
-        if (this.status === 'MATCH_OVER') {
-          this.close();
-          return;
-        }
-        this.scheduleIdleLobbyEviction();
-      } else {
-        this.broadcastNotice(`${name} left the room`, 'info');
-        this.broadcastRoomState();
-      }
-      return;
-    }
+    if (this.status !== 'PLAYING') return this.giveUpSeat(player);
 
     // PLAYING: intentional leave skips grace and immediately hands team to Normal CPU
     this.removePlayerRecord(player);
@@ -804,10 +775,48 @@ export class GameRoom {
     this.flushImmediateTickIfPlaying();
   }
 
+  private holdSeat(player: RoomPlayer): void {
+    this.clearPlayerGraceTimer(player);
+    const graceMs = this.status === 'MATCH_OVER' ? Math.min(this.graceMs, MATCH_OVER_GRACE_MS) : this.graceMs;
+    player.graceEndsAt = Date.now() + graceMs;
+    player.graceTimer = setTimeout(() => this.onGraceExpired(player.playerId), graceMs);
+  }
+
+  /** Outside a running match: takes the player out of the room, and closes it when nobody is left. */
+  private giveUpSeat(player: RoomPlayer): void {
+    this.removePlayerRecord(player);
+    this.migrateHostIfNeeded();
+    if (this.getConnectedHumanCount() > 0) {
+      this.broadcastNotice(`${player.name} left the room`, 'info');
+      this.broadcastRoomState();
+    } else if (this.status === 'LOBBY') {
+      this.scheduleIdleLobbyEviction();
+    } else if (!this.hasActiveGraceTimers()) {
+      this.close();
+    }
+  }
+
+  /** Nobody should wait a whole turn for a player who is away. */
+  private capOfflineClock(engine: MatchEngine): void {
+    const seconds = engine.turnTimer - OFFLINE_TURN_TIMER_CAP;
+    if (seconds <= 0) return;
+    engine.turnTimer = OFFLINE_TURN_TIMER_CAP;
+    this.clockCut = { turn: engine.turnCount, seconds };
+  }
+
+  /** Back within the same turn: the clock then stands where it would have without the drop. */
+  private giveBackClock(engine: MatchEngine): void {
+    if (this.clockCut?.turn === engine.turnCount && engine.turnTimer > 0) {
+      engine.turnTimer += this.clockCut.seconds;
+    }
+    this.clockCut = null;
+  }
+
   private onGraceExpired(playerId: string): void {
-    if (this.closed || this.status !== 'PLAYING') return;
+    if (this.closed) return;
     const player = this.players.get(playerId);
     if (!player || player.connected) return;
+    if (this.status !== 'PLAYING') return this.giveUpSeat(player);
 
     player.graceTimer = null;
     player.graceEndsAt = null;
@@ -1430,6 +1439,7 @@ export class GameRoom {
     this.pendingVoxelDeltas = [];
     this.forceImmediateBroadcast = false;
     this.resetHumanInput();
+    this.clockCut = null;
     this.clearIdleTimers();
 
     for (const p of this.players.values()) {
@@ -1505,16 +1515,14 @@ export class GameRoom {
     this.forceImmediateBroadcast = false;
     this.resetHumanInput();
 
-    // Remove any offline players and reset ready/takeover state for connected players
+    // Remove players who are gone and reset ready/takeover state for the rest; a reload may still be under way
     for (const p of Array.from(this.players.values())) {
-      if (!p.connected) {
+      if (!p.connected && p.graceTimer === null) {
         this.removePlayerRecord(p);
       } else {
         p.ready = false;
-        p.graceEndsAt = null;
         p.cpuTakeover = false;
         p.pendingHumanReclaim = false;
-        this.clearPlayerGraceTimer(p);
       }
     }
 
@@ -1832,7 +1840,7 @@ export class GameRoom {
       if (curTeam && !curTeam.isCpu) {
         const owner = this.findPlayerByTeam(engine.activeTeamIndex);
         if (owner && !owner.connected) {
-          engine.turnTimer = Math.min(engine.turnTimer, OFFLINE_TURN_TIMER_CAP);
+          this.capOfflineClock(engine);
         }
       }
     }
@@ -1990,16 +1998,16 @@ export class GameRoom {
     this.status = 'MATCH_OVER';
 
     for (const p of Array.from(this.players.values())) {
-      this.clearPlayerGraceTimer(p);
-      p.graceEndsAt = null;
-      if (!p.connected) {
+      if (p.graceTimer !== null) {
+        this.holdSeat(p);
+      } else if (!p.connected) {
         this.removePlayerRecord(p);
       }
     }
 
     this.migrateHostIfNeeded();
 
-    if (this.getConnectedHumanCount() === 0) {
+    if (this.getConnectedHumanCount() === 0 && !this.hasActiveGraceTimers()) {
       this.close();
       return;
     }
@@ -2118,7 +2126,7 @@ export class GameRoom {
     }
 
     const currentHost = this.players.get(this.hostPlayerId);
-    if (currentHost && currentHost.connected) {
+    if (currentHost && (currentHost.connected || currentHost.graceTimer !== null)) {
       return;
     }
 

@@ -49,18 +49,11 @@ const PAINTERS: Record<Exclude<SkinId, 'classic'>, (ctx: Ctx, w: number, h: numb
     }
   },
   warpaint(ctx, w, h) {
-    // Two cheek stripes under the eyes, with the same pair round the back.
-    for (const cx of [0.5, 0]) {
-      for (const [y, color] of [[0.6, '#c1121f'], [0.72, '#141414']] as const) {
-        for (const at of cx === 0 ? [0, 1] : [cx]) {
-          poly(ctx, color, [
-            [(at - 0.17) * w, (y - 0.03) * h],
-            [(at + 0.17) * w, (y + 0.02) * h],
-            [(at + 0.17) * w, (y + 0.1) * h],
-            [(at - 0.17) * w, (y + 0.045) * h],
-          ]);
-        }
-      }
+    // A zigzag headband, high enough to show from above. The cream edge sets it off on red and black flags.
+    const zigzag = (y: number) =>
+      Array.from({ length: 17 }, (_, i): [number, number] => [(i / 16) * w, (y + (i % 2 === 0 ? -0.04 : 0.04)) * h]);
+    for (const [color, top, bottom] of [['#f3ead2', 0.2, 0.46], ['#141414', 0.23, 0.43], ['#c1121f', 0.3, 0.36]] as const) {
+      poly(ctx, color, [...zigzag(top), ...zigzag(bottom).reverse()]);
     }
   },
   frost(ctx, w, h) {

@@ -11,7 +11,7 @@ A look painted in code over a ball's flag (no image files, no new art assets). T
 |---|---|---|
 | Classic | always | the plain flag |
 | Camo | finish 1 match | green and brown blotches |
-| War Paint | deal 500 damage in total | red and black stripes |
+| War Paint | deal 500 damage in total | red and black zigzag band with a cream edge |
 | Frost | win 1 match | snow cap and flakes |
 | Tiger | finish 10 matches | black tiger stripes |
 | Midnight | win 5 matches | night blue with stars |

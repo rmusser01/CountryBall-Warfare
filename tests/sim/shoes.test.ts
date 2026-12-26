@@ -8,6 +8,7 @@ import { isSubmerged } from '../../src/sim/game/Shoes';
 import { CpuPlanner } from '../../src/sim/ai/CpuPlanner';
 import { applyKnockback, stepUnitMovement } from '../../src/sim/physics/PhysicsStepper';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
+import { LocalMatchSession } from '../../src/net/MatchSession';
 
 const R = UNIT_COLLISION_RADIUS;
 const { GRASS, SAND, ICE, OIL, ROCK } = VoxelMaterial;
@@ -271,6 +272,17 @@ describe('putting shoes on', () => {
     expect(u.shoes).toBeUndefined();
   });
 
+  it('gear is not counted as a shot, but does settle which ball plays the turn', () => {
+    for (const gear of ['running_shoes', 'low_gravity', 'double_damage', 'radar'] as const) {
+      const engine = match({ ballSelect: true });
+      engine.teams[0].ammo[gear] = 1;
+      use(engine, gear);
+      expect([gear, engine.stats.shotsFired, engine.cycleUnit()]).toEqual([gear, 0, false]);
+      use(engine, 'shotgun');
+      expect(engine.stats.shotsFired).toBe(1);
+    }
+  });
+
   it('a new pair replaces the old one, and the worn pair cannot be picked again', () => {
     const engine = match();
     const u = engine.getActiveUnit()!;
@@ -483,16 +495,17 @@ describe('getting into the water, and out', () => {
     engine.teams[0].isCpu = true;
     const cpu = new CpuPlanner();
     cpu.resetForTurn(engine);
+    const session = new LocalMatchSession(engine, cpu);
     const drive = (ticks: number, done: () => boolean) => {
-      for (let i = 0; i < ticks && !done(); i++) engine.step(cpu.tick(engine), FIXED_DT);
+      for (let i = 0; i < ticks && !done(); i++) session.step(FIXED_DT, null);
     };
     drive(600, () => !isSubmerged(u, engine.waterLevel));
     expect(isSubmerged(u, engine.waterLevel)).toBe(false);
     expect(u.alive).toBe(true);
     expect(engine.phase).toBe('ACTING');
-    expect(engine.stats.shotsFired).toBe(1); // the shoes
-    drive(1200, () => engine.stats.shotsFired > 1 || engine.phase !== 'ACTING');
-    expect(engine.stats.shotsFired).toBeGreaterThan(1);
+    expect(engine.stats.shotsFired).toBe(0);
+    drive(1200, () => engine.stats.shotsFired > 0 || engine.phase !== 'ACTING');
+    expect(engine.stats.shotsFired).toBeGreaterThan(0);
     drive(1800, () => engine.getActiveUnit() !== u);
     expect(u.alive).toBe(true);
   });

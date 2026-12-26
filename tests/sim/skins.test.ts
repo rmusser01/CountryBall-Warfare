@@ -15,12 +15,12 @@ function memory() {
 const unlockedFor = (p: typeof NO_PROGRESS, nation = 'poland') => SKIN_IDS.filter((s) => skinUnlocked(s, p, nation));
 
 /** Only what recordFinishedMatch reads. Team 0 is Poland + USA, team 1 is UK. */
-const view = (winner: number | null, damage = [120, 40], seed = 's') =>
+const view = (winner: number | null, damage = [120, 40], shotsFired = 9) =>
   ({
     winnerTeamIndex: winner,
     isDraw: winner === null,
-    stats: { totalDamageByTeam: damage },
-    config: { seed },
+    turnCount: 7,
+    stats: { totalDamageByTeam: damage, shotsFired },
     units: [
       { teamIndex: 0, nationId: 'poland' },
       { teamIndex: 0, nationId: 'usa' },
@@ -126,12 +126,19 @@ describe('saved skin progress', () => {
     expect(loadSkinProgress(storage)).toEqual(NO_PROGRESS);
   });
 
-  it('counts a match with a key only once, so rejoining its end screen adds nothing', () => {
+  it('counts an online match once, so rejoining its end screen adds nothing', () => {
     const storage = memory();
-    recordFinishedMatch(view(0), [0], { storage, key: 'room:1' });
-    expect(recordFinishedMatch(view(0), [0], { storage, key: 'room:1' })).toEqual([]);
+    recordFinishedMatch(view(0), [0], { storage, room: 'ABC' });
+    expect(recordFinishedMatch(view(0), [0], { storage, room: 'ABC' })).toEqual([]);
     expect(loadSkinProgress(storage).played).toBe(1);
-    recordFinishedMatch(view(0), [0], { storage, key: 'room:2' });
+  });
+
+  it('tells a rematch with the same damage, and the other seat, apart', () => {
+    const storage = memory();
+    recordFinishedMatch(view(0), [0], { storage, room: 'ABC' });
+    recordFinishedMatch(view(0, [120, 40], 10), [0], { storage, room: 'ABC' });
     expect(loadSkinProgress(storage).played).toBe(2);
+    recordFinishedMatch(view(0, [120, 40], 10), [1], { storage, room: 'ABC' }); // a second tab in the same browser
+    expect(loadSkinProgress(storage).played).toBe(3);
   });
 });

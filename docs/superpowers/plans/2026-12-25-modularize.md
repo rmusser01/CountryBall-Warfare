@@ -226,7 +226,7 @@ export class MapChoice { selectedId: string | null; active: CustomMapChoice | nu
 
 **Homes for newer code (tasks 5–9):**
 
-- `App.ts`: `pointerRay` with its `raycaster` and `pointerNdc`, as a function that takes the diorama; placement and the editor both use it.
+- `App.ts`: `pointerRay` with its `raycaster` and `pointerNdc`, as a function that takes the diorama; placement and the editor both use it. `dragState` becomes `app.drag`: the camera, the listeners and the editor all use it.
 - `PlayerControls`: `isSwimming isShotgunMidBurst skipOwnTurn skipAsked isPointerLocked requestPointerLockSafe exitPointerLockSafe lookDelta`.
 - `Placement`: `getPlacementMode` (as `mode()`), `sweepYawFor getCurrentBridgeShape isTabletopForced forceTabletopIfNeeded applyPostWeaponSelect`.
 - `MatchScene`: `unitGroup surfacePos`.

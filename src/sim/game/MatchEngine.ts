@@ -225,6 +225,7 @@ const METEOR_EMBER_COUNT = 2;
  * Drives the full turn state machine, all 26 weapons & tools, hazards, mines, crates, wind, and Sudden Death.
  */
 export class MatchEngine implements MatchView {
+  // A member marked `// engine/*` is public only so that src/sim/game/engine can use it: not for UI, net or AI.
   readonly grid: VoxelGrid;
   readonly config: MatchConfig;
   readonly fog: FogOfWar;
@@ -255,17 +256,15 @@ export class MatchEngine implements MatchView {
   private readonly lastWeaponByTeam = new Map<number, WeaponId>();
   private readonly homeSpots = new Map<string, Vec3>();
   private practiceWater = 0;
-  // Used by engine/*. Not for UI, net or AI.
   /** Gun game is off in Forts and on the practice range. */
-  readonly gunGame: boolean;
+  readonly gunGame: boolean; // engine/*
   /** Gun game: who was standing as the turn began, to see whom the turn beat. */
   private aliveAtTurnStart = new Set<string>();
   fuseSeconds: number = WEAPONS.grenade.defaultFuse;
   turnTimer: number;
   retreatTimer = 0;
   phaseTimer = TURN_INTRO_DURATION;
-  // Used by engine/*. Not for UI, net or AI.
-  deathHoldTimer = 0;
+  deathHoldTimer = 0; // engine/*
   chargeRatio = 0;
   isCharging = false;
   shotgunShotsLeft: number = WEAPONS.shotgun.shotsPerTurn;
@@ -279,9 +278,8 @@ export class MatchEngine implements MatchView {
   lowGravityUsedThisTurn = false;
   damageMultiplier = 1;
   doubleDamageUsedThisTurn = false;
-  // Used by engine/*. Not for UI, net or AI.
   /** The active ball's jump in flight; null on the ground, when knocked or with a tool out. */
-  leap: Leap | null = null;
+  leap: Leap | null = null; // engine/*
   radarScan: RadarScan | null = null;
   homingTarget: Vec3 | null = null;
   suddenDeathActive = false;
@@ -289,9 +287,8 @@ export class MatchEngine implements MatchView {
   isDraw = false;
   stats: MatchStats;
 
-  // Used by engine/*. Not for UI, net or AI.
-  readonly rng: () => number;
-  readonly events: SimEvent[] = [];
+  readonly rng: () => number; // engine/*
+  readonly events: SimEvent[] = []; // engine/*
   private readonly hazards = new HazardSystem();
   private readonly critters = new CritterSystem();
   private readonly critterCallbacks: CritterStepCallbacks = {
@@ -386,8 +383,7 @@ export class MatchEngine implements MatchView {
       processFortDamageResult(this, res, ownerTeamIndex);
     },
   };
-  // Used by engine/*. Not for UI, net or AI.
-  readonly fortSystem: FortSystem | null = null;
+  readonly fortSystem: FortSystem | null = null; // engine/*
   private readonly sand: FallingSand;
   private nextEntitySeq = 1;
   private prevFireHeld = false;
@@ -395,16 +391,14 @@ export class MatchEngine implements MatchView {
   private prevJump = false;
   /** Set on letting go of the rope: that Space press doesn't also hop or flip. */
   private jumpSuppressed = false;
-  // Used by engine/*. Not for UI, net or AI.
   /** Seconds a jump pressed in the air still counts: landing within them hops. */
-  earlyJump = 0;
-  earlyLong = false;
+  earlyJump = 0; // engine/*
+  earlyLong = false; // engine/*
   /** Off the rope and not landed yet: in 3D, movement keys don't turn the aim. */
-  ropeFlight = false;
+  ropeFlight = false; // engine/*
   ropeLatchesLeft = ROPE_LATCHES;
   private shotgunPendingSecondShot = false;
-  // Used by engine/*. Not for UI, net or AI.
-  activeUnitDamagedThisTurn = false;
+  activeUnitDamagedThisTurn = false; // engine/*
   private turnSkippedThisTurn = false;
   private retreatTaken = false;
   /** The torch drives the ball only while its flame is cutting; otherwise the ball walks and falls. */
@@ -417,13 +411,12 @@ export class MatchEngine implements MatchView {
   private retreatLength = 0;
   private turnActingUnitId: string | null = null;
   stripStyle: StripStyleId | null = null;
-  // Used by engine/*. Not for UI, net or AI.
-  fortCollapseDepth = 0;
-  resolveIdleTimer = 0;
+  fortCollapseDepth = 0; // engine/*
+  resolveIdleTimer = 0; // engine/*
   /** Whether the map started with ice on it: ice shoes are only given out where they do something. */
-  hasIce = false;
+  hasIce = false; // engine/*
   /** An inside map: see `SKY_WEAPONS`. */
-  roofed = false;
+  roofed = false; // engine/*
 
   constructor(
     config: MatchConfig,
@@ -681,8 +674,7 @@ export class MatchEngine implements MatchView {
     }
   }
 
-  // Used by engine/*. Not for UI, net or AI.
-  nextId(prefix: string): string {
+  nextId(prefix: string): string { // engine/*
     const id = `${prefix}_${this.nextEntitySeq}`;
     this.nextEntitySeq++;
     return id;
@@ -1127,8 +1119,7 @@ export class MatchEngine implements MatchView {
     return null;
   }
 
-  // Used by engine/*. Not for UI, net or AI.
-  beginTurnIntro(): void {
+  beginTurnIntro(): void { // engine/*
     this.phase = 'TURN_INTRO';
     this.aliveAtTurnStart = new Set(this.units.filter((u) => u.alive).map((u) => u.id));
     // no pause to announce whose turn it is on a practice range: it is always yours
@@ -1328,8 +1319,7 @@ export class MatchEngine implements MatchView {
     active.shoes = undefined;
   }
 
-  // Used by engine/*. Not for UI, net or AI.
-  usable(weapons: readonly WeaponId[]): WeaponId[] {
+  usable(weapons: readonly WeaponId[]): WeaponId[] { // engine/*
     return weapons.filter((w) => !this.roofed || !SKY_WEAPONS.has(w));
   }
 
@@ -1979,8 +1969,7 @@ export class MatchEngine implements MatchView {
     return { active, team };
   }
 
-  // Used by engine/*. Not for UI, net or AI.
-  updateFog(dt: number): void {
+  updateFog(dt: number): void { // engine/*
     const extraSources = this.fortSystem
       ? this.fortSystem.getExtraVisionSources(this.fog.getBaseVisionRadius(), this.waterLevel)
       : [];
@@ -5041,8 +5030,7 @@ export class MatchEngine implements MatchView {
     }
   }
 
-  // Used by engine/*. Not for UI, net or AI.
-  emitQuip(unit: UnitState, category: QuipCategory): void {
+  emitQuip(unit: UnitState, category: QuipCategory): void { // engine/*
     const team = this.teams[unit.teamIndex];
     const text = pickQuip(unit.nationId, category, this.rng, this.config.customNations ?? {});
     this.events.push({

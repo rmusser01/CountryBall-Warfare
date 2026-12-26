@@ -117,16 +117,6 @@ function ammoOf(engine: MatchEngine, teamIndex: number, weapon: WeaponId): numbe
 // Private hooks used for deterministic white-box checks.
 type EngineInternals = {
   applySuddenDeathStep(): void;
-  triggerExplosion(
-    center: Vec3,
-    radius: number,
-    maxDamage: number,
-    knockback: number,
-    attackerTeamIndex: number | null,
-    source: string,
-    remainingDamage?: Record<string, number>,
-  ): void;
-  applyDirectDamage(unit: UnitState, damage: number, attackerTeamIndex: number | null, source: string): void;
   resolveIdleTimer: number;
 };
 const internals = (engine: MatchEngine): EngineInternals => engine as unknown as EngineInternals;

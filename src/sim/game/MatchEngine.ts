@@ -4,7 +4,6 @@ import { recomputeFortSlotNeighbors, validateCustomFortSlots } from '../voxel/Fo
 import { addPendingDamage, effectiveHp } from '../physics/Damage';
 import { applyKnockback, isSlippery, MOVE_SPEED } from '../physics/PhysicsStepper';
 import { climbOut, FallingSand } from '../physics/FallingSand';
-import { raycastVoxels } from '../physics/VoxelRaycast';
 import { resolveCountryMap } from '../voxel/CountryShapes';
 import {
   collectTeamSpawnAnchors,
@@ -81,10 +80,8 @@ import {
 import { createFortsTeamAmmo, createInitialTeamAmmo, SKY_WEAPONS, WEAPON_ORDER, RETREAT_TIMING, ROPE_LATCHES, ROPE_REST_SECONDS, UNDERWATER_WEAPONS, WEAPONS } from './Weapons';
 import {
   applyDirectDamage,
-  getProtectedKeepVoxelPredicate,
   processFortDamageResult,
   recordDamageOutcome,
-  revealExplosionToTeams,
   settleDamage,
   triggerExplosion,
 } from './engine/Blasts';
@@ -99,7 +96,6 @@ import {
 } from './engine/Movement';
 import {
   MINE_FUSE_TIME,
-  MINE_RADIUS,
   checkCratePickups,
   spawnParachuteCrate,
   stepCrateDrop,
@@ -108,7 +104,6 @@ import {
 } from './engine/Items';
 import {
   DEFAULT_SAFETY_FUSE,
-  DYNAMITE_RADIUS,
   METEOR_BLAST_RADIUS,
   METEOR_DAMAGE,
   METEOR_KNOCKBACK,
@@ -116,6 +111,7 @@ import {
   releaseChargedWeapon,
   stepProjectiles,
 } from './engine/Projectiles';
+import { dropDynamite, dropMine, performBattleAxe, performPoke, performUppercut, swingBat } from './engine/Melee';
 import { SMG_SHOT_COUNT, fireShotgun, fireSniper, stepSmg } from './engine/Guns';
 import { clamp, wrapAngle, scale3, normalize3, getAimDirection, distance3 } from '../core/math';
 export { getAimDirection };
@@ -128,12 +124,8 @@ const TURN_END_DURATION = 1.2;
 export const CHARGE_DURATION = 1.1;
 /** Online: a client-reported release charge counts only within this much hold time of the server's. */
 export const CHARGE_REPORT_WINDOW_SECONDS = 0.08;
-const BAT_RANGE = 4.4;
-const BAT_CONE_DOT = 0.1;
-const BAT_LIFT = 0.5;
 const CRATE_DROP_TIMEOUT = 2.5;
 const MAX_CRATES = 4;
-const MINE_ARM_TIME = 3.0;
 const AIRSTRIKE_BOMB_COUNT = 5;
 const AIRSTRIKE_SPACING = 3.8;
 const AIRSTRIKE_DROP_SPEED = -6;
@@ -160,23 +152,6 @@ const JETPACK_MAX_FUEL = 4.5;
 const JETPACK_THRUST_ACCEL = 48; // offsets GRAVITY=32 for crisp +16 upward climb
 const JETPACK_MAX_UP_SPEED = 11.5;
 const JETPACK_STEER_SPEED = 11.5;
-
-const UPPERCUT_CARVE_RADIUS = 2.2;
-const UPPERCUT_RANGE_HORIZ = 2.8;
-const UPPERCUT_NEAR_DIST = 1.6;
-const UPPERCUT_DY_MIN = -1.5;
-const UPPERCUT_DY_MAX = 3.2;
-const UPPERCUT_CONE_DOT = 0.05;
-const UPPERCUT_SELF_LIFT = 13.0;
-const UPPERCUT_SELF_FWD = 3.0;
-
-const POKE_RANGE = 2.6;
-const POKE_CONE_DOT = 0.15;
-const POKE_NEAR_DIST = 1.2;
-
-const AXE_RANGE = 2.7;
-const AXE_CONE_DOT = 0.1;
-const AXE_NEAR_DIST = 1.2;
 
 const PARACHUTE_MAX_FALL_SPEED = 2.5;
 const PARACHUTE_STEER_SPEED = 5.5;
@@ -2309,22 +2284,22 @@ export class MatchEngine implements MatchView {
         fireShotgun(this, active, team);
         break;
       case 'dynamite':
-        this.dropDynamite(active, team);
+        dropDynamite(this, active, team);
         break;
       case 'mine':
-        this.dropMine(active, team);
+        dropMine(this, active, team);
         break;
       case 'bat':
-        this.swingBat(active);
+        swingBat(this, active);
         break;
       case 'uppercut':
-        this.performUppercut(active, team);
+        performUppercut(this, active, team);
         break;
       case 'poke':
-        this.performPoke(active);
+        performPoke(this, active);
         break;
       case 'battle_axe':
-        this.performBattleAxe(active, team);
+        performBattleAxe(this, active, team);
         break;
       case 'smg':
         if (Number.isFinite(team.ammo.smg)) {
@@ -3392,331 +3367,6 @@ export class MatchEngine implements MatchView {
       this.endRope(active);
       this.endTurnIdle(active);
     }
-  }
-
-  private dropDynamite(active: UnitState, team: TeamState): void {
-    const def = WEAPONS.dynamite;
-    if (Number.isFinite(team.ammo.dynamite)) {
-      team.ammo.dynamite--;
-    }
-
-    const dropPos: Vec3 = {
-      x: active.pos.x,
-      y: Math.max(this.waterLevel + 0.5, active.pos.y - UNIT_COLLISION_RADIUS + DYNAMITE_RADIUS),
-      z: active.pos.z,
-    };
-
-    addProjectile(this, {
-      id: this.nextId('dyn'),
-      weaponId: 'dynamite',
-      ownerId: active.id,
-      pos: dropPos,
-      vel: { x: 0, y: 0, z: 0 },
-      fuse: def.defaultFuse,
-      age: 0,
-      bounces: false,
-      bounceRestitution: 0,
-      windFactor: 0,
-      blastRadius: def.blastRadius,
-      maxDamage: def.maxDamage,
-      knockbackStrength: def.knockbackStrength,
-    });
-
-    this.stats.shotsFired++;
-    this.events.push({
-      type: 'WEAPON_FIRED',
-      unitId: active.id,
-      weaponId: 'dynamite',
-      pos: { ...dropPos },
-    });
-    this.emitQuip(active, 'fire');
-    this.enterRetreat(this.attackRetreatSeconds());
-  }
-
-  private dropMine(active: UnitState, team: TeamState): void {
-    if (Number.isFinite(team.ammo.mine)) {
-      team.ammo.mine--;
-    }
-
-    const dropPos: Vec3 = {
-      x: active.pos.x,
-      y: Math.max(this.waterLevel + 0.5, active.pos.y - UNIT_COLLISION_RADIUS + MINE_RADIUS),
-      z: active.pos.z,
-    };
-
-    this.mines.push({
-      id: this.nextId('mine'),
-      ownerId: active.id,
-      pos: dropPos,
-      vel: { x: 0, y: 0, z: 0 },
-      armed: false,
-      armTimer: MINE_ARM_TIME,
-      triggered: false,
-      fuseTimer: MINE_FUSE_TIME,
-      grounded: false,
-    });
-
-    this.stats.shotsFired++;
-    this.events.push({
-      type: 'WEAPON_FIRED',
-      unitId: active.id,
-      weaponId: 'mine',
-      pos: { ...dropPos },
-    });
-    this.emitQuip(active, 'fire');
-    this.enterRetreat(this.attackRetreatSeconds());
-  }
-
-  private swingBat(active: UnitState): void {
-    const def = WEAPONS.bat;
-    const aimDir = getAimDirection(active.aimYaw, active.aimPitch);
-    const launchDir = normalize3({ x: aimDir.x, y: aimDir.y + BAT_LIFT, z: aimDir.z });
-
-    for (const target of this.units) {
-      if (!target.alive || target.id === active.id) continue;
-      const dx = target.pos.x - active.pos.x;
-      const dy = target.pos.y - active.pos.y;
-      const dz = target.pos.z - active.pos.z;
-      const dist = Math.hypot(dx, dy, dz);
-      if (dist > BAT_RANGE) continue;
-
-      if (dist > 1e-6) {
-        const dot = (dx * aimDir.x + dy * aimDir.y + dz * aimDir.z) / dist;
-        if (dot <= BAT_CONE_DOT) continue;
-      }
-
-      applyDirectDamage(this, target, def.maxDamage, active.teamIndex, 'bat');
-      if (!target.frozen) {
-        applyKnockback(target, scale3(launchDir, def.knockbackStrength));
-      }
-    }
-
-    if (this.fortSystem) {
-      const origin: Vec3 = { x: active.pos.x, y: active.pos.y + 0.35, z: active.pos.z };
-      const voxelHit = raycastVoxels(this.grid, origin, aimDir, BAT_RANGE);
-      if (voxelHit.hit) {
-        const dmg = Math.round(def.maxDamage * this.damageMultiplier);
-        const fortRes = this.fortSystem.onVoxelDamage(voxelHit.voxel, dmg, 'bat', this.grid);
-        processFortDamageResult(this, fortRes, active.teamIndex);
-      }
-    }
-
-    this.stats.shotsFired++;
-    this.events.push({
-      type: 'WEAPON_FIRED',
-      unitId: active.id,
-      weaponId: 'bat',
-      pos: { ...active.pos },
-    });
-    this.events.push({
-      type: 'BAT_SWING',
-      pos: { ...active.pos },
-      dir: { ...aimDir },
-    });
-    this.emitQuip(active, 'fire');
-    this.enterResolving();
-  }
-
-  private performUppercut(active: UnitState, team: TeamState): void {
-    const def = WEAPONS.uppercut;
-    if (Number.isFinite(team.ammo.uppercut)) {
-      team.ammo.uppercut--;
-    }
-    const fwd: Vec3 = {
-      x: Math.sin(active.aimYaw),
-      y: 0,
-      z: Math.cos(active.aimYaw),
-    };
-
-    const carvePos: Vec3 = {
-      x: active.pos.x + fwd.x * 0.6,
-      y: active.pos.y + 2.0,
-      z: active.pos.z + fwd.z * 0.6,
-    };
-    this.grid.carveCrater(
-      carvePos,
-      UPPERCUT_CARVE_RADIUS,
-      getProtectedKeepVoxelPredicate(this),
-      true,
-    );
-    if (this.fortSystem) {
-      const dmg = Math.round(def.maxDamage * this.damageMultiplier);
-      const fortRes = this.fortSystem.onExplosion(
-        carvePos,
-        UPPERCUT_CARVE_RADIUS,
-        dmg,
-        'uppercut',
-        this.grid,
-      );
-      processFortDamageResult(this, fortRes, active.teamIndex);
-    }
-    revealExplosionToTeams(this, carvePos, UPPERCUT_CARVE_RADIUS, active.teamIndex);
-
-    active.vel.x += fwd.x * UPPERCUT_SELF_FWD;
-    active.vel.y = UPPERCUT_SELF_LIFT;
-    active.vel.z += fwd.z * UPPERCUT_SELF_FWD;
-    active.grounded = false;
-    active.settled = false;
-    active.sleepTimer = 0;
-    active.fallStartY = active.pos.y;
-
-    const launchDir = normalize3({ x: fwd.x * 0.55, y: 0.85, z: fwd.z * 0.55 });
-    let firstHitUnitId: string | undefined;
-
-    for (const target of this.units) {
-      if (!target.alive || target.id === active.id) continue;
-      const dx = target.pos.x - active.pos.x;
-      const dy = target.pos.y - active.pos.y;
-      const dz = target.pos.z - active.pos.z;
-      const horizDist = Math.hypot(dx, dz);
-      if (horizDist > UPPERCUT_RANGE_HORIZ) continue;
-      if (dy < UPPERCUT_DY_MIN || dy > UPPERCUT_DY_MAX) continue;
-
-      if (horizDist > UPPERCUT_NEAR_DIST) {
-        const dot = (dx * fwd.x + dz * fwd.z) / horizDist;
-        if (dot < UPPERCUT_CONE_DOT) continue;
-      }
-
-      if (firstHitUnitId === undefined) {
-        firstHitUnitId = target.id;
-      }
-      applyDirectDamage(this, target, def.maxDamage, active.teamIndex, 'uppercut');
-      if (!target.frozen) {
-        applyKnockback(target, scale3(launchDir, def.knockbackStrength));
-      }
-    }
-
-    this.stats.shotsFired++;
-    this.events.push({
-      type: 'WEAPON_FIRED',
-      unitId: active.id,
-      weaponId: 'uppercut',
-      pos: { ...active.pos },
-    });
-    this.events.push({
-      type: 'MELEE_STRIKE',
-      kind: 'uppercut',
-      unitId: active.id,
-      pos: { ...active.pos },
-      dir: { ...fwd },
-      hitUnitId: firstHitUnitId,
-    });
-    this.emitQuip(active, 'fire');
-    this.enterResolving();
-  }
-
-  private findNearestFrontUnit(
-    active: UnitState,
-    fwd: Vec3,
-    maxDist: number,
-    minDot: number,
-    nearDist: number,
-  ): UnitState | null {
-    let best: UnitState | null = null;
-    let bestDist = maxDist;
-
-    for (const target of this.units) {
-      if (!target.alive || target.id === active.id) continue;
-      const dx = target.pos.x - active.pos.x;
-      const dy = target.pos.y - active.pos.y;
-      const dz = target.pos.z - active.pos.z;
-      const dist = Math.hypot(dx, dy, dz);
-      if (dist > bestDist) continue;
-
-      if (dist > nearDist) {
-        const dot = (dx * fwd.x + dz * fwd.z) / dist;
-        if (dot < minDot) continue;
-      }
-
-      best = target;
-      bestDist = dist;
-    }
-
-    return best;
-  }
-
-  private performPoke(active: UnitState): void {
-    const def = WEAPONS.poke;
-    const fwd: Vec3 = {
-      x: Math.sin(active.aimYaw),
-      y: 0,
-      z: Math.cos(active.aimYaw),
-    };
-    const target = this.findNearestFrontUnit(active, fwd, POKE_RANGE, POKE_CONE_DOT, POKE_NEAR_DIST);
-
-    if (target && !target.frozen) {
-      const pushDir = normalize3({ x: fwd.x, y: 0.25, z: fwd.z });
-      applyKnockback(target, scale3(pushDir, def.knockbackStrength));
-    }
-
-    this.stats.shotsFired++;
-    this.events.push({
-      type: 'WEAPON_FIRED',
-      unitId: active.id,
-      weaponId: 'poke',
-      pos: { ...active.pos },
-    });
-    this.events.push({
-      type: 'MELEE_STRIKE',
-      kind: 'poke',
-      unitId: active.id,
-      pos: { ...active.pos },
-      dir: { ...fwd },
-      hitUnitId: target?.id,
-    });
-    this.emitQuip(active, 'fire');
-    this.enterResolving();
-  }
-
-  private performBattleAxe(active: UnitState, team: TeamState): void {
-    const def = WEAPONS.battle_axe;
-    if (Number.isFinite(team.ammo.battle_axe)) {
-      team.ammo.battle_axe--;
-    }
-
-    const fwd: Vec3 = {
-      x: Math.sin(active.aimYaw),
-      y: 0,
-      z: Math.cos(active.aimYaw),
-    };
-    const target = this.findNearestFrontUnit(active, fwd, AXE_RANGE, AXE_CONE_DOT, AXE_NEAR_DIST);
-
-    if (target) {
-      const dmg = Math.max(1, Math.floor(effectiveHp(target) / 2));
-      applyDirectDamage(this, target, dmg, active.teamIndex, 'battle_axe');
-      if (!target.frozen) {
-        const kbDir = normalize3({ x: fwd.x, y: 0.3, z: fwd.z });
-        applyKnockback(target, scale3(kbDir, def.knockbackStrength));
-      }
-    }
-
-    if (this.fortSystem) {
-      const origin: Vec3 = { x: active.pos.x, y: active.pos.y + 0.35, z: active.pos.z };
-      const voxelHit = raycastVoxels(this.grid, origin, fwd, AXE_RANGE);
-      if (voxelHit.hit) {
-        const dmg = Math.round(def.maxDamage * this.damageMultiplier);
-        const fortRes = this.fortSystem.onVoxelDamage(voxelHit.voxel, dmg, 'battle_axe', this.grid);
-        processFortDamageResult(this, fortRes, active.teamIndex);
-      }
-    }
-
-    this.stats.shotsFired++;
-    this.events.push({
-      type: 'WEAPON_FIRED',
-      unitId: active.id,
-      weaponId: 'battle_axe',
-      pos: { ...active.pos },
-    });
-    this.events.push({
-      type: 'MELEE_STRIKE',
-      kind: 'battle_axe',
-      unitId: active.id,
-      pos: { ...active.pos },
-      dir: { ...fwd },
-      hitUnitId: target?.id,
-    });
-    this.emitQuip(active, 'fire');
-    this.enterResolving();
   }
 
   private stepRetreat(input: PlayerInput, dt: number): void {

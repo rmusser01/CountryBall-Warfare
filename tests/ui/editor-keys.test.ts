@@ -41,6 +41,8 @@ describe('editorKeyAction', () => {
     expect(editorKeyAction('BracketRight')).toEqual({ kind: 'radius', step: 1 });
     expect(editorKeyAction('KeyP')).toEqual({ kind: 'pick' });
     expect(editorKeyAction('KeyX')).toEqual({ kind: 'xray' });
+    expect(editorKeyAction('KeyL')).toEqual({ kind: 'centreLine' });
+    expect(editorKeyAction('KeyC')).toEqual({ kind: 'squareUp' });
     expect(editorKeyAction('KeyM')).toEqual({ kind: 'mirrorX' });
     expect(editorKeyAction('Delete')).toEqual({ kind: 'deletePin' });
     expect(editorKeyAction('Backspace')).toEqual({ kind: 'deletePin' });

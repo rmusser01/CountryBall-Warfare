@@ -73,6 +73,9 @@ const BEHIND_FADE_OPACITY = 0.35;
 const BEHIND_SIGHT_STEP = 0.05;
 const BEHIND_SIGHT_EASE = 12;
 
+/** Level editor: travel over which the pivot takes up most of a change in ground height. */
+const GROUND_FOLLOW_BLOCKS = 8;
+
 /** The behind view's arm at this height angle: its direction, and its length up to the first wall. */
 function behindArm(grid: VoxelGrid, pivot: Vec3, yaw: number, elev: number): { dir: Vec3; dist: number } {
   const dir = {
@@ -221,6 +224,8 @@ export class HybridCamera {
   private setupYaw = DEFAULT_YAW;
 
   private yaw = DEFAULT_YAW;
+  /** Where `followGround` last looked at the ground, and the pivot height it is easing to. */
+  private groundPivot: Vec3 | null = null;
   private pitch = DEFAULT_PITCH;
   private distance = DEFAULT_DISTANCE;
   private target: Vec3 = { x: GRID_X * 0.5, y: 14, z: GRID_Z * 0.5 };
@@ -513,6 +518,7 @@ export class HybridCamera {
   }
 
   recenter(target: Vec3): void {
+    this.groundPivot = null;
     this.target = {
       x: clamp(target.x, 0, this.boardSizeX),
       y: clamp(target.y, 2, Math.max(8, this.boardSizeY - 8)),
@@ -679,6 +685,7 @@ export class HybridCamera {
   }
 
   setOrbitView(view: OrbitView): void {
+    this.groundPivot = null;
     this.target = {
       x: clamp(view.target.x, 0, this.boardSizeX),
       y: clamp(view.target.y, 2, Math.max(8, this.boardSizeY - 8)),
@@ -702,10 +709,29 @@ export class HybridCamera {
     return { ...this.target };
   }
 
-  /** Eases the pivot height toward the ground (or water) under it. */
+  /**
+   * Eases the pivot height toward the ground (or water) as the view travels over the map. Only travel
+   * counts: building or digging under a view that stays put must not move it.
+   */
   followGround(grid: VoxelGrid, waterLevel: number, dt: number): void {
-    const goal = Math.max(grid.getSurfaceY(this.target.x, this.target.z) + 1, waterLevel);
-    this.target.y += (goal - this.target.y) * (1 - Math.exp(-6 * Math.min(dt, 0.1)));
+    const { x, y, z } = this.target;
+    const pivot = (this.groundPivot ??= { x, y, z });
+    const moved = Math.hypot(x - pivot.x, z - pivot.z);
+    if (moved > 0) {
+      const ground = Math.max(grid.getSurfaceY(x, z) + 1, waterLevel);
+      pivot.y += (ground - pivot.y) * (1 - Math.exp(-moved / GROUND_FOLLOW_BLOCKS));
+      pivot.x = x;
+      pivot.z = z;
+    }
+    this.target.y += (pivot.y - y) * (1 - Math.exp(-6 * Math.min(dt, 0.1)));
+  }
+
+  /** Turns the orbit view square to the board: the nearest side first, then a quarter turn each time. */
+  squareUp(): void {
+    const quarter = Math.PI / 2;
+    const nearest = Math.round(this.yaw / quarter) * quarter;
+    const square = Math.abs(this.yaw - nearest) < 1e-6;
+    this.yaw = wrapAngle(square ? nearest + quarter : nearest);
   }
 
   /** Multiplicative zoom that keeps `focus` fixed on screen; zooms about the pivot without one. */
@@ -715,9 +741,11 @@ export class HybridCamera {
     const s = next / this.distance;
     this.distance = next;
     if (!focus) return;
+    const oldY = this.target.y;
     this.target.x = clamp(focus.x + (this.target.x - focus.x) * s, 0, this.boardSizeX);
     this.target.y = clamp(focus.y + (this.target.y - focus.y) * s, 2, Math.max(8, this.boardSizeY - 8));
     this.target.z = clamp(focus.z + (this.target.z - focus.z) * s, 0, this.boardSizeZ);
+    if (this.groundPivot) this.groundPivot.y += this.target.y - oldY; // or the view slides back after the zoom
   }
 
   /** WASD pan along the camera heading at a speed scaled by distance. */

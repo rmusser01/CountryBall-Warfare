@@ -170,6 +170,10 @@ export class EditorRenderer {
   private readonly mirrorHalfMat = new THREE.MeshBasicMaterial({ color: '#f87171', transparent: true, opacity: 0.25, depthTest: false, depthWrite: false });
   private readonly mirrorLine = new THREE.Mesh(this.boxPreviewGeo, this.mirrorLineMat);
   private readonly mirrorHalf = new THREE.Mesh(this.boxPreviewGeo, this.mirrorHalfMat);
+  // Centre line: a ribbon laid over the ground where the map mirrors
+  private readonly centreLineMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.75, depthWrite: false, side: THREE.DoubleSide });
+  private readonly centreLine = new THREE.Mesh(new THREE.BufferGeometry(), this.centreLineMat);
+  private centreLineRows = '';
   private readonly fortSlotsSubGroup = new THREE.Group();
   private readonly fortLinksSubGroup = new THREE.Group();
   private readonly fortHoverGroup = new THREE.Group();
@@ -308,6 +312,12 @@ export class EditorRenderer {
     this.mirrorHalf.name = 'editor-mirror-half';
     this.mirrorGuideGroup.add(this.mirrorLine, this.mirrorHalf);
     this.group.add(this.mirrorGuideGroup);
+
+    this.centreLine.name = 'editor-centre-line';
+    this.centreLine.visible = false;
+    this.centreLine.frustumCulled = false; // its shape changes with the ground
+    this.centreLine.renderOrder = 5; // over the see-through water
+    this.group.add(this.centreLine);
 
     // Spawn pin shared geometries & metallic pole material
     this.pinRingGeo = new THREE.RingGeometry(0.65, 1.05, 24);
@@ -488,6 +498,36 @@ export class EditorRenderer {
     this.mirrorHalf.visible = replace !== null;
     this.mirrorHalf.scale.set(sizeX / 2, 0.2, sizeZ);
     this.mirrorHalf.position.set(replace === 'low' ? sizeX / 4 : (sizeX * 3) / 4, y, sizeZ / 2);
+  }
+
+  /** The line the map mirrors across, laid over the ground and the water; null hides it. */
+  updateCentreLine(grid: VoxelGrid | null, waterLevel = 0): void {
+    this.centreLine.visible = !this.disposed && grid !== null;
+    if (!grid || this.disposed) return;
+    const { sizeX, sizeY, sizeZ, strip } = grid;
+    const mid = sizeX / 2;
+    const rows: Array<[y: number, z: number]> = [];
+    if (strip) {
+      rows.push([0, sizeZ + 0.06], [sizeY, sizeZ + 0.06]); // upright on the face the camera sees
+    } else {
+      for (let z = 0; z < sizeZ; z++) {
+        const top = Math.max(grid.getSurfaceY(mid - 1, z), grid.getSurfaceY(mid, z)) + 1;
+        const y = top > waterLevel ? top + 0.06 : waterLevel + 0.3; // clear of the waves
+        rows.push([y, z], [y, z + 1]);
+      }
+    }
+    const key = `${sizeX}:${rows.join(';')}`;
+    if (key === this.centreLineRows) return;
+    this.centreLineRows = key;
+    const index: number[] = [];
+    for (let i = 0; i + 1 < rows.length; i++) {
+      const a = i * 2;
+      index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+    this.centreLine.geometry.dispose();
+    this.centreLine.geometry = new THREE.BufferGeometry()
+      .setAttribute('position', new THREE.Float32BufferAttribute(rows.flatMap(([y, z]) => [mid - 0.3, y, z, mid + 0.3, y, z]), 3))
+      .setIndex(index);
   }
 
   /**
@@ -1247,6 +1287,7 @@ export class EditorRenderer {
     this.boxPreviewGroup.visible = false;
     this.objectMesher.group.visible = false;
     this.mirrorGuideGroup.visible = false;
+    this.centreLine.visible = false;
   }
 
   /** Releases all shared and per-pin/per-fort GPU geometries and materials. */
@@ -1285,6 +1326,8 @@ export class EditorRenderer {
     this.objectMesher.dispose();
     this.mirrorLineMat.dispose();
     this.mirrorHalfMat.dispose();
+    this.centreLine.geometry.dispose();
+    this.centreLineMat.dispose();
 
     this.keepBoxGeo.dispose();
     this.keepWireGeo.dispose();

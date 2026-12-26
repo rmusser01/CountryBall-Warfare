@@ -44,6 +44,8 @@ export interface EditorOverlayCallbacks {
   onMirrorMap?: () => void;
   onClearFortMarkers?: () => void;
   onToggleXray: () => void;
+  onToggleCentreLine: () => void;
+  onSquareUp: () => void;
   onToggleCreativeFly?: () => void;
   onSelectMapSize: (size: MapSizeId) => void;
   onSelectBiome: (biome: BiomeId) => void;
@@ -303,6 +305,7 @@ export class EditorOverlay {
   private undoBtn!: HTMLButtonElement;
   private redoBtn!: HTMLButtonElement;
   private flyModeBtn!: HTMLButtonElement;
+  private squareUpBtn!: HTMLButtonElement;
   private playBtn!: HTMLButtonElement;
   private playtestFortsBtn!: HTMLButtonElement;
   private importFileInput!: HTMLInputElement;
@@ -345,6 +348,7 @@ export class EditorOverlay {
   private fortReadinessGroupEl!: HTMLDivElement;
   private fortReadinessEl!: HTMLDivElement;
   private xrayBtn!: HTMLButtonElement;
+  private centreLineBtn!: HTMLButtonElement;
 
   // Right Map Panel refs
   private rightPanelEl!: HTMLElement;
@@ -532,6 +536,14 @@ export class EditorOverlay {
     backBtn.title = 'Return to Setup';
     bindButtonClick(backBtn, () => this.callbacks.onBackToSetup());
 
+    this.squareUpBtn = document.createElement('button');
+    this.squareUpBtn.type = 'button';
+    this.squareUpBtn.className = 'btn btn-sm editor-square-up-btn';
+    this.squareUpBtn.textContent = 'Square Up [C]';
+    this.squareUpBtn.title = 'Turn the view square to the board; again for the next side (Hotkey C)';
+    bindButtonClick(this.squareUpBtn, () => this.callbacks.onSquareUp());
+
+    navGroup.appendChild(this.squareUpBtn);
     navGroup.appendChild(this.flyModeBtn);
     navGroup.appendChild(this.playtestFortsBtn);
     navGroup.appendChild(this.playBtn);
@@ -923,6 +935,14 @@ export class EditorOverlay {
     this.fortReadinessEl.textContent = 'Need at least 2 team Keeps (Team 1 & Team 2)';
     this.fortReadinessGroupEl.appendChild(this.fortReadinessEl);
     rail.appendChild(this.fortReadinessGroupEl);
+
+    this.centreLineBtn = railButton('editor-centre-line-btn', '', 'Show the line Mirror map copies across (Hotkey L)', () =>
+      this.callbacks.onToggleCentreLine(),
+    );
+    const centreLineSection = document.createElement('div');
+    centreLineSection.className = 'editor-rail-section editor-view-section';
+    centreLineSection.appendChild(this.centreLineBtn);
+    rail.appendChild(centreLineSection);
 
     // X-Ray [X] toggle (always visible in tool rail)
     const xraySection = document.createElement('div');
@@ -1482,6 +1502,7 @@ export class EditorOverlay {
     pointerLocked = false,
     fastFly = false,
     outOfReach = false,
+    centreLine = true,
   ): void {
     // Top bar: Map Name, Creative Fly mode & Undo/Redo counts
     const activeEl = (document as { activeElement?: unknown }).activeElement;
@@ -1497,6 +1518,9 @@ export class EditorOverlay {
     this.mapSelector.root.style.display = strip ? 'none' : '';
     for (const id of HIDDEN_ON_STRIPS) this.toolButtons.get(id)!.style.display = strip ? 'none' : '';
     this.flyModeBtn.style.display = strip ? 'none' : '';
+    this.squareUpBtn.style.display = strip || creativeFly ? 'none' : '';
+    this.centreLineBtn.classList.toggle('active', centreLine);
+    this.centreLineBtn.textContent = centreLine ? 'Centre Line [L]: ON' : 'Centre Line [L]: OFF';
     this.xraySectionEl.style.display = strip ? 'none' : '';
     this.fortStarterEl.style.display = strip ? 'none' : '';
     this.boxHeightEl.style.display = strip ? 'none' : '';

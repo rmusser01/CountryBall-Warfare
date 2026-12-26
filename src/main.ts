@@ -465,6 +465,7 @@ function bootstrap(): void {
 
   let editorSession: EditorSession | null = null;
   let editorXrayEnabled = false;
+  let editorCentreLine = true;
   let editorHoverHit: PlacementRayHit | null = null;
   let editorFlattenY: number | null = null;
   let editorSculpting = false;
@@ -1034,6 +1035,11 @@ function bootstrap(): void {
       hybridCamera.frameBoard(center, diorama.camera.aspect);
       diorama.setFogForViewDistance(hybridCamera.getOrbitView().distance);
     }
+  };
+
+  /** Not while flying, where the mouse aims, nor on a side view map, which is always square. */
+  const squareUpEditorView = (): void => {
+    if (editorSession && !editorSession.grid.strip && !editorCreativeFly) hybridCamera.squareUp();
   };
 
   const leaveEditorVisuals = (): void => {
@@ -3456,6 +3462,10 @@ function bootstrap(): void {
         diorama.fogTexture.setCutaway(false);
       }
     },
+    onToggleCentreLine: () => {
+      editorCentreLine = !editorCentreLine;
+    },
+    onSquareUp: squareUpEditorView,
     onToggleCreativeFly: () => {
       setEditorCreativeMode(!editorCreativeFly);
     },
@@ -4594,6 +4604,12 @@ function bootstrap(): void {
             diorama.fogTexture.setCutaway(false);
           }
           break;
+        case 'centreLine':
+          editorCentreLine = !editorCentreLine;
+          break;
+        case 'squareUp':
+          squareUpEditorView();
+          break;
         case 'turnObject':
           if (isStampTool(editorSession.tool)) editorSession.turnStamp();
           break;
@@ -5724,6 +5740,7 @@ function bootstrap(): void {
             }
           : null,
       );
+      editorRenderer.updateCentreLine(editorCentreLine ? sessionRef.grid : null, sessionRef.waterLevel);
       if (sessionRef.mirrorPicking) {
         editorOverlay.setFortHoverHint('Click the half to keep · [Esc] cancel');
       } else if (sessionRef.capturingObject && !sessionRef.boxDragging && sessionRef.tool !== 'move') {
@@ -5740,6 +5757,7 @@ function bootstrap(): void {
         pointerLocked &&
           editorHoverHit === null &&
           raycastEditorFromNdc(0, 0, EDITOR_RAY_MAX_DIST, false) !== null,
+        editorCentreLine,
       );
     } else {
       // Live 3D Setup Preview turntable

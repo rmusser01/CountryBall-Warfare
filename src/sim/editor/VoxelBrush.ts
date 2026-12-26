@@ -7,6 +7,8 @@ export type EditorToolId =
   | 'tunnel'
   | 'paint'
   | 'raise'
+  | 'lower'
+  | 'smooth'
   | 'flatten'
   | 'spawn'
   | 'fort_keep'
@@ -15,6 +17,10 @@ export type EditorToolId =
   | 'box'
   | 'objects'
   | 'move';
+/** They share key 5, in this order, and work on the ground's height while the button is held. */
+export const HILL_TOOLS: readonly EditorToolId[] = ['raise', 'lower', 'smooth'];
+export const isHillTool = (tool: EditorToolId): boolean => HILL_TOOLS.includes(tool);
+
 export type BrushShape = 'sphere' | 'cube' | 'cylinder';
 export type TunnelMode = 'level' | 'free';
 
@@ -29,6 +35,8 @@ export interface BrushDabParams {
   autoGrass: boolean;
   tunnelMode: TunnelMode;
   flattenTargetY?: number;
+  /** Raise, Lower and Smooth: the part blocks each column has still to move. Kept for the whole stroke. */
+  lift?: Map<number, number>;
 }
 
 export type VoxelChangeRecorder = (
@@ -368,12 +376,119 @@ function groundUnder(grid: VoxelGrid, x: number, y: number, z: number): number {
   return grid.strip ? grid.groundAt(x, y, z) : grid.getSurfaceY(x, z);
 }
 
+/** How much of a dab reaches a column: a Sphere makes a round hill, the other shapes sheer sides. */
+function hillShare(dx: number, dz: number, radius: number, shape: BrushShape): number {
+  if (!isInsideHorizontalFootprint(dx, dz, radius, shape)) return 0;
+  return shape === 'sphere' ? (1 - (dx * dx + dz * dz) / (radius * radius)) ** 2 : 1;
+}
+
+/** Whether a column is due its next whole block. Starting half way there, a first click shows at once. */
+function dueBlock(lift: Map<number, number>, column: number, share: number): boolean {
+  const before = lift.get(column) ?? 0.5;
+  lift.set(column, before + share);
+  return Math.floor(before + share) > Math.floor(before);
+}
+
+/** Takes a column down to `toY`. Grass, sand and snow stay on top. */
+function lowerColumn(
+  grid: VoxelGrid,
+  x: number,
+  z: number,
+  fromY: number,
+  toY: number,
+  record: VoxelChangeRecorder,
+): number {
+  const cover = grid.get(x, fromY, z);
+  let changed = 0;
+  for (let y = fromY; y > toY; y--) {
+    if (writeClampedVoxel(grid, x, y, z, VoxelMaterial.AIR, record)) changed++;
+  }
+  const covers = cover === VoxelMaterial.GRASS || cover === VoxelMaterial.SAND || cover === VoxelMaterial.SNOW;
+  if (changed > 0 && covers && grid.isSolid(x, toY, z) && writeClampedVoxel(grid, x, toY, z, cover, record)) changed++;
+  return changed;
+}
+
+function applyLower(grid: VoxelGrid, params: BrushDabParams, record: VoxelChangeRecorder): number {
+  const { center, radius, shape, lift = new Map() } = params;
+  const minX = clampInt(center.x - radius, 1, grid.sizeX - 2);
+  const maxX = clampInt(Math.ceil(center.x + radius), 1, grid.sizeX - 2);
+  const [minZ, maxZ] = footprintZ(grid, center, radius);
+
+  let changed = 0;
+  for (let z = minZ; z <= maxZ; z++) {
+    const dz = grid.strip ? 0 : z + 0.5 - center.z;
+    for (let x = minX; x <= maxX; x++) {
+      const share = hillShare(x + 0.5 - center.x, dz, radius, shape);
+      if (share === 0 || !dueBlock(lift, z * grid.sizeX + x, share)) continue;
+      const surfY = groundUnder(grid, x, center.y, z);
+      if (surfY >= 1) changed += lowerColumn(grid, x, z, surfY, surfY - 1, record);
+    }
+  }
+  return changed;
+}
+
+/** Moves each column toward the average height of the 5 by 5 around it (5 along a strip). */
+function applySmooth(grid: VoxelGrid, params: BrushDabParams, record: VoxelChangeRecorder): number {
+  const { center, radius, shape, lift = new Map() } = params;
+  const minX = clampInt(center.x - radius, 1, grid.sizeX - 2);
+  const maxX = clampInt(Math.ceil(center.x + radius), 1, grid.sizeX - 2);
+  const [minZ, maxZ] = footprintZ(grid, center, radius);
+  const reachZ = grid.strip ? 0 : 2;
+
+  // Heights before this dab, or columns already done would pull on the rest. They include part
+  // blocks: rounded each time, a slope would stop wearing down or come out bumpy.
+  const width = maxX - minX + 5;
+  const heights: number[] = [];
+  for (let z = minZ - reachZ; z <= maxZ + reachZ; z++) {
+    for (let x = minX - 2; x <= maxX + 2; x++) {
+      heights.push(groundUnder(grid, x, center.y, z) + (lift.get(z * grid.sizeX + x) ?? 0));
+    }
+  }
+
+  let changed = 0;
+  for (let z = minZ; z <= maxZ; z++) {
+    const dz = grid.strip ? 0 : z + 0.5 - center.z;
+    for (let x = minX; x <= maxX; x++) {
+      const share = hillShare(x + 0.5 - center.x, dz, radius, shape);
+      const at = (z - minZ + reachZ) * width + (x - minX + 2);
+      const height = heights[at];
+      const surfY = Math.round(height);
+      if (share === 0 || surfY < 1) continue;
+
+      let sum = 0;
+      let count = 0;
+      for (let oz = -reachZ; oz <= reachZ; oz++) {
+        for (let ox = -2; ox <= 2; ox++) {
+          const h = heights[at + oz * width + ox];
+          if (h < 0) continue; // off the map
+          sum += h;
+          count++;
+        }
+      }
+      const exact = clamp(height + (sum / count - height) * share, 1, grid.sizeY - 3);
+      const goal = Math.round(exact);
+      // Just short of half, so rounding the sum always gives back the block it stands on
+      lift.set(z * grid.sizeX + x, clamp(exact - goal, -0.499, 0.499));
+      if (goal < surfY) {
+        changed += lowerColumn(grid, x, z, surfY, goal, record);
+      } else if (goal > surfY) {
+        const top = grid.get(x, surfY, z);
+        const under = top === VoxelMaterial.GRASS ? VoxelMaterial.DIRT : top;
+        for (let y = surfY; y <= goal; y++) {
+          if (writeClampedVoxel(grid, x, y, z, y === goal ? top : under, record)) changed++;
+        }
+      }
+    }
+  }
+  return changed;
+}
+
 function applyRaise(
   grid: VoxelGrid,
   params: BrushDabParams,
   record: VoxelChangeRecorder,
 ): number {
-  const { center, radius, shape, material, autoGrass } = params;
+  const { center, radius, shape, material, autoGrass, lift = new Map() } = params;
   const fillMat =
     material !== VoxelMaterial.AIR && material !== VoxelMaterial.BEDROCK
       ? material
@@ -389,7 +504,8 @@ function applyRaise(
     const dz = grid.strip ? 0 : z + 0.5 - center.z;
     for (let x = minX; x <= maxX; x++) {
       const dx = x + 0.5 - center.x;
-      if (!isInsideHorizontalFootprint(dx, dz, radius, shape)) continue;
+      const share = hillShare(dx, dz, radius, shape);
+      if (share === 0 || !dueBlock(lift, z * grid.sizeX + x, share)) continue;
 
       const surfY = groundUnder(grid, x, center.y, z);
       if (surfY < 0 || surfY >= maxAllowedY) continue;
@@ -500,6 +616,10 @@ export function applyBrushDab(
       return applyPaint(grid, effectiveParams, record);
     case 'raise':
       return applyRaise(grid, effectiveParams, record);
+    case 'lower':
+      return applyLower(grid, effectiveParams, record);
+    case 'smooth':
+      return applySmooth(grid, effectiveParams, record);
     case 'flatten':
       return applyFlatten(grid, effectiveParams, record);
   }

@@ -49,6 +49,7 @@ import {
 } from './FortSlotGraph';
 import { mirrorMarkers, mirrorVoxels, type MirrorKeep } from './MapMirror';
 import {
+  isHillTool,
   applyBrushDab,
   BrushShape,
   EditorToolId,
@@ -733,6 +734,8 @@ export class EditorSession {
 
   private strokeStartGrid: VoxelGrid | null = null;
   private raiseClock = 0;
+  /** Part blocks each column has risen or sunk this stroke. */
+  private readonly strokeLift = new Map<number, number>();
 
   /** Grid as it was at `beginStroke` during an open stroke, or without what is being moved; otherwise the live grid. */
   get aimGrid(): VoxelGrid {
@@ -751,7 +754,7 @@ export class EditorSession {
     return Math.max(fine ? 0.5 : 1, this.radius);
   }
 
-  /** Where a dab lands for a raycast hit (Add/Carve offsets, Raise on the column top). */
+  /** Where a dab lands for a raycast hit (Add/Carve offsets, Raise, Lower and Smooth on the column top). */
   brushCenter(point: Vec3, normal: Vec3): Vec3 {
     const r = this.radius;
     const t = this.tool;
@@ -773,7 +776,7 @@ export class EditorSession {
         z: point.z - normal.z * 0.35 * r,
       };
     }
-    if (this.tool === 'raise' && !this.grid.strip) {
+    if (isHillTool(this.tool) && !this.grid.strip) {
       return { x: point.x, y: this.grid.getSurfaceY(point.x, point.z) + 1, z: point.z };
     }
     return point;
@@ -864,14 +867,15 @@ export class EditorSession {
     this.lastDabCenter = null;
     this.strokeFlattenY = flattenY;
     this.raiseClock = 0;
+    this.strokeLift.clear();
   }
 
   /**
-   * Held Raise: one dab per `RAISE_STEP_SECONDS` of (clamped) elapsed time, so the rate is
-   * frame-rate independent. Returns 0 unless a Raise stroke is open.
+   * Held Raise, Lower or Smooth: one dab per `RAISE_STEP_SECONDS` of (clamped) elapsed time, so the rate is
+   * frame-rate independent. Returns 0 unless such a stroke is open.
    */
   holdRaise(dt: number, center: Vec3, normal: Vec3, cameraDir: Vec3): number {
-    if (!this.strokeActive || this.tool !== 'raise') return 0;
+    if (!this.strokeActive || !isHillTool(this.tool)) return 0;
     this.raiseClock += Math.min(dt, 0.25);
     let changed = 0;
     while (this.raiseClock >= RAISE_STEP_SECONDS) {
@@ -949,6 +953,7 @@ export class EditorSession {
         autoGrass: this.autoGrass,
         tunnelMode: this.tunnelMode,
         flattenTargetY: this.strokeFlattenY,
+        lift: this.strokeLift,
       },
       (idx, before, after) => this.recordStrokeDelta(idx, before, after),
     );

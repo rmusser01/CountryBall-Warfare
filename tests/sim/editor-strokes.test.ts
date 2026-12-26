@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { EditorSession } from '../../src/sim/editor/EditorSession';
+import { VoxelMaterial } from '../../src/sim/game/Types';
 import { raycastVoxels } from '../../src/sim/physics/VoxelRaycast';
 
 const mk = () => new EditorSession({ starter: 'flat' } as never);
@@ -134,5 +135,73 @@ describe('held Raise', () => {
     expect(s.grid.getSurfaceY(64, 64)).toBe(Y + 8);
     s.undo();
     expect(s.grid.getSurfaceY(64, 64)).toBe(Y);
+  });
+});
+
+describe('hill tools', () => {
+  const up = { x: 0, y: 1, z: 0 };
+  const down = { x: 0, y: -1, z: 0 };
+  const C = 64.5;
+  /** Holds the button for `seconds` at the middle of the map. */
+  const hold = (s: ReturnType<typeof mk>, tool: 'raise' | 'lower' | 'smooth', seconds: number) => {
+    s.tool = tool;
+    s.beginStroke();
+    for (let i = 0; i < seconds * 32; i++) s.holdRaise(1 / 32, s.brushCenter({ x: C, y: Y + 1, z: C }, up), up, down);
+    s.commitStroke();
+  };
+  const row = (s: ReturnType<typeof mk>) => Array.from({ length: 13 }, (_, i) => s.grid.getSurfaceY(64 + i, 64) - Y);
+  const steepest = (h: number[]) => Math.max(...h.slice(1).map((v, i) => Math.abs(v - h[i])));
+
+  it('a Sphere raises a round hill and lowers a round dip; a Cylinder keeps sheer sides', () => {
+    const s = mk();
+    s.radius = 10;
+    hold(s, 'raise', 1);
+    const hill = row(s);
+    expect([hill[0], hill[10]]).toEqual([8, 0]);
+    expect(hill).toEqual([...hill].sort((a, b) => b - a));
+    expect(steepest(hill)).toBeLessThanOrEqual(2);
+
+    const dip = mk();
+    dip.radius = 10;
+    hold(dip, 'lower', 0.5);
+    expect(row(dip)[0]).toBe(-4);
+    expect(steepest(row(dip))).toBeLessThanOrEqual(1);
+    expect(dip.grid.get(64, Y - 4, 64)).toBe(VoxelMaterial.GRASS); // grass stays on top
+
+    const mesa = mk();
+    mesa.radius = 5;
+    mesa.shape = 'cylinder';
+    hold(mesa, 'raise', 1);
+    expect(row(mesa).slice(3, 7)).toEqual([8, 8, 8, 0]);
+  });
+
+  it('Smooth wears a pillar down into a slope, and undo puts everything back', () => {
+    const s = mk();
+    const flat = s.grid.rawData().slice();
+    s.radius = 4;
+    s.shape = 'cube';
+    hold(s, 'raise', 1);
+    expect(steepest(row(s))).toBe(8);
+    s.shape = 'sphere';
+    s.radius = 10;
+    hold(s, 'smooth', 3);
+    const slope = row(s);
+    expect(steepest(slope)).toBeLessThanOrEqual(1);
+    expect(slope).toEqual([...slope].sort((a, b) => b - a)); // no bumps
+    expect(s.grid.get(64, s.grid.getSurfaceY(64, 64), 64)).toBe(VoxelMaterial.GRASS);
+    s.undo();
+    s.undo();
+    expect(Buffer.compare(s.grid.rawData(), flat)).toBe(0);
+  });
+
+  it('Smooth leaves flat ground alone, and Lower stops at the bottom of the map', () => {
+    const s = mk();
+    const flat = s.grid.rawData().slice();
+    s.radius = 6;
+    hold(s, 'smooth', 1);
+    expect(Buffer.compare(s.grid.rawData(), flat)).toBe(0);
+    hold(s, 'lower', 10);
+    expect(s.grid.get(64, 0, 64)).toBe(VoxelMaterial.BEDROCK);
+    expect(s.grid.getSurfaceY(64, 64)).toBe(0);
   });
 });

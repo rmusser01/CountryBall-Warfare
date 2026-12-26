@@ -558,6 +558,17 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     expect(bridgeToolBtn.textContent).toContain('0');
     expect(bridgeToolBtn.textContent).toContain('Bridge');
 
+    // Raise, Lower and Smooth share one place in the list
+    const raiseBtn = toolBtns.find((b) => b.dataset.editorTool === 'raise')!;
+    const smoothPill = findAll(root, (e) => e.dataset.hillTool === 'smooth')[0];
+    session.tool = 'smooth';
+    overlay.sync(session, false, null);
+    expect([raiseBtn.classList.contains('active'), smoothPill.classList.contains('active')]).toEqual([true, true]);
+    smoothPill.click();
+    expect(onSelectTool).toHaveBeenLastCalledWith('smooth');
+    session.tool = 'add';
+    overlay.sync(session, false, null);
+
     keepToolBtn.click();
     expect(onSelectTool).toHaveBeenCalledWith('fort_keep');
     expect(keepToolBtn.blurCount).toBe(1);

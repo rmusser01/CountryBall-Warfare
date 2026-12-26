@@ -4,6 +4,7 @@ import { HIDDEN_ON_STRIPS } from '../sim/editor/EditorSession';
 import { editorControlsHint, editorToolHelp, editorViewHelp, toolHasSize, toolUsesMaterial } from './editorKeys';
 import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../sim/editor/CustomMapFormat';
 import type { EditorSession, EditorStarterId, SpawnPinStatus } from '../sim/editor/EditorSession';
+import { isHillTool } from '../sim/editor/VoxelBrush';
 import type { BrushShape, EditorToolId, TunnelMode } from '../sim/editor/VoxelBrush';
 import {
   COUNTRY_MAP_IDS,
@@ -72,7 +73,7 @@ const TOOLS: ReadonlyArray<{ id: EditorToolId; hotkey: string; label: string; ti
   { id: 'carve', hotkey: '2', label: 'Carve', title: 'Carve voxels away (Hotkey 2)' },
   { id: 'tunnel', hotkey: '3', label: 'Tunnel', title: 'Bore a tunnel into terrain (Hotkey 3)' },
   { id: 'paint', hotkey: '4', label: 'Paint', title: 'Paint surface material (Hotkey 4)' },
-  { id: 'raise', hotkey: '5', label: 'Raise', title: 'Raise terrain columns (Hotkey 5)' },
+  { id: 'raise', hotkey: '5', label: 'Raise', title: 'Raise, lower or smooth the ground (Hotkey 5, again for the next)' },
   { id: 'flatten', hotkey: '6', label: 'Flatten', title: 'Flatten terrain to clicked height (Hotkey 6)' },
   { id: 'spawn', hotkey: '7', label: 'Spawn', title: 'Place or remove Spawn Pins (Hotkey 7)' },
   { id: 'fort_keep', hotkey: '8', label: 'Keep', title: 'Place or remove Team Keep Marker (Hotkey 8)' },
@@ -81,6 +82,12 @@ const TOOLS: ReadonlyArray<{ id: EditorToolId; hotkey: string; label: string; ti
   { id: 'box', hotkey: 'B', label: 'Box', title: 'Drag out floors and walls (Hotkey B)' },
   { id: 'objects', hotkey: 'O', label: 'Objects', title: 'Save and stamp your own objects (Hotkey O)' },
   { id: 'move', hotkey: 'G', label: 'Move', title: 'Drag around something to pick it up, click to drop it (Hotkey G)' },
+];
+
+const HILLS: ReadonlyArray<{ id: EditorToolId; label: string; title: string }> = [
+  { id: 'raise', label: 'Raise', title: 'Hold to grow a hill: round with a Sphere, sheer with a Cube or Cylinder' },
+  { id: 'lower', label: 'Lower', title: 'Hold to sink the ground: round with a Sphere, sheer with a Cube or Cylinder' },
+  { id: 'smooth', label: 'Smooth', title: 'Hold to even out steps and sharp edges' },
 ];
 
 const SHAPES: ReadonlyArray<{ id: BrushShape; label: string }> = [
@@ -308,6 +315,8 @@ export class EditorOverlay {
   private squareUpBtn!: HTMLButtonElement;
   private playBtn!: HTMLButtonElement;
   private playtestFortsBtn!: HTMLButtonElement;
+  private hillGroupEl!: HTMLElement;
+  private readonly hillButtons = new Map<EditorToolId, HTMLButtonElement>();
   private importFileInput!: HTMLInputElement;
 
   // Left Tool Rail refs
@@ -592,6 +601,29 @@ export class EditorOverlay {
     toolsSection.appendChild(toolsLabel);
     toolsSection.appendChild(toolsGrid);
     rail.appendChild(toolsSection);
+
+    // Raise / Lower / Smooth (one place in the tool list)
+    this.hillGroupEl = document.createElement('div');
+    this.hillGroupEl.className = 'editor-rail-section';
+    const hillLabel = document.createElement('div');
+    hillLabel.className = 'editor-section-label';
+    hillLabel.textContent = 'Ground [5]';
+    const hillPills = document.createElement('div');
+    hillPills.className = 'pill-group editor-pill-row';
+    for (const hill of HILLS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn editor-pill-sm';
+      btn.dataset.hillTool = hill.id;
+      btn.textContent = hill.label;
+      btn.title = hill.title;
+      bindButtonClick(btn, () => this.callbacks.onSelectTool(hill.id));
+      this.hillButtons.set(hill.id, btn);
+      hillPills.appendChild(btn);
+    }
+    this.hillGroupEl.appendChild(hillLabel);
+    this.hillGroupEl.appendChild(hillPills);
+    rail.appendChild(this.hillGroupEl);
 
     // Brush Shape (3 pills)
     this.shapeGroupEl = document.createElement('div');
@@ -1558,8 +1590,10 @@ export class EditorOverlay {
 
     // Left tool rail: Tools, Shapes, Radius, Materials, Contextual toggles
     for (const [id, btn] of this.toolButtons) {
-      btn.classList.toggle('active', id === session.tool);
+      btn.classList.toggle('active', id === session.tool || (id === 'raise' && isHillTool(session.tool)));
     }
+    this.hillGroupEl.style.display = isHillTool(session.tool) ? 'flex' : 'none';
+    for (const [id, btn] of this.hillButtons) btn.classList.toggle('active', id === session.tool);
 
     const isBox = session.tool === 'box';
     const isObjects = session.tool === 'objects';

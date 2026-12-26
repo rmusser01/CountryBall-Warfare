@@ -78,6 +78,18 @@ describe('drawing on a side view map', () => {
     expect([solid(s, 50, 19), solid(s, 50, 22), solid(s, 50, 23), uneven(s)]).toEqual([false, true, false, 0]);
   });
 
+  it('lower and smooth work on a cave floor and leave the roof', () => {
+    const s = cave();
+    s.radius = 4;
+    s.tool = 'lower';
+    dab(s, 50, 14);
+    expect([solid(s, 50, 10), solid(s, 50, 9), solid(s, 50, 20)]).toEqual([false, true, true]);
+    fill(s, 49, 51, 10, 15);
+    s.tool = 'smooth';
+    dab(s, 50, 17);
+    expect([solid(s, 50, 15), solid(s, 50, 20), solid(s, 50, 22), uneven(s)]).toEqual([false, true, true, 0]);
+  });
+
   it('flatten removes only what stands on the ground, and fills up to it', () => {
     const s = cave();
     fill(s, 48, 52, 11, 13);
@@ -155,7 +167,7 @@ describe('drawing on a side view map', () => {
       [sizeX - 1, sizeY - 1],
     ];
     s.radius = 3;
-    for (const tool of ['add', 'carve', 'paint', 'raise', 'flatten'] as const) {
+    for (const tool of ['add', 'carve', 'paint', 'raise', 'lower', 'smooth', 'flatten'] as const) {
       s.tool = tool;
       for (const [x, y] of corners) dab(s, x, y);
     }

@@ -993,7 +993,7 @@ export class EditorOverlay {
     this.xrayBtn.type = 'button';
     this.xrayBtn.className = 'pill-btn editor-toggle-btn editor-xray-btn';
     this.xrayBtn.textContent = 'X-Ray: OFF';
-    this.xrayBtn.title = 'Toggle translucent surface X-Ray to inspect tunnels and caves (Hotkey X)';
+    this.xrayBtn.title = 'Toggle translucent surface X-Ray to inspect tunnels and caves (Hotkey U)';
     bindButtonClick(this.xrayBtn, () => this.callbacks.onToggleXray());
     xraySection.appendChild(this.xrayBtn);
     this.xraySectionEl = xraySection;

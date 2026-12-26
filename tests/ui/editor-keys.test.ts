@@ -5,7 +5,7 @@ import {
   editorControlsHelp,
   editorKeyAction,
   editorToolHelp,
-  flyClickTool, nextHillTool,
+  flyClickTool, flyInput, nextHillTool,
 } from '../../src/ui/editorKeys';
 
 describe('editorKeyAction', () => {
@@ -39,7 +39,7 @@ describe('editorKeyAction', () => {
     expect(editorKeyAction('BracketLeft')).toEqual({ kind: 'radius', step: -1 });
     expect(editorKeyAction('BracketRight')).toEqual({ kind: 'radius', step: 1 });
     expect(editorKeyAction('KeyP')).toEqual({ kind: 'pick' });
-    expect(editorKeyAction('KeyX')).toEqual({ kind: 'xray' });
+    expect(editorKeyAction('KeyU')).toEqual({ kind: 'xray' });
     expect(editorKeyAction('KeyL')).toEqual({ kind: 'centreLine' });
     expect(editorKeyAction('KeyC')).toEqual({ kind: 'squareUp' });
     expect(editorKeyAction('KeyM')).toEqual({ kind: 'mirrorX' });
@@ -50,7 +50,7 @@ describe('editorKeyAction', () => {
     expect(editorKeyAction('KeyF')).toEqual({ kind: 'fastFly' });
   });
   it('leaves other keys unbound', () => {
-    for (const c of ['KeyJ', 'KeyW', 'Space', 'KeyZ']) {
+    for (const c of ['KeyJ', 'KeyW', 'Space', 'KeyZ', 'KeyX']) {
       expect(editorKeyAction(c)).toBeNull();
     }
   });
@@ -75,6 +75,15 @@ describe('flyClickTool', () => {
 
 it('key 5 goes from any tool to Raise, then Lower, Smooth and round again', () => {
   expect((['add', 'raise', 'lower', 'smooth'] as const).map(nextHillTool)).toEqual(['raise', 'lower', 'smooth', 'raise']);
+});
+
+it('fly mode: WASD flies, Z goes up and X down, as do Space and Shift', () => {
+  const fly = (...keys: string[]) => Object.values(flyInput(new Set(keys)));
+  expect(fly('KeyW', 'KeyD')).toEqual([1, 1, 0]);
+  expect(fly('KeyS', 'KeyA', 'KeyZ')).toEqual([-1, -1, 1]);
+  expect([fly('KeyX'), fly('Space'), fly('ShiftLeft')]).toEqual([[0, 0, -1], [0, 0, 1], [0, 0, -1]]);
+  expect(fly('KeyZ', 'KeyX')).toEqual([0, 0, 0]);
+  expect(fly('Space', 'KeyZ')).toEqual([0, 0, 1]); // two keys are no faster
 });
 
 describe('createWheelStepper', () => {

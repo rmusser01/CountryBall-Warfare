@@ -57,6 +57,13 @@ const EFFECTS: Partial<Record<WeaponId, Record<string, number>>> = {
   nuke: { NUKE_DETONATED: 1 },
 };
 
+/** `stats.shotsFired` after the turn, which no hash covers: the weapons that count and those that don't. */
+const SHOTS: Partial<Record<WeaponId, number>> = {
+  smg: 1, blowtorch: 1, drill: 1, ram: 1, hussar: 1, babushka: 1, bison: 1, falcon: 1,
+  jetpack: 0, pogo: 0, freeze: 0, low_gravity: 0, double_damage: 0, radar: 0,
+  running_shoes: 0, ice_shoes: 0, water_shoes: 0, climbing_shoes: 0, scuba: 0,
+};
+
 describe('recorded weapons', () => {
   it.each(Object.keys(WEAPONS) as WeaponId[])('%s fires and replays exactly', (id) => {
     const r = recordWeapon(id);
@@ -64,6 +71,7 @@ describe('recorded weapons', () => {
     for (const [what, min] of Object.entries(EFFECTS[id] ?? { EXPLOSION: 1 })) {
       expect(r.seen[what] ?? 0, what).toBeGreaterThanOrEqual(min);
     }
+    if (id in SHOTS) expect(r.shots, 'shotsFired').toBe(SHOTS[id]);
     expect(r.hash).toMatchSnapshot();
   }, 60_000);
 });

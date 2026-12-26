@@ -122,7 +122,7 @@ function useOnMap(engine: MatchEngine, id: WeaponId, target: Vec3): void {
  * holds what no event reports: DUG (terrain changed), ROSE, ROPE_HELD, and for the
  * scuba gear SWAM (moved while under water) and SURFACED (then came back up).
  */
-export function recordWeapon(id: WeaponId): { hash: string; fired: boolean; seen: Record<string, number> } {
+export function recordWeapon(id: WeaponId): { hash: string; fired: boolean; shots: number; seen: Record<string, number> } {
   const engine = new MatchEngine({
     seed: 'sweep',
     preset: 'shattered_archipelago',
@@ -212,5 +212,5 @@ export function recordWeapon(id: WeaponId): { hash: string; fired: boolean; seen
   const after = engine.grid.rawData();
   if (after.some((v, i) => v !== ground[i])) seen.DUG = 1;
   hash.update(after);
-  return { hash: hash.digest('hex'), fired, seen };
+  return { hash: hash.digest('hex'), fired, shots: engine.stats.shotsFired, seen };
 }

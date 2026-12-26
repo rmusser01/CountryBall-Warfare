@@ -2,7 +2,7 @@
 import { clamp } from '../../core/math';
 import { isShoes, shoeTurns } from '../../physics/Shoes';
 import { scanRadar } from '../Radar';
-import { BLOWTORCH_PITCH_MAX, BLOWTORCH_PITCH_MIN, type PlayerInput, type ShoeId, type TeamState, type UnitState } from '../Types';
+import { BLOWTORCH_PITCH_MAX, BLOWTORCH_PITCH_MIN, type PlayerInput, type ShoeId, type TeamState, type UnitState, type WeaponId } from '../Types';
 import { WEAPONS } from '../Weapons';
 import {
   BLOWTORCH_CARVE_STEP,
@@ -32,6 +32,12 @@ import { fireFalloutSurge, launchDisaster } from './Strikes';
 export const CHARGE_DURATION = 1.1;
 /** Online: a client-reported release charge counts only within this much hold time of the server's. */
 export const CHARGE_REPORT_WINDOW_SECONDS = 0.08;
+
+/** Says the weapon was used, from where the ball stands now; `counted` adds it to the match's shots. */
+function noteShot(m: EngineCore, active: UnitState, weaponId: WeaponId, { counted }: { counted: boolean }): void {
+  if (counted) m.stats.shotsFired++;
+  m.events.push({ type: 'WEAPON_FIRED', unitId: active.id, weaponId, pos: { ...active.pos } });
+}
 
 export function handleActingWeaponInput(m: EngineCore, active: UnitState, input: PlayerInput, dt: number): void {
   const team = m.teams[m.activeTeamIndex];
@@ -111,13 +117,7 @@ export function handleActingWeaponInput(m: EngineCore, active: UnitState, input:
         shotCooldown: 0,
         shotsFired: 0,
       };
-      m.stats.shotsFired++;
-      m.events.push({
-        type: 'WEAPON_FIRED',
-        unitId: active.id,
-        weaponId: 'smg',
-        pos: { ...active.pos },
-      });
+      noteShot(m, active, 'smg', { counted: true });
       m.emitQuip(active, 'fire');
       break;
     case 'blowtorch':
@@ -133,13 +133,7 @@ export function handleActingWeaponInput(m: EngineCore, active: UnitState, input:
         distSinceCarve: BLOWTORCH_CARVE_STEP,
         burnCooldowns: {},
       };
-      m.stats.shotsFired++;
-      m.events.push({
-        type: 'WEAPON_FIRED',
-        unitId: active.id,
-        weaponId: 'blowtorch',
-        pos: { ...active.pos },
-      });
+      noteShot(m, active, 'blowtorch', { counted: true });
       m.emitQuip(active, 'fire');
       break;
     case 'drill':
@@ -152,13 +146,7 @@ export function handleActingWeaponInput(m: EngineCore, active: UnitState, input:
         maxTime: DRILL_DURATION,
         distSinceCarve: DRILL_CARVE_STEP,
       };
-      m.stats.shotsFired++;
-      m.events.push({
-        type: 'WEAPON_FIRED',
-        unitId: active.id,
-        weaponId: 'drill',
-        pos: { ...active.pos },
-      });
+      noteShot(m, active, 'drill', { counted: true });
       m.emitQuip(active, 'fire');
       break;
     case 'jetpack':
@@ -173,19 +161,14 @@ export function handleActingWeaponInput(m: EngineCore, active: UnitState, input:
         maxFuel: JETPACK_MAX_FUEL,
         thrusting: true,
       };
-      m.events.push({
-        type: 'WEAPON_FIRED',
-        unitId: active.id,
-        weaponId: 'jetpack',
-        pos: { ...active.pos },
-      });
+      noteShot(m, active, 'jetpack', { counted: false });
       break;
     case 'pogo':
       if (m.pogoUsedThisTurn) break;
       if (Number.isFinite(team.ammo.pogo)) team.ammo.pogo--;
       m.pogoUsedThisTurn = true;
       m.activeTool = { kind: 'pogo', bounce: 0, topY: active.pos.y };
-      m.events.push({ type: 'WEAPON_FIRED', unitId: active.id, weaponId: 'pogo', pos: { ...active.pos } });
+      noteShot(m, active, 'pogo', { counted: false });
       if (active.grounded) bouncePogo(m, active, m.activeTool, 0);
       break;
     case 'rope':
@@ -215,12 +198,7 @@ export function handleActingWeaponInput(m: EngineCore, active: UnitState, input:
         }
       }
       m.unitCommitted = true;
-      m.events.push({
-        type: 'WEAPON_FIRED',
-        unitId: active.id,
-        weaponId: 'freeze',
-        pos: { ...active.pos },
-      });
+      noteShot(m, active, 'freeze', { counted: false });
       m.events.push({
         type: 'BUFF_ACTIVATED',
         kind: 'freeze',
@@ -239,12 +217,7 @@ export function handleActingWeaponInput(m: EngineCore, active: UnitState, input:
       m.lowGravityActive = true;
       m.lowGravityUsedThisTurn = true;
       m.unitCommitted = true;
-      m.events.push({
-        type: 'WEAPON_FIRED',
-        unitId: active.id,
-        weaponId: 'low_gravity',
-        pos: { ...active.pos },
-      });
+      noteShot(m, active, 'low_gravity', { counted: false });
       m.events.push({
         type: 'BUFF_ACTIVATED',
         kind: 'low_gravity',
@@ -263,12 +236,7 @@ export function handleActingWeaponInput(m: EngineCore, active: UnitState, input:
       m.damageMultiplier = 2;
       m.doubleDamageUsedThisTurn = true;
       m.unitCommitted = true;
-      m.events.push({
-        type: 'WEAPON_FIRED',
-        unitId: active.id,
-        weaponId: 'double_damage',
-        pos: { ...active.pos },
-      });
+      noteShot(m, active, 'double_damage', { counted: false });
       m.events.push({
         type: 'BUFF_ACTIVATED',
         kind: 'double_damage',
@@ -287,12 +255,7 @@ export function handleActingWeaponInput(m: EngineCore, active: UnitState, input:
         team.ammo.radar--;
       }
       m.unitCommitted = true;
-      m.events.push({
-        type: 'WEAPON_FIRED',
-        unitId: active.id,
-        weaponId: 'radar',
-        pos: { ...active.pos },
-      });
+      noteShot(m, active, 'radar', { counted: false });
       m.events.push({
         type: 'BUFF_ACTIVATED',
         kind: 'radar',
@@ -340,13 +303,7 @@ export function handleActingWeaponInput(m: EngineCore, active: UnitState, input:
         critterId: critter.id,
         critterKind: weaponId,
       };
-      m.stats.shotsFired++;
-      m.events.push({
-        type: 'WEAPON_FIRED',
-        unitId: active.id,
-        weaponId,
-        pos: { ...active.pos },
-      });
+      noteShot(m, active, weaponId, { counted: true });
       m.events.push({
         type: 'CRITTER_LAUNCH',
         kind: weaponId,
@@ -362,13 +319,7 @@ export function handleActingWeaponInput(m: EngineCore, active: UnitState, input:
         team.ammo[weaponId]--;
       }
       const critter = m.critters.spawnCritter(weaponId, active, m.grid, active.aimYaw);
-      m.stats.shotsFired++;
-      m.events.push({
-        type: 'WEAPON_FIRED',
-        unitId: active.id,
-        weaponId,
-        pos: { ...active.pos },
-      });
+      noteShot(m, active, weaponId, { counted: true });
       m.events.push({
         type: 'CRITTER_LAUNCH',
         kind: weaponId,
@@ -394,13 +345,7 @@ export function handleActingWeaponInput(m: EngineCore, active: UnitState, input:
         active.aimYaw,
         lockedTarget,
       );
-      m.stats.shotsFired++;
-      m.events.push({
-        type: 'WEAPON_FIRED',
-        unitId: active.id,
-        weaponId: 'falcon',
-        pos: { ...active.pos },
-      });
+      noteShot(m, active, 'falcon', { counted: true });
       m.events.push({
         type: 'CRITTER_LAUNCH',
         kind: 'falcon',
@@ -469,7 +414,7 @@ export function putOnShoes(m: EngineCore, active: UnitState, team: TeamState, ki
   team.ammo[kind]--; // Infinity stays Infinity
   active.shoes = { kind, turns: shoeTurns(kind) };
   m.unitCommitted = true;
-  m.events.push({ type: 'WEAPON_FIRED', unitId: active.id, weaponId: kind, pos: { ...active.pos } });
+  noteShot(m, active, kind, { counted: false });
   m.events.push({ type: 'BUFF_ACTIVATED', kind: 'shoes', unitId: active.id, teamIndex: m.activeTeamIndex, pos: { ...active.pos } });
   m.chargeSuppressed = true;
   m.selectPostFreeActionWeapon(team);

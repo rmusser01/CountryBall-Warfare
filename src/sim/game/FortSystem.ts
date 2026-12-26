@@ -337,6 +337,12 @@ export class FortSystem {
     this.recomputeConnectivity();
   }
 
+  /** Whether whole block `(x, y, z)` is, or was, part of a building or Keep that still stands. */
+  isBuildingVoxel(x: number, y: number, z: number): boolean {
+    const key = voxelKey(x, y, z);
+    return this.buildings.some((b) => b.state.alive && b.structureKeys.has(key));
+  }
+
   /**
    * Returns `true` iff `(Math.floor(x), Math.floor(y), Math.floor(z))` lies inside an alive
    * Keep's `7×7×2` reinforced core plinth while that Keep remains above 50% HP.

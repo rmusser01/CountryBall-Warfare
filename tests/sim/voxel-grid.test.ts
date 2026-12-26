@@ -199,14 +199,13 @@ describe('VoxelGrid', () => {
       return [g.get(24, 5, 20), g.get(20, 10, 20)];
     };
     expect(run(VoxelMaterial.STEEL)).toEqual([VoxelMaterial.STEEL, VoxelMaterial.STEEL]);
-    expect(run(VoxelMaterial.ROCK)[0]).toBe(VoxelMaterial.CHARRED);
-    expect(run(VoxelMaterial.ROCK)[1]).toBe(VoxelMaterial.AIR);
+    expect(run(VoxelMaterial.DIRT)).toEqual([VoxelMaterial.CHARRED, VoxelMaterial.AIR]);
   });
 
   describe('strip grids', () => {
     const makeStrip = () => new VoxelGrid(32, 16, 8, { strip: true });
-    const fillRock = (g: VoxelGrid) => {
-      for (let x = 0; x < 32; x++) for (let y = 1; y < 14; y++) g.set(x, y, 0, VoxelMaterial.ROCK);
+    const fill = (g: VoxelGrid) => {
+      for (let x = 0; x < 32; x++) for (let y = 1; y < 14; y++) g.set(x, y, 0, VoxelMaterial.DIRT);
     };
     const slice = (g: VoxelGrid, z: number) => {
       const out: number[] = [];
@@ -223,20 +222,20 @@ describe('VoxelGrid', () => {
 
     it('carveCrater carves a circle through the full depth', () => {
       const g = makeStrip();
-      fillRock(g);
+      fill(g);
       g.carveCrater({ x: 16, y: 8, z: g.planeZ }, 2);
       for (let z = 1; z < 8; z++) expect(slice(g, z)).toEqual(slice(g, 0));
       expect(g.get(17.9, 8, 0)).toBe(VoxelMaterial.AIR);
 
       const flat = new VoxelGrid(32, 16, 8);
-      for (let x = 0; x < 32; x++) for (let y = 1; y < 14; y++) for (let z = 0; z < 8; z++) flat.set(x, y, z, VoxelMaterial.ROCK);
+      for (let x = 0; x < 32; x++) for (let y = 1; y < 14; y++) for (let z = 0; z < 8; z++) flat.set(x, y, z, VoxelMaterial.DIRT);
       flat.carveCrater({ x: 16, y: 8, z: 4 }, 2);
-      expect(flat.get(17.9, 8, 0)).toBe(VoxelMaterial.ROCK);
+      expect(flat.get(17.9, 8, 0)).toBe(VoxelMaterial.DIRT);
     });
 
     it('stays the same at every z after blasts, fire and a girder', () => {
       const g = makeStrip();
-      fillRock(g);
+      fill(g);
       const rng = createRng('strip-grid-seed');
       for (let i = 0; i < 30; i++) {
         g.carveCrater({ x: 2 + rng() * 28, y: 2 + rng() * 11, z: rng() * 8 }, 1 + Math.floor(rng() * 5));

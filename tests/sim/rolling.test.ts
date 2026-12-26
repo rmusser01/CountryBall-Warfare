@@ -42,7 +42,7 @@ function columns(strip: boolean, top: (x: number, z: number) => number): VoxelGr
   const grid = strip ? new VoxelGrid(64, 32, 8, { strip: true }) : new VoxelGrid(64, 32, 32);
   for (let x = 0; x < grid.sizeX; x++) {
     for (let z = 0; z < grid.sizeZ; z++) {
-      for (let y = 0; y <= top(x, z); y++) grid.set(x, y, z, VoxelMaterial.ROCK);
+      for (let y = 0; y <= top(x, z); y++) grid.set(x, y, z, VoxelMaterial.DIRT);
     }
   }
   return grid;

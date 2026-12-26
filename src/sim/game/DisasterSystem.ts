@@ -446,7 +446,7 @@ export class DisasterSystem {
     if (d.tickTimer <= EPS && d.pos.y > d.carveFloorY) {
       d.tickTimer += LASER_STEP;
       const carveAt = { x: d.target.x, y: d.pos.y, z: d.target.z };
-      grid.carveCrater(carveAt, LASER_RADIUS, callbacks.isProtectedVoxel);
+      grid.carveCrater(carveAt, LASER_RADIUS, callbacks.isProtectedVoxel, true);
       callbacks.onLaserCarve?.(carveAt, LASER_RADIUS, LASER_BURN, d.ownerTeamIndex);
       d.pos.y -= LASER_STEP_DROP;
       callbacks.emit({ type: 'LASER_TICK', pos: carveAt, topY: d.target.y });

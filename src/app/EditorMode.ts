@@ -12,7 +12,7 @@ import {
 import type { EditorOverlayCallbacks } from '../ui/EditorOverlay';
 import { createWheelStepper, editorKeyAction, flyClickTool, nextHillTool, toolHasSize } from '../ui/editorKeys';
 import { strokeSamples } from '../ui/strokeSamples';
-import { type App, PLACEMENT_CLICK_DRAG_PX, type PlacementRayHit, pointerRay } from './App';
+import { type App, PLACEMENT_CLICK_DRAG_PX, type PlacementRayHit, pointerRay, wheelPixels, wheelZoomStep } from './App';
 import {
   computeBlockTargets,
   drawnEditorPin,
@@ -766,9 +766,8 @@ export function createEditorMode(app: App) {
 
   const wheel = (e: WheelEvent): void => {
     if (!editorSession) return;
-    const lineMult = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
     // Shift turns a wheel sideways on some systems. A trackpad pinch (ctrlKey) always zooms.
-    const rawDelta = (e.shiftKey && e.deltaY === 0 ? e.deltaX : e.deltaY) * lineMult;
+    const rawDelta = wheelPixels(e, e.shiftKey && e.deltaY === 0 ? e.deltaX : e.deltaY);
     if (
       !e.ctrlKey &&
       (editorCreativeFly || e.shiftKey) &&
@@ -790,9 +789,7 @@ export function createEditorMode(app: App) {
       }
       return;
     }
-    // Trackpad pinch emits ctrlKey=true with finer deltas; mouse wheel & 2-finger scroll use standard scale
-    const zoomScale = e.ctrlKey ? 0.28 : 0.06;
-    const wheel = clamp(rawDelta * zoomScale, -16, 16);
+    const wheel = wheelZoomStep(rawDelta, e.ctrlKey);
     if (editorSession.grid.strip) {
       app.camera.zoom(wheel);
     } else {

@@ -3,6 +3,7 @@ import {
   FIXED_DT, UNIT_COLLISION_RADIUS, VoxelMaterial,
   type MatchConfig, type PlayerInput, type SimEvent, type UnitState, type Vec3, type WeaponId,
 } from '../../src/sim/game/Types';
+import { crateWeaponPool } from '../../src/sim/game/engine/Items';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import { isSubmerged } from '../../src/sim/physics/Shoes';
 import { WEAPONS } from '../../src/sim/game/Weapons';
@@ -81,7 +82,7 @@ describe('scuba gear', () => {
   it('goes on with Fire, one each team, for 3 of the ball\'s turns, and is in crates', () => {
     const engine = match();
     expect(engine.teams.map((t) => t.ammo.scuba)).toEqual([1, 1]);
-    expect((engine as unknown as { crateWeaponPool(): WeaponId[] }).crateWeaponPool()).toContain('scuba');
+    expect(crateWeaponPool(engine)).toContain('scuba');
     use(engine, 'water_shoes');
     use(engine, 'scuba');
     expect(engine.getActiveUnit()!.shoes).toEqual({ kind: 'scuba', turns: 3 });
@@ -410,7 +411,7 @@ describe('the Torpedo', () => {
     expect(engine.teams.map((t) => t.ammo.torpedo)).toEqual([2, 2]);
     const { blastRadius, maxDamage } = WEAPONS.bazooka;
     expect(WEAPONS.torpedo).toMatchObject({ blastRadius, maxDamage });
-    expect((engine as unknown as { crateWeaponPool(): WeaponId[] }).crateWeaponPool()).toContain('torpedo');
+    expect(crateWeaponPool(engine)).toContain('torpedo');
   });
 
   it.each(['classic', 'side'] as const)('fired under water it runs dead straight at one speed, whatever the wind (%s)', (gameMode) => {
@@ -505,7 +506,7 @@ describe('the Depth Charge', () => {
     const engine = match();
     expect(engine.teams.map((t) => t.ammo.depth_charge)).toEqual([2, 2]);
     expect(WEAPONS.depth_charge).toMatchObject({ blastRadius: 5.5, maxDamage: 50 });
-    expect((engine as unknown as { crateWeaponPool(): WeaponId[] }).crateWeaponPool()).toContain('depth_charge');
+    expect(crateWeaponPool(engine)).toContain('depth_charge');
   });
 
   it.each(['classic', 'side'] as const)('thrown from land it splashes, sinks slowly and bursts on the bottom (%s)', (gameMode) => {

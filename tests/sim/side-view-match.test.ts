@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { spawnParachuteCrate } from '../../src/sim/game/engine/Items';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import type { MatchConfig, TeamConfig } from '../../src/sim/game/Types';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
@@ -104,7 +105,7 @@ describe('Side View match', () => {
     const e = new MatchEngine(side({ stripStyle: 'cavern' }));
     const g = e.grid;
     for (let i = 0; i < 30; i++) {
-      expect((e as unknown as { spawnParachuteCrate(): boolean }).spawnParachuteCrate()).toBe(true);
+      expect(spawnParachuteCrate(e)).toBe(true);
       const c = e.crates[e.crates.length - 1];
       const x = Math.floor(c.pos.x);
       expect(g.isSolid(x, Math.floor(c.pos.y), g.planeZ)).toBe(false);

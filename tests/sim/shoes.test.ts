@@ -3,6 +3,7 @@ import {
   FIXED_DT, UNIT_COLLISION_RADIUS, VoxelMaterial,
   type MatchConfig, type PlayerInput, type SimEvent, type UnitState, type Vec3, type WeaponId,
 } from '../../src/sim/game/Types';
+import { crateWeaponPool } from '../../src/sim/game/engine/Items';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import { isSubmerged } from '../../src/sim/physics/Shoes';
 import { CpuPlanner } from '../../src/sim/ai/CpuPlanner';
@@ -311,8 +312,8 @@ describe('the stock of shoes', () => {
 
   it('has all four in crates, ice shoes only where there is ice', () => {
     for (const mat of [ICE, GRASS]) {
-      const engine = match({}, mat) as unknown as { crateWeaponPool(): WeaponId[] };
-      const pool = engine.crateWeaponPool();
+      const engine = match({}, mat);
+      const pool = crateWeaponPool(engine);
       expect(SHOES.filter((id) => pool.includes(id))).toEqual(SHOES.filter((id) => mat === ICE || id !== 'ice_shoes'));
     }
   });

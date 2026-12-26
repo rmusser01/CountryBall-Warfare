@@ -106,7 +106,7 @@ import { assetUrl } from './net/TeamLibraryFormat';
 import { EditorDraftStore, UNSAVED_DRAFT_ID } from './storage/EditorDraftStore';
 import { mapSizeError } from './sim/editor/CustomMapFormat';
 import { EditorOverlay } from './ui/EditorOverlay';
-import { createWheelStepper, editorKeyAction, flyClickTool, nextHillTool, toolHasSize } from './ui/editorKeys';
+import { createWheelStepper, editorKeyAction, flyClickTool, flyInput, nextHillTool, toolHasSize } from './ui/editorKeys';
 import { strokeSamples } from './ui/strokeSamples';
 import { createEditorSaveFlow } from './ui/editorSaveFlow';
 import { EndOverlay } from './ui/EndOverlay';
@@ -5651,21 +5651,10 @@ function bootstrap(): void {
       const fastFlyActive = editorFastFly || wSprintActive;
 
       if (editorCreativeFly) {
-        // Minecraft Creative Fly movement: WASD relative to yaw, Space up, Shift down
         if (!isEditableElementFocused(null)) {
-          const forwardInput = (heldKeys.has('KeyW') ? 1 : 0) - (heldKeys.has('KeyS') ? 1 : 0);
-          const rightInput = (heldKeys.has('KeyD') ? 1 : 0) - (heldKeys.has('KeyA') ? 1 : 0);
-          const verticalInput =
-            (heldKeys.has('Space') ? 1 : 0) -
-            (heldKeys.has('ShiftLeft') || heldKeys.has('ShiftRight') ? 1 : 0);
-          if (forwardInput !== 0 || rightInput !== 0 || verticalInput !== 0) {
-            hybridCamera.moveEditorFly(
-              forwardInput,
-              rightInput,
-              verticalInput,
-              fastFlyActive,
-              frameDt,
-            );
+          const { forward, right, up } = flyInput(heldKeys);
+          if (forward !== 0 || right !== 0 || up !== 0) {
+            hybridCamera.moveEditorFly(forward, right, up, fastFlyActive, frameDt);
           }
         }
 

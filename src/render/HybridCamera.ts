@@ -440,7 +440,7 @@ export class HybridCamera {
     );
   }
 
-  /** Flies relative to look yaw (`forward`/`right`) and pure world Y (`vertical`: Space/Shift). */
+  /** Flies relative to look yaw (`forward`/`right`) and pure world Y (`vertical`). */
   moveEditorFly(forward: number, right: number, vertical: number, fast: boolean, dt: number): void {
     const safeDt = Math.max(0, Math.min(dt, 0.1));
     const speed = EDITOR_FLY_SPEED * (fast ? EDITOR_FLY_FAST_MULT : 1);

@@ -234,7 +234,7 @@ export class MapChoice { selectedId: string | null; active: CustomMapChoice | nu
 - `OnlineLobby`: `isLocalHost connectAndSend clearJoinParamFromUrl joinParamRaw`.
 - `Modes`: `newSkins countedSessions countForSkins startRange inTestMatch initMatchPresentation preloadTeamClips startPracticeControls clearMatchSession`.
 - `Listeners`: `useTouch touchControls`.
-- Stay in `main.ts`: overlay construction, with callbacks that only call the owner; `rememberAudio`, `uploadAsset`.
+- Stay in `main.ts`: overlay construction, with callbacks that only call the owner; `rememberAudio`, `uploadAsset`, and `landPack` with `showLandPack`.
 
 - [ ] **Step 1: Test `NetBanner`** with fake timers: `showFor('hi')` clears after 5,000 ms; `hold('hi')` is still there after 60,000 ms; `hold` after `showFor` cancels the timer; `clear()` resets `text` to null and `warn` to false.
 - [ ] **Step 2: Implement both, use them in `main.ts`.** The three `netBanner*` variables and nine map-choice variables (`selectedSetupCustomMapId`, eight `activeCustom*`) disappear; `lastPointerClient` and `pointerOverCanvas` become `app.pointer`.
@@ -289,7 +289,7 @@ export class MapChoice { selectedId: string | null; active: CustomMapChoice | nu
 
 - [ ] **Step 1: `OnlineLobby`,** full check, smoke, commit `refactor(app): online lobby`
 - [ ] **Step 2: `Modes`,** full check, smoke, commit `refactor(app): modes`
-- [ ] **Step 3: `Listeners`.** `main.ts` now builds the parts, fills in `app`, calls `installListeners`, and runs `frame`: clock and input, session step, then `matchScene.draw`, `drawEditorFrame` or the setup turntable, then render. No `let` other than the frame clock (`lastFrameMs`, `elapsedTime`).
+- [ ] **Step 3: `Listeners`.** `main.ts` now builds the parts, fills in `app`, calls `installListeners`, and runs `frame`: clock and input, session step, then `matchScene.draw`, `drawEditorFrame` or the setup turntable, then render. No `let` other than the frame clock (`lastFrameMs`, `elapsedTime`) and `landPack`.
 - [ ] **Step 4: Full check, smoke, commit** `refactor(app): listeners; main.ts is wiring`. **Open PR C.**
 
 ### Task 10: Engine core, blasts, movement, items

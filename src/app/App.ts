@@ -11,7 +11,7 @@ import type { HybridCamera } from '../render/HybridCamera';
 import type { RenderInterpolator } from '../render/RenderInterpolator';
 import type { ShotGhost } from '../render/ShotGhost';
 import type { ActiveMatchSession } from '../net/MatchSession';
-import type { MatchView, Vec3, WeaponId } from '../sim/game/Types';
+import type { SimEvent, Vec3 } from '../sim/game/Types';
 import type { CountryLibrary } from '../storage/CountryLibrary';
 import type { EditorDraftStore } from '../storage/EditorDraftStore';
 import type { MapLibrary } from '../storage/MapLibrary';
@@ -23,11 +23,11 @@ import type { LobbyOverlay } from '../ui/LobbyOverlay';
 import type { MatchHud } from '../ui/MatchHud';
 import type { PracticePanel } from '../ui/PracticePanel';
 import type { RadarOverlay } from '../ui/RadarOverlay';
-import type { FortPlacementMode } from '../ui/FortTargeting';
 import type { SetupOverlay } from '../ui/SetupOverlay';
 import type { SpeechBubbles } from '../ui/SpeechBubbles';
 import type { MapChoice } from './MapChoice';
 import type { NetBanner } from './NetBanner';
+import type { Placement } from './Placement';
 import type { PlayerControls } from './PlayerControls';
 
 export interface App {
@@ -65,17 +65,12 @@ export interface App {
     readonly mode: AppMode;
     readonly session: ActiveMatchSession | null;
     readonly paused: boolean;
+    /** Seconds of frames so far: what idle animations run on. */
+    readonly elapsedTime: number;
   };
-  placement: {
-    mode(): PlacementMode;
-    readonly fort: FortPlacementMode | null;
-    clearFort(): void;
-    /** Forget the spot under the pointer. */
-    clearHover(): void;
-    turn(dir: 1 | -1): void;
-    cycleBridge(): void;
-    isTabletopForced(view: MatchView): boolean;
-    applyPostWeaponSelect(weaponId?: WeaponId): void;
+  placement: Placement;
+  matchScene: {
+    handleEvents(events: readonly SimEvent[]): void;
   };
 }
 
@@ -89,6 +84,14 @@ export type PlacementMode =
   | 'teleport'
   | 'girder'
   | null;
+
+/** Where a pointer ray landed on the map. */
+export interface PlacementRayHit {
+  point: Vec3;
+  normal: Vec3;
+  voxel?: Vec3;
+  fromSeaPlane?: boolean;
+}
 
 /** How far a pointer ray reaches when it picks a spot on the map. */
 export const PLACEMENT_RAY_MAX_DIST = 420;

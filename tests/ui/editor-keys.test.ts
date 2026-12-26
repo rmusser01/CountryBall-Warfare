@@ -28,6 +28,12 @@ describe('editorKeyAction', () => {
     expect(editorControlsHint(false)).toContain('O Objects');
   });
 
+  it('maps G to the Move tool', () => {
+    expect(editorKeyAction('KeyG')).toEqual({ kind: 'tool', tool: 'move' });
+    expect(editorControlsHint(false)).toContain('G Move');
+    expect(editorControlsHint(false, true)).toContain('G Move');
+  });
+
   it('maps the other keys', () => {
     expect(editorKeyAction('KeyQ')).toEqual({ kind: 'material', step: -1 });
     expect(editorKeyAction('KeyE')).toEqual({ kind: 'material', step: 1 });
@@ -43,7 +49,7 @@ describe('editorKeyAction', () => {
     expect(editorKeyAction('KeyF')).toEqual({ kind: 'fastFly' });
   });
   it('leaves other keys unbound', () => {
-    for (const c of ['KeyG', 'KeyW', 'Space', 'KeyZ']) {
+    for (const c of ['KeyJ', 'KeyW', 'Space', 'KeyZ']) {
       expect(editorKeyAction(c)).toBeNull();
     }
   });
@@ -85,6 +91,11 @@ describe('help line', () => {
     expect(editorToolHelp('carve', true)).toBe('Left: dig · Right: add · Wheel: size · Q/E: material');
     expect(editorToolHelp('box', false)).toBe('Left drag: build a box · Shift+Wheel: height · Q/E: material');
     expect(editorToolHelp('objects', false)).toBe('Left: stamp · R: turn · T: flip');
+  });
+  it('says what Move does before and while carrying', () => {
+    expect(editorToolHelp('move', false)).toBe('Left drag: around what to move');
+    expect(editorToolHelp('move', false, false, true)).toBe('Left: drop · R: turn · T: flip · Esc: cancel');
+    expect(editorToolHelp('move', false, true, true)).toBe('Left: drop · T: flip · Esc: cancel');
   });
   it('leaves out what a side view map does not have', () => {
     expect(editorToolHelp('box', false, true)).not.toContain('height');

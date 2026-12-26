@@ -210,7 +210,7 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     overlay.sync(session, false, { x: 64, y: 12, z: 64 });
 
     const toolBtns = findAll(root, (e) => Boolean(e.dataset.editorTool));
-    expect(toolBtns).toHaveLength(12);
+    expect(toolBtns).toHaveLength(13);
     toolBtns[2].click(); // tunnel
     expect(onSelectTool).toHaveBeenCalledWith('tunnel');
     expect(toolBtns[2].blurCount).toBeGreaterThan(0);
@@ -435,6 +435,14 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     session.tool = 'box';
     overlay.sync(session, false, null, false);
     expect(spanText('hint-tool')).toBe(editorToolHelp('box', false));
+    session.tool = 'move';
+    overlay.sync(session, false, null, false);
+    expect(spanText('hint-tool')).toBe(editorToolHelp('move', false));
+    // The drag starts level with the ground, so the ground is all it would need to catch: start a block lower
+    session.startBox({ point: { x: 64.5, y: 8, z: 64.5 }, normal: { x: 0, y: 1, z: 0 } });
+    expect(session.finishCapture()?.ok).toBe(true);
+    overlay.sync(session, false, null, false);
+    expect(spanText('hint-tool')).toBe(editorToolHelp('move', false, false, true));
 
     overlay.dispose();
   });
@@ -531,6 +539,7 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
       'fort_bridge',
       'box',
       'objects',
+      'move',
     ]);
     const keepToolBtn = toolBtns.find((b) => b.dataset.editorTool === 'fort_keep')!;
     const slotToolBtn = toolBtns.find((b) => b.dataset.editorTool === 'fort_slot')!;

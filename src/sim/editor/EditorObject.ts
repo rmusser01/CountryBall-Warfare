@@ -1,5 +1,5 @@
 /** A saved object: a small block of voxels that can be stamped onto any map. */
-import { VoxelMaterial } from '../game/Types';
+import { VoxelMaterial, type Vec3 } from '../game/Types';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
 import { decodeBase64, decodeVoxelsRle, encodeBase64, encodeVoxelsRle } from './CustomMapFormat';
 import type { BoxRange } from './EditorSession';
@@ -48,13 +48,14 @@ export function flattenShape<T extends ObjectShape>(shape: T, depth: number): T 
 
 /**
  * The solid cells inside `range`'s x/z rectangle, from `range.min.y` up to the ceiling
- * (`range.max.y` is ignored; `top` bounds the height), trimmed to their bounds.
+ * (`range.max.y` is ignored; `top` bounds the height), trimmed to their bounds. `at` is the
+ * shape's lowest corner on the map.
  */
 export function captureObject(
   grid: VoxelGrid,
   range: BoxRange,
   top = grid.sizeY - 3,
-): { ok: true; shape: ObjectShape } | { ok: false; error: string } {
+): { ok: true; shape: ObjectShape; at: Vec3 } | { ok: false; error: string } {
   const solid = (x: number, y: number, z: number): boolean => {
     const m = grid.get(x, y, z);
     return m !== VoxelMaterial.AIR && m !== VoxelMaterial.BEDROCK;
@@ -95,7 +96,7 @@ export function captureObject(
   if (JSON.stringify(serializeObject({ ...shape, id: '', name: '' })).length > MAX_OBJECT_BYTES) {
     return { ok: false, error: 'That object is too detailed to save (over 200 KB).' };
   }
-  return { ok: true, shape };
+  return { ok: true, shape, at: lo };
 }
 
 /** A quarter turn: `(x, z) -> (d - 1 - z, x)`. */

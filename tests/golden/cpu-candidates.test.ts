@@ -324,14 +324,15 @@ describe('what the computer player considers', () => {
   });
 
   // 2 3b 3d 4 4b 5 7 8 9: skipping shots, and walkers with a step up to take or a wall to stop at
+  // (three blocks high is a wall: seen close ahead or further on, it leaves no candidate at all)
   it('across a wide sea, and up some steps', () => {
     const sea = position({ me: [20.5, 64.5], foes: [[90.5, 64.5]], ammo: ARSENAL });
     sea.land(28, 82, 8, 119, -12);
     pin(sea.think(), 'sea');
-    for (const at of [35, 37, 45]) {
+    for (const [name, at, top] of [['wall close ahead', 37, 3], ['wall further on', 45, 3], ['a step up', 37, 1]] as const) {
       const p = position({ foes: [[60.5, 64.5]], ammo: { ram: 1, babushka: 1, bison: 1 } });
-      p.land(at, at + 1, 56, 72, 3);
-      pin(p.think(), `step at ${at}`);
+      p.land(at, at + 1, 56, 72, top);
+      pin(p.think(), name);
     }
     // a step right before the enemy does not stop a walker
     const near = position({ foes: [[41.9, 64.5]], ammo: { babushka: 1 } });
@@ -445,6 +446,7 @@ describe('what the computer player considers', () => {
     p.engine.radarScan = null;
     p.put(p.enemies[0], 46.5, 70.5);
     p.look();
+    p.put(p.active, 12.5, 64.5); // walk off, so the team cannot see that the place is empty now
     p.put(p.enemies[0], 100.5, 90.5);
     p.look();
     pin(p.think(), 'last seen');
@@ -727,6 +729,12 @@ describe('what the computer player considers', () => {
       p.look();
       pin(p.think(), `from ${d}`);
     }
+    // a wall across the yard: the Homing Missile alone goes over it, and counts the Keep in its blast
+    for (let dz = -6; dz <= 6; dz++) for (let h = 0; h < 6; h++) p.grid.set(face + out * 9, y + h, z + dz, VoxelMaterial.ROCK);
+    p.give({ homing: 1 });
+    stand(p.active, 16);
+    p.look();
+    pin(p.think(), 'homing over a wall');
   });
 
   // 10a and super weapons: no shot where the blast would reach a building of our own
@@ -815,7 +823,8 @@ describe('what the computer player considers', () => {
     expect(actions).toMatchSnapshot();
   });
 
-  // Keep this last: it looks over what all the cases above put in a queue.
+  // Keep this last, and run the whole file: it looks over what all the cases above put in a queue,
+  // so picked out alone with -t it finds nothing.
   it('the cases above put every weapon the planner knows in a queue, at balls and at buildings', () => {
     const has = (weaponId: WeaponId, atBall?: boolean) =>
       considered.some((c) => c.weaponId === weaponId && (atBall === undefined || (c.targetUnitId !== '') === atBall));
@@ -824,6 +833,6 @@ describe('what the computer player considers', () => {
       ...Object.entries(AT_BUILDINGS).flatMap(([s, ids]) => ids.filter((id) => !has(id, false)).map((id) => `${s} ${id}`)),
       ...Object.entries(OTHERS).flatMap(([s, ids]) => ids.filter((id) => !has(id)).map((id) => `${s} ${id}`)),
     ];
-    expect(missing, 'no case puts these in a queue').toEqual([]);
+    expect(missing, 'no case puts these in a queue (run the whole file, not this test alone)').toEqual([]);
   });
 });

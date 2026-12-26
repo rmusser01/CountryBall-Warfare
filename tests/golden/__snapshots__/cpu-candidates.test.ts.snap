@@ -217,6 +217,13 @@ exports[`what the computer player considers > a weak ball choosing between its b
 }
 `;
 
+exports[`what the computer player considers > across a wide sea, and up some steps > a step up 1`] = `
+{
+  "candidates": 2,
+  "hash": "5a420a17f03a50c3f921a7335db5484b7f4639b501943d6173856470c18b2df1",
+}
+`;
+
 exports[`what the computer player considers > across a wide sea, and up some steps > sea 1`] = `
 {
   "candidates": 106,
@@ -224,31 +231,24 @@ exports[`what the computer player considers > across a wide sea, and up some ste
 }
 `;
 
-exports[`what the computer player considers > across a wide sea, and up some steps > step at 35 1`] = `
-{
-  "candidates": 0,
-  "hash": "beb7ea1903fe6e0a7fdb7b1d1a9f65a991f4d14e441aea1f4ac7ec9c7e0b5522",
-}
-`;
-
-exports[`what the computer player considers > across a wide sea, and up some steps > step at 37 1`] = `
-{
-  "candidates": 0,
-  "hash": "beb7ea1903fe6e0a7fdb7b1d1a9f65a991f4d14e441aea1f4ac7ec9c7e0b5522",
-}
-`;
-
-exports[`what the computer player considers > across a wide sea, and up some steps > step at 45 1`] = `
-{
-  "candidates": 0,
-  "hash": "beb7ea1903fe6e0a7fdb7b1d1a9f65a991f4d14e441aea1f4ac7ec9c7e0b5522",
-}
-`;
-
 exports[`what the computer player considers > across a wide sea, and up some steps > step before the enemy 1`] = `
 {
   "candidates": 1,
   "hash": "7ee3c697b56af4bf028c1142bcc55d7b71c8f6351a4ab450fbf9224ed0c69cf2",
+}
+`;
+
+exports[`what the computer player considers > across a wide sea, and up some steps > wall close ahead 1`] = `
+{
+  "candidates": 0,
+  "hash": "beb7ea1903fe6e0a7fdb7b1d1a9f65a991f4d14e441aea1f4ac7ec9c7e0b5522",
+}
+`;
+
+exports[`what the computer player considers > across a wide sea, and up some steps > wall further on 1`] = `
+{
+  "candidates": 0,
+  "hash": "beb7ea1903fe6e0a7fdb7b1d1a9f65a991f4d14e441aea1f4ac7ec9c7e0b5522",
 }
 `;
 
@@ -336,6 +336,13 @@ exports[`what the computer player considers > enemy balls beside our Keep > from
 }
 `;
 
+exports[`what the computer player considers > enemy balls beside our Keep > homing over a wall 1`] = `
+{
+  "candidates": 4,
+  "hash": "41cb8bddb7951425d4c9e2b7eb9ff57555a775976a3cb0715b621f1793593aaf",
+}
+`;
+
 exports[`what the computer player considers > enemy balls beside their Keep > from 3.3 1`] = `
 {
   "candidates": 160,
@@ -354,6 +361,13 @@ exports[`what the computer player considers > enemy balls beside their Keep > fr
 {
   "candidates": 160,
   "hash": "336444dada52fe1e23ecdc149a866f7435d974292d6265722e68d6ec24584419",
+}
+`;
+
+exports[`what the computer player considers > enemy balls beside their Keep > homing over a wall 1`] = `
+{
+  "candidates": 4,
+  "hash": "5e00817d1a037a2c2b917f21ff659f5ad753d58420f274553e2156f2034f83bf",
 }
 `;
 
@@ -409,7 +423,7 @@ exports[`what the computer player considers > fog > thinking 1`] = `
 exports[`what the computer player considers > fog with no enemy in sight > last seen 1`] = `
 {
   "candidates": 0,
-  "hash": "966b6b24f44a42ffb36a3532b3914c4b592140119b6ebff5ac03de0978c6a8ab",
+  "hash": "a3d00aa4ca88c2c04ae38ecdc7a53e05a479c53bf499da656967cd012696d052",
 }
 `;
 

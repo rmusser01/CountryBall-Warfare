@@ -5,6 +5,15 @@ export const ROPE_LATCHES = 5;
 /** A ball that has swung and then lies still this long lets go of the rope. */
 export const ROPE_REST_SECONDS = 0.3;
 
+/** The guns, in blocks: how far they shoot, and how close an enemy must be for the 3D sight to lock on. */
+export const GUNS = {
+  shotgun: { range: 45, lockRange: 20 },
+  smg: { range: 55, lockRange: 30 },
+  sniper: { range: 105, lockRange: 60 },
+};
+
+export const isGun = (id: WeaponId): id is keyof typeof GUNS => id in GUNS;
+
 /** Crate-only super weapons (Wave 4), in drawer order. */
 export const SUPER_WEAPONS: readonly WeaponId[] = [
   'obelisk',

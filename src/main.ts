@@ -80,7 +80,8 @@ import {
   type VictorySoundId,
   type WeaponId,
 } from './sim/game/Types';
-import { QUICK_BAR_WEAPONS, WEAPONS } from './sim/game/Weapons';
+import { GunLock } from './sim/game/GunLock';
+import { GUNS, isGun, QUICK_BAR_WEAPONS, WEAPONS } from './sim/game/Weapons';
 import { raycastUnits, raycastVoxels } from './sim/physics/VoxelRaycast';
 import { countryMapKey, resolveCountryMap } from './sim/voxel/CountryShapes';
 import { generateFortArena } from './sim/voxel/FortMapGenerator';
@@ -141,7 +142,7 @@ const EDITOR_MIN_CAMERA_DIST = 14;
 const DEFAULT_MIN_CAMERA_DIST = 16;
 const SPAWN_HOVER_RADIUS = 1.8;
 const AIRSTRIKE_ROTATE_STEP = Math.PI / 6;
-const SNIPER_RANGE_MAX_DIST = 105;
+const SNIPER_RANGE_MAX_DIST = GUNS.sniper.range;
 const FPS_EYE_OFFSET_Y = 0.35;
 const NET_BANNER_AUTO_CLEAR_MS = 5000;
 
@@ -522,6 +523,7 @@ function bootstrap(): void {
   let zoomLeft = 0; // wheel movement still to be eased in
   // I/J/K/L stop the rope following the mouse until it moves again
   let pointingPaused = false;
+  const gunLock = new GunLock();
   let fireReleaseSuppressed = false;
   // Keys still down when our blowtorch stopped or rope let go; inert until released (see spendDirectionKeys)
   const spentKeys = new Set<string>();
@@ -849,6 +851,7 @@ function bootstrap(): void {
     jumpTaps.reset();
     cameraTurnSpeed = 0;
     zoomLeft = 0;
+    gunLock.reset();
     pointingPaused = false;
     fireReleaseSuppressed = false;
     pendingAimDeltaYaw = 0;
@@ -4193,6 +4196,7 @@ function bootstrap(): void {
         if (
           session.mode === 'online' &&
           view.isLocalPlayerControllingTurn() &&
+          gunLock.targetId === null && // a locked sight weighs the drag in buildHumanInput
           view.activeTool?.kind !== 'smg' &&
           view.activeTool?.kind !== 'drill'
         ) {
@@ -5013,6 +5017,28 @@ function bootstrap(): void {
       }
     }
 
+    // 3D guns: near an enemy in range the sight snaps on and follows, until it is steered away
+    const gun = view.selectedWeapon;
+    if (active && !sideView && isGun(gun) && view.activeTool === null && fortPlacement === null && isHumanActing()) {
+      const viewerTeam = view.getViewerTeamIndex();
+      const turn = gunLock.step(
+        `${view.turnCount}:${active.id}`,
+        view.grid,
+        view.units.filter((u) => view.fog.isUnitVisibleToTeam(viewerTeam, u)),
+        active,
+        GUNS[gun].lockRange,
+        { yaw: aimDeltaYaw, pitch: aimDeltaPitch },
+        stepDt,
+        heldKeys.has('KeyF'),
+      );
+      aimDeltaYaw = turn.yaw;
+      aimDeltaPitch = turn.pitch;
+    } else if (view.activeTool?.kind === 'smg') {
+      aimDeltaPitch += gunLock.steady(view.activeTool.shotsFired);
+    } else {
+      gunLock.reset();
+    }
+
     if (
       activeSession.mode === 'online' &&
       view.isLocalPlayerControllingTurn() &&
@@ -5080,8 +5106,8 @@ function bootstrap(): void {
       aimDeltaPitch,
       fireHeld,
       releaseCharge,
-      // Pointing holds the aim, so walking mustn't turn it
-      strafe: Boolean(aimRelative) || pointing,
+      // Pointing and a gun's lock hold the aim, so walking mustn't turn it
+      strafe: Boolean(aimRelative) || pointing || gunLock.targetId !== null,
     };
   };
 
@@ -5421,6 +5447,8 @@ function bootstrap(): void {
         view.homingTarget
       ) {
         homingBeaconPos = view.homingTarget;
+      } else if (gunLock.targetId !== null && isHumanActing()) {
+        homingBeaconPos = view.units.find((u) => u.id === gunLock.targetId)?.pos ?? null;
       } else if (view.phase === 'RESOLVING') {
         const homingProj = view.projectiles.find((p) => p.homingTarget);
         if (

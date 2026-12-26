@@ -74,7 +74,7 @@ import {
   type WeaponId,
   fullHp,
 } from './Types';
-import { createFortsTeamAmmo, createInitialTeamAmmo, SUPER_WEAPONS, WEAPON_ORDER, RETREAT_TIMING, ROPE_LATCHES, ROPE_REST_SECONDS, WEAPONS } from './Weapons';
+import { createFortsTeamAmmo, createInitialTeamAmmo, GUNS, SUPER_WEAPONS, WEAPON_ORDER, RETREAT_TIMING, ROPE_LATCHES, ROPE_REST_SECONDS, WEAPONS } from './Weapons';
 
 const TURN_INTRO_DURATION = 1.2;
 const TURN_END_DURATION = 1.2;
@@ -82,7 +82,7 @@ export const CHARGE_DURATION = 1.1;
 /** Online: a client-reported release charge counts only within this much hold time of the server's. */
 export const CHARGE_REPORT_WINDOW_SECONDS = 0.08;
 const EARLY_JUMP_SECONDS = 0.15;
-const SHOTGUN_RANGE = 45;
+const SHOTGUN_RANGE = GUNS.shotgun.range;
 const SHOTGUN_LIFT = 0.35;
 const BAT_RANGE = 4.4;
 const BAT_CONE_DOT = 0.1;
@@ -135,7 +135,7 @@ const JETPACK_THRUST_ACCEL = 48; // offsets GRAVITY=32 for crisp +16 upward clim
 const JETPACK_MAX_UP_SPEED = 11.5;
 const JETPACK_STEER_SPEED = 11.5;
 
-const SNIPER_RANGE = 105;
+const SNIPER_RANGE = GUNS.sniper.range;
 const MORTAR_SHRAPNEL_COUNT = 4;
 const MORTAR_SHRAPNEL_RADIUS = 2.4;
 const MORTAR_SHRAPNEL_DAMAGE = 18;
@@ -157,9 +157,9 @@ const POLAND_DIVE_SPEED = 52;
 
 const SMG_SHOT_COUNT = 10;
 const SMG_SHOT_INTERVAL = 0.08;
-const SMG_RANGE = 55;
+const SMG_RANGE = GUNS.smg.range;
 const SMG_SPREAD_RAD = 0.032;
-const SMG_RECOIL_PITCH = 0.014;
+export const SMG_RECOIL_PITCH = 0.014;
 
 const UPPERCUT_CARVE_RADIUS = 2.2;
 const UPPERCUT_RANGE_HORIZ = 2.8;
@@ -266,7 +266,7 @@ function normalize3(v: Vec3): Vec3 {
   return { x: v.x / len, y: v.y / len, z: v.z / len };
 }
 
-function getAimDirection(yaw: number, pitch: number): Vec3 {
+export function getAimDirection(yaw: number, pitch: number): Vec3 {
   const cosP = Math.cos(pitch);
   return {
     x: Math.sin(yaw) * cosP,

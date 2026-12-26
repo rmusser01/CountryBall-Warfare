@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { ObjectShape } from '../sim/editor/EditorObject';
 import type { MirrorKeep } from '../sim/editor/MapMirror';
 import { VoxelGrid } from '../sim/voxel/VoxelGrid';
+import type { LandPack } from './LandTiles';
 import { VoxelMesher } from './VoxelMesher';
 import type { FortPlacementPreview, SpawnPinStatus } from '../sim/editor/EditorSession';
 import type { FortValidationReport } from '../sim/editor/FortSlotGraph';
@@ -471,6 +472,11 @@ export class EditorRenderer {
     const { min, max } = range;
     this.boxPreviewGroup.scale.set(max.x - min.x + 1, max.y - min.y + 1, max.z - min.z + 1);
     this.boxPreviewGroup.position.set((min.x + max.x + 1) / 2, (min.y + max.y + 1) / 2, (min.z + max.z + 1) / 2);
+  }
+
+  /** The picked object is drawn in the same textures as the land. */
+  setLandPack(pack: LandPack): void {
+    this.objectMesher.setPack(pack);
   }
 
   /** Shows a saved object where a stamp would put it, red when `overlaps`; re-meshes only for a different shape. */

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GRID_X, GRID_Y, GRID_Z, INITIAL_WATER_LEVEL } from '../sim/game/Types';
 import { FogTextureController } from './FogShader';
 import { VoxelMesher } from './VoxelMesher';
+import { WaterLook } from './WaterLook';
 
 const WATER_LERP_RATE = 3.5;
 
@@ -14,7 +15,6 @@ const SIDE_BACKDROP_HEX = '#1a212c';
 const FRAME_BOTTOM_Y = -2.0;
 const FRAME_TOP_Y = 7.2;
 const FRAME_CAP_HEIGHT = 0.6;
-const WATER_UNDERLAYER_Y = 1.2;
 // Side View: a dark wall this far behind the strip (big enough to fill any view), and the sea's front face
 const SIDE_BACKDROP_GAP = 16;
 const SIDE_BACKDROP_SIZE = 8192;
@@ -56,6 +56,7 @@ export class DioramaScene {
 
   private waterGeometry!: THREE.PlaneGeometry;
   private waterMesh!: THREE.Mesh;
+  private water!: WaterLook;
   private waterBaseX!: Float32Array;
   private waterBaseZ!: Float32Array;
 
@@ -419,25 +420,6 @@ export class DioramaScene {
     baseX: Float32Array;
     baseZ: Float32Array;
   } {
-    // Subtle turquoise shallow foam/depth under-layer at y = 1.2
-    const underGeo = new THREE.PlaneGeometry(sizeX, sizeZ, 1, 1);
-    underGeo.rotateX(-Math.PI / 2);
-    const underMat = new THREE.MeshLambertMaterial({
-      color: '#38d3c9',
-      transparent: true,
-      opacity: 0.42,
-      depthWrite: false,
-    });
-    this.fogTexture.applyToMaterial(underMat, 'underwater', false);
-    this.boardDisposables.push(underGeo, underMat);
-
-    const underMesh = new THREE.Mesh(underGeo, underMat);
-    underMesh.position.set(sizeX * 0.5, WATER_UNDERLAYER_Y, sizeZ * 0.5);
-    underMesh.receiveShadow = true;
-    underMesh.renderOrder = 1;
-    underMesh.name = 'ocean-shallow-underlayer';
-    parent.add(underMesh);
-
     // Translucent azure water plane scaled to board dimensions
     const waterSegments = Math.min(72, Math.max(24, Math.round(sizeX * 0.375)));
     const waterGeometry = new THREE.PlaneGeometry(sizeX, sizeZ, waterSegments, waterSegments);
@@ -453,17 +435,14 @@ export class DioramaScene {
     }
 
     const waterMat = new THREE.MeshPhongMaterial({
-      color: '#1e96d8',
-      emissive: '#0a4366',
-      emissiveIntensity: 0.22,
-      specular: '#d8f3ff',
-      shininess: 85,
+      specular: '#7fa9b8',
+      shininess: 140,
       transparent: true,
-      opacity: 0.78,
       depthWrite: false,
     });
-    this.fogTexture.applyToMaterial(waterMat, 'ocean', false);
-    this.boardDisposables.push(waterGeometry, waterMat);
+    this.water = new WaterLook(); // sets the colours and opacity
+    this.water.applyTo(waterMat, this.fogTexture);
+    this.boardDisposables.push(waterGeometry, waterMat, this.water);
 
     const waterMesh = new THREE.Mesh(waterGeometry, waterMat);
     waterMesh.position.set(sizeX * 0.5, this.currentWaterLevel, sizeZ * 0.5);
@@ -503,6 +482,7 @@ export class DioramaScene {
     const alpha = 1 - Math.exp(-WATER_LERP_RATE * safeDt);
     this.currentWaterLevel += (this.targetWaterLevel - this.currentWaterLevel) * alpha;
     this.waterMesh.position.y = this.currentWaterLevel;
+    this.water.update(this.mesher.grid, this.mesher.revision, this.currentWaterLevel, time);
 
     const posAttr = this.waterGeometry.attributes.position as THREE.BufferAttribute;
     const count = posAttr.count;

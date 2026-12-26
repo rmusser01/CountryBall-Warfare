@@ -52,6 +52,7 @@ import type { CountryEntry } from '../storage/CountryLibrary';
 import type { CountryPreview } from '../render/CountryPreview';
 import { buildCountryEditor } from './CountryEditor';
 import { buildTeamLibraryMenu } from './TeamLibraryMenu';
+import { buildLandTexturesControl, type LandTexturesDeps } from './LandTexturesControl';
 import { buildTeamMediaControls, type TeamMediaDeps } from './TeamMediaControls';
 
 export interface PreviewParams {
@@ -96,6 +97,8 @@ export interface SetupOverlayCallbacks {
     remove(id: string): Promise<{ ok: true } | { ok: false; error: string }>;
   };
   media?: Omit<TeamMediaDeps, 'onChange' | 'jobs'>;
+  /** The player's own land textures; the control is left out without it. */
+  landTextures?: LandTexturesDeps;
   /** Makes the editor's 3D preview; null when WebGL is unavailable. */
   createCountryPreview?: () => CountryPreview | null;
   countryLibrary?: {
@@ -309,6 +312,7 @@ export class SetupOverlay {
   private fortTemplate: FortTemplateId = 'twin_citadels';
   private preset: IslandPreset = DEFAULT_ISLAND_PRESET;
   private countryMap: CountryMapConfig | undefined = undefined;
+  private landTextures: ReturnType<typeof buildLandTexturesControl> | null = null;
   private lastSuggestedSingleBiome: BiomeId | null = null;
   private lastPreviewKey = '';
   private initialized = false;
@@ -1142,6 +1146,11 @@ export class SetupOverlay {
 
     section.appendChild(this.proceduralFieldsEl);
 
+    if (this.callbacks.landTextures) {
+      this.landTextures = buildLandTexturesControl(this.callbacks.landTextures);
+      section.appendChild(this.landTextures.el);
+    }
+
     // Turn Timer & Sudden Death Round
     const rulesHeading = document.createElement('h3');
     rulesHeading.className = 'setup-subsection-title';
@@ -1739,6 +1748,7 @@ export class SetupOverlay {
     const isForts = this.gameMode === 'forts';
     const isSide = this.gameMode === 'side';
     const isFortCustom = isForts && isCustom && (selected.fortTeamCount ?? 0) >= 2;
+    this.landTextures?.show(selected?.biome ?? this.biome);
     this.proceduralFieldsEl.classList.toggle('procedural-disabled', isCustom);
     this.proceduralFieldsEl.style.display = isFortCustom ? 'none' : '';
 

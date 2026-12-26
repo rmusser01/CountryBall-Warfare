@@ -1371,6 +1371,7 @@ describe('EffectsRenderer', () => {
       ropeLatchesLeft: engine.ropeLatchesLeft,
       activeTool: engine.activeTool,
       jetpackUsedThisTurn: engine.jetpackUsedThisTurn,
+      pogoUsedThisTurn: engine.pogoUsedThisTurn,
       bridgeUsedThisTurn: engine.bridgeUsedThisTurn,
       parachuteUsedThisTurn: engine.parachuteUsedThisTurn,
       parachuteArmed: engine.parachuteArmed,
@@ -1626,6 +1627,32 @@ describe('EffectsRenderer', () => {
     }
 
     expect(() => fx.dispose()).not.toThrow();
+  });
+
+  it('draws the Pogo Stick under its rider, squashed against the ground on landing', () => {
+    const engine = new MatchEngine(createTestConfig(), createFlatGrid(14));
+    const active = engine.getActiveUnit()!;
+    engine.phase = 'ACTING';
+    const fx = new EffectsRenderer();
+    const stick = fx.group.getObjectByName('pogo-stick')!;
+    const ground = engine.grid.floorBelow(40, 30, 40) + 1;
+    const at = (above: number) => {
+      active.pos = { x: 40, y: ground + above, z: 40 };
+      fx.syncEntities(engine, 0);
+      return stick.position.y;
+    };
+    at(6);
+    expect(stick.visible).toBe(false);
+
+    engine.activeTool = { kind: 'pogo', bounce: 0, topY: 20 };
+    expect(at(6)).toBeCloseTo(ground + 6 - 1.8, 5); // hangs a full spring below the ball
+    expect(stick.visible).toBe(true);
+    expect(at(1.2)).toBeCloseTo(ground, 5); // never through the ground
+    expect(at(0.9)).toBeCloseTo(ground, 5);
+
+    fx.syncEntities(engine, 0, true);
+    expect(stick.visible).toBe(false); // not in your face in the FPS view
+    fx.dispose();
   });
 
   describe('rope', () => {

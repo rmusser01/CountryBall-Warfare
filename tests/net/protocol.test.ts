@@ -106,6 +106,7 @@ function makeSnapshot(overrides: Partial<FilteredMatchSnapshot> = {}): FilteredM
     ropeLatchesLeft: 5,
     activeTool: null,
     jetpackUsedThisTurn: false,
+    pogoUsedThisTurn: false,
     bridgeUsedThisTurn: false,
     parachuteUsedThisTurn: false,
     parachuteArmed: false,
@@ -491,6 +492,7 @@ describe('parseClientMessage — valid messages', () => {
       { kind: 'set_homing_target', target: { x: 10, y: 20, z: 30 } },
       { kind: 'clear_homing_target' },
       { kind: 'detach_jetpack' },
+      { kind: 'detach_pogo' },
       {
         kind: 'execute_teleport',
         hitPoint: { x: 50, y: 16, z: 50 },
@@ -2279,6 +2281,16 @@ describe('rope on the wire', () => {
     ]) {
       expect(parse({ activeTool: { ...rope, ...bad } }), JSON.stringify(bad)).toBe(false);
     }
+  });
+
+  it('accepts a pogo tool on one of its four bounces, and wants to know if it was used', () => {
+    const pogo = { kind: 'pogo', bounce: 0, topY: 20.5 };
+    for (const bounce of [0, 3]) expect(parse({ activeTool: { ...pogo, bounce } })).toBe(true);
+    for (const bad of [{ bounce: -1 }, { bounce: 4 }, { bounce: 1.5 }, { bounce: undefined }, { topY: NaN }, { topY: 'x' }]) {
+      expect(parse({ activeTool: { ...pogo, ...bad } }), JSON.stringify(bad)).toBe(false);
+    }
+    expect(parse({ pogoUsedThisTurn: true })).toBe(true);
+    for (const bad of [undefined, 1]) expect(parse({ pogoUsedThisTurn: bad })).toBe(false);
   });
 
   it('wants the latches left, 0 to 5', () => {

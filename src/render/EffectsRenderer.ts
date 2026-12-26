@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  UNIT_COLLISION_RADIUS,
   GRID_X,
   GRID_Z,
   INITIAL_WATER_LEVEL,
@@ -98,6 +99,10 @@ interface CrateVisual {
   kind: CrateState['kind'];
   chuteGroup: THREE.Group;
 }
+
+/** Blocks the Pogo Stick's spring reaches below the ball, and the length of the whole pole. */
+const POGO_SPRING = 0.9;
+const POGO_POLE = 3.1;
 
 interface TransientEffect {
   object: THREE.Object3D;
@@ -329,6 +334,10 @@ export class EffectsRenderer {
   private readonly glideLineGeo: THREE.CylinderGeometry;
   private readonly matGlideCanopy: THREE.MeshStandardMaterial;
   private readonly matGlideBand: THREE.MeshStandardMaterial;
+
+  // Pogo Stick: its origin is the foot; the coils spread over the gap up to the ball
+  private readonly pogoGroup: THREE.Group;
+  private readonly pogoCoils: THREE.Mesh[] = [];
 
   // Rope: one stretched cylinder per segment, a knob at the anchor, and the aiming ring
   private readonly ropeGroup: THREE.Group;
@@ -935,6 +944,28 @@ export class EffectsRenderer {
     }
     this.group.add(this.parachuteGroup);
 
+    const pogoMetal = this.track(new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.4 }));
+    const pogoRed = this.track(new THREE.MeshStandardMaterial({ color: '#ef4444', roughness: 0.55 }));
+    this.pogoGroup = new THREE.Group();
+    this.pogoGroup.name = 'pogo-stick';
+    this.pogoGroup.visible = false;
+    const pogoPole = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.09, 0.09, POGO_POLE, 8)), pogoMetal);
+    pogoPole.position.y = POGO_POLE / 2;
+    const pogoBar = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.11, 0.11, 1.3, 8)), pogoRed);
+    pogoBar.rotation.z = Math.PI / 2;
+    pogoBar.position.y = POGO_POLE;
+    const pogoFoot = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.2, 0.26, 0.16, 10)), pogoRed);
+    pogoFoot.position.y = 0.08;
+    this.pogoGroup.add(pogoPole, pogoBar, pogoFoot);
+    const pogoCoilGeo = this.track(new THREE.TorusGeometry(0.24, 0.05, 6, 16));
+    for (let i = 0; i < 5; i++) {
+      const coil = new THREE.Mesh(pogoCoilGeo, pogoMetal);
+      coil.rotation.x = Math.PI / 2;
+      this.pogoCoils.push(coil);
+      this.pogoGroup.add(coil);
+    }
+    this.group.add(this.pogoGroup);
+
     // Unlit warm yellow: shows against dirt, rock and sky, also in caves
     const ropeMat = this.track(new THREE.MeshBasicMaterial({ color: '#ffd23f' }));
     const ropePieceGeo = this.track(new THREE.CylinderGeometry(0.07, 0.07, 1, 6));
@@ -1138,6 +1169,7 @@ export class EffectsRenderer {
     this.syncCritters(engine, time, viewerTeamIndex);
     this.syncDisasters(engine, time, viewerTeamIndex);
     this.syncParachute(engine, time, fpsActive, viewerTeamIndex);
+    this.syncPogo(engine, fpsActive, viewerTeamIndex);
     this.syncRope(engine, fpsActive, viewerTeamIndex);
     this.syncAimIndicator(engine, time, fpsActive, viewerTeamIndex);
   }
@@ -1160,6 +1192,29 @@ export class EffectsRenderer {
 
     this.parachuteGroup.position.set(active.pos.x, active.pos.y + 2.3, active.pos.z);
     this.parachuteGroup.rotation.z = Math.sin(time * 3.5) * 0.08;
+  }
+
+  /** The spring hangs under the ball and squashes against the ground, pushing the handle up. */
+  private syncPogo(engine: MatchView, hidden: boolean, viewerTeamIndex: number | null): void {
+    const active = engine.getActiveUnit();
+    const show =
+      engine.activeTool?.kind === 'pogo' &&
+      active !== null &&
+      active.alive &&
+      !hidden &&
+      (viewerTeamIndex === null || engine.fog.isUnitVisibleToTeam(viewerTeamIndex, active));
+    this.pogoGroup.visible = show;
+    if (!show || !active) return;
+
+    const { x, y, z } = active.pos;
+    const ground = engine.grid.floorBelow(x, y, z) + 1;
+    const foot = Math.max(ground, y - UNIT_COLLISION_RADIUS - POGO_SPRING);
+    const gap = y - UNIT_COLLISION_RADIUS - foot;
+    this.pogoGroup.position.set(x, foot, z);
+    this.pogoGroup.rotation.y = active.yaw;
+    this.pogoCoils.forEach((coil, i) => {
+      coil.position.y = 0.16 + ((i + 0.5) / this.pogoCoils.length) * gap;
+    });
   }
 
   /** The rope for everyone who sees the ball; the ring only for the player aiming it. */
@@ -3714,7 +3769,7 @@ export class EffectsRenderer {
   }
 
   private spawnMeleeStrikeVfx(
-    kind: 'uppercut' | 'poke' | 'battle_axe',
+    kind: 'uppercut' | 'poke' | 'battle_axe' | 'stomp',
     pos: Vec3,
     dir: Vec3,
   ): void {
@@ -3782,8 +3837,8 @@ export class EffectsRenderer {
       return;
     }
 
-    if (kind === 'poke') {
-      // Crisp white cartoon poke ring/pop at pos + dir * 1.1
+    if (kind === 'poke' || kind === 'stomp') {
+      // Crisp white cartoon ring/pop: in front of a poke, flat on the head of a stomped ball
       const popMat = new THREE.MeshBasicMaterial({
         color: '#ffffff',
         transparent: true,
@@ -3792,10 +3847,14 @@ export class EffectsRenderer {
         depthWrite: false,
       });
       const ring = new THREE.Mesh(this.shockwaveRingGeo, popMat);
-      ring.name = 'poke-ring';
+      ring.name = `${kind}-ring`;
       ring.position.set(pos.x + nx * 1.1, pos.y + 0.35 + ny * 1.1, pos.z + nz * 1.1);
       const yaw = Math.atan2(nx, nz);
       ring.rotation.set(0, yaw, 0);
+      if (kind === 'stomp') {
+        ring.position.set(pos.x, pos.y + UNIT_COLLISION_RADIUS, pos.z);
+        ring.rotation.set(-Math.PI / 2, 0, 0);
+      }
       ring.scale.setScalar(0.35);
 
       this.addTransient({

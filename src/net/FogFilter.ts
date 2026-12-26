@@ -353,6 +353,7 @@ export function buildTeamSnapshot(
     ropeLatchesLeft: hideTurnSecrets ? ROPE_LATCHES : engine.ropeLatchesLeft,
     activeTool: hideActiveTool ? null : cloneActiveTool(engine.activeTool, fogActive),
     jetpackUsedThisTurn: hideTurnSecrets ? false : engine.jetpackUsedThisTurn,
+    pogoUsedThisTurn: hideTurnSecrets ? false : engine.pogoUsedThisTurn,
     bridgeUsedThisTurn: hideTurnSecrets ? false : engine.bridgeUsedThisTurn,
     parachuteUsedThisTurn: hideTurnSecrets ? false : engine.parachuteUsedThisTurn,
     parachuteArmed: hideTurnSecrets ? false : engine.parachuteArmed,

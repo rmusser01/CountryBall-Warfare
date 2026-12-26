@@ -170,6 +170,7 @@ function makeSnapshot(overrides: Partial<FilteredMatchSnapshot> = {}): FilteredM
     ropeLatchesLeft: 5,
     activeTool: null,
     jetpackUsedThisTurn: false,
+    pogoUsedThisTurn: false,
     bridgeUsedThisTurn: false,
     parachuteUsedThisTurn: false,
     parachuteArmed: false,
@@ -953,6 +954,7 @@ describe('OnlineMatchSession', () => {
     session.setHomingTarget({ x: 20, y: 14, z: 20 });
     session.clearHomingTarget();
     expect(session.detachJetpack()).toBe(false);
+    expect(session.detachPogo()).toBe(false);
     expect(session.executeTeleport({ x: 20, y: 13, z: 20 }, { x: 0, y: 1, z: 0 })).toBe(false);
     expect(session.fireAirstrike({ x: 20, y: 13, z: 20 }, 0)).toBe(false);
     expect(session.fireNapalmStrike({ x: 20, y: 13, z: 20 }, 0)).toBe(false);
@@ -989,12 +991,21 @@ describe('OnlineMatchSession', () => {
       events: [],
     });
     expect(session.detachJetpack()).toBe(true);
+    expect(session.detachPogo()).toBe(false);
+
+    view.applyTick({
+      type: 'match_tick',
+      tick: 23,
+      snapshot: makeSnapshot({ selectedWeapon: 'pogo', activeTool: { kind: 'pogo', bounce: 1, topY: 18 } }),
+      events: [],
+    });
+    expect(session.detachPogo()).toBe(true);
 
     const fogCells = new Uint8Array(64 * 64);
     fogCells.fill(FOG_EXPLORED);
     view.applyTick({
       type: 'match_tick',
-      tick: 23,
+      tick: 24,
       snapshot: makeSnapshot({ selectedWeapon: 'teleport', activeTool: null }),
       events: [],
       fogRle: encodeBase64(encodeVoxelsRle(fogCells)),
@@ -1013,6 +1024,7 @@ describe('OnlineMatchSession', () => {
       'fire_airstrike',
       'fire_napalm_strike',
       'detach_jetpack',
+      'detach_pogo',
       'execute_teleport',
       'skip_turn',
     ]);
@@ -1121,10 +1133,19 @@ describe('OnlineMatchSession', () => {
     });
     expect(session.selectWeapon('jetpack')).toBe(false);
 
-    // Blocked during RETREAT phase
+    // Blocked for a spent Pogo Stick
     view.applyTick({
       type: 'match_tick',
       tick: 35,
+      snapshot: makeSnapshot({ pogoUsedThisTurn: true }),
+      events: [],
+    });
+    expect(session.selectWeapon('pogo')).toBe(false);
+
+    // Blocked during RETREAT phase
+    view.applyTick({
+      type: 'match_tick',
+      tick: 36,
       snapshot: makeSnapshot({ phase: 'RETREAT' }),
       events: [],
     });
@@ -1689,6 +1710,26 @@ describe('LocalMatchSession', () => {
     expect(engine.selectedWeapon).toBe('grenade');
     session.cycleFuse();
     expect(engine.fuseSeconds).toBe(4);
+    session.dispose();
+  });
+
+  it('a Pogo Stick landing in the middle of a slow frame still sees Space held', () => {
+    const engine = new MatchEngine(makeTestConfig({ fogOfWar: false }), makeFlatGrid(128, 64, 128, 16));
+    const session = new LocalMatchSession(engine);
+    for (let i = 0; i < 20; i++) session.step(0.08, IDLE_INPUT);
+    expect(engine.phase).toBe('ACTING');
+    session.selectWeapon('pogo');
+    session.step(FIXED_DT, { ...IDLE_INPUT, fireHeld: true });
+
+    const bounces: number[] = [];
+    for (let i = 0; i < 80; i++) {
+      session.step(FIXED_DT * 3, { ...IDLE_INPUT, jump: true });
+      if (engine.activeTool?.kind === 'pogo' && bounces.at(-1) !== engine.activeTool.bounce) {
+        bounces.push(engine.activeTool.bounce);
+      }
+    }
+    expect(bounces).toEqual([0, 1, 2, 3]);
+    expect(session.detachPogo()).toBe(true);
     session.dispose();
   });
 

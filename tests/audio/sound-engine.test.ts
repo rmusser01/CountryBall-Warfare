@@ -398,6 +398,24 @@ describe('SoundEngine', () => {
     sound.dispose();
   });
 
+  it('a higher Pogo Stick bounce sounds higher', () => {
+    const { MockAudioContext, state } = createMockAudioContextClass();
+    (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    const sound = new SoundEngine();
+    sound.unlock();
+    const start = (pogo: number): number => {
+      state.currentTime += 1;
+      sound.handleEvents([{ type: 'JUMP', pos: { x: 30, y: 16, z: 30 }, pogo }]);
+      return state.oscillators.at(-1)!.frequency.setValueAtTime.mock.calls[0][0] as number;
+    };
+    const pitches = [0, 1, 2, 3].map(start);
+    expect(pitches).toEqual([...pitches].sort((a, b) => a - b));
+    expect(new Set(pitches).size).toBe(4);
+    sound.dispose();
+    vi.restoreAllMocks();
+  });
+
   it('synthesizes all 7 Wave 1 SimEvent audio cues cleanly without error', () => {
     const { MockAudioContext, state } = createMockAudioContextClass();
     (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;

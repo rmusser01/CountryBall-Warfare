@@ -10,6 +10,7 @@ import {
   type Vec3,
   type WeaponId,
 } from '../sim/game/Types';
+import { usesHeldJump } from '../sim/game/Pogo';
 import { WEAPONS } from '../sim/game/Weapons';
 import type { NetworkClient } from './NetworkClient';
 import type { ClientMessage } from './Protocol';
@@ -50,6 +51,7 @@ export interface ActiveMatchSession {
   setHomingTarget(target: Vec3): void;
   clearHomingTarget(): void;
   detachJetpack(): boolean;
+  detachPogo(): boolean;
   detachParachute(): boolean;
   placeSteelBridge(hitPoint: Vec3, yaw: number, shape: BridgeShape): boolean;
   executeTeleport(hitPoint: Vec3, hitNormal: Vec3): boolean;
@@ -150,7 +152,7 @@ export class LocalMatchSession implements ActiveMatchSession {
               : {
                   moveX: humanInput.moveX,
                   moveZ: humanInput.moveZ,
-                  jump: this.engine.activeTool?.kind === 'jetpack' ? humanInput.jump : false,
+                  jump: usesHeldJump(this.engine.activeTool) ? humanInput.jump : false,
                   aimDeltaYaw: 0,
                   aimDeltaPitch: 0,
                   fireHeld: humanInput.fireHeld,
@@ -214,6 +216,10 @@ export class LocalMatchSession implements ActiveMatchSession {
 
   detachJetpack(): boolean {
     return this.engine.detachJetpack();
+  }
+
+  detachPogo(): boolean {
+    return this.engine.detachPogo();
   }
 
   detachParachute(): boolean {
@@ -467,6 +473,7 @@ export class OnlineMatchSession implements ActiveMatchSession {
     ) {
       return false;
     }
+    if (weapon === 'pogo' && this.remoteView.pogoUsedThisTurn) return false;
     if (weapon === 'radar' && this.remoteView.radarScan !== null) return false;
     const localIdx = this.remoteView.getLocalTeamIndex();
     const localTeam =
@@ -533,6 +540,15 @@ export class OnlineMatchSession implements ActiveMatchSession {
       return false;
     }
     this.client.send({ type: 'action', kind: 'detach_jetpack' });
+    return true;
+  }
+
+  detachPogo(): boolean {
+    if (!this.remoteView.isLocalPlayerControllingTurn()) return false;
+    if (this.remoteView.phase !== 'ACTING' || this.remoteView.activeTool?.kind !== 'pogo') {
+      return false;
+    }
+    this.client.send({ type: 'action', kind: 'detach_pogo' });
     return true;
   }
 

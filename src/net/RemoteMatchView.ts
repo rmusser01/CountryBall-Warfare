@@ -290,6 +290,7 @@ export class RemoteMatchView implements MatchView {
   ropeLatchesLeft: number = ROPE_LATCHES;
   activeTool: ActiveToolState | null = null;
   jetpackUsedThisTurn = false;
+  pogoUsedThisTurn = false;
   bridgeUsedThisTurn = false;
   parachuteUsedThisTurn = false;
   parachuteArmed = false;
@@ -672,6 +673,7 @@ export class RemoteMatchView implements MatchView {
     this.ropeLatchesLeft = snapshot.ropeLatchesLeft;
     this.activeTool = cloneActiveTool(snapshot.activeTool);
     this.jetpackUsedThisTurn = snapshot.jetpackUsedThisTurn;
+    this.pogoUsedThisTurn = snapshot.pogoUsedThisTurn;
     this.bridgeUsedThisTurn = snapshot.bridgeUsedThisTurn;
     this.parachuteUsedThisTurn = snapshot.parachuteUsedThisTurn;
     this.parachuteArmed = snapshot.parachuteArmed;

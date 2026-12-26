@@ -378,6 +378,7 @@ export type WeaponId =
   | 'blowtorch'
   | 'drill'
   | 'jetpack'
+  | 'pogo'
   | 'rope'
   | 'teleport'
   | 'girder'
@@ -505,6 +506,8 @@ export type ActiveToolState =
       critterKind: 'ram' | 'hussar';
     }
   | { kind: 'parachute' }
+  /** `bounce` indexes POGO_HEIGHTS; `topY` is the highest the ball has been since its last bounce. */
+  | { kind: 'pogo'; bounce: number; topY: number }
   | ({
       kind: 'rope';
       /** Set by the first tick off the ground; only then can resting let go. */
@@ -775,7 +778,8 @@ export type SimEvent =
   | { type: 'BAT_SWING'; pos: Vec3; dir: Vec3 }
   | { type: 'BOUNCE'; pos: Vec3 }
   | { type: 'SPLASH'; pos: Vec3 }
-  | { type: 'JUMP'; pos: Vec3; flipUnitId?: string }
+  /** `pogo`: a Pogo Stick bounce, by its place in POGO_HEIGHTS. */
+  | { type: 'JUMP'; pos: Vec3; flipUnitId?: string; pogo?: number }
   | { type: 'MINE_TRIGGERED'; mineId: string; pos: Vec3 }
   | { type: 'CRATE_COLLECTED'; unitId: string; pos: Vec3; kind: 'health' | 'weapon'; weaponId?: WeaponId }
   | { type: 'SUDDEN_DEATH'; waterLevel: number; firstTrigger: boolean }
@@ -789,7 +793,7 @@ export type SimEvent =
   | { type: 'SNIPER_TRACE'; from: Vec3; to: Vec3 }
   | { type: 'POLAND_ROCKET_APEX'; pos: Vec3; ownerId: string }
   | { type: 'SMG_TRACE'; from: Vec3; to: Vec3 }
-  | { type: 'MELEE_STRIKE'; kind: 'uppercut' | 'poke' | 'battle_axe'; unitId: string; pos: Vec3; dir: Vec3; hitUnitId?: string }
+  | { type: 'MELEE_STRIKE'; kind: 'uppercut' | 'poke' | 'battle_axe' | 'stomp'; unitId: string; pos: Vec3; dir: Vec3; hitUnitId?: string }
   | { type: 'FIRE_SHATTER'; pos: Vec3; count: number }
   | { type: 'GAS_RELEASE'; pos: Vec3; radius: number }
   | { type: 'FIRE_TICK'; unitId: string; pos: Vec3; amount: number }
@@ -858,6 +862,7 @@ export interface MatchView {
   readonly ropeLatchesLeft: number;
   readonly activeTool: ActiveToolState | null;
   readonly jetpackUsedThisTurn: boolean;
+  readonly pogoUsedThisTurn: boolean;
   readonly bridgeUsedThisTurn: boolean;
   readonly parachuteUsedThisTurn: boolean;
   readonly parachuteArmed: boolean;

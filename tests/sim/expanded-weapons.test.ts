@@ -345,6 +345,7 @@ describe('Expanded Offensive Arsenal', () => {
       'blowtorch',
       'drill',
       'jetpack',
+      'pogo',
       'teleport',
       'girder',
       'parachute',
@@ -352,7 +353,7 @@ describe('Expanded Offensive Arsenal', () => {
       'low_gravity',
       'double_damage',
     ]);
-    expect(expectedNewPool.size).toBe(30);
+    expect(expectedNewPool.size).toBe(31);
 
     const smallGrid = new VoxelGrid(64, 32, 64);
     for (let z = 8; z < 56; z++) {

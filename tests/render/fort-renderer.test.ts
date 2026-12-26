@@ -184,6 +184,7 @@ function createMockMatchView(
     ropeLatchesLeft: engine.ropeLatchesLeft,
     activeTool: engine.activeTool,
     jetpackUsedThisTurn: engine.jetpackUsedThisTurn,
+    pogoUsedThisTurn: engine.pogoUsedThisTurn,
     bridgeUsedThisTurn: engine.bridgeUsedThisTurn,
     parachuteUsedThisTurn: engine.parachuteUsedThisTurn,
     parachuteArmed: engine.parachuteArmed,

@@ -816,7 +816,11 @@ const SEA_SHOT_BLEND = 3;
  * A Torpedo fired down there (`gravityScale` 0) runs straight; one that fell in levels out. Neither leaves
  * the water: a Torpedo that reaches the surface runs on just below it.
  */
-function runUnderWater(proj: ProjectileState, waterLevel: number, dt: number): void {
+export function runUnderWater(
+  proj: Pick<ProjectileState, 'weaponId' | 'pos' | 'vel' | 'gravityScale'>,
+  waterLevel: number,
+  dt: number,
+): void {
   const { vel } = proj;
   if (proj.weaponId === 'depth_charge') {
     const keep = Math.exp(-SEA_SHOT_BLEND * dt);

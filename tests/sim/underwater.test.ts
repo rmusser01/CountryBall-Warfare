@@ -462,3 +462,60 @@ describe('a turn that starts under water', () => {
     expect(engine.selectedWeapon).toBe('bat');
   });
 });
+
+describe('computer players against divers', () => {
+  /** One turn of a computer player on a cliff by the sea, holding only `ammo`, against two balls at `foes`. */
+  function cpuTurn(more: Partial<MatchConfig>, ammo: WeaponId[], foes: Vec3[], geared = true): { fired: WeaponId[]; hurt: number; engine: MatchEngine } {
+    const engine = cliff(3, 0, more);
+    const u = engine.getActiveUnit()!;
+    const team = engine.teams[0];
+    team.isCpu = true;
+    team.cpuDifficulty = 'hard';
+    for (const id of Object.keys(team.ammo) as WeaponId[]) team.ammo[id] = ammo.includes(id) ? 2 : 0;
+    const enemies = engine.units.filter((o) => o.teamIndex === 1);
+    enemies.forEach((o, i) => {
+      if (geared) o.shoes = { kind: 'scuba', turns: 3 };
+      place(engine, o, foes[i]);
+    });
+    const cpu = new CpuPlanner();
+    cpu.resetForTurn(engine);
+    const fired: WeaponId[] = [];
+    for (let i = 0; i < seconds(60) && engine.getActiveUnit() === u; i++) {
+      const cmd = cpu.tick(engine);
+      if (cmd.triggerSkip) engine.skipTurn();
+      engine.step(cmd, FIXED_DT);
+      for (const e of engine.drainEvents()) if (e.type === 'WEAPON_FIRED') fired.push(e.weaponId);
+    }
+    expect(engine.getActiveUnit()).not.toBe(u); // the turn ended
+    expect(u.hp).toBe(100);
+    return { fired, hurt: enemies.reduce((sum, o) => sum + 100 - o.hp, 0), engine };
+  }
+  // a Torpedo from a low 3D shore gets no deeper than about 10: AIM_PITCH_MIN is 45 degrees down
+  const spots = (weapon: WeaponId) => (weapon === 'torpedo' ? [[96, 8], [104, 4], [100, 7], [98, 6]] : [[96, 8], [104, 4], [100, 12], [90, 10]]).map(([x, deep]) => [
+    { x, y: WATER - deep, z: 20.5 }, { x: x + 14, y: WATER - deep - 1, z: 26.5 },
+  ]);
+
+  it.each([['classic', 'torpedo'], ['side', 'torpedo'], ['classic', 'depth_charge'], ['side', 'depth_charge']] as const)(
+    'hit them from the shore (%s, %s)',
+    (gameMode, weapon) => {
+      const turns = spots(weapon).map((foes) => cpuTurn({ gameMode }, ['bazooka', 'grenade', weapon], foes));
+      expect(turns.map((t) => t.fired)).toEqual(turns.map(() => [weapon]));
+      expect(turns.filter((t) => t.hurt > 30).length).toBeGreaterThanOrEqual(3);
+    },
+  );
+
+  it('with neither left, end the turn, and send no missile that would only sink', () => {
+    for (const weapon of ['homing', 'falcon', 'hussar'] as const) {
+      const { fired } = cpuTurn({}, [weapon], spots(weapon)[0]);
+      expect(fired).toEqual([]);
+    }
+  });
+
+  it('never use them on balls ashore', () => {
+    const ashore = [{ x: 30, y: LAND + R, z: 20.5 }, { x: 44, y: LAND + R, z: 24.5 }];
+    for (const gameMode of ['classic', 'side'] as const) {
+      const { fired } = cpuTurn({ gameMode }, ['bazooka', 'torpedo', 'depth_charge'], ashore, false);
+      expect(fired).toEqual(['bazooka']);
+    }
+  });
+});

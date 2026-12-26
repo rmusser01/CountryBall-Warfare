@@ -33,7 +33,7 @@ import {
 } from '../game/Types';
 import { SKIPPING_WEAPONS, WEAPONS } from '../game/Weapons';
 import { getExplosionDamageRadius } from '../physics/Explosion';
-import { GRAVITY, gripUnder, isSlippery, overlapsSolid, stepProjectile } from '../physics/PhysicsStepper';
+import { GRAVITY, gripUnder, isSlippery, overlapsSolid, runUnderWater, stepProjectile } from '../physics/PhysicsStepper';
 import { distanceToUnitCapsule, raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import { createRng } from '../voxel/Prng';
 import { hasRoofOverhead, type VoxelGrid } from '../voxel/VoxelGrid';
@@ -233,6 +233,7 @@ const AIRSTRIKE_BOMB_COUNT = 5;
 const AIRSTRIKE_SPACING = 3.8;
 const AIRSTRIKE_DROP_SPEED = -6;
 const BAZOOKA_MAX_SIM_SECONDS = 4.5;
+const SEA_SHOT_MAX_SIM_SECONDS = 12;
 const BAZOOKA_LOW_G_MAX_SIM_SECONDS = 7.5;
 const MORTAR_LOW_G_MAX_SIM_SECONDS = 9.0;
 const AIRSTRIKE_MAX_SIM_SECONDS = 5.0;
@@ -366,6 +367,34 @@ function isSelfCastUtilityWeapon(weaponId: WeaponId): boolean {
     weaponId === 'freeze' ||
     weaponId === 'radar'
   );
+}
+
+/** The charge that drops a Depth Charge right on a diver: how far it gets by the time it is as deep. */
+function depthChargePower(engine: MatchEngine, active: UnitState, diver: UnitState, pitch: number): number | null {
+  const { minSpeed, maxSpeed } = WEAPONS.depth_charge;
+  const g = GRAVITY * (engine.lowGravityActive ? LOW_GRAVITY_SCALE : 1);
+  const reach = (power: number): number => {
+    const v = minSpeed + (maxSpeed - minSpeed) * power;
+    const pos = { x: 1.3 * Math.cos(pitch), y: active.pos.y + 0.35 + 1.3 * Math.sin(pitch), z: 0 };
+    const shot = { weaponId: 'depth_charge' as const, pos, vel: { x: v * Math.cos(pitch), y: v * Math.sin(pitch), z: 0 } };
+    while (pos.y > diver.pos.y) {
+      if (pos.y < engine.waterLevel) runUnderWater(shot, engine.waterLevel, FIXED_DT);
+      else shot.vel.y -= g * FIXED_DT;
+      pos.x += shot.vel.x * FIXED_DT;
+      pos.y += shot.vel.y * FIXED_DT;
+    }
+    return pos.x;
+  };
+  const dist = horizontalDistance(active.pos, diver.pos);
+  if (reach(0) > dist || reach(1) < dist) return null;
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 10; i++) {
+    const mid = (lo + hi) / 2;
+    if (reach(mid) < dist) lo = mid;
+    else hi = mid;
+  }
+  return hi;
 }
 
 function hasUsableOffensiveWeapon(ammo: Record<WeaponId, number>): boolean {
@@ -2343,9 +2372,30 @@ export class CpuPlanner {
         }
       }
 
+      // 2b. A diver: Torpedo and Depth Charge. Homing Missile, Falcon and Hussar would only sink.
+      const diving = isSubmerged(enemy, engine.waterLevel);
+      if (team && diving) {
+        const shot = { targetUnitId: enemy.id, aimYaw: directYaw, fuseSeconds: 0 };
+        if (team.ammo.torpedo > 0) {
+          for (let deg = -80; deg <= 40; deg += 5) {
+            const aimPitch = deg * DEG_TO_RAD;
+            if (aimPitch < aimPitchMinFor(engine.grid.strip)) continue;
+            specialBallistic.push({ ...shot, weaponId: 'torpedo', aimPitch, power: 1 });
+          }
+        }
+        if (team.ammo.depth_charge > 0) {
+          for (const deg of [0, 25, 45, 65]) {
+            const aimPitch = deg * DEG_TO_RAD;
+            const power = depthChargePower(engine, active, enemy, aimPitch);
+            if (power !== null) specialBallistic.push({ ...shot, weaponId: 'depth_charge', aimPitch, power });
+          }
+        }
+      }
+
       // 3. Covered target with clear sky: Homing Missile
       if (
         team &&
+        !diving &&
         team.ammo.homing > 0 &&
         !hasClearLos &&
         !hasRoofOverhead(engine.grid, active.pos) &&
@@ -2382,6 +2432,7 @@ export class CpuPlanner {
       const attackerOpenSky = !hasRoofOverhead(engine.grid, active.pos);
       if (
         team &&
+        !diving &&
         team.ammo.falcon > 0 &&
         dist >= FALCON_MIN_DIST &&
         attackerOpenSky &&
@@ -2431,6 +2482,7 @@ export class CpuPlanner {
       // 3c. Winged Hussar (ammo-gated, Fog-compliant, open sky + >= 3v forward clearance)
       if (
         team &&
+        !diving &&
         team.ammo.hussar > 0 &&
         dist >= HUSSAR_MIN_DIST &&
         dist <= HUSSAR_MAX_DIST &&
@@ -4213,13 +4265,15 @@ export class CpuPlanner {
 
     const fuse = def.hasFuse
       ? cand.fuseSeconds
-      : cand.weaponId === 'mortar'
-        ? engine.lowGravityActive
-          ? MORTAR_LOW_G_MAX_SIM_SECONDS
-          : MORTAR_MAX_SIM_SECONDS
-        : engine.lowGravityActive
-          ? BAZOOKA_LOW_G_MAX_SIM_SECONDS
-          : BAZOOKA_MAX_SIM_SECONDS;
+      : cand.weaponId === 'torpedo' || cand.weaponId === 'depth_charge'
+        ? SEA_SHOT_MAX_SIM_SECONDS
+        : cand.weaponId === 'mortar'
+          ? engine.lowGravityActive
+            ? MORTAR_LOW_G_MAX_SIM_SECONDS
+            : MORTAR_MAX_SIM_SECONDS
+          : engine.lowGravityActive
+            ? BAZOOKA_LOW_G_MAX_SIM_SECONDS
+            : BAZOOKA_MAX_SIM_SECONDS;
     const proj: ProjectileState = {
       id: 'sim_proj',
       weaponId: cand.weaponId,

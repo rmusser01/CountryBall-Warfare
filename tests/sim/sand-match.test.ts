@@ -228,6 +228,37 @@ for (const side of [false, true]) {
       }
     });
 
+    it('a slope and a cliff that come down on a ball because it climbed out do not cost it health or its turn', () => {
+      const { engine, grid, active, other, step, hang, place, events, z } = arena(side);
+      const across = side ? [0] : Array.from({ length: 20 }, (_, i) => z - 10 + i);
+      for (const zz of across) {
+        for (let x = 1; x < 80; x++) for (let y = 5; y < FLOOR; y++) grid.set(x, y, zz, M.SAND);
+        // as steep as sand can lie for 3 blocks, then a cliff that nothing has touched yet
+        for (let x = 32; x < 60; x++) for (let y = FLOOR; y < FLOOR + (x < 35 ? x - 31 : 16); y++) grid.set(x, y, zz, M.SAND);
+      }
+      for (let x = 30; x <= 32; x++) for (let y = 11; y < 13; y++) for (const zz of side ? [0] : [z - 1, z, z + 1]) grid.set(x, y, zz, M.AIR);
+      place(active, 80);
+      other.pos = { x: 31.5, y: 11 + R, z: side ? z : z + 0.5 };
+      other.vel = { x: 0, y: 0, z: 0 };
+      other.fallStartY = other.pos.y;
+      step(60);
+      engine.skipTurn();
+      for (let i = 0; i < 1200 && (engine.phase !== 'ACTING' || engine.activeUnitId !== other.id); i++) step();
+      const hp = other.hp;
+      step(300);
+      expect(engine.activeUnitId).toBe(other.id);
+      expect([engine.phase, effectiveHp(other)]).toEqual(['ACTING', hp]);
+      expect(other.pos.y).toBeGreaterThan(FLOOR);
+      const { x } = other.pos;
+      step(90, { moveX: -1 });
+      expect(Math.abs(other.pos.x - x)).toBeGreaterThan(2); // and it is free to go
+      // the next collapse is somebody else's doing again
+      events.length = 0;
+      hang(Math.floor(other.pos.x), 4, 8 + Math.floor(other.pos.y - FLOOR))();
+      step(120);
+      expect(events.some((e) => e.type === 'UNIT_DAMAGED' && e.unitId === other.id && e.source === 'sand')).toBe(true);
+    });
+
     it('leaves crates and mines on top', () => {
       const { engine, grid, step, hang, z } = arena(side);
       const at = (x: number, r: number) => ({ x, y: FLOOR + r, z });

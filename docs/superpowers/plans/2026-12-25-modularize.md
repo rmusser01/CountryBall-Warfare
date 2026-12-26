@@ -248,7 +248,7 @@ export class MapChoice { selectedId: string | null; active: CustomMapChoice | nu
 - `createMatchScene(app)`: `handleEvents(events): void; draw(view, dt, frozen): void; clear(): void`. Owns `unitVisuals deathAnims lastViewerTeamIndex shotGhostOn` (the pause menu switches it through `setShotGhost(on)`), `syncAllUnitVisuals`, `isSimEventVisuallyRevealed`, `processSimEvents`, `updateDeathsAndGraves`, `disposeUnitVisuals`, and the drawing half of `frame` (dirty chunks to speech bubbles).
 
 - [ ] **Step 1: Move `Placement`,** full check, smoke script, commit `refactor(app): placement`
-- [ ] **Step 2: Move `MatchScene`.** Order inside `draw` stays exactly as in `frame`: the camera update must come before the unit sync, which uses its opacity result. Full check, smoke script, commit `refactor(app): match drawing`
+- [ ] **Step 2: Move `MatchScene`.** The smoke script cannot see graves, so add `tests/app/match-scene.test.ts`: after `clear()`, the balls, death animations and graves are all gone (`graveField.clear` was called). Order inside `draw` stays exactly as in `frame`: the camera update must come before the unit sync, which uses its opacity result. Full check, smoke script, commit `refactor(app): match drawing`
 
 ### Task 8: Setup preview and editor
 

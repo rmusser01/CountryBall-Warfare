@@ -26,6 +26,7 @@ import type { PracticePanel } from '../ui/PracticePanel';
 import type { RadarOverlay } from '../ui/RadarOverlay';
 import type { SetupOverlay } from '../ui/SetupOverlay';
 import type { SpeechBubbles } from '../ui/SpeechBubbles';
+import type { EditorFiles } from './EditorFiles';
 import type { EditorMode } from './EditorMode';
 import type { MapChoice } from './MapChoice';
 import type { MatchScene } from './MatchScene';
@@ -66,6 +67,7 @@ export interface App {
   controls: PlayerControls;
   setupPreview: SetupPreview;
   editor: EditorMode;
+  editorFiles: EditorFiles;
   placement: Placement;
   matchScene: MatchScene;
   // stand-in that main.ts fills from its own variables until the modes have a module

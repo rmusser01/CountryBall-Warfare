@@ -46,7 +46,7 @@ function paint() {
   } as unknown as App;
   const editor = createEditorMode(app);
   editor.adopt(session);
-  editor.callbacks.onToggleCreativeFly!();
+  editor.toggleFly();
   editor.pointerDown({ button: 0 } as PointerEvent);
   editor.repeatHeld(1, true); // one repeat, so the stroke has more than the first block
   expect(session.history.undoCount).toBe(0); // still one open stroke

@@ -31,3 +31,22 @@ export function cloneFortSlotDefs(slots: readonly FortSlotDef[]): FortSlotDef[] 
     neighbors: slot.neighbors.slice(),
   }));
 }
+
+const RANDOM_SEED_WORDS = [
+  'clay',
+  'plunger',
+  'island',
+  'voxel',
+  'bork',
+  'fjord',
+  'ridge',
+  'mesa',
+  'kurwa',
+  'potassium',
+] as const;
+
+export function generateRandomSeed(): string {
+  const word = RANDOM_SEED_WORDS[Math.floor(Math.random() * RANDOM_SEED_WORDS.length)];
+  const num = Math.floor(1000 + Math.random() * 9000);
+  return `${word}-${num}`;
+}

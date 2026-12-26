@@ -1,26 +1,16 @@
-// The level editor: its session, what the mouse, wheel and keys do in it, and what its panels do.
-import { generateMapId, slugifyMapName } from '../storage/CustomMapStore';
+// The level editor's state: its session, entering and leaving, undo and redo, and what the mouse,
+// wheel and keys do in it. Its panels are in EditorCallbacks, its files in EditorFiles.
 import type { OrbitView } from '../render/HybridCamera';
-import { mapSizeError } from '../sim/editor/CustomMapFormat';
 import { EditorSession } from '../sim/editor/EditorSession';
-import { READY_MADE } from '../sim/editor/ReadyMadeObjects';
 import { isHillTool, type EditorToolId } from '../sim/editor/VoxelBrush';
 import { clamp } from '../sim/core/math';
-import { setHiddenCustomFlags } from '../sim/game/Roster';
 import {
   getMapSizePreset,
-  STRIP_STYLE_LABELS,
-  TEAM_COLORS,
   VoxelMaterial,
-  type MatchConfig,
-  type TeamConfig,
   type Vec3,
 } from '../sim/game/Types';
-import { UNSAVED_DRAFT_ID } from '../storage/EditorDraftStore';
 import type { EditorOverlayCallbacks } from '../ui/EditorOverlay';
 import { createWheelStepper, editorKeyAction, flyClickTool, nextHillTool, toolHasSize } from '../ui/editorKeys';
-import { createEditorSaveFlow } from '../ui/editorSaveFlow';
-import { formatMapSummary } from '../ui/MapSelectorControl';
 import { strokeSamples } from '../ui/strokeSamples';
 import { type App, PLACEMENT_CLICK_DRAG_PX, type PlacementRayHit, pointerRay } from './App';
 import {
@@ -35,45 +25,12 @@ import {
   raycastEditorCursor,
   SPAWN_HOVER_RADIUS,
 } from './EditorAim';
-import { cloneFortSlotDefs } from './MapChoice';
+import { generateRandomSeed } from './MapChoice';
 
 const CREATIVE_REPEAT_INTERVAL = 0.16;
 const DOUBLE_TAP_W_MS = 280;
 const EDITOR_MIN_CAMERA_DIST = 14;
 const DEFAULT_MIN_CAMERA_DIST = 16;
-
-const PLAYTEST_FORT_DEFAULT_TEAMS: ReadonlyArray<{ name: string; nations: string[] }> = [
-  { name: 'Allies', nations: ['poland', 'uk', 'usa', 'israel'] },
-  { name: 'Axis', nations: ['germany', 'russia', 'nepal', 'reichtangle'] },
-  { name: 'Coalition', nations: ['france', 'japan', 'kazakhstan'] },
-  { name: 'Entente', nations: ['canada', 'sweden', 'brazil'] },
-];
-
-function buildPlaytestFortTeams(
-  baseTeams: readonly TeamConfig[],
-  teamCount: number,
-): TeamConfig[] {
-  const clamped = clamp(Math.round(teamCount), 2, 4);
-  const teams: TeamConfig[] = [];
-  for (let i = 0; i < clamped; i++) {
-    const existing = baseTeams[i];
-    const fallback = PLAYTEST_FORT_DEFAULT_TEAMS[i] ?? PLAYTEST_FORT_DEFAULT_TEAMS[0];
-    teams.push({
-      name: existing?.name || fallback.name,
-      color: existing?.color || TEAM_COLORS[i % TEAM_COLORS.length],
-      isCpu: i > 0,
-      cpuDifficulty: existing?.cpuDifficulty ?? 'normal',
-      nations: existing?.nations?.length ? [...existing.nations] : [...fallback.nations],
-      ...(existing?.ballNames ? { ballNames: [...existing.ballNames] } : {}),
-      ...(existing?.ballSkins ? { ballSkins: [...existing.ballSkins] } : {}),
-      graveStyle: existing?.graveStyle ?? 'headstone',
-      victorySound: existing?.victorySound ?? 'fanfare',
-      loserSound: existing?.loserSound ?? 'trombone',
-      ...(existing?.media ? { media: { ...existing.media } } : {}),
-    });
-  }
-  return teams;
-}
 
 const EDITOR_MATERIALS: readonly VoxelMaterial[] = [
   VoxelMaterial.GRASS,
@@ -106,25 +63,6 @@ const EDITOR_MATERIAL_NAMES: Record<number, string> = {
   [VoxelMaterial.WOOD]: 'Wood',
   [VoxelMaterial.STEEL]: 'Steel',
 };
-
-const RANDOM_SEED_WORDS = [
-  'clay',
-  'plunger',
-  'island',
-  'voxel',
-  'bork',
-  'fjord',
-  'ridge',
-  'mesa',
-  'kurwa',
-  'potassium',
-] as const;
-
-export function generateRandomSeed(): string {
-  const word = RANDOM_SEED_WORDS[Math.floor(Math.random() * RANDOM_SEED_WORDS.length)];
-  const num = Math.floor(1000 + Math.random() * 9000);
-  return `${word}-${num}`;
-}
 
 /** What a frame needs to draw the editor. */
 export interface EditorViewState {
@@ -418,72 +356,11 @@ export function createEditorMode(app: App) {
     }
   };
 
-  const { save: saveEditorMap, confirmLeave: confirmLeaveEditor } = createEditorSaveFlow({
-    session: () => editorSession,
-    saveMap: (m) => app.mapLibrary.saveMap(m),
-    newMapId: generateMapId,
-    clearDraft: () => app.draftStore.clear(),
-    // The overlay is built after this module, so these stay arrow wrappers.
-    toast: (m, e) => app.editorOverlay.showToast(m, e),
-    askChoice: (m, c, cb) => app.editorOverlay.askChoice(m, c, cb),
-    onSaved: () => {
-      if (app.modes.mode === 'setup') app.setupPreview.refreshMaps(app.mapChoice.selectedId);
-    },
-  });
-
-  const DRAFT_FAILED_TOAST = "Autosave failed: the browser's storage is full or blocked.";
-  let draftSaveFailed = false;
-
-  /** Autosave unsaved editor work to the draft slot (no-op when clean). */
-  const saveEditorDraft = (): void => {
-    if (!editorSession?.dirty) return;
-    editorSession.commitStroke();
-    draftSaveFailed = !app.draftStore.save(
-      editorSession.toCustomMapData(editorSession.mapId ?? UNSAVED_DRAFT_ID),
-    );
-    if (draftSaveFailed) app.editorOverlay.showToast(DRAFT_FAILED_TOAST, true);
-  };
-
   /** Every discard of the live editor session goes through here so dirty work survives as a draft. */
   const dropEditorSession = (): void => {
-    saveEditorDraft();
+    app.editorFiles.saveDraft();
     editorSession = null;
     editorReturnView = null;
-  };
-
-  /** Offers to resume an autosaved map instead of what was asked for; `reenter` runs once the player has chosen. */
-  const offerDraft = (
-    fromCustomMapId: string | null | undefined,
-    reenter: (resumed: boolean) => void,
-  ): boolean => {
-    const reusesLive =
-      editorSession !== null &&
-      (fromCustomMapId === undefined ||
-        (typeof fromCustomMapId === 'string' && editorSession.mapId === fromCustomMapId));
-    const draft = reusesLive ? null : app.draftStore.load();
-    if (draft) {
-      app.editorOverlay.askChoice(
-        `Resume your unsaved map \u201C${draft.map.name}\u201D?`,
-        [
-          { id: 'resume', label: 'Resume', primary: true },
-          { id: 'discard', label: 'Discard' },
-        ],
-        (id) => {
-          if (id === 'resume') {
-            const resumed = EditorSession.fromCustomMap(draft.map, draft.grid);
-            if (draft.map.id === UNSAVED_DRAFT_ID) resumed.mapId = null;
-            resumed.dirty = true;
-            editorSession = resumed;
-            reenter(true);
-          } else {
-            app.draftStore.clear();
-            reenter(false);
-          }
-        },
-      );
-      return true;
-    }
-    return false;
   };
 
   /** The editor's part of entering it, on the given map (none: the live session, or a new one). */
@@ -838,13 +715,13 @@ export function createEditorMode(app: App) {
       } else if (res) {
         app.diorama.mesher.syncDirtyChunks(editorSession.grid);
         app.editorOverlay.showToast('Mirrored the map (Ctrl+Z to undo)');
-        saveEditorDraft();
+        app.editorFiles.saveDraft();
       }
     } else if (wasShortLeftClick && !endsCapture && isStampTool(editorSession.tool)) {
       const hit = raycastEditorCursor(editorSession, app.diorama.camera, app.diorama.canvas, e.clientX, e.clientY, editorFlattenY) ?? editorHoverHit;
       if (hit && editorSession.stampObject(hit) > 0) {
         app.diorama.mesher.syncDirtyChunks(editorSession.grid);
-        saveEditorDraft();
+        app.editorFiles.saveDraft();
       }
     } else if (wasShortLeftClick && isFortEditorTool(editorSession.tool)) {
       const hit = raycastEditorCursor(editorSession, app.diorama.camera, app.diorama.canvas, e.clientX, e.clientY, editorFlattenY) ?? editorHoverHit;
@@ -863,7 +740,7 @@ export function createEditorMode(app: App) {
           res.action === 'linked' ||
           res.action === 'unlinked'
         ) {
-          saveEditorDraft();
+          app.editorFiles.saveDraft();
         }
         app.editorOverlay.sync(
           editorSession,
@@ -943,7 +820,7 @@ export function createEditorMode(app: App) {
       }
       if (e.code === 'KeyS') {
         e.preventDefault();
-        void saveEditorMap();
+        void app.editorFiles.save();
         return;
       }
       return;
@@ -1085,348 +962,84 @@ export function createEditorMode(app: App) {
     }
   };
 
-  const callbacks: EditorOverlayCallbacks = {
-    onNameChange: (name) => {
-      if (!editorSession) return;
-      editorSession.name = name;
-      editorSession.dirty = true;
-    },
-    onSelectTool: (tool) => {
-      if (!editorSession) return;
-      commitActiveEditorStroke();
-      if (needsOrbitView(tool) && editorCreativeFly) {
-        setEditorCreativeMode(false);
-      }
-      editorSession.mirrorPicking = false;
-      editorSession.tool = tool;
-    },
-    onNewObject: () => {
-      if (!editorSession) return;
-      commitActiveEditorStroke();
-      editorSession.mirrorPicking = false;
-      if (editorSession.capturingObject) editorSession.cancelCapture();
-      else editorSession.startObjectCapture();
-    },
-    onPickObject: (id) => {
-      const object = [...READY_MADE, ...app.objectLibrary.list()].find((o) => o.id === id);
-      if (!editorSession || !object) return;
-      commitActiveEditorStroke();
-      if (editorCreativeFly) setEditorCreativeMode(false);
-      editorSession.tool = 'objects';
-      cancelEditorModes();
-      editorSession.stampShape = object;
-    },
-    onRenameObject: (id, name) => {
-      const res = app.objectLibrary.rename(id, name);
-      if (!res.ok) app.editorOverlay.showToast(res.error, true);
-      // The box already shows the name; rebuilding would swallow the click that ended the typing
-      if (!res.ok || !name.trim()) app.editorOverlay.setObjects(app.objectLibrary.list());
-    },
-    onDeleteObject: (id) => {
-      const res = app.objectLibrary.remove(id);
-      if (!res.ok) app.editorOverlay.showToast(res.error, true);
-      else if (editorSession?.stampShape?.id === id) editorSession.stampShape = null;
-      app.editorOverlay.setObjects(app.objectLibrary.list());
-    },
-    onTurnObject: () => editorSession?.turnStamp(),
-    onFlipObject: () => editorSession?.flipStamp(),
-    onMirrorMap: () => {
-      if (!editorSession) return;
-      commitActiveEditorStroke();
-      if (editorCreativeFly) setEditorCreativeMode(false);
-      const picking = !editorSession.mirrorPicking;
-      cancelEditorModes();
-      editorSession.mirrorPicking = picking;
-    },
-    onSelectShape: (shape) => {
-      if (!editorSession) return;
-      editorSession.shape = shape;
-    },
-    onRadiusChange: (radius) => {
-      if (!editorSession) return;
-      const next = clamp(Math.round(radius * 2) / 2, 0.5, 10);
-      editorSession.radius = next;
-    },
-    onSelectMaterial: (material) => {
-      if (!editorSession) return;
-      editorSession.material = material;
-    },
-    onBoxHeightChange: (height) => {
-      if (!editorSession) return;
-      editorSession.boxHeight = clamp(Math.round(height), 1, 40);
-    },
-    onBoxHollowChange: (hollow) => {
-      if (!editorSession) return;
-      editorSession.boxHollow = hollow;
-    },
-    onToggleAutoGrass: (enabled) => {
-      if (!editorSession) return;
-      editorSession.autoGrass = enabled;
-    },
-    onToggleTunnelMode: (mode) => {
-      if (!editorSession) return;
-      editorSession.tunnelMode = mode;
-    },
-    onSelectSpawnTeam: (teamIndex) => {
-      if (!editorSession) return;
-      editorSession.spawnTeamIndex = teamIndex;
-    },
-    onSelectFortOwner: (ownerTeam) => {
-      if (!editorSession) return;
-      editorSession.fortOwnerTeam = ownerTeam;
-    },
-    onToggleFortMirrorX: (enabled) => {
-      if (!editorSession) return;
-      editorSession.fortMirrorX = enabled;
-    },
-    onClearFortMarkers: () => {
-      if (!editorSession) return;
-      if (editorSession.clearFortSlots()) {
-        saveEditorDraft();
-        app.editorOverlay.showToast('Cleared Fort markers (Ctrl+Z to undo)');
-      }
-    },
-    onToggleXray: () => {
-      editorXrayEnabled = !editorXrayEnabled;
-      if (!editorXrayEnabled) {
-        app.diorama.fogTexture.setCutaway(false);
-      }
-    },
-    onToggleCentreLine: () => {
-      editorCentreLine = !editorCentreLine;
-    },
-    onSquareUp: squareUpEditorView,
-    onToggleCreativeFly: () => {
-      setEditorCreativeMode(!editorCreativeFly);
-    },
-    onSelectMapSize: (nextSize) => {
-      if (!editorSession || editorSession.mapSize === nextSize) return;
-      const cropped = editorSession.wouldCropSolidTerrain(nextSize);
-      if (!editorSession.resizeMapSize(nextSize)) return;
-      const preset = refreshEditorBoard();
-      app.editorOverlay.showToast(
-        `Resized to ${preset.label}${cropped ? ' (outer terrain cropped)' : ''} (Ctrl+Z to undo)`,
-      );
-    },
-    onSelectBiome: (biome) => {
-      if (!editorSession) return;
-      editorSession.setBiome(biome);
-      app.diorama.mesher.setBiome(biome);
-      editorSession.grid.markAllDirty();
-      app.diorama.mesher.syncDirtyChunks(editorSession.grid);
-    },
-    onWaterPreview: (val) => {
-      if (!editorSession) return;
-      editorSession.setWaterLevelPreview(val);
-      app.diorama.setWaterLevel(editorSession.waterLevel, true);
-    },
-    onWaterCommit: (before, after) => {
-      if (!editorSession) return;
-      editorSession.commitWaterLevel(before, after);
-      app.diorama.setBaseWaterLevel(editorSession.waterLevel);
-      app.diorama.setWaterLevel(editorSession.waterLevel, true);
-    },
-    onApplyTemplate: (template) => {
-      if (!editorSession) return;
-      if (template === 'flat') {
-        editorSession.applyFlatIslandTemplate();
-      } else {
-        editorSession.applyBlankOceanTemplate();
-      }
-      app.diorama.mesher.setBiome(editorSession.biome);
-      editorSession.grid.markAllDirty();
-      app.diorama.mesher.syncDirtyChunks(editorSession.grid);
-      if (!editorCreativeFly) recenterEditorCamera(editorHomeTarget());
-      app.editorOverlay.showToast(
-        template === 'ocean'
-          ? 'Applied Blank Ocean (Ctrl+Z to undo)'
-          : 'Applied Flat Island (Ctrl+Z to undo)',
-      );
-    },
-    onLoadFortTemplate: (template, teamCount) => {
-      if (!editorSession) return;
-      editorSession.loadFortTemplate(template, teamCount);
-      const preset = ensureEditorBoard(editorSession);
-      app.diorama.mesher.setBiome(editorSession.biome);
-      editorSession.grid.markAllDirty();
-      app.diorama.mesher.syncDirtyChunks(editorSession.grid);
-      app.diorama.setBaseWaterLevel(editorSession.waterLevel);
-      app.diorama.setWaterLevel(editorSession.waterLevel, true);
-      recenterEditorCamera({
-        x: preset.sizeX * 0.5,
-        y: Math.max(10, editorSession.waterLevel + 4),
-        z: preset.sizeZ * 0.5,
-      });
-      editorHoverHit = null;
-      editorFlattenY = null;
-      app.editorOverlay.showToast(`Loaded Fort Arena starter (${teamCount}T · Ctrl+Z to undo)`);
-      // After the toast, so a failed autosave warning is not overwritten.
-      saveEditorDraft();
-    },
-    onRoll: (preset, countryMap) => {
-      if (!editorSession) return;
-      editorSession.applyProceduralTemplate(
-        preset,
-        editorSession.biome,
-        generateRandomSeed(),
-        countryMap,
-      );
-      app.diorama.mesher.setBiome(editorSession.biome);
-      editorSession.grid.markAllDirty();
-      app.diorama.mesher.syncDirtyChunks(editorSession.grid);
-      if (!editorCreativeFly) recenterEditorCamera(editorHomeTarget());
-      const summary = formatMapSummary(preset, countryMap);
-      app.editorOverlay.showToast(`Rolled ${summary} (Ctrl+Z to undo)`);
-    },
-    onSelectView: (view) => {
-      if (!editorSession || (view === 'side') === editorSession.grid.strip) return;
-      commitActiveEditorStroke();
-      cancelEditorModes();
+  // What the panel callbacks and the file code change in the mode's state.
+
+  const selectTool = (tool: EditorToolId): void => {
+    if (!editorSession) return;
+    commitActiveEditorStroke();
+    if (needsOrbitView(tool) && editorCreativeFly) {
       setEditorCreativeMode(false);
-      editorSession.setView(view, generateRandomSeed());
-      refreshEditorBoard();
-      app.editorOverlay.showToast(`New ${view === 'side' ? 'Side View' : '3D'} map (Ctrl+Z to undo)`);
-    },
-    onRollStrip: (style) => {
-      if (!editorSession) return;
-      editorSession.applyStripTemplate(style, generateRandomSeed());
-      refreshEditorBoard();
-      app.editorOverlay.showToast(`Rolled ${STRIP_STYLE_LABELS[style]} (Ctrl+Z to undo)`);
-    },
-    onRemoveSpawn: (spawnId) => {
-      if (!editorSession) return;
-      editorSession.removeSpawnById(spawnId);
-    },
-    onUndo: () => performEditorUndo(),
-    onRedo: () => performEditorRedo(),
-    onSave: () => void saveEditorMap(),
-    onExport: () => {
-      if (!editorSession) return;
-      editorSession.commitStroke();
-      const mapData = editorSession.toCustomMapData(editorSession.mapId ?? generateMapId());
-      const json = app.mapLibrary.exportMapJson(mapData);
-      const tooLarge = mapSizeError(json);
-      if (tooLarge) {
-        app.editorOverlay.showToast(tooLarge, true);
-        return;
-      }
-      const blob = new Blob([json], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${slugifyMapName(mapData.name)}.cbmap`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      app.editorOverlay.showToast(`Exported ${link.download}`);
-    },
-    onImportFile: async (rawJson) => {
-      const imported = await app.mapLibrary.importMapJson(rawJson);
-      if (!imported.ok) {
-        app.editorOverlay.showToast(imported.error, true);
-        return;
-      }
-      if (app.modes.mode !== 'editor') return;
-      // Importing replaces the session: never silently discard unsaved edits
-      confirmLeaveEditor(() => {
-        const keepRadius = editorSession?.radius ?? 0;
-        editorSession = EditorSession.fromCustomMap(imported.map, imported.grid);
-        editorSession.radius = keepRadius;
-        app.setupPreview.refreshMaps(app.mapChoice.selectedId);
-        refreshEditorBoard();
-        app.editorOverlay.showToast(`Imported "${imported.map.name}"!`);
-      });
-    },
-    onPlayMap: () => {
-      if (!editorSession) return;
-      editorSession.commitStroke();
-      if (!editorSession.hasPlayableDryLand(2)) {
-        app.editorOverlay.showToast('Add dry terrain above water level before playing!', true);
-        return;
-      }
+    }
+    editorSession.mirrorPicking = false;
+    editorSession.tool = tool;
+  };
 
-      setEditorCreativeMode(false);
-      editorReturnView = { session: editorSession, view: app.camera.getOrbitView() };
+  const toggleObjectCapture = (): void => {
+    if (!editorSession) return;
+    commitActiveEditorStroke();
+    editorSession.mirrorPicking = false;
+    if (editorSession.capturingObject) editorSession.cancelCapture();
+    else editorSession.startObjectCapture();
+  };
 
-      const mapName = editorSession.name.trim() || 'Untitled Island';
-      app.mapChoice.active = {
-        grid: editorSession.grid.clone(),
-        spawns: editorSession.spawns.map((pin) => ({ ...pin })),
-        fortSlots: editorSession.fortSlots.length > 0 ? cloneFortSlotDefs(editorSession.fortSlots) : null,
-        waterLevel: editorSession.waterLevel,
-        id: editorSession.mapId ?? undefined,
-        name: mapName,
-        biome: editorSession.biome,
-        mapSize: editorSession.mapSize,
-      };
+  const holdObject = (object: NonNullable<EditorSession['stampShape']>): void => {
+    if (!editorSession) return;
+    commitActiveEditorStroke();
+    if (editorCreativeFly) setEditorCreativeMode(false);
+    editorSession.tool = 'objects';
+    cancelEditorModes();
+    editorSession.stampShape = object;
+  };
 
-      const baseConfig = app.setupOverlay.getCurrentConfig();
-      setHiddenCustomFlags([]);
-      const matchConfig: MatchConfig = {
-        ...baseConfig,
-        gameMode: editorSession.grid.strip ? 'side' : 'classic',
-        biome: editorSession.biome,
-        mapSize: editorSession.mapSize,
-        customWaterLevel: editorSession.waterLevel,
-        customSpawns: editorSession.spawns.map((pin) => ({ ...pin })),
-        customMapId: editorSession.mapId ?? undefined,
-        customMapName: mapName,
-        customNations: app.countryLibrary.customNationsFor(
-          baseConfig.teams.flatMap((t) => t.nations),
-        ),
-      };
-      delete matchConfig.customFortSlots;
-      app.modes.playtest(matchConfig, editorSession.grid.clone());
-    },
-    onPlaytestForts: () => {
-      if (!editorSession) return;
-      editorSession.commitStroke();
-      const validation = editorSession.getFortValidation();
-      if (!validation.ready || validation.teamCount < 2) {
-        app.editorOverlay.showToast(
-          validation.issues[0] ?? 'Need at least 2 valid team Keeps before playtesting Forts!',
-          true,
-        );
-        return;
-      }
+  const toggleMirrorPick = (): void => {
+    if (!editorSession) return;
+    commitActiveEditorStroke();
+    if (editorCreativeFly) setEditorCreativeMode(false);
+    const picking = !editorSession.mirrorPicking;
+    cancelEditorModes();
+    editorSession.mirrorPicking = picking;
+  };
 
-      setEditorCreativeMode(false);
-      editorReturnView = { session: editorSession, view: app.camera.getOrbitView() };
+  const toggleXray = (): void => {
+    editorXrayEnabled = !editorXrayEnabled;
+    if (!editorXrayEnabled) {
+      app.diorama.fogTexture.setCutaway(false);
+    }
+  };
 
-      const mapName = editorSession.name.trim() || 'Untitled Island';
-      app.mapChoice.active = {
-        grid: editorSession.grid.clone(),
-        spawns: editorSession.spawns.map((pin) => ({ ...pin })),
-        fortSlots: cloneFortSlotDefs(editorSession.fortSlots),
-        waterLevel: editorSession.waterLevel,
-        id: editorSession.mapId ?? undefined,
-        name: mapName,
-        biome: editorSession.biome,
-        mapSize: editorSession.mapSize,
-      };
+  /** A new Fort Arena starter on the session: its board, with the camera over the middle. */
+  const showFortArena = (): void => {
+    if (!editorSession) return;
+    const preset = ensureEditorBoard(editorSession);
+    app.diorama.mesher.setBiome(editorSession.biome);
+    editorSession.grid.markAllDirty();
+    app.diorama.mesher.syncDirtyChunks(editorSession.grid);
+    app.diorama.setBaseWaterLevel(editorSession.waterLevel);
+    app.diorama.setWaterLevel(editorSession.waterLevel, true);
+    recenterEditorCamera({
+      x: preset.sizeX * 0.5,
+      y: Math.max(10, editorSession.waterLevel + 4),
+      z: preset.sizeZ * 0.5,
+    });
+    editorHoverHit = null;
+    editorFlattenY = null;
+  };
 
-      const baseConfig = app.setupOverlay.getCurrentConfig();
-      const playtestTeams = buildPlaytestFortTeams(baseConfig.teams, validation.teamCount);
-      setHiddenCustomFlags([]);
-      const matchConfig: MatchConfig = {
-        ...baseConfig,
-        gameMode: 'forts',
-        biome: editorSession.biome,
-        mapSize: editorSession.mapSize,
-        teams: playtestTeams,
-        customWaterLevel: editorSession.waterLevel,
-        customSpawns: editorSession.spawns.map((pin) => ({ ...pin })),
-        customFortSlots: cloneFortSlotDefs(editorSession.fortSlots),
-        customMapId: editorSession.mapId ?? undefined,
-        customMapName: mapName,
-        customNations: app.countryLibrary.customNationsFor(
-          playtestTeams.flatMap((t) => t.nations),
-        ),
-      };
-      app.modes.playtest(matchConfig, editorSession.grid.clone());
-    },
-    onBackToSetup: () => confirmLeaveEditor(() => app.modes.returnToSetup()),
+  const selectView = (view: Parameters<EditorOverlayCallbacks['onSelectView']>[0]): void => {
+    if (!editorSession || (view === 'side') === editorSession.grid.strip) return;
+    commitActiveEditorStroke();
+    cancelEditorModes();
+    setEditorCreativeMode(false);
+    editorSession.setView(view, generateRandomSeed());
+    refreshEditorBoard();
+    app.editorOverlay.showToast(`New ${view === 'side' ? 'Side View' : '3D'} map (Ctrl+Z to undo)`);
+  };
+
+  /** Out of the fly view, keeping the orbit view to come back to after the playtest. */
+  const holdViewForPlaytest = (): void => {
+    if (!editorSession) return;
+    setEditorCreativeMode(false);
+    editorReturnView = { session: editorSession, view: app.camera.getOrbitView() };
   };
 
   return {
@@ -1457,8 +1070,6 @@ export function createEditorMode(app: App) {
         return editorFastFly || wSprintActive;
       },
     } as Readonly<EditorViewState>,
-    callbacks,
-    offerDraft,
     enter,
     leave,
     /** Makes this the live session; `enter` then shows it. */
@@ -1466,10 +1077,27 @@ export function createEditorMode(app: App) {
       editorSession = next;
     },
     drop: dropEditorSession,
-    saveDraft: saveEditorDraft,
-    repeatDraftWarning(): void {
-      if (draftSaveFailed && editorSession?.dirty) app.editorOverlay.showToast(DRAFT_FAILED_TOAST, true);
+    selectTool,
+    toggleObjectCapture,
+    holdObject,
+    toggleMirrorPick,
+    toggleXray,
+    toggleCentreLine(): void {
+      editorCentreLine = !editorCentreLine;
     },
+    squareUp: squareUpEditorView,
+    toggleFly(): void {
+      setEditorCreativeMode(!editorCreativeFly);
+    },
+    refreshBoard: refreshEditorBoard,
+    recenterHome(): void {
+      recenterEditorCamera(editorHomeTarget());
+    },
+    showFortArena,
+    selectView,
+    holdViewForPlaytest,
+    undo: performEditorUndo,
+    redo: performEditorRedo,
     pointerDown,
     pointerMove,
     pointerUp,

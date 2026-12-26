@@ -277,7 +277,6 @@ const EDITOR_MATERIAL_NAMES: Record<number, string> = {
   [VoxelMaterial.STEEL]: 'Steel',
 };
 
-
 const GAME_PREVENT_DEFAULT_CODES = new Set<string>([
   'Space',
   'Tab',
@@ -287,7 +286,6 @@ const GAME_PREVENT_DEFAULT_CODES = new Set<string>([
   'ArrowRight',
   'Backspace',
 ]);
-
 
 interface PlacementRayHit {
   point: Vec3;

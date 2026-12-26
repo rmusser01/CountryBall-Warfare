@@ -14,6 +14,8 @@ const SLIDE_SECONDS = 3;
 const CRUSH_MIN_FALL = 3;
 /** Most health one collapse takes, the same as a fall. */
 const CRUSH_MAX = 35;
+/** Set in `state` while a tick runs: this sand has had its move. */
+const MOVED = 128;
 
 /**
  * Loose sand: it drops, slides down anything steeper than one in one, and lies on balls instead of
@@ -21,19 +23,22 @@ const CRUSH_MAX = 35;
  * collapses by itself. No randomness: the same grid always settles the same way.
  */
 export class FallingSand {
-  /** Sand that may move next, by grid index: how many blocks it has come down so far. */
-  private readonly loose = new Map<number, number>();
+  /** Sand that may move next, by grid index. An index can be out of date or in here twice; `state` decides. */
+  private loose: number[] = [];
+  /** For each block of the grid: 0, or loose sand: 1 + how many blocks it has come down, as far as that matters. */
+  private readonly state: Uint8Array;
   /** Blocks that fell on each ball in this collapse. */
   private readonly hits = new Map<UnitState, number>();
   private readonly emptied: number[] = [];
   private readonly layer: number;
   private clock = 0;
-  /** Seconds this collapse has run. */
+  /** Seconds sand has moved since something other than sand last went away. */
   private age = 0;
   private moving = false;
 
   constructor(private readonly grid: VoxelGrid) {
     this.layer = grid.sizeX * grid.sizeZ;
+    this.state = new Uint8Array(grid.rawData().length);
     grid.emptied = this.emptied;
   }
 
@@ -46,7 +51,7 @@ export class FallingSand {
   /** Moves the sand on. When it comes to rest, returns the balls it hurt. */
   step(dt: number, units: readonly UnitState[]): Array<{ unit: UnitState; damage: number }> {
     this.wake();
-    if (this.loose.size === 0) {
+    if (this.loose.length === 0) {
       this.moving = false;
       this.clock = 0;
     } else {
@@ -54,8 +59,9 @@ export class FallingSand {
       if (this.clock < SAND_TICK - 1e-9) return [];
       this.clock -= SAND_TICK;
       this.moving = this.tick(units);
+      if (this.moving) this.age += SAND_TICK;
+      this.wake(true);
     }
-    this.age = this.moving ? this.age + SAND_TICK : 0;
     if (this.moving || this.hits.size === 0) return [];
     // A ball has two rows of blocks over it in Side View and four columns in 3D.
     const each = this.grid.strip ? 2 : 1;
@@ -64,44 +70,71 @@ export class FallingSand {
     return hurt;
   }
 
-  /** The sand beside and above every block that went away may move now. */
-  private wake(): void {
+  /** The sand beside and above every block that went away may move now. `own`: it was sand moving on. */
+  private wake(own = false): void {
     if (this.emptied.length === 0) return;
+    if (!own) this.age = 0;
     for (const at of this.emptied) {
       if (this.grid.strip && at % this.layer >= this.grid.sizeX) continue; // the other slices are copies
-      for (const near of [at + this.layer, ...this.beside(at), ...this.beside(at + this.layer)]) {
-        if (this.isLoose(near) && !this.loose.has(near)) {
-          this.loose.set(near, 0);
-          this.moving = true;
-        }
+      this.loosen(at + this.layer);
+      for (const near of this.beside(at)) {
+        this.loosen(near);
+        this.loosen(near + this.layer);
       }
     }
     this.emptied.length = 0;
   }
 
+  private loosen(at: number): void {
+    if (this.state[at] !== 0 || !this.isLoose(at)) return;
+    this.state[at] = 1;
+    this.loose.push(at);
+    this.moving = true;
+  }
+
+  private moveTo(at: number, fallen: number): void {
+    this.state[at] = MOVED | (1 + Math.min(fallen, CRUSH_MIN_FALL));
+    this.loose.push(at);
+  }
+
   /** One block of movement for all loose sand, lowest first. Returns whether any moved. */
   private tick(units: readonly UnitState[]): boolean {
+    const { state, layer } = this;
     const held = this.ballCells(units);
-    const moved = new Set<number>();
-    for (const start of [...this.loose.keys()].sort((a, b) => a - b)) {
+    const starts = Int32Array.from(this.loose).sort();
+    this.loose = [];
+    let moved = false;
+    for (let i = 0; i < starts.length; i++) {
+      if (starts[i] === starts[i - 1]) continue;
       // The block, then the sand standing on it, so a column comes down in one piece.
-      for (let at = start; !moved.has(at); at += this.layer) {
-        const fallen = this.loose.get(at) ?? 0;
-        this.loose.delete(at);
+      for (let at = starts[i]; at < state.length && !(state[at] & MOVED); at += layer) {
+        const fallen = Math.max(0, state[at] - 1);
+        state[at] = 0;
         if (!this.isLoose(at)) break;
         const to = this.next(at, held);
         if (to < 0) {
           if (fallen >= CRUSH_MIN_FALL) this.land(at, held);
-          if (this.touchesBall(at, held)) this.loose.set(at, 0); // moves on when the ball does
+          if (this.touchesBall(at, held)) {
+            state[at] = 1; // moves on when the ball does
+            this.loose.push(at);
+          }
           break;
         }
-        this.put(at, AIR);
         this.put(to, SAND);
-        this.loose.set(to, fallen + 1);
-        moved.add(to);
+        this.moveTo(to, fallen + 1);
+        moved = true;
+        // What stands on it drops into its place, so of the whole column only the top has to be cleared.
+        for (let above = at + layer; !(state[above] & MOVED) && !held.has(at) && this.isLoose(above); above += layer) {
+          this.emptied.push(at); // it did move, so the sand beside it may too
+          this.moveTo(at, Math.max(1, state[above]));
+          state[above] = 0;
+          at = above;
+        }
+        this.put(at, AIR);
       }
     }
-    return moved.size > 0;
+    for (const at of this.loose) state[at] &= ~MOVED;
+    return moved;
   }
 
   /** Where the sand at `at` goes: straight down, or else down to a side that is open. -1: it stays. */

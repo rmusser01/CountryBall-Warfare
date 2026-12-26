@@ -173,6 +173,52 @@ for (const strip of [false, true]) {
       for (let x = 0; x < 80; x++) for (let y = 1; y < 128; y++) if (grid.isSolid(x, y, 0)) expect(grid.isSolid(x, y - 1, 0)).toBe(true);
     });
 
+    it('its 3 seconds start again only when something other than sand goes', () => {
+      const grid = new VoxelGrid(80, 128, strip ? 8 : 4, { strip });
+      for (let x = 0; x < 80; x++) fill(grid, [x, x], [0, Math.min(120, 2 * x)], [0, 3], M.SAND);
+      const sand = new FallingSand(grid);
+      // a ball in a pocket at the foot of the bank, with sand leaning against it
+      const unit = ball(30.5, 40, strip ? grid.planeZ : 1.5);
+      fill(grid, [28, 32], [40, 64], [0, 3], M.AIR);
+      rest(sand, [unit]);
+      const left = unstable(grid).length;
+      expect(left).toBeGreaterThan(10); // the 3 seconds are over, and much is still too steep
+      const held = grid.rawData().slice();
+      unit.pos = { x: 4.5, y: 125, z: unit.pos.z }; // the ball climbs out: whatever leant on it moves on
+      for (let i = 0; i < 5; i++) sand.step(FIXED_DT, [unit]);
+      expect(rest(sand, [unit]).seconds).toBeLessThan(2);
+      expect(grid.rawData()).not.toEqual(held);
+      const before = grid.rawData().slice();
+      fill(grid, [28, 32], [40, 64], [0, 3], M.AIR); // a new hit
+      expect(rest(sand, [unit]).seconds).toBeGreaterThan(1);
+      expect(grid.rawData()).not.toEqual(before);
+    });
+
+    it('a column that drops in one piece changes only its two ends', () => {
+      const grid = ground(strip);
+      const z: [number, number] = strip ? [0, 0] : [15, 15];
+      fill(grid, [15, 15], [20, 20], z, M.WOOD);
+      fill(grid, [15, 15], [21, 35], z, M.SAND);
+      const sand = new FallingSand(grid);
+      grid.enableDeltaTracking();
+      fill(grid, [15, 15], [20, 20], z, M.AIR);
+      grid.drainVoxelDeltas();
+      for (let i = 0; i < 3; i++) sand.step(FIXED_DT, []);
+      expect(grid.get(15, 20, z[0])).toBe(M.SAND);
+      expect(grid.get(15, 35, z[0])).toBe(M.AIR);
+      expect(grid.drainVoxelDeltas().length / 2).toBe(2 * (strip ? 8 : 1));
+    });
+
+    it('a thick floating layer comes down within a few seconds', () => {
+      const grid = ground(strip);
+      fill(grid, [0, 39], [20, 34], [0, 39], M.SAND);
+      const sand = new FallingSand(grid);
+      fill(grid, [18, 21], [20, 23], [18, 21], M.AIR);
+      expect(rest(sand).seconds).toBeLessThan(4);
+      expect(grid.get(0, 10, 0)).toBe(M.SAND);
+      expect(grid.get(39, 10, 0)).toBe(M.SAND);
+    });
+
     it('falls on when the ball under it leaves', () => {
       const grid = ground(strip);
       const z = strip ? grid.planeZ : 20;

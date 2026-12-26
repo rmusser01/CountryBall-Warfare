@@ -1857,7 +1857,7 @@ export class GameRoom {
     }
     const deltas = engine.grid.drainVoxelDeltas();
     if (deltas.length > 0) {
-      this.pendingVoxelDeltas.push(...deltas);
+      this.pendingVoxelDeltas = this.pendingVoxelDeltas.concat(deltas); // too many for push(...) when a lot of sand falls
     }
 
     const phaseChanged = prevPhase !== engine.phase;

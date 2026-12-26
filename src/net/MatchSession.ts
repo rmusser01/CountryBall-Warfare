@@ -282,6 +282,12 @@ export class LocalMatchSession implements ActiveMatchSession {
 }
 
 /**
+ * Counts inputs for the whole page, not per session: a reconnect starts a new session, and the server
+ * ignores any number not above the last one it saw, which can be one the old session sent on its way out.
+ */
+let inputSeq = 0;
+
+/**
  * Online multiplayer session wrapping `NetworkClient` and `RemoteMatchView`.
  * Sends `input` packets immediately on digital edge changes and at a 20Hz steady
  * heartbeat while the local player controls the active turn, and routes discrete
@@ -293,7 +299,6 @@ export class OnlineMatchSession implements ActiveMatchSession {
   readonly remoteView: RemoteMatchView;
   readonly view: MatchView;
 
-  private inputSeq = 0;
   private sendAccumulator = 0;
   private prevFireHeld = false;
   private prevJumpHeld = false;
@@ -423,10 +428,10 @@ export class OnlineMatchSession implements ActiveMatchSession {
         aimPitch = 0;
       }
 
-      this.inputSeq++;
+      inputSeq++;
       this.client.send({
         type: 'input',
-        seq: this.inputSeq,
+        seq: inputSeq,
         moveX,
         moveZ,
         jumpPressed: this.pendingJumpPressed,

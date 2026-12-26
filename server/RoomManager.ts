@@ -4,6 +4,7 @@ import {
   isBuildMismatch,
   MAX_WS_PAYLOAD_BYTES,
   parseClientMessage,
+  REPLACED_CLOSE_REASON,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
   VERSION_MISMATCH_MESSAGE,
@@ -420,7 +421,7 @@ export class RoomManager {
         oldSession.playerId = null;
       }
       try {
-        result.replacedSocket.close(1000, 'replaced by reconnect');
+        result.replacedSocket.close(1000, REPLACED_CLOSE_REASON);
       } catch {
         // Ignore
       }

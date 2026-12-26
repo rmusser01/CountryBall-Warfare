@@ -6,6 +6,10 @@ import type { CpuCommand, CpuPlanner } from '../../src/sim/ai/CpuPlanner';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import { FIXED_DT, TEAM_COLORS, type MatchConfig, type PlayerInput, type UnitState } from '../../src/sim/game/Types';
 
+const IDLE_INPUT: PlayerInput = {
+  moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false,
+};
+
 function makeConfig(overrides: Partial<MatchConfig> = {}): MatchConfig {
   return {
     seed: 'session-super-test',
@@ -122,6 +126,27 @@ describe('MatchSession Wave 4 super strikes', () => {
     expect(engine.turnTimer).toBeLessThan(prevTimer);
 
     session.dispose();
+  });
+
+  it('goes on counting its inputs after a reconnect, so the server does not take them for old ones', () => {
+    const sent: ClientMessage[] = [];
+    const client = { send: (msg: ClientMessage) => sent.push(msg) };
+    const view = {
+      phase: 'ACTING',
+      activeTool: null,
+      isLocalPlayerControllingTurn: () => true,
+      advanceInterpolation: vi.fn(),
+      drainEvents: () => [],
+      getActiveUnit: () => null,
+      clearLocalAimOverride: vi.fn(),
+    } as unknown as RemoteMatchView;
+    const seqs = () => sent.flatMap((m) => (m.type === 'input' ? [m.seq] : []));
+
+    const before = new OnlineMatchSession(client, view);
+    for (let i = 0; i < 30; i++) before.step(0.05, { ...IDLE_INPUT, moveX: 1 });
+    const last = seqs().at(-1)!;
+    new OnlineMatchSession(client, view).step(0.05, { ...IDLE_INPUT, moveX: 1 });
+    expect(seqs().at(-1)).toBe(last + 1);
   });
 
   it('OnlineMatchSession.fireSuperStrike sends fire_super_strike action only when controlling ACTING with placement super', () => {

@@ -485,6 +485,134 @@ describe('GameRoom final-fix guards', () => {
   });
 });
 
+describe('GameRoom: a player who drops out and comes back', () => {
+  type Msg<T extends ServerMessage['type']> = Extract<ServerMessage, { type: T }>;
+  const last = <T extends ServerMessage['type']>(ws: FakeServerSocket, type: T) =>
+    ws.sent.filter((m): m is Msg<T> => m.type === type).at(-1);
+
+  function playing(graceMs?: number) {
+    const room = new GameRoom({ roomCode: 'DR23CD', ...(graceMs !== undefined && { graceMs }) });
+    const hostWs = new FakeServerSocket();
+    const guestWs = new FakeServerSocket();
+    const hostId = room.addHostPlayer(hostWs.asWs(), 'Host');
+    const joined = room.joinPlayer(guestWs.asWs(), 'Guest');
+    if (!joined.ok) throw new Error(joined.message);
+    const guestId = joined.playerId;
+    room.handleMessage(guestId, { type: 'set_ready', ready: true });
+    room.handleMessage(hostId, { type: 'start_match' });
+    const internal = room as unknown as { engine: MatchEngine; stepSimulationOnce: () => void; transitionToMatchOver: () => void };
+    const step = (n: number) => { for (let i = 0; i < n; i++) internal.stepSimulationOnce.call(room); };
+    const { engine } = internal;
+    const untilActing = () => { step(1); for (let i = 0; i < 1500 && engine.phase !== 'ACTING'; i++) step(1); };
+    untilActing();
+    const back = (ws: FakeServerSocket, name: string) => {
+      const next = new FakeServerSocket();
+      const res = room.joinPlayer(next.asWs(), name, last(ws, 'session_assigned')!.reconnectToken);
+      return { ws: next, res };
+    };
+    return { room, engine, step, untilActing, back, hostWs, hostId, guestWs, guestId, end: () => internal.transitionToMatchOver.call(room) };
+  }
+
+  it('gets the time back that was cut from the turn, less the time away', () => {
+    const { room, engine, step, back, hostWs, hostId } = playing();
+    expect(engine.activeTeamIndex).toBe(0);
+    engine.turnTimer = 40;
+    room.handleSocketClose(hostId, hostWs.asWs());
+    expect(engine.turnTimer).toBe(10);
+    step(120);
+    const { ws, res } = back(hostWs, 'Host');
+    expect(res.ok).toBe(true);
+    expect(engine.turnTimer).toBeCloseTo(38, 0);
+    expect(last(ws, 'match_init')!.snapshot.turnTimer).toBeCloseTo(38, 0);
+    // dropping out again and again earns nothing
+    room.handleSocketClose(hostId, ws.asWs());
+    expect(engine.turnTimer).toBe(10);
+    back(hostWs, 'Host');
+    expect(engine.turnTimer).toBeCloseTo(38, 0);
+    room.close();
+  });
+
+  it('gets no time from a turn that is over, and all of it in a turn that began without them', () => {
+    const { room, engine, step, untilActing, back, hostWs, hostId, guestWs, guestId } = playing();
+    room.handleSocketClose(hostId, hostWs.asWs());
+    engine.skipTurn();
+    room.handleSocketClose(guestId, guestWs.asWs());
+    step(1);
+    untilActing();
+    expect(engine.activeTeamIndex).toBe(1);
+    expect(engine.turnTimer).toBeLessThanOrEqual(10);
+    back(hostWs, 'Host'); // not their turn: nothing changes
+    expect(engine.turnTimer).toBeLessThanOrEqual(10);
+    back(guestWs, 'Guest');
+    expect(engine.turnTimer).toBeGreaterThan(40);
+    room.close();
+  });
+
+  it('keeps the seat of a player who reloads on the end screen', () => {
+    const { room, back, end, hostWs, hostId, guestWs, guestId } = playing();
+    end();
+    room.handleSocketClose(guestId, guestWs.asWs());
+    const guest = back(guestWs, 'Guest');
+    expect(guest.res.ok).toBe(true);
+    expect(last(guest.ws, 'match_init')).toBeDefined();
+    room.handleSocketClose(hostId, hostWs.asWs());
+    const host = back(hostWs, 'Host');
+    expect(host.res.ok).toBe(true);
+    expect(last(host.ws, 'room_state')!.players.map((p) => [p.name, p.connected, p.isHost])).toEqual([
+      ['Host', true, true],
+      ['Guest', true, false],
+    ]);
+    room.close();
+  });
+
+  it('keeps it too when the match ends, or the room goes back to its lobby, during the reload', () => {
+    const { room, back, end, hostWs, hostId, guestWs, guestId } = playing();
+    room.handleSocketClose(guestId, guestWs.asWs());
+    end();
+    const guest = back(guestWs, 'Guest');
+    expect(guest.res.ok).toBe(true);
+    expect(last(guest.ws, 'room_state')!.status).toBe('MATCH_OVER');
+    room.handleSocketClose(guestId, guest.ws.asWs());
+    room.handleMessage(hostId, { type: 'rematch' });
+    room.handleMessage(hostId, { type: 'start_match' });
+    expect(last(hostWs, 'room_state')!.status).toBe('LOBBY'); // not without them
+    const again = back(guestWs, 'Guest');
+    expect(again.res.ok).toBe(true);
+    expect(last(again.ws, 'room_state')!.players.map((p) => [p.name, p.connected, p.ready])).toContainEqual(['Guest', true, false]);
+    room.close();
+  });
+
+  it('gives the seat up in the lobby as well, and lets an absent host keep the role until then', async () => {
+    const { room, end, hostWs, hostId, guestWs, guestId } = playing(30);
+    end();
+    room.handleSocketClose(guestId, guestWs.asWs());
+    room.handleMessage(hostId, { type: 'rematch' });
+    await new Promise((r) => setTimeout(r, 60));
+    expect(last(hostWs, 'room_state')!.players.map((p) => p.name)).toEqual(['Host']);
+    room.close();
+
+    const two = playing();
+    two.end();
+    two.room.handleSocketClose(two.hostId, two.hostWs.asWs());
+    two.room.handleMessage(two.guestId, { type: 'leave_room' });
+    expect(two.room.isClosed()).toBe(false);
+    expect(last(two.back(two.hostWs, 'Host').ws, 'room_state')!.players.map((p) => [p.name, p.isHost])).toEqual([['Host', true]]);
+    two.room.close();
+  });
+
+  it('gives the seat up when they do not come back to the end screen, and closes an empty room', async () => {
+    const { room, end, hostWs, hostId, guestWs, guestId } = playing(30);
+    end();
+    room.handleSocketClose(hostId, hostWs.asWs());
+    await new Promise((r) => setTimeout(r, 60));
+    expect(last(guestWs, 'room_state')!.players.map((p) => [p.name, p.isHost])).toEqual([['Guest', true]]);
+    room.handleSocketClose(guestId, guestWs.asWs());
+    expect(room.isClosed()).toBe(false);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(room.isClosed()).toBe(true);
+  });
+});
+
 describe('GameRoom team identity', () => {
   function lobby(slots: number) {
     const room = new GameRoom({ roomCode: 'ID23CD' });

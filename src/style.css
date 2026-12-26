@@ -1173,6 +1173,10 @@ body {
   background: #6ee7b7;
 }
 
+.hud-buff-shoes {
+  background: #fde68a;
+}
+
 /* Top-center: round + turn clock + banners */
 .hud-top-center {
   position: absolute;

@@ -4232,7 +4232,7 @@ export class EffectsRenderer {
   }
 
   private spawnBuffActivatedVfx(
-    kind: 'freeze' | 'low_gravity' | 'double_damage' | 'radar',
+    kind: 'freeze' | 'low_gravity' | 'double_damage' | 'radar' | 'shoes',
     pos: Vec3,
   ): void {
     const color =

@@ -478,6 +478,7 @@ export class OnlineMatchSession implements ActiveMatchSession {
     }
     if (weapon === 'pogo' && this.remoteView.pogoUsedThisTurn) return false;
     if (weapon === 'radar' && this.remoteView.radarScan !== null) return false;
+    if (this.remoteView.getActiveUnit()?.shoes?.kind === weapon) return false; // already on
     const localIdx = this.remoteView.getLocalTeamIndex();
     const localTeam =
       localIdx !== null

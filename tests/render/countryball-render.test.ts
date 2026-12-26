@@ -904,3 +904,37 @@ describe('ball skins', () => {
     }
   });
 });
+
+describe('CountryballMesh shoes', () => {
+  it('shows the pair the ball has on at its feet, each in its own colour, and a snorkel only with water shoes', () => {
+    const mesh = new CountryballMesh('poland', '#ffffff', BALL_SCALE);
+    const colours = new Set<number>();
+    const visible = (name: string) => {
+      const o = mesh.root.getObjectByName(name);
+      return Boolean(o?.visible);
+    };
+    // The country editor's preview never calls sync.
+    for (const name of ['shoes', 'snorkel', 'spikes']) expect(visible(name), name).toBe(false);
+    mesh.sync(makeUnitState('poland'), false, 0, 1);
+    expect(visible('shoes')).toBe(false);
+    for (const kind of ['running_shoes', 'ice_shoes', 'water_shoes', 'climbing_shoes'] as const) {
+      mesh.sync(makeUnitState('poland', { shoes: { kind, turns: 2 } }), false, 0, 1);
+      expect(visible('shoes'), kind).toBe(true);
+      expect(visible('snorkel'), kind).toBe(kind === 'water_shoes');
+      expect(visible('spikes'), kind).toBe(kind === 'ice_shoes');
+      const shoe = mesh.root.getObjectByName('shoe') as THREE.Mesh;
+      colours.add((shoe.material as THREE.MeshStandardMaterial).color.getHex());
+      mesh.root.updateMatrixWorld(true);
+      const body = mesh.root.getObjectByName('body-group')!;
+      const box = new THREE.Box3().setFromObject(mesh.root.getObjectByName('shoes')!);
+      const feet = body.localToWorld(new THREE.Vector3(0, 0, 0)).y;
+      expect(Math.abs(box.min.y - feet), kind).toBeLessThan(0.15);
+      expect(box.max.y - feet, kind).toBeLessThan(0.8);
+    }
+    expect(colours.size).toBe(4);
+    mesh.sync(makeUnitState('poland'), false, 0, 1);
+    expect(visible('shoes')).toBe(false);
+    expect(visible('snorkel')).toBe(false);
+    mesh.dispose();
+  });
+});

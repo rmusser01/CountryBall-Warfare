@@ -1,4 +1,5 @@
 import { GRAVITY, JUMP_SPEED } from '../physics/PhysicsStepper';
+import { RUN_SCALE, wears } from './Shoes';
 import type { UnitState, Vec3 } from './Types';
 
 /** Blocks a standing jump carries the ball forward on flat ground. */
@@ -82,7 +83,7 @@ export function startLongJump(unit: UnitState, move: { x: number; z: number }): 
   const length = Math.hypot(move.x, move.z);
   const face = { x: move.x / length, z: move.z / length };
   const vy = Math.sqrt(2 * GRAVITY * LONG_JUMP_HEIGHT);
-  const speed = (LONG_JUMP_AIR * GRAVITY) / (2 * vy);
+  const speed = ((LONG_JUMP_AIR * GRAVITY) / (2 * vy)) * (wears(unit, 'running_shoes') ? RUN_SCALE : 1);
   return {
     vy,
     leap: {

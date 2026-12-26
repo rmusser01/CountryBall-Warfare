@@ -950,6 +950,29 @@ describe('pending damage in snapshots', () => {
   });
 });
 
+describe('shoes in snapshots', () => {
+  const tick = (shoes: unknown) =>
+    parseServerMessage(
+      JSON.stringify({
+        type: 'match_tick',
+        tick: 1,
+        snapshot: makeSnapshot({ units: [{ ...makeUnit({}), shoes } as ReturnType<typeof makeUnit>] }),
+        events: [],
+        voxelDeltas: [],
+        fogRle: 'CCCC',
+      }),
+    );
+
+  it('come through, and bad ones are refused', () => {
+    const ok = tick({ kind: 'ice_shoes', turns: 2 });
+    expect(ok.ok && ok.msg.type === 'match_tick' && ok.msg.snapshot.units[0].shoes).toEqual({ kind: 'ice_shoes', turns: 2 });
+    expect(tick(undefined).ok).toBe(true);
+    for (const bad of [null, 'ice_shoes', { kind: 'bazooka', turns: 1 }, { kind: 'ice_shoes' }, { kind: 'ice_shoes', turns: -1 }, { kind: 'ice_shoes', turns: 1.5 }]) {
+      expect(tick(bad).ok, JSON.stringify(bad)).toBe(false);
+    }
+  });
+});
+
 describe('parseServerMessage', () => {
   it('parses all valid ServerMessage variants and restores Infinity ammo from JSON null', () => {
     const messages: ServerMessage[] = [

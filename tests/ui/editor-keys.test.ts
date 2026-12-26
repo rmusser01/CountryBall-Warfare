@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { EDITOR_TOOL_KEYS, editorControlsHint, editorControlsHintShort, editorKeyAction } from '../../src/ui/editorKeys';
+import {
+  EDITOR_TOOL_KEYS,
+  createWheelStepper,
+  editorControlsHint,
+  editorKeyAction,
+  editorToolHelp,
+  editorViewHelp,
+  flyClickTool,
+} from '../../src/ui/editorKeys';
 
 describe('editorKeyAction', () => {
   it('maps Digit1..9 and Digit0 to all 10 tools (including Fort tools)', () => {
@@ -11,7 +19,6 @@ describe('editorKeyAction', () => {
   it('maps B to the Box tool and names it in the hints', () => {
     expect(editorKeyAction('KeyB')).toEqual({ kind: 'tool', tool: 'box' });
     expect(editorControlsHint(false)).toContain('B Box');
-    expect(editorControlsHintShort(false)).toContain('B Box');
   });
 
   it('maps O to the Objects tool and R and T to turning and flipping', () => {
@@ -19,7 +26,6 @@ describe('editorKeyAction', () => {
     expect(editorKeyAction('KeyR')).toEqual({ kind: 'turnObject' });
     expect(editorKeyAction('KeyT')).toEqual({ kind: 'flipObject' });
     expect(editorControlsHint(false)).toContain('O Objects');
-    expect(editorControlsHintShort(false)).toContain('O Objects');
   });
 
   it('maps the other keys', () => {
@@ -41,32 +47,47 @@ describe('editorKeyAction', () => {
       expect(editorKeyAction(c)).toBeNull();
     }
   });
-  it('hint strings', () => {
-    expect(editorControlsHint(false)).toBe(
-      '1–7 Tools · 8–0 Forts · B Box · O Objects · Q/E Material · [ ] Size · LMB Sculpt · RMB Orbit · MMB/Shift+Drag Pan · WASD Pan · Wheel Zoom · P Pick · X X-ray · Del Pin · H Home · V Fly · Ctrl+Z/Y Undo/Redo · Ctrl+S Save',
-    );
-    expect(editorControlsHint(false, true)).toBe(
-      'LMB Place/Toggle · 8 Keep · 9 Slot · 0 Bridge · M Mirror X · Esc Cancel Bridge · RMB Orbit · MMB/Shift+Drag Pan · WASD Pan · Wheel Zoom · H Home · Ctrl+Z/Y Undo/Redo · Ctrl+S Save',
-    );
-    expect(editorControlsHint(true)).toBe(
-      '1–7 Tools · 8–0 Forts · Q/E Material · [ ] Size · WASD Fly · W×2 Sprint · Space/Shift Up/Down · F Fast · Wheel Forward/Back · LMB Break · RMB Place · MMB/P Pick · X X-ray · Del Pin · H Home · V Orbit · Esc Cursor · Ctrl+Z/Y Undo/Redo · Ctrl+S Save',
-    );
+});
+
+describe('flyClickTool', () => {
+  it('left always uses the picked tool', () => {
+    for (const tool of ['add', 'carve', 'paint', 'tunnel', 'spawn'] as const) {
+      expect(flyClickTool(tool, 0)).toBe(tool);
+    }
+  });
+  it('right does the opposite of Add and Carve, and nothing for the rest', () => {
+    expect(flyClickTool('add', 2)).toBe('carve');
+    expect(flyClickTool('carve', 2)).toBe('add');
+    for (const tool of ['paint', 'tunnel', 'raise', 'flatten', 'spawn'] as const) {
+      expect(flyClickTool(tool, 2)).toBeNull();
+    }
   });
 });
 
-describe('editorControlsHintShort', () => {
-  it('the short hint keeps the main keys', () => {
-    expect(editorControlsHintShort(true)).toBe(
-      '1–7 Tools · WASD Fly · Space/Shift Up/Down · LMB Break · RMB Place · V Orbit · Esc Cursor · Ctrl+Z Undo',
-    );
-    expect(editorControlsHintShort(false, true)).toBe(
-      'LMB Place · 8 Keep · 9 Slot · 0 Bridge · M Mirror · RMB Orbit · Ctrl+Z Undo',
-    );
-    expect(editorControlsHintShort(false)).toBe(
-      '1–7 Tools · B Box · O Objects · LMB Sculpt · RMB Orbit · WASD Pan · Wheel Zoom · V Fly · Ctrl+Z Undo',
-    );
-    for (const [f, t] of [[true, false], [false, true], [false, false]] as const) {
-      expect(editorControlsHintShort(f, t).length).toBeLessThan(editorControlsHint(f, t).length);
-    }
+describe('createWheelStepper', () => {
+  it('steps once per wheel notch, up is bigger', () => {
+    const step = createWheelStepper();
+    expect(step(-100)).toBe(1);
+    expect(step(100)).toBe(-1);
+  });
+  it('adds up small trackpad moves and starts again on turning back', () => {
+    const step = createWheelStepper();
+    expect([step(-10), step(-10), step(-10)]).toEqual([0, 0, 1]);
+    expect([step(-20), step(10), step(10), step(10)]).toEqual([0, 0, 0, -1]);
+  });
+});
+
+describe('help line', () => {
+  it('says what the picked tool does in each view', () => {
+    expect(editorToolHelp('add', false)).toBe('Left: add · Shift+Wheel: size · Q/E: material');
+    expect(editorToolHelp('add', true)).toBe('Left: add · Right: dig · Wheel: size · Q/E: material');
+    expect(editorToolHelp('carve', false)).toBe('Left: dig · Shift+Wheel: size');
+    expect(editorToolHelp('carve', true)).toBe('Left: dig · Right: add · Wheel: size · Q/E: material');
+    expect(editorToolHelp('box', false)).toBe('Left drag: build a box · Shift+Wheel: height · Q/E: material');
+    expect(editorToolHelp('objects', false)).toBe('Left: stamp · R: turn · T: flip');
+  });
+  it('leaves out what a side view map does not have', () => {
+    expect(editorToolHelp('box', false, true)).not.toContain('height');
+    expect(editorViewHelp(false, true)).not.toContain('fly');
   });
 });

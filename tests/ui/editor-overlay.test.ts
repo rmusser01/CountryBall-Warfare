@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { READY_MADE } from '../../src/sim/editor/ReadyMadeObjects';
 import { EditorSession } from '../../src/sim/editor/EditorSession';
 import { VoxelMaterial } from '../../src/sim/game/Types';
-import { editorControlsHint, editorControlsHintShort } from '../../src/ui/editorKeys';
+import { editorControlsHint, editorToolHelp, editorViewHelp } from '../../src/ui/editorKeys';
 import { EditorOverlay, type EditorOverlayCallbacks } from '../../src/ui/EditorOverlay';
 
 // Minimal FakeElement harness matching tests/ui/ui-overlays.test.ts
@@ -426,12 +426,15 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     const hintEl = findAll(root, (e) => e.className === 'editor-controls-hint')[0];
     const spanText = (cls: string) => hintEl.children.find((c) => c.className === cls)?.textContent;
     expect(hintEl.title).toBe(editorControlsHint(true));
-    expect(spanText('hint-full')).toBe(editorControlsHint(true));
-    expect(spanText('hint-short')).toBe(editorControlsHintShort(true));
+    expect(spanText('hint-tool')).toBe(editorToolHelp(session.tool, true));
+    expect(spanText('hint-view')).toBe(editorViewHelp(true));
     overlay.sync(session, false, null, false);
     expect(hintEl.title).toBe(editorControlsHint(false));
-    expect(spanText('hint-full')).toBe(editorControlsHint(false));
-    expect(spanText('hint-short')).toBe(editorControlsHintShort(false));
+    expect(spanText('hint-tool')).toBe(editorToolHelp(session.tool, false));
+    expect(spanText('hint-view')).toBe(editorViewHelp(false));
+    session.tool = 'box';
+    overlay.sync(session, false, null, false);
+    expect(spanText('hint-tool')).toBe(editorToolHelp('box', false));
 
     overlay.dispose();
   });

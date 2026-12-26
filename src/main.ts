@@ -104,7 +104,7 @@ import { assetUrl } from './net/TeamLibraryFormat';
 import { EditorDraftStore, UNSAVED_DRAFT_ID } from './storage/EditorDraftStore';
 import { mapSizeError } from './sim/editor/CustomMapFormat';
 import { EditorOverlay } from './ui/EditorOverlay';
-import { editorKeyAction } from './ui/editorKeys';
+import { createWheelStepper, editorKeyAction, flyClickTool, toolHasSize } from './ui/editorKeys';
 import { strokeSamples } from './ui/strokeSamples';
 import { createEditorSaveFlow } from './ui/editorSaveFlow';
 import { EndOverlay } from './ui/EndOverlay';
@@ -1648,11 +1648,12 @@ function bootstrap(): void {
 
   const executeCreativeAction = (button: 0 | 2, isInitialClick: boolean): void => {
     if (!editorSession) return;
+    const tool = flyClickTool(editorSession.tool, button);
     const hit = raycastEditorCenter();
     editorHoverHit = hit;
-    if (!hit) return;
+    if (!hit || !tool) return;
 
-    if (editorSession.tool === 'spawn') {
+    if (tool === 'spawn') {
       if (isInitialClick) {
         const res = editorSession.placeOrToggleSpawn(hit.point, hit.normal);
         if (res.action === 'rejected' && res.reason) {
@@ -1662,43 +1663,50 @@ function bootstrap(): void {
       return;
     }
 
-    const useMinecraftBreakPlace =
-      editorSession.tool === 'add' || editorSession.tool === 'carve' || button === 2;
-
-    if (useMinecraftBreakPlace) {
-      if (editorSession.singleBlock) {
-        const { breakVoxel, placeVoxel } = computeBlockTargets(
-          hit,
-          editorSession.grid,
-          editorSession.waterLevel,
+    const addsOrCarves = tool === 'add' || tool === 'carve';
+    if (addsOrCarves && editorSession.singleBlock) {
+      const { breakVoxel, placeVoxel } = computeBlockTargets(
+        hit,
+        editorSession.grid,
+        editorSession.waterLevel,
+      );
+      if (tool === 'carve' && breakVoxel) {
+        editorSession.breakSingleVoxel(breakVoxel.x, breakVoxel.y, breakVoxel.z);
+      } else if (tool === 'add' && placeVoxel) {
+        editorSession.placeSingleVoxel(
+          placeVoxel.x,
+          placeVoxel.y,
+          placeVoxel.z,
+          hybridCamera.getEditorFlyPosition(),
         );
-        if (button === 0 && breakVoxel) {
-          editorSession.breakSingleVoxel(breakVoxel.x, breakVoxel.y, breakVoxel.z);
-        } else if (button === 2 && placeVoxel) {
-          editorSession.placeSingleVoxel(
-            placeVoxel.x,
-            placeVoxel.y,
-            placeVoxel.z,
-            hybridCamera.getEditorFlyPosition(),
-          );
-        }
-      } else {
-        const prevTool = editorSession.tool;
-        editorSession.tool = button === 0 ? 'carve' : 'add';
-        try {
-          if (isInitialClick) editorSession.lockStrokePlane(hit);
-          applyEditorDabAtHit(editorSession, hit, isInitialClick);
-        } finally {
-          editorSession.tool = prevTool;
-        }
       }
     } else {
-      // Special tools (tunnel / paint / raise / flatten) on LMB
-      applyEditorDabAtHit(editorSession, hit, isInitialClick);
+      const prevTool = editorSession.tool;
+      editorSession.tool = tool;
+      try {
+        if (isInitialClick && addsOrCarves) editorSession.lockStrokePlane(hit);
+        applyEditorDabAtHit(editorSession, hit, isInitialClick);
+      } finally {
+        editorSession.tool = prevTool;
+      }
     }
 
     diorama.mesher.syncDirtyChunks(editorSession.grid);
   };
+
+  /** A box on a side view map is dragged to its height, so it has nothing to step. */
+  const setsBoxHeight = (s: EditorSession): boolean => s.tool === 'box' && !s.grid.strip;
+
+  /** One block bigger or smaller: the brush, or the height of a Box. */
+  const stepEditorSize = (step: 1 | -1): void => {
+    if (!editorSession) return;
+    if (setsBoxHeight(editorSession)) {
+      editorSession.boxHeight = clamp(editorSession.boxHeight + step, 1, 40);
+    } else if (toolHasSize(editorSession.tool)) {
+      editorSession.radius = clamp(editorSession.radius + step * 0.5, 0.5, 10);
+    }
+  };
+  const wheelStep = createWheelStepper();
 
   const stepEditorMaterial = (step: 1 | -1): void => {
     if (!editorSession) return;
@@ -3956,7 +3964,7 @@ function bootstrap(): void {
         if (e.button === 0 || e.button === 2) {
           const hit = raycastEditorCenter();
           editorHoverHit = hit;
-          if (!hit) return;
+          if (!hit || !flyClickTool(editorSession.tool, e.button)) return;
 
           if (editorSession.tool === 'spawn') {
             executeCreativeAction(e.button, true);
@@ -4444,7 +4452,19 @@ function bootstrap(): void {
       e.preventDefault();
 
       const lineMult = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
-      const rawDelta = e.deltaY * lineMult;
+      // Shift turns a wheel sideways on some systems. A trackpad pinch (ctrlKey) always zooms.
+      const rawDelta = (canZoomEditor && e.shiftKey && e.deltaY === 0 ? e.deltaX : e.deltaY) * lineMult;
+      if (
+        appMode === 'editor' &&
+        editorSession &&
+        !e.ctrlKey &&
+        (editorCreativeFly || e.shiftKey) &&
+        (toolHasSize(editorSession.tool) || setsBoxHeight(editorSession))
+      ) {
+        const step = wheelStep(rawDelta);
+        if (step !== 0) stepEditorSize(step);
+        return;
+      }
       if (appMode === 'editor' && editorSession && editorCreativeFly) {
         if (rawDelta !== 0) {
           hybridCamera.moveEditorFly(
@@ -4565,7 +4585,7 @@ function bootstrap(): void {
           stepEditorMaterial(action.step);
           break;
         case 'radius':
-          editorSession.radius = clamp(editorSession.radius + action.step * 0.5, 0.5, 10);
+          stepEditorSize(action.step);
           break;
         case 'pick':
           pickEditorBlockUnderCrosshair();

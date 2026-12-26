@@ -3081,8 +3081,8 @@ button.tp-head {
 
 .editor-controls-hint {
   margin-left: auto;
-  color: #94a3b8;
-  font-size: 0.68rem;
+  color: #cbd5e1;
+  font-size: 0.74rem;
   white-space: normal;
   line-height: 1.25;
   max-height: 32px;
@@ -3090,16 +3090,17 @@ button.tp-head {
   overflow: hidden;
 }
 
-.editor-controls-hint .hint-short {
-  display: none;
+.editor-controls-hint .hint-tool {
+  color: #fde68a;
+}
+
+.editor-controls-hint .hint-view {
+  margin-left: 16px;
 }
 
 @media (max-width: 900px) {
-  .editor-controls-hint .hint-full {
+  .editor-controls-hint .hint-view {
     display: none;
-  }
-  .editor-controls-hint .hint-short {
-    display: inline;
   }
 }
 

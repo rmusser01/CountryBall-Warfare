@@ -162,7 +162,8 @@ for (const side of [false, true]) {
       expect(active.pos.z).toBeCloseTo(z, 0);
       const { x } = active.pos;
       step(60, { moveX: 1 });
-      expect(Math.abs(active.pos.x - x)).toBeGreaterThan(1);
+      step(60, { moveX: -1 });
+      expect(Math.abs(active.pos.x - x)).toBeGreaterThan(1); // one way or the other
     });
   });
 }

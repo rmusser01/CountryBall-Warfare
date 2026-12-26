@@ -208,6 +208,20 @@ for (const strip of [false, true]) {
       expect(climbOut(grid, unit)).toBe(false); // and is out
     });
 
+    it('climbs out wherever it stood on its block when the sand came down', () => {
+      for (const off of [0, 0.2, 0.5, 0.8]) {
+        const grid = ground(strip);
+        const unit = ball(20 + off, 10, strip ? grid.planeZ : 20 + off);
+        fill(grid, [12, 28], [15, 15], [12, 28], M.WOOD);
+        fill(grid, [12, 28], [16, 24], [12, 28], M.SAND);
+        const sand = new FallingSand(grid);
+        fill(grid, [12, 28], [15, 15], [12, 28], M.AIR);
+        rest(sand, [unit]);
+        expect([off, climbOut(grid, unit)]).toEqual([off, true]);
+        expect(unit.pos.y).toBeGreaterThan(14);
+      }
+    });
+
     it('stays when something other than sand is in the way', () => {
       const { grid, unit } = bury(M.ROCK);
       const { y } = unit.pos;

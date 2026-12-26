@@ -1190,7 +1190,7 @@ export class EditorSession {
 
   /**
    * Validates a Spawn Pin against current map bounds, water level, solid footing,
-   * and 3-voxel clear `AIR` headroom (matching `MatchEngine.validateCustomSpawnPin`).
+   * and 3-voxel clear `AIR` headroom (matching `validateCustomSpawnPin` in engine/Spawning).
    */
   validateSpawnPin(pin: CustomSpawnPin): SpawnPinStatus {
     if (!Number.isFinite(pin.x) || !Number.isFinite(pin.y) || !Number.isFinite(pin.z)) {

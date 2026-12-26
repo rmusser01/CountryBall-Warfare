@@ -370,7 +370,7 @@ export function createPlacement(app: App) {
       app.fortRenderer.setBuildPreview(false, null, null, false, null);
     }
 
-    app.fortRenderer.sync(view, app.modes.elapsedTime, viewerTeam, hoveredFortBuildingId);
+    app.fortRenderer.sync(view, app.elapsedTime(), viewerTeam, hoveredFortBuildingId);
 
     // Unified placement previews (Airstrike / Homing Beacon / Teleport Beam)
     const placementMode = getPlacementMode();

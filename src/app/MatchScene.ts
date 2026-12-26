@@ -510,8 +510,8 @@ export function createMatchScene(app: App) {
     app.diorama.fogTexture.setCutaway(cutawayAllowed, active?.pos);
 
     // Sync countryball meshes, nameplates, projectiles, mines, crates, aim arrow & VFX
-    syncAllUnitVisuals(app.modes.elapsedTime, activeUnitOpacity, hideActiveIndicators, viewerTeam);
-    app.effects.syncEntities(view, app.modes.elapsedTime, fpsActive, viewerTeam, app.camera.aimScale);
+    syncAllUnitVisuals(app.elapsedTime(), activeUnitOpacity, hideActiveIndicators, viewerTeam);
+    app.effects.syncEntities(view, app.elapsedTime(), fpsActive, viewerTeam, app.camera.aimScale);
 
     app.placement.drawPreviews(view, viewerTeam);
 

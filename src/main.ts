@@ -1,18 +1,9 @@
 import './style.css';
 import { ObjectLibrary } from './storage/ObjectLibrary';
-import { inferBoardSize } from './ui/lobbyPreview';
 import { connectGamepad, type PadMode } from './ui/gamepad';
 import { TouchControls } from './ui/TouchControls';
-import { fastForwardFactor } from './ui/fastForward';
 import { dragAction } from './ui/targetPan';
-import { SoundEngine, soundFileUrl } from './audio/SoundEngine';
-import {
-  LocalMatchSession,
-  OnlineMatchSession,
-  type ActiveMatchSession,
-} from './net/MatchSession';
-import type { RoomStatePayload, ServerMessage } from './net/Protocol';
-import { RemoteMatchView } from './net/RemoteMatchView';
+import { SoundEngine } from './audio/SoundEngine';
 import { createCountryPreview } from './render/CountryPreview';
 import { DioramaScene } from './render/DioramaScene';
 import { EditorRenderer } from './render/EditorRenderer';
@@ -21,25 +12,11 @@ import { FortRenderer } from './render/FortRenderer';
 import { GraveField } from './render/GraveField';
 import { HybridCamera } from './render/HybridCamera';
 import { RenderInterpolator } from './render/RenderInterpolator';
-import { EditorSession } from './sim/editor/EditorSession';
-import { MatchEngine } from './sim/game/MatchEngine';
-import {
-  FIXED_DT,
-  seaOf,
-  type MapSizeId,
-  type MatchConfig,
-  type TeamConfig,
-  type LoserSoundId,
-  type VictorySoundId,
-} from './sim/game/Types';
-import { countryMapKey, resolveCountryMap } from './sim/voxel/CountryShapes';
-import { generateIsland } from './sim/voxel/IslandGenerator';
-import { VoxelGrid } from './sim/voxel/VoxelGrid';
-import { CustomMapStore, mapFitsMode } from './storage/CustomMapStore';
+import { type LoserSoundId, type VictorySoundId } from './sim/game/Types';
+import { CustomMapStore } from './storage/CustomMapStore';
 import { MapLibrary } from './storage/MapLibrary';
 import { TeamLibrary } from './storage/TeamLibrary';
 import { CountryLibrary } from './storage/CountryLibrary';
-import { registerCustomNations, setHiddenCustomFlags } from './sim/game/Roster';
 import { loadAudio, saveAudio } from './storage/SetupPrefs';
 import { prepareClip, recordClip, canRecord } from './audio/ClipPrep';
 import { preparePicture } from './ui/PicturePrep';
@@ -48,31 +25,26 @@ import { loadLandPack, saveLandPack, type SavedLandPack } from './storage/LandPa
 import { loadPlayerName } from './storage/PlayerName';
 import { loadShowOthersMedia } from './storage/MediaPrefs';
 import { ShotGhost } from './render/ShotGhost';
-import { visibleCustomNations, visibleMedia } from './ui/teamMedia';
-import { assetUrl } from './net/TeamLibraryFormat';
 import { EditorDraftStore } from './storage/EditorDraftStore';
 import { EditorOverlay } from './ui/EditorOverlay';
 import { EndOverlay } from './ui/EndOverlay';
 import { LobbyOverlay } from './ui/LobbyOverlay';
-import { practiceConfig } from './sim/game/Practice';
-import { playedTeams, recordFinishedMatch } from './storage/SkinProgress';
-import { loadPracticeSeed, savePracticeSeed } from './storage/PracticeSeed';
 import { PracticePanel } from './ui/PracticePanel';
 import { MatchHud } from './ui/MatchHud';
-import { SetupOverlay, type PreviewParams } from './ui/SetupOverlay';
+import { SetupOverlay } from './ui/SetupOverlay';
 import { RadarOverlay } from './ui/RadarOverlay';
 import { SpeechBubbles } from './ui/SpeechBubbles';
 import { clamp } from './sim/core/math';
 import {
   type App,
-  type AppMode,
   Pointer,
   isEditableElementFocused,
   PLACEMENT_CLICK_DRAG_PX,
 } from './app/App';
-import { MapChoice, cloneFortSlotDefs, generateRandomSeed } from './app/MapChoice';
+import { MapChoice } from './app/MapChoice';
 import { createSetupPreview } from './app/SetupPreview';
 import { createOnlineLobby } from './app/OnlineLobby';
+import { createModes } from './app/Modes';
 import { NetBanner } from './app/NetBanner';
 import { drawEditorFrame } from './app/EditorFrame';
 import { createEditorCallbacks } from './app/EditorCallbacks';
@@ -83,7 +55,6 @@ import { createPlacement } from './app/Placement';
 import { createPlayerControls } from './app/PlayerControls';
 
 const MAX_FRAME_DT = 0.1;
-const MAX_ACCUMULATOR = FIXED_DT * 6;
 /** A finger tapping wanders further than a mouse clicking. */
 const PLACEMENT_TAP_DRAG_PX = 14;
 
@@ -96,31 +67,6 @@ const GAME_PREVENT_DEFAULT_CODES = new Set<string>([
   'ArrowRight',
   'Backspace',
 ]);
-
-function cloneMatchConfig(config: MatchConfig): MatchConfig {
-  return {
-    ...config,
-    gameMode: config.gameMode,
-    fortTemplate: config.fortTemplate,
-    superWeapons: config.superWeapons,
-    countryMap: config.countryMap
-      ? {
-          ...config.countryMap,
-          countries: [...config.countryMap.countries],
-        }
-      : undefined,
-    customSpawns: config.customSpawns
-      ? config.customSpawns.map((pin) => ({ ...pin }))
-      : undefined,
-    customFortSlots: config.customFortSlots
-      ? cloneFortSlotDefs(config.customFortSlots)
-      : undefined,
-    teams: config.teams.map((t) => ({
-      ...t,
-      nations: [...t.nations],
-    })),
-  };
-}
 
 function bootstrap(): void {
   const appRoot = document.getElementById('app') ?? document.body;
@@ -162,13 +108,14 @@ function bootstrap(): void {
     sound.setMuted(savedAudio.muted);
   }
   const rememberAudio = (): void => saveAudio({ volume: sound.getVolume(), muted: sound.isMuted() });
-  const speechBubbles = (app.speechBubbles = new SpeechBubbles(appRoot));
-  const radarOverlay = (app.radarOverlay = new RadarOverlay(appRoot));
+  app.speechBubbles = new SpeechBubbles(appRoot);
+  app.radarOverlay = new RadarOverlay(appRoot);
   const customMapStore = new CustomMapStore();
-  const mapLibrary = (app.mapLibrary = new MapLibrary({
+  app.mapLibrary = new MapLibrary({
     local: customMapStore,
     savedBy: () => loadPlayerName() ?? 'Commander',
-  }));
+  });
+
   const teamLibrary = (app.teamLibrary = new TeamLibrary({ savedBy: () => loadPlayerName() ?? 'Commander' }));
   const countryLibrary = (app.countryLibrary = new CountryLibrary({ savedBy: () => loadPlayerName() ?? 'Commander' }));
   const uploadAsset = async (blob: Blob, type: 'image/png' | 'audio/wav'): Promise<string> => {
@@ -179,58 +126,7 @@ function bootstrap(): void {
   app.draftStore = new EditorDraftStore();
   app.objectLibrary = new ObjectLibrary();
 
-  // Mode and match state
-  let appMode: AppMode = 'setup';
-  let returnToEditorAfterMatch = false;
-
-  let session: ActiveMatchSession | null = null;
-  let onlineRemoteView: RemoteMatchView | null = null;
-  let lastMatchConfig: MatchConfig | null = null;
-  let wasCpuThinking = false;
-  let paused = false;
-  let matchOverShown = false;
-  let newSkins: string[] = []; // unlocked by the match on the end screen
-
-
-  // stand-in until modes get their own module
-  app.modes = {
-    get mode() {
-      return appMode;
-    },
-    get session() {
-      return session;
-    },
-    get paused() {
-      return paused;
-    },
-    get elapsedTime() {
-      return elapsedTime;
-    },
-    get onlineLocalTeamIndex() {
-      return onlineRemoteView?.localTeamIndex;
-    },
-    get onlineRemoteView() {
-      return onlineRemoteView;
-    },
-    get matchOverShown() {
-      return matchOverShown;
-    },
-    refreshMatchOver: () => {
-      if (!session || !matchOverShown || !endOverlay.isOpen() || endOverlay.isPauseOpen()) return;
-      endOverlay.showMatchOver(session.view, { isOnline: true, isHost: app.lobby.isHost(), unlocked: newSkins });
-    },
-    toLobby: (prefill, room) => openLobbyMode(prefill, room),
-    backToLobby: (room) => returnToOnlineLobby(room),
-    startOnline: (init) => startOnlineMatch(init),
-    clearCpuThinking: () => {
-      wasCpuThinking = false;
-    },
-    playtest: (config, grid) => {
-      returnToEditorAfterMatch = true;
-      startMatch(config, grid);
-    },
-    toSetup: () => returnToSetup(),
-  };
+  app.modes = createModes(app);
   app.setupPreview = createSetupPreview(app);
   app.editor = createEditorMode(app);
   app.editorFiles = createEditorFiles(app);
@@ -249,52 +145,19 @@ function bootstrap(): void {
     shift: false,
   };
 
-  // Fixed-timestep clock state
-  let simAccumulator = 0;
   const renderInterp = (app.renderInterp = new RenderInterpolator());
+
+  // The frame clock
   let elapsedTime = 0;
+  app.elapsedTime = () => elapsedTime;
   let lastFrameMs = performance.now();
 
-  const countedSessions = new WeakSet<object>();
-  /** Counts the session's finished match toward skins, once; returns what it unlocked. */
-  const countForSkins = (): string[] => {
-    if (!session || session.view.phase !== 'MATCH_OVER' || countedSessions.has(session)) return [];
-    countedSessions.add(session);
-    if (returnToEditorAfterMatch) return []; // a map playtest is for trying the map, so it earns nothing
-    const online = session.mode === 'online';
-    return recordFinishedMatch(
-      session.view,
-      playedTeams(session.view.config, online ? (onlineRemoteView?.localTeamIndex ?? -1) : null),
-      online ? { room: networkClient.getRoomCode() } : {},
-    );
-  };
-
-  const clearMatchSession = (): void => {
-    countForSkins(); // an online match can end in a hidden tab, which never drew its end screen
-    session?.dispose();
-    session = null;
-    onlineRemoteView = null;
-    shotGhost.reset(); // or its dots hang over the title screen
-    practicePanel.hide();
-  };
-
-  const practicePanel = (app.practicePanel = new PracticePanel(appRoot, {
-    onWind: (fraction, angle) => {
-      if (session instanceof LocalMatchSession) session.engine.setPracticeWind(fraction, angle);
-    },
-    onReset: () => {
-      const weapon = session?.view.selectedWeapon;
-      restartSameSeed();
-      if (weapon && session instanceof LocalMatchSession) session.engine.selectWeapon(weapon);
-    },
-    onSwitchView: () => startRange(lastMatchConfig?.seed, lastMatchConfig?.gameMode === 'side' ? 'classic' : 'side'),
-    onNewGround: () => startRange(generateRandomSeed(), lastMatchConfig?.gameMode === 'side' ? 'side' : 'classic'),
-  }));
-
-  const startRange = (seed: string | undefined, mode: 'classic' | 'side'): void => {
-    app.setupPreview.markDirty(); // the last range may be full of craters
-    startMatch(practiceConfig(seed ?? loadPracticeSeed(), mode));
-  };
+  app.practicePanel = new PracticePanel(appRoot, {
+    onWind: (fraction, angle) => app.modes.setPracticeWind(fraction, angle),
+    onReset: () => app.modes.resetPractice(),
+    onSwitchView: () => app.modes.switchRangeView(),
+    onNewGround: () => app.modes.newRangeGround(),
+  });
 
   window.addEventListener('beforeunload', (e) => {
     if (!app.editor.session?.dirty) return;
@@ -310,492 +173,6 @@ function bootstrap(): void {
     // The warning raised while hidden has expired unseen: show it again.
     else app.editorFiles.repeatDraftWarning();
   });
-
-  /** A match started from the Level Editor, whose map is still open behind it. */
-  const inTestMatch = (): boolean =>
-    returnToEditorAfterMatch && app.editor.session !== null && session !== null && session.mode !== 'online';
-
-  const openPauseMenu = (): void => {
-    const view = session?.view ?? null;
-    if (!session || !view || view.phase === 'MATCH_OVER' || endOverlay.isOpen()) return;
-    paused = true;
-    app.placement.clearFort();
-    matchHud.closeFortBuildTray();
-    matchHud.closeArsenalDrawer();
-    playerControls.reset();
-    sound.updateChargeHum(false, 0);
-    const isOnline = session.mode === 'online';
-    const isCustomMap =
-      !isOnline &&
-      Boolean(
-        returnToEditorAfterMatch ||
-          view.config.customMapId ||
-          view.config.customMapName ||
-          app.mapChoice.active !== null ||
-          app.editor.session !== null,
-      );
-    endOverlay.showPause(sound.getVolume(), sound.isMuted(), isCustomMap, {
-      isOnline,
-      shotGhost: app.matchScene.shotGhostOn,
-      testMatch: inTestMatch(),
-    });
-  };
-
-  const resumeMatch = (): void => {
-    if (!session) return;
-    paused = false;
-    simAccumulator = 0;
-    endOverlay.hide();
-  };
-
-  const openLobbyMode = (
-    prefillJoinCode?: string | null,
-    activeRoom: RoomStatePayload | null = null,
-  ): void => {
-    app.lobby.cancelRejoin();
-    app.editor.session?.commitStroke();
-    app.editor.leave();
-    sound.updateChargeHum(false, 0);
-    app.matchScene.clear();
-    effects.clear();
-    fortRenderer.clear();
-    speechBubbles.clear();
-    radarOverlay.clear();
-    endOverlay.hide();
-    matchHud.hide();
-    setupOverlay.hide();
-    playerControls.reset();
-
-    clearMatchSession();
-    paused = false;
-    matchOverShown = false;
-    wasCpuThinking = false;
-    simAccumulator = 0;
-    app.banner.clear();
-
-    appMode = 'lobby';
-    app.lobby.forgetPreview();
-    hybridCamera.setSetupPreview(true);
-    lobbyOverlay.setCustomMaps(mapLibrary.listMaps());
-    app.setupPreview.refreshLibraryFor('lobby');
-    const currentRoom = activeRoom && networkClient.isConnected() ? activeRoom : null;
-    app.lobby.setRoomActive(currentRoom !== null);
-    lobbyOverlay.syncRoomState(
-      currentRoom,
-      currentRoom ? networkClient.getLocalPlayerId() : null,
-    );
-    if (currentRoom === null) {
-      lobbyOverlay.setConnectionStatus('', false);
-    } else {
-      lobbyOverlay.setConnectionStatus('Connected', false);
-      app.lobby.syncPreview(currentRoom);
-    }
-    lobbyOverlay.show(prefillJoinCode);
-  };
-
-  const returnToOnlineLobby = (room: RoomStatePayload): void => {
-    sound.updateChargeHum(false, 0);
-    app.matchScene.clear();
-    effects.clear();
-    fortRenderer.clear();
-    speechBubbles.clear();
-    radarOverlay.clear();
-    endOverlay.hide();
-    matchHud.hide();
-    setupOverlay.hide();
-    playerControls.reset();
-
-    clearMatchSession();
-    paused = false;
-    matchOverShown = false;
-    wasCpuThinking = false;
-    simAccumulator = 0;
-    app.banner.clear();
-
-    appMode = 'lobby';
-    app.lobby.setRoomActive(true);
-    app.lobby.forgetPreview();
-    app.setupPreview.markDirty();
-    hybridCamera.setSetupPreview(true);
-    lobbyOverlay.setCustomMaps(mapLibrary.listMaps());
-    app.setupPreview.refreshLibraryFor('lobby');
-    lobbyOverlay.syncRoomState(room, networkClient.getLocalPlayerId());
-    lobbyOverlay.setConnectionStatus('Connected', false);
-    lobbyOverlay.show();
-    app.lobby.syncPreview(room);
-  };
-
-  const enterEditorMode = (
-    fromCustomMapId?: string | null,
-    initialToast?: { msg: string; isError?: boolean },
-  ): void => {
-    const offered = app.editorFiles.offerDraft(fromCustomMapId, (resumed) =>
-      resumed ? enterEditorMode() : enterEditorMode(fromCustomMapId, initialToast),
-    );
-    if (offered) return;
-    app.lobby.cancelRejoin();
-    sound.updateChargeHum(false, 0);
-    app.matchScene.clear();
-    effects.clear();
-    fortRenderer.clear();
-    speechBubbles.clear();
-    radarOverlay.clear();
-    matchHud.hide();
-    endOverlay.hide();
-    setupOverlay.hide();
-    lobbyOverlay.hide();
-    playerControls.reset();
-
-    clearMatchSession();
-    app.banner.clear();
-    app.lobby.setRoomActive(false);
-    paused = false;
-    matchOverShown = false;
-    wasCpuThinking = false;
-    simAccumulator = 0;
-
-    returnToEditorAfterMatch = false;
-    appMode = 'editor';
-    app.editor.enter(fromCustomMapId, initialToast);
-  };
-
-  const initMatchPresentation = (activeSession: ActiveMatchSession): void => {
-    const view = activeSession.view;
-
-    sound.updateChargeHum(false, 0);
-    app.matchScene.clear();
-    effects.clear();
-    fortRenderer.clear();
-    speechBubbles.clear();
-    radarOverlay.clear();
-    endOverlay.hide();
-    setupOverlay.hide();
-    lobbyOverlay.hide();
-    playerControls.reset();
-
-    paused = false;
-    matchOverShown = false;
-    wasCpuThinking = false;
-    app.placement.resetForMatch();
-    simAccumulator = 0;
-    renderInterp.reset();
-
-    diorama.fogTexture.setCutaway(false);
-    matchHud.closeArsenalDrawer();
-    matchHud.closeFortBuildTray();
-    matchHud.resetForNewMatch();
-
-    // Drain initial turn-start event cleanly
-    const initialEvents = activeSession.drainEvents?.() ?? [];
-    if (initialEvents.length > 0) {
-      app.matchScene.handleEvents(initialEvents);
-    }
-
-    const viewerTeam = view.getViewerTeamIndex();
-    app.matchScene.noteViewerTeam(viewerTeam);
-    diorama.fogTexture.setEnabled(viewerTeam !== null);
-    diorama.fogTexture.setTerrainOutline(view.forts === null);
-    diorama.fogTexture.resetImmediate(viewerTeam !== null ? view.fog.getGrid(viewerTeam) : null);
-
-    hybridCamera.setSetupPreview(false);
-    hybridCamera.setMode('tabletop');
-    hybridCamera.resetOrbit();
-    if (view.grid.strip) {
-      // Side View offers only the side camera (until the next board)
-      hybridCamera.setSideBoard(view.grid.sizeX, view.grid.sizeY, view.grid.planeZ);
-    }
-    const active = view.getActiveUnit();
-    if (active && view.fog.isUnitVisibleToTeam(viewerTeam, active)) {
-      hybridCamera.recenter(active.pos);
-    } else {
-      const fallbackTeam = viewerTeam ?? view.getLocalTeamIndex();
-      const ownUnit =
-        fallbackTeam !== null
-          ? view.units.find((u) => u.alive && u.teamIndex === fallbackTeam)
-          : view.units.find((u) => u.alive);
-      if (ownUnit) {
-        hybridCamera.recenter(ownUnit.pos);
-      }
-    }
-
-    diorama.setWaterLevel(view.waterLevel, true);
-    app.matchScene.syncUnits(elapsedTime, 1.0, false, viewerTeam);
-    effects.syncEntities(view, elapsedTime, false, viewerTeam);
-    fortRenderer.sync(view, elapsedTime, viewerTeam, null);
-    shotGhost.reset();
-
-    matchHud.show(inTestMatch());
-    matchHud.update(
-      view,
-      hybridCamera.mode,
-      sound.isMuted(),
-      false,
-      null,
-      app.placement.getCurrentBridgeShape(),
-      app.lobby.netStatus(),
-    );
-  };
-
-  const preloadTeamClips = (teams: readonly TeamConfig[]): void => {
-    const urls: string[] = [];
-    for (const t of teams) {
-      if (t.media?.victory) urls.push(assetUrl(t.media.victory));
-      if (t.media?.loser) urls.push(assetUrl(t.media.loser));
-      for (const file of [soundFileUrl(t.victorySound ?? 'fanfare'), soundFileUrl(t.loserSound ?? 'trombone')]) {
-        if (file) urls.push(file);
-      }
-    }
-    sound.preloadClips(urls);
-  };
-
-  const startPracticeControls = (config: MatchConfig): void => {
-    if (!config.practice || !(session instanceof LocalMatchSession)) return;
-    savePracticeSeed(config.seed); // the ground you come back to, however you got to it
-    session.engine.setPracticeWind(practicePanel.wind.fraction, practicePanel.wind.angle);
-    practicePanel.show(config.gameMode === 'side');
-  };
-
-  const startMatch = (config: MatchConfig, customGrid?: VoxelGrid): void => {
-    app.lobby.cancelRejoin();
-    sound.unlock();
-    app.editor.leave();
-    clearMatchSession();
-    app.banner.clear();
-    app.lobby.setRoomActive(false);
-    appMode = 'match';
-
-    const safeConfig = cloneMatchConfig(config);
-    lastMatchConfig = safeConfig;
-    preloadTeamClips(safeConfig.teams);
-
-    // Board & voxel grid handoff (custom map clone vs Forts arena vs zero-stutter Setup preview reuse)
-    const sea = seaOf(safeConfig);
-    const preset = app.setupPreview.ensureBoardSize(safeConfig.mapSize, safeConfig.customWaterLevel, safeConfig.gameMode, sea);
-
-    if ((safeConfig.gameMode === 'forts' || safeConfig.gameMode === 'side') && !customGrid) {
-      const localEngine = new MatchEngine(safeConfig);
-      diorama.mesher.setBiome(safeConfig.biome);
-      localEngine.grid.markAllDirty();
-      diorama.mesher.syncDirtyChunks(localEngine.grid);
-      const sidePreview: PreviewParams = {
-        seed: safeConfig.seed,
-        preset: safeConfig.preset,
-        biome: safeConfig.biome,
-        mapSize: preset.id,
-        gameMode: safeConfig.gameMode,
-        fortTemplate: safeConfig.fortTemplate ?? 'twin_citadels',
-        teamCount: safeConfig.teams.length,
-        ...(safeConfig.stripStyle ? { stripStyle: safeConfig.stripStyle } : {}),
-        ropeAnchors: safeConfig.ropeAnchors,
-        sea,
-      };
-      app.setupPreview.adopt({ grid: localEngine.grid, params: sidePreview });
-      session = new LocalMatchSession(localEngine);
-      initMatchPresentation(session);
-      startPracticeControls(safeConfig);
-      return;
-    }
-
-    let matchGrid: VoxelGrid;
-    let matchOwnerMask: Int8Array | null = null;
-
-    if (customGrid) {
-      matchGrid = customGrid === app.mapChoice.active?.grid ? customGrid.clone() : customGrid;
-      app.setupPreview.adopt({ ownerMask: null });
-    } else {
-      const targetResolvedCountry =
-        safeConfig.preset === 'country'
-          ? resolveCountryMap(safeConfig.countryMap, safeConfig.teams, safeConfig.seed)
-          : null;
-      const previewResolvedCountry =
-        app.setupPreview.params.preset === 'country'
-          ? (app.setupPreview.params.resolvedCountryMap ??
-            resolveCountryMap(app.setupPreview.params.countryMap, [], app.setupPreview.params.seed))
-          : null;
-
-      const canReusePreview =
-        !app.setupPreview.dirty &&
-        app.setupPreview.params.gameMode === 'classic' &&
-        app.setupPreview.params.seed === safeConfig.seed &&
-        app.setupPreview.params.preset === safeConfig.preset &&
-        app.setupPreview.params.biome === safeConfig.biome &&
-        app.setupPreview.params.mapSize === preset.id &&
-        Boolean(app.setupPreview.params.ropeAnchors) === Boolean(safeConfig.ropeAnchors) &&
-        seaOf(app.setupPreview.params) === sea &&
-        countryMapKey(previewResolvedCountry) === countryMapKey(targetResolvedCountry);
-
-      if (canReusePreview) {
-        matchGrid = app.setupPreview.grid;
-        matchOwnerMask = app.setupPreview.ownerMask;
-        app.setupPreview.markDirty();
-      } else {
-        matchGrid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ);
-        diorama.mesher.setBiome(safeConfig.biome);
-        const genRes = generateIsland(matchGrid, {
-          seed: safeConfig.seed,
-          preset: safeConfig.preset,
-          biome: safeConfig.biome,
-          waterLevel: preset.initialWaterLevel,
-          countryMap: targetResolvedCountry ?? undefined,
-          ropeAnchors: safeConfig.ropeAnchors,
-          sea,
-        });
-        matchOwnerMask = genRes.countryOwnerMask;
-        diorama.mesher.syncDirtyChunks(matchGrid);
-        const classicPreview: PreviewParams = {
-          seed: safeConfig.seed,
-          preset: safeConfig.preset,
-          biome: safeConfig.biome,
-          mapSize: preset.id,
-          gameMode: 'classic',
-          fortTemplate: safeConfig.fortTemplate ?? 'twin_citadels',
-          teamCount: safeConfig.teams.length,
-          ropeAnchors: safeConfig.ropeAnchors,
-          sea,
-          ...(safeConfig.countryMap
-            ? {
-                countryMap: {
-                  ...safeConfig.countryMap,
-                  countries: [...safeConfig.countryMap.countries],
-                },
-              }
-            : {}),
-          ...(targetResolvedCountry
-            ? {
-                resolvedCountryMap: {
-                  layout: targetResolvedCountry.layout,
-                  countries: [...targetResolvedCountry.countries],
-                },
-              }
-            : {}),
-        };
-        app.setupPreview.adopt({ grid: matchGrid, ownerMask: matchOwnerMask, params: classicPreview });
-      }
-    }
-
-    const localEngine = new MatchEngine(safeConfig, matchGrid, matchOwnerMask);
-    if (customGrid) {
-      diorama.mesher.setBiome(safeConfig.biome);
-      localEngine.grid.markAllDirty();
-      diorama.mesher.syncDirtyChunks(localEngine.grid);
-    }
-    session = new LocalMatchSession(localEngine);
-    initMatchPresentation(session);
-    startPracticeControls(safeConfig);
-  };
-
-  const startOnlineMatch = (init: Extract<ServerMessage, { type: 'match_init' }>): void => {
-    app.editor.leave();
-    clearMatchSession();
-    app.banner.clear();
-    app.lobby.setRoomActive(false);
-    appMode = 'match';
-    app.setupPreview.markDirty();
-
-    const remoteView = new RemoteMatchView();
-    const showOthers = loadShowOthersMedia();
-    const shownTeams = visibleMedia(init.config.teams, init.localTeamIndex, showOthers);
-    const shownCustom = visibleCustomNations(
-      init.config.teams,
-      init.config.customNations,
-      init.localTeamIndex,
-      showOthers,
-    );
-    preloadTeamClips(shownTeams);
-    registerCustomNations(init.config.customNations ?? {});
-    setHiddenCustomFlags(
-      Object.keys(init.config.customNations ?? {}).filter(
-        (id) => init.config.customNations?.[id]?.flag && !shownCustom?.[id]?.flag,
-      ),
-    );
-    remoteView.applyMatchInit({
-      ...init,
-      config: { ...init.config, teams: shownTeams, customNations: shownCustom },
-    });
-    onlineRemoteView = remoteView;
-    session = new OnlineMatchSession(networkClient, remoteView);
-
-    const inferredMapSize: MapSizeId | undefined =
-      init.terrain.kind === 'procedural'
-        ? (init.config.mapSize ?? init.terrain.mapSize)
-        : inferBoardSize(init.config.gameMode, init.terrain.sizeX, init.config.mapSize);
-    const baseWater =
-      init.config.customWaterLevel ??
-      (init.terrain.kind === 'procedural' ? init.terrain.waterLevel : undefined);
-
-    app.setupPreview.ensureBoardSize(inferredMapSize, baseWater, init.config.gameMode, seaOf(init.config));
-    diorama.mesher.setBiome(init.config.biome);
-    remoteView.grid.markAllDirty();
-    diorama.mesher.syncDirtyChunks(remoteView.grid);
-
-    initMatchPresentation(session);
-  };
-
-  const restartSameSeed = (): void => {
-    if (!lastMatchConfig) return;
-    if (app.mapChoice.active) {
-      startMatch(cloneMatchConfig(lastMatchConfig), app.mapChoice.active.grid.clone());
-      return;
-    }
-    // Mark preview dirty so a clean un-cratered island is regenerated for the same seed
-    app.setupPreview.markDirty();
-    startMatch(cloneMatchConfig(lastMatchConfig));
-  };
-
-  const startNewRandomIsland = (): void => {
-    if (!lastMatchConfig) return;
-    returnToEditorAfterMatch = false;
-    app.mapChoice.clear();
-    app.editor.drop();
-    const nextConfig = cloneMatchConfig(lastMatchConfig);
-    delete nextConfig.customMapId;
-    delete nextConfig.customMapName;
-    delete nextConfig.customWaterLevel;
-    delete nextConfig.customSpawns;
-    delete nextConfig.customFortSlots;
-    nextConfig.seed = generateRandomSeed();
-    app.setupPreview.markDirty();
-    startMatch(nextConfig);
-  };
-
-  const returnToSetup = (): void => {
-    returnToEditorAfterMatch = false;
-    app.editor.session?.commitStroke();
-    app.editor.leave();
-    sound.updateChargeHum(false, 0);
-    app.matchScene.clear();
-    effects.clear();
-    fortRenderer.clear();
-    speechBubbles.clear();
-    radarOverlay.clear();
-    endOverlay.hide();
-    matchHud.hide();
-    lobbyOverlay.hide();
-    playerControls.reset();
-
-    clearMatchSession();
-    app.banner.clear();
-    app.lobby.setRoomActive(false);
-    app.editor.drop();
-    paused = false;
-    matchOverShown = false;
-    wasCpuThinking = false;
-    simAccumulator = 0;
-    appMode = 'setup';
-
-    setupOverlay.setRejoinRoomCode(networkClient.getLastSeat()?.roomCode ?? null);
-    app.setupPreview.refreshMaps(app.mapChoice.selectedId);
-    app.setupPreview.refreshLibraryFor('setup');
-    if (app.mapChoice.selectedId !== null) {
-      app.setupPreview.loadCustom(app.mapChoice.selectedId);
-    } else {
-      app.mapChoice.clear();
-      app.setupPreview.build(setupOverlay.getPreviewParams());
-    }
-    hybridCamera.setSetupPreview(true);
-    setHiddenCustomFlags([]);
-    setupOverlay.show();
-  };
 
   // Authoritative Multiplayer WebSocket Client
   app.lobby = createOnlineLobby(app);
@@ -844,127 +221,24 @@ function bootstrap(): void {
       else if (kind === 'victory') sound.playVictorySound(id as VictorySoundId);
       else sound.playLoserSound(id as LoserSoundId);
     },
-    onPreviewChange: (params) => {
-      if (appMode !== 'setup') return;
-      app.setupPreview.build(params);
-    },
-    onStartMatch: (config) => {
-      returnToEditorAfterMatch = false;
-      setHiddenCustomFlags([]);
-      config.customNations = countryLibrary.customNationsFor(config.teams.flatMap((t) => t.nations));
-      // The config is the word on it: the quick Side View button strips the map picked in Custom
-      // Match, and the overlay only ever names a map that fits its mode.
-      const targetCustomId = config.customMapId ?? null;
-      if (targetCustomId !== null) {
-        if (!app.mapChoice.active || app.mapChoice.active.id !== targetCustomId) {
-          if (!app.setupPreview.loadCustom(targetCustomId)) {
-            return;
-          }
-        }
-        if (app.mapChoice.active) {
-          const checkSession = new EditorSession({
-            mapSize: config.mapSize,
-            biome: config.biome,
-            waterLevel: app.mapChoice.active.waterLevel ?? config.customWaterLevel,
-            spawns: app.mapChoice.active.spawns ?? [],
-            grid: app.mapChoice.active.grid,
-          });
-          if (!checkSession.hasPlayableDryLand(2)) {
-            enterEditorMode(targetCustomId, {
-              msg: 'Add dry terrain above water level before playing!',
-              isError: true,
-            });
-            return;
-          }
-
-          const customConfig = cloneMatchConfig(config);
-          customConfig.customMapId = app.mapChoice.active.id ?? targetCustomId;
-          customConfig.customMapName = app.mapChoice.active.name ?? config.customMapName;
-          customConfig.customWaterLevel = app.mapChoice.active.waterLevel ?? config.customWaterLevel;
-          customConfig.customSpawns = (app.mapChoice.active.spawns ?? []).map((pin) => ({ ...pin }));
-          if (
-            customConfig.gameMode === 'forts' &&
-            app.mapChoice.active.fortSlots &&
-            app.mapChoice.active.fortSlots.length > 0
-          ) {
-            customConfig.customFortSlots = cloneFortSlotDefs(app.mapChoice.active.fortSlots);
-          } else {
-            delete customConfig.customFortSlots;
-          }
-          startMatch(customConfig, app.mapChoice.active.grid.clone());
-          return;
-        }
-      }
-
-      app.mapChoice.clear();
-      app.editor.drop();
-      startMatch(config);
-    },
+    onPreviewChange: (params) => app.modes.previewSetup(params),
+    onStartMatch: (config) => app.modes.startFromSetup(config),
     onOpenEditor: () => {
       sound.unlock();
-      enterEditorMode(app.mapChoice.selectedId);
+      app.modes.toEditor(app.mapChoice.selectedId);
     },
     onOpenMultiplayer: () => {
       sound.unlock();
-      openLobbyMode();
+      app.modes.toLobby();
     },
     onRejoinRoom: () => app.lobby.rejoin(),
-    onSelectCustomMap: (mapId) => {
-      if (appMode !== 'setup') return;
-      if (mapId === null) {
-        app.mapChoice.selectedId = null;
-        app.mapChoice.clear();
-        app.setupPreview.build(setupOverlay.getPreviewParams());
-      } else {
-        app.setupPreview.loadCustom(mapId);
-      }
-    },
+    onSelectCustomMap: (mapId) => app.modes.selectSetupMap(mapId),
     onEditCustomMap: (mapId) => {
       sound.unlock();
-      enterEditorMode(mapId);
+      app.modes.toEditor(mapId);
     },
-    onDeleteCustomMap: async (mapId) => {
-      const sessionAtStart = app.editor.session;
-      const deleted = await mapLibrary.deleteMap(mapId);
-      if (!deleted.ok) {
-        setupOverlay.showCustomMapNotice(deleted.error, true);
-        return;
-      }
-      if (
-        appMode !== 'editor' &&
-        app.editor.session !== null &&
-        app.editor.session === sessionAtStart &&
-        app.editor.session.mapId === mapId
-      ) {
-        app.editor.drop();
-      }
-      const wasSelected = app.mapChoice.selectedId === mapId;
-      if (wasSelected) app.mapChoice.selectedId = null;
-      if (appMode !== 'setup') return;
-      if (wasSelected) {
-        app.mapChoice.clear();
-        app.setupPreview.refreshMaps(null);
-        app.setupPreview.build(setupOverlay.getPreviewParams());
-      } else {
-        app.setupPreview.refreshMaps(app.mapChoice.selectedId);
-      }
-    },
-    onImportCustomMapFile: async (rawJson) => {
-      const imported = await mapLibrary.importMapJson(rawJson);
-      if (!imported.ok) {
-        setupOverlay.showCustomMapNotice(imported.error, true);
-        return;
-      }
-      const fits = mapFitsMode(imported.meta, setupOverlay.getPreviewParams().gameMode);
-      if (appMode === 'setup') {
-        app.setupPreview.refreshMaps(fits ? imported.meta.id : app.mapChoice.selectedId);
-        if (fits) app.setupPreview.loadCustom(imported.meta.id);
-      }
-      const where = imported.meta.view === 'side' ? 'Side View' : 'the 3D modes';
-      setupOverlay.showCustomMapNotice(
-        `Imported "${imported.meta.name}"!${fits ? '' : ` It is listed under ${where}.`}`,
-      );
-    },
+    onDeleteCustomMap: (mapId) => app.modes.deleteCustomMap(mapId),
+    onImportCustomMapFile: (rawJson) => app.modes.importCustomMapFile(rawJson),
   }));
 
   const lobbyOverlay = (app.lobbyOverlay = new LobbyOverlay(appRoot, app.lobby.callbacks));
@@ -976,15 +250,15 @@ function bootstrap(): void {
     onPhrase: (index) => app.lobby.sendPhrase(index),
     onSelectWeapon: (weaponId) => {
       sound.unlock();
-      if (!session || paused || endOverlay.isOpen() || !playerControls.isHumanTurn()) return;
-      if (session.selectWeapon(weaponId)) {
+      if (!app.modes.session || app.modes.paused || endOverlay.isOpen() || !playerControls.isHumanTurn()) return;
+      if (app.modes.session.selectWeapon(weaponId)) {
         app.placement.applyPostWeaponSelect(weaponId);
       }
     },
     onToggleCamera: () => {
       sound.unlock();
-      const view = session?.view ?? null;
-      if (!view || paused || endOverlay.isOpen()) return;
+      const view = app.modes.session?.view ?? null;
+      if (!view || app.modes.paused || endOverlay.isOpen()) return;
       if (app.placement.isTabletopForced(view)) {
         hybridCamera.setMode('tabletop');
         return;
@@ -993,8 +267,8 @@ function bootstrap(): void {
     },
     onToggleFps: () => {
       sound.unlock();
-      const view = session?.view ?? null;
-      if (!view || paused || endOverlay.isOpen()) return;
+      const view = app.modes.session?.view ?? null;
+      if (!view || app.modes.paused || endOverlay.isOpen()) return;
       if (app.placement.isTabletopForced(view)) {
         hybridCamera.setMode('tabletop');
         return;
@@ -1008,9 +282,9 @@ function bootstrap(): void {
     onSkipTurn: playerControls.skipOwnTurn,
     onOpenPause: () => {
       sound.unlock();
-      openPauseMenu();
+      app.modes.pause();
     },
-    onBackToEditor: () => enterEditorMode(),
+    onBackToEditor: () => app.modes.toEditor(),
     onToggleMute: () => {
       sound.unlock();
       sound.setMuted(!sound.isMuted());
@@ -1018,36 +292,36 @@ function bootstrap(): void {
     },
     onDetachJetpack: () => {
       sound.unlock();
-      const view = session?.view ?? null;
-      if (!session || !view || !playerControls.isHumanActing()) return;
+      const view = app.modes.session?.view ?? null;
+      if (!app.modes.session || !view || !playerControls.isHumanActing()) return;
       if (view.activeTool?.kind === 'jetpack') {
-        session.detachJetpack();
+        app.modes.session.detachJetpack();
         playerControls.holdFireUntilRelease();
       }
     },
     onDetachPogo: () => {
       sound.unlock();
-      const view = session?.view ?? null;
-      if (!session || !view || !playerControls.isHumanActing()) return;
+      const view = app.modes.session?.view ?? null;
+      if (!app.modes.session || !view || !playerControls.isHumanActing()) return;
       if (view.activeTool?.kind === 'pogo') {
-        session.detachPogo();
+        app.modes.session.detachPogo();
         playerControls.holdFireUntilRelease();
       }
     },
     onDetachParachute: () => {
       sound.unlock();
-      const view = session?.view ?? null;
-      if (!session || !view || !playerControls.isHumanActing()) return;
+      const view = app.modes.session?.view ?? null;
+      if (!app.modes.session || !view || !playerControls.isHumanActing()) return;
       if (view.activeTool?.kind === 'parachute') {
-        session.detachParachute();
+        app.modes.session.detachParachute();
         playerControls.holdFireUntilRelease();
       }
     },
     onFortSelectBuild: (kind) => {
       sound.unlock();
-      const view = session?.view ?? null;
+      const view = app.modes.session?.view ?? null;
       if (
-        !session ||
+        !app.modes.session ||
         !view ||
         !playerControls.isHumanActing() ||
         !view.forts ||
@@ -1062,9 +336,9 @@ function bootstrap(): void {
     },
     onFortSelectUpgrade: () => {
       sound.unlock();
-      const view = session?.view ?? null;
+      const view = app.modes.session?.view ?? null;
       if (
-        !session ||
+        !app.modes.session ||
         !view ||
         !playerControls.isHumanActing() ||
         !view.forts ||
@@ -1079,9 +353,9 @@ function bootstrap(): void {
     },
     onFortSelectRepair: () => {
       sound.unlock();
-      const view = session?.view ?? null;
+      const view = app.modes.session?.view ?? null;
       if (
-        !session ||
+        !app.modes.session ||
         !view ||
         !playerControls.isHumanActing() ||
         !view.forts ||
@@ -1107,39 +381,12 @@ function bootstrap(): void {
   }));
 
   const endOverlay = (app.endOverlay = new EndOverlay(appRoot, {
-    onResume: () => resumeMatch(),
-    onRestartSameSeed: () => restartSameSeed(),
-    onNewIsland: () => startNewRandomIsland(),
+    onResume: () => app.modes.resume(),
+    onRestartSameSeed: () => app.modes.restart(),
+    onNewIsland: () => app.modes.newIsland(),
     onReturnToLobby: () => app.lobby.rematch(),
-    onBackToSetup: () => {
-      if (session?.mode === 'online') {
-        app.lobby.leaveMatchRoom();
-      } else if (returnToEditorAfterMatch && app.editor.session !== null) {
-        returnToEditorAfterMatch = false;
-        enterEditorMode();
-        return;
-      }
-      returnToSetup();
-    },
-    onEditMap: () => {
-      returnToEditorAfterMatch = false;
-      if (app.editor.session !== null) {
-        enterEditorMode();
-      } else if (lastMatchConfig?.customMapId) {
-        enterEditorMode(lastMatchConfig.customMapId);
-      } else if (app.mapChoice.active && lastMatchConfig) {
-        app.editor.adopt(new EditorSession({
-          name: lastMatchConfig.customMapName ?? 'Custom Map',
-          mapSize: lastMatchConfig.mapSize,
-          biome: lastMatchConfig.biome,
-          waterLevel: lastMatchConfig.customWaterLevel,
-          spawns: lastMatchConfig.customSpawns,
-          fortSlots: app.mapChoice.active.fortSlots ? cloneFortSlotDefs(app.mapChoice.active.fortSlots) : undefined,
-          grid: app.mapChoice.active.grid.clone(),
-        }));
-        enterEditorMode();
-      }
-    },
+    onBackToSetup: () => app.modes.leaveFromEnd(),
+    onEditMap: () => app.modes.editMap(),
     onVolumeChange: (v) => {
       sound.unlock();
       sound.setVolume(v);
@@ -1169,7 +416,7 @@ function bootstrap(): void {
     if (playerControls.isPointerLocked()) {
       playerControls.noteLocked();
       // The lock arrives late: free look may have been switched off again meanwhile
-      if (appMode !== 'editor' && !hybridCamera.freeLook) playerControls.exitPointerLockSafe();
+      if (app.modes.mode !== 'editor' && !hybridCamera.freeLook) playerControls.exitPointerLockSafe();
     } else {
       playerControls.setFreeLook(false); // Esc, or the window lost focus
       app.editor.pointerLockLost();
@@ -1186,7 +433,7 @@ function bootstrap(): void {
 
   diorama.canvas.addEventListener('pointerleave', () => {
     app.pointer.over = false;
-    if (appMode === 'editor') app.editor.pointerLeave();
+    if (app.modes.mode === 'editor') app.editor.pointerLeave();
   });
 
   diorama.canvas.addEventListener('pointerdown', (e) => {
@@ -1194,13 +441,13 @@ function bootstrap(): void {
     app.pointer.over = true;
     app.pointer.at = { x: e.clientX, y: e.clientY };
 
-    if (appMode === 'editor' && app.editor.session) {
+    if (app.modes.mode === 'editor' && app.editor.session) {
       app.editor.pointerDown(e);
       return;
     }
 
-    const view = session?.view ?? null;
-    if (!session || !view || paused || endOverlay.isOpen()) return;
+    const view = app.modes.session?.view ?? null;
+    if (!app.modes.session || !view || app.modes.paused || endOverlay.isOpen()) return;
 
     // Right-click while charging cancels charge safely
     if (e.button === 2 && view.isCharging && playerControls.isHumanControlling()) {
@@ -1229,15 +476,15 @@ function bootstrap(): void {
   window.addEventListener('pointermove', (e) => {
     app.pointer.at = { x: e.clientX, y: e.clientY };
     playerControls.resumePointing();
-    if (appMode !== 'editor') app.pointer.over = e.target === diorama.canvas;
+    if (app.modes.mode !== 'editor') app.pointer.over = e.target === diorama.canvas;
 
-    if (appMode === 'editor' && app.editor.session) {
+    if (app.modes.mode === 'editor' && app.editor.session) {
       app.editor.pointerMove(e);
       return;
     }
 
-    const view = session?.view ?? null;
-    if (!session || !view || paused || endOverlay.isOpen()) return;
+    const view = app.modes.session?.view ?? null;
+    if (!app.modes.session || !view || app.modes.paused || endOverlay.isOpen()) return;
 
     if (hybridCamera.freeLook) {
       const { dx, dy } = playerControls.lookDelta(e);
@@ -1288,7 +535,7 @@ function bootstrap(): void {
   });
 
   window.addEventListener('pointerup', (e) => {
-    if (appMode === 'editor' && app.editor.session) {
+    if (app.modes.mode === 'editor' && app.editor.session) {
       app.editor.pointerUp(e);
       return;
     }
@@ -1312,7 +559,7 @@ function bootstrap(): void {
   });
 
   window.addEventListener('pointercancel', () => {
-    if (appMode === 'editor') app.editor.pointerCancel();
+    if (app.modes.mode === 'editor') app.editor.pointerCancel();
     app.drag.active = false;
     app.drag.pointerId = -1;
     app.drag.button = -1;
@@ -1322,8 +569,8 @@ function bootstrap(): void {
     'wheel',
     (e) => {
       const canZoomMatch =
-        appMode === 'match' && session !== null && !paused && !endOverlay.isOpen();
-      const canZoomEditor = appMode === 'editor' && app.editor.session !== null;
+        app.modes.mode === 'match' && app.modes.session !== null && !app.modes.paused && !endOverlay.isOpen();
+      const canZoomEditor = app.modes.mode === 'editor' && app.editor.session !== null;
       if (!canZoomMatch && !canZoomEditor) return;
       e.preventDefault();
 
@@ -1347,12 +594,12 @@ function bootstrap(): void {
     // Never hijack or preventDefault keys while typing in <input>/<select>/<textarea>
     if (isEditableElementFocused(e.target)) {
       if (e.code === 'Escape' && !e.repeat) {
-        if (session && endOverlay.isPauseOpen()) {
+        if (app.modes.session && endOverlay.isPauseOpen()) {
           if (document.activeElement instanceof HTMLElement) {
             document.activeElement.blur();
           }
-          resumeMatch();
-        } else if (appMode === 'editor' && document.activeElement instanceof HTMLElement) {
+          app.modes.resume();
+        } else if (app.modes.mode === 'editor' && document.activeElement instanceof HTMLElement) {
           document.activeElement.blur();
         }
       }
@@ -1360,13 +607,13 @@ function bootstrap(): void {
     }
 
     // Level Editor hotkeys & camera movement keys
-    if (appMode === 'editor' && app.editor.session) {
+    if (app.modes.mode === 'editor' && app.editor.session) {
       app.editor.keyDown(e);
       return;
     }
 
-    const view = session?.view ?? null;
-    if (!session || !view) {
+    const view = app.modes.session?.view ?? null;
+    if (!app.modes.session || !view) {
       return;
     }
 
@@ -1389,19 +636,19 @@ function bootstrap(): void {
       } else if (view.isCharging && playerControls.isHumanControlling()) {
         playerControls.cancelCharge();
       } else if (endOverlay.isPauseOpen()) {
-        resumeMatch();
+        app.modes.resume();
       } else if (!endOverlay.isOpen() && view.phase !== 'MATCH_OVER') {
-        openPauseMenu();
+        app.modes.pause();
       }
       return;
     }
 
-    if (e.code === 'KeyM' && !e.repeat && !e.metaKey && !e.ctrlKey && inTestMatch()) {
-      enterEditorMode();
+    if (e.code === 'KeyM' && !e.repeat && !e.metaKey && !e.ctrlKey && app.modes.inTestMatch()) {
+      app.modes.toEditor();
       return;
     }
 
-    if (paused || endOverlay.isOpen() || view.phase === 'MATCH_OVER') {
+    if (app.modes.paused || endOverlay.isOpen() || view.phase === 'MATCH_OVER') {
       return;
     }
 
@@ -1421,21 +668,21 @@ function bootstrap(): void {
   /** What the game controller's buttons mean right now, and whether the touch buttons show. */
   const padMode = (): PadMode | null => {
     // no editing by controller, but its buttons can be reached, so it is possible to get out
-    if (appMode === 'editor') return 'menu';
-    const view = session?.view ?? null;
-    if (appMode !== 'match' || !view || paused || endOverlay.isOpen() || view.phase === 'MATCH_OVER') return 'menu';
+    if (app.modes.mode === 'editor') return 'menu';
+    const view = app.modes.session?.view ?? null;
+    if (app.modes.mode !== 'match' || !view || app.modes.paused || endOverlay.isOpen() || view.phase === 'MATCH_OVER') return 'menu';
     if (matchHud.isArsenalDrawerOpen()) return 'menu';
     return playerControls.isAwaitingPick() || app.placement.fort !== null ? 'pick' : 'play';
   };
   const pollGamepad = connectGamepad(
     diorama.canvas,
     padMode,
-    () => Boolean(session?.view.isCharging) && playerControls.isHumanControlling(),
+    () => Boolean(app.modes.session?.view.isCharging) && playerControls.isHumanControlling(),
     () => {
-      const view = session?.view;
-      if (!session || !view || !playerControls.isHumanActing() || view.activeTool !== null || !view.homingTarget) return false;
+      const view = app.modes.session?.view;
+      if (!app.modes.session || !view || !playerControls.isHumanActing() || view.activeTool !== null || !view.homingTarget) return false;
       if (view.selectedWeapon !== 'homing' && view.selectedWeapon !== 'falcon') return false;
-      session.clearHomingTarget();
+      app.modes.session.clearHomingTarget();
       return true;
     },
     playerControls.skipOwnTurn,
@@ -1445,7 +692,7 @@ function bootstrap(): void {
   const touchControls = new TouchControls(appRoot, {
     key: (type, code) => window.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true })),
     cancelShot: () => {
-      if (!session?.view.isCharging || !playerControls.isHumanControlling()) return false;
+      if (!app.modes.session?.view.isCharging || !playerControls.isHumanControlling()) return false;
       playerControls.cancelCharge();
       return true;
     },
@@ -1482,89 +729,15 @@ function bootstrap(): void {
     const controls = padMode();
     touchControls.show(touching && (controls === 'play' || controls === 'pick'));
 
-    const activeSession = session;
+    const activeSession = app.modes.session;
     const view = activeSession?.view ?? null;
 
     if (activeSession !== null && view !== null) {
-      if (activeSession.mode === 'local') {
-        const simRunning = !paused && !endOverlay.isOpen() && view.phase !== 'MATCH_OVER';
-
-        if (simRunning) {
-          // Fast-forward takes more of the same fixed steps, so a CPU turn plays out identically.
-          const speed = fastForwardFactor(view, playerControls.held.has('Space'));
-          simAccumulator = Math.min(simAccumulator + frameDt * speed, MAX_ACCUMULATOR * speed);
-
-          while (simAccumulator >= FIXED_DT) {
-            simAccumulator -= FIXED_DT;
-
-            const controlling =
-              view.isLocalPlayerControllingTurn() &&
-              (view.phase === 'ACTING' || view.phase === 'RETREAT');
-            const humanInput = controlling ? playerControls.buildInput(activeSession, FIXED_DT) : null;
-            if (!controlling) playerControls.drop(view);
-
-            renderInterp.capture(view);
-            const events = activeSession.step(FIXED_DT, humanInput);
-
-            const nowThinking = activeSession.isCpuThinking?.() ?? false;
-            if (nowThinking && !wasCpuThinking && view.activeUnitId) {
-              const activeTeam = view.teams[view.activeTeamIndex];
-              const activeCpuUnit = view.getActiveUnit();
-              const viewer = view.getViewerTeamIndex();
-              if (
-                activeTeam &&
-                activeCpuUnit &&
-                view.fog.isUnitVisibleToTeam(viewer, activeCpuUnit)
-              ) {
-                speechBubbles.push(view.activeUnitId, '...', activeTeam.color);
-              }
-            }
-            wasCpuThinking = nowThinking;
-
-            app.matchScene.handleEvents(events);
-
-            if (activeSession.view.phase === 'MATCH_OVER') {
-              break;
-            }
-            // A human's turn starts at normal speed, not with the rest of the fast frame.
-            if (speed > 1 && fastForwardFactor(view, true) === 1) {
-              simAccumulator %= FIXED_DT;
-              break;
-            }
-          }
-        }
-        // Draw between the last two sim steps so motion and aim stay smooth at any frame rate
-        renderInterp.apply(view, simAccumulator / FIXED_DT);
-      } else {
-        // Online mode: NEVER freeze interpolation or server event draining when Pause menu is open;
-        // only block local player gameplay inputs while paused or overlay is open.
-        const canControl = playerControls.isHumanControlling();
-        const humanInput = canControl ? playerControls.buildInput(activeSession, frameDt) : null;
-        if (!canControl) {
-          playerControls.dropOnlineHold();
-          playerControls.drop(view);
-        }
-        const events = activeSession.step(frameDt, humanInput);
-        app.matchScene.handleEvents(events);
-      }
-
+      app.modes.step(activeSession, view, frameDt);
       playerControls.perFrame(activeSession.view, frameDt);
-
-      app.matchScene.draw(view, frameDt, paused && activeSession.mode === 'local');
-
-      // Match over modal trigger
-      if (view.phase === 'MATCH_OVER' && !matchOverShown) {
-        matchOverShown = true;
-        sound.updateChargeHum(false, 0);
-        const isOnline = activeSession.mode === 'online';
-        newSkins = countForSkins();
-        endOverlay.showMatchOver(view, {
-          isOnline,
-          isHost: isOnline ? app.lobby.isHost() : false,
-          unlocked: newSkins,
-        });
-      }
-    } else if (appMode === 'editor' && app.editor.session !== null) {
+      app.matchScene.draw(view, frameDt, app.modes.paused && activeSession.mode === 'local');
+      app.modes.matchOver(view);
+    } else if (app.modes.mode === 'editor' && app.editor.session !== null) {
       drawEditorFrame(app, frameDt);
     } else {
       // Live 3D Setup Preview turntable

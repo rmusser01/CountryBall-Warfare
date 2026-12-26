@@ -384,13 +384,26 @@ function skid(unit: UnitState, n: Vec3, g: number, dt: number, mu: number): void
 const WATER_DRAG = 4;
 /** How fast a swimming ball takes up the keys' speed, or stops, per second. */
 const SWIM_BLEND = 8;
-/** From just under the surface it is 1.25 up to land level with the water. */
-const SWIM_STEP = 1.3;
+/** Water lifts a ball in diving gear over a step, and from the surface onto land one block above the water. */
+const WET_STEP = 1.3;
+const CLIMB_OUT_STEP = 2.3;
+
+/** How high a step a ball can take. */
+function stepHeight(unit: UnitState, waterLevel: number): number {
+  const deep = waterLevel - (unit.pos.y - UNIT_COLLISION_RADIUS);
+  if (deep <= 0 || !(wears(unit, 'water_shoes') || wears(unit, 'scuba'))) return STEP_UP_MAX_HEIGHT;
+  return deep < WET_STEP ? CLIMB_OUT_STEP : WET_STEP; // a swimmer floats 1.25 under the surface
+}
+
+/** Whether `pos` is over the board, which is as far as the sea goes. */
+function overBoard(grid: VoxelGrid, pos: Vec3): boolean {
+  return pos.x >= 0 && pos.x <= grid.sizeX && pos.z >= 0 && pos.z <= grid.sizeZ;
+}
 
 /**
  * One tick of a ball in scuba gear under water: no weight, the same speed every way, still when no key is
- * held. It stays below the surface unless a hit throws it out, and goes up a step of one block, so it
- * climbs ashore. Never `grounded`, so nothing on land (jumps, falls, grip) applies.
+ * held. It stays below the surface unless a hit throws it out, never leaves the board, and climbs ashore
+ * (`stepHeight`). Never `grounded`, so nothing on land (jumps, falls, grip) applies.
  */
 function swim(
   grid: VoxelGrid,
@@ -400,6 +413,7 @@ function swim(
   dt: number,
 ): { landedFallDist: number; fallDamage: number; drowned: boolean; jumped: boolean } {
   const { pos, vel } = unit;
+  if (!overBoard(grid, pos)) return { landedFallDist: 0, fallDamage: 0, drowned: true, jumped: false };
   const knocked = unit.moveState === 'knocked';
   const mag = Math.hypot(dir.x, dir.y, dir.z);
   const held = !knocked && mag > 0.01;
@@ -420,10 +434,10 @@ function swim(
     for (const axis of ['x', 'z'] as const) {
       const to = { x: pos.x, z: pos.z };
       to[axis] += vel[axis] * subDt;
-      if (held) to[axis] = clamp(to[axis], radius, (axis === 'x' ? grid.sizeX : grid.sizeZ) - radius); // not off the board
+      to[axis] = clamp(to[axis], radius, (axis === 'x' ? grid.sizeX : grid.sizeZ) - radius); // not off the board
       if (to[axis] === pos[axis]) continue;
       if (!overlapsSolid(grid, to.x, pos.y, to.z, radius)) pos[axis] = to[axis];
-      else if (!tryStepUp(grid, pos, to.x, to.z, radius, true, SWIM_STEP)) vel[axis] = 0;
+      else if (!tryStepUp(grid, pos, to.x, to.z, radius, true, stepHeight(unit, waterLevel))) vel[axis] = 0;
     }
     let y = pos.y + vel.y * subDt;
     if (!knocked && vel.y > 0) y = Math.max(pos.y, Math.min(y, surface));
@@ -565,13 +579,13 @@ export function stepUnitMovement(
       if (!overlapsSolid(grid, nextX, unit.pos.y, nextZ, radius)) {
         unit.pos.x = nextX;
         unit.pos.z = nextZ;
-      } else if (!tryStepUp(grid, unit.pos, nextX, nextZ, radius, canStepUp)) {
+      } else if (!tryStepUp(grid, unit.pos, nextX, nextZ, radius, canStepUp, stepHeight(unit, waterLevel))) {
         // Resolve X and Z independently (wall slide)
         if (dx !== 0) {
           const tryX = unit.pos.x + dx;
           if (!overlapsSolid(grid, tryX, unit.pos.y, unit.pos.z, radius)) {
             unit.pos.x = tryX;
-          } else if (!tryStepUp(grid, unit.pos, tryX, unit.pos.z, radius, canStepUp)) {
+          } else if (!tryStepUp(grid, unit.pos, tryX, unit.pos.z, radius, canStepUp, stepHeight(unit, waterLevel))) {
             unit.vel.x = 0;
             if (isWall(tryX, unit.pos.z)) walled += moveDir.x ** 2;
           }
@@ -580,7 +594,7 @@ export function stepUnitMovement(
           const tryZ = unit.pos.z + dz;
           if (!overlapsSolid(grid, unit.pos.x, unit.pos.y, tryZ, radius)) {
             unit.pos.z = tryZ;
-          } else if (!tryStepUp(grid, unit.pos, unit.pos.x, tryZ, radius, canStepUp)) {
+          } else if (!tryStepUp(grid, unit.pos, unit.pos.x, tryZ, radius, canStepUp, stepHeight(unit, waterLevel))) {
             unit.vel.z = 0;
             if (isWall(unit.pos.x, tryZ)) walled += moveDir.z ** 2;
           }
@@ -811,8 +825,10 @@ function canSkip(proj: ProjectileState): boolean {
 
 /** Blocks per second a Depth Charge sinks. */
 const SINK_SPEED = 4;
-/** How fast a shot that fell into the water loses its dive, per second. */
-const SEA_SHOT_BLEND = 3;
+/** How fast a thrown Depth Charge loses its speed in the water, per second. */
+const CHARGE_BLEND = 3;
+/** How fast a Torpedo levels out: at 45 degrees from a low shore it just reaches the bottom of a deep sea. */
+const TORPEDO_BLEND = 1.7;
 
 /**
  * A Torpedo or Depth Charge below the surface: no weight, no wind. The Depth Charge slows to a steady sink.
@@ -826,13 +842,13 @@ export function runUnderWater(
 ): void {
   const { vel } = proj;
   if (proj.weaponId === 'depth_charge') {
-    const keep = Math.exp(-SEA_SHOT_BLEND * dt);
+    const keep = Math.exp(-CHARGE_BLEND * dt);
     proj.vel = { x: vel.x * keep, y: -SINK_SPEED + (vel.y + SINK_SPEED) * keep, z: vel.z * keep };
     return;
   }
   const surfaced = vel.y > 0 && proj.pos.y + vel.y * dt > waterLevel - 0.4;
   if (proj.gravityScale === 0 && !surfaced) return;
-  const keep = surfaced ? 0 : Math.exp(-SEA_SHOT_BLEND * dt);
+  const keep = surfaced ? 0 : Math.exp(-TORPEDO_BLEND * dt);
   const run = TORPEDO_SPEED / Math.max(1e-6, Math.hypot(vel.x, vel.z));
   proj.vel = {
     x: vel.x * (run + (1 - run) * keep),
@@ -927,7 +943,7 @@ export function stepProjectile(
     const toWater = stepDy < 0 ? ((proj.pos.y - waterLevel) / -stepDy) * segLen : Infinity;
     const toHit = Math.min(unitHit?.distance ?? Infinity, voxelHit.hit ? voxelHit.distance : Infinity);
     // Land level with the sea is as far away as the water: it counts as land, whatever the rounding says.
-    if (toWater <= segLen && toWater < toHit - 1e-6 && canSkip(proj)) {
+    if (toWater <= segLen && toWater < toHit - 1e-6 && canSkip(proj) && overBoard(grid, proj.pos)) {
       proj.pos = { x: proj.pos.x + dir.x * toWater, y: waterLevel, z: proj.pos.z + dir.z * toWater };
       proj.vel.x *= SKIP_KEEPS_FORWARD;
       proj.vel.y *= -SKIP_KEEPS_BOUNCE;

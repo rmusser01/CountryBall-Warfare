@@ -5378,7 +5378,8 @@ export class CpuPlanner {
     for (let z = grid.strip ? grid.planeZ : 0.5; z < (grid.strip ? grid.planeZ + 1 : grid.sizeZ); z += 3) {
       for (let x = 0.5; x < grid.sizeX; x += 3) {
         const d = Math.hypot(x - active.pos.x, z - active.pos.z);
-        if (d > 0.01 && d < near && grid.getSurfaceY(x, z) + 1 >= engine.waterLevel) {
+        // land that goes down into the water, not a rock hanging over it
+        if (d > 0.01 && d < near && grid.getSurfaceY(x, z) + 1 >= engine.waterLevel && grid.isSolid(x, engine.waterLevel - 1, z)) {
           near = d;
           to = { x: (x - active.pos.x) / d, z: (z - active.pos.z) / d };
         }

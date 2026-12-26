@@ -243,6 +243,78 @@ describe('a turn under water', () => {
     expect([isSubmerged(u, WATER), u.pos.x < 88, u.pos.y]).toEqual([false, true, expect.closeTo(WATER + R, 1)]);
   });
 
+  it.each([['classic', 'scuba'], ['classic', 'water_shoes'], ['side', 'scuba'], ['side', 'water_shoes']] as const)(
+    'climbs out onto land one block above the water without a hop (%s, %s)', (gameMode, kind) => {
+      for (const land of [WATER + 1, WATER + 2]) {
+        const { engine, u } = diver({ gameMode });
+        for (let x = 0; x < 80; x++) for (let z = 0; z < (gameMode === 'side' ? 1 : 40); z++) for (let y = 1; y < 63; y++) engine.grid.set(x, y, z, y < (x < 62 ? land : 93 - x) ? ROCK : VoxelMaterial.AIR);
+        u.shoes = { kind, turns: 3 };
+        place(engine, u, { x: 65.5, y: 28 + R, z: 20.5 });
+        run(engine, seconds(3), { moveX: -1, reel: 1 });
+        expect([land, u.alive, u.pos.x < 61, isSubmerged(u, WATER)]).toEqual([land, true, land === WATER + 1, false]);
+      }
+    });
+
+  it('water shoes take a step under water from the edge of the one below', () => {
+    const { engine, u } = diver();
+    for (let x = 60; x < 80; x++) for (let z = 0; z < 40; z++) for (let y = 1; y < WATER; y++) engine.grid.set(x, y, z, y < (x < 65 ? 29 : x < 66 && z < 20 ? 28 : 27) ? ROCK : VoxelMaterial.AIR);
+    u.shoes = { kind: 'water_shoes', turns: 2 };
+    // against the high step, its side on the corner of the low one
+    place(engine, u, { x: 65.01 + R, y: 28.75, z: 20.5 });
+    run(engine, 10);
+    run(engine, seconds(2), { moveX: -1 });
+    expect(u.pos.x).toBeLessThan(64);
+  });
+
+  it.each(['classic', 'side'] as const)('is kept in the sea by the edge of the board when a blast throws it (%s)', (gameMode) => {
+    const { engine, u } = diver({ gameMode });
+    place(engine, u, { x: engine.grid.sizeX - 2, y: 26, z: 20.5 });
+    applyKnockback(u, { x: 40, y: 3, z: 0 });
+    run(engine, seconds(4));
+    expect([u.alive, u.settled]).toEqual([true, true]);
+    expect(u.pos.x).toBeLessThanOrEqual(engine.grid.sizeX - R);
+  });
+
+  it('does not save a ball that comes down past the edge, where there is no sea', () => {
+    const { engine, u } = diver();
+    place(engine, u, { x: engine.grid.sizeX + 3, y: WATER + 6, z: 20.5 });
+    u.grounded = u.settled = false;
+    run(engine, seconds(3));
+    expect(u.alive).toBe(false);
+  });
+
+  it('turns with the move keys after a rope flight that ends in the sea', () => {
+    const { engine, u } = diver();
+    const slab = (y: number, mat: VoxelMaterial) => { for (let x = 90; x < 102; x++) for (let z = 15; z < 27; z++) engine.grid.set(x, y, z, mat); };
+    slab(40, ROCK);
+    slab(54, ROCK);
+    place(engine, u, { x: 95.5, y: 41 + R, z: 20.5 });
+    u.yaw = u.aimYaw = 0;
+    u.aimPitch = 1.4;
+    use(engine, 'rope');
+    expect(engine.activeTool?.kind).toBe('rope');
+    slab(40, VoxelMaterial.AIR);
+    run(engine, 5);
+    run(engine, 1, { jump: true });
+    expect(engine.activeTool).toBeNull();
+    run(engine, seconds(3));
+    expect(isSubmerged(u, WATER)).toBe(true);
+    run(engine, seconds(1), { moveX: 1 });
+    expect(u.aimYaw).toBeCloseTo(Math.PI / 2, 1);
+  });
+
+  it('Ball Select onto a diver picks a weapon that works there, and keeps one that does', () => {
+    for (const [held, then] of [['bazooka', 'torpedo'], ['bat', 'bat']] as const) {
+      const engine = match({ ballSelect: true });
+      const next = engine.units.filter((o) => o.teamIndex === 0)[1];
+      next.shoes = { kind: 'scuba', turns: 3 };
+      place(engine, next, { x: 95.5, y: 25, z: 20.5 });
+      engine.selectWeapon(held);
+      expect(engine.cycleUnit()).toBe(true);
+      expect([engine.activeUnitId, engine.selectedWeapon]).toEqual([next.id, then]);
+    }
+  });
+
   it('Ball Select cannot leave a diver out of its turn', () => {
     const engine = match({ ballSelect: true });
     const u = engine.getActiveUnit()!;
@@ -254,6 +326,8 @@ describe('a turn under water', () => {
 
   it('a computer player that takes over a diver swims it ashore and plays on', () => {
     const { engine, u } = diver({}, 13);
+    // a rock in the air, nearer than the shore
+    for (let x = 100; x < 108; x++) for (let z = 16; z < 26; z++) for (let y = 38; y < 41; y++) engine.grid.set(x, y, z, ROCK);
     engine.teams[0].isCpu = true;
     const cpu = new CpuPlanner();
     cpu.resetForTurn(engine);
@@ -369,21 +443,35 @@ describe('the Torpedo', () => {
   });
 
   it.each(['classic', 'side'] as const)('fired from land it splashes, levels out and runs on, deeper after a steeper dive (%s)', (gameMode) => {
-    const depths = [0, -0.4, -0.75].map((pitch) => {
+    const depths = [0, -0.3, -0.6].map((pitch) => {
       const engine = cliff(2, pitch, { gameMode });
       use(engine, 'torpedo');
       const wet = () => engine.projectiles[0].pos.y < WATER;
-      const events = run(engine, seconds(2), {}, () => wet() && Math.abs(engine.projectiles[0].vel.y) < 0.5);
+      const events = run(engine, seconds(2), {}, () => wet() && Math.abs(engine.projectiles[0].vel.y) < 2);
       expect(count(events, 'SPLASH')).toBe(1);
       const { pos, vel } = engine.projectiles[0];
-      expect(Math.abs(vel.y)).toBeLessThan(0.5);
-      expect(Math.abs(vel.x - 20)).toBeLessThan(1);
+      expect(Math.abs(vel.y)).toBeLessThan(2);
+      expect(Math.abs(vel.x - 20)).toBeLessThan(3);
       return WATER - pos.y;
     });
     expect(depths[0]).toBeGreaterThan(3);
     expect(depths[1]).toBeGreaterThan(depths[0] + 1.2);
     expect(depths[2]).toBeGreaterThan(depths[1] + 1.2);
-    expect(depths[2]).toBeLessThan(13);
+    expect(depths[2]).toBeLessThan(15);
+  });
+
+  it('from a low shore reaches a ball on the bottom', () => {
+    const engine = cliff(1, -Math.PI / 4);
+    const u = engine.getActiveUnit()!;
+    // the shore goes down one block at a time from under its feet
+    for (let x = 82; x < 100; x++) for (let z = 0; z < 40; z++) for (let y = 1; y < WATER; y++) engine.grid.set(x, y, z, y < Math.max(BED, WATER - (x - 81)) ? ROCK : VoxelMaterial.AIR);
+    const foe = engine.units.find((o) => o.teamIndex === 1)!;
+    foe.shoes = { kind: 'scuba', turns: 3 };
+    place(engine, foe, { x: 115.5, y: BED + R, z: 20.5 });
+    use(engine, 'torpedo');
+    expect(boom(follow(engine).events)!.x).toBeGreaterThan(113);
+    run(engine, seconds(8), {}, () => engine.getActiveUnit() !== u);
+    expect(foe.hp).toBeLessThan(70);
   });
 
   it('hits a diver it runs into', () => {
@@ -527,8 +615,7 @@ describe('computer players against divers', () => {
     expect(u.hp).toBe(100);
     return { fired, hurt: enemies.reduce((sum, o) => sum + 100 - o.hp, 0), engine };
   }
-  // a Torpedo from a low 3D shore gets no deeper than about 10: AIM_PITCH_MIN is 45 degrees down
-  const spots = (weapon: WeaponId) => (weapon === 'torpedo' ? [[96, 8], [104, 4], [100, 7], [98, 6]] : [[96, 8], [104, 4], [100, 12], [90, 10]]).map(([x, deep]) => [
+  const spots = (weapon: WeaponId) => (weapon === 'torpedo' ? [[96, 8], [104, 4], [106, 13], [98, 6]] : [[96, 8], [104, 4], [100, 12], [90, 10]]).map(([x, deep]) => [
     { x, y: WATER - deep, z: 20.5 }, { x: x + 14, y: WATER - deep - 1, z: 26.5 },
   ]);
 

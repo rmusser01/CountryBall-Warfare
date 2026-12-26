@@ -1520,6 +1520,7 @@ export class MatchEngine implements MatchView {
       this.activeUnitId = next.id;
       this.turnActingUnitId = next.id;
       this.actingHp = effectiveHp(next);
+      if (this.weaponsBlocked()) this.selectTurnWeapon(this.selectedWeapon); // this ball is under water
       return true;
     }
     return false;
@@ -2332,7 +2333,7 @@ export class MatchEngine implements MatchView {
 
     this.updateUnitEyes(dt);
     this.updateFog(dt);
-    if (this.ropeFlight && this.activeTool?.kind !== 'rope' && this.getActiveUnit()?.grounded) this.ropeFlight = false;
+    if (this.ropeFlight && this.activeTool?.kind !== 'rope' && (this.getActiveUnit()?.grounded || this.isActiveUnderWater())) this.ropeFlight = false;
     this.prevFireHeld = input.fireHeld;
     this.prevJump = spaceHeld;
   }

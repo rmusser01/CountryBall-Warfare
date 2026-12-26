@@ -82,4 +82,8 @@ export type EngineCore = Pick<
   | 'lowGravityUsedThisTurn'
   | 'doubleDamageUsedThisTurn'
   | 'radarScan'
+  | 'resolvedCountryMap'
+  | 'countryOwnerMask'
+  | 'homeSpots'
+  | 'practiceWater'
 >;

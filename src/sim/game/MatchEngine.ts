@@ -12,8 +12,6 @@ import {
 } from '../voxel/FortMapGenerator';
 import { generateIsland } from '../voxel/IslandGenerator';
 import { createRng } from '../voxel/Prng';
-import { rangeSpots } from './Practice';
-import { findSpawnPoints, inlandSpotTiers, standingSpots } from '../voxel/SpawnValidator';
 import { GUN_LADDER, gunAmmo, scoreTurn } from './GunGame';
 import { generateStrip, resolveStripStyle } from '../voxel/StripGenerator';
 import { VoxelGrid } from '../voxel/VoxelGrid';
@@ -24,8 +22,8 @@ import { FortSystem } from './FortSystem';
 import { type Leap } from './Leap';
 import { HazardSystem, type HazardStepCallbacks } from './HazardSystem';
 import { isSubmerged } from '../physics/Shoes';
-import { ballNames, pickQuip, resolveNation } from './Roster';
-import { snapYawToPlane, STRIP_SEA_MARGIN } from '../voxel/StripPlane';
+import { pickQuip } from './Roster';
+import { snapYawToPlane } from '../voxel/StripPlane';
 import {
   AIM_PITCH_MAX,
   BLOWTORCH_PITCH_MAX,
@@ -36,10 +34,6 @@ import {
   seaOf,
   type StripStyleId,
   INITIAL_WATER_LEVEL,
-  scaleBallSize,
-  UNIT_COLLISION_RADIUS,
-  UNIT_MAX_HP,
-  UNIT_START_HP,
   DEATH_ANIM_SECONDS,
   VoxelMaterial,
   type ActiveToolState,
@@ -47,7 +41,6 @@ import {
   type ConstructibleFortKind,
   type CrateState,
   type CritterState,
-  type CustomSpawnPin,
   type DisasterState,
   type FireEmberState,
   type FortSlotDef,
@@ -69,7 +62,6 @@ import {
   type UnitState,
   type Vec3,
   type WeaponId,
-  fullHp,
 } from './Types';
 import { createFortsTeamAmmo, createInitialTeamAmmo, SKY_WEAPONS, WEAPON_ORDER, RETREAT_TIMING, ROPE_LATCHES, UNDERWATER_WEAPONS, WEAPONS } from './Weapons';
 import {
@@ -113,6 +105,13 @@ import {
   validateTeleportTarget,
 } from './engine/Strikes';
 import { deployParachute, endRope } from './engine/MoveTools';
+import {
+  isInsideKeepSpawnExclusion,
+  layOutRange,
+  restockPractice,
+  returnBeatenBalls,
+  spawnInitialUnits,
+} from './engine/Spawning';
 import { CHARGE_DURATION, CHARGE_REPORT_WINDOW_SECONDS, handleActingWeaponInput, stepActiveTool } from './engine/WeaponInput';
 import { clamp, wrapAngle, getAimDirection, distance3 } from '../core/math';
 export { getAimDirection };
@@ -132,7 +131,16 @@ const PARACHUTE_AUTO_DEPLOY_VY = -2.5;
 
 /**
  * Authoritative pure-TypeScript match simulation engine.
- * Drives the full turn state machine, all 26 weapons & tools, hazards, mines, crates, wind, and Sudden Death.
+ * This class holds the match state and its setup, the hazard, critter and disaster callbacks, the turn
+ * phases, falling sand, eyes, wind, gun game scoring, unit, weapon and aim choice, Forts actions, sudden
+ * death and the winner. The rest is in engine/:
+ * - Blasts: explosions and damage
+ * - Movement: walking, jumping, swimming and the rising water
+ * - Items: mines and crates
+ * - Projectiles: firing and flying shots
+ * - Guns, Melee, Strikes, DigTools, MoveTools: what each weapon or tool does
+ * - WeaponInput: the acting player's trigger and active tool
+ * - Spawning: where balls stand
  */
 export class MatchEngine implements MatchView {
   // A member marked `// engine/*` is public only so that src/sim/game/engine can use it: not for UI, net or AI.
@@ -140,7 +148,7 @@ export class MatchEngine implements MatchView {
   readonly config: MatchConfig;
   readonly fog: FogOfWar;
   readonly resolvedCountryMap: ResolvedCountryMap | null;
-  private readonly countryOwnerMask: Int8Array | null;
+  readonly countryOwnerMask: Int8Array | null; // engine/*
 
   phase: TurnPhase = 'TURN_INTRO';
   roundNumber = 1;
@@ -164,8 +172,8 @@ export class MatchEngine implements MatchView {
   selectedWeapon: WeaponId = 'bazooka';
   /** Each team's weapon when its last turn ended, so one team's pick never carries to another. */
   private readonly lastWeaponByTeam = new Map<number, WeaponId>();
-  private readonly homeSpots = new Map<string, Vec3>();
-  private practiceWater = 0;
+  readonly homeSpots = new Map<string, Vec3>(); // engine/*
+  practiceWater = 0; // engine/*
   /** Gun game is off in Forts and on the practice range. */
   readonly gunGame: boolean; // engine/*
   /** Gun game: who was standing as the turn began, to see whom the turn beat. */
@@ -437,7 +445,7 @@ export class MatchEngine implements MatchView {
           );
           anchorsByTeam.push(
             rawAnchors.filter(
-              (pt) => !this.isInsideKeepSpawnExclusion(Math.floor(pt.x), Math.floor(pt.z)),
+              (pt) => !isInsideKeepSpawnExclusion(this, Math.floor(pt.x), Math.floor(pt.z)),
             ),
           );
         }
@@ -559,9 +567,9 @@ export class MatchEngine implements MatchView {
       cratesCollected: 0,
     };
 
-    this.spawnInitialUnits(fortTeamSpawnAnchors, honorCustomSpawns);
+    spawnInitialUnits(this, fortTeamSpawnAnchors, honorCustomSpawns);
     if (this.gunGame) for (const u of this.units) this.homeSpots.set(u.id, { ...u.pos });
-    if (config.practice) this.layOutRange();
+    if (config.practice) layOutRange(this);
     this.practiceWater = this.waterLevel;
     this.fog = new FogOfWar(
       this.teams.length,
@@ -595,293 +603,6 @@ export class MatchEngine implements MatchView {
     return this.grid.strip ? { ...v, z: this.grid.planeZ } : v;
   }
 
-  private isInsideKeepSpawnExclusion(gx: number, gz: number): boolean {
-    if (!this.fortSystem) return false;
-    for (const s of this.fortSystem.getSnapshot().slots) {
-      if (!s.isKeep) continue;
-      if (Math.max(Math.abs(gx - s.x), Math.abs(gz - s.z)) < 8) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  private validateCustomSpawnPin(pin: CustomSpawnPin): Vec3 | null {
-    if (!Number.isFinite(pin.x) || !Number.isFinite(pin.y) || !Number.isFinite(pin.z)) {
-      return null;
-    }
-    const gx = Math.floor(pin.x);
-    const gy = Math.round(pin.y);
-    const gz = Math.floor(pin.z);
-
-    if (gx < 2 || gx > this.grid.sizeX - 3 || gz < 2 || gz > this.grid.sizeZ - 3) {
-      return null;
-    }
-    if (this.isInsideKeepSpawnExclusion(gx, gz)) {
-      return null;
-    }
-    if (gy < this.waterLevel + 0.5 || gy + 3 >= this.grid.sizeY) {
-      return null;
-    }
-    if (!this.grid.isSolid(gx, gy - 1, gz)) {
-      return null;
-    }
-    for (let dy = 0; dy < 3; dy++) {
-      if (this.grid.get(gx, gy + dy, gz) !== VoxelMaterial.AIR) {
-        return null;
-      }
-    }
-
-    return { x: gx + 0.5, y: gy, z: this.grid.strip ? this.grid.planeZ : gz + 0.5 };
-  }
-
-  private spawnInitialUnits(
-    fortTeamSpawnAnchors?: readonly Vec3[][],
-    honorCustomSpawns = true,
-  ): void {
-    const interleavedSlots: Array<{ teamIndex: number; nationId: string; slot: number }> = [];
-    let maxTeamSize = 0;
-    for (const tc of this.config.teams) {
-      if (tc.nations.length > maxTeamSize) maxTeamSize = tc.nations.length;
-    }
-
-    for (let slot = 0; slot < maxTeamSize; slot++) {
-      for (let teamIndex = 0; teamIndex < this.config.teams.length; teamIndex++) {
-        const nations = this.config.teams[teamIndex].nations;
-        if (slot < nations.length) {
-          interleavedSlots.push({ teamIndex, nationId: nations[slot], slot });
-        }
-      }
-    }
-
-    const totalUnits = interleavedSlots.length;
-    const assignedPoints: Array<Vec3 | null> = new Array(totalUnits).fill(null);
-    const assignedCustomPoints: Vec3[] = [];
-
-    const rawCustomSpawns = honorCustomSpawns ? this.config.customSpawns : undefined;
-    if (rawCustomSpawns && rawCustomSpawns.length > 0) {
-      const validPins: Array<{ pos: Vec3; teamIndex: number | null }> = [];
-      for (const pin of rawCustomSpawns) {
-        const pos = this.validateCustomSpawnPin(pin);
-        if (pos) {
-          validPins.push({ pos, teamIndex: pin.teamIndex });
-        }
-      }
-
-      const pinUsed = new Uint8Array(validPins.length);
-
-      // Assign team-matched pins first
-      for (let i = 0; i < totalUnits; i++) {
-        const teamIndex = interleavedSlots[i].teamIndex;
-        for (let p = 0; p < validPins.length; p++) {
-          if (pinUsed[p] === 0 && validPins[p].teamIndex === teamIndex) {
-            pinUsed[p] = 1;
-            assignedPoints[i] = validPins[p].pos;
-            assignedCustomPoints.push(validPins[p].pos);
-            break;
-          }
-        }
-      }
-
-      // Then assign Any-Team pins (teamIndex === null)
-      for (let i = 0; i < totalUnits; i++) {
-        if (assignedPoints[i] !== null) continue;
-        for (let p = 0; p < validPins.length; p++) {
-          if (pinUsed[p] === 0 && validPins[p].teamIndex === null) {
-            pinUsed[p] = 1;
-            assignedPoints[i] = validPins[p].pos;
-            assignedCustomPoints.push(validPins[p].pos);
-            break;
-          }
-        }
-      }
-    }
-
-    const minCustomSpacing = 4;
-    const occupiedPoints: Vec3[] = [...assignedCustomPoints];
-
-    if (fortTeamSpawnAnchors && fortTeamSpawnAnchors.length > 0) {
-      const anchorCursorByTeam = new Array(this.config.teams.length).fill(0);
-      for (let i = 0; i < totalUnits; i++) {
-        if (assignedPoints[i] !== null) continue;
-        const entry = interleavedSlots[i];
-        const anchors = fortTeamSpawnAnchors[entry.teamIndex];
-        if (!anchors) continue;
-
-        while (anchorCursorByTeam[entry.teamIndex] < anchors.length) {
-          const cand = anchors[anchorCursorByTeam[entry.teamIndex]++];
-          let tooClose = false;
-          for (const cp of occupiedPoints) {
-            if (Math.hypot(cand.x - cp.x, cand.z - cp.z) < 2.2) {
-              tooClose = true;
-              break;
-            }
-          }
-          if (!tooClose) {
-            const anchor = { ...cand };
-            assignedPoints[i] = anchor;
-            occupiedPoints.push(anchor);
-            break;
-          }
-        }
-      }
-    }
-
-    const useHomelandSpawns =
-      this.config.preset === 'country' &&
-      this.config.countryMap?.useTeamCountries === true &&
-      this.resolvedCountryMap?.layout === 'islands' &&
-      this.countryOwnerMask !== null &&
-      this.resolvedCountryMap.countries.length === this.teams.length;
-
-    if (useHomelandSpawns && this.countryOwnerMask !== null) {
-      for (let t = 0; t < this.teams.length; t++) {
-        const teamSlots: number[] = [];
-        for (let i = 0; i < totalUnits; i++) {
-          if (interleavedSlots[i].teamIndex === t && assignedPoints[i] === null) {
-            teamSlots.push(i);
-          }
-        }
-        if (teamSlots.length === 0) continue;
-
-        const requestCount =
-          assignedCustomPoints.length > 0 ? teamSlots.length + 8 : teamSlots.length;
-        const teamCandidates = findSpawnPoints(
-          this.grid,
-          requestCount,
-          this.waterLevel,
-          this.rng,
-          { ownerMask: this.countryOwnerMask, requiredOwner: t },
-          true,
-        );
-
-        let candIdx = 0;
-        for (const slotIdx of teamSlots) {
-          let picked: Vec3 | null = null;
-          while (candIdx < teamCandidates.length) {
-            const cand = teamCandidates[candIdx++];
-            let tooClose = false;
-            for (const cp of assignedCustomPoints) {
-              if (Math.hypot(cand.x - cp.x, cand.z - cp.z) < minCustomSpacing) {
-                tooClose = true;
-                break;
-              }
-            }
-            if (!tooClose) {
-              picked = cand;
-              break;
-            }
-          }
-          if (picked !== null) {
-            assignedPoints[slotIdx] = picked;
-            occupiedPoints.push(picked);
-          }
-        }
-      }
-    }
-
-    const hasUnassigned = assignedPoints.some((p) => p === null);
-    if (hasUnassigned) {
-      const requestCount = occupiedPoints.length > 0 ? totalUnits + 8 : totalUnits;
-      const autoCandidates = findSpawnPoints(this.grid, requestCount, this.waterLevel, this.rng, undefined, true);
-
-      let candidateIdx = 0;
-      for (let i = 0; i < totalUnits; i++) {
-        if (assignedPoints[i] !== null) continue;
-
-        let picked: Vec3 | null = null;
-        while (candidateIdx < autoCandidates.length) {
-          const cand = autoCandidates[candidateIdx++];
-          if (this.isInsideKeepSpawnExclusion(Math.floor(cand.x), Math.floor(cand.z))) {
-            continue;
-          }
-          let tooClose = false;
-          for (const cp of occupiedPoints) {
-            if (Math.hypot(cand.x - cp.x, cand.z - cp.z) < minCustomSpacing) {
-              tooClose = true;
-              break;
-            }
-          }
-          if (!tooClose) {
-            picked = cand;
-            break;
-          }
-        }
-
-        assignedPoints[i] = picked ?? this.fallbackSpawnPoint(i);
-      }
-    }
-
-    const centerX = this.grid.sizeX * 0.5;
-    const centerZ = this.grid.sizeZ * 0.5;
-    const namesByTeam = this.config.teams.map((team) => ballNames(team.nations, team.ballNames, this.config.customNations ?? {}));
-
-    for (let i = 0; i < totalUnits; i++) {
-      const entry = interleavedSlots[i];
-      const nation = resolveNation(entry.nationId, this.config.customNations ?? {});
-      const sp = assignedPoints[i] ?? this.fallbackSpawnPoint(i);
-      const skin = this.config.teams[entry.teamIndex]?.ballSkins?.[entry.slot];
-      const pos: Vec3 = {
-        x: sp.x,
-        y: sp.y + UNIT_COLLISION_RADIUS,
-        z: sp.z,
-      };
-      const facingYaw = Math.atan2(centerX - pos.x, centerZ - pos.z);
-
-      this.units.push({
-        id: `t${entry.teamIndex}_u${entry.slot}`,
-        teamIndex: entry.teamIndex,
-        nationId: nation.id,
-        ...(skin && skin !== 'classic' && { skin }),
-        name: namesByTeam[entry.teamIndex][entry.slot],
-        hp: this.config.startHp ?? UNIT_START_HP,
-        maxHp: Math.round(((this.config.startHp ?? UNIT_START_HP) * UNIT_MAX_HP) / UNIT_START_HP),
-        alive: true,
-        poisoned: false,
-        frozen: false,
-        pos,
-        vel: { x: 0, y: 0, z: 0 },
-        yaw: facingYaw,
-        aimYaw: facingYaw,
-        aimPitch: 0,
-        grounded: true,
-        settled: true,
-        sleepTimer: 0,
-        fallStartY: pos.y,
-        eyeState: 'idle',
-        hurtTimer: 0,
-        capsuleRadius: scaleBallSize(nation.capsuleRadius),
-        capsuleHeight: scaleBallSize(nation.capsuleHeight),
-      });
-    }
-  }
-
-  private fallbackSpawnPoint(index: number): Vec3 {
-    if (this.grid.strip) {
-      const lo = STRIP_SEA_MARGIN;
-      const hi = this.grid.sizeX - STRIP_SEA_MARGIN - 1;
-      const x = clamp(Math.floor(this.grid.sizeX * 0.5) + ((index % 9) - 4) * 4, lo, hi);
-      const sy = Math.max(Math.ceil(this.waterLevel + 2), this.grid.getSurfaceY(x, this.grid.planeZ));
-      return { x: x + 0.5, y: sy + 1, z: this.grid.planeZ };
-    }
-    const x = clamp(Math.floor(this.grid.sizeX * 0.5) + ((index % 5) - 2) * 4, 8, this.grid.sizeX - 9);
-    const z = clamp(Math.floor(this.grid.sizeZ * 0.5) + (Math.floor(index / 5) - 1) * 4, 8, this.grid.sizeZ - 9);
-    const sy = Math.max(Math.ceil(this.waterLevel + 2), this.grid.getSurfaceY(x, z));
-    return { x: x + 0.5, y: sy + 1, z: z + 0.5 };
-  }
-
-  /** Practice: stands you and the targets at their ranges and remembers where. */
-  private layOutRange(): void {
-    const spots = rangeSpots(this.grid, this.waterLevel);
-    this.units.forEach((u, i) => {
-      if (spots.length >= this.units.length) u.pos = { ...spots[i] };
-      this.homeSpots.set(u.id, { ...u.pos });
-    });
-    const me = this.units[0];
-    const target = this.units[2] ?? this.units[1];
-    if (me && target) me.yaw = me.aimYaw = Math.atan2(target.pos.x - me.pos.x, target.pos.z - me.pos.z);
-  }
-
   /** Practice only: `fraction` of the strongest wind, blowing toward `angle` (radians from +x). */
   setPracticeWind(fraction: number, angle: number): void {
     if (!this.config.practice) return;
@@ -893,55 +614,6 @@ export class MatchEngine implements MatchView {
       strength,
       angle: to,
     };
-  }
-
-  /** A beaten ball stands again, whole, at `pos`. */
-  private putBack(unit: UnitState, pos: Vec3): void {
-    Object.assign(unit, {
-      alive: true,
-      hp: fullHp(unit),
-      pendingDamage: 0,
-      poisoned: false,
-      frozen: false,
-      pos: { ...pos },
-      vel: { x: 0, y: 0, z: 0 },
-      grounded: false,
-      settled: false,
-      moveState: 'normal',
-      eyeState: 'normal',
-      shoes: undefined,
-      hurtTimer: 0,
-      fallStartY: pos.y,
-    });
-  }
-
-  /** Gun game: the team's beaten balls return, on dry ground well inland and as far from enemies as there is. */
-  private returnBeatenBalls(teamIndex: number): void {
-    const back = this.units.filter((u) => !u.alive && u.teamIndex === teamIndex);
-    if (back.length === 0) return;
-    const apart = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.z - b.z);
-    // one look over the map for the whole team: it is the slow part, on a server shared by every room
-    const tiers = inlandSpotTiers(this.grid, this.waterLevel);
-    for (const unit of back) {
-      const living = this.units.filter((u) => u.alive);
-      const enemies = living.filter((u) => u.teamIndex !== teamIndex);
-      const room = (s: Vec3) => Math.min(1e6, ...enemies.map((u) => apart(u.pos, s)));
-      let best: Vec3 | undefined;
-      // far enough apart that one blast takes one ball, else merely not on top of each other
-      for (const gap of [10, 3]) {
-        for (const tier of tiers) {
-          if (best) break;
-          let most = -1;
-          for (const s of tier) {
-            const far = room(s);
-            if (far <= most || !living.every((u) => apart(u.pos, s) > gap)) continue;
-            if (!this.mines.every((m) => apart(m.pos, s) > 5)) continue;
-            [best, most] = [s, far];
-          }
-        }
-      }
-      this.putBack(unit, best ?? tiers[tiers.length - 1][0] ?? this.homeSpots.get(unit.id)!);
-    }
   }
 
   /** Gun game: moves the team that just played up or down. True when that won it the match. */
@@ -961,32 +633,6 @@ export class MatchEngine implements MatchView {
     team.ammo[GUN_LADDER[step]] = Infinity;
     team.gunStep = step;
     return false;
-  }
-
-  /** Practice: everyone is made whole and whoever was beaten is put back on the range. */
-  private restockPractice(): void {
-    this.waterLevel = this.practiceWater; // drains whatever a nuke flooded
-    let spots: Vec3[] | undefined;
-    for (const unit of this.units) {
-      unit.hp = fullHp(unit);
-      unit.pendingDamage = 0;
-      unit.poisoned = false;
-      unit.frozen = false;
-      if (unit.alive) continue;
-      const home = this.homeSpots.get(unit.id)!;
-      // floorBelow, not the column's top: a rock overhead is not where it stood
-      const floor = this.grid.floorBelow(home.x, home.y, home.z);
-      let pos: Vec3 = { x: home.x, y: floor + 1, z: home.z };
-      if (floor + 1 <= this.waterLevel + 1) {
-        // its ground is gone: the nearest place nobody else is standing
-        const from = (s: Vec3) => Math.hypot(s.x - home.x, s.z - home.z);
-        spots ??= standingSpots(this.grid, this.waterLevel);
-        pos = spots
-          .filter((s) => this.units.every((u) => !u.alive || Math.hypot(u.pos.x - s.x, u.pos.z - s.z) > 3))
-          .sort((a, b) => from(a) - from(b))[0] ?? home;
-      }
-      this.putBack(unit, pos);
-    }
   }
 
   private rollWind(): void {
@@ -2202,7 +1848,7 @@ export class MatchEngine implements MatchView {
     }
 
     if (this.config.practice) {
-      this.restockPractice();
+      restockPractice(this);
       nextTeamIndex = 0;
     }
 
@@ -2268,7 +1914,7 @@ export class MatchEngine implements MatchView {
 
     this.turnCount++;
     this.rollWind();
-    if (this.gunGame) this.returnBeatenBalls(this.activeTeamIndex);
+    if (this.gunGame) returnBeatenBalls(this, this.activeTeamIndex);
     this.activeUnitId = this.pickNextAliveUnit(this.activeTeamIndex);
     const step = this.teams[this.activeTeamIndex]?.gunStep;
     const last = this.lastWeaponByTeam.get(this.activeTeamIndex) ?? 'bazooka';

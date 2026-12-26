@@ -3,18 +3,13 @@ import { ObjectLibrary } from './storage/ObjectLibrary';
 import { READY_MADE } from './sim/editor/ReadyMadeObjects';
 import type { MirrorKeep } from './sim/editor/MapMirror';
 import { lobbyPreviewKey, inferBoardSize } from './ui/lobbyPreview';
-import { KeyRamp, aimKeys, mapSideViewKeys, clickToPlane, sideTeleportTarget } from './ui/sideControls';
+import { clickToPlane, sideTeleportTarget } from './ui/sideControls';
 import { connectGamepad, type PadMode } from './ui/gamepad';
 import { TouchControls } from './ui/TouchControls';
 import { createTurnAlert } from './ui/turnAlert';
 import { fastForwardFactor } from './ui/fastForward';
-import { spendDirectionKeys } from './ui/spentKeys';
-import { JumpTaps, pointingDelta, reelInput, releaseSpentKeys, swimInput } from './ui/ropeKeys';
 import {
   dragAction,
-  edgePanInput,
-  isAwaitingTarget,
-  isFreeTargetCamera,
   isSuperStrikeWeapon,
   isTabletopForcedWeapon,
 } from './ui/targetPan';
@@ -52,8 +47,7 @@ import {
 import { isHillTool, type EditorToolId } from './sim/editor/VoxelBrush';
 import { BRIDGE_SHAPE_ORDER, validateBridgePlacement } from './sim/game/BridgeBuilder';
 import { FortSystem } from './sim/game/FortSystem';
-import { usesHeldJump } from './sim/game/Pogo';
-import { CHARGE_DURATION, MatchEngine } from './sim/game/MatchEngine';
+import { MatchEngine } from './sim/game/MatchEngine';
 import {
   fullHp,
   BALL_SCALE,
@@ -73,7 +67,6 @@ import {
   type MapSizeId,
   type MatchConfig,
   type MatchView,
-  type PlayerInput,
   type SimEvent,
   type TeamConfig,
   type LoserSoundId,
@@ -81,9 +74,7 @@ import {
   type VictorySoundId,
   type WeaponId,
 } from './sim/game/Types';
-import { GunLock } from './sim/game/GunLock';
-import { swims } from './sim/physics/Shoes';
-import { GUNS, isGun, QUICK_BAR_WEAPONS, WEAPONS } from './sim/game/Weapons';
+import { GUNS, WEAPONS } from './sim/game/Weapons';
 import { raycastUnits, raycastVoxels } from './sim/physics/VoxelRaycast';
 import { countryMapKey, resolveCountryMap } from './sim/voxel/CountryShapes';
 import { generateFortArena } from './sim/voxel/FortMapGenerator';
@@ -124,28 +115,34 @@ import { practiceConfig } from './sim/game/Practice';
 import { playedTeams, recordFinishedMatch } from './storage/SkinProgress';
 import { loadPracticeSeed, savePracticeSeed } from './storage/PracticeSeed';
 import { PracticePanel } from './ui/PracticePanel';
-import { MatchHud, SIEGE_TOAST_MS, type MatchHudNetStatus } from './ui/MatchHud';
-import { secondPress } from './ui/secondPress';
+import { MatchHud, type MatchHudNetStatus } from './ui/MatchHud';
 import { loadPhrasesMuted } from './ui/PhraseMenu';
 import { SetupOverlay, type PreviewParams } from './ui/SetupOverlay';
 import { RadarOverlay, visibleRadarScan } from './ui/RadarOverlay';
 import { SpeechBubbles } from './ui/SpeechBubbles';
 import { clamp, getAimDirection } from './sim/core/math';
-import { type App, Pointer, pointerNdc, pointerRay, raycaster } from './app/App';
+import {
+  type App,
+  type AppMode,
+  PLACEMENT_RAY_MAX_DIST,
+  type PlacementMode,
+  Pointer,
+  pointerNdc,
+  pointerRay,
+  raycaster,
+} from './app/App';
 import { MapChoice } from './app/MapChoice';
 import { NetBanner } from './app/NetBanner';
+import { createPlayerControls } from './app/PlayerControls';
 
 const MAX_FRAME_DT = 0.1;
 const MAX_ACCUMULATOR = FIXED_DT * 6;
 const PLACEMENT_CLICK_DRAG_PX = 6;
 /** A finger tapping wanders further than a mouse clicking. */
 const PLACEMENT_TAP_DRAG_PX = 14;
-const PLACEMENT_RAY_MAX_DIST = 420;
 const CREATIVE_BLOCK_REACH = 48;
 const CREATIVE_BRUSH_REACH = 72;
 const CREATIVE_REPEAT_INTERVAL = 0.16;
-const POINTER_LOCK_SETTLE_MS = 40;
-const POINTER_LOCK_MAX_DELTA = 120;
 const DOUBLE_TAP_W_MS = 280;
 const EDITOR_MIN_CAMERA_DIST = 14;
 const DEFAULT_MIN_CAMERA_DIST = 16;
@@ -280,27 +277,6 @@ const EDITOR_MATERIAL_NAMES: Record<number, string> = {
   [VoxelMaterial.STEEL]: 'Steel',
 };
 
-const KEY_AIM_YAW_SPEED = 1.65;
-const KEY_AIM_PITCH_SPEED = 1.25;
-const TORCH_TURN_SPEED = 2.4;
-const KEY_CAMERA_TURN_SPEED = 2.2;
-const KEY_CAMERA_TURN_EASE = 12;
-const ZOOM_EASE = 14;
-const HUSSAR_YAW_RATE = 2.4;
-const HUSSAR_PITCH_RATE = 1.9;
-const BEHIND_DRAG_YAW_SENSITIVITY = 0.0065;
-const BEHIND_DRAG_PITCH_SENSITIVITY = 0.0055;
-const FPS_DRAG_YAW_SENSITIVITY = 0.0045;
-const FPS_DRAG_PITCH_SENSITIVITY = 0.0040;
-
-const IDLE_INPUT: PlayerInput = {
-  moveX: 0,
-  moveZ: 0,
-  jump: false,
-  aimDeltaYaw: 0,
-  aimDeltaPitch: 0,
-  fireHeld: false,
-};
 
 const GAME_PREVENT_DEFAULT_CODES = new Set<string>([
   'Space',
@@ -312,15 +288,6 @@ const GAME_PREVENT_DEFAULT_CODES = new Set<string>([
   'Backspace',
 ]);
 
-type AppMode = 'setup' | 'lobby' | 'editor' | 'match';
-type PlacementMode =
-  | 'airstrike'
-  | 'napalm_strike'
-  | 'super_strike'
-  | 'homing'
-  | 'teleport'
-  | 'girder'
-  | null;
 
 interface PlacementRayHit {
   point: Vec3;
@@ -487,7 +454,6 @@ function bootstrap(): void {
   let editorFastFly = false;
   let wSprintActive = false;
   let lastWTapMs = 0;
-  let pointerLockedAtMs = 0;
   let creativeHoldButton: 0 | 2 | null = null;
   let creativeRepeatTimer = 0;
 
@@ -508,32 +474,23 @@ function bootstrap(): void {
   let suppressLobbyDisconnectNotice = false;
   let silentAutoRejoinInFlight = false;
 
+  // stand-ins until modes and placement get their own modules
+  app.modes = {
+    get mode() {
+      return appMode;
+    },
+    get session() {
+      return session;
+    },
+    get paused() {
+      return paused;
+    },
+  };
+  const playerControls = (app.controls = createPlayerControls(app));
+
   const unitVisuals = new Map<string, UnitVisual>();
   // Deaths handled this match (render-only): X eyes -> poof + grave drop -> thud + ghost
   const deathAnims = new Map<string, { t: number; drowned: boolean; poofed: boolean; pos: Vec3; viewer: number | null }>();
-
-  // Input controller state
-  const heldKeys = new Set<string>();
-  let pendingJump = false;
-  let pendingBackflip = false;
-  let pendingLongJump = false;
-  const jumpTaps = new JumpTaps();
-  const aimYawRamp = new KeyRamp();
-  const aimPitchRamp = new KeyRamp();
-  let cameraTurnSpeed = 0; // Q/E, eased
-  let zoomLeft = 0; // wheel movement still to be eased in
-  // I/J/K/L stop the rope following the mouse until it moves again
-  let pointingPaused = false;
-  const gunLock = new GunLock();
-  let fireReleaseSuppressed = false;
-  // Keys still down when our blowtorch stopped or rope let go; inert until released (see spendDirectionKeys)
-  const spentKeys = new Set<string>();
-  let prevOwnTool: string | null = null;
-  // Online hold timing for `releaseCharge` (see buildHumanInput)
-  let onlineHoldStartMs: number | null = null;
-  let onlineHoldKey = '';
-  let pendingAimDeltaYaw = 0;
-  let pendingAimDeltaPitch = 0;
 
   let airstrikeSweepYaw = 0;
   let bridgeYaw = 0;
@@ -565,148 +522,6 @@ function bootstrap(): void {
   const renderInterp = (app.renderInterp = new RenderInterpolator());
   let elapsedTime = 0;
   let lastFrameMs = performance.now();
-
-  // Helper predicates
-  const isHumanTurn = (): boolean => {
-    const view = session?.view ?? null;
-    return view !== null && view.isLocalPlayerControllingTurn();
-  };
-
-  /** The HUD's Skip turn / End turn button, and the gamepad's held Back. */
-  const skipOwnTurn = (): void => {
-    sound.unlock();
-    if (!session || paused || endOverlay.isOpen() || !isHumanTurn()) return;
-    session.skipTurn();
-  };
-  const skipAsked = secondPress(SIEGE_TOAST_MS);
-
-  const isHumanActing = (): boolean => {
-    const view = session?.view ?? null;
-    return (
-      view !== null &&
-      !paused &&
-      !endOverlay.isOpen() &&
-      view.phase === 'ACTING' &&
-      view.isLocalPlayerControllingTurn()
-    );
-  };
-
-  /** The local human's weapon needs a click on a target before it can be used, in any view. */
-  const isTargetNeeded = (): boolean => {
-    const view = session?.view ?? null;
-    return (
-      view !== null &&
-      isHumanActing() &&
-      view.activeTool === null &&
-      isAwaitingTarget(view.selectedWeapon, view.homingTarget)
-    );
-  };
-
-  /** Waiting for a target in a view that can slide: the camera roams free, the ball stays put. */
-  const isAwaitingPick = (): boolean => isTargetNeeded() && isFreeTargetCamera(hybridCamera.mode);
-
-  /** Behind-the-ball and first-person cameras cannot slide, so there the arrows keep aiming. */
-  const arrowsAim = (): boolean => hybridCamera.mode === 'behind' || hybridCamera.mode === 'fps';
-
-  /**
-   * Free look hides the pointer, so never while something on screen needs clicking (picking a target included).
-   * Nor while firing from a view that rides the aim, so you see where the shot goes.
-   */
-  const canFreeLook = (): boolean => {
-    const view = session?.view ?? null;
-    return (
-      appMode === 'match' &&
-      view !== null &&
-      view.phase !== 'MATCH_OVER' &&
-      hybridCamera.mode !== 'side' &&
-      !hybridCamera.isChasing &&
-      !paused &&
-      !endOverlay.isOpen() &&
-      !matchHud.isArsenalDrawerOpen() &&
-      !matchHud.isFortBuildTrayOpen() &&
-      fortPlacement === null &&
-      !isTargetNeeded() &&
-      !(arrowsAim() && heldKeys.has('KeyF') && isHumanControlling())
-    );
-  };
-
-  const setFreeLook = (on: boolean): void => {
-    if (on === hybridCamera.freeLook || (on && !canFreeLook())) return;
-    hybridCamera.freeLook = on;
-    app.drag.active = false;
-    // where the pointer was says nothing now: no rope aiming or edge scrolling until it moves again
-    app.pointer.over = false;
-    if (on) requestPointerLockSafe();
-    else exitPointerLockSafe();
-  };
-
-  /** The local player's ball is on the rope, standing or swinging. */
-  const isHanging = (view: MatchView): boolean =>
-    view.activeTool?.kind === 'rope' && view.isLocalPlayerControllingTurn();
-
-  /** The local player's ball is under water in scuba gear. */
-  const isSwimming = (view: MatchView): boolean => {
-    const unit = view.getActiveUnit();
-    return Boolean(unit?.alive && swims(unit, view.waterLevel) && view.isLocalPlayerControllingTurn());
-  };
-
-  /** Arrows look around the map, on any turn. While a target is being picked, buildHumanInput pans. */
-  const lookWithArrows = (dt: number): void => {
-    if (paused || endOverlay.isOpen() || matchHud.isArsenalDrawerOpen() || arrowsAim()) return;
-    if (isAwaitingPick()) return;
-    if (session && isHanging(session.view)) return; // up/down climb
-    const has = (c: string): number => (heldKeys.has(c) ? 1 : 0);
-    const forward = has('ArrowUp') - has('ArrowDown');
-    const right = has('ArrowRight') - has('ArrowLeft');
-    if (forward !== 0 || right !== 0) hybridCamera.panByInput(forward, right, dt);
-  };
-
-  /** The view rides the aim and the ball is ours to aim, so Q/E turn both (free look turns the view alone). */
-  const turnAims = (): boolean =>
-    arrowsAim() &&
-    !hybridCamera.freeLook &&
-    isHumanControlling() &&
-    session?.view.activeTool?.kind !== 'critter_control';
-
-  /** Q/E turn the camera, on any turn, except while they climb the rope. */
-  const turnWithKeys = (dt: number): void => {
-    const climbing = session !== null && isHanging(session.view);
-    if (paused || endOverlay.isOpen() || matchHud.isArsenalDrawerOpen() || climbing || turnAims()) {
-      cameraTurnSpeed = 0;
-      return;
-    }
-    const dir = (heldKeys.has('KeyQ') ? 1 : 0) - (heldKeys.has('KeyE') ? 1 : 0);
-    cameraTurnSpeed += (dir * KEY_CAMERA_TURN_SPEED - cameraTurnSpeed) * (1 - Math.exp(-KEY_CAMERA_TURN_EASE * dt));
-    if (dir === 0 && Math.abs(cameraTurnSpeed) < 0.02) cameraTurnSpeed = 0;
-    if (cameraTurnSpeed !== 0) hybridCamera.turn(cameraTurnSpeed * dt);
-  };
-
-  /** The mouse wheel zooms over a few frames instead of jumping. */
-  const easeZoom = (dt: number): void => {
-    if (zoomLeft === 0) return;
-    const step = Math.abs(zoomLeft) < 0.05 ? zoomLeft : zoomLeft * (1 - Math.exp(-ZOOM_EASE * dt));
-    zoomLeft -= step;
-    hybridCamera.zoom(step);
-  };
-
-  const isHumanControlling = (): boolean => {
-    const view = session?.view ?? null;
-    return (
-      view !== null &&
-      !paused &&
-      !endOverlay.isOpen() &&
-      (view.phase === 'ACTING' || view.phase === 'RETREAT') &&
-      view.isLocalPlayerControllingTurn()
-    );
-  };
-
-  const isShotgunMidBurst = (view: MatchView): boolean => {
-    return (
-      view.phase === 'ACTING' &&
-      view.selectedWeapon === 'shotgun' &&
-      view.shotgunShotsLeft < WEAPONS.shotgun.shotsPerTurn
-    );
-  };
 
   const isTabletopForced = (view: MatchView): boolean => {
     return (
@@ -743,7 +558,7 @@ function bootstrap(): void {
   const getPlacementMode = (): PlacementMode => {
     if (fortPlacement !== null) return null;
     const view = session?.view ?? null;
-    if (!isHumanActing() || !view || view.activeTool !== null) return null;
+    if (!playerControls.isHumanActing() || !view || view.activeTool !== null) return null;
     if (view.selectedWeapon === 'airstrike') return 'airstrike';
     if (view.selectedWeapon === 'napalm_strike') return 'napalm_strike';
     if (isSuperStrikeWeapon(view.selectedWeapon)) return 'super_strike';
@@ -751,6 +566,37 @@ function bootstrap(): void {
     if (view.selectedWeapon === 'teleport') return 'teleport';
     if (view.selectedWeapon === 'girder' && !view.bridgeUsedThisTurn) return 'girder';
     return null;
+  };
+
+  app.placement = {
+    mode: () => getPlacementMode(),
+    get fort() {
+      return fortPlacement;
+    },
+    clearFort: () => clearFortPlacement(),
+    clearHover: () => {
+      placementHoverHit = null;
+    },
+    turn: (dir) => {
+      const mode = getPlacementMode();
+      const onStrip = session?.view.grid.strip;
+      if (mode === 'airstrike' || mode === 'napalm_strike') {
+        // Side View: the run is along x, so R flips its direction
+        airstrikeSweepYaw = onStrip
+          ? -snapYawToPlane(airstrikeSweepYaw)
+          : airstrikeSweepYaw + dir * AIRSTRIKE_ROTATE_STEP;
+        return;
+      }
+      if (mode === 'girder') {
+        // Side View: the span lies along +x (0) or -x (pi)
+        bridgeYaw = onStrip ? (Math.cos(bridgeYaw) >= 0 ? Math.PI : 0) : bridgeYaw + dir * AIRSTRIKE_ROTATE_STEP;
+      }
+    },
+    cycleBridge: () => {
+      bridgeShapeIdx = (bridgeShapeIdx + 1) % BRIDGE_SHAPE_ORDER.length;
+    },
+    isTabletopForced: (view) => isTabletopForced(view),
+    applyPostWeaponSelect: (weaponId) => applyPostWeaponSelect(weaponId),
   };
 
   const countedSessions = new WeakSet<object>();
@@ -828,40 +674,6 @@ function bootstrap(): void {
     networkClient.disconnect(true);
   };
 
-  const resetInputState = (): void => {
-    setFreeLook(false);
-    heldKeys.clear();
-    spentKeys.clear();
-    prevOwnTool = null;
-    pendingJump = false;
-    pendingBackflip = false;
-    pendingLongJump = false;
-    jumpTaps.reset();
-    cameraTurnSpeed = 0;
-    zoomLeft = 0;
-    gunLock.reset();
-    pointingPaused = false;
-    fireReleaseSuppressed = false;
-    pendingAimDeltaYaw = 0;
-    pendingAimDeltaPitch = 0;
-    placementHoverHit = null;
-    clearFortPlacement();
-    app.drag.active = false;
-    app.drag.pointerId = -1;
-    app.drag.button = -1;
-    app.drag.totalDist = 0;
-  };
-
-  const cancelActiveCharge = (): void => {
-    const view = session?.view ?? null;
-    if (!session || !view || !view.isCharging) return;
-    session.cancelCharge();
-    if (heldKeys.has('KeyF')) {
-      fireReleaseSuppressed = true;
-    }
-    sound.updateChargeHum(false, 0);
-  };
-
   const disposeUnitVisuals = (): void => {
     for (const visual of unitVisuals.values()) {
       unitGroup.remove(visual.mesh.root);
@@ -898,42 +710,6 @@ function bootstrap(): void {
       preset.setupOrbitDistance,
     );
     return preset;
-  };
-
-  const isPointerLocked = (): boolean => {
-    return document.pointerLockElement === diorama.canvas;
-  };
-
-  const requestPointerLockSafe = (): void => {
-    try {
-      const lockPromise = diorama.canvas.requestPointerLock?.() as Promise<void> | undefined;
-      if (lockPromise && typeof lockPromise.catch === 'function') {
-        void lockPromise.catch(() => {
-          // Ignore async Pointer Lock rejections (e.g., WrongDocumentError / embedded webviews)
-        });
-      }
-    } catch {
-      // Ignore if Pointer Lock is unavailable
-    }
-  };
-
-  /** Mouse-look movement of one pointer event; none just after locking, when browsers report a jump. */
-  const lookDelta = (e: PointerEvent): { dx: number; dy: number } => {
-    if (performance.now() - pointerLockedAtMs < POINTER_LOCK_SETTLE_MS) return { dx: 0, dy: 0 };
-    return {
-      dx: clamp(e.movementX, -POINTER_LOCK_MAX_DELTA, POINTER_LOCK_MAX_DELTA),
-      dy: clamp(e.movementY, -POINTER_LOCK_MAX_DELTA, POINTER_LOCK_MAX_DELTA),
-    };
-  };
-
-  const exitPointerLockSafe = (): void => {
-    try {
-      if (document.pointerLockElement) {
-        document.exitPointerLock?.();
-      }
-    } catch {
-      // Ignore browser/headless Pointer Lock exit errors
-    }
   };
 
   const commitActiveEditorStroke = (): void => {
@@ -980,7 +756,7 @@ function bootstrap(): void {
     } else {
       editorCreativeFly = false;
       lastFlyTool = editorSession.tool;
-      exitPointerLockSafe();
+      playerControls.exitPointerLockSafe();
       hybridCamera.setEditorFlyMode(false);
       editorRenderer.updateBlockCursor(false, null, null, editorSession.material);
     }
@@ -1026,7 +802,7 @@ function bootstrap(): void {
     commitActiveEditorStroke();
     // An armed mirror pick or capture must not be waiting when the editor comes back
     cancelEditorModes();
-    exitPointerLockSafe();
+    playerControls.exitPointerLockSafe();
     editorCreativeFly = false;
     editorFastFly = false;
     wSprintActive = false;
@@ -1303,7 +1079,7 @@ function bootstrap(): void {
         hybridCamera.mode === 'tabletop' &&
         view.phase === 'ACTING' &&
         view.isLocalPlayerControllingTurn() &&
-        !isTargetNeeded();
+        !playerControls.isTargetNeeded();
       if (ownAim) visual.mesh.hideMarker();
       const showNameplate = !(isActive && hideActiveIndicators) && !ownAim;
       visual.nameplate.sprite.visible = showNameplate;
@@ -1968,8 +1744,7 @@ function bootstrap(): void {
         effects.setSuperStrikePreview(false, null, null);
         bridgeYaw = 0;
         bridgeShapeIdx = 0;
-        pendingAimDeltaYaw = 0;
-        pendingAimDeltaPitch = 0;
+        playerControls.dropAimDelta();
         if (view) forceTabletopIfNeeded(view);
         continue;
       }
@@ -2148,7 +1923,7 @@ function bootstrap(): void {
     clearFortPlacement();
     matchHud.closeFortBuildTray();
     matchHud.closeArsenalDrawer();
-    resetInputState();
+    playerControls.reset();
     sound.updateChargeHum(false, 0);
     const isOnline = session.mode === 'online';
     const isCustomMap =
@@ -2296,7 +2071,7 @@ function bootstrap(): void {
     endOverlay.hide();
     matchHud.hide();
     setupOverlay.hide();
-    resetInputState();
+    playerControls.reset();
 
     clearMatchSession();
     paused = false;
@@ -2335,7 +2110,7 @@ function bootstrap(): void {
     endOverlay.hide();
     matchHud.hide();
     setupOverlay.hide();
-    resetInputState();
+    playerControls.reset();
 
     clearMatchSession();
     paused = false;
@@ -2399,7 +2174,7 @@ function bootstrap(): void {
     endOverlay.hide();
     setupOverlay.hide();
     lobbyOverlay.hide();
-    resetInputState();
+    playerControls.reset();
 
     clearMatchSession();
     app.banner.clear();
@@ -2460,7 +2235,7 @@ function bootstrap(): void {
     returnToEditorAfterMatch = false;
     editorOverlay.setTeamSizes(setupOverlay.getCurrentConfig().teams.map((t) => t.nations.length));
     appMode = 'editor';
-    exitPointerLockSafe();
+    playerControls.exitPointerLockSafe();
     editorHoverHit = null;
     editorFlattenY = null;
     editorSculpting = false;
@@ -2550,7 +2325,7 @@ function bootstrap(): void {
     endOverlay.hide();
     setupOverlay.hide();
     lobbyOverlay.hide();
-    resetInputState();
+    playerControls.reset();
 
     paused = false;
     matchOverShown = false;
@@ -2856,7 +2631,7 @@ function bootstrap(): void {
     endOverlay.hide();
     matchHud.hide();
     lobbyOverlay.hide();
-    resetInputState();
+    playerControls.reset();
 
     clearMatchSession();
     app.banner.clear();
@@ -3735,7 +3510,7 @@ function bootstrap(): void {
     },
     onSelectWeapon: (weaponId) => {
       sound.unlock();
-      if (!session || paused || endOverlay.isOpen() || !isHumanTurn()) return;
+      if (!session || paused || endOverlay.isOpen() || !playerControls.isHumanTurn()) return;
       if (session.selectWeapon(weaponId)) {
         applyPostWeaponSelect(weaponId);
       }
@@ -3762,9 +3537,9 @@ function bootstrap(): void {
     },
     onToggleLook: () => {
       sound.unlock();
-      setFreeLook(!hybridCamera.freeLook);
+      playerControls.setFreeLook(!hybridCamera.freeLook);
     },
-    onSkipTurn: skipOwnTurn,
+    onSkipTurn: playerControls.skipOwnTurn,
     onOpenPause: () => {
       sound.unlock();
       openPauseMenu();
@@ -3778,34 +3553,28 @@ function bootstrap(): void {
     onDetachJetpack: () => {
       sound.unlock();
       const view = session?.view ?? null;
-      if (!session || !view || !isHumanActing()) return;
+      if (!session || !view || !playerControls.isHumanActing()) return;
       if (view.activeTool?.kind === 'jetpack') {
         session.detachJetpack();
-        if (heldKeys.has('KeyF')) {
-          fireReleaseSuppressed = true;
-        }
+        playerControls.holdFireUntilRelease();
       }
     },
     onDetachPogo: () => {
       sound.unlock();
       const view = session?.view ?? null;
-      if (!session || !view || !isHumanActing()) return;
+      if (!session || !view || !playerControls.isHumanActing()) return;
       if (view.activeTool?.kind === 'pogo') {
         session.detachPogo();
-        if (heldKeys.has('KeyF')) {
-          fireReleaseSuppressed = true;
-        }
+        playerControls.holdFireUntilRelease();
       }
     },
     onDetachParachute: () => {
       sound.unlock();
       const view = session?.view ?? null;
-      if (!session || !view || !isHumanActing()) return;
+      if (!session || !view || !playerControls.isHumanActing()) return;
       if (view.activeTool?.kind === 'parachute') {
         session.detachParachute();
-        if (heldKeys.has('KeyF')) {
-          fireReleaseSuppressed = true;
-        }
+        playerControls.holdFireUntilRelease();
       }
     },
     onFortSelectBuild: (kind) => {
@@ -3814,12 +3583,12 @@ function bootstrap(): void {
       if (
         !session ||
         !view ||
-        !isHumanActing() ||
+        !playerControls.isHumanActing() ||
         !view.forts ||
         view.forts.fortActionUsedThisTurn ||
         view.activeTool !== null ||
         view.isCharging ||
-        isShotgunMidBurst(view)
+        playerControls.isShotgunMidBurst(view)
       ) {
         return;
       }
@@ -3831,12 +3600,12 @@ function bootstrap(): void {
       if (
         !session ||
         !view ||
-        !isHumanActing() ||
+        !playerControls.isHumanActing() ||
         !view.forts ||
         view.forts.fortActionUsedThisTurn ||
         view.activeTool !== null ||
         view.isCharging ||
-        isShotgunMidBurst(view)
+        playerControls.isShotgunMidBurst(view)
       ) {
         return;
       }
@@ -3848,12 +3617,12 @@ function bootstrap(): void {
       if (
         !session ||
         !view ||
-        !isHumanActing() ||
+        !playerControls.isHumanActing() ||
         !view.forts ||
         view.forts.fortActionUsedThisTurn ||
         view.activeTool !== null ||
         view.isCharging ||
-        isShotgunMidBurst(view)
+        playerControls.isShotgunMidBurst(view)
       ) {
         return;
       }
@@ -3966,12 +3735,12 @@ function bootstrap(): void {
 
   // Input listeners (Pointer Lock: the Level Editor's Creative Fly mode, and free look in matches)
   document.addEventListener('pointerlockchange', () => {
-    if (isPointerLocked()) {
-      pointerLockedAtMs = performance.now();
+    if (playerControls.isPointerLocked()) {
+      playerControls.noteLocked();
       // The lock arrives late: free look may have been switched off again meanwhile
-      if (appMode !== 'editor' && !hybridCamera.freeLook) exitPointerLockSafe();
+      if (appMode !== 'editor' && !hybridCamera.freeLook) playerControls.exitPointerLockSafe();
     } else {
-      setFreeLook(false); // Esc, or the window lost focus
+      playerControls.setFreeLook(false); // Esc, or the window lost focus
       commitActiveEditorStroke();
       wSprintActive = false;
     }
@@ -4007,8 +3776,8 @@ function bootstrap(): void {
 
       if (editorCreativeFly) {
         // First click acquiring Pointer Lock MUST NOT break or place a block
-        if (!isPointerLocked()) {
-          if (e.button === 0) requestPointerLockSafe();
+        if (!playerControls.isPointerLocked()) {
+          if (e.button === 0) playerControls.requestPointerLockSafe();
           return;
         }
 
@@ -4103,8 +3872,8 @@ function bootstrap(): void {
     if (!session || !view || paused || endOverlay.isOpen()) return;
 
     // Right-click while charging cancels charge safely
-    if (e.button === 2 && view.isCharging && isHumanControlling()) {
-      cancelActiveCharge();
+    if (e.button === 2 && view.isCharging && playerControls.isHumanControlling()) {
+      playerControls.cancelCharge();
     }
     if (hybridCamera.freeLook) return; // no pointer to click with
 
@@ -4124,7 +3893,7 @@ function bootstrap(): void {
     app.drag.totalDist = 0;
     app.drag.shift = e.shiftKey;
     const placementMode = getPlacementMode();
-    if (fortPlacement !== null && isHumanActing()) {
+    if (fortPlacement !== null && playerControls.isHumanActing()) {
       placementHoverHit = raycastPlacementSurface(e.clientX, e.clientY, false);
     } else if (placementMode) {
       placementHoverHit = raycastPlacementSurface(
@@ -4137,13 +3906,13 @@ function bootstrap(): void {
 
   window.addEventListener('pointermove', (e) => {
     app.pointer.at = { x: e.clientX, y: e.clientY };
-    pointingPaused = false;
+    playerControls.resumePointing();
     if (appMode !== 'editor') app.pointer.over = e.target === diorama.canvas;
 
     if (appMode === 'editor' && editorSession) {
       if (editorCreativeFly) {
-        if (isPointerLocked()) {
-          const { dx, dy } = lookDelta(e);
+        if (playerControls.isPointerLocked()) {
+          const { dx, dy } = playerControls.lookDelta(e);
           hybridCamera.lookEditorFly(dx, dy);
           if (editorSession.boxDragging && e.buttons & 2) cancelEditorModes(); // as in the orbit view
         }
@@ -4206,13 +3975,13 @@ function bootstrap(): void {
     if (!session || !view || paused || endOverlay.isOpen()) return;
 
     if (hybridCamera.freeLook) {
-      const { dx, dy } = lookDelta(e);
+      const { dx, dy } = playerControls.lookDelta(e);
       hybridCamera.look(dx, dy);
       return;
     }
 
     const placementMode = getPlacementMode();
-    if (fortPlacement !== null && isHumanActing()) {
+    if (fortPlacement !== null && playerControls.isHumanActing()) {
       placementHoverHit = raycastPlacementSurface(e.clientX, e.clientY, false);
     } else if (placementMode) {
       placementHoverHit = raycastPlacementSurface(
@@ -4235,41 +4004,21 @@ function bootstrap(): void {
     const sideAimDrag =
       hybridCamera.mode === 'side' &&
       placementMode === null &&
-      !isAwaitingPick() &&
+      !playerControls.isAwaitingPick() &&
       fortPlacement === null &&
       !app.drag.shift &&
       !e.shiftKey &&
       app.drag.button === 2;
     if (hybridCamera.mode === 'behind' || hybridCamera.mode === 'fps' || sideAimDrag) {
       // Behind-the-Ball & FPS Aim: Left-drag or Right-drag directly steers aim yaw & pitch (no Pointer Lock)
-      if ((app.drag.button === 0 || app.drag.button === 2) && isHumanControlling()) {
-        const yawSens =
-          hybridCamera.mode === 'fps' ? FPS_DRAG_YAW_SENSITIVITY : BEHIND_DRAG_YAW_SENSITIVITY;
-        const pitchSens =
-          hybridCamera.mode === 'fps' ? FPS_DRAG_PITCH_SENSITIVITY : BEHIND_DRAG_PITCH_SENSITIVITY;
-        const deltaYaw = sideAimDrag ? 0 : -dx * yawSens * hybridCamera.aimScale; // Side View: only vertical motion aims
-        const deltaPitch = -dy * pitchSens * hybridCamera.aimScale;
-        if (
-          session.mode === 'online' &&
-          view.isLocalPlayerControllingTurn() &&
-          gunLock.targetId === null && // a locked sight weighs the drag in buildHumanInput
-          view.activeTool?.kind !== 'smg' &&
-          view.activeTool?.kind !== 'drill'
-        ) {
-          const active = view.getActiveUnit();
-          if (active && active.alive) {
-            session.setLocalAim?.(active.aimYaw + deltaYaw, active.aimPitch + deltaPitch);
-          }
-        } else {
-          pendingAimDeltaYaw += deltaYaw;
-          pendingAimDeltaPitch += deltaPitch;
-        }
+      if ((app.drag.button === 0 || app.drag.button === 2) && playerControls.isHumanControlling()) {
+        playerControls.look(dx, dy);
       }
       return;
     }
 
     // Tabletop and Side View. While a spot is being picked a drag this short is still a click
-    const picking = fortPlacement !== null || isAwaitingPick();
+    const picking = fortPlacement !== null || playerControls.isAwaitingPick();
     const clickPx = e.pointerType === 'touch' ? PLACEMENT_TAP_DRAG_PX : PLACEMENT_CLICK_DRAG_PX;
     if (picking && app.drag.button === 0 && app.drag.totalDist <= clickPx) return;
     const shift = app.drag.shift || e.shiftKey;
@@ -4393,12 +4142,12 @@ function bootstrap(): void {
     if (
       wasShortLeftClick &&
       fortPlacement !== null &&
-      isHumanActing() &&
+      playerControls.isHumanActing() &&
       session &&
       view &&
       view.forts &&
       !view.forts.fortActionUsedThisTurn &&
-      !isShotgunMidBurst(view)
+      !playerControls.isShotgunMidBurst(view)
     ) {
       const hit = raycastPlacementSurface(e.clientX, e.clientY, false) ?? placementHoverHit;
       const teamIndex = view.getLocalTeamIndex() ?? view.activeTeamIndex;
@@ -4548,7 +4297,7 @@ function bootstrap(): void {
           hybridCamera.zoomToward(Math.exp(wheel * 0.02), hit?.point ?? null);
         }
       } else {
-        zoomLeft += wheel;
+        playerControls.wheel(wheel);
       }
     },
     { passive: false },
@@ -4601,7 +4350,7 @@ function bootstrap(): void {
         e.preventDefault();
       }
 
-      heldKeys.add(e.code);
+      playerControls.holdKey(e.code);
 
       if (editorCreativeFly && !e.repeat && e.code === 'KeyW') {
         const now = performance.now();
@@ -4621,7 +4370,7 @@ function bootstrap(): void {
             editorXrayEnabled,
             editorHoverHit?.point ?? null,
             editorCreativeFly,
-            isPointerLocked(),
+            playerControls.isPointerLocked(),
             editorFastFly,
           );
         }
@@ -4714,7 +4463,7 @@ function bootstrap(): void {
     // Handle Escape: cancel Fort placement -> close Fort Build Tray -> close Arsenal drawer -> cancel active charge -> toggle pause menu (NEVER detaches Jetpack)
     if (e.code === 'Escape' && !e.repeat) {
       if (hybridCamera.freeLook) {
-        setFreeLook(false);
+        playerControls.setFreeLook(false);
       } else if (fortPlacement !== null) {
         clearFortPlacement();
       } else if (matchHud.closePhrases()) {
@@ -4723,8 +4472,8 @@ function bootstrap(): void {
         matchHud.closeFortBuildTray();
       } else if (matchHud.isArsenalDrawerOpen()) {
         matchHud.closeArsenalDrawer();
-      } else if (view.isCharging && isHumanControlling()) {
-        cancelActiveCharge();
+      } else if (view.isCharging && playerControls.isHumanControlling()) {
+        playerControls.cancelCharge();
       } else if (endOverlay.isPauseOpen()) {
         resumeMatch();
       } else if (!endOverlay.isOpen() && view.phase !== 'MATCH_OVER') {
@@ -4742,191 +4491,13 @@ function bootstrap(): void {
       return;
     }
 
-    if (spentKeys.has(e.code)) {
-      return;
-    }
-    heldKeys.add(e.code);
-
-    if (e.repeat) {
-      return;
-    }
-
-    // Camera controls
-    if (e.code === 'KeyZ') {
-      setFreeLook(!hybridCamera.freeLook);
-      return;
-    }
-    if (e.code === 'KeyC') {
-      if (isTabletopForced(view)) {
-        hybridCamera.setMode('tabletop');
-      } else {
-        hybridCamera.toggleMode();
-      }
-      return;
-    }
-    if (e.code === 'KeyV') {
-      if (isTabletopForced(view)) {
-        hybridCamera.setMode('tabletop');
-      } else {
-        hybridCamera.toggleFps();
-      }
-      return;
-    }
-    if (e.code === 'KeyH') {
-      const active = view.getActiveUnit();
-      const viewerTeam = view.getViewerTeamIndex();
-      if (active && view.fog.isUnitVisibleToTeam(viewerTeam, active)) {
-        hybridCamera.recenter(active.pos);
-      } else if (viewerTeam !== null) {
-        const ownUnit = view.units.find((u) => u.alive && u.teamIndex === viewerTeam);
-        if (ownUnit) {
-          hybridCamera.recenter(ownUnit.pos);
-        }
-      }
-      return;
-    }
-
-    // Saying something (online) works on anyone's turn
-    if (e.code === 'KeyP') {
-      if (!e.repeat) matchHud.togglePhrases();
-      return;
-    }
-    if (e.code.startsWith('Digit') && matchHud.pickPhrase(Number(e.code.slice(5)))) return;
-
-    // Human turn discrete commands
-    if (!isHumanTurn()) {
-      return;
-    }
-
-    if (e.code === 'KeyB') {
-      if (
-        isHumanActing() &&
-        view.forts !== null &&
-        !view.forts.fortActionUsedThisTurn &&
-        !view.isCharging &&
-        view.activeTool === null &&
-        !isShotgunMidBurst(view)
-      ) {
-        const opened = matchHud.toggleFortBuildTray();
-        if (opened) {
-          hybridCamera.setMode('tabletop');
-        } else {
-          clearFortPlacement();
-        }
-      }
-      return;
-    }
-    if (e.code === 'KeyT') {
-      if (!e.repeat && isHumanActing()) session.cycleUnit();
-      return;
-    }
-    if (e.code === 'Tab') {
-      clearFortPlacement();
-      matchHud.closeFortBuildTray();
-      matchHud.toggleArsenalDrawer();
-      return;
-    }
-    if (e.code === 'KeyX' && isHumanActing()) {
-      if (view.activeTool?.kind === 'jetpack') {
-        session.detachJetpack();
-        if (heldKeys.has('KeyF')) {
-          fireReleaseSuppressed = true;
-        }
-      } else if (view.activeTool?.kind === 'pogo') {
-        session.detachPogo();
-        if (heldKeys.has('KeyF')) {
-          fireReleaseSuppressed = true;
-        }
-      } else if (view.activeTool?.kind === 'parachute') {
-        session.detachParachute();
-        if (heldKeys.has('KeyF')) {
-          fireReleaseSuppressed = true;
-        }
-      }
-      return;
-    }
-    if (e.code.startsWith('Digit')) {
-      const num = Number(e.code.slice(5));
-      if (num >= 1 && num <= QUICK_BAR_WEAPONS.length) {
-        const weaponId = QUICK_BAR_WEAPONS[num - 1];
-        if (session.selectWeapon(weaponId)) {
-          applyPostWeaponSelect(weaponId);
-        }
-      }
-      return;
-    }
-    if (e.code === 'KeyG') {
-      if (getPlacementMode() === 'girder') {
-        bridgeShapeIdx = (bridgeShapeIdx + 1) % BRIDGE_SHAPE_ORDER.length;
-      } else {
-        session.cycleFuse();
-      }
-      return;
-    }
-    if (e.code === 'KeyR') {
-      const mode = getPlacementMode();
-      const onStrip = view.grid.strip;
-      if (mode === 'airstrike' || mode === 'napalm_strike') {
-        // Side View: the run is along x, so R flips its direction
-        airstrikeSweepYaw = onStrip
-          ? -snapYawToPlane(airstrikeSweepYaw)
-          : airstrikeSweepYaw + AIRSTRIKE_ROTATE_STEP;
-        return;
-      }
-      if (mode === 'girder') {
-        // Side View: the span lies along +x (0) or -x (pi)
-        bridgeYaw = onStrip ? (Math.cos(bridgeYaw) >= 0 ? Math.PI : 0) : bridgeYaw + AIRSTRIKE_ROTATE_STEP;
-        return;
-      }
-    }
-    if (e.code === 'Backspace') {
-      // one stray press must not end a turn: the banner asks, a second press does it.
-      // After the attack there is only the retreat left to give up, so one press will do.
-      if (e.repeat || (view.phase !== 'ACTING' && view.phase !== 'TURN_INTRO' && view.phase !== 'RETREAT')) return;
-      if (view.phase === 'RETREAT' || skipAsked(`${view.turnCount}:${view.activeUnitId}`, performance.now())) session.skipTurn();
-      else matchHud.showSiegeToast('Press again to skip your turn', 'danger');
-      return;
-    }
-    if (
-      e.code === 'Space' &&
-      isHumanControlling() &&
-      !matchHud.isArsenalDrawerOpen() &&
-      !matchHud.isFortBuildTrayOpen() &&
-      fortPlacement === null
-    ) {
-      if (isSwimming(view)) {
-        jumpTaps.reset(); // held to swim up: see buildHumanInput
-      } else if (isHanging(view)) {
-        // This press lets go: it never counts towards a backflip
-        pendingJump = true;
-        jumpTaps.reset();
-      } else if (e.shiftKey || heldKeys.has('ShiftLeft') || heldKeys.has('ShiftRight')) {
-        // Shift is "crouch": a long jump while walking, a backflip while standing
-        pendingJump = true;
-        pendingLongJump = true;
-        jumpTaps.reset();
-      } else {
-        const unit = view.getActiveUnit();
-        const canHop =
-          Boolean(unit?.grounded) &&
-          unit?.moveState !== 'knocked' &&
-          view.activeTool === null &&
-          !view.isCharging &&
-          !isAwaitingPick();
-        if (jumpTaps.press(performance.now(), canHop) === 'backflip') pendingBackflip = true;
-        else pendingJump = true;
-      }
-    }
+    playerControls.keyDown(e);
   });
 
   window.addEventListener('keyup', (e) => {
-    heldKeys.delete(e.code);
-    spentKeys.delete(e.code);
+    playerControls.keyUp(e);
     if (e.code === 'KeyW') {
       wSprintActive = false;
-    }
-    if (e.code === 'KeyF') {
-      fireReleaseSuppressed = false;
     }
   });
 
@@ -4935,261 +4506,8 @@ function bootstrap(): void {
       commitActiveEditorStroke();
     }
     wSprintActive = false;
-    app.pointer.over = false; // no edge scrolling while the window is unfocused
-    if (session?.view.isCharging && isHumanControlling()) {
-      session.cancelCharge();
-    }
-    resetInputState();
-    sound.updateChargeHum(false, 0);
+    playerControls.blur();
   });
-
-  // When our burn or rope ends, the keys that were working it go inert until pressed again
-  const noteToolEnd = (view: ActiveMatchSession['view']): void => {
-    const tool = view.isLocalPlayerControllingTurn() ? (view.activeTool?.kind ?? null) : null;
-    if (prevOwnTool === 'blowtorch' && tool !== 'blowtorch') spendDirectionKeys(heldKeys, spentKeys);
-    if (prevOwnTool === 'rope' && tool !== 'rope') {
-      spendDirectionKeys(heldKeys, spentKeys, releaseSpentKeys(Boolean(view.grid.strip)));
-    }
-    prevOwnTool = tool;
-  };
-
-  /** No player input this step. */
-  const dropInput = (view: ActiveMatchSession['view']): void => {
-    pendingJump = false;
-    pendingBackflip = false;
-    pendingLongJump = false;
-    pendingAimDeltaYaw = 0;
-    pendingAimDeltaPitch = 0;
-    aimYawRamp.step(0, 0);
-    aimPitchRamp.step(0, 0);
-    // One press, one shotgun shell: F held while the first resolves must not fire the second
-    if (view.phase === 'RESOLVING' && view.isLocalPlayerControllingTurn() && heldKeys.has('KeyF')) {
-      fireReleaseSuppressed = true;
-    }
-  };
-
-  // Build PlayerInput for a locally human-controlled turn
-  const buildHumanInput = (activeSession: ActiveMatchSession, stepDt: number): PlayerInput => {
-    const view = activeSession.view;
-    noteToolEnd(view);
-    if (matchHud.isArsenalDrawerOpen() || matchHud.isFortBuildTrayOpen()) {
-      dropInput(view);
-      return IDLE_INPUT;
-    }
-
-    if (view.activeTool?.kind === 'critter_control') {
-      const aim = aimKeys(heldKeys, arrowsAim());
-      const steerYawInput = clamp(
-        (heldKeys.has('KeyA') ? 1 : 0) - (heldKeys.has('KeyD') ? 1 : 0) + aim.yaw, -1, 1);
-      const steerPitchInput = clamp(
-        (heldKeys.has('KeyW') ? 1 : 0) - (heldKeys.has('KeyS') ? 1 : 0) + aim.pitch, -1, 1);
-      const aimDeltaYaw = steerYawInput * HUSSAR_YAW_RATE * stepDt + pendingAimDeltaYaw;
-      const aimDeltaPitch = steerPitchInput * HUSSAR_PITCH_RATE * stepDt + pendingAimDeltaPitch;
-      pendingAimDeltaYaw = 0;
-      pendingAimDeltaPitch = 0;
-      pendingJump = false;
-      pendingBackflip = false;
-      pendingLongJump = false;
-      const fireHeld = heldKeys.has('KeyF') && !fireReleaseSuppressed;
-      return { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw, aimDeltaPitch, fireHeld };
-    }
-
-    const active = view.getActiveUnit();
-    // Behind/FPS: movement is relative to the ball's aim, so it must strafe rather than turn
-    const aimRelative = (hybridCamera.mode === 'behind' || hybridCamera.mode === 'fps') && active;
-    const refYaw = aimRelative ? active.aimYaw : hybridCamera.getCameraYaw();
-    const sideView = view.grid.strip;
-    const hanging = isHanging(view);
-    const sideKeys = mapSideViewKeys(heldKeys, hanging);
-
-    const forwardInput = (heldKeys.has('KeyW') ? 1 : 0) - (heldKeys.has('KeyS') ? 1 : 0);
-    const rightInput = (heldKeys.has('KeyD') ? 1 : 0) - (heldKeys.has('KeyA') ? 1 : 0);
-
-    // forward = (sin(yaw), 0, cos(yaw)), right = forward × up = (-cos(yaw), 0, sin(yaw))
-    const sinY = Math.sin(refYaw);
-    const cosY = Math.cos(refYaw);
-    let moveX = sinY * forwardInput - cosY * rightInput;
-    let moveZ = cosY * forwardInput + sinY * rightInput;
-    if (sideView) {
-      // Side View: A/D walk along x, W/S tilt the aim; no z movement
-      moveX = sideKeys.moveX;
-      moveZ = 0;
-    }
-    const moveLen = Math.hypot(moveX, moveZ);
-    if (moveLen > 1) {
-      moveX /= moveLen;
-      moveZ /= moveLen;
-    }
-
-    const awaitingPick = isAwaitingPick();
-    if (awaitingPick) {
-      // Picking a target: WASD and arrows pan the camera (and the pointer at a screen edge), not the ball
-      const has = (...c: string[]): number => (c.some((k) => heldKeys.has(k)) ? 1 : 0);
-      let panFwd = has('KeyW', 'ArrowUp') - has('KeyS', 'ArrowDown');
-      let panRight = has('KeyD', 'ArrowRight') - has('KeyA', 'ArrowLeft');
-      if (app.pointer.over && app.pointer.at && !app.drag.active) {
-        const r = diorama.canvas.getBoundingClientRect();
-        const edge = edgePanInput(
-          app.pointer.at.x - r.left,
-          app.pointer.at.y - r.top,
-          r.width,
-          r.height,
-        );
-        panFwd = clamp(panFwd + edge.forward, -1, 1);
-        panRight = clamp(panRight + edge.right, -1, 1);
-      }
-      hybridCamera.panByInput(panFwd, panRight, stepDt);
-      moveX = 0;
-      moveZ = 0;
-      pendingAimDeltaYaw = 0;
-      pendingAimDeltaPitch = 0;
-    }
-
-    const aim = aimKeys(heldKeys, arrowsAim(), hanging, turnAims());
-    const keyYawDelta =
-      aimYawRamp.step(sideView || awaitingPick ? 0 : aim.yaw, stepDt) * KEY_AIM_YAW_SPEED * hybridCamera.aimScale * stepDt;
-    const keyPitchDelta =
-      aimPitchRamp.step(awaitingPick ? 0 : sideView ? sideKeys.aimPitchDir : aim.pitch, stepDt) *
-      KEY_AIM_PITCH_SPEED *
-      hybridCamera.aimScale *
-      stepDt;
-
-    let aimDeltaYaw = sideView ? 0 : keyYawDelta + pendingAimDeltaYaw;
-    let aimDeltaPitch = keyPitchDelta + pendingAimDeltaPitch;
-    // 3D blowtorch: A/D and J/L turn it left/right of its own heading. Camera-relative
-    // movement would stop at the pressed screen direction and never turn right round.
-    if (view.activeTool?.kind === 'blowtorch' && !sideView) {
-      const turn = clamp(
-        (heldKeys.has('KeyA') ? 1 : 0) - (heldKeys.has('KeyD') ? 1 : 0) + aim.yaw, -1, 1);
-      aimDeltaYaw = turn * TORCH_TURN_SPEED * stepDt + pendingAimDeltaYaw;
-      // W/S tilt it too, as they do in Side View
-      const tilt = clamp(
-        (heldKeys.has('KeyW') ? 1 : 0) - (heldKeys.has('KeyS') ? 1 : 0) + aim.pitch, -1, 1);
-      aimDeltaPitch = tilt * KEY_AIM_PITCH_SPEED * stepDt + pendingAimDeltaPitch;
-      moveX = 0;
-      moveZ = 0;
-    }
-    pendingAimDeltaYaw = 0;
-    pendingAimDeltaPitch = 0;
-
-    // 3D Tabletop: with the rope selected the ball aims at the block under the mouse pointer
-    if (['KeyI', 'KeyJ', 'KeyK', 'KeyL'].some((k) => heldKeys.has(k))) pointingPaused = true;
-    let pointing = false;
-    if (
-      active &&
-      hybridCamera.mode === 'tabletop' &&
-      view.selectedWeapon === 'rope' &&
-      isHumanActing() &&
-      !pointingPaused &&
-      !hybridCamera.freeLook &&
-      !app.drag.active &&
-      app.pointer.over &&
-      app.pointer.at
-    ) {
-      const ray = pointerRay(diorama, app.pointer.at.x, app.pointer.at.y);
-      const hit = ray && raycastVoxels(view.grid, ray.origin, ray.dir, PLACEMENT_RAY_MAX_DIST);
-      if (hit?.hit) {
-        const delta = pointingDelta(active, hit.point, hit.normal);
-        aimDeltaYaw = delta.yaw;
-        aimDeltaPitch = delta.pitch;
-        pointing = true;
-      }
-    }
-
-    // 3D guns: near an enemy in range the sight snaps on and follows, until it is steered away
-    const gun = view.selectedWeapon;
-    if (active && !sideView && isGun(gun) && view.activeTool === null && fortPlacement === null && isHumanActing()) {
-      const viewerTeam = view.getViewerTeamIndex();
-      const turn = gunLock.step(
-        `${view.turnCount}:${active.id}`,
-        view.grid,
-        view.units.filter((u) => view.fog.isUnitVisibleToTeam(viewerTeam, u)),
-        active,
-        GUNS[gun].lockRange,
-        { yaw: aimDeltaYaw, pitch: aimDeltaPitch },
-        stepDt,
-        heldKeys.has('KeyF'),
-        hybridCamera.aimScale,
-      );
-      aimDeltaYaw = turn.yaw;
-      aimDeltaPitch = turn.pitch;
-    } else if (view.activeTool?.kind === 'smg') {
-      aimDeltaPitch += gunLock.steady(view.activeTool.shotsFired);
-    } else {
-      gunLock.reset();
-    }
-
-    if (
-      activeSession.mode === 'online' &&
-      view.isLocalPlayerControllingTurn() &&
-      view.activeTool?.kind !== 'smg' &&
-      view.activeTool?.kind !== 'drill'
-    ) {
-      if (aimDeltaYaw !== 0 || aimDeltaPitch !== 0) {
-        if (active && active.alive) {
-          activeSession.setLocalAim?.(
-            active.aimYaw + aimDeltaYaw,
-            active.aimPitch + aimDeltaPitch,
-          );
-        }
-      }
-      aimDeltaYaw = 0;
-      aimDeltaPitch = 0;
-    }
-
-    // Space does nothing while picking a spot, so a stray press can't hop the ball
-    const jump =
-      !awaitingPick &&
-      (pendingJump || (usesHeldJump(view.activeTool) && heldKeys.has('Space')));
-    pendingJump = false;
-    const longJump = !awaitingPick && pendingLongJump;
-    const backflip = !awaitingPick && pendingBackflip;
-    pendingBackflip = false;
-    pendingLongJump = false;
-
-    const fireHeld =
-      fortPlacement === null &&
-      heldKeys.has('KeyF') &&
-      !fireReleaseSuppressed &&
-      view.phase === 'ACTING' &&
-      view.selectedWeapon !== 'airstrike' &&
-      view.selectedWeapon !== 'napalm_strike' &&
-      view.selectedWeapon !== 'teleport' &&
-      view.selectedWeapon !== 'girder' &&
-      !isSuperStrikeWeapon(view.selectedWeapon);
-
-    // Online: time the hold locally so the release can report the charge the player actually saw.
-    let releaseCharge: number | undefined;
-    if (activeSession.mode === 'online') {
-      const holdKey = `${view.phase}:${view.activeUnitId}`;
-      if (holdKey !== onlineHoldKey) {
-        onlineHoldKey = holdKey;
-        onlineHoldStartMs = null;
-      }
-      if (fireHeld && onlineHoldStartMs === null) {
-        onlineHoldStartMs = performance.now();
-      } else if (!fireHeld && onlineHoldStartMs !== null) {
-        const heldSeconds = (performance.now() - onlineHoldStartMs) / 1000;
-        releaseCharge = clamp(heldSeconds / CHARGE_DURATION, 0, 1);
-        onlineHoldStartMs = null;
-      }
-    }
-
-    return {
-      moveX,
-      moveZ,
-      jump,
-      backflip,
-      longJump,
-      reel: hanging ? reelInput(heldKeys, sideView) : isSwimming(view) ? swimInput(heldKeys) : 0,
-      aimDeltaYaw,
-      aimDeltaPitch,
-      fireHeld,
-      releaseCharge,
-      // Pointing and a gun's lock hold the aim, so walking mustn't turn it
-      strafe: Boolean(aimRelative) || pointing || gunLock.targetId !== null,
-    };
-  };
 
   /** What the game controller's buttons mean right now, and whether the touch buttons show. */
   const padMode = (): PadMode | null => {
@@ -5198,28 +4516,28 @@ function bootstrap(): void {
     const view = session?.view ?? null;
     if (appMode !== 'match' || !view || paused || endOverlay.isOpen() || view.phase === 'MATCH_OVER') return 'menu';
     if (matchHud.isArsenalDrawerOpen()) return 'menu';
-    return isAwaitingPick() || fortPlacement !== null ? 'pick' : 'play';
+    return playerControls.isAwaitingPick() || fortPlacement !== null ? 'pick' : 'play';
   };
   const pollGamepad = connectGamepad(
     diorama.canvas,
     padMode,
-    () => Boolean(session?.view.isCharging) && isHumanControlling(),
+    () => Boolean(session?.view.isCharging) && playerControls.isHumanControlling(),
     () => {
       const view = session?.view;
-      if (!session || !view || !isHumanActing() || view.activeTool !== null || !view.homingTarget) return false;
+      if (!session || !view || !playerControls.isHumanActing() || view.activeTool !== null || !view.homingTarget) return false;
       if (view.selectedWeapon !== 'homing' && view.selectedWeapon !== 'falcon') return false;
       session.clearHomingTarget();
       return true;
     },
-    skipOwnTurn,
+    playerControls.skipOwnTurn,
   );
 
   // Phones and tablets: a coarse pointer, or the first real touch on a hybrid screen
   const touchControls = new TouchControls(appRoot, {
     key: (type, code) => window.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true })),
     cancelShot: () => {
-      if (!session?.view.isCharging || !isHumanControlling()) return false;
-      cancelActiveCharge();
+      if (!session?.view.isCharging || !playerControls.isHumanControlling()) return false;
+      playerControls.cancelCharge();
       return true;
     },
   });
@@ -5264,7 +4582,7 @@ function bootstrap(): void {
 
         if (simRunning) {
           // Fast-forward takes more of the same fixed steps, so a CPU turn plays out identically.
-          const speed = fastForwardFactor(view, heldKeys.has('Space'));
+          const speed = fastForwardFactor(view, playerControls.held.has('Space'));
           simAccumulator = Math.min(simAccumulator + frameDt * speed, MAX_ACCUMULATOR * speed);
 
           while (simAccumulator >= FIXED_DT) {
@@ -5273,8 +4591,8 @@ function bootstrap(): void {
             const controlling =
               view.isLocalPlayerControllingTurn() &&
               (view.phase === 'ACTING' || view.phase === 'RETREAT');
-            const humanInput = controlling ? buildHumanInput(activeSession, FIXED_DT) : null;
-            if (!controlling) dropInput(view);
+            const humanInput = controlling ? playerControls.buildInput(activeSession, FIXED_DT) : null;
+            if (!controlling) playerControls.drop(view);
 
             renderInterp.capture(view);
             const events = activeSession.step(FIXED_DT, humanInput);
@@ -5311,20 +4629,17 @@ function bootstrap(): void {
       } else {
         // Online mode: NEVER freeze interpolation or server event draining when Pause menu is open;
         // only block local player gameplay inputs while paused or overlay is open.
-        const canControl = isHumanControlling();
-        const humanInput = canControl ? buildHumanInput(activeSession, frameDt) : null;
+        const canControl = playerControls.isHumanControlling();
+        const humanInput = canControl ? playerControls.buildInput(activeSession, frameDt) : null;
         if (!canControl) {
-          onlineHoldStartMs = null;
-          dropInput(view);
+          playerControls.dropOnlineHold();
+          playerControls.drop(view);
         }
         const events = activeSession.step(frameDt, humanInput);
         processSimEvents(events);
       }
 
-      noteToolEnd(activeSession.view);
-      lookWithArrows(frameDt);
-      turnWithKeys(frameDt);
-      easeZoom(frameDt);
+      playerControls.perFrame(activeSession.view, frameDt);
 
       // Incremental dirty chunk meshing after explosions
       diorama.mesher.syncDirtyChunks(view.grid);
@@ -5348,13 +4663,13 @@ function bootstrap(): void {
       }
 
       // First person sees too little to pick a target (homing, falcon): pick it from above
-      if (hybridCamera.mode === 'fps' && isTargetNeeded()) hybridCamera.setMode('tabletop');
-      if (!canFreeLook()) setFreeLook(false);
-      hybridCamera.setFreeTarget(isAwaitingPick());
+      if (hybridCamera.mode === 'fps' && playerControls.isTargetNeeded()) hybridCamera.setMode('tabletop');
+      if (!playerControls.canFreeLook()) playerControls.setFreeLook(false);
+      hybridCamera.setFreeTarget(playerControls.isAwaitingPick());
       if (hybridCamera.mode === 'side') {
         hybridCamera.setSideInset(matchHud.leftPanelShare());
         // the rope's anchor while hanging, else the hold the ring marks
-        const hung = isHanging(view) && view.activeTool?.kind === 'rope' ? view.activeTool.pivots[0] : null;
+        const hung = playerControls.isHanging(view) && view.activeTool?.kind === 'rope' ? view.activeTool.pivots[0] : null;
         hybridCamera.setRopePoint(hung ?? ropeRingHold(view)?.point ?? null);
       }
       const { activeUnitOpacity, hideActiveIndicators, fpsActive } = hybridCamera.update(
@@ -5382,12 +4697,12 @@ function bootstrap(): void {
       // Forts placement preview & hovered building badge illumination
       if (
         fortPlacement !== null &&
-        (!isHumanActing() ||
+        (!playerControls.isHumanActing() ||
           view.forts === null ||
           view.forts.fortActionUsedThisTurn ||
           view.activeTool !== null ||
           view.isCharging ||
-          isShotgunMidBurst(view))
+          playerControls.isShotgunMidBurst(view))
       ) {
         clearFortPlacement();
       }
@@ -5521,14 +4836,14 @@ function bootstrap(): void {
       let homingBeaconPos: Vec3 | null = null;
       if (
         fortPlacement === null &&
-        isHumanActing() &&
+        playerControls.isHumanActing() &&
         view.activeTool === null &&
         (view.selectedWeapon === 'homing' || view.selectedWeapon === 'falcon') &&
         view.homingTarget
       ) {
         homingBeaconPos = view.homingTarget;
-      } else if (gunLock.targetId !== null && isHumanActing()) {
-        homingBeaconPos = view.units.find((u) => u.id === gunLock.targetId)?.pos ?? null;
+      } else if (playerControls.lockedTargetId() !== null && playerControls.isHumanActing()) {
+        homingBeaconPos = view.units.find((u) => u.id === playerControls.lockedTargetId())?.pos ?? null;
       } else if (view.phase === 'RESOLVING') {
         const homingProj = view.projectiles.find((p) => p.homingTarget);
         if (
@@ -5626,12 +4941,12 @@ function bootstrap(): void {
         });
       }
     } else if (appMode === 'editor' && editorSession !== null) {
-      const pointerLocked = isPointerLocked();
+      const pointerLocked = playerControls.isPointerLocked();
       const fastFlyActive = editorFastFly || wSprintActive;
 
       if (editorCreativeFly) {
         if (!isEditableElementFocused(null)) {
-          const { forward, right, up } = flyInput(heldKeys);
+          const { forward, right, up } = flyInput(playerControls.held);
           if (forward !== 0 || right !== 0 || up !== 0) {
             hybridCamera.moveEditorFly(forward, right, up, fastFlyActive, frameDt);
           }
@@ -5655,8 +4970,8 @@ function bootstrap(): void {
       } else {
         // Continuous WASD world pan in Tabletop Orbit
         if (!isEditableElementFocused(null)) {
-          const forwardInput = (heldKeys.has('KeyW') ? 1 : 0) - (heldKeys.has('KeyS') ? 1 : 0);
-          const rightInput = (heldKeys.has('KeyD') ? 1 : 0) - (heldKeys.has('KeyA') ? 1 : 0);
+          const forwardInput = (playerControls.held.has('KeyW') ? 1 : 0) - (playerControls.held.has('KeyS') ? 1 : 0);
+          const rightInput = (playerControls.held.has('KeyD') ? 1 : 0) - (playerControls.held.has('KeyA') ? 1 : 0);
           if (forwardInput !== 0 || rightInput !== 0) {
             hybridCamera.panByInput(forwardInput, rightInput, frameDt);
           }

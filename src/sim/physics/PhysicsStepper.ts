@@ -25,7 +25,8 @@ const NEAR_GROUND_PROBE_DIST = 0.15;
 const STEP_UP_MAX_HEIGHT = 1.15;
 const SLEEP_SPEED_THRESHOLD = 0.08;
 const SLEEP_TIME_THRESHOLD = 0.25;
-const FALL_DAMAGE_MIN_DIST = 9;
+/** Falls up to this many blocks don't hurt. */
+const FALL_DAMAGE_MIN_DIST = 14;
 const FALL_DAMAGE_SCALE = 2.5;
 const FALL_DAMAGE_MAX = 35;
 const PROJECTILE_OWNER_GRACE_SECONDS = 0.15;

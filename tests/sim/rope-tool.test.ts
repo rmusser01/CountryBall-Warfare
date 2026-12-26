@@ -281,12 +281,13 @@ describe.each([
       hang(r);
       place(r, { y }, { y: vy });
       r.engine.releaseRope();
+      fill(r.engine.grid, 20, 70, CEILING, CEILING, VoxelMaterial.AIR); // room for the arc
       land(r);
       return r.ball.pendingDamage ?? 0;
     };
-    expect(fall(GROUND + 7, 0)).toBe(0);
-    expect(fall(GROUND + 7, 16)).toBeGreaterThan(0); // 4 more blocks up first
-    expect(fall(GROUND + 13, 0)).toBeGreaterThan(0);
+    expect(fall(GROUND + 12, 0)).toBe(0);
+    expect(fall(GROUND + 12, 16)).toBeGreaterThan(0); // 4 more blocks up first
+    expect(fall(GROUND + 18, 0)).toBeGreaterThan(0);
   });
 
   it('no weapon change or shot while hanging; both work in mid-air after letting go', () => {

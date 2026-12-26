@@ -138,12 +138,12 @@ describe('Tunneling & Mobility Tools', () => {
     expect(active.hp).toBe(hp);
   });
 
-  // Plateau top y=16; from x=56 the ground is `drop` blocks lower, with a rock wall at x=62..66.
-  function torchOffLedge(drop: number, pitch = 0) {
+  // Plateau top y=16; from x=56 the ground is `drop` blocks lower, up to a rock wall `gap` blocks on.
+  function torchOffLedge(drop: number, pitch = 0, gap = 6) {
     const grid = makeSolidHillGrid();
-    for (let x = 56; x <= 61; x++) {
+    for (let x = 56; x < 56 + gap; x++) {
       for (let z = 56; z <= 72; z++) {
-        for (let y = 17 - drop; y <= 16; y++) grid.set(x, y, z, VoxelMaterial.AIR);
+        for (let y = 17 - drop; y <= 28; y++) grid.set(x, y, z, VoxelMaterial.AIR);
       }
     }
     const engine = new MatchEngine(makeConfig(), grid);
@@ -175,7 +175,7 @@ describe('Tunneling & Mobility Tools', () => {
   });
 
   it('Blowtorch ends early when the ball is hurt by a long fall', () => {
-    const { engine, active } = torchOffLedge(16);
+    const { engine, active } = torchOffLedge(16, 0, 20); // wide enough to reach the bottom before the wall
     const hp = effectiveHp(active);
     let steps = 1;
     while (engine.activeTool !== null && steps < 600) {

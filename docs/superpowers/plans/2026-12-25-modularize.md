@@ -47,7 +47,7 @@ Most likely to bite a player, with the task that owns the check:
 ```
 src/sim/core/        Types.ts  math.ts
 src/sim/voxel/       + StripPlane.ts  FortSlotGraph.ts  PadSupport.ts
-src/sim/physics/     + Damage.ts
+src/sim/physics/     + Damage.ts  Shoes.ts
 src/sim/game/engine/ EngineCore.ts  Blasts.ts  Movement.ts  Items.ts  Projectiles.ts
                      Guns.ts  Melee.ts  Strikes.ts  DigTools.ts  MoveTools.ts  WeaponInput.ts  Spawning.ts
 src/sim/ai/          + PlanTypes.ts  Terrain.ts  FortActions.ts  Rollouts.ts  ShotScoring.ts
@@ -145,7 +145,7 @@ npm run build && PORT=8791 HOST=127.0.0.1 DATA_DIR="$(mktemp -d)" npm start
 
 ### Task 3: `sim/core` and the import test
 
-**Files:** Create `src/sim/core/Types.ts`, `src/sim/voxel/PadSupport.ts`, `tests/architecture.test.ts`. Move `game/Damage.ts` → `physics/`, `game/StripPlane.ts` → `voxel/`, `editor/FortSlotGraph.ts` → `voxel/`. Modify `src/sim/game/Types.ts` and the importers of the moved files.
+**Files:** Create `src/sim/core/Types.ts`, `src/sim/voxel/PadSupport.ts`, `tests/architecture.test.ts`. Move `game/Damage.ts` and `game/Shoes.ts` → `physics/`, `game/StripPlane.ts` → `voxel/`, `editor/FortSlotGraph.ts` → `voxel/`. Modify `src/sim/game/Types.ts` and the importers of the moved files, in `src`, `server` and `tests` (paths only; leave no forwarding file behind).
 
 - [ ] **Step 1: Write the failing test**
 
@@ -160,12 +160,14 @@ it('src/sim has no runtime import cycles', …);              // `import type` i
 ```
 
   `game` and `core` types that mention `VoxelGrid` need no exception: `MatchView` stays in `game`.
-- [ ] **Step 2: Run it.** `npx vitest run tests/architecture.test.ts`. Expected: the layer test and the cycle test fail, listing about 25 imports and the cycle StripGenerator → IslandGenerator → RopeAnchors.
+- [ ] **Step 2: Run it.** `npx vitest run tests/architecture.test.ts`. Expected: the layer test and the cycle test fail, listing about 30 imports and the cycles IslandGenerator → RopeAnchors → StripGenerator → IslandGenerator and RopeAnchors ↔ StripGenerator.
 - [ ] **Step 3: Move.**
   - Everything in `game/Types.ts` goes to `core/Types.ts`, except `ActiveToolState`, `MatchConfig`, `MatchView` and any type that mentions them. `game/Types.ts` starts with `export * from '../core/Types';`.
   - `CUSTOM_WATER_MIN` and `CUSTOM_WATER_MAX` go to `core/Types.ts`; `CustomMapFormat` re-exports them.
   - `measurePadSupport` and `PadSupportResult` go to `voxel/PadSupport.ts`; `FortBlueprints` re-exports them.
   - `type Rng` goes to `voxel/Prng.ts`; both copies in `game` go away.
+  - `TORPEDO_SPEED` goes from `game/Weapons.ts` to `physics/PhysicsStepper.ts`; `MatchEngine` imports it from there.
+  - `seaOf` stays in `game/Types.ts` (it reads `MatchConfig`); `SeaDepth`, `SEA_LABELS`, `DEEP_SEA_*` and `getBoardPreset` go to `core/Types.ts`.
   - `STRIP_SEA_MARGIN` goes to `voxel/StripPlane.ts`. That breaks the cycle.
   - Files in `voxel` and `physics` import from `../core/Types`. Leave every other importer alone.
 - [ ] **Step 4:** `npx vitest run tests/architecture.test.ts tests/golden`. Expected: pass.

@@ -20,4 +20,12 @@ export type EngineCore = Pick<
   | 'deathHoldTimer'
   | 'fortCollapseDepth'
   | 'updateFog'
+  | 'lowGravityActive'
+  | 'waterLevel'
+  | 'activeTool'
+  | 'isCharging'
+  | 'leap'
+  | 'earlyLong'
+  | 'earlyJump'
+  | 'ropeFlight'
 >;

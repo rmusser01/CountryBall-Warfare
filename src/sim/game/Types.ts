@@ -412,6 +412,7 @@ export type WeaponId =
   | 'ice_shoes'
   | 'water_shoes'
   | 'climbing_shoes'
+  | 'scuba'
   | 'obelisk'
   | 'earthquake'
   | 'nuke'
@@ -561,7 +562,7 @@ export interface PlayerInput {
   backflip?: boolean;
   /** With `jump` (Shift+Space): a long jump while walking, a backflip while standing. */
   longJump?: boolean;
-  /** Rope: above zero reels in, below zero pays out. */
+  /** Rope: above zero reels in, below zero pays out. Swimming: up and down. */
   reel?: number;
   aimDeltaYaw: number;
   aimDeltaPitch: number;
@@ -588,7 +589,7 @@ export interface RadarScan {
   pings: RadarPing[];
 }
 
-export type ShoeId = Extract<WeaponId, 'running_shoes' | 'ice_shoes' | 'water_shoes' | 'climbing_shoes'>;
+export type ShoeId = Extract<WeaponId, 'running_shoes' | 'ice_shoes' | 'water_shoes' | 'climbing_shoes' | 'scuba'>;
 
 export interface UnitState {
   id: string;

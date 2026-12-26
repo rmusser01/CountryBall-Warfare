@@ -117,6 +117,7 @@ describe('touchWording', () => {
     for (const [keys, touch] of [
       ['Click island to drop Airstrike', 'Tap island to drop Airstrike'],
       ['[WASD] swing, [Q/E] up / down, [Space] lets go.', '◀▶▲▼ swing, ▲▼ up / down, Jump lets go.'],
+      ['Swim with [WASD], [Space] up, [Shift] down.', 'Swim with ◀▶▲▼, Jump up, Long down.'],
       ['Left-click target to lock beacon, then hold [F] to launch.', 'Tap target to lock beacon, then hold Fire to launch.'],
       ['Press [G] for 1–5s fuse.', 'Press Fuse for 1–5s fuse.'],
       ['Free action (1/turn): click to place bridge.', 'Free action (1/turn): tap to place bridge.'],

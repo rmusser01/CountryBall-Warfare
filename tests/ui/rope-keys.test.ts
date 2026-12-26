@@ -1,9 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { JumpTaps, aimAtPoint, pointingDelta, reelInput, reelKeys } from '../../src/ui/ropeKeys';
+import { JumpTaps, aimAtPoint, pointingDelta, reelInput, reelKeys, swimInput } from '../../src/ui/ropeKeys';
 import { aimKeys, mapSideViewKeys } from '../../src/ui/sideControls';
 import { AIM_PITCH_MIN } from '../../src/sim/game/Types';
 
 const set = (...k: string[]) => new Set(k);
+
+it('Space swims up, Shift down, and Shift wins, as the touch button "Long" presses both', () => {
+  expect([set(), set('Space'), set('ShiftLeft'), set('ShiftRight'), set('Space', 'ShiftLeft')].map(swimInput)).toEqual([0, 1, -1, -1, -1]);
+});
 
 describe('JumpTaps', () => {
   it('two presses within 0.3 s: jump, then backflip; a third is a jump again', () => {

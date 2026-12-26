@@ -9,7 +9,7 @@ import { TouchControls } from './ui/TouchControls';
 import { createTurnAlert } from './ui/turnAlert';
 import { fastForwardFactor } from './ui/fastForward';
 import { spendDirectionKeys } from './ui/spentKeys';
-import { JumpTaps, pointingDelta, reelInput, releaseSpentKeys } from './ui/ropeKeys';
+import { JumpTaps, pointingDelta, reelInput, releaseSpentKeys, swimInput } from './ui/ropeKeys';
 import {
   dragAction,
   edgePanInput,
@@ -83,6 +83,7 @@ import {
   type WeaponId,
 } from './sim/game/Types';
 import { GunLock } from './sim/game/GunLock';
+import { swims } from './sim/game/Shoes';
 import { GUNS, isGun, QUICK_BAR_WEAPONS, WEAPONS } from './sim/game/Weapons';
 import { raycastUnits, raycastVoxels } from './sim/physics/VoxelRaycast';
 import { countryMapKey, resolveCountryMap } from './sim/voxel/CountryShapes';
@@ -657,6 +658,12 @@ function bootstrap(): void {
   /** The local player's ball is on the rope, standing or swinging. */
   const isHanging = (view: MatchView): boolean =>
     view.activeTool?.kind === 'rope' && view.isLocalPlayerControllingTurn();
+
+  /** The local player's ball is under water in scuba gear. */
+  const isSwimming = (view: MatchView): boolean => {
+    const unit = view.getActiveUnit();
+    return Boolean(unit?.alive && swims(unit, view.waterLevel) && view.isLocalPlayerControllingTurn());
+  };
 
   /** Arrows look around the map, on any turn. While a target is being picked, buildHumanInput pans. */
   const lookWithArrows = (dt: number): void => {
@@ -4924,7 +4931,9 @@ function bootstrap(): void {
       !matchHud.isFortBuildTrayOpen() &&
       fortPlacement === null
     ) {
-      if (isHanging(view)) {
+      if (isSwimming(view)) {
+        jumpTaps.reset(); // held to swim up: see buildHumanInput
+      } else if (isHanging(view)) {
         // This press lets go: it never counts towards a backflip
         pendingJump = true;
         jumpTaps.reset();
@@ -5209,7 +5218,7 @@ function bootstrap(): void {
       jump,
       backflip,
       longJump,
-      reel: hanging ? reelInput(heldKeys, sideView) : 0,
+      reel: hanging ? reelInput(heldKeys, sideView) : isSwimming(view) ? swimInput(heldKeys) : 0,
       aimDeltaYaw,
       aimDeltaPitch,
       fireHeld,

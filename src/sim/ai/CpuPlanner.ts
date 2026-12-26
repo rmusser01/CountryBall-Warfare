@@ -5331,7 +5331,7 @@ export class CpuPlanner {
       }
     }
     const stuck = active.grounded && Math.hypot(active.vel.x, active.vel.z) < 1;
-    return { ...makeIdleCommand(), moveX: to.x, moveZ: to.z, jump: stuck };
+    return { ...makeIdleCommand(), moveX: to.x, moveZ: to.z, jump: stuck, reel: 1 };
   }
 
   private computeRetreatCommand(engine: MatchEngine): CpuCommand {

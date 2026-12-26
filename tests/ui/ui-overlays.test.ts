@@ -2976,7 +2976,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     refresh();
     const badge = findAll(root, (el) => el.classList.contains('hud-buff-shoes'))[0];
     const slot = (id: string) => findAll(root, (el) => el.dataset.weaponId === id || el.dataset.weapon === id)[0] as unknown as HTMLButtonElement;
-    const prompt = () => findAll(root, (el) => /Get ashore before your turn ends/.test(el.textContent) && el.style.display !== 'none').length > 0;
+    const prompt = (text: RegExp) => findAll(root, (el) => text.test(el.textContent) && el.style.display !== 'none').length > 0;
     expect(badge.style.display).toBe('none');
     expect(slot('water_shoes').disabled).toBe(false);
 
@@ -2986,11 +2986,22 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     expect(badge.textContent).toBe('🤿 2');
     expect(slot('water_shoes').disabled).toBe(true);
     expect(slot('running_shoes').disabled).toBe(false);
-    expect(prompt()).toBe(false);
+    expect(prompt(/UNDER WATER/)).toBe(false);
 
     engine.waterLevel = unit.pos.y + 3;
+    engine.selectWeapon('bazooka');
     refresh();
-    expect(prompt()).toBe(true);
+    expect(prompt(/UNDER WATER · 4 of 6 deep/)).toBe(true);
+    expect(prompt(/Bazooka doesn't work here/)).toBe(true);
+    expect(prompt(/Get ashore/)).toBe(false); // it may stay down for the other teams' turns
+    expect(['bazooka', 'shotgun', 'running_shoes', 'jetpack'].map((id) => slot(id).disabled)).toEqual([true, true, true, true]);
+    expect(['bat', 'uppercut', 'poke', 'battle_axe'].map((id) => slot(id).disabled)).toEqual([false, false, false, false]);
+
+    unit.shoes = { kind: 'scuba', turns: 1 };
+    engine.selectWeapon('bat');
+    refresh();
+    expect(prompt(/\[Space\] up · \[Shift\] down · Last turn: get ashore before it ends/)).toBe(true);
+    expect(prompt(/doesn't work here/)).toBe(false);
 
     vi.spyOn(engine.fog, 'isUnitVisibleToTeam').mockReturnValue(false);
     refresh();

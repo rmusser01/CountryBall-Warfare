@@ -27,7 +27,7 @@ import { bounceSpeed, landsOn, nextBounce, POGO_STEER_RATE, STOMP_LIFT, stompDam
 import { backflip, climbLeap, held, ignoresKeys, startLeap, startLongJump, steerLeap, type Leap } from './Leap';
 import { GAS_CLOUD_RADIUS, HazardSystem, type HazardStepCallbacks } from './HazardSystem';
 import { scanRadar } from './Radar';
-import { drowns, isShoes, isSubmerged, SHOE_TURNS, SHOES, wears } from './Shoes';
+import { drowns, isShoes, isSubmerged, SHOES, shoeTurns, swims, wears } from './Shoes';
 import { ballNames, pickQuip, resolveNation } from './Roster';
 import { attachRope, findRopeHold, ledgeAbove, stepRope } from '../physics/RopePhysics';
 import { holdOnPlane, planarDir, snapYawToPlane } from './StripPlane';
@@ -78,7 +78,7 @@ import {
   type WeaponId,
   fullHp,
 } from './Types';
-import { createFortsTeamAmmo, createInitialTeamAmmo, GUNS, SUPER_WEAPONS, WEAPON_ORDER, RETREAT_TIMING, ROPE_LATCHES, ROPE_REST_SECONDS, SKIPPING_WEAPONS, WEAPONS } from './Weapons';
+import { createFortsTeamAmmo, createInitialTeamAmmo, GUNS, SUPER_WEAPONS, WEAPON_ORDER, RETREAT_TIMING, ROPE_LATCHES, ROPE_REST_SECONDS, SKIPPING_WEAPONS, UNDERWATER_WEAPONS, WEAPONS } from './Weapons';
 
 const TURN_INTRO_DURATION = 1.2;
 const TURN_END_DURATION = 1.2;
@@ -1354,7 +1354,7 @@ export class MatchEngine implements MatchView {
   private endTurnIdle(active: UnitState | null): void {
     this.retreatTaken = true;
     this.turnSkippedThisTurn = true;
-    const moving = active?.alive && (!active.grounded || (!active.settled && isSlippery(this.grid, active.pos, active.shoes)));
+    const moving = active?.alive && !active.settled && (!active.grounded || isSlippery(this.grid, active.pos, active.shoes));
     if (moving) this.enterResolving();
     else this.enterTurnEnd();
   }
@@ -1399,12 +1399,12 @@ export class MatchEngine implements MatchView {
     });
   }
 
-  /** The end of the ball's own turn: it must be ashore, and its shoes have a turn less in them. */
+  /** The end of the ball's own turn: its shoes have a turn less in them. When they run out, it must be ashore. */
   private wearShoes(): void {
     const active = this.getActiveUnit();
-    if (!active?.alive || !active.shoes) return;
+    if (!active?.alive || !active.shoes || --active.shoes.turns > 0) return;
     if (isSubmerged(active, this.waterLevel)) this.drownUnit(active);
-    else if (--active.shoes.turns <= 0) active.shoes = undefined;
+    active.shoes = undefined;
   }
 
   /** What a weapon crate can hold in this match. */
@@ -1413,10 +1413,14 @@ export class MatchEngine implements MatchView {
     return pool.filter((w) => w !== 'ice_shoes' || this.hasIce);
   }
 
-  /** No weapons or gear under water: the one place every way to fire asks. */
-  private weaponsBlocked(): boolean {
+  private isActiveUnderWater(): boolean {
     const active = this.getActiveUnit();
     return Boolean(active && isSubmerged(active, this.waterLevel));
+  }
+
+  /** Few weapons and no gear work under water: the one place every way to fire asks. */
+  private weaponsBlocked(): boolean {
+    return this.isActiveUnderWater() && !UNDERWATER_WEAPONS.has(this.selectedWeapon);
   }
 
   private isWeaponSwitchLocked(): boolean {
@@ -1497,7 +1501,7 @@ export class MatchEngine implements MatchView {
       this.isCharging ||
       this.activeTool !== null ||
       this.stats.shotsFired !== this.shotsAtTurnStart ||
-      this.weaponsBlocked() || // a ball under water is this turn's problem, not one to skip past
+      this.isActiveUnderWater() || // its air runs out by turns, so its turn can't be skipped past
       this.forts?.fortActionUsedThisTurn;
     if (!this.config.ballSelect || this.phase !== 'ACTING' || acted) return false;
 
@@ -2430,7 +2434,7 @@ export class MatchEngine implements MatchView {
       input = { ...input, jump: false, backflip: false, fireHeld: false };
     }
 
-    if (this.activeTool !== null && this.weaponsBlocked()) {
+    if (this.activeTool !== null && this.isActiveUnderWater()) {
       const { kind } = this.activeTool;
       this.endRope(active);
       this.detachJetpack();
@@ -2570,7 +2574,7 @@ export class MatchEngine implements MatchView {
   private putOnShoes(active: UnitState, team: TeamState, kind: ShoeId): void {
     if (active.shoes?.kind === kind) return;
     team.ammo[kind]--; // Infinity stays Infinity
-    active.shoes = { kind, turns: SHOE_TURNS };
+    active.shoes = { kind, turns: shoeTurns(kind) };
     this.stats.shotsFired++; // like the other free actions, so Ball Select sees that the ball has acted
     this.events.push({ type: 'WEAPON_FIRED', unitId: active.id, weaponId: kind, pos: { ...active.pos } });
     this.events.push({ type: 'BUFF_ACTIVATED', kind: 'shoes', unitId: active.id, teamIndex: this.activeTeamIndex, pos: { ...active.pos } });
@@ -4911,6 +4915,10 @@ export class MatchEngine implements MatchView {
     let move = this.isCharging ? { x: 0, z: 0 } : keys;
     let jump = !this.isCharging && input.jump;
     let flip = !this.isCharging && Boolean(input.backflip);
+    if (active?.alive && swims(active, this.waterLevel)) {
+      this.leap = null;
+      return this.stepAllUnits(move, false, dt, false, this.isCharging ? 0 : clamp(input.reel ?? 0, -1, 1));
+    }
     if (!active?.alive) return this.stepAllUnits(move, jump, dt);
 
     if (active.moveState === 'knocked') this.leap = null;
@@ -4994,6 +5002,7 @@ export class MatchEngine implements MatchView {
     activeJump: boolean,
     dt: number,
     skipActiveUnit = false,
+    activeUp = 0,
   ): { activeDamaged: boolean } {
     let activeDamaged = false;
 
@@ -5014,6 +5023,7 @@ export class MatchEngine implements MatchView {
         dt,
         gravityScale,
         isActive && this.activeTool === null,
+        isActive ? activeUp : 0,
       );
 
       if (res.jumped) {

@@ -68,6 +68,7 @@ export const WEAPON_ORDER: readonly WeaponId[] = [
   'ice_shoes',
   'water_shoes',
   'climbing_shoes',
+  'scuba',
   ...SUPER_WEAPONS,
 ];
 
@@ -143,6 +144,7 @@ export const WEAPON_CATEGORIES: ReadonlyArray<{
       'ice_shoes',
       'water_shoes',
       'climbing_shoes',
+      'scuba',
     ],
   },
   {
@@ -1067,7 +1069,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     maxSpeed: 0,
     shotsPerTurn: 1,
     retreatSeconds: 0,
-    tip: 'Free action: walk up to 6 blocks under water, for 2 of this ball\'s turns. Be ashore when your turn ends!',
+    tip: 'Free action: walk up to 6 blocks under water, for 2 of this ball\'s turns. Be ashore when the last one ends!',
   },
   climbing_shoes: {
     id: 'climbing_shoes',
@@ -1089,7 +1091,28 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     shotsPerTurn: 1,
     retreatSeconds: 0,
     tip: 'Free action: walk straight up walls, for 2 of this ball\'s turns. Let go of the key and you drop.',
+  },  scuba: {
+    id: 'scuba',
+    category: 'utility',
+    name: 'Scuba Tank & Flippers',
+    shortName: 'SCBA',
+    initialAmmo: 1,
+    blastRadius: 0,
+    maxDamage: 0,
+    knockbackStrength: 0,
+    windFactor: 0,
+    bounces: false,
+    bounceRestitution: 0,
+    hasFuse: false,
+    defaultFuse: 0,
+    chargeable: false,
+    minSpeed: 0,
+    maxSpeed: 0,
+    shotsPerTurn: 1,
+    retreatSeconds: 0,
+    tip: 'Free action: swim freely under water, for 3 of this ball\'s turns. Space up, Shift down. Be ashore when the last one ends!',
   },
+
   obelisk: superWeapon('obelisk', 'Marble Obelisk', 'OBL', 6.0, 75, 30,
     'Crate-only super: click to drop a colossal marble obelisk that slams down repeatedly.'),
   earthquake: superWeapon('earthquake', 'Tectonic Tremor', 'EQK', 0, 0, 0,
@@ -1164,6 +1187,9 @@ export function createFortsTeamAmmo(superWeapons: SuperWeaponMode = 'crates'): R
 export const SKIPPING_WEAPONS: ReadonlySet<WeaponId> = new Set<WeaponId>([
   'bazooka', 'mortar', 'homing', 'poland_rocket', 'grenade', 'cluster', 'banana', 'holy_grenade', 'mustard_gas',
 ]);
+
+/** What a ball under water can use. Everything else is shut down there. */
+export const UNDERWATER_WEAPONS: ReadonlySet<WeaponId> = new Set<WeaponId>(['bat', 'uppercut', 'poke', 'battle_axe']);
 
 /**
  * When an attack's retreat window opens: at once, when the shot first lands, or once everything it

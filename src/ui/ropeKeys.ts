@@ -39,6 +39,12 @@ export function reelInput(held: ReadonlySet<string>, side: boolean): -1 | 0 | 1 
   return (has('KeyQ', 'ArrowUp', 'KeyW') - has('KeyE', 'ArrowDown', 'KeyS')) as -1 | 0 | 1;
 }
 
+/** Scuba gear: +1 swims up, -1 down. Shift wins, because the touch button "Long" presses Space with it. */
+export function swimInput(held: ReadonlySet<string>): -1 | 0 | 1 {
+  if (held.has('ShiftLeft') || held.has('ShiftRight')) return -1;
+  return held.has('Space') ? 1 : 0;
+}
+
 export function aimAtPoint(from: Vec3, to: Vec3): { yaw: number; pitch: number } {
   const x = to.x - from.x;
   const z = to.z - from.z;

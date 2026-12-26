@@ -8,7 +8,7 @@ import {
   type UnitState,
   type Vec3,
 } from '../game/Types';
-import { CLIMB_SPEED, drowns, isSubmerged, RUN_SCALE, wears } from '../game/Shoes';
+import { CLIMB_SPEED, drowns, isSubmerged, RUN_SCALE, SWIM_SPEED, swims, wears } from '../game/Shoes';
 import { holdOnPlane } from '../game/StripPlane';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
 import { estimateSurfaceNormal } from './SurfaceNormal';
@@ -378,6 +378,70 @@ function skid(unit: UnitState, n: Vec3, g: number, dt: number, mu: number): void
   unit.vel.z *= keep;
 }
 
+/** How fast water takes the speed out of a ball that was hit, per second. */
+const WATER_DRAG = 4;
+/** How fast a swimming ball takes up the keys' speed, or stops, per second. */
+const SWIM_BLEND = 8;
+
+/**
+ * One tick of a ball in scuba gear under water: no weight, the same speed every way, still when no key is
+ * held. It stays below the surface unless a hit throws it out, and goes up a step of one block, so it
+ * climbs ashore. Never `grounded`, so nothing on land (jumps, falls, grip) applies.
+ */
+function swim(
+  grid: VoxelGrid,
+  unit: UnitState,
+  dir: Vec3,
+  waterLevel: number,
+  dt: number,
+): { landedFallDist: number; fallDamage: number; drowned: boolean; jumped: boolean } {
+  const { pos, vel } = unit;
+  const knocked = unit.moveState === 'knocked';
+  const mag = Math.hypot(dir.x, dir.y, dir.z);
+  const held = !knocked && mag > 0.01;
+  const keep = Math.exp(-(knocked ? WATER_DRAG : SWIM_BLEND) * dt);
+  const top = held ? SWIM_SPEED / Math.max(1, mag) : 0;
+  vel.x = dir.x * top + (vel.x - dir.x * top) * keep;
+  vel.y = dir.y * top + (vel.y - dir.y * top) * keep;
+  vel.z = dir.z * top + (vel.z - dir.z * top) * keep;
+  holdOnPlane(grid, pos, vel);
+  unit.grounded = false;
+
+  const radius = UNIT_COLLISION_RADIUS;
+  // Just under the line where a ball counts as under water, so it doesn't bob in and out.
+  const surface = waterLevel + radius - 1.25;
+  const steps = Math.max(1, Math.ceil((Math.hypot(vel.x, vel.y, vel.z) * dt) / MAX_SUBSTEP_DIST));
+  const subDt = dt / steps;
+  for (let s = 0; s < steps; s++) {
+    for (const axis of ['x', 'z'] as const) {
+      const to = { x: pos.x, z: pos.z };
+      to[axis] += vel[axis] * subDt;
+      if (held) to[axis] = clamp(to[axis], radius, (axis === 'x' ? grid.sizeX : grid.sizeZ) - radius); // not off the board
+      if (to[axis] === pos[axis]) continue;
+      if (!overlapsSolid(grid, to.x, pos.y, to.z, radius)) pos[axis] = to[axis];
+      else if (!tryStepUp(grid, pos, to.x, to.z, radius, true)) vel[axis] = 0;
+    }
+    let y = pos.y + vel.y * subDt;
+    if (!knocked && vel.y > 0) y = Math.max(pos.y, Math.min(y, surface));
+    const stop =
+      vel.y > 0
+        ? resolveCeilingY(grid, pos.x, pos.y, y, pos.z, radius)
+        : resolveLandingY(grid, pos.x, pos.y, y, pos.z, radius);
+    pos.y = stop ?? y;
+    if (stop !== null || y === surface) vel.y = 0;
+  }
+  unit.fallStartY = pos.y;
+
+  const still = !held && Math.hypot(vel.x, vel.y, vel.z) < SLEEP_SPEED_THRESHOLD;
+  unit.sleepTimer = still ? unit.sleepTimer + dt : 0;
+  unit.settled = still && unit.sleepTimer >= SLEEP_TIME_THRESHOLD;
+  if (unit.settled) {
+    unit.vel = { x: 0, y: 0, z: 0 };
+    unit.moveState = 'normal';
+  }
+  return { landedFallDist: 0, fallDamage: 0, drowned: isOutOfBoard(pos, grid), jumped: false };
+}
+
 export function stepUnitMovement(
   grid: VoxelGrid,
   unit: UnitState,
@@ -388,13 +452,21 @@ export function stepUnitMovement(
   gravityScale = 1.0,
   /** Walking on its own feet, not driven by a tool: running and climbing shoes count. */
   onFoot = false,
+  /** Up (above zero) and down for a swimming ball. */
+  up = 0,
 ): { landedFallDist: number; fallDamage: number; drowned: boolean; jumped: boolean } {
   if (!unit.alive) {
     return { landedFallDist: 0, fallDamage: 0, drowned: false, jumped: false };
   }
 
+  if (swims(unit, waterLevel)) return swim(grid, unit, { x: moveDir.x, y: up, z: moveDir.z }, waterLevel, dt);
+
   const radius = UNIT_COLLISION_RADIUS;
   const wasGrounded = unit.grounded;
+  if (unit.moveState === 'knocked' && isSubmerged(unit, waterLevel)) {
+    const keep = Math.exp(-WATER_DRAG * dt);
+    unit.vel = { x: unit.vel.x * keep, y: unit.vel.y * keep, z: unit.vel.z * keep };
+  }
   let jumped = false;
   const climber = onFoot && unit.moveState !== 'knocked' && wears(unit, 'climbing_shoes');
   const climbing = climber && unit.vel.y === CLIMB_SPEED; // as the last step left it

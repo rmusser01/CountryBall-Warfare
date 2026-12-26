@@ -74,10 +74,15 @@ Rules for every layout:
 A 2D map is drawn, checked, and drawn again if it fails, up to 6 times with the same layout. The best one is kept,
 so a match always gets a map. It fails when:
 
-- it has fewer than 24 good starting spots;
-- a starting spot is on a piece of walkable ground less than 10 columns wide; or
-- more than a fifth of its width is one level stretch (tops within 3 blocks of each other) with nothing standing on
-  it. The Lagoon's sea does not count.
+- the spawn finder gives fewer than 24 spots, or they all sit within half of the map's width;
+- too many of the 24 are on small ledges: natural ground less than 10 columns wide, measured before structures are
+  placed. The aim is at most 6 of 24; or
+- more than a fifth of its width is one level stretch (tops within 3 blocks of each other). Structures and water
+  end a stretch. It is measured on the outline seen from above, or on the cave floor in a Grotto.
+
+The limits are tuned by drawing many seeds: at least 3 of 4 first draws of every layout must pass, or the limit or the
+layout is changed. A check that rejects nearly everything, or nothing, is no use. The spawn finder itself does not
+change, as saved maps and the practice range use it too.
 
 The redraws use fixed variations of the seed, so every player online gets the same map. Making a map must stay
 under 100 ms on the large size.
@@ -102,11 +107,16 @@ Four new kinds, each with three layouts picked by the seed, in setup, online lob
 
 - **Random** joins the 3D map list and picks among all nine kinds, not country maps. The default stays Shattered
   archipelago.
-- Each works in every size, biome and sea depth, with the same count of good starting spots as today's kinds.
-- Sky islands: there is always dry land below, so a fall is not always a drowning. Neighbouring islands are close
-  enough to rope across (30 blocks).
-- Hollow mountain: tunnels are at least 14 wide and 10 high, for the camera. Balls start outside or in the halls.
-- The map check runs on the new kinds: enough starting spots, and none on a piece of ground under 40 columns.
+- Each works in every size, biome and sea depth, with 24 starting spots.
+- Sky islands: a low island lies under at least half of the floating land, so many falls end on ground, not in the
+  sea. Balls start on the floating islands and on low ground open to the sky. Neighbouring islands are close enough to
+  rope across (30 blocks).
+- Hollow mountain: tunnels are at least 14 wide and 10 high, for the camera. Balls start and crates land on the
+  mountain, round it, and on the floor of the Open top hall. The caves are for cover and short cuts. Airstrikes stay,
+  and hit the outside.
+- The map check runs on the new kinds' ground heights, before the blocks are filled in: 24 starting spots, at most 6
+  of them on ground under 40 columns, tuned as in Part 1. Making a large 3D map must stay under 1 second, the limit
+  the tests already set.
 - The five kinds of today do not change, seed for seed. Their outlines already vary, and the recorded matches and
   shared seeds depend on them.
 
@@ -117,13 +127,15 @@ Exact sizes and noise inside each layout, how a layout is drawn, and the scoring
 ## Non-goals
 
 New 2D styles; a layout picker; landmarks; new structures; changes to the five 3D kinds, country maps or forts maps;
-better computer players.
+better computer players; closed 3D maps where balls start underground (the finder for starts, crates and computer
+players only knows the top of the ground).
 
 ## Risks
 
 - Computer players may be weak in caves and on sky islands. Whole computer matches are played on every layout; a
   layout where they mostly drown or never hit is changed or dropped, and the owner is told.
-- The 3D camera inside Hollow mountain. It is looked at in the game before the rest of that kind is built.
+- The 3D camera inside Hollow mountain. One tunnel is tried in the game first. If the view is poor, the kind is
+  dropped and Part 2 ships with three; camera changes are not part of this.
 
 ## Approaches
 

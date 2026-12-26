@@ -15,7 +15,7 @@
 - **Do not start until PRs 69, 77, 79, 80 and 81 are merged.** Then rebase this branch on `origin/main`.
 - Move code, do not rewrite it. The only edits allowed inside a moved body: `this.` becomes the first parameter, names of moved functions, imports.
 - Order of `rng()` calls, `nextId()` calls and `events.push()` must not change.
-- A hash in `tests/golden/hashes.json` may change only in a commit on `main` that changes gameplay, never on a refactor branch.
+- A recorded hash (`tests/golden/__snapshots__/`) may change only in a commit that changes gameplay, never on a refactor branch.
 - No new dependency. No gameplay, look, network message or saved-map change. Bugs found: write them in the PR description, do not fix them here.
 - `src/sim` uses no browser features (the server runs it).
 - Existing import paths used by tests keep working through re-exports, so tests change only where a step says so.
@@ -56,7 +56,7 @@ src/render/effects/  EffectAssets.ts  Transients.ts  ProjectileModels.ts  Critte
                      DisasterModels.ts  ItemModels.ts  AimAndPreviews.ts  vfx/{blasts,weapons,critters,disasters,status}.ts
 src/app/             App.ts  NetBanner.ts  MapChoice.ts  PlayerControls.ts  Placement.ts  MatchScene.ts
                      SetupPreview.ts  EditorAim.ts  EditorMode.ts  EditorFrame.ts  OnlineLobby.ts  Modes.ts  Listeners.ts
-tests/golden/        record.ts  cpu-matches.test.ts  weapon-sweep.test.ts  hashes.json
+tests/golden/        record.ts  cpu-matches.test.ts  weapon-sweep.test.ts  __snapshots__/
 tests/architecture.test.ts     scripts/smoke.mjs
 ```
 
@@ -64,12 +64,13 @@ tests/architecture.test.ts     scripts/smoke.mjs
 
 ### Task 1: Recorded matches
 
-**Files:** Create `tests/golden/record.ts`, `tests/golden/cpu-matches.test.ts`, `tests/golden/weapon-sweep.test.ts`, `tests/golden/hashes.json`
+**Files:** Create `tests/golden/record.ts`, `tests/golden/cpu-matches.test.ts`, `tests/golden/weapon-sweep.test.ts`. Vitest writes `tests/golden/__snapshots__/*.snap`; commit those too.
 
 **Interfaces — produces:**
 - `recordCpuMatch(cfg: MatchConfig): { hash: string; phase: TurnPhase }`
 - `recordWeapon(id: WeaponId): { hash: string; fired: boolean }`
-- `expectGolden(key: string, hash: string): void`: compares with `hashes.json`; with `UPDATE_GOLDEN=1` it writes the key instead.
+
+Hashes are stored with vitest's own `toMatchSnapshot()`. Each test file starts with a comment for the next person: if you changed gameplay on purpose, run `npx vitest run tests/golden -u` and commit the new hashes; if you did not, your change altered the game.
 
 - [ ] **Step 1: Write `record.ts`.** SHA-256 over, in order:
   - CPU match: `new LocalMatchSession(new MatchEngine(cfg))`, `step(FIXED_DT, null)` until `MATCH_OVER` or 21,600 steps. Every step with events: `JSON.stringify(events)`. Every 30th step: `JSON.stringify([phase, units, projectiles, mines, crates, wind, waterLevel])`. At the end: `grid.rawData()`.
@@ -93,28 +94,30 @@ it.each([
 ])('%s match replays exactly', (key, cfg) => {
   const r = recordCpuMatch(cfg as unknown as MatchConfig);
   expect(r.phase).toBe('MATCH_OVER');
-  expectGolden(`match:${key}`, r.hash);
-});
+  expect(r.hash).toMatchSnapshot();
+}, 60_000);
 
 // weapon-sweep.test.ts
 it.each(Object.keys(WEAPONS) as WeaponId[])('%s fires and replays exactly', (id) => {
   const r = recordWeapon(id);
   expect(r.fired || id === 'teleport').toBe(true); // teleport reports its own event
-  expectGolden(`weapon:${id}`, r.hash);
-});
+  expect(r.hash).toMatchSnapshot();
+}, 60_000);
 ```
 
-  Add one gun-game match (`match:gun-game`) using the config field PR 80 introduces.
+  Add one gun-game match (`gun-game`): classic, `gunGame: true`, seed `rec-5`. If it does not reach `MATCH_OVER` in 21,600 steps, assert the phase it does reach; the hash still counts.
+
+  The four kinds of shoes and `pogo` are used on foot like any other weapon. For `ice_shoes`, the small classic map has no ice: setting the ammo directly is enough. If a weapon sends no `WEAPON_FIRED`, look at how the engine reports its use, and list it beside `teleport` with the reason.
 
 - [ ] **Step 3: Record, then run twice without recording**
 
 ```bash
-UPDATE_GOLDEN=1 npx vitest run tests/golden && npx vitest run tests/golden && npx vitest run tests/golden
+npx vitest run tests/golden -u && npx vitest run tests/golden && npx vitest run tests/golden
 ```
 
-  Expected: all pass, `git diff --stat` shows only the new hashes. About 10 seconds a run.
+  Expected: all pass, and the second and third runs write nothing. About 10 seconds a run.
 
-- [ ] **Step 4: Prove it catches a change.** Temporarily swap two `events.push` calls in `performPoke`; `weapon:poke` must fail. Undo it.
+- [ ] **Step 4: Prove it catches a change.** Temporarily swap two `events.push` calls in `performPoke`; the `poke` weapon test must fail. Undo it.
 - [ ] **Step 5: Full check, commit** `test: pin game behaviour with recorded matches`. Confirm the hashes also pass on GitHub (Linux). If they differ only there, stop and report: the snapshots then need rounding before anything else is built on them.
 
 ### Task 2: Browser smoke check

@@ -38,7 +38,7 @@ The layers are mostly sound: `src/sim` never imports UI, rendering or networking
 
 ### 1. Safety net
 
-- **Recorded matches.** Fixed-seed CPU matches in classic, fog, Side View and Forts, plus a sweep that fires each of the 45 weapons. Each is reduced to a hash of its events, regular state snapshots and final terrain. The hashes are committed and every later step must reproduce them.
+- **Recorded matches.** Fixed-seed CPU matches in classic, fog, Side View and Forts, plus a sweep that fires every weapon (49 after the merges). Each is reduced to a hash of its events, regular state snapshots and final terrain. The hashes are committed and every later step must reproduce them.
   - Prototyped on 52bbb68: two runs matched exactly. The four matches took about 6 seconds in total and the sweep under 2 seconds in three parallel parts. The CPU matches alone fired only about 15 weapons, which is why the sweep exists.
 - **Browser smoke check.** A script for `main.ts`, which no test covers: play a local turn, pause, edit and playtest a map, open an online room. It uses the Playwright copy already on this machine, so it is run by hand and not on GitHub.
 

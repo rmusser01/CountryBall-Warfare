@@ -1379,8 +1379,9 @@ body {
   background: var(--gold);
 }
 
+/* two keys a row, so the list ends above the Arsenal and Skip buttons */
 .hud-controls-legend {
-  grid-template-columns: auto auto;
+  grid-template-columns: auto auto auto auto;
   align-items: center;
   gap: 5px 10px;
   padding: 10px 12px;
@@ -3071,7 +3072,7 @@ button.tp-head {
   margin-left: auto;
 }
 
-/* above the bar and left of the map panel; two keys a row, so it stays low */
+/* above the bar and left of the map panel */
 .editor-controls-list {
   position: absolute;
   right: 254px;
@@ -3079,7 +3080,6 @@ button.tp-head {
   max-width: calc(100vw - 264px);
   max-height: calc(100vh - 100px);
   overflow: auto;
-  grid-template-columns: auto auto auto auto;
   pointer-events: auto;
 }
 

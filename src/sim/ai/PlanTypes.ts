@@ -1,5 +1,6 @@
-// What the computer player's modules pass to each other: a command for a tick, a shot it is weighing,
-// the balls and buildings it has ranked, and what building the list of shots needs to know.
+// What the computer player's modules pass to each other: a command for a tick, a shot it is weighing
+// or has settled on, the balls and buildings it has ranked, and what building the list of shots needs
+// to know.
 import type { MatchEngine } from '../game/MatchEngine';
 import type { FortActionCommand, FortBuildingState, PlayerInput, UnitState, Vec3, WeaponId } from '../game/Types';
 
@@ -34,6 +35,22 @@ export interface Candidate {
   homingTarget?: Vec3;
   superTarget?: Vec3;
   preScored?: number;
+}
+
+/** The shot (or move) the planner has settled on. */
+export interface ChosenPlan {
+  weaponId: WeaponId;
+  targetUnitId: string | null;
+  aimYaw: number;
+  aimPitch: number;
+  power: number;
+  fuseSeconds: number;
+  airstrikeTarget?: Vec3;
+  airstrikeSweepYaw?: number;
+  homingTarget?: Vec3;
+  superTarget?: Vec3;
+  skip: boolean;
+  teleportTo?: Vec3;
 }
 
 export interface ScoredEnemy {

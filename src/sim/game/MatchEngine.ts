@@ -2,9 +2,9 @@ import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../core/Types';
 import { UNLIMITED } from './Rules';
 import { recomputeFortSlotNeighbors, validateCustomFortSlots } from '../voxel/FortSlotGraph';
 import { addPendingDamage, effectiveHp } from '../physics/Damage';
-import { applyKnockback, isSlippery, MOVE_SPEED, rangedPush } from '../physics/PhysicsStepper';
+import { applyKnockback, isSlippery, MOVE_SPEED } from '../physics/PhysicsStepper';
 import { climbOut, FallingSand } from '../physics/FallingSand';
-import { raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
+import { raycastVoxels } from '../physics/VoxelRaycast';
 import { resolveCountryMap } from '../voxel/CountryShapes';
 import {
   collectTeamSpawnAnchors,
@@ -30,7 +30,7 @@ import { scanRadar } from './Radar';
 import { drowns, isShoes, isSubmerged, shoeTurns } from '../physics/Shoes';
 import { ballNames, pickQuip, resolveNation } from './Roster';
 import { attachRope, findRopeHold, ledgeAbove, stepRope } from '../physics/RopePhysics';
-import { planarDir, snapYawToPlane, STRIP_SEA_MARGIN } from '../voxel/StripPlane';
+import { snapYawToPlane, STRIP_SEA_MARGIN } from '../voxel/StripPlane';
 import {
   AIM_PITCH_MAX,
   BLOWTORCH_PITCH_MAX,
@@ -78,16 +78,14 @@ import {
   type WeaponId,
   fullHp,
 } from './Types';
-import { createFortsTeamAmmo, createInitialTeamAmmo, GUNS, SKY_WEAPONS, WEAPON_ORDER, RETREAT_TIMING, ROPE_LATCHES, ROPE_REST_SECONDS, UNDERWATER_WEAPONS, WEAPONS } from './Weapons';
+import { createFortsTeamAmmo, createInitialTeamAmmo, SKY_WEAPONS, WEAPON_ORDER, RETREAT_TIMING, ROPE_LATCHES, ROPE_REST_SECONDS, UNDERWATER_WEAPONS, WEAPONS } from './Weapons';
 import {
   applyDirectDamage,
   getProtectedKeepVoxelPredicate,
   processFortDamageResult,
-  reconcileFortTerrain,
   recordDamageOutcome,
   revealExplosionToTeams,
   settleDamage,
-  triggerChainReactions,
   triggerExplosion,
 } from './engine/Blasts';
 import {
@@ -118,8 +116,10 @@ import {
   releaseChargedWeapon,
   stepProjectiles,
 } from './engine/Projectiles';
+import { SMG_SHOT_COUNT, fireShotgun, fireSniper, stepSmg } from './engine/Guns';
 import { clamp, wrapAngle, scale3, normalize3, getAimDirection, distance3 } from '../core/math';
 export { getAimDirection };
+export { SMG_RECOIL_PITCH } from './engine/Guns';
 export { AIM_ORIGIN_HEIGHT, DEFAULT_SAFETY_FUSE, HOMING_CLIMB_SECONDS, MUZZLE_OFFSET } from './engine/Projectiles';
 export { CRATE_WEAPON_POOL, CRATE_WEAPON_POOL_NO_FOG } from './engine/Items';
 
@@ -128,8 +128,6 @@ const TURN_END_DURATION = 1.2;
 export const CHARGE_DURATION = 1.1;
 /** Online: a client-reported release charge counts only within this much hold time of the server's. */
 export const CHARGE_REPORT_WINDOW_SECONDS = 0.08;
-const SHOTGUN_RANGE = GUNS.shotgun.range;
-const SHOTGUN_LIFT = 0.35;
 const BAT_RANGE = 4.4;
 const BAT_CONE_DOT = 0.1;
 const BAT_LIFT = 0.5;
@@ -162,14 +160,6 @@ const JETPACK_MAX_FUEL = 4.5;
 const JETPACK_THRUST_ACCEL = 48; // offsets GRAVITY=32 for crisp +16 upward climb
 const JETPACK_MAX_UP_SPEED = 11.5;
 const JETPACK_STEER_SPEED = 11.5;
-
-const SNIPER_RANGE = GUNS.sniper.range;
-
-const SMG_SHOT_COUNT = 10;
-const SMG_SHOT_INTERVAL = 0.08;
-const SMG_RANGE = GUNS.smg.range;
-const SMG_SPREAD_RAD = 0.032;
-export const SMG_RECOIL_PITCH = 0.014;
 
 const UPPERCUT_CARVE_RADIUS = 2.2;
 const UPPERCUT_RANGE_HORIZ = 2.8;
@@ -374,7 +364,7 @@ export class MatchEngine implements MatchView {
   /** Off the rope and not landed yet: in 3D, movement keys don't turn the aim. */
   ropeFlight = false; // engine/*
   ropeLatchesLeft = ROPE_LATCHES;
-  private shotgunPendingSecondShot = false;
+  shotgunPendingSecondShot = false; // engine/*
   activeUnitDamagedThisTurn = false; // engine/*
   private turnSkippedThisTurn = false;
   private retreatTaken = false;
@@ -2316,7 +2306,7 @@ export class MatchEngine implements MatchView {
 
     switch (weaponId) {
       case 'shotgun':
-        this.fireShotgun(active, team);
+        fireShotgun(this, active, team);
         break;
       case 'dynamite':
         this.dropDynamite(active, team);
@@ -2562,7 +2552,7 @@ export class MatchEngine implements MatchView {
         releaseChargedWeapon(this, active);
         break;
       case 'sniper':
-        this.fireSniper(active, team);
+        fireSniper(this, active, team);
         break;
       case 'ram':
       case 'hussar': {
@@ -2733,7 +2723,7 @@ export class MatchEngine implements MatchView {
         this.stepJetpack(active, tool, input, dt);
         break;
       case 'smg':
-        this.stepSmg(active, tool, input, dt);
+        stepSmg(this, active, tool, input, dt);
         break;
       case 'critter_control':
         this.stepCritterControl(active, tool, input, dt);
@@ -2858,105 +2848,6 @@ export class MatchEngine implements MatchView {
     }
 
     if (this.critters.getCritterById(tool.critterId) === null || activeDamagedAfterControl) {
-      this.activeTool = null;
-      this.enterResolving();
-    }
-  }
-
-  private stepSmg(
-    active: UnitState,
-    tool: Extract<ActiveToolState, { kind: 'smg' }>,
-    input: PlayerInput,
-    dt: number,
-  ): void {
-    applyUnitLookAndHeading(this, active, input, dt, false);
-
-    const activeHpBefore = effectiveHp(active);
-    const unitStep = stepAllUnits(this, { x: 0, z: 0 }, false, dt);
-    stepCrates(this, dt);
-    checkCratePickups(this);
-    stepMines(this, dt, true);
-
-    const activeDamaged = unitStep.activeDamaged || effectiveHp(active) < activeHpBefore || !active.alive;
-    if (activeDamaged) {
-      this.activeTool = null;
-      this.activeUnitDamagedThisTurn = true;
-      this.enterResolving();
-      return;
-    }
-
-    const def = WEAPONS.smg;
-    tool.shotCooldown -= dt;
-    while (tool.shotsRemaining > 0 && tool.shotCooldown <= 0) {
-      const origin: Vec3 = {
-        x: active.pos.x,
-        y: active.pos.y + 0.35,
-        z: active.pos.z,
-      };
-      const jitterYaw = (this.rng() * 2 - 1) * SMG_SPREAD_RAD;
-      const jitterPitch = (this.rng() * 2 - 1) * SMG_SPREAD_RAD;
-      // Side View: the yaw jitter would drift the ray off the plane and miss balls it visibly crosses.
-      const shotDir = planarDir(
-        this.grid,
-        getAimDirection(
-          active.aimYaw + jitterYaw,
-          clamp(active.aimPitch + jitterPitch, aimPitchMinFor(this.grid.strip), AIM_PITCH_MAX),
-        ),
-      );
-
-      const voxelHit = raycastVoxels(this.grid, origin, shotDir, SMG_RANGE);
-      const unitHit = raycastUnits(this.units, origin, shotDir, SMG_RANGE, active.id);
-
-      const hitUnitFirst =
-        unitHit !== null && (!voxelHit.hit || unitHit.distance <= voxelHit.distance);
-      const traceEnd = hitUnitFirst && unitHit ? unitHit.point : voxelHit.point;
-
-      this.events.push({
-        type: 'SMG_TRACE',
-        from: { ...origin },
-        to: { ...traceEnd },
-      });
-
-      if (hitUnitFirst && unitHit) {
-        applyDirectDamage(this, unitHit.unit, def.maxDamage, active.teamIndex, 'smg');
-        if (!unitHit.unit.frozen) {
-          const kbDir = normalize3({ x: shotDir.x, y: shotDir.y + 0.25, z: shotDir.z });
-          applyKnockback(unitHit.unit, scale3(kbDir, rangedPush(this.grid, def.knockbackStrength)));
-        }
-        triggerChainReactions(this, unitHit.point, def.blastRadius, active.teamIndex);
-      } else if (voxelHit.hit) {
-        this.grid.carveCrater(
-          voxelHit.point,
-          def.blastRadius,
-          getProtectedKeepVoxelPredicate(this),
-        );
-        if (this.fortSystem) {
-          const dmg = Math.round(def.maxDamage * this.damageMultiplier);
-          const fortRes = this.fortSystem.onVoxelDamage(voxelHit.voxel, dmg, 'smg', this.grid);
-          processFortDamageResult(this, fortRes, active.teamIndex);
-        }
-        revealExplosionToTeams(this, voxelHit.point, def.blastRadius, active.teamIndex);
-        triggerChainReactions(this, voxelHit.point, def.blastRadius, active.teamIndex);
-      }
-
-      active.aimPitch = clamp(
-        active.aimPitch + SMG_RECOIL_PITCH,
-        aimPitchMinFor(this.grid.strip),
-        AIM_PITCH_MAX,
-      );
-      tool.shotsRemaining--;
-      tool.shotsFired++;
-      tool.shotCooldown += SMG_SHOT_INTERVAL;
-
-      if (!active.alive || effectiveHp(active) < activeHpBefore) {
-        this.activeTool = null;
-        this.activeUnitDamagedThisTurn = true;
-        this.enterResolving();
-        return;
-      }
-    }
-
-    if (tool.shotsRemaining <= 0) {
       this.activeTool = null;
       this.enterResolving();
     }
@@ -3501,165 +3392,6 @@ export class MatchEngine implements MatchView {
       this.endRope(active);
       this.endTurnIdle(active);
     }
-  }
-
-  private fireSniper(active: UnitState, team: TeamState): void {
-    const def = WEAPONS.sniper;
-    if (Number.isFinite(team.ammo.sniper)) {
-      team.ammo.sniper--;
-    }
-
-    const origin: Vec3 = {
-      x: active.pos.x,
-      y: active.pos.y + 0.35,
-      z: active.pos.z,
-    };
-    const dir = getAimDirection(active.aimYaw, active.aimPitch);
-    const voxelHit = raycastVoxels(this.grid, origin, dir, SNIPER_RANGE);
-    const unitHit = raycastUnits(this.units, origin, dir, SNIPER_RANGE, active.id);
-
-    const hitUnitFirst =
-      unitHit !== null && (!voxelHit.hit || unitHit.distance <= voxelHit.distance);
-    const traceEnd = hitUnitFirst && unitHit ? unitHit.point : voxelHit.point;
-
-    this.stats.shotsFired++;
-    this.events.push({
-      type: 'WEAPON_FIRED',
-      unitId: active.id,
-      weaponId: 'sniper',
-      pos: { ...origin },
-    });
-    this.events.push({
-      type: 'SNIPER_TRACE',
-      from: { ...origin },
-      to: { ...traceEnd },
-    });
-    this.emitQuip(active, 'fire');
-
-    if (hitUnitFirst && unitHit) {
-      applyDirectDamage(this, unitHit.unit, def.maxDamage, active.teamIndex, 'sniper');
-      if (!unitHit.unit.frozen) {
-        const kbDir = normalize3({ x: dir.x, y: dir.y + SHOTGUN_LIFT, z: dir.z });
-        applyKnockback(unitHit.unit, scale3(kbDir, rangedPush(this.grid, def.knockbackStrength)));
-      }
-
-      const { rubble } = this.grid.carveCrater(
-        unitHit.point,
-        def.blastRadius,
-        getProtectedKeepVoxelPredicate(this),
-      );
-      reconcileFortTerrain(this, active.teamIndex);
-      revealExplosionToTeams(this, unitHit.point, def.blastRadius, active.teamIndex);
-      this.events.push({
-        type: 'EXPLOSION',
-        pos: { ...unitHit.point },
-        radius: def.blastRadius,
-        maxDamage: Math.round(def.maxDamage * this.damageMultiplier),
-        rubble,
-      });
-      triggerChainReactions(this, unitHit.point, def.blastRadius, active.teamIndex);
-    } else if (voxelHit.hit) {
-      triggerExplosion(
-        this,
-        voxelHit.point,
-        def.blastRadius,
-        def.maxDamage,
-        def.knockbackStrength,
-        active.teamIndex,
-        'sniper',
-      );
-    }
-
-    this.enterResolving();
-  }
-
-  private fireShotgun(active: UnitState, team: TeamState): void {
-    const def = WEAPONS.shotgun;
-    if (
-      this.shotgunShotsLeft === WEAPONS.shotgun.shotsPerTurn &&
-      Number.isFinite(team.ammo.shotgun)
-    ) {
-      team.ammo.shotgun--;
-    }
-    const origin: Vec3 = {
-      x: active.pos.x,
-      y: active.pos.y + 0.35,
-      z: active.pos.z,
-    };
-    const dir = getAimDirection(active.aimYaw, active.aimPitch);
-    const voxelHit = raycastVoxels(this.grid, origin, dir, SHOTGUN_RANGE);
-    const unitHit = raycastUnits(this.units, origin, dir, SHOTGUN_RANGE, active.id);
-
-    const hitUnitFirst =
-      unitHit !== null && (!voxelHit.hit || unitHit.distance <= voxelHit.distance);
-    const traceEnd = hitUnitFirst && unitHit ? unitHit.point : voxelHit.point;
-
-    this.stats.shotsFired++;
-    this.events.push({
-      type: 'WEAPON_FIRED',
-      unitId: active.id,
-      weaponId: 'shotgun',
-      pos: { ...origin },
-    });
-    this.events.push({
-      type: 'SHOTGUN_TRACE',
-      from: { ...origin },
-      to: { ...traceEnd },
-    });
-    if (this.shotgunShotsLeft === WEAPONS.shotgun.shotsPerTurn) {
-      this.emitQuip(active, 'fire');
-    }
-
-    const activeHpBefore = effectiveHp(active);
-
-    if (hitUnitFirst && unitHit) {
-      applyDirectDamage(this, unitHit.unit, def.maxDamage, active.teamIndex, 'shotgun');
-      if (!unitHit.unit.frozen) {
-        const kbDir = normalize3({ x: dir.x, y: dir.y + SHOTGUN_LIFT, z: dir.z });
-        applyKnockback(unitHit.unit, scale3(kbDir, rangedPush(this.grid, def.knockbackStrength)));
-      }
-
-      const { rubble } = this.grid.carveCrater(
-        unitHit.point,
-        def.blastRadius,
-        getProtectedKeepVoxelPredicate(this),
-      );
-      reconcileFortTerrain(this, active.teamIndex);
-      revealExplosionToTeams(this, unitHit.point, def.blastRadius, active.teamIndex);
-      this.events.push({
-        type: 'EXPLOSION',
-        pos: { ...unitHit.point },
-        radius: def.blastRadius,
-        maxDamage: Math.round(def.maxDamage * this.damageMultiplier),
-        rubble,
-      });
-      triggerChainReactions(this, unitHit.point, def.blastRadius, active.teamIndex);
-    } else if (voxelHit.hit) {
-      triggerExplosion(
-        this,
-        voxelHit.point,
-        def.blastRadius,
-        def.maxDamage,
-        def.knockbackStrength,
-        active.teamIndex,
-        'shotgun',
-      );
-    }
-
-    this.shotgunShotsLeft = Math.max(0, this.shotgunShotsLeft - 1);
-    const selfDamaged = effectiveHp(active) < activeHpBefore || !active.alive;
-    if (selfDamaged) {
-      this.activeUnitDamagedThisTurn = true;
-    }
-
-    if (this.shotgunShotsLeft === 1 && !selfDamaged) {
-      this.selectedWeapon = 'shotgun';
-      this.shotgunPendingSecondShot = true;
-    } else {
-      this.shotgunPendingSecondShot = false;
-    }
-
-    this.enterResolving();
   }
 
   private dropDynamite(active: UnitState, team: TeamState): void {

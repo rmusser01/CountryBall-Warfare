@@ -10,6 +10,7 @@ import {
   computeTightBboxInteriorDist,
   rasterizePolygonsIntoMask,
 } from './PolygonRasterizer';
+import { clamp } from '../core/math';
 
 export type Noise2D = (x: number, y: number) => number;
 
@@ -60,10 +61,6 @@ interface RasterizedCountry {
 }
 
 const COARSE_SIZE = 64;
-
-function clamp(v: number, min: number, max: number): number {
-  return v < min ? min : v > max ? max : v;
-}
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);

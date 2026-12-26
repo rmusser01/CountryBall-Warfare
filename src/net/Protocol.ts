@@ -66,6 +66,7 @@ import { isShoes } from '../sim/physics/Shoes';
 import { ROPE_LATCHES, WEAPONS } from '../sim/game/Weapons';
 import { ROPE_MAX_PIVOTS } from '../sim/physics/RopePhysics';
 import { MAX_SKIPS } from '../sim/physics/PhysicsStepper';
+import { clamp } from '../sim/core/math';
 
 export { MAX_PLAYER_NAME_LEN, MAX_TEAM_NAME_LEN, sanitizeDisplayName };
 
@@ -667,10 +668,6 @@ function isConstructibleFortKind(v: unknown): v is ConstructibleFortKind {
 
 function isNonEmptyBoundedId(v: unknown, maxLen = 64): v is string {
   return typeof v === 'string' && v.length <= maxLen && v.trim().length > 0;
-}
-
-function clamp(v: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, v));
 }
 
 /**

@@ -8,6 +8,7 @@ import type {
 } from '../sim/game/Types';
 import { assetUrl } from '../net/TeamLibraryFormat';
 import { withAppBasePath } from '../net/LibraryApi';
+import { clamp } from '../sim/core/math';
 
 const MAX_EXPLOSION_VOICES = 3;
 const EXPLOSION_CAP_WINDOW_SEC = 0.25;
@@ -22,10 +23,6 @@ const NOISE_BUFFER_SECONDS = 1.5;
 /** The file behind a built-in sound; null for the raspberry, which is only synthesized. */
 export function soundFileUrl(id: VictorySoundId | LoserSoundId): string | null {
   return id === 'raspberry' ? null : withAppBasePath(`/sounds/${id}.mp3`);
-}
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
 }
 
 type AudioContextCtor = new () => AudioContext;

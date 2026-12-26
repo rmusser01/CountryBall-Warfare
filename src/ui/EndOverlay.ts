@@ -1,6 +1,7 @@
 import { safeMiniFlagUrl, teamFlagImg } from './teamMedia';
 import { getNationDef } from '../sim/game/Roster';
 import type { MatchView } from '../sim/game/Types';
+import { clamp } from '../sim/core/math';
 
 export interface EndOverlayCallbacks {
   onResume: () => void;
@@ -18,10 +19,6 @@ type OverlayMode = 'closed' | 'pause' | 'match_over';
 
 /** How long a match-ending pause button stays armed waiting for its confirming second click. */
 const CONFIRM_WINDOW_MS = 2500;
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
-}
 
 function blurTarget(e: Event): void {
   const el = e.currentTarget as HTMLElement | null;

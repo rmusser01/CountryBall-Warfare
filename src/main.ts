@@ -130,6 +130,7 @@ import { loadPhrasesMuted } from './ui/PhraseMenu';
 import { SetupOverlay, type PreviewParams } from './ui/SetupOverlay';
 import { RadarOverlay, visibleRadarScan } from './ui/RadarOverlay';
 import { SpeechBubbles } from './ui/SpeechBubbles';
+import { clamp, getAimDirection } from './sim/core/math';
 
 const MAX_FRAME_DT = 0.1;
 const MAX_ACCUMULATOR = FIXED_DT * 6;
@@ -363,10 +364,6 @@ function graveLook(team: TeamConfig | undefined, nationId: string): GraveLook {
     ...(team?.media?.grave && { pictureUrl: assetUrl(team.media.grave) }),
     ...(team?.media?.flag && { flagUrl: assetUrl(team.media.flag) }),
   };
-}
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
 }
 
 function cloneMatchConfig(config: MatchConfig): MatchConfig {
@@ -5622,12 +5619,7 @@ function bootstrap(): void {
           y: active.pos.y + FPS_EYE_OFFSET_Y,
           z: active.pos.z,
         };
-        const cosPitch = Math.cos(active.aimPitch);
-        const aimDir: Vec3 = {
-          x: Math.sin(active.aimYaw) * cosPitch,
-          y: Math.sin(active.aimPitch),
-          z: Math.cos(active.aimYaw) * cosPitch,
-        };
+        const aimDir = getAimDirection(active.aimYaw, active.aimPitch);
         const voxelHit = raycastVoxels(view.grid, eyeOrigin, aimDir, SNIPER_RANGE_MAX_DIST);
         const visibleUnits = view.units.filter(
           (u) => u.alive && view.fog.isUnitVisibleToTeam(viewerTeam, u),

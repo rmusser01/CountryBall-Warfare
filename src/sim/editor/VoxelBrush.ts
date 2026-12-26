@@ -1,5 +1,6 @@
 import { Vec3, VoxelMaterial } from '../game/Types';
 import { VoxelGrid } from '../voxel/VoxelGrid';
+import { clamp } from '../core/math';
 
 export type EditorToolId =
   | 'add'
@@ -45,13 +46,8 @@ export type VoxelChangeRecorder = (
   after: VoxelMaterial,
 ) => void;
 
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-
 function clampInt(v: number, lo: number, hi: number): number {
-  const n = Math.floor(v);
-  return n < lo ? lo : n > hi ? hi : n;
+  return clamp(Math.floor(v), lo, hi);
 }
 
 function voxelIndex(grid: VoxelGrid, x: number, y: number, z: number): number {

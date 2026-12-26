@@ -9,6 +9,7 @@ import { WEAPONS } from './Weapons';
 import { raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
 import { holdOnPlane, planarDir } from '../voxel/StripPlane';
+import { clamp, normalize3, distance3, rotateDirectionToward } from '../core/math';
 
 export const CRITTER_RADIUS = 0.85;
 export const CRITTER_GRAVITY = 30;
@@ -77,23 +78,12 @@ interface PendingCritterSpawn {
   delay: number;
 }
 
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-
+// Not core/math wrapAngle: -π stays -π, NaN stays NaN, the rounding differs and ±Infinity never returns.
 function wrapAngle(angle: number): number {
   let a = angle;
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
   return a;
-}
-
-function normalize3(v: Vec3): Vec3 {
-  const len = Math.hypot(v.x, v.y, v.z);
-  if (len <= 1e-8) {
-    return { x: 0, y: 1, z: 0 };
-  }
-  return { x: v.x / len, y: v.y / len, z: v.z / len };
 }
 
 /** Horizontal unit heading for `yaw`; on a strip `grid` it is ±x. */
@@ -102,6 +92,7 @@ function heading(yaw: number, grid?: VoxelGrid): Vec3 {
   return grid ? planarDir(grid, h) : h;
 }
 
+// Not core/math getAimDirection: on a strip `grid` the heading is flattened to ±x.
 function getAimDirection(yaw: number, pitch: number, grid?: VoxelGrid): Vec3 {
   const h = heading(yaw, grid);
   const cosP = Math.cos(pitch);
@@ -110,45 +101,6 @@ function getAimDirection(yaw: number, pitch: number, grid?: VoxelGrid): Vec3 {
     y: Math.sin(pitch),
     z: h.z * cosP,
   };
-}
-
-function distance3(a: Vec3, b: Vec3): number {
-  return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-}
-
-function rotateDirectionToward(curDir: Vec3, targetDir: Vec3, maxAngle: number): Vec3 {
-  const dot = clamp(
-    curDir.x * targetDir.x + curDir.y * targetDir.y + curDir.z * targetDir.z,
-    -1,
-    1,
-  );
-  const angle = Math.acos(dot);
-  if (angle <= maxAngle || angle < 1e-6) {
-    return targetDir;
-  }
-  if (angle < Math.PI - 1e-4) {
-    const sinA = Math.sin(angle);
-    const w0 = Math.sin(angle - maxAngle) / sinA;
-    const w1 = Math.sin(maxAngle) / sinA;
-    return normalize3({
-      x: curDir.x * w0 + targetDir.x * w1,
-      y: curDir.y * w0 + targetDir.y * w1,
-      z: curDir.z * w0 + targetDir.z * w1,
-    });
-  }
-  const ref = Math.abs(curDir.y) < 0.9 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
-  const ortho = normalize3({
-    x: curDir.y * ref.z - curDir.z * ref.y,
-    y: curDir.z * ref.x - curDir.x * ref.z,
-    z: curDir.x * ref.y - curDir.y * ref.x,
-  });
-  const c = Math.cos(maxAngle);
-  const s = Math.sin(maxAngle);
-  return normalize3({
-    x: curDir.x * c + ortho.x * s,
-    y: curDir.y * c + ortho.y * s,
-    z: curDir.z * c + ortho.z * s,
-  });
 }
 
 function isCritterOutOfBoard(pos: Vec3, grid: VoxelGrid): boolean {

@@ -39,6 +39,7 @@ import { generateIsland } from '../sim/voxel/IslandGenerator';
 import { VoxelGrid } from '../sim/voxel/VoxelGrid';
 import { decodeFogGridRle } from './FogFilter';
 import type { FilteredMatchSnapshot, ServerMessage, TeamSnapshot, WindState } from './Protocol';
+import { clamp, wrapAngle, distance3 } from '../sim/core/math';
 
 const INTERP_DURATION_SECONDS = 0.055;
 const SNAP_DISTANCE_VOXELS = 6.0;
@@ -56,23 +57,8 @@ interface LocalAimOverride {
   pitch: number;
 }
 
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-
-function wrapAngle(a: number): number {
-  if (!Number.isFinite(a)) return 0;
-  const twoPi = Math.PI * 2;
-  const r = ((((a + Math.PI) % twoPi) + twoPi) % twoPi) - Math.PI;
-  return r === -Math.PI ? Math.PI : r;
-}
-
 function cloneVec3(v: Vec3): Vec3 {
   return { x: v.x, y: v.y, z: v.z };
-}
-
-function distance3(a: Vec3, b: Vec3): number {
-  return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 }
 
 function cloneUnit(u: UnitState): UnitState {

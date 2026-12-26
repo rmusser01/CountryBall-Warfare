@@ -25,6 +25,7 @@ import { raycastVoxels } from '../sim/physics/VoxelRaycast';
 import type { VoxelGrid } from '../sim/voxel/VoxelGrid';
 import { GHOST_SECONDS } from './GraveField';
 import { HazardParticles } from './HazardParticles';
+import { getAimDirection } from '../sim/core/math';
 
 const AIRSTRIKE_BOMB_COUNT = 5;
 const AIRSTRIKE_SPACING = 3.8;
@@ -111,15 +112,6 @@ interface TransientEffect {
   isPopup?: boolean;
   step: (dt: number, progress: number) => void;
   disposeResources?: () => void;
-}
-
-function getAimDirection(yaw: number, pitch: number): Vec3 {
-  const cosP = Math.cos(pitch);
-  return {
-    x: Math.sin(yaw) * cosP,
-    y: Math.sin(pitch),
-    z: Math.cos(yaw) * cosP,
-  };
 }
 
 /** Blocks between the ball and where its rope starts in first person. */

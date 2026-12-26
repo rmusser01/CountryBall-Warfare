@@ -10,6 +10,7 @@ import {
 } from '../sim/game/Types';
 import { raycastVoxels } from '../sim/physics/VoxelRaycast';
 import type { VoxelGrid } from '../sim/voxel/VoxelGrid';
+import { clamp, getAimDirection } from '../sim/core/math';
 
 export type CameraMode = 'tabletop' | 'behind' | 'fps' | 'side';
 
@@ -177,10 +178,6 @@ const GLIDE_MIN_JUMP = 6;
 const GLIDE_MIN_SPEED = 400; // blocks a second: the fastest shell, fast-forwarded, is still followed closely
 const GLIDE_SECONDS = 0.6; // and is up to speed after this long
 
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-
 /** Keeps a view centred at `v`, `half` wide each way, inside [lo, hi]; centres it when the view is wider. */
 function clampView(v: number, lo: number, hi: number, half: number): number {
   return hi - lo <= 2 * half ? (lo + hi) * 0.5 : clamp(v, lo + half, hi - half);
@@ -196,6 +193,7 @@ function fitBoth(v: number, ball: number, point: number, below: number, above: n
   return lo <= hi ? clamp(v, lo, hi) : clamp(point, ball - above, ball + below);
 }
 
+// Not core/math wrapAngle: -π stays -π, NaN stays NaN, the rounding differs and ±Infinity never returns.
 function wrapAngle(a: number): number {
   let r = a;
   while (r > Math.PI) r -= Math.PI * 2;
@@ -1097,12 +1095,7 @@ export class HybridCamera {
         controlled.flying &&
         (viewerTeam === null || controlled.ownerTeamIndex === viewerTeam)
       ) {
-        const cosP = Math.cos(controlled.pitch);
-        const fwd: Vec3 = {
-          x: Math.sin(controlled.yaw) * cosP,
-          y: Math.sin(controlled.pitch),
-          z: Math.cos(controlled.yaw) * cosP,
-        };
+        const fwd = getAimDirection(controlled.yaw, controlled.pitch);
         const desiredEye: Vec3 = {
           x: controlled.pos.x - fwd.x * HUSSAR_CHASE_BACK_DIST,
           y: Math.max(

@@ -50,10 +50,12 @@ interface EyeRig {
   isUsa: boolean;
 }
 
+// Not core/math clamp: hi < lo gives lo, and zeros can differ in sign.
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
 }
 
+// Not core/math wrapAngle: -π stays -π, NaN stays NaN, the rounding differs and ±Infinity never returns.
 function wrapAngle(a: number): number {
   let out = a;
   while (out > Math.PI) out -= Math.PI * 2;

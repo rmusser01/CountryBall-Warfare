@@ -1,6 +1,7 @@
 import { measurePadSupport } from './PadSupport';
 import { TEAM_COLORS, type FortSlotDef } from '../core/Types';
 import type { VoxelGrid } from './VoxelGrid';
+import { clamp } from '../core/math';
 
 export type FortSlotValidationStatus =
   | 'valid'
@@ -26,10 +27,6 @@ const KEEP_MIN_SEPARATION = 11;
 const SLOT_MIN_SEPARATION = 8;
 const DRY_LAND_SAMPLE_STEP = 2;
 const DRY_LAND_MAX_STEP_DROP = 8;
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
-}
 
 function compareAscii(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;

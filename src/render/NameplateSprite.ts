@@ -45,6 +45,7 @@ export interface HealthBarLayout {
   critical: boolean;
 }
 
+// Not core/math clamp(v, 0, 1): this turns -0 into 0.
 const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
 
 /** Pure bar geometry (fractions of bar width); no DOM/three usage. */

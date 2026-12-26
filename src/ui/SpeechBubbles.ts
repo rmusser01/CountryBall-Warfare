@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { UnitState, Vec3 } from '../sim/game/Types';
+import { clamp } from '../sim/core/math';
 
 const MAX_CONCURRENT_BUBBLES = 3;
 const BUBBLE_LIFETIME_SECONDS = 2.2;
@@ -13,10 +14,6 @@ interface ActiveBubble {
   el: HTMLDivElement;
   age: number;
   lastWorldPos: Vec3 | null;
-}
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
 }
 
 export class SpeechBubbles {

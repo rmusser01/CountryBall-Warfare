@@ -25,6 +25,7 @@ interface Sample {
 /** A bigger jump between two sim steps is a teleport or respawn: show it, don't slide it. */
 const SNAP_DISTANCE = 6;
 
+// Not core/math wrapAngle: rounds differently, gives [-π, π) where that gives (-π, π], and passes NaN on.
 function wrapAngle(a: number): number {
   return a - Math.PI * 2 * Math.round(a / (Math.PI * 2));
 }

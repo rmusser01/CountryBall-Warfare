@@ -15,6 +15,7 @@ import { WEAPONS } from '../sim/game/Weapons';
 import type { NetworkClient } from './NetworkClient';
 import type { ClientMessage } from './Protocol';
 import type { RemoteMatchView } from './RemoteMatchView';
+import { clamp } from '../sim/core/math';
 
 const MAX_ACCUMULATOR = FIXED_DT * 6;
 const INPUT_SEND_INTERVAL = 1 / 20;
@@ -29,10 +30,6 @@ const IDLE_INPUT: PlayerInput = {
   aimDeltaPitch: 0,
   fireHeld: false,
 };
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
-}
 
 export interface NetworkMessageSender {
   send(msg: ClientMessage): unknown;

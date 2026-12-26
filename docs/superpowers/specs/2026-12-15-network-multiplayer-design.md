@@ -164,11 +164,13 @@ The server maintains **one** authoritative `VoxelGrid` per room (5 MB on Large `
 
 ### 5.2 Disconnect, Reconnect & CPU Takeover (`server/GameRoom.ts`)
 - **Session storage:** Client saves `{ roomCode, reconnectToken, playerName, serverUrl }` in `sessionStorage` under `cbw_net_session_v1` (survives `F5` tab reload and allows testing 2–4 independent players in separate tabs on the same browser).
-- **`LOBBY` / `MATCH_OVER` disconnects:** Socket close removes the player immediately (freeing their slot and migrating Host to the oldest remaining connected human if needed).
+- **Seat of a closed tab (2026-12-25):** A tab that closes during `PLAYING` also leaves its seat in `localStorage` (`cbw_net_seat_v1`, at most 2 h). A new tab never takes it by itself: only through the Rejoin banner or by joining that room code. The seat of an open tab is never stored, so players in separate tabs stay separate.
+- **`MATCH_OVER` disconnects (2026-12-25):** The seat is held for `10s`, so a reload finds the end screen again.
+- **`LOBBY` disconnects:** Socket close removes the player immediately (freeing their slot and migrating Host to the oldest remaining connected human if needed).
 - **Intentional `leave_room` during `PLAYING`:** Clears `sessionStorage`, immediately converts the player's team to `Normal` CPU (skipping the `60s` wait), and migrates Host immediately if they were Host.
 - **Unexpected drop during `PLAYING`:**
   1. Server marks player `connected = false`, sets `graceEndsAt = now + graceMs`, immediately clears held inputs, and calls `engine.cancelCharge()` (no accidental foot-fire or cliff walk).
-  2. If it is currently that disconnected player's turn, cap remaining `turnTimer` to `Math.min(turnTimer, 10)` so the room doesn't stall for 45s while still letting a fast reload beat the turn clock.
+  2. If it is currently that disconnected player's turn, cap remaining `turnTimer` to `Math.min(turnTimer, 10)` so the room doesn't stall for 45s while still letting a fast reload beat the turn clock. Coming back within the same turn returns the time that was cut (2026-12-25).
   3. Client (`NetworkClient`) keeps the match view open with a `"Connection lost — reconnecting..."` banner (plus a `Leave Match` escape button) and auto-retries `join_room` with `{ roomCode, reconnectToken }` using capped backoff (`1s → 2s → 4s → 5s`).
   4. **Reconnect within `60s`:** Server binds the new socket, clears the grace timer, and sends `room_state` + `match_init` (full RLE `VoxelGrid`, team Fog grid, current snapshot at `snapshotTick`).
   5. **Grace expires (`60s`):** Team flips to `isCpu = true` (`Normal` difficulty), Host migrates if needed, and match continues cleanly.

@@ -71,6 +71,8 @@ export { MAX_PLAYER_NAME_LEN, MAX_TEAM_NAME_LEN, sanitizeDisplayName };
 export const MAX_WS_PAYLOAD_BYTES = 2_621_440;
 export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const ROOM_CODE_LENGTH = 6;
+/** Sent to a connection whose seat was taken over by a newer one with the same token. */
+export const REPLACED_CLOSE_REASON = 'replaced by reconnect';
 export const VERSION_MISMATCH_MESSAGE =
   'A new version of CountryBall Warfare is available. Reload the page to play online.';
 

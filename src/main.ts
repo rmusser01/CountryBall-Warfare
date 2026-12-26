@@ -2935,7 +2935,7 @@ function bootstrap(): void {
     simAccumulator = 0;
     appMode = 'setup';
 
-    setupOverlay.setRejoinRoomCode(networkClient.getSavedSession()?.roomCode ?? null);
+    setupOverlay.setRejoinRoomCode(networkClient.getLastSeat()?.roomCode ?? null);
     refreshSetupCustomMaps(selectedSetupCustomMapId);
     refreshLibraryFor('setup');
     if (selectedSetupCustomMapId !== null) {
@@ -2978,7 +2978,7 @@ function bootstrap(): void {
       silentAutoRejoinInFlight = false;
       for (const slot of room.teamSlots) registerCustomNations(slot.customNations ?? {});
       lobbyOverlay.syncRoomState(room, networkClient.getLocalPlayerId());
-      setupOverlay.setRejoinRoomCode(networkClient.getSavedSession()?.roomCode ?? null);
+      setupOverlay.setRejoinRoomCode(networkClient.getLastSeat()?.roomCode ?? null);
 
       if (appMode === 'match' && session?.mode === 'online') {
         if (room.status === 'LOBBY') {
@@ -3029,7 +3029,7 @@ function bootstrap(): void {
     },
     onError: (code, message) => {
       lobbyOverlay.dropPendingRoster();
-      setupOverlay.setRejoinRoomCode(networkClient.getSavedSession()?.roomCode ?? null);
+      setupOverlay.setRejoinRoomCode(networkClient.getLastSeat()?.roomCode ?? null);
 
       if (silentAutoRejoinInFlight) {
         silentAutoRejoinInFlight = false;
@@ -3038,6 +3038,15 @@ function bootstrap(): void {
           networkClient.disconnect(true);
           return;
         }
+      }
+
+      // The results stay up when the room is gone; the banner says that the connection is too
+      if (
+        appMode === 'match' &&
+        matchOverShown &&
+        (code === 'INVALID_TOKEN' || code === 'ROOM_NOT_FOUND' || code === 'VERSION_MISMATCH')
+      ) {
+        return;
       }
 
       const isTerminalExitError =
@@ -3070,7 +3079,12 @@ function bootstrap(): void {
       }
 
       const join = lastJoin;
-      if (appMode === 'lobby' && code === 'MATCH_IN_PROGRESS' && join) {
+      const seat = networkClient.getLastSeat();
+      if (appMode === 'lobby' && code === 'MATCH_IN_PROGRESS' && join && seat?.roomCode === join.roomCode) {
+        // This browser already plays in that match: a closed tab left the seat behind
+        const { roomCode, playerName, reconnectToken } = seat;
+        networkClient.send({ type: 'join_room', roomCode, playerName, reconnectToken });
+      } else if (appMode === 'lobby' && code === 'MATCH_IN_PROGRESS' && join) {
         lobbyOverlay.offerWatch(message, () => networkClient.send({ type: 'join_room', ...join, watch: true }));
       } else if (appMode === 'lobby') {
         lobbyOverlay.setConnectionStatus(message, true);
@@ -3109,6 +3123,8 @@ function bootstrap(): void {
       }
     },
   });
+
+  window.addEventListener('pagehide', () => networkClient.keepSeat());
 
   // UI Overlays
   const setupOverlay = new SetupOverlay(appRoot, {
@@ -3209,7 +3225,7 @@ function bootstrap(): void {
     },
     onRejoinRoom: () => {
       sound.unlock();
-      const saved = networkClient.getSavedSession();
+      const saved = networkClient.getLastSeat();
       if (!saved) {
         setupOverlay.setRejoinRoomCode(null);
         return;
@@ -3978,7 +3994,7 @@ function bootstrap(): void {
   setupOverlay.show();
 
   const savedSession = networkClient.getSavedSession();
-  setupOverlay.setRejoinRoomCode(savedSession?.roomCode ?? null);
+  setupOverlay.setRejoinRoomCode(networkClient.getLastSeat()?.roomCode ?? null);
 
   const joinParamRaw = new URLSearchParams(window.location.search).get('join');
   const parsedJoinCode = joinParamRaw ? joinParamRaw.trim().toUpperCase() : null;

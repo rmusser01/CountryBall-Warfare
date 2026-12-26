@@ -1,6 +1,7 @@
 import { getAppBasePath, withAppBasePath } from './LibraryApi';
 import {
   parseServerMessage,
+  REPLACED_CLOSE_REASON,
   type ClientMessage,
   type RoomStatePayload,
   type ServerMessage,
@@ -10,6 +11,9 @@ declare const __BUILD_ID__: string | undefined;
 
 export const CLIENT_BUILD_ID: string = typeof __BUILD_ID__ === 'string' ? __BUILD_ID__ : 'dev';
 export const NET_SESSION_STORAGE_KEY = 'cbw_net_session_v1';
+const NET_SEAT_STORAGE_KEY = 'cbw_net_seat_v1';
+/** A seat kept longer than this belongs to a match that is long over. */
+const SEAT_MAX_AGE_MS = 2 * 3600_000;
 export const CONNECT_TIMEOUT_MS = 5_000;
 export const PING_INTERVAL_MS = 5_000;
 export const CONNECT_TIMEOUT_ERROR =
@@ -66,6 +70,8 @@ export interface StorageLike {
 export interface NetworkClientOptions {
   webSocketFactory?: (url: string) => WebSocketLike;
   storage?: StorageLike | null;
+  /** Outlives the tab, so a new one can take back a seat in a running match. */
+  seatStorage?: StorageLike | null;
   connectTimeoutMs?: number;
   pingIntervalMs?: number;
   reconnectBackoffMs?: readonly number[];
@@ -97,10 +103,10 @@ function normalizeServerUrl(serverUrl?: string): string {
   return trimmed.includes('/') ? `ws://${trimmed}` : `ws://${trimmed}/ws`;
 }
 
-function getBrowserSessionStorage(): StorageLike | null {
+function getBrowserStorage(kind: 'sessionStorage' | 'localStorage'): StorageLike | null {
   try {
-    if (typeof sessionStorage !== 'undefined') {
-      return sessionStorage;
+    if (typeof globalThis[kind] !== 'undefined') {
+      return globalThis[kind];
     }
   } catch {
     // Ignore restricted browser storage environments
@@ -121,6 +127,7 @@ export class NetworkClient {
   private readonly callbacks: NetworkClientCallbacks;
   private readonly webSocketFactory: (url: string) => WebSocketLike;
   private readonly storage: StorageLike | null;
+  private readonly seatStorage: StorageLike | null;
   private readonly connectTimeoutMs: number;
   private readonly pingIntervalMs: number;
   private readonly reconnectBackoffMs: readonly number[];
@@ -134,6 +141,8 @@ export class NetworkClient {
   private roomCode: string | null = null;
   private roomState: RoomStatePayload | null = null;
   private lastPlayerName = 'Player';
+  /** The seat asked for by the last join, if any. */
+  private joinToken: string | undefined;
 
   private connectTimeoutId: ReturnType<typeof setTimeout> | null = null;
   private pingIntervalId: ReturnType<typeof setInterval> | null = null;
@@ -148,7 +157,8 @@ export class NetworkClient {
   constructor(callbacks: NetworkClientCallbacks = {}, options: NetworkClientOptions = {}) {
     this.callbacks = callbacks;
     this.webSocketFactory = options.webSocketFactory ?? defaultWebSocketFactory;
-    this.storage = options.storage !== undefined ? options.storage : getBrowserSessionStorage();
+    this.storage = options.storage !== undefined ? options.storage : getBrowserStorage('sessionStorage');
+    this.seatStorage = options.seatStorage !== undefined ? options.seatStorage : getBrowserStorage('localStorage');
     this.connectTimeoutMs = options.connectTimeoutMs ?? CONNECT_TIMEOUT_MS;
     this.pingIntervalMs = options.pingIntervalMs ?? PING_INTERVAL_MS;
     this.reconnectBackoffMs =
@@ -205,6 +215,7 @@ export class NetworkClient {
   send(msg: ClientMessage): boolean {
     if (msg.type === 'create_room' || msg.type === 'join_room') {
       this.lastPlayerName = msg.playerName;
+      this.joinToken = msg.type === 'join_room' ? msg.reconnectToken : undefined;
     } else if (msg.type === 'leave_room') {
       this.suppressAutoReconnect = true;
       this.clearReconnectTimer();
@@ -259,10 +270,20 @@ export class NetworkClient {
     return this.roomState;
   }
 
+  /** This tab's own seat. */
   getSavedSession(): SavedNetSession | null {
-    if (!this.storage) return null;
+    return this.readSession(this.storage, NET_SESSION_STORAGE_KEY);
+  }
+
+  /** This tab's own seat, or else the one a closed tab of this browser had in a running match. */
+  getLastSeat(): SavedNetSession | null {
+    return this.getSavedSession() ?? this.readSession(this.seatStorage, NET_SEAT_STORAGE_KEY);
+  }
+
+  private readSession(storage: StorageLike | null, key: string): SavedNetSession | null {
+    if (!storage) return null;
     try {
-      const raw = this.storage.getItem(NET_SESSION_STORAGE_KEY);
+      const raw = storage.getItem(key);
       if (!raw) return null;
       const parsed: unknown = JSON.parse(raw);
       if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
@@ -282,6 +303,7 @@ export class NetworkClient {
       if (rec.serverUrl !== undefined && typeof rec.serverUrl !== 'string') {
         return null;
       }
+      if (typeof rec.savedAt === 'number' && Date.now() - rec.savedAt > SEAT_MAX_AGE_MS) return null;
       return rec.serverUrl !== undefined
         ? {
             roomCode: rec.roomCode,
@@ -300,9 +322,33 @@ export class NetworkClient {
   }
 
   clearSavedSession(): void {
-    if (!this.storage) return;
+    this.dropKeptSeat(this.getSavedSession()?.reconnectToken);
+    this.dropKeptSeat(this.joinToken);
     try {
-      this.storage.removeItem(NET_SESSION_STORAGE_KEY);
+      this.storage?.removeItem(NET_SESSION_STORAGE_KEY);
+    } catch {
+      // Ignore storage failures
+    }
+  }
+
+  /** Call as the tab closes: leaves its seat in a running match to the next tab of this browser. */
+  keepSeat(): void {
+    const room = this.roomState;
+    const seat = this.getSavedSession();
+    if (!seat || room?.status !== 'PLAYING' || !this.canAutoReconnect()) return;
+    if (room.players.find((p) => p.playerId === this.localPlayerId)?.watching) return;
+    try {
+      this.seatStorage?.setItem(NET_SEAT_STORAGE_KEY, JSON.stringify({ ...seat, savedAt: Date.now() }));
+    } catch {
+      // Ignore storage quota or security errors
+    }
+  }
+
+  /** Only that seat: another room's may still be waiting for its player. */
+  private dropKeptSeat(token: string | undefined): void {
+    if (!token || this.readSession(this.seatStorage, NET_SEAT_STORAGE_KEY)?.reconnectToken !== token) return;
+    try {
+      this.seatStorage?.removeItem(NET_SEAT_STORAGE_KEY);
     } catch {
       // Ignore storage failures
     }
@@ -498,8 +544,10 @@ export class NetworkClient {
         // Browser WebSocket always follows onerror with onclose; keep handling unified in onclose.
       };
 
-      socket.onclose = () => {
+      socket.onclose = (event) => {
         if (this.ws !== socket) return;
+        // Another tab took this seat over: reconnecting would only take it back and forth
+        if (event?.reason === REPLACED_CLOSE_REASON) this.suppressAutoReconnect = true;
         this.ws = null;
         this.clearConnectTimeout();
         this.clearPingInterval();
@@ -527,7 +575,7 @@ export class NetworkClient {
       !this.disposed &&
       !this.intentionalDisconnect &&
       !this.suppressAutoReconnect &&
-      this.roomState?.status === 'PLAYING' &&
+      (this.roomState?.status === 'PLAYING' || this.roomState?.status === 'MATCH_OVER') &&
       this.getSavedSession() !== null
     );
   }
@@ -583,6 +631,7 @@ export class NetworkClient {
                 playerName: this.lastPlayerName,
               },
         );
+        this.dropKeptSeat(msg.reconnectToken); // taken again
         this.callbacks.onSessionAssigned?.(msg);
         break;
       }

@@ -128,7 +128,7 @@ describe('HazardSystem', () => {
     expect(hsA.getFocusCentroid()).toBeNull();
   });
 
-  it('scorches surface GRASS/DIRT/SAND/SNOW to CHARRED once per cell without carving or modifying BEDROCK/AIR', () => {
+  it('scorches surface GRASS/DIRT/SNOW, not SAND, to CHARRED once per cell without carving or modifying BEDROCK/AIR', () => {
     const grid = new VoxelGrid();
     fillFlatSurface(grid, 20, 60, 20, 60, 9, VoxelMaterial.GRASS);
     grid.set(42, 9, 40, VoxelMaterial.BEDROCK);
@@ -167,9 +167,9 @@ describe('HazardSystem', () => {
 
     hs.step(FIXED_DT, grid, [], [], 2, { x: 0, z: 0 }, callbacks);
 
-    // GRASS, SAND, SNOW, DIRT become CHARRED (still solid, zero carving)
+    // GRASS, SNOW, DIRT become CHARRED (still solid, zero carving)
     expect(grid.get(40, 9, 40)).toBe(VoxelMaterial.CHARRED);
-    expect(grid.get(43, 9, 40)).toBe(VoxelMaterial.CHARRED);
+    expect(grid.get(43, 9, 40)).toBe(VoxelMaterial.SAND); // a crust would hold the sand under it up
     expect(grid.get(44, 9, 40)).toBe(VoxelMaterial.CHARRED);
     expect(grid.get(45, 9, 40)).toBe(VoxelMaterial.CHARRED);
     // BEDROCK and ROCK are untouched

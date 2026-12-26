@@ -4,6 +4,7 @@ import { recomputeFortSlotNeighbors, validateCustomFortSlots } from '../voxel/Fo
 import { applyExplosion } from '../physics/Explosion';
 import { addPendingDamage, effectiveHp } from '../physics/Damage';
 import { applyKnockback, isSlippery, MOVE_SPEED, rangedPush, stepFallingObject, stepProjectile, stepUnitMovement, TORPEDO_SPEED } from '../physics/PhysicsStepper';
+import { climbOut, FallingSand } from '../physics/FallingSand';
 import { raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import { resolveCountryMap } from '../voxel/CountryShapes';
 import {
@@ -417,6 +418,7 @@ export class MatchEngine implements MatchView {
     },
   };
   private readonly fortSystem: FortSystem | null = null;
+  private readonly sand: FallingSand;
   private nextEntitySeq = 1;
   private prevFireHeld = false;
   private chargeSuppressed = false;
@@ -643,6 +645,7 @@ export class MatchEngine implements MatchView {
 
     const forts = this.fortSystem;
     if (forts) this.grid.isBuilding = (x, y, z) => forts.isBuildingVoxel(x, y, z);
+    this.sand = new FallingSand(this.grid);
 
     this.gunGame = Boolean(config.gunGame) && !isFortsMode && !config.practice;
     const ammoRules = this.gunGame ? [] : (Object.entries(config.ammo ?? {}) as Array<[WeaponId, number]>);
@@ -1291,14 +1294,14 @@ export class MatchEngine implements MatchView {
   }
 
   /**
-   * The turn ends without an attack: no retreat and no turret shot. A ball still in the air lands first,
+   * The turn ends without an attack: no retreat and no turret shot. A ball still in the air lands first, sand comes to rest,
    * and one sliding on ice or oil stops first, so a fall counts in this turn.
    */
   private endTurnIdle(active: UnitState | null): void {
     this.retreatTaken = true;
     this.turnSkippedThisTurn = true;
     const moving = active?.alive && !active.settled && (!active.grounded || isSlippery(this.grid, active.pos, active.shoes));
-    if (moving) this.enterResolving();
+    if (moving || !this.sand.quiet) this.enterResolving();
     else this.enterTurnEnd();
   }
 
@@ -2272,6 +2275,7 @@ export class MatchEngine implements MatchView {
     }
 
     this.hazards.stepGasClouds(dt, this.units, this.wind, this.hazardCallbacks());
+    this.stepSand(dt);
     this.noteActingDamage();
 
     this.updateUnitEyes(dt);
@@ -4543,11 +4547,34 @@ export class MatchEngine implements MatchView {
       noActiveCritters &&
       noActiveHazards &&
       noTriggeredMines &&
+      this.sand.quiet &&
       allUnitsSettled &&
       allMinesGrounded &&
       allCratesGrounded
     ) {
       this.finishResolving();
+    }
+  }
+
+  /** Loose sand falls in every phase; the turn waits for it (see stepResolving). */
+  private stepSand(dt: number): void {
+    const active = this.getActiveUnit();
+    const playing = this.phase === 'ACTING' || this.phase === 'RETREAT';
+
+    for (const { unit, damage } of this.sand.step(dt, this.units)) {
+      const lost = addPendingDamage(unit, damage);
+      if (lost === 0) continue;
+      this.recordDamageOutcome(unit, lost, this.activeTeamIndex, 'sand');
+      if (unit !== active || !playing) continue;
+      this.endRope(unit);
+      this.detachJetpack();
+      this.shotgunPendingSecondShot = false;
+      this.cancelCharge();
+      this.enterResolving();
+    }
+
+    if (active?.alive && !this.activeTool && this.sand.quiet && (playing || this.phase === 'TURN_INTRO')) {
+      climbOut(this.grid, active);
     }
   }
 

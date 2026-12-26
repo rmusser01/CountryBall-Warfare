@@ -383,6 +383,19 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     overlay.dispose();
   });
 
+  it('says on each block button how it stands up to explosions, and that sand falls', () => {
+    const root = new FakeEl('DIV');
+    new EditorOverlay(root as unknown as HTMLElement, makeCallbacks()).show();
+    const tip = (id: VoxelMaterial) => findAll(root, (e) => e.className.includes('material-swatch') && e.dataset.material === String(id))[0].title;
+    expect(tip(VoxelMaterial.GLASS)).toBe('Glass: very weak against explosions');
+    expect(tip(VoxelMaterial.SAND)).toBe('Sand: weak against explosions. Falls and slides when the blocks beside or under it are blown away');
+    expect(tip(VoxelMaterial.SNOW)).toBe('Snow: weak against explosions');
+    expect(tip(VoxelMaterial.WOOD)).toBe('Wood: average against explosions');
+    expect(tip(VoxelMaterial.BRICK)).toBe('Brick: tough against explosions');
+    expect(tip(VoxelMaterial.CONCRETE)).toBe('Concrete: very tough against explosions');
+    expect(tip(VoxelMaterial.STEEL)).toBe('Steel: the toughest against explosions');
+  });
+
   it('toggles Creative Fly button, shows crosshair when pointer-locked, and renders the Material Hotbar + 1x1 readout', () => {
     const root = new FakeEl('DIV');
     const onToggleCreativeFly = vi.fn();

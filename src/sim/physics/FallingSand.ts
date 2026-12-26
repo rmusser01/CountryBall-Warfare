@@ -1,0 +1,212 @@
+import { UNIT_COLLISION_RADIUS, VoxelMaterial, type UnitState, type Vec3 } from '../core/Types';
+import type { VoxelGrid } from '../voxel/VoxelGrid';
+import { overlapsSolid } from './PhysicsStepper';
+
+const { AIR, SAND } = VoxelMaterial;
+/** Seconds sand takes to move one block. */
+const SAND_TICK = 1 / 20;
+/** Sand that fell fewer blocks than this doesn't hurt. */
+const CRUSH_MIN_FALL = 3;
+/** Most health one collapse takes, the same as a fall. */
+const CRUSH_MAX = 35;
+
+/**
+ * Loose sand: it drops, slides down anything steeper than one in one, and lies on balls instead of
+ * passing through them. A block only starts to move when one next to it goes away, so a map never
+ * collapses by itself. No randomness: the same grid always settles the same way.
+ */
+export class FallingSand {
+  /** Sand that may move next, by grid index: how many blocks it has fallen so far. */
+  private readonly loose = new Map<number, number>();
+  /** Blocks that fell on each ball in this collapse. */
+  private readonly hits = new Map<UnitState, number>();
+  private readonly emptied: number[] = [];
+  private readonly layer: number;
+  private clock = 0;
+  private moving = false;
+
+  constructor(private readonly grid: VoxelGrid) {
+    this.layer = grid.sizeX * grid.sizeZ;
+    grid.emptied = this.emptied;
+  }
+
+  /** Nothing moves, or is about to, and every hit has been handed out. */
+  get quiet(): boolean {
+    this.wake();
+    return !this.moving && this.hits.size === 0;
+  }
+
+  /** Moves the sand on. When it comes to rest, returns the balls it hurt. */
+  step(dt: number, units: readonly UnitState[]): Array<{ unit: UnitState; damage: number }> {
+    this.wake();
+    if (this.loose.size === 0) {
+      this.moving = false;
+      this.clock = 0;
+    } else {
+      this.clock += dt;
+      if (this.clock < SAND_TICK - 1e-9) return [];
+      this.clock -= SAND_TICK;
+      this.moving = this.tick(units);
+    }
+    if (this.moving || this.hits.size === 0) return [];
+    // A ball has two rows of blocks over it in Side View and four columns in 3D.
+    const each = this.grid.strip ? 2 : 1;
+    const hurt = [...this.hits].map(([unit, blocks]) => ({ unit, damage: Math.min(CRUSH_MAX, blocks * each) }));
+    this.hits.clear();
+    return hurt;
+  }
+
+  /** The sand beside and above every block that went away may move now. */
+  private wake(): void {
+    if (this.emptied.length === 0) return;
+    for (const at of this.emptied) {
+      if (this.grid.strip && at % this.layer >= this.grid.sizeX) continue; // the other slices are copies
+      for (const near of [at + this.layer, ...this.beside(at), ...this.beside(at + this.layer)]) {
+        if (this.isLoose(near) && !this.loose.has(near)) {
+          this.loose.set(near, 0);
+          this.moving = true;
+        }
+      }
+    }
+    this.emptied.length = 0;
+  }
+
+  /** One block of movement for all loose sand, lowest first. Returns whether any moved. */
+  private tick(units: readonly UnitState[]): boolean {
+    const held = this.ballCells(units);
+    const moved = new Set<number>();
+    for (const start of [...this.loose.keys()].sort((a, b) => a - b)) {
+      // The block, then the sand standing on it, so a column comes down in one piece.
+      for (let at = start; !moved.has(at); at += this.layer) {
+        const fallen = this.loose.get(at) ?? 0;
+        this.loose.delete(at);
+        if (!this.isLoose(at)) break;
+        const to = this.next(at, held);
+        if (to < 0) {
+          if (fallen >= CRUSH_MIN_FALL) this.land(at, held);
+          if (this.touchesBall(at, held)) this.loose.set(at, 0); // moves on when the ball does
+          break;
+        }
+        this.put(at, AIR);
+        this.put(to, SAND);
+        this.loose.set(to, to === at - this.layer ? fallen + 1 : 0);
+        moved.add(to);
+      }
+    }
+    return moved.size > 0;
+  }
+
+  /** Where the sand at `at` goes: straight down, or else down to a side that is open. -1: it stays. */
+  private next(at: number, held: ReadonlyMap<number, UnitState>): number {
+    if (at < this.layer) return -1;
+    const open = (i: number) => this.grid.rawData()[i] === AIR && !held.has(i) && !this.inBuilding(i);
+    if (open(at - this.layer)) return at - this.layer;
+    const sides = this.beside(at);
+    const first = at + Math.floor(at / this.layer); // a different side first from block to block, so heaps are even
+    for (let i = 0; i < sides.length; i++) {
+      const side = sides[(first + i) % sides.length];
+      if (open(side) && open(side - this.layer)) return side - this.layer;
+    }
+    return -1;
+  }
+
+  /** Sand came to rest: counts as a hit if it lies on a ball, directly or on other sand. */
+  private land(at: number, held: ReadonlyMap<number, UnitState>): void {
+    let below = at - this.layer;
+    while (below >= 0 && this.grid.rawData()[below] === SAND) below -= this.layer;
+    const unit = held.get(below);
+    if (unit && !unit.frozen) this.hits.set(unit, (this.hits.get(unit) ?? 0) + 1);
+  }
+
+  private touchesBall(at: number, held: ReadonlyMap<number, UnitState>): boolean {
+    return [at, ...this.beside(at)].some((i) => held.has(i) || held.has(i - this.layer));
+  }
+
+  /** The blocks next to `at` on the same level, inside the board. */
+  private beside(at: number): number[] {
+    const { sizeX, sizeZ, strip } = this.grid;
+    const x = at % sizeX;
+    const z = Math.floor((at % this.layer) / sizeX);
+    const out: number[] = [];
+    if (x > 0) out.push(at - 1);
+    if (x < sizeX - 1) out.push(at + 1);
+    if (!strip && z > 0) out.push(at - sizeX);
+    if (!strip && z < sizeZ - 1) out.push(at + sizeX);
+    return out;
+  }
+
+  /** The blocks each living ball takes up. */
+  private ballCells(units: readonly UnitState[]): Map<number, UnitState> {
+    const { sizeX, sizeY, sizeZ, strip } = this.grid;
+    const cells = new Map<number, UnitState>();
+    for (const unit of units) {
+      if (!unit.alive) continue;
+      for (const { x, y, z } of cellsIn(unit.pos)) {
+        if (x < 0 || x >= sizeX || y < 0 || y >= sizeY || z < 0 || z >= sizeZ) continue;
+        cells.set(y * this.layer + (strip ? 0 : z * sizeX) + x, unit);
+      }
+    }
+    return cells;
+  }
+
+  private isLoose(at: number): boolean {
+    return this.grid.rawData()[at] === SAND && !this.inBuilding(at);
+  }
+
+  private inBuilding(at: number): boolean {
+    if (!this.grid.isBuilding) return false;
+    const { x, y, z } = this.at(at);
+    return this.grid.isBuilding(x, y, z);
+  }
+
+  private put(at: number, mat: VoxelMaterial): void {
+    const { x, y, z } = this.at(at);
+    this.grid.set(x, y, z, mat);
+  }
+
+  private at(i: number): Vec3 {
+    const { sizeX } = this.grid;
+    return { x: i % sizeX, y: Math.floor(i / this.layer), z: Math.floor((i % this.layer) / sizeX) };
+  }
+}
+
+/** The blocks a ball at `pos` takes up. */
+function cellsIn(pos: Vec3): Vec3[] {
+  const r = UNIT_COLLISION_RADIUS - 1e-3; // resting against a block is not in it
+  const gap = (p: number, i: number) => p - Math.max(i, Math.min(p, i + 1));
+  const cells: Vec3[] = [];
+  for (let y = Math.floor(pos.y - r); y <= pos.y + r; y++) {
+    for (let z = Math.floor(pos.z - r); z <= pos.z + r; z++) {
+      for (let x = Math.floor(pos.x - r); x <= pos.x + r; x++) {
+        if (Math.hypot(gap(pos.x, x), gap(pos.y, y), gap(pos.z, z)) < r) cells.push({ x, y, z });
+      }
+    }
+  }
+  return cells;
+}
+
+/**
+ * Lifts a buried ball onto the sand over it. Buried: sand right above it and no room to either side.
+ * Returns false when it isn't, or when something other than sand is in the way.
+ */
+export function climbOut(grid: VoxelGrid, unit: UnitState): boolean {
+  const { x, y, z } = unit.pos;
+  const r = UNIT_COLLISION_RADIUS;
+  if (grid.get(x, Math.floor(y + r - 1e-3) + 1, z) !== SAND) return false;
+  const ways = grid.strip ? [[1, 0], [-1, 0]] : [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  if (ways.some(([dx, dz]) => !overlapsSolid(grid, x + dx * 0.3, y, z + dz * 0.3, r))) return false;
+  for (let floor = Math.floor(y - r) + 1; floor <= grid.sizeY; floor++) {
+    const pos = { x, y: floor + r, z };
+    const inWay = cellsIn(pos).map((c) => grid.get(c.x, c.y, c.z)).filter((m) => m !== AIR);
+    if (inWay.some((m) => m !== SAND)) return false;
+    if (inWay.length > 0) continue;
+    unit.pos = pos;
+    unit.vel = { x: 0, y: 0, z: 0 };
+    unit.fallStartY = pos.y;
+    unit.grounded = false;
+    unit.settled = false;
+    unit.sleepTimer = 0;
+    return true;
+  }
+  return false;
+}

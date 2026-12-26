@@ -1,0 +1,190 @@
+import { describe, it, expect } from 'vitest';
+import {
+  FIXED_DT,
+  TEAM_COLORS,
+  UNIT_COLLISION_RADIUS as R,
+  VoxelMaterial,
+  type MatchConfig,
+  type PlayerInput,
+  type SimEvent,
+  type UnitState,
+} from '../../src/sim/game/Types';
+import { effectiveHp } from '../../src/sim/physics/Damage';
+import { MatchEngine } from '../../src/sim/game/MatchEngine';
+import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
+
+const M = VoxelMaterial;
+const IDLE: PlayerInput = { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false };
+const config = (more: Partial<MatchConfig> = {}): MatchConfig => ({
+  seed: 'sand',
+  preset: 'shattered_archipelago',
+  biome: 'temperate',
+  mapSize: 'small',
+  turnSeconds: 45,
+  suddenDeathRound: 0,
+  suddenDeathOneHp: false,
+  crateIntervalTurns: 0,
+  fogOfWar: false,
+  teams: [
+    { name: 'Red', color: TEAM_COLORS[0], isCpu: false, cpuDifficulty: 'normal', nations: ['poland'] },
+    { name: 'Blue', color: TEAM_COLORS[1], isCpu: false, cpuDifficulty: 'normal', nations: ['germany'] },
+  ],
+  ...more,
+});
+const FLOOR = 20; // the first free block above the ground
+
+function arena(side = false, more: Partial<MatchConfig> = {}) {
+  const grid = side ? new VoxelGrid(192, 64, 8, { strip: true }) : new VoxelGrid(96, 64, 96);
+  for (let y = 0; y < FLOOR; y++) for (let z = 0; z < (side ? 1 : 96); z++) for (let x = 0; x < grid.sizeX; x++) grid.set(x, y, z, y === 0 ? M.BEDROCK : M.ROCK);
+  const engine = new MatchEngine(config({ ...(side ? { gameMode: 'side' } : {}), ...more }), grid);
+  while (engine.phase !== 'ACTING') engine.step(IDLE, FIXED_DT);
+  const z = side ? 4 : 48;
+  const place = (u: UnitState, x: number) => {
+    u.pos = { x, y: FLOOR + R, z };
+    u.vel = { x: 0, y: 0, z: 0 };
+    u.fallStartY = u.pos.y;
+  };
+  const active = engine.getActiveUnit()!;
+  const other = engine.units.find((u) => u !== active)!;
+  place(active, 30);
+  place(other, 60);
+  engine.mines.length = 0;
+  engine.crates.length = 0;
+  const events: SimEvent[] = [];
+  const step = (n = 1, input: Partial<PlayerInput> = {}) => {
+    for (let i = 0; i < n; i++) {
+      engine.step({ ...IDLE, ...input }, FIXED_DT);
+      events.push(...engine.drainEvents());
+    }
+  };
+  /** Hangs `layers` of sand `gap` blocks over the floor round `x`; `drop` takes the boards from under it. */
+  const hang = (x: number, layers: number, gap: number, reach = 4) => {
+    const box = (y: number, mat: VoxelMaterial) => {
+      for (let xx = x - reach; xx < x + reach; xx++) for (let zz = side ? 0 : z - reach; zz < (side ? 1 : z + reach); zz++) grid.set(xx, y, zz, mat);
+    };
+    box(FLOOR + gap, M.WOOD);
+    for (let i = 1; i <= layers; i++) box(FLOOR + gap + i, M.SAND);
+    return () => box(FLOOR + gap, M.AIR);
+  };
+  step();
+  events.length = 0;
+  return { engine, grid, active, other, step, hang, place, events, z };
+}
+
+for (const side of [false, true]) {
+  describe(`sand in a match, ${side ? 'Side View' : '3D'}`, () => {
+    it('falls on a ball, hurts it once when the sand stops, and the turn waits for that', () => {
+      const { engine, other, step, hang, events } = arena(side);
+      const hp = other.hp;
+      const drop = hang(60, 4, 8);
+      drop();
+      engine.skipTurn();
+      step(20);
+      expect(engine.phase).toBe('RESOLVING');
+      expect(effectiveHp(other)).toBe(hp); // still falling
+      while (engine.phase !== 'ACTING') step();
+      expect(other.hp).toBe(hp - 16);
+      const hits = events.filter((e) => e.type === 'UNIT_DAMAGED' && e.unitId === other.id);
+      expect(hits).toEqual([expect.objectContaining({ damage: 16, source: 'sand' })]);
+    });
+
+    it('ends the turn of the ball it hurts, like any other damage', () => {
+      const { engine, active, step, hang } = arena(side);
+      const hp = active.hp;
+      hang(30, 4, 8)();
+      step(90);
+      expect(effectiveHp(active)).toBeLessThan(hp);
+      expect(engine.phase).not.toBe('ACTING');
+    });
+
+    it('a buried ball climbs out when its turn comes, not before', () => {
+      const { engine, grid, other, step, hang, z } = arena(side);
+      hang(60, 9, 8, 7)();
+      engine.skipTurn();
+      while (engine.activeUnitId !== other.id) {
+        expect(other.pos.y).toBeLessThan(FLOOR + 2);
+        step();
+      }
+      step(60);
+      expect(engine.activeUnitId).toBe(other.id);
+      expect(grid.get(60, FLOOR + 1, z)).toBe(M.SAND);
+      expect(other.pos.y).toBeGreaterThan(FLOOR + 4);
+      const { x } = other.pos;
+      step(60, { moveX: 1, moveZ: 0 });
+      expect(Math.abs(other.pos.x - x) + Math.abs(other.pos.z - z)).toBeGreaterThan(2); // and is free to go
+    });
+
+    it('leaves crates and mines on top', () => {
+      const { engine, grid, step, hang, z } = arena(side);
+      const at = (x: number, r: number) => ({ x, y: FLOOR + r, z });
+      engine.crates.push({ id: 'c', kind: 'health', pos: at(45.5, 0.7), vel: { x: 0, y: 0, z: 0 }, parachuting: false, grounded: true } as never);
+      engine.mines.push({ id: 'm', pos: at(47.5, 0.3), vel: { x: 0, y: 0, z: 0 }, armed: false, armTimer: 99, triggered: false, fuseTimer: 0, grounded: true, ownerId: '' } as never);
+      hang(46, 4, 8)();
+      // and one that is deep in sand from the start
+      engine.crates.push({ id: 'd', kind: 'health', pos: at(75.5, 0.7), vel: { x: 0, y: 0, z: 0 }, parachuting: false, grounded: true } as never);
+      hang(75, 7, -1);
+      step(120);
+      expect(engine.crates[1].pos.y).toBeGreaterThan(FLOOR + 6);
+      for (const { pos } of [engine.crates[0], engine.mines[0]]) {
+        expect(grid.isSolid(pos.x, pos.y, pos.z)).toBe(false);
+        expect(pos.y).toBeGreaterThan(FLOOR + 1.5);
+      }
+    });
+
+    it('a second player who gets only the changed blocks has the same map', () => {
+      const { engine, grid, step, hang } = arena(side);
+      const drop = hang(45, 5, 6);
+      const copy = grid.clone();
+      grid.enableDeltaTracking();
+      drop();
+      for (let i = 0; i < 200; i++) {
+        step();
+        copy.applyVoxelDeltas(engine.grid.drainVoxelDeltas());
+      }
+      expect(copy.rawData()).toEqual(grid.rawData());
+      expect(grid.get(45, FLOOR, side ? 0 : 48)).toBe(M.SAND);
+    });
+
+    it('the Blowtorch gets a ball through a dune, and it ends up free', () => {
+      const { engine, grid, active, step, z } = arena(side);
+      for (let x = 34; x < 60; x++) for (let y = FLOOR; y < FLOOR + 8; y++) for (let zz = side ? 0 : 38; zz < (side ? 1 : 58); zz++) grid.set(x, y, zz, M.SAND);
+      active.yaw = active.aimYaw = Math.PI / 2;
+      active.aimPitch = 0;
+      engine.selectWeapon('blowtorch');
+      step(1, { fireHeld: true });
+      while (engine.phase !== 'ACTING' || engine.activeUnitId === active.id) step();
+      expect(active.alive).toBe(true);
+      expect(active.pos.x).toBeGreaterThan(38);
+      // back to this ball's next turn
+      engine.skipTurn();
+      while (engine.phase !== 'ACTING' || engine.activeUnitId !== active.id) step();
+      step(60);
+      expect(active.pos.z).toBeCloseTo(z, 0);
+      const { x } = active.pos;
+      step(60, { moveX: 1 });
+      expect(Math.abs(active.pos.x - x)).toBeGreaterThan(1);
+    });
+  });
+}
+
+describe('sand in Forts', () => {
+  it('the golden trim of a building stays up when the ground under it goes', () => {
+    const engine = new MatchEngine(config({ gameMode: 'forts' }));
+    const { grid } = engine;
+    const forts = engine.forts!;
+    const keep = forts.buildings.find((b) => b.kind === 'keep')!;
+    const sandOf = () => {
+      const { minX, maxX, minY, maxY, minZ, maxZ } = keep.bounds;
+      const out: string[] = [];
+      for (let y = minY; y <= maxY; y++) for (let z = minZ; z <= maxZ; z++) for (let x = minX; x <= maxX; x++) if (grid.get(x, y, z) === M.SAND) out.push(`${x},${y},${z}`);
+      return out;
+    };
+    const before = sandOf();
+    expect(before.length).toBeGreaterThan(10);
+    // every other block of the Keep goes
+    const { minX, maxX, minY, maxY, minZ, maxZ } = keep.bounds;
+    for (let y = minY; y <= maxY; y++) for (let z = minZ; z <= maxZ; z++) for (let x = minX; x <= maxX; x++) if (grid.get(x, y, z) !== M.SAND) grid.set(x, y, z, M.AIR);
+    for (let i = 0; i < 60; i++) engine.step(IDLE, FIXED_DT);
+    expect(sandOf()).toEqual(before);
+  });
+});

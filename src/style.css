@@ -3662,6 +3662,11 @@ button.tp-head {
   gap: 4px;
 }
 
+.team-ball-look .setup-select {
+  flex: none;
+  width: 108px;
+}
+
 .ball-name-input {
   width: 110px;
 }

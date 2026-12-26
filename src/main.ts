@@ -77,11 +77,13 @@ import {
   isEditableElementFocused,
   PLACEMENT_CLICK_DRAG_PX,
 } from './app/App';
-import { MapChoice, cloneFortSlotDefs } from './app/MapChoice';
+import { MapChoice, cloneFortSlotDefs, generateRandomSeed } from './app/MapChoice';
 import { createSetupPreview, stampPreviewFortsOnClone } from './app/SetupPreview';
 import { NetBanner } from './app/NetBanner';
 import { drawEditorFrame } from './app/EditorFrame';
-import { createEditorMode, generateRandomSeed } from './app/EditorMode';
+import { createEditorCallbacks } from './app/EditorCallbacks';
+import { createEditorFiles } from './app/EditorFiles';
+import { createEditorMode } from './app/EditorMode';
 import { createMatchScene } from './app/MatchScene';
 import { createPlacement } from './app/Placement';
 import { createPlayerControls } from './app/PlayerControls';
@@ -183,7 +185,7 @@ function bootstrap(): void {
   app.draftStore = new EditorDraftStore();
   app.objectLibrary = new ObjectLibrary();
 
-  // Mode & world/editor/match state
+  // Mode and match state
   let appMode: AppMode = 'setup';
   let returnToEditorAfterMatch = false;
 
@@ -230,6 +232,7 @@ function bootstrap(): void {
   };
   app.setupPreview = createSetupPreview(app);
   app.editor = createEditorMode(app);
+  app.editorFiles = createEditorFiles(app);
   app.placement = createPlacement(app);
   const playerControls = (app.controls = createPlayerControls(app));
 
@@ -328,7 +331,7 @@ function bootstrap(): void {
 
   window.addEventListener('beforeunload', (e) => {
     if (!app.editor.session?.dirty) return;
-    app.editor.saveDraft();
+    app.editorFiles.saveDraft();
     e.preventDefault();
     e.returnValue = '';
   });
@@ -336,9 +339,9 @@ function bootstrap(): void {
     fortRenderer.dispose();
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') app.editor.saveDraft();
+    if (document.visibilityState === 'hidden') app.editorFiles.saveDraft();
     // The warning raised while hidden has expired unseen: show it again.
-    else app.editor.repeatDraftWarning();
+    else app.editorFiles.repeatDraftWarning();
   });
 
   /** A match started from the Level Editor, whose map is still open behind it. */
@@ -564,7 +567,7 @@ function bootstrap(): void {
     fromCustomMapId?: string | null,
     initialToast?: { msg: string; isError?: boolean },
   ): void => {
-    const offered = app.editor.offerDraft(fromCustomMapId, (resumed) =>
+    const offered = app.editorFiles.offerDraft(fromCustomMapId, (resumed) =>
       resumed ? enterEditorMode() : enterEditorMode(fromCustomMapId, initialToast),
     );
     if (offered) return;
@@ -1433,7 +1436,7 @@ function bootstrap(): void {
   }));
   lobbyOverlay.setShowOthersMedia(loadShowOthersMedia());
 
-  app.editorOverlay = new EditorOverlay(appRoot, app.editor.callbacks);
+  app.editorOverlay = new EditorOverlay(appRoot, createEditorCallbacks(app));
 
   const matchHud = (app.matchHud = new MatchHud(appRoot, {
     onPhrase: (index) => {

@@ -39,7 +39,7 @@ export const mirrorHalfAt = (session: EditorSession | null, point: Vec3 | undefi
   return point.x < sizeX / 2 ? 'low' : 'high';
 };
 
-export const intersectHorizontalPlane = (
+const intersectHorizontalPlane = (
   origin: Vec3,
   dir: Vec3,
   planeY: number,

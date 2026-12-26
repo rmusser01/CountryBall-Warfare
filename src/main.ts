@@ -49,7 +49,7 @@ import {
   recomputeFortSlotNeighbors,
   validateCustomFortSlots,
 } from './sim/editor/FortSlotGraph';
-import type { EditorToolId } from './sim/editor/VoxelBrush';
+import { isHillTool, type EditorToolId } from './sim/editor/VoxelBrush';
 import { BRIDGE_SHAPE_ORDER, validateBridgePlacement } from './sim/game/BridgeBuilder';
 import { FortSystem } from './sim/game/FortSystem';
 import { usesHeldJump } from './sim/game/Pogo';
@@ -106,7 +106,7 @@ import { assetUrl } from './net/TeamLibraryFormat';
 import { EditorDraftStore, UNSAVED_DRAFT_ID } from './storage/EditorDraftStore';
 import { mapSizeError } from './sim/editor/CustomMapFormat';
 import { EditorOverlay } from './ui/EditorOverlay';
-import { createWheelStepper, editorKeyAction, flyClickTool, toolHasSize } from './ui/editorKeys';
+import { createWheelStepper, editorKeyAction, flyClickTool, nextHillTool, toolHasSize } from './ui/editorKeys';
 import { strokeSamples } from './ui/strokeSamples';
 import { createEditorSaveFlow } from './ui/editorSaveFlow';
 import { EndOverlay } from './ui/EndOverlay';
@@ -1539,7 +1539,7 @@ function bootstrap(): void {
       editorSession.tool === 'box' ||
       isStampTool(editorSession.tool) ||
       editorSession.mirrorPicking ||
-      editorSession.tool === 'raise' ||
+      isHillTool(editorSession.tool) ||
       editorSession.tool === 'flatten';
     return raycastEditorFromNdc(ndcX, ndcY, EDITOR_RAY_MAX_DIST, supportsSeaLevelPlane);
   };
@@ -1577,7 +1577,7 @@ function bootstrap(): void {
     const supportsSeaLevelPlane =
       editorSession.tool === 'add' ||
       editorSession.tool === 'carve' ||
-      editorSession.tool === 'raise' ||
+      isHillTool(editorSession.tool) ||
       editorSession.tool === 'flatten';
     return raycastEditorFromNdc(0, 0, maxDist, supportsSeaLevelPlane);
   };
@@ -4159,7 +4159,7 @@ function bootstrap(): void {
       }
 
       if (editorSculpting) {
-        if (editorSession.tool !== 'raise') {
+        if (!isHillTool(editorSession.tool)) {
           // Pointer events skip pixels on a fast drag: brush the points in between too
           for (const p of strokeSamples(from, { x: e.clientX, y: e.clientY })) {
             const hit = raycastEditorCursor(p.x, p.y);
@@ -4612,7 +4612,7 @@ function bootstrap(): void {
             setEditorCreativeMode(false);
           }
           editorSession.mirrorPicking = false;
-          editorSession.tool = action.tool;
+          editorSession.tool = action.tool === 'raise' ? nextHillTool(editorSession.tool) : action.tool;
           break;
         case 'material':
           stepEditorMaterial(action.step);
@@ -5652,7 +5652,7 @@ function bootstrap(): void {
         } else if (!editorSculpting) {
           editorHoverHit = null;
         }
-        if (editorSculpting && editorSession.tool === 'raise' && editorHoverHit) {
+        if (editorSculpting && isHillTool(editorSession.tool) && editorHoverHit) {
           editorSession.holdRaise(
             frameDt,
             editorSession.brushCenter(editorHoverHit.point, editorHoverHit.normal),

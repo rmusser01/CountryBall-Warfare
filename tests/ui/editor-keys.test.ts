@@ -6,7 +6,7 @@ import {
   editorKeyAction,
   editorToolHelp,
   editorViewHelp,
-  flyClickTool,
+  flyClickTool, nextHillTool,
 } from '../../src/ui/editorKeys';
 
 describe('editorKeyAction', () => {
@@ -63,13 +63,19 @@ describe('flyClickTool', () => {
       expect(flyClickTool(tool, 0)).toBe(tool);
     }
   });
-  it('right does the opposite of Add and Carve, and nothing for the rest', () => {
+  it('right does the opposite of Add and Carve or Raise and Lower, and nothing for the rest', () => {
     expect(flyClickTool('add', 2)).toBe('carve');
     expect(flyClickTool('carve', 2)).toBe('add');
-    for (const tool of ['paint', 'tunnel', 'raise', 'flatten', 'spawn'] as const) {
+    expect(flyClickTool('raise', 2)).toBe('lower');
+    expect(flyClickTool('lower', 2)).toBe('raise');
+    for (const tool of ['paint', 'tunnel', 'smooth', 'flatten', 'spawn'] as const) {
       expect(flyClickTool(tool, 2)).toBeNull();
     }
   });
+});
+
+it('key 5 goes from any tool to Raise, then Lower, Smooth and round again', () => {
+  expect((['add', 'raise', 'lower', 'smooth'] as const).map(nextHillTool)).toEqual(['raise', 'lower', 'smooth', 'raise']);
 });
 
 describe('createWheelStepper', () => {
@@ -93,6 +99,11 @@ describe('help line', () => {
     expect(editorToolHelp('carve', true)).toBe('Left: dig · Right: add · Wheel: size · Q/E: material');
     expect(editorToolHelp('box', false)).toBe('Left drag: build a box · Shift+Wheel: height · Q/E: material');
     expect(editorToolHelp('objects', false)).toBe('Left: stamp · R: turn · T: flip');
+  });
+  it('names the next hill tool, and offers a material only where one is used', () => {
+    expect(editorToolHelp('raise', false)).toBe('Hold left: raise · 5: lower · Shift+Wheel: size · Q/E: material');
+    expect(editorToolHelp('smooth', false)).toBe('Hold left: smooth · 5: raise · Shift+Wheel: size');
+    expect(editorToolHelp('lower', true)).toBe('Hold left: lower · 5: smooth · Right: raise · Wheel: size · Q/E: material');
   });
   it('says what Move does before and while carrying', () => {
     expect(editorToolHelp('move', false)).toBe('Left drag: around what to move');

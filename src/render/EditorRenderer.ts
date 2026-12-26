@@ -5,6 +5,7 @@ import { VoxelGrid } from '../sim/voxel/VoxelGrid';
 import { VoxelMesher } from './VoxelMesher';
 import type { FortPlacementPreview, SpawnPinStatus } from '../sim/editor/EditorSession';
 import type { FortValidationReport } from '../sim/editor/FortSlotGraph';
+import { isHillTool } from '../sim/editor/VoxelBrush';
 import type { BrushShape, EditorToolId } from '../sim/editor/VoxelBrush';
 import {
   TEAM_COLORS,
@@ -632,6 +633,14 @@ export class EditorRenderer {
         this.brushFillMat.color.set('#22c55e');
         this.brushWireMat.color.set('#bbf7d0');
         break;
+      case 'lower':
+        this.brushFillMat.color.set('#ef4444');
+        this.brushWireMat.color.set('#fecaca');
+        break;
+      case 'smooth':
+        this.brushFillMat.color.set('#facc15');
+        this.brushWireMat.color.set('#fef08a');
+        break;
       case 'flatten':
         this.brushFillMat.color.set('#38bdf8');
         this.brushWireMat.color.set('#bae6fd');
@@ -645,7 +654,7 @@ export class EditorRenderer {
     const effectiveShape: BrushShape =
       tool === 'tunnel' || tool === 'spawn'
         ? 'cylinder'
-        : tool === 'raise'
+        : isHillTool(tool)
           ? shape === 'cube'
             ? 'cube'
             : 'cylinder'
@@ -683,7 +692,7 @@ export class EditorRenderer {
     if (tool === 'flatten') {
       this.brushGroup.position.set(pos.x, pos.y, pos.z);
       this.brushGroup.scale.set(r, Math.max(0.35, Math.min(0.6, r * 0.2)), r);
-    } else if (tool === 'raise') {
+    } else if (isHillTool(tool)) {
       // Column of height 2r standing on the ground (rigs are centred, 2 units tall at scale 1).
       this.brushGroup.position.set(pos.x, pos.y + r, pos.z);
       this.brushGroup.scale.set(r, r, r);

@@ -14,7 +14,7 @@ import {
 import { generateIsland } from '../voxel/IslandGenerator';
 import { createRng } from '../voxel/Prng';
 import { rangeSpots } from './Practice';
-import { findSpawnPoints, standingSpots } from '../voxel/SpawnValidator';
+import { findSpawnPoints, inlandSpotTiers, standingSpots } from '../voxel/SpawnValidator';
 import { GUN_LADDER, gunAmmo, scoreTurn } from './GunGame';
 import { generateStrip, resolveStripStyle, STRIP_SEA_MARGIN } from '../voxel/StripGenerator';
 import { VoxelGrid } from '../voxel/VoxelGrid';
@@ -1088,17 +1088,30 @@ export class MatchEngine implements MatchView {
 
   /** Gun game: the team's beaten balls return, on dry ground well inland and as far from enemies as there is. */
   private returnBeatenBalls(teamIndex: number): void {
+    const back = this.units.filter((u) => !u.alive && u.teamIndex === teamIndex);
+    if (back.length === 0) return;
     const apart = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.z - b.z);
-    for (const unit of this.units) {
-      if (unit.alive || unit.teamIndex !== teamIndex) continue;
+    // one look over the map for the whole team: it is the slow part, on a server shared by every room
+    const tiers = inlandSpotTiers(this.grid, this.waterLevel);
+    for (const unit of back) {
       const living = this.units.filter((u) => u.alive);
       const enemies = living.filter((u) => u.teamIndex !== teamIndex);
       const room = (s: Vec3) => Math.min(1e6, ...enemies.map((u) => apart(u.pos, s)));
-      const spots = findSpawnPoints(this.grid, 24, this.waterLevel, this.rng).filter(
-        (s) => living.every((u) => apart(u.pos, s) > 3) && this.mines.every((m) => apart(m.pos, s) > 5),
-      );
-      const best = spots.sort((a, b) => room(b) - room(a))[0];
-      this.putBack(unit, best ?? this.homeSpots.get(unit.id)!);
+      let best: Vec3 | undefined;
+      // far enough apart that one blast takes one ball, else merely not on top of each other
+      for (const gap of [10, 3]) {
+        for (const tier of tiers) {
+          if (best) break;
+          let most = -1;
+          for (const s of tier) {
+            const far = room(s);
+            if (far <= most || !living.every((u) => apart(u.pos, s) > gap)) continue;
+            if (!this.mines.every((m) => apart(m.pos, s) > 5)) continue;
+            [best, most] = [s, far];
+          }
+        }
+      }
+      this.putBack(unit, best ?? tiers[tiers.length - 1][0] ?? this.homeSpots.get(unit.id)!);
     }
   }
 

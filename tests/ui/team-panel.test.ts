@@ -98,6 +98,22 @@ describe('team panel model', () => {
     expect(rows[1].eliminated).toBe(false);
   });
 
+  it('stops showing a beaten ball as down once its team is up again, seen or not', () => {
+    const engine = makeEngine({ fogOfWar: true });
+    engine.teams[0].gunStep = 0;
+    engine.teams[1].gunStep = 0;
+    const memory = new Map([['0|t1_u0', { hp: 0, pending: 0, alive: false }]]);
+    const enemy = () => buildTeamPanelModel(engine, memory, [], new Map())[1].balls[0];
+    engine.getViewerTeamIndex = () => 0;
+    engine.phase = 'ACTING';
+    engine.activeTeamIndex = 0;
+    refreshFog(engine);
+    expect(enemy().alive).toBe(false);
+    engine.phase = 'TURN_INTRO';
+    engine.activeTeamIndex = 1;
+    expect(enemy()).toMatchObject({ alive: true, hp: 100 });
+  });
+
   it('shows ? for enemies never seen by this viewer', () => {
     const engine = makeEngine({ fogOfWar: true }); // enemies spawned out of vision
     engine.phase = 'ACTING';

@@ -3651,6 +3651,17 @@ button.tp-head {
   padding-top: 6px;
 }
 
+.skin-unlocks {
+  color: var(--gold);
+  font-weight: 700;
+  text-align: center;
+}
+
+.team-ball-look {
+  display: flex;
+  gap: 4px;
+}
+
 .ball-name-input {
   width: 110px;
 }

@@ -1,10 +1,11 @@
+import type { SkinId } from '../sim/game/Skins';
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
 import { assetUrl } from '../net/TeamLibraryFormat';
 import type { CustomCountry, TeamConfig } from '../sim/game/Types';
 
-export function safeMiniFlagUrl(nationId: string): string {
+export function safeMiniFlagUrl(nationId: string, skin?: SkinId): string {
   try {
-    return getMiniFlagDataUrl(nationId);
+    return getMiniFlagDataUrl(nationId, skin);
   } catch {
     return '';
   }

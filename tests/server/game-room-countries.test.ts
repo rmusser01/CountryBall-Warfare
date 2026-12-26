@@ -222,3 +222,26 @@ describe('GameRoom custom countries', () => {
     room.close();
   });
 });
+
+describe('GameRoom ball skins', () => {
+  it('keeps the picked skins, and drops them when the balls change without any', () => {
+    const { room, id, state } = setup();
+    room.handleMessage(id, { type: 'update_team_roster', ballSkins: ['classic', 'tiger'] });
+    expect(state().teamSlots[0].ballSkins).toEqual(['classic', 'tiger']);
+    room.handleMessage(id, { type: 'update_team_roster', nations: ['poland', 'usa'], ballSkins: ['camo'] });
+    expect(state().teamSlots[0].ballSkins).toEqual(['camo']);
+    room.handleMessage(id, { type: 'update_team_roster', nations: ['usa'] });
+    expect(state().teamSlots[0].ballSkins ?? []).toEqual([]);
+    room.close();
+  });
+
+  it('keeps each skin with its ball when a custom country is added', async () => {
+    const { room, id, state } = setup();
+    room.handleMessage(id, { type: 'update_team_roster', nations: ['poland'], ballSkins: ['frost'] });
+    room.handleMessage(id, { type: 'add_library_country', countryId: 'ok' });
+    await flush();
+    expect(state().teamSlots[0].nations).toEqual(['poland', 'c_ok']);
+    expect(state().teamSlots[0].ballSkins).toEqual(['frost']);
+    room.close();
+  });
+});

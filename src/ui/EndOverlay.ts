@@ -206,7 +206,7 @@ export class EndOverlay {
 
   showMatchOver(
     engine: MatchView,
-    opts?: { isOnline?: boolean; isHost?: boolean },
+    opts?: { isOnline?: boolean; isHost?: boolean; unlocked?: string[] },
   ): void {
     const isOnline = Boolean(opts?.isOnline);
     const isHost = Boolean(opts?.isHost);
@@ -259,7 +259,7 @@ export class EndOverlay {
         for (const u of teamUnits) {
           const token = document.createElement('div');
           token.className = u.alive ? 'victory-ball' : 'victory-ball fallen';
-          const url = safeMiniFlagUrl(u.nationId);
+          const url = safeMiniFlagUrl(u.nationId, u.skin);
           if (url) {
             const img = document.createElement('img');
             img.className = 'victory-ball-flag';
@@ -281,6 +281,13 @@ export class EndOverlay {
       }
     } else {
       quote.textContent = '"Nobody can into clay today..."';
+    }
+
+    if (opts?.unlocked?.length) {
+      const unlocks = document.createElement('p');
+      unlocks.className = 'skin-unlocks';
+      unlocks.textContent = `New skins unlocked: ${opts.unlocked.join(', ')}`;
+      card.appendChild(unlocks);
     }
 
     // Damage dealt per team, as bars on a shared scale

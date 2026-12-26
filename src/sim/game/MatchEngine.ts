@@ -994,6 +994,7 @@ export class MatchEngine implements MatchView {
       const entry = interleavedSlots[i];
       const nation = resolveNation(entry.nationId, this.config.customNations ?? {});
       const sp = assignedPoints[i] ?? this.fallbackSpawnPoint(i);
+      const skin = this.config.teams[entry.teamIndex]?.ballSkins?.[entry.slot];
       const pos: Vec3 = {
         x: sp.x,
         y: sp.y + UNIT_COLLISION_RADIUS,
@@ -1005,6 +1006,7 @@ export class MatchEngine implements MatchView {
         id: `t${entry.teamIndex}_u${entry.slot}`,
         teamIndex: entry.teamIndex,
         nationId: nation.id,
+        ...(skin && skin !== 'classic' && { skin }),
         name: namesByTeam[entry.teamIndex][entry.slot],
         hp: this.config.startHp ?? UNIT_START_HP,
         maxHp: Math.round(((this.config.startHp ?? UNIT_START_HP) * UNIT_MAX_HP) / UNIT_START_HP),

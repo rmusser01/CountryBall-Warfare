@@ -14,6 +14,9 @@ import { describeRules, ruleSetName } from '../sim/game/Rules';
 import { RulesControl } from './RulesControl';
 import { sanitizeDisplayName } from '../net/DisplayName';
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
+import { cleanSkins, type SkinId, type SkinProgress } from '../sim/game/Skins';
+import { loadSkinProgress } from '../storage/SkinProgress';
+import { buildSkinSelect } from './SkinSelect';
 import { ballNames, getNationDef, MAX_BALL_NAME_LEN, ROSTER, setHiddenCustomFlags } from '../sim/game/Roster';
 import { MIN_BALLS_PER_TEAM, teamSizeCap } from '../sim/game/TeamRules';
 import {
@@ -77,6 +80,8 @@ export interface LobbyOverlayCallbacks {
   onSetReady: (ready: boolean) => void;
   onKickPlayer: (playerId: string) => void;
   onStartMatch: () => void;
+  /** What the player has unlocked; the saved progress when left out. */
+  skinProgress?: () => SkinProgress;
   onBackToSetup: () => void;
   onReload?: () => void;
 }
@@ -181,9 +186,9 @@ function blurTarget(e: Event): void {
   }
 }
 
-function safeMiniFlagUrl(nationId: string): string {
+function safeMiniFlagUrl(nationId: string, skin?: SkinId): string {
   try {
-    return getMiniFlagDataUrl(nationId);
+    return getMiniFlagDataUrl(nationId, skin);
   } catch {
     return '';
   }
@@ -347,7 +352,7 @@ export class LobbyOverlay {
   /** Unsent ball-name edits keyed `${teamIndex}:${ballIndex}`; dropped when the shown nations change. */
   private ballNameDrafts = new Map<string, string>();
   /** The last roster edit sent and not yet echoed (slot rosterSeq < seq): shown instead of the server's roster. */
-  private pendingRoster: { teamIndex: number; seq: number; nations: string[]; ballNames: string[] } | null = null;
+  private pendingRoster: { teamIndex: number; seq: number; nations: string[]; ballNames: string[]; ballSkins: SkinId[] } | null = null;
   private lastSentSeq = 0;
   private openNamesTeams = new Set<number>();
   private showOthersMedia = true;
@@ -644,25 +649,33 @@ export class LobbyOverlay {
   private shownSlot(teamIndex: number): RoomTeamSlotState | undefined {
     const slot = this.room?.teamSlots[teamIndex];
     const p = this.pendingRoster;
-    return slot && p?.teamIndex === teamIndex ? { ...slot, nations: p.nations, ballNames: p.ballNames } : slot;
+    return slot && p?.teamIndex === teamIndex
+      ? { ...slot, nations: p.nations, ballNames: p.ballNames, ballSkins: p.ballSkins }
+      : slot;
   }
 
   /**
-   * A roster edit (pick, chip remove, ball-name change), applied to the roster shown at the moment of the edit so
+   * A roster edit (pick, chip remove, ball-name or skin change), applied to the roster shown at the moment of the edit so
    * edits inside one round trip build on each other. The patch is complete on its own (nations, plus names aligned
    * to them) and carries a seq; the sent roster stays shown until the server echoes that seq as rosterSeq.
    * `edit` returns null to send nothing.
    */
-  private editRoster(teamIndex: number, edit: (nations: string[], names: string[]) => [string[], string[]] | null): boolean {
+  private editRoster(
+    teamIndex: number,
+    edit: (nations: string[], names: string[], skins: SkinId[]) => [string[], string[], SkinId[]?] | null,
+  ): boolean {
     const shown = this.shownSlot(teamIndex);
-    const next = shown && edit(shown.nations, this.effectiveBallNames(shown));
+    const skins = shown?.nations.map((_, i): SkinId => shown.ballSkins?.[i] ?? 'classic');
+    const next = shown && skins && edit(shown.nations, this.effectiveBallNames(shown), skins);
     if (!shown || !next) return false;
-    const [nations, names] = next;
+    const [nations, names, nextSkins = skins] = next;
+    const ballSkins = cleanSkins(nextSkins, nations.length);
     const ballNames = nations.map((_, i) => (names[i] ?? '').trim().slice(0, MAX_BALL_NAME_LEN));
     const seq = Math.max(this.lastSentSeq, shown.rosterSeq ?? 0) + 1;
-    if (!this.callbacks.onUpdateTeamRoster({ nations, ballNames, seq })) return false;
+    // A patch with nations and no skins means all classic, so that case sends none.
+    if (!this.callbacks.onUpdateTeamRoster({ nations, ballNames, ...(ballSkins.length > 0 && { ballSkins }), seq })) return false;
     this.lastSentSeq = seq;
-    this.pendingRoster = { teamIndex, seq, nations, ballNames };
+    this.pendingRoster = { teamIndex, seq, nations, ballNames, ballSkins };
     this.clearBallNameDrafts(teamIndex);
     return true;
   }
@@ -2131,7 +2144,7 @@ export class LobbyOverlay {
             : `${shown} (minimum 1 countryball per team)`;
         if (idx >= cap) chip.title += ` (sits out: only the first ${cap} play)`;
 
-        const flagUrl = safeMiniFlagUrl(nation.id);
+        const flagUrl = safeMiniFlagUrl(nation.id, slot.ballSkins?.[idx]);
         if (flagUrl) {
           const img = document.createElement('img');
           img.className = 'roster-chip-flag';
@@ -2155,10 +2168,10 @@ export class LobbyOverlay {
         if (isOwnSlot) {
           chip.addEventListener('click', (e) => {
             blurTarget(e);
-            const sent = this.editRoster(slot.teamIndex, (nations, names) =>
+            const sent = this.editRoster(slot.teamIndex, (nations, names, skins) =>
               nations.length <= MIN_BALLS_PER_TEAM
                 ? null
-                : [nations.filter((_, i) => i !== idx), names.filter((_, i) => i !== idx)],
+                : [nations.filter((_, i) => i !== idx), names.filter((_, i) => i !== idx), skins.filter((_, i) => i !== idx)],
             );
             if (sent) this.render();
           });
@@ -2187,7 +2200,7 @@ export class LobbyOverlay {
         const namesToggle = document.createElement('button');
         namesToggle.type = 'button';
         namesToggle.className = 'roster-add-toggle roster-names-toggle';
-        namesToggle.textContent = '\u270E Names';
+        namesToggle.textContent = '\u270E Names & skins';
         namesToggle.setAttribute('aria-expanded', String(isNamesOpen));
         namesToggle.addEventListener('click', (e) => {
           blurTarget(e);
@@ -2235,7 +2248,22 @@ export class LobbyOverlay {
           // No re-render here: `change` fires while focus is still in this box (see above).
           input.addEventListener('change', () => this.editRoster(slot.teamIndex, (nations, names) => [nations, names]));
           nameInputs.push(input);
-          namesRow.appendChild(input);
+          const look = document.createElement('div');
+          look.className = 'team-ball-look';
+          look.appendChild(input);
+          const select = buildSkinSelect({
+            label: `Skin for ${slot.name} ball ${j + 1}`,
+            nations: slot.nations,
+            skins: slot.ballSkins,
+            ball: j,
+            progress: this.skinProgress(),
+            onPick: (picked) => {
+              if (this.editRoster(slot.teamIndex, (nations, names) => [nations, names, picked])) this.render();
+            },
+          });
+          select.dataset.focusKey = `ball-skin-${slot.teamIndex}-${j}`;
+          look.appendChild(select);
+          namesRow.appendChild(look);
         });
         card.appendChild(namesRow);
       }
@@ -2406,9 +2434,30 @@ export class LobbyOverlay {
     }
   }
 
+  private skinProgress(): SkinProgress {
+    return this.callbacks.skinProgress?.() ?? loadSkinProgress();
+  }
+
   private buildIdentityRow(slot: RoomTeamSlotState): HTMLDivElement {
     const row = document.createElement('div');
     row.className = 'team-identity-row';
+    const skinField = document.createElement('label');
+    skinField.className = 'team-identity-field';
+    const skinText = document.createElement('span');
+    skinText.textContent = 'Team skin';
+    skinField.appendChild(skinText);
+    const skinSelect = buildSkinSelect({
+      label: `Team skin for ${slot.name}`,
+      nations: slot.nations,
+      skins: slot.ballSkins,
+      progress: this.skinProgress(),
+      onPick: (picked) => {
+        if (this.editRoster(slot.teamIndex, (nations, names) => [nations, names, picked])) this.render();
+      },
+    });
+    skinSelect.dataset.focusKey = `team-skin-${slot.teamIndex}`;
+    skinField.appendChild(skinSelect);
+    row.appendChild(skinField);
     const field = <T extends string>(
       label: string,
       aria: string,

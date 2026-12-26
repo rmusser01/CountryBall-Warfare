@@ -240,10 +240,12 @@ function resetCustomNations(slot: RoomTeamSlotState): void {
   if (slot.nations.some(isCustomNationId)) {
     const keep = slot.nations.flatMap((n, i) => (isCustomNationId(n) ? [] : [i]));
     if (slot.ballNames.length > 0) slot.ballNames = keep.map((i) => slot.ballNames[i] ?? '');
+    if (slot.ballSkins) slot.ballSkins = keep.map((i) => slot.ballSkins![i] ?? 'classic');
     slot.nations = keep.map((i) => slot.nations[i]);
     if (slot.nations.length === 0) {
       slot.nations = defaultNations(slot.teamIndex);
       slot.ballNames = [];
+      delete slot.ballSkins;
     }
   }
   slot.customNations = {};
@@ -1125,10 +1127,12 @@ export class GameRoom {
     if (patch.name !== undefined) slot.name = patch.name;
     if (patch.nations !== undefined) {
       slot.nations = patch.nations.slice();
-      // Names are parallel to nations; an update that changes nations without names resets them.
+      // Names and skins are parallel to nations; an update that changes nations without them resets them.
       slot.ballNames = [];
+      delete slot.ballSkins;
     }
     if (patch.ballNames !== undefined) slot.ballNames = patch.ballNames.slice(0, slot.nations.length);
+    if (patch.ballSkins !== undefined) slot.ballSkins = patch.ballSkins.slice(0, slot.nations.length);
     if (patch.nations !== undefined) slot.customNations = cleanCustomNations(slot.customNations, slot.nations);
     if (patch.graveStyle !== undefined) slot.graveStyle = patch.graveStyle;
     if (patch.victorySound !== undefined) slot.victorySound = patch.victorySound;
@@ -1169,6 +1173,7 @@ export class GameRoom {
     slot.name = saved.name;
     slot.nations = saved.nations.slice();
     slot.ballNames = saved.ballNames.slice();
+    slot.ballSkins = saved.ballSkins?.slice();
     slot.graveStyle = saved.graveStyle;
     slot.victorySound = saved.victorySound;
     slot.loserSound = saved.loserSound;
@@ -1395,6 +1400,7 @@ export class GameRoom {
             cpuDifficulty: slot.cpuDifficulty,
             nations: slot.nations.slice(),
             ballNames: slot.ballNames.slice(),
+            ...(slot.ballSkins && { ballSkins: slot.ballSkins.slice() }),
             graveStyle: slot.graveStyle,
             victorySound: slot.victorySound,
             loserSound: slot.loserSound,

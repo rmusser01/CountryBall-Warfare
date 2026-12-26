@@ -6,6 +6,9 @@ import { withAppBasePath } from '../net/LibraryApi';
 import type { AmmoRules } from '../sim/game/Rules';
 import { RulesControl } from './RulesControl';
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
+import { cleanSkins, type SkinId, type SkinProgress } from '../sim/game/Skins';
+import { loadSkinProgress } from '../storage/SkinProgress';
+import { buildSkinSelect } from './SkinSelect';
 import { ballNames, customNationId, getNationDef, MAX_BALL_NAME_LEN, registerCustomNations, registeredCustomNations, ROSTER } from '../sim/game/Roster';
 import { EXTRA_TEAM_NATIONS, MIN_BALLS_PER_TEAM, capTeamRoster, teamSizeCap } from '../sim/game/TeamRules';
 import { CROWDED_SMALL_MAP_BALLS, GRAVE_LABELS, LOSER_LABELS, VICTORY_LABELS } from './teamIdentityLabels';
@@ -65,6 +68,8 @@ export interface PreviewParams {
 
 export interface SetupOverlayCallbacks {
   onPreviewChange: (params: PreviewParams) => void;
+  /** What the player has unlocked; the saved progress when left out. */
+  skinProgress?: () => SkinProgress;
   onStartMatch: (config: MatchConfig) => void;
   onOpenEditor?: () => void;
   onOpenMultiplayer?: () => void;
@@ -256,9 +261,9 @@ const SIZE_SHORT_BADGE: Record<MapSizeId, string> = {
   large: 'L',
 };
 
-function safeMiniFlagUrl(nationId: string): string {
+function safeMiniFlagUrl(nationId: string, skin?: SkinId): string {
   try {
-    return getMiniFlagDataUrl(nationId);
+    return getMiniFlagDataUrl(nationId, skin);
   } catch {
     return '';
   }
@@ -1868,7 +1873,7 @@ export class SetupOverlay {
         if (slotIdx >= cap) chip.title += ` (sits out: only the first ${cap} play)`;
         chip.dataset.slot = String(slotIdx);
 
-        const flagUrl = safeMiniFlagUrl(nation.id);
+        const flagUrl = safeMiniFlagUrl(nation.id, team.ballSkins?.[slotIdx]);
         if (flagUrl) {
           const img = document.createElement('img');
           img.className = 'roster-chip-flag';
@@ -1894,6 +1899,7 @@ export class SetupOverlay {
           if (team.nations.length <= MIN_BALLS_PER_TEAM) return;
           team.nations.splice(slotIdx, 1);
           if (team.ballNames) team.ballNames.splice(slotIdx, 1);
+          if (team.ballSkins) team.ballSkins.splice(slotIdx, 1);
           this.renderTeams();
         });
 
@@ -1919,7 +1925,7 @@ export class SetupOverlay {
       const namesToggle = document.createElement('button');
       namesToggle.type = 'button';
       namesToggle.className = 'roster-add-toggle roster-names-toggle';
-      namesToggle.textContent = '\u270E Names';
+      namesToggle.textContent = '\u270E Names & skins';
       namesToggle.setAttribute('aria-expanded', String(isNamesOpen));
       namesToggle.addEventListener('click', (e) => {
         blurTarget(e);
@@ -1964,7 +1970,23 @@ export class SetupOverlay {
             });
           });
           nameInputs.push(input);
-          namesRow.appendChild(input);
+          const look = document.createElement('div');
+          look.className = 'team-ball-look';
+          look.appendChild(input);
+          look.appendChild(
+            buildSkinSelect({
+              label: `Skin for ${team.name} ball ${slotIdx + 1}`,
+              nations: team.nations,
+              skins: team.ballSkins,
+              ball: slotIdx,
+              progress: this.skinProgress(),
+              onPick: (skins) => {
+                team.ballSkins = skins;
+                this.renderTeams();
+              },
+            }),
+          );
+          namesRow.appendChild(look);
         });
         card.appendChild(namesRow);
       }
@@ -2164,9 +2186,31 @@ export class SetupOverlay {
     grid.appendChild(fresh);
   }
 
+  private skinProgress(): SkinProgress {
+    return this.callbacks.skinProgress?.() ?? loadSkinProgress();
+  }
+
   private buildIdentityRow(team: TeamConfig): HTMLDivElement {
     const row = document.createElement('div');
     row.className = 'team-identity-row';
+    const skinField = document.createElement('label');
+    skinField.className = 'team-identity-field';
+    const skinText = document.createElement('span');
+    skinText.textContent = 'Team skin';
+    skinField.appendChild(skinText);
+    skinField.appendChild(
+      buildSkinSelect({
+        label: `Team skin for ${team.name}`,
+        nations: team.nations,
+        skins: team.ballSkins,
+        progress: this.skinProgress(),
+        onPick: (skins) => {
+          team.ballSkins = skins;
+          this.renderTeams();
+        },
+      }),
+    );
+    row.appendChild(skinField);
     const field = <T extends string>(
       label: string,
       aria: string,
@@ -2297,6 +2341,7 @@ export class SetupOverlay {
         name: team.name.trim() || 'Team',
         nations: [...team.nations],
         ballNames: cleanBallNames(team),
+        ...(cleanSkins(team.ballSkins).length > 0 && { ballSkins: cleanSkins(team.ballSkins) }),
         graveStyle: team.graveStyle ?? 'headstone',
         victorySound: team.victorySound ?? 'fanfare',
         loserSound: team.loserSound ?? 'trombone',
@@ -2335,6 +2380,7 @@ export class SetupOverlay {
             registerCustomNations(d.customNations ?? {});
             team.nations = [...d.nations];
             team.ballNames = [...d.ballNames];
+            team.ballSkins = [...(d.ballSkins ?? [])];
             team.graveStyle = d.graveStyle;
             team.victorySound = d.victorySound;
             team.loserSound = d.loserSound;
@@ -2552,6 +2598,7 @@ export class SetupOverlay {
             cpuDifficulty: t.cpuDifficulty,
             nations: [...t.nations],
             ...(names.length > 0 ? { ballNames: names } : {}),
+            ...(cleanSkins(t.ballSkins).length > 0 ? { ballSkins: cleanSkins(t.ballSkins) } : {}),
             graveStyle: t.graveStyle ?? 'headstone',
             victorySound: t.victorySound ?? 'fanfare',
             loserSound: t.loserSound ?? 'trombone',

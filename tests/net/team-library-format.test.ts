@@ -31,6 +31,13 @@ describe('TeamLibraryFormat', () => {
     expect(m.ok && m.team.media).toEqual({ loser: `${H}.wav` });
   });
 
+  it('parseSavedTeam keeps the balls’ skins and tidies them', () => {
+    const r = parseSavedTeam({ ...base, ballSkins: ['tiger', 'plaid', 'classic', 'camo'] });
+    expect(r.ok && r.team.ballSkins).toEqual(['tiger']);
+    const none = parseSavedTeam({ ...base, ballSkins: 'camo' });
+    expect(none.ok && none.team).not.toHaveProperty('ballSkins');
+  });
+
   it('parseSavedTeam handles custom nations', () => {
     const def = { name: 'Free', accessory: 'fez', quips: {} };
     const r = parseSavedTeam({

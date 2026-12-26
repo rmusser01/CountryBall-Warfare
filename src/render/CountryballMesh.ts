@@ -12,6 +12,7 @@ import {
   getSphereFlagTexture,
   getToonGradientMap,
 } from './FlagCanvas';
+import type { SkinId } from '../sim/game/Skins';
 
 /** Model-space ball radius: the mesh is built at nation size and the root scales it for matches. */
 export const BALL_MODEL_RADIUS = 1.2;
@@ -306,7 +307,7 @@ export class CountryballMesh {
   private disposed = false;
 
   /** `scale` shrinks the whole model (match balls use BALL_SCALE; setup previews stay 1). */
-  constructor(nationId: string, teamColor: string, scale = 1) {
+  constructor(nationId: string, teamColor: string, scale = 1, skin: SkinId = 'classic') {
     const nation = getNationDef(nationId);
     this.nationId = nation.id;
     this.shape = nation.shape;
@@ -324,7 +325,7 @@ export class CountryballMesh {
     this.root.add(this.bodyGroup);
 
     // Build canon geometry + ink outline + Nepal teeth / Israel hypercube
-    const { topY, ringRadius } = this.buildBody(nation.id, nation.shape);
+    const { topY, ringRadius } = this.buildBody(nation.id, nation.shape, skin);
 
     // Build authentic /r/polandball white-only eyes
     this.eyeRig = this.buildEyes(nation.id, nation.shape);
@@ -460,7 +461,7 @@ export class CountryballMesh {
     return mesh;
   }
 
-  private buildBody(nationId: string, shape: NationShape): { topY: number; ringRadius: number } {
+  private buildBody(nationId: string, shape: NationShape, skin: SkinId): { topY: number; ringRadius: number } {
     const gradientMap = getToonGradientMap();
 
     switch (shape) {
@@ -471,7 +472,7 @@ export class CountryballMesh {
         geom.scale(1.04, 0.96, 1.04);
         geom.computeVertexNormals();
 
-        const tex = getSphereFlagTexture(nationId);
+        const tex = getSphereFlagTexture(nationId, skin);
         const mat = this.trackMaterial(
           new THREE.MeshToonMaterial({
             map: tex,
@@ -496,7 +497,7 @@ export class CountryballMesh {
       case 'cube': {
         // Israel: 1.9 × 1.9 × 1.9 beveled cube + translucent cyan counter-rotating wireframe hypercube (2.35)
         const geom = this.trackGeometry(createBeveledBoxGeometry(1.9, 1.9, 1.9, 0.1));
-        const sharedMats = getBoxFlagMaterials(nationId);
+        const sharedMats = getBoxFlagMaterials(nationId, skin);
         // Clone per-instance materials (sharing cached CanvasTextures!) so opacity fading is per-unit
         const mats = sharedMats.map((m) => this.trackMaterial(m.clone()));
         this.bodyEmissiveMaterials.push(...mats);
@@ -552,7 +553,7 @@ export class CountryballMesh {
       case 'brick': {
         // Kazakhstan: wide 2.8 × 1.55 × 1.35 beveled brick
         const geom = this.trackGeometry(createBeveledBoxGeometry(2.8, 1.55, 1.35, 0.1));
-        const sharedMats = getBoxFlagMaterials(nationId);
+        const sharedMats = getBoxFlagMaterials(nationId, skin);
         const mats = sharedMats.map((m) => this.trackMaterial(m.clone()));
         this.bodyEmissiveMaterials.push(...mats);
 
@@ -602,7 +603,7 @@ export class CountryballMesh {
         uv.needsUpdate = true;
         geom.computeBoundingSphere();
 
-        const flatTex = getFlatFlagTexture(nationId);
+        const flatTex = getFlatFlagTexture(nationId, skin);
         const frontMat = this.trackMaterial(
           new THREE.MeshToonMaterial({
             map: flatTex,
@@ -636,7 +637,7 @@ export class CountryballMesh {
       case 'slab': {
         // Reichtangle: tall ominous 1.45 × 3.1 × 1.05 vertical beveled slab
         const geom = this.trackGeometry(createBeveledBoxGeometry(1.45, 3.1, 1.05, 0.09));
-        const sharedMats = getBoxFlagMaterials(nationId);
+        const sharedMats = getBoxFlagMaterials(nationId, skin);
         const mats = sharedMats.map((m) => this.trackMaterial(m.clone()));
         this.bodyEmissiveMaterials.push(...mats);
 

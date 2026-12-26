@@ -579,6 +579,15 @@ describe('parseClientMessage — rejections', () => {
     ).toBe(true);
   });
 
+  it('update_team_roster takes known skins only', () => {
+    const roster = (ballSkins: unknown) => parseClientMessage(JSON.stringify({ type: 'update_team_roster', ballSkins }));
+    const ok = roster(['tiger', 'classic', 'camo']);
+    expect(ok.ok && ok.msg).toMatchObject({ ballSkins: ['tiger', 'classic', 'camo'] });
+    expect(roster(['plaid']).ok).toBe(false);
+    expect(roster('camo').ok).toBe(false);
+    expect(roster(Array(9).fill('camo')).ok).toBe(false);
+  });
+
   it('update_team_roster cleans and limits ball names', () => {
     const res = parseClientMessage(
       JSON.stringify({
@@ -648,6 +657,8 @@ describe('parseClientMessage — rejections', () => {
     expect(initWith({})).toBe(true);
     expect(initWith({ ballNames: ['Bolek'], graveStyle: 'flag', victorySound: 'cheer', loserSound: 'boo' })).toBe(true);
     expect(initWith({ ballNames: 5 })).toBe(false);
+    expect(initWith({ ballSkins: ['camo'] })).toBe(true);
+    expect(initWith({ ballSkins: ['plaid'] })).toBe(false);
     expect(initWith({ graveStyle: 'lava' })).toBe(false);
   });
 

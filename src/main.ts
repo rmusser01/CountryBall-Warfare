@@ -1,14 +1,12 @@
 import './style.css';
 import { ObjectLibrary } from './storage/ObjectLibrary';
 import { READY_MADE } from './sim/editor/ReadyMadeObjects';
-import type { MirrorKeep } from './sim/editor/MapMirror';
 import { lobbyPreviewKey, inferBoardSize } from './ui/lobbyPreview';
 import { connectGamepad, type PadMode } from './ui/gamepad';
 import { TouchControls } from './ui/TouchControls';
 import { createTurnAlert } from './ui/turnAlert';
 import { fastForwardFactor } from './ui/fastForward';
 import { dragAction } from './ui/targetPan';
-import * as THREE from 'three';
 import { SoundEngine, soundFileUrl } from './audio/SoundEngine';
 import {
   LocalMatchSession,
@@ -47,7 +45,6 @@ import {
   type Vec3,
   type VictorySoundId,
 } from './sim/game/Types';
-import { raycastVoxels } from './sim/physics/VoxelRaycast';
 import { countryMapKey, resolveCountryMap } from './sim/voxel/CountryShapes';
 import { generateIsland } from './sim/voxel/IslandGenerator';
 import { VoxelGrid } from './sim/voxel/VoxelGrid';
@@ -89,13 +86,26 @@ import {
   type AppMode,
   type PlacementRayHit,
   Pointer,
-  pointerNdc,
   pointerRay,
-  raycaster,
 } from './app/App';
 import { MapChoice, cloneFortSlotDefs } from './app/MapChoice';
 import { createSetupPreview, stampPreviewFortsOnClone } from './app/SetupPreview';
 import { NetBanner } from './app/NetBanner';
+import {
+  computeBlockTargets,
+  computeEditorTunnelDir,
+  CREATIVE_BRUSH_REACH,
+  drawnEditorPin,
+  getEditorCameraDir,
+  isFortEditorTool,
+  isStampTool,
+  mirrorHalfAt,
+  needsOrbitView,
+  raycastEditorCenter,
+  raycastEditorCursor,
+  raycastEditorFromNdc,
+  SPAWN_HOVER_RADIUS,
+} from './app/EditorAim';
 import { createMatchScene } from './app/MatchScene';
 import { createPlacement } from './app/Placement';
 import { createPlayerControls } from './app/PlayerControls';
@@ -105,27 +115,10 @@ const MAX_ACCUMULATOR = FIXED_DT * 6;
 const PLACEMENT_CLICK_DRAG_PX = 6;
 /** A finger tapping wanders further than a mouse clicking. */
 const PLACEMENT_TAP_DRAG_PX = 14;
-const CREATIVE_BLOCK_REACH = 48;
-const CREATIVE_BRUSH_REACH = 72;
 const CREATIVE_REPEAT_INTERVAL = 0.16;
 const DOUBLE_TAP_W_MS = 280;
 const EDITOR_MIN_CAMERA_DIST = 14;
 const DEFAULT_MIN_CAMERA_DIST = 16;
-const SPAWN_HOVER_RADIUS = 1.8;
-
-/** Tools that only work in the orbit view. */
-function needsOrbitView(tool: EditorToolId): boolean {
-  return isStampTool(tool) || isFortEditorTool(tool);
-}
-
-/** Tools that show a thing on the pointer and place it with a click. */
-function isStampTool(tool: EditorToolId): boolean {
-  return tool === 'objects' || tool === 'move';
-}
-
-function isFortEditorTool(tool: EditorToolId): boolean {
-  return tool === 'fort_keep' || tool === 'fort_slot' || tool === 'fort_bridge';
-}
 
 const PLAYTEST_FORT_DEFAULT_TEAMS: ReadonlyArray<{ name: string; nations: string[] }> = [
   { name: 'Allies', nations: ['poland', 'uk', 'usa', 'israel'] },
@@ -387,8 +380,6 @@ function bootstrap(): void {
     shift: false,
   };
 
-  const tmpCameraDir = new THREE.Vector3();
-
   // Fixed-timestep clock state
   let simAccumulator = 0;
   const renderInterp = (app.renderInterp = new RenderInterpolator());
@@ -481,14 +472,6 @@ function bootstrap(): void {
     editorFlattenY = null;
   };
 
-  /** While picking a mirror half: the half under `point`, or null off the map. */
-  const mirrorHalfAt = (point: Vec3 | undefined): MirrorKeep | null => {
-    if (!editorSession || !point) return null;
-    const { sizeX, sizeZ } = editorSession.grid;
-    if (point.x < 0 || point.x > sizeX || point.z < 0 || point.z > sizeZ) return null;
-    return point.x < sizeX / 2 ? 'low' : 'high';
-  };
-
   const cancelEditorModes = (): void => {
     if (!editorSession) return;
     editorSession.cancelCapture();
@@ -577,214 +560,6 @@ function bootstrap(): void {
     diorama.fogTexture.setCutaway(false);
   };
 
-  const intersectHorizontalPlane = (
-    origin: Vec3,
-    dir: Vec3,
-    planeY: number,
-    grid: VoxelGrid,
-    allowOuterMargin: boolean,
-    maxDist: number = EDITOR_RAY_MAX_DIST,
-  ): PlacementRayHit | null => {
-    if (Math.abs(dir.y) < 1e-5) return null;
-    const t = (planeY - origin.y) / dir.y;
-    if (t <= 0 || t > maxDist) return null;
-
-    const px = origin.x + dir.x * t;
-    const pz = origin.z + dir.z * t;
-    const margin = allowOuterMargin ? 12 : 0;
-    if (
-      px < -margin ||
-      px > grid.sizeX + margin ||
-      pz < -margin ||
-      pz > grid.sizeZ + margin
-    ) {
-      return null;
-    }
-
-    return {
-      point: {
-        x: clamp(px, 1, grid.sizeX - 2),
-        y: planeY,
-        z: clamp(pz, 1, grid.sizeZ - 2),
-      },
-      normal: { x: 0, y: 1, z: 0 },
-      fromSeaPlane: true,
-    };
-  };
-
-  const editableOrNull = (hit: PlacementRayHit): PlacementRayHit | null => {
-    const v = hit.voxel ?? hit.point;
-    return editorSession!.isEditableVoxelCoord(v.x, v.y, v.z) ? hit : null;
-  };
-
-  const raycastEditorFromNdc = (
-    ndcX: number,
-    ndcY: number,
-    maxDist: number,
-    allowSeaFallback: boolean,
-  ): PlacementRayHit | null => {
-    if (!editorSession) return null;
-    pointerNdc.set(ndcX, ndcY);
-    raycaster.setFromCamera(pointerNdc, diorama.camera);
-
-    const origin: Vec3 = {
-      x: raycaster.ray.origin.x,
-      y: raycaster.ray.origin.y,
-      z: raycaster.ray.origin.z,
-    };
-    const dir: Vec3 = {
-      x: raycaster.ray.direction.x,
-      y: raycaster.ray.direction.y,
-      z: raycaster.ray.direction.z,
-    };
-
-    if (editorSession.grid.strip) return editorSession.planeHit(origin, dir);
-
-    // A cube drag stays on the plane of its first click and never falls back to the surface
-    if (editorSession.strokePlaneLocked) {
-      const planeHit = editorSession.strokePlaneHit(origin, dir, maxDist);
-      return planeHit ? editableOrNull(planeHit) : null;
-    }
-
-    // Locked horizontal plane while actively dragging Flatten
-    if (editorSession.tool === 'flatten' && editorFlattenY !== null) {
-      return intersectHorizontalPlane(origin, dir, editorFlattenY, editorSession.grid, true, maxDist);
-    }
-
-    const voxelHit = raycastVoxels(editorSession.aimGrid, origin, dir, maxDist);
-
-    // Blank Ocean / submerged seabed fallback: project onto y = Math.floor(waterLevel)
-    if (allowSeaFallback && (!voxelHit.hit || voxelHit.point.y < editorSession.waterLevel)) {
-      const seaHit = intersectHorizontalPlane(
-        origin,
-        dir,
-        Math.floor(editorSession.waterLevel),
-        editorSession.grid,
-        false,
-        maxDist,
-      );
-      if (seaHit) {
-        return editableOrNull(seaHit);
-      }
-    }
-
-    return voxelHit.hit
-      ? editableOrNull({ point: voxelHit.point, normal: voxelHit.normal, voxel: voxelHit.voxel })
-      : null;
-  };
-
-  const raycastEditorCursor = (clientX: number, clientY: number): PlacementRayHit | null => {
-    if (!editorSession) return null;
-    const rect = diorama.canvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
-
-    if (
-      clientX < rect.left ||
-      clientX > rect.right ||
-      clientY < rect.top ||
-      clientY > rect.bottom
-    ) {
-      return null;
-    }
-
-    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
-    const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
-    const supportsSeaLevelPlane =
-      editorSession.tool === 'add' ||
-      editorSession.tool === 'box' ||
-      isStampTool(editorSession.tool) ||
-      editorSession.mirrorPicking ||
-      isHillTool(editorSession.tool) ||
-      editorSession.tool === 'flatten';
-    return raycastEditorFromNdc(ndcX, ndcY, EDITOR_RAY_MAX_DIST, supportsSeaLevelPlane);
-  };
-
-  /** The Spawn pin drawn under the pointer (Tabletop orbit only). */
-  const drawnEditorPin = (clientX: number, clientY: number, hit: PlacementRayHit | null) => {
-    if (!editorSession || editorCreativeFly) return null;
-    const rect = diorama.canvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
-    const eye = diorama.camera.position;
-    const id = editorRenderer.pickSpawnPin(
-      diorama.camera,
-      ((clientX - rect.left) / rect.width) * 2 - 1,
-      -((clientY - rect.top) / rect.height) * 2 + 1,
-      hit && !hit.fromSeaPlane
-        ? Math.hypot(hit.point.x - eye.x, hit.point.y - eye.y, hit.point.z - eye.z) + 0.5
-        : Infinity,
-    );
-    return editorSession.spawns.find((pin) => pin.id === id) ?? null;
-  };
-
-  const raycastEditorCenter = (): PlacementRayHit | null => {
-    if (!editorSession) return null;
-    const maxDist = editorSession.singleBlock ? CREATIVE_BLOCK_REACH : CREATIVE_BRUSH_REACH;
-    const supportsSeaLevelPlane =
-      editorSession.tool === 'add' ||
-      editorSession.tool === 'carve' ||
-      editorSession.tool === 'box' ||
-      isHillTool(editorSession.tool) ||
-      editorSession.tool === 'flatten';
-    return raycastEditorFromNdc(0, 0, maxDist, supportsSeaLevelPlane);
-  };
-
-  const computeBlockTargets = (
-    hit: PlacementRayHit | null,
-    grid: VoxelGrid,
-    waterLevel: number,
-  ): { breakVoxel: Vec3 | null; placeVoxel: Vec3 | null } => {
-    if (!hit) return { breakVoxel: null, placeVoxel: null };
-    if (hit.fromSeaPlane || !hit.voxel) {
-      const px = clamp(Math.floor(hit.point.x), 1, grid.sizeX - 2);
-      const py = clamp(Math.floor(waterLevel), 1, grid.sizeY - 3);
-      const pz = clamp(Math.floor(hit.point.z), 1, grid.sizeZ - 2);
-      return { breakVoxel: null, placeVoxel: { x: px, y: py, z: pz } };
-    }
-
-    const breakVoxel: Vec3 | null = hit.voxel.y > 0 ? { ...hit.voxel } : null;
-    const px = hit.voxel.x + Math.round(hit.normal.x);
-    const py = hit.voxel.y + Math.round(hit.normal.y);
-    const pz = hit.voxel.z + Math.round(hit.normal.z);
-    const placeInBounds =
-      px >= 1 &&
-      px <= grid.sizeX - 2 &&
-      py >= 1 &&
-      py <= grid.sizeY - 3 &&
-      pz >= 1 &&
-      pz <= grid.sizeZ - 2;
-    const placeVoxel: Vec3 | null = placeInBounds ? { x: px, y: py, z: pz } : null;
-    return { breakVoxel, placeVoxel };
-  };
-
-  const getEditorCameraDir = (): Vec3 => {
-    diorama.camera.getWorldDirection(tmpCameraDir);
-    return { x: tmpCameraDir.x, y: tmpCameraDir.y, z: tmpCameraDir.z };
-  };
-
-  const computeEditorTunnelDir = (session: EditorSession, hitNormal: Vec3): Vec3 => {
-    const camDir = getEditorCameraDir();
-    if (session.tunnelMode === 'level') {
-      const camLen = Math.hypot(camDir.x, camDir.z);
-      if (camLen > 1e-5) {
-        return { x: camDir.x / camLen, y: 0, z: camDir.z / camLen };
-      }
-      const normLen = Math.hypot(-hitNormal.x, -hitNormal.z);
-      if (normLen > 1e-5) {
-        return { x: -hitNormal.x / normLen, y: 0, z: -hitNormal.z / normLen };
-      }
-      return { x: 1, y: 0, z: 0 };
-    }
-    const camLen = Math.hypot(camDir.x, camDir.y, camDir.z);
-    if (camLen > 1e-5) {
-      return { x: camDir.x / camLen, y: camDir.y / camLen, z: camDir.z / camLen };
-    }
-    const normLen = Math.hypot(-hitNormal.x, -hitNormal.y, -hitNormal.z);
-    if (normLen > 1e-5) {
-      return { x: -hitNormal.x / normLen, y: -hitNormal.y / normLen, z: -hitNormal.z / normLen };
-    }
-    return { x: 0, y: -1, z: 0 };
-  };
-
   const applyEditorDabAtHit = (
     session: EditorSession,
     hit: PlacementRayHit,
@@ -804,14 +579,14 @@ function bootstrap(): void {
       return;
     }
     const center = session.brushCenter(hit.point, hit.normal);
-    const camDir = getEditorCameraDir();
+    const camDir = getEditorCameraDir(diorama.camera);
     session.applyDab(center, hit.normal, camDir, isInitialClick);
   };
 
   const executeCreativeAction = (button: 0 | 2, isInitialClick: boolean): void => {
     if (!editorSession) return;
     const tool = flyClickTool(editorSession.tool, button);
-    const hit = raycastEditorCenter();
+    const hit = raycastEditorCenter(editorSession, diorama.camera, editorFlattenY);
     editorHoverHit = hit;
     if (!hit || !tool) return;
 
@@ -880,9 +655,9 @@ function bootstrap(): void {
   const pickEditorBlockUnderCrosshair = (): void => {
     if (!editorSession) return;
     const hit = editorCreativeFly
-      ? raycastEditorCenter()
+      ? raycastEditorCenter(editorSession, diorama.camera, editorFlattenY)
       : app.pointer.at
-        ? raycastEditorCursor(app.pointer.at.x, app.pointer.at.y)
+        ? raycastEditorCursor(editorSession, diorama.camera, diorama.canvas, app.pointer.at.x, app.pointer.at.y, editorFlattenY)
         : null;
     if (!hit || !hit.voxel) return;
     const picked = editorSession.pickMaterialAt(hit.voxel.x, hit.voxel.y, hit.voxel.z);
@@ -2865,7 +2640,7 @@ function bootstrap(): void {
         }
 
         if (e.button === 0 || e.button === 2) {
-          const hit = raycastEditorCenter();
+          const hit = raycastEditorCenter(editorSession, diorama.camera, editorFlattenY);
           editorHoverHit = hit;
           if (!hit || !flyClickTool(editorSession.tool, e.button)) return;
 
@@ -2908,10 +2683,10 @@ function bootstrap(): void {
       app.drag.shift = e.shiftKey;
 
       if (e.button === 0 && !e.shiftKey && !editorSession.mirrorPicking) {
-        const hit = raycastEditorCursor(e.clientX, e.clientY);
+        const hit = raycastEditorCursor(editorSession, diorama.camera, diorama.canvas, e.clientX, e.clientY, editorFlattenY);
         editorHoverHit = hit;
         const drawnPin =
-          editorSession.tool === 'spawn' ? drawnEditorPin(e.clientX, e.clientY, hit) : null;
+          editorSession.tool === 'spawn' ? drawnEditorPin(editorSession, diorama.camera, diorama.canvas, editorRenderer, editorCreativeFly, e.clientX, e.clientY, hit) : null;
         if (drawnPin) {
           editorSession.removeSpawnById(drawnPin.id);
         } else if (hit) {
@@ -2989,7 +2764,7 @@ function bootstrap(): void {
 
       app.pointer.over = e.target === diorama.canvas;
       if (app.pointer.over || editorSculpting) {
-        editorHoverHit = raycastEditorCursor(e.clientX, e.clientY);
+        editorHoverHit = raycastEditorCursor(editorSession, diorama.camera, diorama.canvas, e.clientX, e.clientY, editorFlattenY);
       } else {
         editorHoverHit = null;
       }
@@ -3023,7 +2798,7 @@ function bootstrap(): void {
         if (!isHillTool(editorSession.tool)) {
           // Pointer events skip pixels on a fast drag: brush the points in between too
           for (const p of strokeSamples(from, { x: e.clientX, y: e.clientY })) {
-            const hit = raycastEditorCursor(p.x, p.y);
+            const hit = raycastEditorCursor(editorSession, diorama.camera, diorama.canvas, p.x, p.y, editorFlattenY);
             if (hit) applyEditorDabAtHit(editorSession, hit, false);
           }
           diorama.mesher.syncDirtyChunks(editorSession.grid);
@@ -3137,7 +2912,7 @@ function bootstrap(): void {
         app.drag.button = -1;
       }
       if (wasShortLeftClick && editorSession.mirrorPicking) {
-        const keep = mirrorHalfAt(raycastEditorCursor(e.clientX, e.clientY)?.point);
+        const keep = mirrorHalfAt(editorSession, raycastEditorCursor(editorSession, diorama.camera, diorama.canvas, e.clientX, e.clientY, editorFlattenY)?.point);
         const res = keep ? editorSession.mirrorMap(keep) : null;
         if (res && !res.ok) {
           editorOverlay.showToast(res.reason, true);
@@ -3147,13 +2922,13 @@ function bootstrap(): void {
           saveEditorDraft();
         }
       } else if (wasShortLeftClick && !endsCapture && isStampTool(editorSession.tool)) {
-        const hit = raycastEditorCursor(e.clientX, e.clientY) ?? editorHoverHit;
+        const hit = raycastEditorCursor(editorSession, diorama.camera, diorama.canvas, e.clientX, e.clientY, editorFlattenY) ?? editorHoverHit;
         if (hit && editorSession.stampObject(hit) > 0) {
           diorama.mesher.syncDirtyChunks(editorSession.grid);
           saveEditorDraft();
         }
       } else if (wasShortLeftClick && isFortEditorTool(editorSession.tool)) {
-        const hit = raycastEditorCursor(e.clientX, e.clientY) ?? editorHoverHit;
+        const hit = raycastEditorCursor(editorSession, diorama.camera, diorama.canvas, e.clientX, e.clientY, editorFlattenY) ?? editorHoverHit;
         if (hit) {
           const res =
             editorSession.tool === 'fort_keep'
@@ -3253,7 +3028,7 @@ function bootstrap(): void {
         if (editorSession.grid.strip) {
           hybridCamera.zoom(wheel);
         } else {
-          const hit = raycastEditorCursor(e.clientX, e.clientY);
+          const hit = raycastEditorCursor(editorSession, diorama.camera, diorama.canvas, e.clientX, e.clientY, editorFlattenY);
           hybridCamera.zoomToward(Math.exp(wheel * 0.02), hit?.point ?? null);
         }
       } else {
@@ -3386,7 +3161,7 @@ function bootstrap(): void {
         case 'deletePin': {
           const hovered =
             (app.pointer.over && app.pointer.at
-              ? drawnEditorPin(app.pointer.at.x, app.pointer.at.y, editorHoverHit)
+              ? drawnEditorPin(editorSession, diorama.camera, diorama.canvas, editorRenderer, editorCreativeFly, app.pointer.at.x, app.pointer.at.y, editorHoverHit)
               : null) ??
             (editorHoverHit
               ? editorSession.findNearestSpawn(editorHoverHit.point, SPAWN_HOVER_RADIUS)
@@ -3641,7 +3416,7 @@ function bootstrap(): void {
         }
 
         diorama.mesher.syncDirtyChunks(editorSession.grid);
-        editorHoverHit = pointerLocked ? raycastEditorCenter() : null;
+        editorHoverHit = pointerLocked ? raycastEditorCenter(editorSession, diorama.camera, editorFlattenY) : null;
       } else {
         // Continuous WASD world pan in Tabletop Orbit
         if (!isEditableElementFocused(null)) {
@@ -3659,7 +3434,7 @@ function bootstrap(): void {
         hybridCamera.update(diorama.camera, null, editorSculpting ? editorSession.aimGrid : editorSession.grid, frameDt);
 
         if (app.pointer.at && (app.pointer.over || editorSculpting)) {
-          editorHoverHit = raycastEditorCursor(app.pointer.at.x, app.pointer.at.y);
+          editorHoverHit = raycastEditorCursor(editorSession, diorama.camera, diorama.canvas, app.pointer.at.x, app.pointer.at.y, editorFlattenY);
         } else if (!editorSculpting) {
           editorHoverHit = null;
         }
@@ -3668,7 +3443,7 @@ function bootstrap(): void {
             frameDt,
             editorSession.brushCenter(editorHoverHit.point, editorHoverHit.normal),
             editorHoverHit.normal,
-            getEditorCameraDir(),
+            getEditorCameraDir(diorama.camera),
           );
           diorama.mesher.syncDirtyChunks(editorSession.grid);
         }
@@ -3706,7 +3481,7 @@ function bootstrap(): void {
           : null;
         const tunnelDir =
           editorSession.tool === 'tunnel' && editorHoverHit
-            ? computeEditorTunnelDir(editorSession, editorHoverHit.normal)
+            ? computeEditorTunnelDir(editorSession, diorama.camera, editorHoverHit.normal)
             : null;
         editorRenderer.updateBrushCursor(
           brushPos !== null,
@@ -3721,7 +3496,7 @@ function bootstrap(): void {
 
       const hoveredPin =
         (app.pointer.over && app.pointer.at
-          ? drawnEditorPin(app.pointer.at.x, app.pointer.at.y, editorHoverHit)
+          ? drawnEditorPin(editorSession, diorama.camera, diorama.canvas, editorRenderer, editorCreativeFly, app.pointer.at.x, app.pointer.at.y, editorHoverHit)
           : null) ??
         (editorHoverHit !== null
           ? editorSession.findNearestSpawn(editorHoverHit.point, SPAWN_HOVER_RADIUS)
@@ -3778,7 +3553,7 @@ function bootstrap(): void {
       // Box tool: the dragged box with its size, or the block the box would start at.
       // Re-aimed every frame, so moving the camera mid-drag moves the far corner too
       if (sessionRef.boxDragging && editorCreativeFly) {
-        sessionRef.dragBox(diorama.camera.position, getEditorCameraDir(), CREATIVE_BRUSH_REACH);
+        sessionRef.dragBox(diorama.camera.position, getEditorCameraDir(diorama.camera), CREATIVE_BRUSH_REACH);
       } else if (sessionRef.boxDragging && app.pointer.at) {
         const ray = pointerRay(diorama, app.pointer.at.x, app.pointer.at.y);
         if (ray) sessionRef.dragBox(ray.origin, ray.dir);
@@ -3803,7 +3578,7 @@ function bootstrap(): void {
         sessionRef.biome,
         stampOverlaps,
       );
-      const keepHalf = sessionRef.mirrorPicking ? mirrorHalfAt(editorHoverHit?.point) : null;
+      const keepHalf = sessionRef.mirrorPicking ? mirrorHalfAt(sessionRef, editorHoverHit?.point) : null;
       editorRenderer.updateMirrorGuide(
         sessionRef.mirrorPicking
           ? {
@@ -3830,7 +3605,7 @@ function bootstrap(): void {
         fastFlyActive,
         pointerLocked &&
           editorHoverHit === null &&
-          raycastEditorFromNdc(0, 0, EDITOR_RAY_MAX_DIST, false) !== null,
+          raycastEditorFromNdc(editorSession, diorama.camera, 0, 0, EDITOR_RAY_MAX_DIST, false, editorFlattenY) !== null,
         editorCentreLine,
       );
     } else {

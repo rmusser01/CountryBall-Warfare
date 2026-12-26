@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { computeBridgeVoxels, validateBridgePlacement } from '../../src/sim/game/BridgeBuilder';
+import { eliminateTeamUnitsFromKeepCollapse } from '../../src/sim/game/engine/Blasts';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import { raycastUnits, raycastVoxels } from '../../src/sim/physics/VoxelRaycast';
 import {
@@ -212,7 +213,7 @@ describe('turning round without walking', () => {
 describe('a ball that dies while knocked', () => {
   it.each([
     ['drowning', (e: MatchEngine, u: UnitState) => (e as any).drownUnit(u)],
-    ['its keep collapsing', (e: MatchEngine, u: UnitState) => (e as any).eliminateTeamUnitsFromKeepCollapse(u.teamIndex)],
+    ['its keep collapsing', (e: MatchEngine, u: UnitState) => eliminateTeamUnitsFromKeepCollapse(e, u.teamIndex)],
   ])('is no longer knocked after %s', (_how, die) => {
     const e = engineFor('side');
     const a = acting(e);

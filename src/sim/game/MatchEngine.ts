@@ -1,7 +1,6 @@
 import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../core/Types';
 import { UNLIMITED } from './Rules';
 import { recomputeFortSlotNeighbors, validateCustomFortSlots } from '../voxel/FortSlotGraph';
-import { applyExplosion } from '../physics/Explosion';
 import { addPendingDamage, effectiveHp } from '../physics/Damage';
 import { applyKnockback, isSlippery, MOVE_SPEED, rangedPush, stepFallingObject, stepProjectile, stepUnitMovement, TORPEDO_SPEED } from '../physics/PhysicsStepper';
 import { climbOut, FallingSand } from '../physics/FallingSand';
@@ -23,7 +22,7 @@ import { stampBridgeVoxels, validateBridgePlacement } from './BridgeBuilder';
 import { CritterSystem, type CritterStepCallbacks } from './CritterSystem';
 import { DisasterSystem, type DisasterCallbacks } from './DisasterSystem';
 import { DEFAULT_FOG_VISION_RADIUS, FogOfWar } from './FogOfWar';
-import { FORT_MAX_COLLAPSE_QUEUE, FortSystem, type FortDamageResult } from './FortSystem';
+import { FortSystem } from './FortSystem';
 import { bounceSpeed, landsOn, nextBounce, POGO_STEER_RATE, STOMP_LIFT, stompDamage } from './Pogo';
 import { backflip, climbLeap, held, ignoresKeys, startLeap, startLongJump, steerLeap, type Leap } from './Leap';
 import { GAS_CLOUD_RADIUS, HazardSystem, type HazardStepCallbacks } from './HazardSystem';
@@ -80,6 +79,17 @@ import {
   fullHp,
 } from './Types';
 import { createFortsTeamAmmo, createInitialTeamAmmo, GUNS, SKY_WEAPONS, SUPER_WEAPONS, WEAPON_ORDER, RETREAT_TIMING, ROPE_LATCHES, ROPE_REST_SECONDS, SKIPPING_WEAPONS, UNDERWATER_WEAPONS, WEAPONS } from './Weapons';
+import {
+  applyDirectDamage,
+  getProtectedKeepVoxelPredicate,
+  processFortDamageResult,
+  reconcileFortTerrain,
+  recordDamageOutcome,
+  revealExplosionToTeams,
+  settleDamage,
+  triggerChainReactions,
+  triggerExplosion,
+} from './engine/Blasts';
 import { clamp, wrapAngle, scale3, normalize3, getAimDirection, distance3, rotateDirectionToward } from '../core/math';
 export { getAimDirection };
 
@@ -100,9 +110,6 @@ const CRATE_DROP_HEIGHT = 18;
 const CRATE_PARACHUTE_SPEED = 12;
 const CRATE_DROP_TIMEOUT = 2.5;
 const CRATE_RADIUS = 0.85;
-const CRATE_BLAST_RADIUS = 3.0;
-const CRATE_BLAST_DAMAGE = 25;
-const CRATE_BLAST_KNOCKBACK = 18;
 const MAX_CRATES = 4;
 const MINE_RADIUS = 0.55;
 const MINE_TRIGGER_DIST = 3.2;
@@ -122,7 +129,6 @@ export const DEFAULT_SAFETY_FUSE = 12.0;
 /** Seconds a Depth Charge let go under water waits on the bottom, as long as its retreat. */
 const DEPTH_CHARGE_WAIT = WEAPONS.depth_charge.retreatSeconds;
 const MAX_WIND_STRENGTH = 10.0;
-const CHAIN_REACTION_PADDING = 1.0;
 
 const BLOWTORCH_DURATION = 2.6;
 const BLOWTORCH_SPEED = 6.5;
@@ -247,15 +253,6 @@ export const CRATE_WEAPON_POOL: readonly WeaponId[] = [
 /** Fog-off matches never roll radar, so existing seeds draw identical crates. */
 export const CRATE_WEAPON_POOL_NO_FOG: readonly WeaponId[] = CRATE_WEAPON_POOL.filter((w) => w !== 'radar');
 
-interface PendingExplosion {
-  pos: Vec3;
-  radius: number;
-  maxDamage: number;
-  knockback: number;
-  attackerTeamIndex: number | null;
-  source: string;
-}
-
 /**
  * Authoritative pure-TypeScript match simulation engine.
  * Drives the full turn state machine, all 26 weapons & tools, hazards, mines, crates, wind, and Sudden Death.
@@ -299,7 +296,8 @@ export class MatchEngine implements MatchView {
   turnTimer: number;
   retreatTimer = 0;
   phaseTimer = TURN_INTRO_DURATION;
-  private deathHoldTimer = 0;
+  // Used by engine/*. Not for UI, net or AI.
+  deathHoldTimer = 0;
   chargeRatio = 0;
   isCharging = false;
   shotgunShotsLeft: number = WEAPONS.shotgun.shotsPerTurn;
@@ -323,12 +321,14 @@ export class MatchEngine implements MatchView {
   stats: MatchStats;
 
   private readonly rng: () => number;
-  private readonly events: SimEvent[] = [];
+  // Used by engine/*. Not for UI, net or AI.
+  readonly events: SimEvent[] = [];
   private readonly hazards = new HazardSystem();
   private readonly critters = new CritterSystem();
   private readonly critterCallbacks: CritterStepCallbacks = {
     onExplode: (critter) => {
-      this.triggerExplosion(
+      triggerExplosion(
+        this,
         critter.pos,
         critter.blastRadius,
         critter.maxDamage,
@@ -377,11 +377,11 @@ export class MatchEngine implements MatchView {
   private readonly disasters = new DisasterSystem();
   private readonly disasterCallbacks: DisasterCallbacks = {
     explode: (pos, radius, maxDamage, knockback, ownerTeamIndex, source, remainingDamage) => {
-      this.triggerExplosion(pos, radius, maxDamage, knockback, ownerTeamIndex, source, remainingDamage);
+      triggerExplosion(this, pos, radius, maxDamage, knockback, ownerTeamIndex, source, remainingDamage);
     },
     directDamage: (unit, amount, ownerTeamIndex, source) => {
       this.resolveIdleTimer = 0;
-      this.applyDirectDamage(unit, amount, ownerTeamIndex, source);
+      applyDirectDamage(this, unit, amount, ownerTeamIndex, source);
     },
     spawnMeteor: (origin, vel, ownerId) => {
       this.resolveIdleTimer = 0;
@@ -414,10 +414,11 @@ export class MatchEngine implements MatchView {
       if (!this.fortSystem) return;
       const effectiveDamage = Math.round(damage * this.damageMultiplier);
       const res = this.fortSystem.onExplosion(pos, radius, effectiveDamage, 'orbital_laser', this.grid);
-      this.processFortDamageResult(res, ownerTeamIndex);
+      processFortDamageResult(this, res, ownerTeamIndex);
     },
   };
-  private readonly fortSystem: FortSystem | null = null;
+  // Used by engine/*. Not for UI, net or AI.
+  readonly fortSystem: FortSystem | null = null;
   private readonly sand: FallingSand;
   private nextEntitySeq = 1;
   private prevFireHeld = false;
@@ -432,7 +433,8 @@ export class MatchEngine implements MatchView {
   private ropeFlight = false;
   ropeLatchesLeft = ROPE_LATCHES;
   private shotgunPendingSecondShot = false;
-  private activeUnitDamagedThisTurn = false;
+  // Used by engine/*. Not for UI, net or AI.
+  activeUnitDamagedThisTurn = false;
   private turnSkippedThisTurn = false;
   private retreatTaken = false;
   /** The torch drives the ball only while its flame is cutting; otherwise the ball walks and falls. */
@@ -445,8 +447,9 @@ export class MatchEngine implements MatchView {
   private retreatLength = 0;
   private turnActingUnitId: string | null = null;
   stripStyle: StripStyleId | null = null;
-  private fortCollapseDepth = 0;
-  private resolveIdleTimer = 0;
+  // Used by engine/*. Not for UI, net or AI.
+  fortCollapseDepth = 0;
+  resolveIdleTimer = 0;
   /** Whether the map started with ice on it: ice shoes are only given out where they do something. */
   private hasIce = false;
   /** An inside map: see `SKY_WEAPONS`. */
@@ -1307,7 +1310,7 @@ export class MatchEngine implements MatchView {
 
   private enterTurnEnd(): void {
     // Before the poison ticks, so their 1 HP floor is measured from what the hits left.
-    this.settleDamage();
+    settleDamage(this);
     this.phase = 'TURN_END';
     this.lastWeaponByTeam.set(this.activeTeamIndex, this.selectedWeapon);
     // Fog on: fixed length every turn so timing never reveals a hidden death.
@@ -2041,7 +2044,8 @@ export class MatchEngine implements MatchView {
     return { active, team };
   }
 
-  private updateFog(dt: number): void {
+  // Used by engine/*. Not for UI, net or AI.
+  updateFog(dt: number): void {
     const extraSources = this.fortSystem
       ? this.fortSystem.getExtraVisionSources(this.fog.getBaseVisionRadius(), this.waterLevel)
       : [];
@@ -2053,82 +2057,6 @@ export class MatchEngine implements MatchView {
       this.critters.critters,
       extraSources,
     );
-  }
-
-  private getProtectedKeepVoxelPredicate():
-    | ((x: number, y: number, z: number) => boolean)
-    | undefined {
-    return this.fortSystem
-      ? (x: number, y: number, z: number) => this.fortSystem!.isProtectedKeepVoxel(x, y, z)
-      : undefined;
-  }
-
-  private processFortDamageResult(
-    res: FortDamageResult,
-    ownerTeamIndex: number | null,
-  ): void {
-    if (res.events.length > 0) {
-      this.events.push(...res.events);
-    }
-
-    for (const defeatedTeam of res.destroyedKeepTeams) {
-      this.eliminateTeamUnitsFromKeepCollapse(defeatedTeam);
-    }
-
-    if (res.collapses.length > 0 && this.fortCollapseDepth < FORT_MAX_COLLAPSE_QUEUE) {
-      this.fortCollapseDepth++;
-      try {
-        for (const collapse of res.collapses) {
-          this.triggerExplosion(
-            collapse.pos,
-            collapse.radius,
-            collapse.maxDamage,
-            collapse.knockback,
-            ownerTeamIndex,
-            'fort_collapse',
-          );
-        }
-      } finally {
-        this.fortCollapseDepth--;
-      }
-    }
-
-    if (res.collapses.length > 0 || res.destroyedKeepTeams.length > 0) {
-      this.updateFog(0);
-    }
-  }
-
-  private eliminateTeamUnitsFromKeepCollapse(teamIndex: number): void {
-    for (const unit of this.units) {
-      if (!unit.alive || unit.teamIndex !== teamIndex) continue;
-      const dmg = unit.hp;
-      unit.pendingDamage = 0;
-      unit.hp = 0;
-      unit.alive = false;
-      unit.frozen = false;
-      unit.settled = true;
-      unit.moveState = 'normal';
-      unit.vel = { x: 0, y: 0, z: 0 };
-      unit.eyeState = 'dead';
-      this.deathHoldTimer = DEATH_ANIM_SECONDS;
-      if (unit.id === this.activeUnitId) {
-        this.activeUnitDamagedThisTurn = true;
-      }
-      this.events.push({
-        type: 'UNIT_DAMAGED',
-        unitId: unit.id,
-        pos: { ...unit.pos },
-        damage: dmg,
-        killed: true,
-        source: 'fort_keep_collapse',
-      });
-    }
-  }
-
-  private reconcileFortTerrain(ownerTeamIndex: number | null): void {
-    if (!this.fortSystem) return;
-    const res = this.fortSystem.reconcileTerrain(this.grid);
-    this.processFortDamageResult(res, ownerTeamIndex);
   }
 
   get activeDisasters(): readonly DisasterState[] {
@@ -2964,7 +2892,7 @@ export class MatchEngine implements MatchView {
       if (!unit.alive || unit.frozen || unit.teamIndex === active.teamIndex) continue;
       unit.poisoned = true;
       const radiation = Math.min(NUKE_RADIATION_DAMAGE, Math.max(0, effectiveHp(unit) - 1));
-      this.applyDirectDamage(unit, radiation, active.teamIndex, 'poison');
+      applyDirectDamage(this, unit, radiation, active.teamIndex, 'poison');
     }
     this.raiseWaterLevel(NUKE_WATER_RISE, this.grid.sizeY * MAX_WATER_LEVEL_RATIO);
 
@@ -3186,25 +3114,25 @@ export class MatchEngine implements MatchView {
       });
 
       if (hitUnitFirst && unitHit) {
-        this.applyDirectDamage(unitHit.unit, def.maxDamage, active.teamIndex, 'smg');
+        applyDirectDamage(this, unitHit.unit, def.maxDamage, active.teamIndex, 'smg');
         if (!unitHit.unit.frozen) {
           const kbDir = normalize3({ x: shotDir.x, y: shotDir.y + 0.25, z: shotDir.z });
           applyKnockback(unitHit.unit, scale3(kbDir, rangedPush(this.grid, def.knockbackStrength)));
         }
-        this.triggerChainReactions(unitHit.point, def.blastRadius, active.teamIndex);
+        triggerChainReactions(this, unitHit.point, def.blastRadius, active.teamIndex);
       } else if (voxelHit.hit) {
         this.grid.carveCrater(
           voxelHit.point,
           def.blastRadius,
-          this.getProtectedKeepVoxelPredicate(),
+          getProtectedKeepVoxelPredicate(this),
         );
         if (this.fortSystem) {
           const dmg = Math.round(def.maxDamage * this.damageMultiplier);
           const fortRes = this.fortSystem.onVoxelDamage(voxelHit.voxel, dmg, 'smg', this.grid);
-          this.processFortDamageResult(fortRes, active.teamIndex);
+          processFortDamageResult(this, fortRes, active.teamIndex);
         }
-        this.revealExplosionToTeams(voxelHit.point, def.blastRadius, active.teamIndex);
-        this.triggerChainReactions(voxelHit.point, def.blastRadius, active.teamIndex);
+        revealExplosionToTeams(this, voxelHit.point, def.blastRadius, active.teamIndex);
+        triggerChainReactions(this, voxelHit.point, def.blastRadius, active.teamIndex);
       }
 
       active.aimPitch = clamp(
@@ -3297,7 +3225,7 @@ export class MatchEngine implements MatchView {
       if (this.fortSystem && carvedCount > 0) {
         const dmg = Math.max(1, Math.round(FORT_DIG_TOOL_VOXEL_DAMAGE * this.damageMultiplier));
         const fortRes = this.fortSystem.onVoxelDamage(nozzleCenter, dmg, 'blowtorch', this.grid);
-        this.processFortDamageResult(fortRes, active.teamIndex);
+        processFortDamageResult(this, fortRes, active.teamIndex);
         if (!active.alive || effectiveHp(active) < activeHpBefore) {
           this.activeUnitDamagedThisTurn = true;
           this.activeTool = null;
@@ -3333,7 +3261,7 @@ export class MatchEngine implements MatchView {
       }
       if ((tool.burnCooldowns[target.id] ?? 0) > 0) continue;
 
-      this.applyDirectDamage(target, WEAPONS.blowtorch.maxDamage, active.teamIndex, 'blowtorch');
+      applyDirectDamage(this, target, WEAPONS.blowtorch.maxDamage, active.teamIndex, 'blowtorch');
       if (!target.frozen) {
         const pushDir = normalize3({ x: dir.x, y: dir.y + 0.35, z: dir.z });
         applyKnockback(target, scale3(pushDir, WEAPONS.blowtorch.knockbackStrength));
@@ -3442,7 +3370,7 @@ export class MatchEngine implements MatchView {
       if (this.fortSystem && carvedCount > 0) {
         const dmg = Math.max(1, Math.round(FORT_DIG_TOOL_VOXEL_DAMAGE * this.damageMultiplier));
         const fortRes = this.fortSystem.onVoxelDamage(carveCenter, dmg, 'drill', this.grid);
-        this.processFortDamageResult(fortRes, active.teamIndex);
+        processFortDamageResult(this, fortRes, active.teamIndex);
         if (!active.alive || effectiveHp(active) < activeHpBefore) {
           this.activeUnitDamagedThisTurn = true;
           this.activeTool = null;
@@ -3672,7 +3600,7 @@ export class MatchEngine implements MatchView {
 
   private stomp(active: UnitState, foe: UnitState, tool: Extract<ActiveToolState, { kind: 'pogo' }>): void {
     const def = WEAPONS.pogo;
-    this.applyDirectDamage(foe, stompDamage(tool.topY - foe.pos.y, def.maxDamage), active.teamIndex, 'pogo');
+    applyDirectDamage(this, foe, stompDamage(tool.topY - foe.pos.y, def.maxDamage), active.teamIndex, 'pogo');
     // Away from the rider, or the way the rider faces when it came down dead centre.
     let away = { x: foe.pos.x - active.pos.x, z: foe.pos.z - active.pos.z };
     if (Math.hypot(away.x, away.z) < 0.05) away = { x: Math.sin(active.yaw), z: Math.cos(active.yaw) };
@@ -3962,7 +3890,7 @@ export class MatchEngine implements MatchView {
     this.emitQuip(active, 'fire');
 
     if (hitUnitFirst && unitHit) {
-      this.applyDirectDamage(unitHit.unit, def.maxDamage, active.teamIndex, 'sniper');
+      applyDirectDamage(this, unitHit.unit, def.maxDamage, active.teamIndex, 'sniper');
       if (!unitHit.unit.frozen) {
         const kbDir = normalize3({ x: dir.x, y: dir.y + SHOTGUN_LIFT, z: dir.z });
         applyKnockback(unitHit.unit, scale3(kbDir, rangedPush(this.grid, def.knockbackStrength)));
@@ -3971,10 +3899,10 @@ export class MatchEngine implements MatchView {
       const { rubble } = this.grid.carveCrater(
         unitHit.point,
         def.blastRadius,
-        this.getProtectedKeepVoxelPredicate(),
+        getProtectedKeepVoxelPredicate(this),
       );
-      this.reconcileFortTerrain(active.teamIndex);
-      this.revealExplosionToTeams(unitHit.point, def.blastRadius, active.teamIndex);
+      reconcileFortTerrain(this, active.teamIndex);
+      revealExplosionToTeams(this, unitHit.point, def.blastRadius, active.teamIndex);
       this.events.push({
         type: 'EXPLOSION',
         pos: { ...unitHit.point },
@@ -3982,9 +3910,10 @@ export class MatchEngine implements MatchView {
         maxDamage: Math.round(def.maxDamage * this.damageMultiplier),
         rubble,
       });
-      this.triggerChainReactions(unitHit.point, def.blastRadius, active.teamIndex);
+      triggerChainReactions(this, unitHit.point, def.blastRadius, active.teamIndex);
     } else if (voxelHit.hit) {
-      this.triggerExplosion(
+      triggerExplosion(
+        this,
         voxelHit.point,
         def.blastRadius,
         def.maxDamage,
@@ -4037,7 +3966,7 @@ export class MatchEngine implements MatchView {
     const activeHpBefore = effectiveHp(active);
 
     if (hitUnitFirst && unitHit) {
-      this.applyDirectDamage(unitHit.unit, def.maxDamage, active.teamIndex, 'shotgun');
+      applyDirectDamage(this, unitHit.unit, def.maxDamage, active.teamIndex, 'shotgun');
       if (!unitHit.unit.frozen) {
         const kbDir = normalize3({ x: dir.x, y: dir.y + SHOTGUN_LIFT, z: dir.z });
         applyKnockback(unitHit.unit, scale3(kbDir, rangedPush(this.grid, def.knockbackStrength)));
@@ -4046,10 +3975,10 @@ export class MatchEngine implements MatchView {
       const { rubble } = this.grid.carveCrater(
         unitHit.point,
         def.blastRadius,
-        this.getProtectedKeepVoxelPredicate(),
+        getProtectedKeepVoxelPredicate(this),
       );
-      this.reconcileFortTerrain(active.teamIndex);
-      this.revealExplosionToTeams(unitHit.point, def.blastRadius, active.teamIndex);
+      reconcileFortTerrain(this, active.teamIndex);
+      revealExplosionToTeams(this, unitHit.point, def.blastRadius, active.teamIndex);
       this.events.push({
         type: 'EXPLOSION',
         pos: { ...unitHit.point },
@@ -4057,9 +3986,10 @@ export class MatchEngine implements MatchView {
         maxDamage: Math.round(def.maxDamage * this.damageMultiplier),
         rubble,
       });
-      this.triggerChainReactions(unitHit.point, def.blastRadius, active.teamIndex);
+      triggerChainReactions(this, unitHit.point, def.blastRadius, active.teamIndex);
     } else if (voxelHit.hit) {
-      this.triggerExplosion(
+      triggerExplosion(
+        this,
         voxelHit.point,
         def.blastRadius,
         def.maxDamage,
@@ -4176,7 +4106,7 @@ export class MatchEngine implements MatchView {
         if (dot <= BAT_CONE_DOT) continue;
       }
 
-      this.applyDirectDamage(target, def.maxDamage, active.teamIndex, 'bat');
+      applyDirectDamage(this, target, def.maxDamage, active.teamIndex, 'bat');
       if (!target.frozen) {
         applyKnockback(target, scale3(launchDir, def.knockbackStrength));
       }
@@ -4188,7 +4118,7 @@ export class MatchEngine implements MatchView {
       if (voxelHit.hit) {
         const dmg = Math.round(def.maxDamage * this.damageMultiplier);
         const fortRes = this.fortSystem.onVoxelDamage(voxelHit.voxel, dmg, 'bat', this.grid);
-        this.processFortDamageResult(fortRes, active.teamIndex);
+        processFortDamageResult(this, fortRes, active.teamIndex);
       }
     }
 
@@ -4227,7 +4157,7 @@ export class MatchEngine implements MatchView {
     this.grid.carveCrater(
       carvePos,
       UPPERCUT_CARVE_RADIUS,
-      this.getProtectedKeepVoxelPredicate(),
+      getProtectedKeepVoxelPredicate(this),
       true,
     );
     if (this.fortSystem) {
@@ -4239,9 +4169,9 @@ export class MatchEngine implements MatchView {
         'uppercut',
         this.grid,
       );
-      this.processFortDamageResult(fortRes, active.teamIndex);
+      processFortDamageResult(this, fortRes, active.teamIndex);
     }
-    this.revealExplosionToTeams(carvePos, UPPERCUT_CARVE_RADIUS, active.teamIndex);
+    revealExplosionToTeams(this, carvePos, UPPERCUT_CARVE_RADIUS, active.teamIndex);
 
     active.vel.x += fwd.x * UPPERCUT_SELF_FWD;
     active.vel.y = UPPERCUT_SELF_LIFT;
@@ -4271,7 +4201,7 @@ export class MatchEngine implements MatchView {
       if (firstHitUnitId === undefined) {
         firstHitUnitId = target.id;
       }
-      this.applyDirectDamage(target, def.maxDamage, active.teamIndex, 'uppercut');
+      applyDirectDamage(this, target, def.maxDamage, active.teamIndex, 'uppercut');
       if (!target.frozen) {
         applyKnockback(target, scale3(launchDir, def.knockbackStrength));
       }
@@ -4374,7 +4304,7 @@ export class MatchEngine implements MatchView {
 
     if (target) {
       const dmg = Math.max(1, Math.floor(effectiveHp(target) / 2));
-      this.applyDirectDamage(target, dmg, active.teamIndex, 'battle_axe');
+      applyDirectDamage(this, target, dmg, active.teamIndex, 'battle_axe');
       if (!target.frozen) {
         const kbDir = normalize3({ x: fwd.x, y: 0.3, z: fwd.z });
         applyKnockback(target, scale3(kbDir, def.knockbackStrength));
@@ -4387,7 +4317,7 @@ export class MatchEngine implements MatchView {
       if (voxelHit.hit) {
         const dmg = Math.round(def.maxDamage * this.damageMultiplier);
         const fortRes = this.fortSystem.onVoxelDamage(voxelHit.voxel, dmg, 'battle_axe', this.grid);
-        this.processFortDamageResult(fortRes, active.teamIndex);
+        processFortDamageResult(this, fortRes, active.teamIndex);
       }
     }
 
@@ -4569,7 +4499,7 @@ export class MatchEngine implements MatchView {
       if (dug && unit === active) continue;
       const lost = addPendingDamage(unit, damage);
       if (lost === 0) continue;
-      this.recordDamageOutcome(unit, lost, this.activeTeamIndex, 'sand');
+      recordDamageOutcome(this, unit, lost, this.activeTeamIndex, 'sand');
       if (unit !== active || !playing) continue;
       this.endRope(unit);
       this.detachJetpack();
@@ -4618,7 +4548,8 @@ export class MatchEngine implements MatchView {
     return {
       onFireDamage: (unit, amount, _emberPos, ownerTeamIndex) => {
         if (!unit.alive || unit.frozen) return;
-        this.applyDirectDamage(
+        applyDirectDamage(
+          this,
           unit,
           amount,
           ownerTeamIndex >= 0 ? ownerTeamIndex : null,
@@ -4709,7 +4640,7 @@ export class MatchEngine implements MatchView {
     this.stepAllUnits({ x: 0, z: 0 }, false, dt);
     this.stepMines(dt, false);
     this.stepCrates(dt);
-    this.settleDamage(); // a ball hurt during TURN_END itself (a fall, a mine)
+    settleDamage(this); // a ball hurt during TURN_END itself (a fall, a mine)
 
     if (this.phaseTimer > 0 || !this.sand.quiet || (!this.config.fogOfWar && this.deathHoldTimer > 0)) return;
 
@@ -4746,7 +4677,7 @@ export class MatchEngine implements MatchView {
 
       if (this.fortSystem) {
         const roundFortRes = this.fortSystem.onRoundStart(this.grid, this.suddenDeathActive);
-        this.processFortDamageResult(roundFortRes, null);
+        processFortDamageResult(this, roundFortRes, null);
         if (this.checkMatchOver()) return;
       }
 
@@ -4894,7 +4825,7 @@ export class MatchEngine implements MatchView {
   }
 
   private checkMatchOver(): boolean {
-    this.settleDamage(); // sudden death and fort collapses can hurt between turns
+    settleDamage(this); // sudden death and fort collapses can hurt between turns
     const aliveTeams = this.getAliveTeamIndices();
     // gun game is won on the ladder, never by clearing the field
     if (this.config.practice || this.gunGame || aliveTeams.length > 1) return false;
@@ -5345,7 +5276,7 @@ export class MatchEngine implements MatchView {
         count: MOLOTOV_EMBER_COUNT,
       });
       this.hazards.spawnFireBurst(proj.pos, MOLOTOV_EMBER_COUNT, ownerTeamIndex, this.rng, this.grid);
-      this.triggerExplosion(proj.pos, 1.8, 10, 10, attackerTeam, 'molotov');
+      triggerExplosion(this, proj.pos, 1.8, 10, 10, attackerTeam, 'molotov');
       return;
     }
 
@@ -5356,12 +5287,13 @@ export class MatchEngine implements MatchView {
         count: NAPALM_EMBER_COUNT,
       });
       this.hazards.spawnFireBurst(proj.pos, NAPALM_EMBER_COUNT, ownerTeamIndex, this.rng, this.grid);
-      this.triggerExplosion(proj.pos, 2.0, 12, 10, attackerTeam, 'napalm_strike');
+      triggerExplosion(this, proj.pos, 2.0, 12, 10, attackerTeam, 'napalm_strike');
       return;
     }
 
     if (proj.isMeteor) {
-      this.triggerExplosion(
+      triggerExplosion(
+        this,
         proj.pos,
         METEOR_BLAST_RADIUS,
         METEOR_DAMAGE,
@@ -5380,14 +5312,15 @@ export class MatchEngine implements MatchView {
         radius: GAS_CLOUD_RADIUS,
       });
       this.hazards.spawnGasCloud(proj.pos, ownerTeamIndex);
-      this.revealExplosionToTeams(proj.pos, GAS_CLOUD_RADIUS, attackerTeam);
+      revealExplosionToTeams(this, proj.pos, GAS_CLOUD_RADIUS, attackerTeam);
       this.resolveIdleTimer = 0;
       return;
     }
 
     const knockback = proj.knockbackStrength ?? WEAPONS[proj.weaponId].knockbackStrength;
 
-    this.triggerExplosion(
+    triggerExplosion(
+      this,
       proj.pos,
       proj.blastRadius,
       proj.maxDamage,
@@ -5559,7 +5492,8 @@ export class MatchEngine implements MatchView {
     for (const mine of toDetonate) {
       const owner = this.units.find((u) => u.id === mine.ownerId);
       const attackerTeam = owner ? owner.teamIndex : null;
-      this.triggerExplosion(
+      triggerExplosion(
+        this,
         mine.pos,
         WEAPONS.mine.blastRadius,
         WEAPONS.mine.maxDamage,
@@ -5636,243 +5570,8 @@ export class MatchEngine implements MatchView {
     }
   }
 
-  private triggerExplosion(
-    center: Vec3,
-    radius: number,
-    maxDamage: number,
-    knockback: number,
-    attackerTeamIndex: number | null,
-    source: string,
-    remainingDamage?: Record<string, number>,
-  ): void {
-    const queue: PendingExplosion[] = [
-      { pos: { ...center }, radius, maxDamage, knockback, attackerTeamIndex, source },
-    ];
-    // Per-unit caps (post-multiplier) apply to the primary blast only, never to chain reactions.
-    let caps = remainingDamage;
-
-    while (queue.length > 0) {
-      const current = queue.shift()!;
-      this.resolveIdleTimer = 0;
-
-      const applyActiveMult =
-        current.source !== 'fort_collapse' && current.source !== 'fort_turret';
-      const mult = applyActiveMult ? this.damageMultiplier : 1;
-      const effectiveMaxDamage = current.maxDamage > 0 ? Math.round(current.maxDamage * mult) : 0;
-
-      const { rubble, hits } = applyExplosion(
-        this.grid,
-        this.units,
-        current.pos,
-        current.radius,
-        effectiveMaxDamage,
-        current.knockback,
-        caps,
-        {
-          breaksAsUsual: WEAPONS[current.source as WeaponId]?.category === 'super',
-          ...(this.fortSystem && {
-            isProtectedVoxel: (x, y, z) => this.fortSystem!.isProtectedKeepVoxel(x, y, z),
-            getDamageMultiplier: (u) => this.fortSystem!.getBunkerDamageMultiplier(u, this.grid),
-          }),
-        },
-      );
-      caps = undefined;
-
-      this.revealExplosionToTeams(current.pos, current.radius, current.attackerTeamIndex);
-
-      this.events.push({
-        type: 'EXPLOSION',
-        pos: { ...current.pos },
-        radius: current.radius,
-        maxDamage: effectiveMaxDamage,
-        rubble,
-      });
-
-      for (const hit of hits) {
-        const unit = this.units.find((u) => u.id === hit.unitId);
-        if (!unit || hit.damage <= 0) continue;
-        this.recordDamageOutcome(unit, hit.damage, current.attackerTeamIndex, current.source);
-      }
-
-      if (this.fortSystem) {
-        const fortRes = this.fortSystem.onExplosion(
-          current.pos,
-          current.radius,
-          effectiveMaxDamage,
-          current.source,
-          this.grid,
-        );
-        this.processFortDamageResult(fortRes, current.attackerTeamIndex);
-      }
-
-      this.collectChainReactions(current.pos, current.radius, current.attackerTeamIndex, queue);
-    }
-  }
-
-  private triggerChainReactions(
-    center: Vec3,
-    radius: number,
-    attackerTeamIndex: number | null,
-  ): void {
-    const queue: PendingExplosion[] = [];
-    this.collectChainReactions(center, radius, attackerTeamIndex, queue);
-    for (const next of queue) {
-      this.triggerExplosion(
-        next.pos,
-        next.radius,
-        next.maxDamage,
-        next.knockback,
-        next.attackerTeamIndex,
-        next.source,
-      );
-    }
-  }
-
-  private revealExplosionToTeams(
-    pos: Vec3,
-    radius: number,
-    attackerTeamIndex: number | null,
-  ): void {
-    if (!this.fog.enabled) return;
-    const revealRadius = Math.max(12, radius * 2.2);
-    if (attackerTeamIndex !== null) {
-      this.fog.addTemporaryReveal(attackerTeamIndex, pos, revealRadius);
-    }
-    for (const team of this.teams) {
-      if (team.index === attackerTeamIndex) continue;
-      if (this.fog.isNearVisibleArea(team.index, pos, 16)) {
-        this.fog.addTemporaryReveal(team.index, pos, Math.max(10, radius * 1.8));
-      }
-    }
-  }
-
-  private collectChainReactions(
-    center: Vec3,
-    radius: number,
-    attackerTeamIndex: number | null,
-    queue: PendingExplosion[],
-  ): void {
-    const triggerRadius = radius + CHAIN_REACTION_PADDING;
-
-    for (let i = this.mines.length - 1; i >= 0; i--) {
-      const mine = this.mines[i];
-      if (distance3(mine.pos, center) <= triggerRadius) {
-        this.mines.splice(i, 1);
-        queue.push({
-          pos: { ...mine.pos },
-          radius: WEAPONS.mine.blastRadius,
-          maxDamage: WEAPONS.mine.maxDamage,
-          knockback: WEAPONS.mine.knockbackStrength,
-          attackerTeamIndex,
-          source: 'mine',
-        });
-      }
-    }
-
-    for (let i = this.crates.length - 1; i >= 0; i--) {
-      const crate = this.crates[i];
-      if (distance3(crate.pos, center) <= triggerRadius) {
-        this.crates.splice(i, 1);
-        queue.push({
-          pos: { ...crate.pos },
-          radius: CRATE_BLAST_RADIUS,
-          maxDamage: CRATE_BLAST_DAMAGE,
-          knockback: CRATE_BLAST_KNOCKBACK,
-          attackerTeamIndex,
-          source: 'crate',
-        });
-      }
-    }
-  }
-
-  private applyDirectDamage(
-    unit: UnitState,
-    damage: number,
-    attackerTeamIndex: number | null,
-    source: string,
-  ): void {
-    if (!unit.alive || unit.frozen || damage <= 0) return;
-    let scaledDamage =
-      source !== 'fall' && source !== 'poison'
-        ? Math.round(damage * this.damageMultiplier)
-        : damage;
-    if (this.fortSystem && source !== 'poison' && source !== 'fall') {
-      const bunkerMult = this.fortSystem.getBunkerDamageMultiplier(unit, this.grid);
-      if (bunkerMult !== 1) {
-        scaledDamage = Math.max(1, Math.round(scaledDamage * bunkerMult));
-      }
-    }
-    if (scaledDamage <= 0) return;
-    const lost = addPendingDamage(unit, scaledDamage);
-    if (lost > 0) this.recordDamageOutcome(unit, lost, attackerTeamIndex, source);
-  }
-
-  /** Takes off what the turn's hits recorded, all at once; balls that reach zero die now. */
-  private settleDamage(): void {
-    for (const unit of this.units) {
-      const pending = unit.pendingDamage;
-      if (!pending) continue;
-      unit.pendingDamage = 0;
-      if (!unit.alive) continue;
-      unit.hp = Math.max(0, unit.hp - pending);
-      if (unit.hp > 0) continue;
-      unit.alive = false;
-      unit.frozen = false;
-      unit.settled = true;
-      unit.moveState = 'normal';
-      unit.vel = { x: 0, y: 0, z: 0 };
-      unit.eyeState = 'dead';
-      this.deathHoldTimer = DEATH_ANIM_SECONDS;
-      // The hit already showed its number, so this one only reports the death.
-      this.events.push({
-        type: 'UNIT_DAMAGED',
-        unitId: unit.id,
-        pos: { ...unit.pos },
-        damage: 0,
-        killed: true,
-        source: 'settle',
-      });
-    }
-  }
-
-  private recordDamageOutcome(
-    unit: UnitState,
-    damage: number,
-    attackerTeamIndex: number | null,
-    source: string,
-  ): void {
-    unit.hurtTimer = 1.0;
-    unit.eyeState = 'hurt';
-
-    if (
-      attackerTeamIndex !== null &&
-      attackerTeamIndex >= 0 &&
-      attackerTeamIndex < this.stats.totalDamageByTeam.length &&
-      attackerTeamIndex !== unit.teamIndex
-    ) {
-      this.stats.totalDamageByTeam[attackerTeamIndex] += damage;
-    }
-
-    if (damage > this.stats.biggestSingleHit.damage) {
-      this.stats.biggestSingleHit = { unitName: unit.name, damage };
-    }
-
-    if (unit.id === this.activeUnitId) {
-      this.activeUnitDamagedThisTurn = true;
-    }
-
-    this.events.push({
-      type: 'UNIT_DAMAGED',
-      unitId: unit.id,
-      pos: { ...unit.pos },
-      damage,
-      killed: false,
-      source,
-    });
-    this.emitQuip(unit, 'hurt');
-  }
-
-  private emitQuip(unit: UnitState, category: QuipCategory): void {
+  // Used by engine/*. Not for UI, net or AI.
+  emitQuip(unit: UnitState, category: QuipCategory): void {
     const team = this.teams[unit.teamIndex];
     const text = pickQuip(unit.nationId, category, this.rng, this.config.customNations ?? {});
     this.events.push({

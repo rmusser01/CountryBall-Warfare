@@ -454,6 +454,19 @@ describe('EffectsRenderer', () => {
     effects.dispose();
   });
 
+  it('throws a smaller splash for a skip than for something sinking', () => {
+    const drops = (event: SimEvent) => {
+      const effects = new EffectsRenderer();
+      effects.handleEvents([event]);
+      const count = (effects.group.getObjectByName('transient-vfx') as THREE.Group).children.filter((c) => c.name === 'splash-droplet').length;
+      effects.dispose();
+      return count;
+    };
+    const small = drops({ type: 'SPLASH', pos: { x: 40, y: 6, z: 40 }, skip: 1 });
+    expect(small).toBeGreaterThan(0);
+    expect(small).toBeLessThan(drops({ type: 'SPLASH', pos: { x: 40, y: 6, z: 40 } }));
+  });
+
   it('floats airstrike preview markers on risen Sudden Death water over ocean and submerged terrain', () => {
     const grid = createFlatGrid(10); // terrain top at y = 11
     const effects = new EffectsRenderer();

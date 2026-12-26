@@ -2835,7 +2835,7 @@ export class EffectsRenderer {
           }
           break;
         case 'SPLASH':
-          this.spawnSplashVfx(event.pos);
+          this.spawnSplashVfx(event.pos, event.skip ? 0.5 : 1);
           break;
         case 'UNIT_DROWNED': {
           const key = `${Math.round(event.pos.x * 100)},${Math.round(event.pos.z * 100)}`;
@@ -3276,17 +3276,18 @@ export class EffectsRenderer {
     });
   }
 
-  private spawnSplashVfx(pos: Vec3): void {
-    // 10 cyan-white water droplets arcing upward
-    for (let i = 0; i < SPLASH_DROPLET_COUNT; i++) {
-      const angle = (i / SPLASH_DROPLET_COUNT) * Math.PI * 2 + Math.random() * 0.4;
+  private spawnSplashVfx(pos: Vec3, size = 1): void {
+    // 10 cyan-white water droplets arcing upward, fewer and lower for a skip
+    const count = SPLASH_DROPLET_COUNT * size;
+    for (let i = 0; i < count; i++) {
+      const angle = (i / count) * Math.PI * 2 + Math.random() * 0.4;
       const droplet = new THREE.Mesh(this.unitSphereGeo, this.matDroplet);
       droplet.name = 'splash-droplet';
       droplet.position.set(pos.x, pos.y + 0.2, pos.z);
 
-      const horiz = 2.6 + Math.random() * 4.2;
+      const horiz = (2.6 + Math.random() * 4.2) * size;
       const vx = Math.cos(angle) * horiz;
-      let vy = 8.5 + Math.random() * 6.5;
+      let vy = (8.5 + Math.random() * 6.5) * size;
       const vz = Math.sin(angle) * horiz;
       const baseScale = 0.16 + Math.random() * 0.14;
       const life = 0.65 + Math.random() * 0.25;
@@ -3324,7 +3325,7 @@ export class EffectsRenderer {
       age: 0,
       lifetime: 0.6,
       step: (_dt, p) => {
-        ripple.scale.setScalar(0.6 + p * 3.4);
+        ripple.scale.setScalar((0.6 + p * 3.4) * size);
         rippleMat.opacity = Math.max(0, 0.8 * (1 - p));
       },
       disposeResources: () => rippleMat.dispose(),

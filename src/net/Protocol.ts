@@ -59,6 +59,7 @@ import { cleanMedia } from './TeamLibraryFormat';
 import { POGO_HEIGHTS } from '../sim/game/Pogo';
 import { ROPE_LATCHES, WEAPONS } from '../sim/game/Weapons';
 import { ROPE_MAX_PIVOTS } from '../sim/physics/RopePhysics';
+import { MAX_SKIPS } from '../sim/physics/PhysicsStepper';
 
 export { MAX_PLAYER_NAME_LEN, MAX_TEAM_NAME_LEN, sanitizeDisplayName };
 
@@ -1470,6 +1471,7 @@ function validateProjectileState(raw: unknown): raw is ProjectileState {
   if (raw.polandTarget !== undefined && !isVec3(raw.polandTarget)) return false;
   if (raw.stuckVoxel !== undefined && !isVec3(raw.stuckVoxel)) return false;
   if (raw.isTurretShell !== undefined && typeof raw.isTurretShell !== 'boolean') return false;
+  if (raw.skips !== undefined && !isIntInRange(raw.skips, 0, MAX_SKIPS)) return false;
   if (raw.ownerTeamIndex !== undefined && !isIntInRange(raw.ownerTeamIndex, 0, 3)) return false;
   return true;
 }
@@ -1871,6 +1873,8 @@ function validateSimEvent(raw: unknown): raw is SimEvent {
     return false;
   }
   switch (raw.type) {
+    case 'SPLASH':
+      return isVec3(raw.pos) && (raw.skip === undefined || isIntInRange(raw.skip, 1, MAX_SKIPS));
     case 'DISASTER_WARNING':
       return (
         typeof raw.kind === 'string' &&

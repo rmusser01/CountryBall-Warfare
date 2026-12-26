@@ -1505,6 +1505,28 @@ describe('Forts Mode protocol validation', () => {
     ).toBe(false);
   });
 
+  it('takes a skipping shot and its splash, and refuses nonsense skip numbers', () => {
+    const tick = (skips: unknown, skip: unknown) => parseServerMessage(JSON.stringify({
+      type: 'match_tick', tick: 1,
+      snapshot: {
+        ...makeSnapshot(),
+        projectiles: [{
+          id: 'p1', weaponId: 'bazooka', ownerId: 'u1', pos: { x: 1, y: 2, z: 3 }, vel: { x: 1, y: 2, z: 3 }, fuse: 3, age: 1,
+          bounces: false, windFactor: 1, blastRadius: 3, maxDamage: 40, skips,
+        }],
+      },
+      events: [{ type: 'SPLASH', pos: { x: 1, y: 2, z: 3 }, skip }],
+    })).ok;
+    for (const n of [1, 2, 3, 4]) expect(tick(n, n), `skip ${n}`).toBe(true);
+    expect(tick(0, undefined)).toBe(true);
+    expect(tick(undefined, undefined)).toBe(true);
+    for (const bad of [-1, 5, 1.5, '1', null]) {
+      expect(tick(bad, 1), `skips ${bad}`).toBe(false);
+      expect(tick(1, bad), `skip ${bad}`).toBe(false);
+    }
+    expect(tick(1, 0)).toBe(false);
+  });
+
   it('validates FilteredMatchSnapshot.forts, turret shell projectile fields, and all 8 FORT_* SimEvents', () => {
     const fortEvents: SimEvent[] = [
       {

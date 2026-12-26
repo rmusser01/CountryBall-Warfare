@@ -5,6 +5,7 @@ import { editorControlsHelp, editorToolHelp, toolHasSize, toolUsesMaterial } fro
 import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../sim/editor/CustomMapFormat';
 import type { EditorSession, EditorStarterId, SpawnPinStatus } from '../sim/editor/EditorSession';
 import { isHillTool } from '../sim/editor/VoxelBrush';
+import { BLAST_REACH } from '../sim/voxel/VoxelGrid';
 import type { BrushShape, EditorToolId, TunnelMode } from '../sim/editor/VoxelBrush';
 import {
   COUNTRY_MAP_IDS,
@@ -111,6 +112,15 @@ const MATERIALS: ReadonlyArray<{ id: VoxelMaterial; label: string }> = [
   { id: VoxelMaterial.WOOD, label: 'Wood' },
   { id: VoxelMaterial.STEEL, label: 'Steel' },
 ];
+
+/** A block button's tooltip: how the block stands up to a blast, in words, from the game's own table. */
+function blockTip({ id, label }: { id: VoxelMaterial; label: string }): string {
+  const reach = BLAST_REACH[id] ?? 1;
+  const stands =
+    reach > 1.25 ? 'very weak' : reach > 1 ? 'weak' : reach === 1 ? 'average' : reach > 0.7 ? 'tough' : reach > 0.55 ? 'very tough' : 'the toughest';
+  const falls = id === VoxelMaterial.SAND ? '. Falls and slides when the blocks beside or under it are blown away' : '';
+  return `${label}: ${stands} against explosions${falls}`;
+}
 
 /** Brush size in blocks across for a stored radius (0 and 0.5 are both one block). */
 const blocksAcross = (radius: number): number => Math.max(1, Math.round(radius * 2));
@@ -793,7 +803,7 @@ export class EditorOverlay {
       btn.type = 'button';
       btn.className = 'material-swatch';
       btn.dataset.material = String(mat.id);
-      btn.title = mat.label;
+      btn.title = blockTip(mat);
 
       const chip = document.createElement('span');
       chip.className = 'material-swatch-chip';

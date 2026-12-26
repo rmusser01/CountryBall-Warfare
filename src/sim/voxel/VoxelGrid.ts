@@ -34,8 +34,11 @@ export class VoxelGrid {
   /** 1 per column (`z * sizeX + x`) a generated structure is in; spawns avoid them. Not saved in maps. */
   structureColumns: Uint8Array | null = null;
 
-  /** Blocks of Forts buildings: a blast reaches them as if they were dirt, whatever they are made of. */
+  /** Blocks of Forts buildings: a blast reaches them as if they were dirt, and their sand doesn't fall. */
   isBuilding: ((x: number, y: number, z: number) => boolean) | null = null;
+
+  /** When set, collects the index of every block that turns to air, for the falling sand. */
+  emptied: number[] | null = null;
 
   private readonly data: Uint8Array;
   private readonly dirtyChunks: Uint8Array;
@@ -99,6 +102,7 @@ export class VoxelGrid {
   private writeVoxel(idx: number, mat: VoxelMaterial): void {
     if (this.data[idx] === mat) return;
     this.data[idx] = mat;
+    if (mat === VoxelMaterial.AIR) this.emptied?.push(idx);
     if (this.deltaMap !== null) {
       this.deltaMap.set(idx, mat);
     }

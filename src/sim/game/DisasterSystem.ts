@@ -6,6 +6,7 @@ import { findSpawnPoints } from '../voxel/SpawnValidator';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
 import { planarDir } from '../voxel/StripPlane';
 import type { Rng } from '../voxel/Prng';
+import { clamp } from '../core/math';
 
 // Marble Obelisk
 export const OBELISK_FALL_SPEED = 30;
@@ -100,10 +101,6 @@ function mapSizeMeteorCount(grid: VoxelGrid): number {
   if (grid.sizeX <= 128) return METEOR_COUNTS.small;
   if (grid.sizeX <= 192) return METEOR_COUNTS.medium;
   return METEOR_COUNTS.large;
-}
-
-function clamp(v: number, lo: number, hi: number): number {
-  return Math.max(lo, Math.min(hi, v));
 }
 
 function aimVelocity(from: Vec3, to: Vec3, speed: number): Vec3 {

@@ -17,6 +17,7 @@ import { addRopeAnchors3D } from './RopeAnchors';
 import { placeStructures3D } from './Structures3D';
 import { recomputeFortSlotNeighbors } from './FortSlotGraph';
 import { VoxelGrid } from './VoxelGrid';
+import { clamp } from '../core/math';
 
 export interface GeneratedFortArena {
   grid: VoxelGrid;
@@ -37,10 +38,6 @@ export interface StrongholdSpec {
   rightZ: number;
   plateauRadius: number;
   keepTopY: number;
-}
-
-function clamp(v: number, min: number, max: number): number {
-  return v < min ? min : v > max ? max : v;
 }
 
 function smoothstep(edge0: number, edge1: number, x: number): number {

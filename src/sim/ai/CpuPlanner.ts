@@ -38,6 +38,7 @@ import { distanceToUnitCapsule, raycastUnits, raycastVoxels } from '../physics/V
 import { createRng } from '../voxel/Prng';
 import { hasRoofOverhead, type VoxelGrid } from '../voxel/VoxelGrid';
 import { cpuViewOf, engineOf } from './CpuView';
+import { clamp, distance3, getAimDirection } from '../core/math';
 
 type SuperStrikeWeaponId = 'obelisk' | 'orbital_laser' | 'bomb_500kg';
 
@@ -424,28 +425,12 @@ function makeIdleCommand(): CpuCommand {
   };
 }
 
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-
+// Not core/math wrapAngle: -π stays -π, NaN stays NaN, the rounding differs and ±Infinity never returns.
 function wrapAngle(angle: number): number {
   let a = angle;
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
   return a;
-}
-
-function distance3(a: Vec3, b: Vec3): number {
-  return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-}
-
-function getAimDirection(yaw: number, pitch: number): Vec3 {
-  const cosP = Math.cos(pitch);
-  return {
-    x: Math.sin(yaw) * cosP,
-    y: Math.sin(pitch),
-    z: Math.cos(yaw) * cosP,
-  };
 }
 
 /**

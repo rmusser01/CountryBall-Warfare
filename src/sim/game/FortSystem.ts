@@ -29,6 +29,7 @@ import {
 } from './FogOfWar';
 import { GRAVITY } from '../physics/PhysicsStepper';
 import { raycastVoxels } from '../physics/VoxelRaycast';
+import { clamp } from '../core/math';
 
 export const FORT_BUILDING_CAP = 5;
 export const FORT_BRIDGE_CAP = 2;
@@ -191,10 +192,6 @@ interface ProspectiveClearanceVolume {
   baseY: number;
   topVoxelY: number;
   bridgeCorridor?: BridgeCorridor;
-}
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
 }
 
 function voxelKey(x: number, y: number, z: number): string {

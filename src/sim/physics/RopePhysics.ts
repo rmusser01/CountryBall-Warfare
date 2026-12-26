@@ -11,6 +11,7 @@ import {
   stepUnitMovement,
 } from './PhysicsStepper';
 import { raycastVoxels, type VoxelRayHit } from './VoxelRaycast';
+import { distance3 } from '../core/math';
 
 export const ROPE_REACH = 30;
 export const ROPE_SWING_PUSH = 12;
@@ -51,7 +52,6 @@ export interface RopeLine {
 }
 
 const sub = (a: Vec3, b: Vec3): Vec3 => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
-const dist = (a: Vec3, b: Vec3): number => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
 function ballOverlaps(grid: VoxelGrid, x: number, y: number, z: number): boolean {
   return overlapsSolid(grid, x, y, z, UNIT_COLLISION_RADIUS);
@@ -59,7 +59,7 @@ function ballOverlaps(grid: VoxelGrid, x: number, y: number, z: number): boolean
 
 /** The first block on the segment from `a` to `b`, or null if nothing is in the way. */
 function blockBetween(grid: VoxelGrid, a: Vec3, b: Vec3): VoxelRayHit | null {
-  const length = dist(a, b);
+  const length = distance3(a, b);
   if (length < 1e-6) return null;
   const hit = raycastVoxels(grid, a, sub(b, a), length);
   return hit.hit ? hit : null;
@@ -71,8 +71,8 @@ export function lineIsClear(grid: VoxelGrid, a: Vec3, b: Vec3): boolean {
 
 /** The whole rope: every segment between pivots, plus the free part up to the ball. */
 export function ropeTotal(rope: RopeLine, ball: Vec3): number {
-  let total = dist(rope.pivots[rope.pivots.length - 1], ball);
-  for (let i = 1; i < rope.pivots.length; i++) total += dist(rope.pivots[i - 1], rope.pivots[i]);
+  let total = distance3(rope.pivots[rope.pivots.length - 1], ball);
+  for (let i = 1; i < rope.pivots.length; i++) total += distance3(rope.pivots[i - 1], rope.pivots[i]);
   return total;
 }
 
@@ -98,7 +98,7 @@ export function attachRope(hold: { point: Vec3; normal: Vec3 }, unit: UnitState)
     y: hold.point.y + hold.normal.y * SURFACE_GAP,
     z: hold.point.z + hold.normal.z * SURFACE_GAP,
   };
-  const length = dist(anchor, unit.pos);
+  const length = distance3(anchor, unit.pos);
   const rise = anchor.y - unit.pos.y;
   const pulls = unit.grounded && rise >= length * PULL_MIN_SINE;
   unit.fallStartY = unit.pos.y;
@@ -119,12 +119,12 @@ function reelRope(unit: UnitState, rope: RopeLine, reel: number, dt: number): vo
     rope.pull -= pulled;
   } else if (reel > 0) {
     // Slack comes in at once, or "up" would seem dead until the rope is tight.
-    const tight = Math.max(shortest, Math.min(rope.length, dist(pivot, unit.pos)));
+    const tight = Math.max(shortest, Math.min(rope.length, distance3(pivot, unit.pos)));
     rope.length = Math.max(shortest, tight - step);
     keepSwingSpeed(unit, pivot, rope.length / tight);
-  } else if (reel < 0 && dist(pivot, unit.pos) >= before - TAUT_SLACK) {
+  } else if (reel < 0 && distance3(pivot, unit.pos) >= before - TAUT_SLACK) {
     // Only a tight rope pays out: a loose one would let the ball drop and then jerk it.
-    const bent = ropeTotal(rope, unit.pos) - dist(pivot, unit.pos);
+    const bent = ropeTotal(rope, unit.pos) - distance3(pivot, unit.pos);
     rope.length += Math.min(step, Math.max(0, ROPE_REACH - bent - rope.length));
     if (rope.length > before) letDown(unit, pivot);
   }
@@ -175,7 +175,7 @@ function hang(
 ): void {
   const { pos, vel } = unit;
   const pivot = rope.pivots[rope.pivots.length - 1];
-  if (dist(pos, pivot) >= rope.length - TAUT_SLACK) {
+  if (distance3(pos, pivot) >= rope.length - TAUT_SLACK) {
     // Two keys at once push no harder than one.
     const swing = (ROPE_SWING_PUSH * dt) / Math.max(1, Math.hypot(push.x, push.z));
     vel.x += push.x * swing;
@@ -185,7 +185,7 @@ function hang(
   holdOnPlane(grid, pos, vel);
 
   const next = { x: pos.x + vel.x * dt, y: pos.y + vel.y * dt, z: pos.z + vel.z * dt };
-  const reach = dist(next, pivot);
+  const reach = distance3(next, pivot);
   if (reach > rope.length) {
     const k = rope.length / reach;
     for (const axis of AXES) {
@@ -199,7 +199,7 @@ function hang(
     for (const axis of AXES) vel[axis] *= ROPE_MAX_SPEED / speed;
   }
 
-  if (moveBall(grid, pos, vel, sub(next, pos), dt, climbing)) rope.length = Math.max(rope.length, dist(pos, pivot));
+  if (moveBall(grid, pos, vel, sub(next, pos), dt, climbing)) rope.length = Math.max(rope.length, distance3(pos, pivot));
 }
 
 /**
@@ -256,7 +256,7 @@ const LEDGE_SPOTS = [UNIT_COLLISION_RADIUS, 0.5, 0.15];
 /** Where a ball that has climbed right up to the anchor can get onto the rock: a spot to stand on above it. */
 export function ledgeAbove(grid: VoxelGrid, rope: RopeLine, ball: Vec3): Vec3 | null {
   const anchor = rope.pivots[0];
-  if (rope.pivots.length > 1 || dist(anchor, ball) > LEDGE_REACH) return null;
+  if (rope.pivots.length > 1 || distance3(anchor, ball) > LEDGE_REACH) return null;
   const free = (x: number, y: number, z: number): boolean => !ballOverlaps(grid, x, y, z);
   for (const inward of LEDGE_SPOTS) {
     for (const [dx, dz] of sideways(grid)) {
@@ -316,7 +316,7 @@ function bendPoint(grid: VoxelGrid, pivot: Vec3, ball: Vec3): Vec3 | null {
   for (const hit of [blockBetween(grid, pivot, ball), blockBetween(grid, ball, pivot)]) {
     if (!hit) continue;
     for (const point of edgePoints(grid, hit.voxel, pivot, ball)) {
-      const length = dist(pivot, point) + dist(point, ball);
+      const length = distance3(pivot, point) + distance3(point, ball);
       if (length < shortest && lineIsClear(grid, pivot, point) && lineIsClear(grid, point, ball)) {
         shortest = length;
         best = point;
@@ -347,7 +347,7 @@ export function stepRope(
     ballOverlaps(grid, pos.x, pos.y - GROUND_PROBE_DIST, pos.z) &&
     Math.hypot(vel.x, vel.z) <= STAND_MAX_SPEED &&
     vel.y <= STAND_MAX_RISE &&
-    dist(pos, pivot) <= rope.length;
+    distance3(pos, pivot) <= rope.length;
   if (standing) {
     unit.grounded = true;
     unit.fallStartY = pos.y;
@@ -355,7 +355,7 @@ export function stepRope(
       return { drowned: true, standing };
     }
     // The end of the rope: the step is not taken.
-    if (dist(pos, pivot) > rope.length) {
+    if (distance3(pos, pivot) > rope.length) {
       Object.assign(pos, from);
       vel.x = 0;
       vel.y = 0;
@@ -368,7 +368,7 @@ export function stepRope(
   if (!lineIsClear(grid, pivot, pos)) {
     const bend = rope.pivots.length < ROPE_MAX_PIVOTS ? bendPoint(grid, pivot, pos) : null;
     if (bend) {
-      rope.length = Math.max(rope.length - dist(pivot, bend), dist(bend, pos));
+      rope.length = Math.max(rope.length - distance3(pivot, bend), distance3(bend, pos));
       rope.pivots.push(bend);
     } else {
       // Nowhere to bend: the rope stops the ball where it was.
@@ -379,7 +379,7 @@ export function stepRope(
   } else {
     while (rope.pivots.length > 1 && lineIsClear(grid, rope.pivots[rope.pivots.length - 2], pos)) {
       const dropped = rope.pivots.pop()!;
-      rope.length += dist(rope.pivots[rope.pivots.length - 1], dropped);
+      rope.length += distance3(rope.pivots[rope.pivots.length - 1], dropped);
     }
   }
 

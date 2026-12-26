@@ -22,6 +22,7 @@ interface Angles {
   pitch: number;
 }
 
+// Not core/math wrapAngle: rounds differently, -π stays -π and NaN stays NaN.
 const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 /** Yaw counts for less the steeper the aim. */
 const size = (a: Angles, pitch: number): number => Math.hypot(a.yaw * Math.cos(pitch), a.pitch);

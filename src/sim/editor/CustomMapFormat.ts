@@ -16,6 +16,7 @@ import {
   recomputeFortSlotNeighbors,
   validateCustomFortSlots,
 } from '../voxel/FortSlotGraph';
+import { clamp } from '../core/math';
 
 export { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN, MAX_CUSTOM_FORT_SLOTS };
 
@@ -64,10 +65,6 @@ export interface CustomMapData {
   updatedAt: number;
   fortSlots?: FortSlotDef[];
   fortTeamCount?: number;
-}
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
 }
 
 function isMapSizeId(value: unknown): value is MapSizeId {

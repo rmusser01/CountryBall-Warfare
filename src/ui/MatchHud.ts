@@ -27,6 +27,7 @@ import { TeamPanel } from './TeamPanel';
 import { FirstHints } from './FirstHints';
 import { isAwaitingTarget, isFreeTargetCamera, isTabletopForcedWeapon } from './targetPan';
 import { touchWording } from './TouchControls';
+import { clamp } from '../sim/core/math';
 
 export interface MatchHudNetStatus {
   roomCode: string;
@@ -225,10 +226,6 @@ function dialDeg(vx: number, vz: number, yaw: number): number {
 
 /** A pitch for the readouts: whole degrees, always signed. */
 const signedDeg = (deg: number): string => `${deg >= 0 ? '+' : ''}${deg}°`;
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
-}
 
 function blurTarget(e: Event): void {
   const el = e.currentTarget as HTMLElement | null;

@@ -18,6 +18,7 @@ import {
   type ProceduralLandformContext,
 } from './ProceduralLandforms';
 import { VoxelGrid } from './VoxelGrid';
+import { clamp } from '../core/math';
 
 export interface IslandGenOptions {
   seed: string;
@@ -34,10 +35,6 @@ export interface IslandGenOptions {
 export interface IslandGenResult {
   /** Per-cell slot index (-1 = water, 0..3 = country slot) for country maps; null for procedural presets. */
   countryOwnerMask: Int8Array | null;
-}
-
-function clamp(v: number, min: number, max: number): number {
-  return v < min ? min : v > max ? max : v;
 }
 
 function smoothstep(edge0: number, edge1: number, x: number): number {

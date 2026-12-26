@@ -56,6 +56,7 @@ import {
   EditorToolId,
   TunnelMode,
 } from './VoxelBrush';
+import { clamp } from '../core/math';
 
 export type SpawnPinStatus = 'valid' | 'submerged' | 'blocked' | 'out_of_bounds';
 export type EditorStarterId = 'flat' | 'ocean' | 'procedural' | 'fort_template';
@@ -128,10 +129,6 @@ const BRIDGE_SNAP_RADIUS = 4.5;
 const BRIDGE_MIRROR_SNAP_RADIUS = 2.5;
 const KEEP_MIRROR_SEAM_HALF = 6;
 const SLOT_MIRROR_SEAM_HALF = 4.5;
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
-}
 
 /** Tools a side view map has no use for. */
 export const HIDDEN_ON_STRIPS: ReadonlySet<EditorToolId> = new Set(['tunnel', 'fort_keep', 'fort_slot', 'fort_bridge']);

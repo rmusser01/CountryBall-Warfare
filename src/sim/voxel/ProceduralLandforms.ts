@@ -1,4 +1,5 @@
 import type { ProceduralPreset } from '../core/Types';
+import { clamp } from '../core/math';
 
 /** Seeded 2D gradient noise function returning values in `[-1, 1]`. */
 export type Noise2D = (x: number, y: number) => number;
@@ -33,10 +34,6 @@ interface CompiledPolyline {
   t0: Float64Array;
   tSpan: Float64Array;
   totalLength: number;
-}
-
-function clamp(v: number, min: number, max: number): number {
-  return v < min ? min : v > max ? max : v;
 }
 
 function smoothstep(edge0: number, edge1: number, x: number): number {

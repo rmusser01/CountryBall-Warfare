@@ -13,6 +13,7 @@ import { holdOnPlane } from '../voxel/StripPlane';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
 import { estimateSurfaceNormal } from './SurfaceNormal';
 import { raycastUnits, raycastVoxels } from './VoxelRaycast';
+import { clamp } from '../core/math';
 
 export const GRAVITY = 32;
 export const MOVE_SPEED = 9.5;
@@ -128,10 +129,6 @@ export function isOutOfBoard(pos: Vec3, grid?: VoxelGrid): boolean {
     pos.z > maxZ + BOARD_OUT_MARGIN ||
     pos.y < -BOARD_OUT_MARGIN
   );
-}
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
 }
 
 export function overlapsSolid(

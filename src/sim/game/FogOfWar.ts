@@ -8,6 +8,7 @@ import {
   type UnitState,
   type Vec3,
 } from './Types';
+import { clamp } from '../core/math';
 
 export const FOG_UNEXPLORED = 0 as const;
 export const FOG_EXPLORED = 1 as const;
@@ -51,10 +52,6 @@ interface TemporaryReveal {
 interface RememberedEnemy {
   pos: Vec3;
   age: number;
-}
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
 }
 
 /**

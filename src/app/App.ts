@@ -30,6 +30,7 @@ import type { MatchScene } from './MatchScene';
 import type { NetBanner } from './NetBanner';
 import type { Placement } from './Placement';
 import type { PlayerControls } from './PlayerControls';
+import type { SetupPreview } from './SetupPreview';
 
 export interface App {
   // long-lived parts, unchanged classes
@@ -61,6 +62,7 @@ export interface App {
   pointer: Pointer;
   drag: DragState;
   controls: PlayerControls;
+  setupPreview: SetupPreview;
   placement: Placement;
   matchScene: MatchScene;
   // stand-in that main.ts fills from its own variables until the modes have a module

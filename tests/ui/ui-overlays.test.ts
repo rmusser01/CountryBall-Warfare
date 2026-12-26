@@ -272,7 +272,7 @@ describe('UI Overlays (Task 10)', () => {
           'Forts Siege',
           'Side View',
         ]);
-        expect(pills()).toHaveLength(5);
+        expect(pills()).toHaveLength(9);
         expect(pills().every((p) => p.parentNode!.parentNode!.style.display === 'none')).toBe(true);
         modeBtn('side').click();
         expect(pills().map((p) => p.textContent)).toEqual(['Random', 'Spire field', 'Construction site', 'Cavern', 'Lagoon']);
@@ -404,6 +404,17 @@ describe('UI Overlays (Task 10)', () => {
         expect(pills().map((p) => [p.classList.contains('active'), p.disabled])).toEqual([[false, true], [false, true], [true, true]]);
         style('spires').click();
         expect(pills().map((p) => [p.classList.contains('active'), p.disabled])).toEqual([[true, false], [false, false], [false, false]]);
+      });
+
+      it('says that the Grotto has no weapons from the sky', () => {
+        const { parent, modeBtn } = mk();
+        const style = (id: string) => parent.find((el) => el.dataset.stripStyle === id)!;
+        const hint = () => parent.find((el) => el.className === 'setup-footer-hint')!.textContent;
+        modeBtn('side').click();
+        style('grotto').click();
+        expect(hint()).toContain('no airstrikes');
+        style('islands').click();
+        expect(hint()).not.toContain('no airstrikes');
       });
 
       it('clears a selected custom map when Side View is chosen', () => {
@@ -4042,6 +4053,11 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
         1 / 60,
       );
     }
+
+    const grotto = new MatchEngine(makeTestConfig({ gameMode: 'side', stripStyle: 'grotto' }));
+    hud.update(grotto, 'tabletop', false);
+    const airstrike = findAll(root, (el) => el.classList.contains('arsenal-item')).find((el) => el.dataset.weaponId === 'airstrike')!;
+    expect([airstrike.disabled, airstrike.title]).toEqual([true, 'Airstrike — needs open sky, and this map has a roof']);
 
     hud.update(cratesEngine, 'tabletop', false);
 

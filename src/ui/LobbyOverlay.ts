@@ -37,6 +37,7 @@ import {
   type MapSizeId,
   type NationShape,
   type StripStyleChoice,
+  INSIDE_MAP_HINT,
   STRIP_STYLE_LABELS,
   type SuperWeaponMode,
   GRAVE_STYLES,
@@ -1261,6 +1262,12 @@ export class LobbyOverlay {
       }
       styleField.appendChild(styleLabel);
       styleField.appendChild(styleGroup);
+      if (cfg.stripStyle === 'grotto') {
+        const note = document.createElement('div');
+        note.className = 'setup-forts-custom-note';
+        note.textContent = INSIDE_MAP_HINT;
+        styleField.appendChild(note);
+      }
       procFields.appendChild(styleField);
     } else if (isForts) {
       const fortField = document.createElement('div');

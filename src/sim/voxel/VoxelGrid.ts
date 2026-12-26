@@ -181,7 +181,17 @@ export class VoxelGrid {
     return top;
   }
 
-  /** Returns the highest solid `y` in `0..sizeY-1` for column `(x, z)`, or `-1` if empty. */
+  /** An inside map: a side view map with rock along its whole top row, so nothing can come from the sky. */
+  get roofed(): boolean {
+    if (!this.strip) return false;
+    for (let x = 0; x < this.sizeX; x++) if (!this.isSolid(x, this.sizeY - 1, this.planeZ)) return false;
+    return true;
+  }
+
+  /**
+   * Returns the highest solid `y` in `0..sizeY-1` for column `(x, z)`, or `-1` if empty. On a side view map
+   * rock that reaches the top of the board is a roof: this is then the highest floor under it, if there is one.
+   */
   getSurfaceY(x: number, z: number): number {
     const ix = Math.floor(x);
     const iz = Math.floor(z);
@@ -189,12 +199,15 @@ export class VoxelGrid {
       return -1;
     }
 
-    for (let y = this.sizeY - 1; y >= 0; y--) {
+    const highest = this.sizeY - 1;
+    let y = highest;
+    if (this.strip) while (y >= 0 && this.data[this.index(ix, y, iz)] !== VoxelMaterial.AIR) y--;
+    for (; y >= 0; y--) {
       if (this.data[this.index(ix, y, iz)] !== VoxelMaterial.AIR) {
         return y;
       }
     }
-    return -1;
+    return this.strip && this.isSolid(ix, highest, iz) ? highest : -1;
   }
 
   private countSolidNeighbors(x: number, y: number, z: number): number {

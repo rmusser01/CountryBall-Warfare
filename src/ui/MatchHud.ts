@@ -21,7 +21,7 @@ import {
   type WeaponId,
 } from '../sim/game/Types';
 import { isSubmerged, SNORKEL_DEPTH } from '../sim/game/Shoes';
-import { QUICK_BAR_WEAPONS, UNDERWATER_WEAPONS, WEAPON_CATEGORIES, WEAPON_ORDER, WEAPONS } from '../sim/game/Weapons';
+import { QUICK_BAR_WEAPONS, UNDERWATER_WEAPONS, SKY_WEAPONS, WEAPON_CATEGORIES, WEAPON_ORDER, WEAPONS } from '../sim/game/Weapons';
 import { HpCountdown, pendingTint } from './hpCountdown';
 import { TeamPanel } from './TeamPanel';
 import { FirstHints } from './FirstHints';
@@ -1645,6 +1645,7 @@ export class MatchHud {
     const ammoTeam = localIdx !== null ? (engine.teams[localIdx] ?? activeTeam) : activeTeam;
     const underWater = Boolean(activeUnit && isSubmerged(activeUnit, engine.waterLevel));
 
+    const roofed = engine.grid.roofed;
     const syncSlotNode = (id: WeaponId, slot: WeaponSlotNodes): void => {
       slot.button.hidden = id === 'radar' && !engine.fog.enabled;
       const slotAmmo = ammoTeam ? ammoTeam.ammo[id] : 0;
@@ -1680,7 +1681,9 @@ export class MatchHud {
       slot.button.disabled =
         !localControlsTurn || isEmpty || (isLockedOut && (!isActive || isShut));
       const def = WEAPONS[id];
-      if (def.category === 'super') {
+      if (SKY_WEAPONS.has(id) && roofed) {
+        slot.button.title = `${def.name} — needs open sky, and this map has a roof`;
+      } else if (def.category === 'super') {
         slot.button.title = isEmpty ? 'Crate only' : `${def.name} — ${def.tip}`;
       }
     };

@@ -4623,7 +4623,7 @@ export class CpuPlanner {
           let spot = { x, y: engine.grid.floorBelow(x, enemy.pos.y + 4, z) + 1, z };
           let landing = this.landingAt(engine, active, spot);
           if (hitscan && !(landing && this.clearLine(engine, active, landing, enemy))) {
-            spot = { x, y: engine.grid.floorBelow(x, engine.grid.sizeY - 1, z) + 1, z };
+            spot = { x, y: engine.grid.getSurfaceY(x, z) + 1, z };
             landing = this.landingAt(engine, active, spot);
           }
           if (!landing) continue;
@@ -4706,7 +4706,7 @@ export class CpuPlanner {
       for (const aside of engine.grid.strip ? [0] : [0, -8, 8]) {
         const x = active.pos.x + dx * part - (dz / far) * aside;
         const z = active.pos.z + dz * part + (dx / far) * aside;
-        const spot = { x, y: engine.grid.floorBelow(x, engine.grid.sizeY - 1, z) + 1, z };
+        const spot = { x, y: engine.grid.getSurfaceY(x, z) + 1, z };
         const landing = this.landingAt(engine, active, spot);
         if (landing && far - Math.hypot(target.x - landing.x, target.z - landing.z) >= 10) return spot;
       }

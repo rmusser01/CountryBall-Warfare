@@ -1,16 +1,16 @@
-import type { BiomeId, SeaDepth, StripStyleChoice, StripStyleId } from '../game/Types';
+import { VoxelMaterial, type BiomeId, type SeaDepth, type StripStyleChoice, type StripStyleId } from '../game/Types';
 import { withDeepSea } from './DeepSea';
 import { pickVoxelMaterial } from './IslandGenerator';
 import { createNoise2D, createRng } from './Prng';
 import { addRopeAnchors } from './RopeAnchors';
+import { drawShape, GROUND, STRIP_SEA_MARGIN, type ShapeStyleId } from './StripShapes';
 import { placeStructures, type PlacedStructure, type StructureKind } from './Structures';
 import type { VoxelGrid } from './VoxelGrid';
 
-/** Columns of open sea at each end of a strip. */
-export const STRIP_SEA_MARGIN = 12;
+export { STRIP_SEA_MARGIN };
 
 /** What Random picks from. The Lagoon plays so differently that it is only ever picked by name. */
-const STYLES: StripStyleId[] = ['spires', 'construction', 'cavern'];
+const STYLES: StripStyleId[] = ['spires', 'construction', 'cavern', 'stacks', 'islands', 'grotto', 'twin_forts'];
 
 // Key order is placement order (round-robin), so each style's signature kind goes first.
 const MIX: Record<StripStyleId, Partial<Record<StructureKind, number>>> = {
@@ -18,7 +18,14 @@ const MIX: Record<StripStyleId, Partial<Record<StructureKind, number>>> = {
   construction: { girder: 6, arch: 1, overhang: 1, floating: 1, spire: 1 },
   cavern: { overhang: 3, spire: 2, floating: 2, arch: 1, girder: 1 },
   lagoon: { arch: 2, overhang: 2, floating: 1, girder: 1, spire: 1 },
+  stacks: { arch: 1, girder: 2 },
+  islands: { overhang: 2, floating: 2, arch: 1, spire: 1, girder: 1 },
+  grotto: {},
+  twin_forts: {},
 };
+
+const isShape = (style: StripStyleId): style is ShapeStyleId =>
+  style === 'stacks' || style === 'islands' || style === 'grotto' || style === 'twin_forts';
 
 export function resolveStripStyle(choice: StripStyleChoice | undefined, seed: string): StripStyleId {
   if (choice && choice !== 'random') return choice;
@@ -47,6 +54,7 @@ const lagoonSea = (W: number): [number, number] => [Math.round(W * 0.3), Math.ro
 /** The terrain alone (land, caves, biome materials) as an x–y plane `[y * W + x]`, plus the land top per column. */
 export function drawStripTerrain(W: number, H: number, opts: StripOptions): { plane: Uint8Array; top: Int16Array } {
   const { style, biome, waterLevel: water } = opts;
+  if (isShape(style)) return colourShape(style, W, H, opts);
   const noise = createNoise2D(createRng(`${opts.seed}:strip:${style}:${biome}`));
   const n = (x: number, f: number, lane: number) => noise(x * f, lane + 0.5); // 1D noise lanes
 
@@ -111,13 +119,73 @@ export function drawStripTerrain(W: number, H: number, opts: StripOptions): { pl
   return { plane, top };
 }
 
+/** A picture style with the biome's materials on its natural ground. Up high it looks as it does lower down, not bare. */
+function colourShape(style: ShapeStyleId, W: number, H: number, opts: StripOptions): { plane: Uint8Array; top: Int16Array } {
+  const { biome, waterLevel: water, seed } = opts;
+  const plane = drawShape(style, W, H, water, seed);
+  const noise = createNoise2D(createRng(`${seed}:strip:${style}:${biome}`));
+  const top = new Int16Array(W);
+  for (let x = 0; x < W; x++) {
+    const pocket = noise(x * 0.12 + 31.7, -19.3);
+    let runTop = -1; // of the solid run being coloured, or -1 in air
+    for (let y = H - 1; y >= 0; y--) {
+      const i = y * W + x;
+      if (plane[i] === VoxelMaterial.AIR) {
+        runTop = -1;
+        continue;
+      }
+      if (runTop < 0) runTop = y === H - 1 ? H + 10 : y; // a roof has no turf
+      if (y < H - 1) top[x] = Math.max(top[x], runTop < H ? runTop : 0);
+      if (plane[i] !== GROUND) {
+        runTop = H + 10; // bare rock under anything built
+        continue;
+      }
+      const low = Math.max(0, Math.min(y, runTop) - Math.floor(water) - 12);
+      plane[i] = y === 0 ? VoxelMaterial.BEDROCK : pickVoxelMaterial(biome, y - low + 1, runTop - low + 1, 0, pocket, water);
+    }
+  }
+  if (style === 'twin_forts') {
+    for (let y = 0; y < H; y++) for (let x = 0; x < W >> 1; x++) plane[y * W + W - 1 - x] = plane[y * W + x];
+    for (let x = 0; x < W >> 1; x++) top[W - 1 - x] = top[x];
+  }
+  return { plane, top };
+}
+
+/** Carries an inside map's roof, whose top row is the highest solid one, up to the top of a taller board. */
+export function closeRoof(grid: VoxelGrid): void {
+  const layer = grid.sizeX * grid.sizeZ;
+  const data = grid.rawData();
+  let y = grid.sizeY - 1;
+  while (y > 0 && data[y * layer] === VoxelMaterial.AIR) y--;
+  for (let up = y + 1; up < grid.sizeY; up++) data.copyWithin(up * layer, y * layer, (y + 1) * layer);
+  grid.markAllDirty();
+}
+
+/** Bedrock along the top row and down both ends: what keeps an inside map closed, as nothing breaks it. */
+export function sealShell(grid: VoxelGrid): void {
+  const { sizeX: W, sizeY: H, sizeZ: D } = grid;
+  const data = grid.rawData();
+  data.fill(VoxelMaterial.BEDROCK, (H - 1) * D * W);
+  for (let row = 0; row < H * D; row++) data[row * W] = data[row * W + W - 1] = VoxelMaterial.BEDROCK;
+  grid.markAllDirty();
+}
+
+/** Columns too near a cliff in a picture style for a structure to stand on. */
+function cliffs(top: Int16Array): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  for (let x = 1; x < top.length; x++) if (Math.abs(top[x] - top[x - 1]) > 2) out.push([x - 1, x]);
+  return out;
+}
+
 /** Fills a Side View strip: a land profile over the sea, caves, biome materials, then structures (and rope anchors if asked). */
 export function generateStrip(grid: VoxelGrid, opts: StripOptions): { structures: PlacedStructure[] } {
   if (!grid.strip) throw new Error('generateStrip needs a strip grid');
   const { sea = 'normal', seed } = opts;
   if (sea !== 'normal') {
-    return withDeepSea(grid, opts.waterLevel, sea === 'random' ? seed : null, (shallow, waterLevel) =>
+    const result = withDeepSea(grid, opts.waterLevel, sea === 'random' ? seed : null, (shallow, waterLevel) =>
       generateStrip(shallow, { ...opts, sea: 'normal', waterLevel }));
+    if (opts.style === 'grotto') closeRoof(grid);
+    return result;
   }
   const { sizeX: W, sizeY: H, sizeZ: D } = grid;
   const { style, waterLevel: water } = opts;
@@ -133,7 +201,7 @@ export function generateStrip(grid: VoxelGrid, opts: StripOptions): { structures
   let structures: PlacedStructure[] = [];
   // ponytail: whole-set retries, because placeStructures' 15% near-ground cap fits one of each kind plus
   // 4 girders in only ~40% of draws on a small construction strip. A placement-side guarantee would replace this.
-  for (let attempt = 0; attempt < 24 && !complete(structures); attempt++) {
+  for (let attempt = 0; attempt === 0 || (attempt < 24 && !complete(structures)); attempt++) {
     for (let y = 0; y < H; y++) {
       const row = plane.subarray(y * W, (y + 1) * W);
       for (let z = 0; z < D; z++) data.set(row, (y * D + z) * W);
@@ -145,6 +213,7 @@ export function generateStrip(grid: VoxelGrid, opts: StripOptions): { structures
         [0, STRIP_SEA_MARGIN - 1],
         [W - STRIP_SEA_MARGIN, W - 1],
         ...(style === 'lagoon' ? [lagoonSea(W)] : []),
+        ...(isShape(style) ? cliffs(top) : []),
       ],
     });
   }

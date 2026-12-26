@@ -111,7 +111,7 @@ const PATTERNS: Record<number, (x: number, y: number) => number> = {
   },
   [VoxelMaterial.ROCK]: (x, y) => {
     const v = blotch(x, y, 4, 5);
-    return (Math.abs(v - 0.5) < 0.035 ? 0.76 : 0.84 + Math.round(v * 4) * 0.08) + grain(x, y, 6) * 0.06;
+    return (Math.abs(v - 0.5) < 0.025 ? 0.87 : 0.92 + Math.round(v * 4) * 0.035) + grain(x, y, 6) * 0.09;
   },
   [VoxelMaterial.SAND]: (x, y) =>
     0.95 + grain(x, y, 7) * 0.08 + ((y + Math.round(Math.sin((x / N) * Math.PI * 2) * 1.4) + N) % 8 === 0 ? -0.06 : 0),

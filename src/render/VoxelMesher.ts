@@ -202,6 +202,9 @@ export class VoxelMesher {
   readonly tileTexture: THREE.DataArrayTexture;
   private readonly material: THREE.MeshLambertMaterial;
   private readonly chunkMeshes = new Map<number, THREE.Mesh>();
+  /** The land last meshed, and a count that goes up whenever it is meshed again. */
+  grid: VoxelGrid | null = null;
+  revision = 0;
   private lastChunksX = -1;
   private lastChunksZ = -1;
 
@@ -266,6 +269,8 @@ export class VoxelMesher {
     }
 
     const dirty = grid.drainDirtyChunks();
+    if (dirty.length > 0 || grid !== this.grid) this.revision++;
+    this.grid = grid;
     for (const { cx, cz } of dirty) {
       this.rebuildChunk(grid, cx, cz);
     }

@@ -27,8 +27,7 @@ describe.runIf(process.arch === 'arm64')('recorded CPU matches', () => {
     ['forts-plain', { ...base, seed: 'rec-35', gameMode: 'forts', mapSize: 'medium', fortTemplate: 'twin_citadels', superWeapons: 'off' }, 'MATCH_OVER'],
     // The CPU never puts diving gear on, so this covers the deep board and drowning in it, not swimming.
     ['classic-deep', { ...base, seed: 'rec-10', gameMode: 'classic', fogOfWar: false, superWeapons: 'off', sea: 'deep' }, 'MATCH_OVER'],
-    // Still being played when the recording stops.
-    ['gun-game', { ...base, seed: 'rec-5', gameMode: 'classic', gunGame: true }, 'ACTING'],
+    ['gun-game', { ...base, seed: 'rec-5', gameMode: 'classic', gunGame: true }, 'MATCH_OVER'],
   ])('%s match replays exactly', (_key, cfg, phase) => {
     const r = recordCpuMatch(cfg as unknown as MatchConfig);
     expect(r.phase).toBe(phase);

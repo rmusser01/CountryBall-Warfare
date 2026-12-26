@@ -1,19 +1,19 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`recorded CPU matches > classic match replays exactly 1`] = `"1a32d4951fb74cd8517e73e77e1b30a72fb5c7b11a0e089777d2b13fde1fb3d6"`;
+exports[`recorded CPU matches > classic match replays exactly 1`] = `"26f3276f5e0598437fb210e0ed95ddfe7d0effb01d50e23180509a7043272058"`;
 
-exports[`recorded CPU matches > classic-deep match replays exactly 1`] = `"48fa314bec7d46d7448d382e4c4a31f59231cb00815d76803c634795bf2eac99"`;
+exports[`recorded CPU matches > classic-deep match replays exactly 1`] = `"98289a4ae47c66f4d4a7241f728a11e0a46da447d3f050d8564d9ebb5d469ad1"`;
 
-exports[`recorded CPU matches > classic-plain match replays exactly 1`] = `"1931780f025940c2cbd5746fc186304f448276b557d7b109db2602ca33371846"`;
+exports[`recorded CPU matches > classic-plain match replays exactly 1`] = `"db4fa4cca69d195e868bc7612856a2c821fa3debcf6229c4adbc5944b884b5d1"`;
 
-exports[`recorded CPU matches > fog match replays exactly 1`] = `"dab8da519bf457a3334dd55e30ea5bf58931713870c32069dd6dfe1c3bb454c4"`;
+exports[`recorded CPU matches > fog match replays exactly 1`] = `"fb2790435278f4ab9a50e57df8bc8129492283c9b0191d7d80f3782266032d26"`;
 
-exports[`recorded CPU matches > forts match replays exactly 1`] = `"5e09768215950a39068957bdec028df0dcf33330380c526dda0c17adf36f0fea"`;
+exports[`recorded CPU matches > forts match replays exactly 1`] = `"4b8d2e305a26b1fb92f661a229b010d21f4948cd97fb00eceed8319f650c8111"`;
 
-exports[`recorded CPU matches > forts-plain match replays exactly 1`] = `"fbcf63221c9927b9c38145bb1176cc469b3246b3032a2742583cfd916ee6cc5e"`;
+exports[`recorded CPU matches > forts-plain match replays exactly 1`] = `"35a8e5115d92407b725361619e9f0165cbfe8e512e70fad74ba1ef6e51188548"`;
 
-exports[`recorded CPU matches > gun-game match replays exactly 1`] = `"436e28002607ea9b0149d0b6d52f658e5f783e41987f515075f0be776f48ef45"`;
+exports[`recorded CPU matches > gun-game match replays exactly 1`] = `"4ad900133d6997d9d6c283115f1d17dda4de95e312ff1654586a5fc2bfcf287a"`;
 
-exports[`recorded CPU matches > side match replays exactly 1`] = `"0c336661d06a761a000c869472b91fc42bb03f61fbcbed5333cf217d30685d8e"`;
+exports[`recorded CPU matches > side match replays exactly 1`] = `"7df24820081de1cff03b9f62fe32012eb31ea34c61797e107d69c0c8a75b4e98"`;
 
-exports[`recorded CPU matches > side-plain match replays exactly 1`] = `"b65e510faab0290ef2a3c376b7972daed563e52656e601edc906dc80a0ffedff"`;
+exports[`recorded CPU matches > side-plain match replays exactly 1`] = `"cfb1565404b0fdd2aaccf0b68c0c514fee451457fea5b874cb675596237169bd"`;

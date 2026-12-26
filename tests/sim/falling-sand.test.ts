@@ -146,6 +146,33 @@ for (const strip of [false, true]) {
       expect(drop(2, 5)).toEqual([]);
     });
 
+    it('an avalanche hurts too: sliding down counts as falling', () => {
+      const grid = ground(strip);
+      const z = strip ? grid.planeZ : 20;
+      // a steep bank of sand behind a board, right beside the ball
+      fill(grid, [22, 39], [10, 24], [0, 39], M.SAND);
+      fill(grid, [21, 21], [10, 24], [0, 39], M.WOOD);
+      const unit = ball(19.5, 10, z);
+      const sand = new FallingSand(grid);
+      fill(grid, [21, 21], [10, 24], [0, 39], M.AIR);
+      const { hurt } = rest(sand, [unit]);
+      expect(hurt).toHaveLength(1);
+      expect(hurt[0][1]).toBeGreaterThan(3);
+    });
+
+    it('a slide that would run on and on stops after 3 seconds, and leaves nothing hanging', () => {
+      const grid = new VoxelGrid(80, 128, strip ? 8 : 4, { strip });
+      // a bank two blocks up for each block along: far too steep, but nothing has touched it yet
+      for (let x = 0; x < 80; x++) fill(grid, [x, x], [0, Math.min(120, 2 * x)], [0, 3], M.SAND);
+      const sand = new FallingSand(grid);
+      grid.set(4, 7, 0, M.AIR);
+      grid.set(4, 8, 0, M.AIR);
+      const { seconds } = rest(sand);
+      expect(seconds).toBeGreaterThan(3);
+      expect(seconds).toBeLessThan(6);
+      for (let x = 0; x < 80; x++) for (let y = 1; y < 128; y++) if (grid.isSolid(x, y, 0)) expect(grid.isSolid(x, y - 1, 0)).toBe(true);
+    });
+
     it('falls on when the ball under it leaves', () => {
       const grid = ground(strip);
       const z = strip ? grid.planeZ : 20;

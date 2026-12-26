@@ -37,7 +37,7 @@ import { CountryballMesh } from './render/CountryballMesh';
 import { createCountryPreview } from './render/CountryPreview';
 import { DioramaScene } from './render/DioramaScene';
 import { EditorRenderer } from './render/EditorRenderer';
-import { EffectsRenderer, ropeRingHold } from './render/EffectsRenderer';
+import { EffectsRenderer, FIREWORK_DELAYS, ropeRingHold } from './render/EffectsRenderer';
 import { getFlagPalette } from './render/FlagCanvas';
 import { FortRenderer } from './render/FortRenderer';
 import { DEATH_EYES_SECONDS, GraveField, type GraveLook } from './render/GraveField';
@@ -2110,24 +2110,32 @@ function bootstrap(): void {
 
   const updateDeathsAndGraves = (view: MatchView, dt: number): void => {
     const viewer = view.getViewerTeamIndex();
+    let fireworks = false;
     for (const [unitId, anim] of deathAnims) {
       anim.t += dt;
-      if (anim.poofed || anim.t < DEATH_EYES_SECONDS) continue;
+      // A ball off the map is gone at once, so its fireworks don't wait for the X eyes
+      if (anim.poofed || (!anim.drowned && anim.t < DEATH_EYES_SECONDS)) continue;
       anim.poofed = true;
-      if (anim.drowned) {
-        effects.spawnGhostVfx(surfacePos(anim.pos, view.waterLevel));
-        continue;
-      }
       const unit = view.units.find((u) => u.id === unitId);
       const palette = unit ? getFlagPalette(unit.nationId) : [];
       const teamColor = (unit && view.teams[unit.teamIndex]?.color) || '#ffffff';
-      effects.spawnDeathPoofVfx(anim.pos, palette.length > 0 ? palette : [teamColor, '#ffffff']);
+      const colors = palette.length > 0 ? palette : [teamColor, '#ffffff'];
+      if (anim.drowned) {
+        const pos = surfacePos(anim.pos, view.waterLevel);
+        effects.spawnFireworksVfx(pos, colors);
+        effects.spawnGhostVfx(pos);
+        fireworks = true;
+        continue;
+      }
+      effects.spawnDeathPoofVfx(anim.pos, colors);
       sound.playDeathPoof();
       const look = unit && graveLook(view.config.teams[unit.teamIndex], unit.nationId);
       if (!graveField.add(unitId, anim.pos, view.grid, view.waterLevel, true, look, anim.viewer)) {
         effects.spawnGhostVfx(surfacePos(anim.pos, view.waterLevel));
       }
     }
+
+    if (fireworks) sound.playFireworks(FIREWORK_DELAYS); // once, however many balls the sea took this frame
 
     // Deaths the viewer never saw (e.g. in fog) get a quiet grave once their spot is visible
     for (const unit of view.units) {

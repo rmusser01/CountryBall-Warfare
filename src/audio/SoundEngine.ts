@@ -125,6 +125,47 @@ export class SoundEngine {
     noise.stop(now + 0.27);
   }
 
+  /** One bang with a crackling tail per burst, each `delay` seconds from now. */
+  playFireworks(delays: readonly number[]): void {
+    if (this.disposed || this.muted || !this.ensureContext()) return;
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    for (const delay of delays) {
+      const start = this.ctx.currentTime + delay;
+      const pitch = this.jitterPitch();
+
+      const thump = this.ctx.createOscillator();
+      const thumpGain = this.ctx.createGain();
+      thump.type = 'sine';
+      thump.frequency.setValueAtTime(170 * pitch, start);
+      thump.frequency.exponentialRampToValueAtTime(45 * pitch, start + 0.2);
+      thumpGain.gain.setValueAtTime(0.35, start);
+      thumpGain.gain.exponentialRampToValueAtTime(0.001, start + 0.25);
+      thump.connect(thumpGain);
+      thumpGain.connect(this.masterGain);
+      thump.start(start);
+      thump.stop(start + 0.27);
+
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = this.noiseBuffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'highpass';
+      filter.frequency.setValueAtTime(900 * pitch, start);
+      filter.frequency.exponentialRampToValueAtTime(3500 * pitch, start + 0.3);
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.3, start);
+      gain.gain.exponentialRampToValueAtTime(0.02, start + 0.14);
+      for (let t = 0.2; t < 0.6; t += 0.04 + Math.random() * 0.05) {
+        gain.gain.setValueAtTime(0.12 * (1 - t), start + t);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + t + 0.03);
+      }
+      noise.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain);
+      noise.start(start);
+      noise.stop(start + 0.7);
+    }
+  }
+
   /** Low sine drop (110 -> 60 Hz over 0.15 s) when a headstone lands. */
   playGraveThud(): void {
     if (this.disposed || this.muted || !this.ensureContext()) return;

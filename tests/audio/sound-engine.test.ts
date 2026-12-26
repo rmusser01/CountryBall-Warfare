@@ -502,6 +502,22 @@ describe('SoundEngine', () => {
     headless.dispose();
   });
 
+  it('fireworks play one bang per burst, on time, and stay quiet when muted', () => {
+    const { MockAudioContext, state } = createMockAudioContextClass();
+    (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
+    const sound = new SoundEngine();
+    sound.unlock();
+    sound.playFireworks([0, 0.35]);
+    expect(state.bufferSources).toHaveLength(2);
+    const starts = state.bufferSources.map((s) => s.start.mock.calls[0][0] as number);
+    expect(starts[1] - starts[0]).toBeCloseTo(0.35, 5);
+
+    sound.setMuted(true);
+    sound.playFireworks([0]);
+    expect(state.bufferSources).toHaveLength(2);
+    sound.dispose();
+  });
+
   it('synthesizes BRIDGE_PLACED, CHUTE_DEPLOYED, BUFF_ACTIVATED (3 kinds), and UNIT_THAWED cleanly', () => {
     const { MockAudioContext, state } = createMockAudioContextClass();
     (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;

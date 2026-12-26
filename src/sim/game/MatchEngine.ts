@@ -2,7 +2,7 @@ import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../core/Types';
 import { UNLIMITED } from './Rules';
 import { recomputeFortSlotNeighbors, validateCustomFortSlots } from '../voxel/FortSlotGraph';
 import { addPendingDamage, effectiveHp } from '../physics/Damage';
-import { applyKnockback, isSlippery, MOVE_SPEED } from '../physics/PhysicsStepper';
+import { isSlippery } from '../physics/PhysicsStepper';
 import { climbOut, FallingSand } from '../physics/FallingSand';
 import { resolveCountryMap } from '../voxel/CountryShapes';
 import {
@@ -21,13 +21,11 @@ import { CritterSystem, type CritterStepCallbacks } from './CritterSystem';
 import { DisasterSystem, type DisasterCallbacks } from './DisasterSystem';
 import { DEFAULT_FOG_VISION_RADIUS, FogOfWar } from './FogOfWar';
 import { FortSystem } from './FortSystem';
-import { bounceSpeed, landsOn, nextBounce, POGO_STEER_RATE, STOMP_LIFT, stompDamage } from './Pogo';
-import { climbLeap, held, type Leap } from './Leap';
+import { type Leap } from './Leap';
 import { HazardSystem, type HazardStepCallbacks } from './HazardSystem';
 import { scanRadar } from './Radar';
 import { isShoes, isSubmerged, shoeTurns } from '../physics/Shoes';
 import { ballNames, pickQuip, resolveNation } from './Roster';
-import { attachRope, findRopeHold, ledgeAbove, stepRope } from '../physics/RopePhysics';
 import { snapYawToPlane, STRIP_SEA_MARGIN } from '../voxel/StripPlane';
 import {
   AIM_PITCH_MAX,
@@ -75,7 +73,7 @@ import {
   type WeaponId,
   fullHp,
 } from './Types';
-import { createFortsTeamAmmo, createInitialTeamAmmo, SKY_WEAPONS, WEAPON_ORDER, RETREAT_TIMING, ROPE_LATCHES, ROPE_REST_SECONDS, UNDERWATER_WEAPONS, WEAPONS } from './Weapons';
+import { createFortsTeamAmmo, createInitialTeamAmmo, SKY_WEAPONS, WEAPON_ORDER, RETREAT_TIMING, ROPE_LATCHES, UNDERWATER_WEAPONS, WEAPONS } from './Weapons';
 import {
   applyDirectDamage,
   processFortDamageResult,
@@ -84,7 +82,6 @@ import {
   triggerExplosion,
 } from './engine/Blasts';
 import {
-  LOW_GRAVITY_SCALE,
   applyUnitLookAndHeading,
   drownUnit,
   keysTurnAim,
@@ -120,9 +117,21 @@ import {
   validateTeleportTarget,
 } from './engine/Strikes';
 import { BLOWTORCH_CARVE_STEP, BLOWTORCH_DURATION, DRILL_CARVE_STEP, DRILL_DURATION, stepBlowtorch, stepDrill } from './engine/DigTools';
+import {
+  JETPACK_MAX_FUEL,
+  bouncePogo,
+  deployParachute,
+  endRope,
+  fireRope,
+  stepCritterControl,
+  stepJetpack,
+  stepParachute,
+  stepPogo,
+  stepRopeTool,
+} from './engine/MoveTools';
 import { dropDynamite, dropMine, performBattleAxe, performPoke, performUppercut, swingBat } from './engine/Melee';
 import { SMG_SHOT_COUNT, fireShotgun, fireSniper, stepSmg } from './engine/Guns';
-import { clamp, wrapAngle, scale3, normalize3, getAimDirection, distance3 } from '../core/math';
+import { clamp, wrapAngle, getAimDirection, distance3 } from '../core/math';
 export { getAimDirection };
 export { SMG_RECOIL_PITCH } from './engine/Guns';
 export { AIM_ORIGIN_HEIGHT, DEFAULT_SAFETY_FUSE, HOMING_CLIMB_SECONDS, MUZZLE_OFFSET } from './engine/Projectiles';
@@ -139,14 +148,6 @@ const RESOLVING_SAFETY_TIMEOUT = 15.0;
 const SUDDEN_DEATH_WATER_STEP = 2.5;
 const MAX_WIND_STRENGTH = 10.0;
 
-const JETPACK_MAX_FUEL = 4.5;
-const JETPACK_THRUST_ACCEL = 48; // offsets GRAVITY=32 for crisp +16 upward climb
-const JETPACK_MAX_UP_SPEED = 11.5;
-const JETPACK_STEER_SPEED = 11.5;
-
-const PARACHUTE_MAX_FALL_SPEED = 2.5;
-const PARACHUTE_STEER_SPEED = 5.5;
-const PARACHUTE_WIND_FACTOR = 0.45;
 const PARACHUTE_AUTO_DEPLOY_VY = -2.5;
 
 /**
@@ -219,8 +220,8 @@ export class MatchEngine implements MatchView {
   readonly rng: () => number; // engine/*
   readonly events: SimEvent[] = []; // engine/*
   readonly hazards = new HazardSystem(); // engine/*
-  private readonly critters = new CritterSystem();
-  private readonly critterCallbacks: CritterStepCallbacks = {
+  readonly critters = new CritterSystem(); // engine/*
+  readonly critterCallbacks: CritterStepCallbacks = { // engine/*
     onExplode: (critter) => {
       triggerExplosion(
         this,
@@ -316,10 +317,10 @@ export class MatchEngine implements MatchView {
   private readonly sand: FallingSand;
   private nextEntitySeq = 1;
   prevFireHeld = false; // engine/*
-  private chargeSuppressed = false;
+  chargeSuppressed = false; // engine/*
   private prevJump = false;
   /** Set on letting go of the rope: that Space press doesn't also hop or flip. */
-  private jumpSuppressed = false;
+  jumpSuppressed = false; // engine/*
   /** Seconds a jump pressed in the air still counts: landing within them hops. */
   earlyJump = 0; // engine/*
   earlyLong = false; // engine/*
@@ -1186,7 +1187,7 @@ export class MatchEngine implements MatchView {
    * The turn ends without an attack: no retreat and no turret shot. A ball still in the air lands first, sand comes to rest,
    * and one sliding on ice or oil stops first, so a fall counts in this turn.
    */
-  private endTurnIdle(active: UnitState | null): void {
+  endTurnIdle(active: UnitState | null): void { // engine/*
     this.retreatTaken = true;
     this.turnSkippedThisTurn = true;
     const moving = active?.alive && !active.settled && (!active.grounded || isSlippery(this.grid, active.pos, active.shoes));
@@ -1400,7 +1401,7 @@ export class MatchEngine implements MatchView {
     }
     this.cancelCharge();
     const active = this.getActiveUnit();
-    if (active) this.endRope(active);
+    if (active) endRope(this, active);
     this.activeTool = null;
     this.shotgunPendingSecondShot = false;
     this.endTurnIdle(active);
@@ -1443,21 +1444,8 @@ export class MatchEngine implements MatchView {
   releaseRope(): boolean {
     const active = this.getActiveUnit();
     if (!active || this.activeTool?.kind !== 'rope') return false;
-    this.endRope(active);
+    endRope(this, active);
     return true;
-  }
-
-  /** The one way off the rope. Call it before entering another phase, which drops the tool without it. */
-  private endRope(active: UnitState): void {
-    const tool = this.activeTool;
-    if (tool?.kind !== 'rope') return;
-    // A ball skimming the ground would otherwise be treated as walking and lose its speed.
-    if (!tool.standing) active.grounded = false;
-    this.activeTool = null;
-    this.leap = null;
-    this.ropeFlight = true;
-    this.jumpSuppressed = true;
-    this.chargeSuppressed = true;
   }
 
   detachJetpack(): boolean {
@@ -1810,7 +1798,7 @@ export class MatchEngine implements MatchView {
   private stepActing(input: PlayerInput, dt: number): void {
     const active = this.getActiveUnit();
     if (!active || !active.alive) {
-      if (active) this.endRope(active);
+      if (active) endRope(this, active);
       this.activeTool = null;
       if (this.critters.hasActiveCritters()) {
         this.enterResolving();
@@ -1831,13 +1819,13 @@ export class MatchEngine implements MatchView {
     const spacePressed = (input.jump || Boolean(input.backflip)) && !this.prevJump;
     if (this.activeTool?.kind === 'rope' && (spacePressed || (input.fireHeld && !this.prevFireHeld))) {
       // Let go, and fly on in this same tick without the press doing anything else.
-      this.endRope(active);
+      endRope(this, active);
       input = { ...input, jump: false, backflip: false, fireHeld: false };
     }
 
     if (this.activeTool !== null && this.isActiveUnderWater()) {
       const { kind } = this.activeTool;
-      this.endRope(active);
+      endRope(this, active);
       this.detachJetpack();
       this.detachParachute();
       if (kind === 'blowtorch' || kind === 'drill') {
@@ -1909,34 +1897,12 @@ export class MatchEngine implements MatchView {
       team &&
       team.ammo.parachute > 0
     ) {
-      this.deployParachute(active, team);
+      deployParachute(this, active, team);
       return;
     }
 
     // Weapon charging & firing
     this.handleActingWeaponInput(active, input, dt);
-  }
-
-  private deployParachute(active: UnitState, team: TeamState): void {
-    if (Number.isFinite(team.ammo.parachute)) {
-      team.ammo.parachute--;
-    }
-    this.parachuteArmed = false;
-    this.activeTool = { kind: 'parachute' };
-    active.vel.y = Math.max(active.vel.y, -PARACHUTE_MAX_FALL_SPEED);
-    active.fallStartY = active.pos.y;
-    this.unitCommitted = true;
-    this.events.push({
-      type: 'WEAPON_FIRED',
-      unitId: active.id,
-      weaponId: 'parachute',
-      pos: { ...active.pos },
-    });
-    this.events.push({
-      type: 'CHUTE_DEPLOYED',
-      unitId: active.id,
-      pos: { ...active.pos },
-    });
   }
 
   private putOnShoes(active: UnitState, team: TeamState, kind: ShoeId): void {
@@ -2103,10 +2069,10 @@ export class MatchEngine implements MatchView {
         this.pogoUsedThisTurn = true;
         this.activeTool = { kind: 'pogo', bounce: 0, topY: active.pos.y };
         this.events.push({ type: 'WEAPON_FIRED', unitId: active.id, weaponId: 'pogo', pos: { ...active.pos } });
-        if (active.grounded) this.bouncePogo(active, this.activeTool, 0);
+        if (active.grounded) bouncePogo(this, active, this.activeTool, 0);
         break;
       case 'rope':
-        this.fireRope(active);
+        fireRope(this, active);
         break;
       case 'teleport':
         // Fired explicitly via executeTeleport(hitPoint, hitNormal)
@@ -2117,7 +2083,7 @@ export class MatchEngine implements MatchView {
       case 'parachute':
         if (this.parachuteUsedThisTurn || team.ammo.parachute <= 0) break;
         if (!active.grounded) {
-          this.deployParachute(active, team);
+          deployParachute(this, active, team);
         } else {
           this.parachuteArmed = !this.parachuteArmed;
         }
@@ -2361,399 +2327,23 @@ export class MatchEngine implements MatchView {
         stepDrill(this, active, tool, input, dt);
         break;
       case 'jetpack':
-        this.stepJetpack(active, tool, input, dt);
+        stepJetpack(this, active, tool, input, dt);
         break;
       case 'smg':
         stepSmg(this, active, tool, input, dt);
         break;
       case 'critter_control':
-        this.stepCritterControl(active, tool, input, dt);
+        stepCritterControl(this, active, tool, input, dt);
         break;
       case 'parachute':
-        this.stepParachute(active, input, dt);
+        stepParachute(this, active, input, dt);
         break;
       case 'pogo':
-        this.stepPogo(active, tool, input, dt);
+        stepPogo(this, active, tool, input, dt);
         break;
       case 'rope':
-        this.stepRopeTool(active, tool, input, dt);
+        stepRopeTool(this, active, tool, input, dt);
         break;
-    }
-  }
-
-  private stepParachute(active: UnitState, input: PlayerInput, dt: number): void {
-    applyUnitLookAndHeading(this, active, input, dt, false);
-
-    const moveMag = Math.hypot(input.moveX, input.moveZ);
-    const moveDirX = moveMag > 0.01 ? input.moveX / moveMag : 0;
-    const moveDirZ = moveMag > 0.01 ? input.moveZ / moveMag : 0;
-    const targetVx = moveDirX * PARACHUTE_STEER_SPEED + this.wind.x * PARACHUTE_WIND_FACTOR;
-    const targetVz = moveDirZ * PARACHUTE_STEER_SPEED + this.wind.z * PARACHUTE_WIND_FACTOR;
-    const blend = Math.min(1, 8 * dt);
-    active.vel.x += (targetVx - active.vel.x) * blend;
-    active.vel.z += (targetVz - active.vel.z) * blend;
-    active.settled = false;
-    active.sleepTimer = 0;
-
-    if (active.vel.y < -PARACHUTE_MAX_FALL_SPEED) {
-      active.vel.y = -PARACHUTE_MAX_FALL_SPEED;
-    }
-    active.fallStartY = active.pos.y;
-
-    const activeHpBefore = effectiveHp(active);
-    const unitStep = stepAllUnits(this, { x: 0, z: 0 }, false, dt);
-
-    if (active.alive) {
-      if (active.vel.y < -PARACHUTE_MAX_FALL_SPEED) {
-        active.vel.y = -PARACHUTE_MAX_FALL_SPEED;
-      }
-      active.fallStartY = active.pos.y;
-    }
-
-    stepCrates(this, dt);
-    checkCratePickups(this);
-    const mineTriggered = stepMines(this, dt, true);
-
-    const activeDamaged = unitStep.activeDamaged || effectiveHp(active) < activeHpBefore || !active.alive;
-    if (activeDamaged) {
-      this.activeTool = null;
-      this.parachuteUsedThisTurn = true;
-      this.activeUnitDamagedThisTurn = true;
-      this.enterResolving();
-      return;
-    }
-
-    if (mineTriggered) {
-      this.activeTool = null;
-      this.parachuteUsedThisTurn = true;
-      this.enterRetreat(MINE_FUSE_TIME);
-      return;
-    }
-
-    if (active.grounded) {
-      this.activeTool = null;
-      this.parachuteUsedThisTurn = true;
-      active.fallStartY = active.pos.y;
-      if (input.fireHeld) {
-        this.chargeSuppressed = true;
-      }
-      const team = this.teams[this.activeTeamIndex];
-      if (team) {
-        this.selectPostFreeActionWeapon(team);
-      }
-      return;
-    }
-
-    if (this.turnTimer <= 0) {
-      this.activeTool = null;
-      this.parachuteUsedThisTurn = true;
-      this.endTurnIdle(active);
-    }
-  }
-
-  private stepCritterControl(
-    active: UnitState,
-    tool: Extract<ActiveToolState, { kind: 'critter_control' }>,
-    input: PlayerInput,
-    dt: number,
-  ): void {
-    const activeHpBefore = effectiveHp(active);
-    const unitStep = stepAllUnits(this, { x: 0, z: 0 }, false, dt);
-    stepCrates(this, dt);
-    checkCratePickups(this);
-    stepMines(this, dt, true);
-    this.stepHazards(dt);
-
-    const activeDamagedBeforeControl =
-      unitStep.activeDamaged || effectiveHp(active) < activeHpBefore || !active.alive;
-    if (activeDamagedBeforeControl) {
-      this.activeTool = null;
-      this.activeUnitDamagedThisTurn = true;
-      this.enterResolving();
-      return;
-    }
-
-    const firePressed = input.fireHeld && !this.prevFireHeld;
-    this.critters.applyControlInput(
-      tool.critterId,
-      this.grid.strip ? 0 : input.aimDeltaYaw,
-      input.aimDeltaPitch,
-      firePressed,
-      this.critterCallbacks,
-    );
-    this.stepCritters(dt);
-
-    const activeDamagedAfterControl = effectiveHp(active) < activeHpBefore || !active.alive;
-    if (activeDamagedAfterControl) {
-      this.activeUnitDamagedThisTurn = true;
-    }
-
-    if (this.critters.getCritterById(tool.critterId) === null || activeDamagedAfterControl) {
-      this.activeTool = null;
-      this.enterResolving();
-    }
-  }
-
-  private stepJetpack(
-    active: UnitState,
-    tool: Extract<ActiveToolState, { kind: 'jetpack' }>,
-    input: PlayerInput,
-    dt: number,
-  ): void {
-    applyUnitLookAndHeading(this, active, input, dt, keysTurnAim(this, active));
-
-    const thrusting = (input.fireHeld || input.jump) && tool.fuel > 0;
-    tool.thrusting = thrusting;
-
-    if (thrusting) {
-      tool.fuel = Math.max(0, tool.fuel - dt);
-      active.vel.y = Math.min(JETPACK_MAX_UP_SPEED, active.vel.y + JETPACK_THRUST_ACCEL * dt);
-      active.grounded = false;
-      active.settled = false;
-      active.sleepTimer = 0;
-    }
-
-    // Horizontal flight steering
-    const moveMag = Math.hypot(input.moveX, input.moveZ);
-    if (moveMag > 0.01) {
-      const targetVx = (input.moveX / moveMag) * JETPACK_STEER_SPEED;
-      const targetVz = (input.moveZ / moveMag) * JETPACK_STEER_SPEED;
-      const blend = Math.min(1, 10 * dt);
-      active.vel.x += (targetVx - active.vel.x) * blend;
-      active.vel.z += (targetVz - active.vel.z) * blend;
-      active.settled = false;
-      active.sleepTimer = 0;
-    } else if (!active.grounded) {
-      const airDamp = Math.exp(-2.5 * dt);
-      active.vel.x *= airDamp;
-      active.vel.z *= airDamp;
-    }
-
-    // Soft-landing protection whenever descending gently or climbing
-    if (active.vel.y >= -4) {
-      active.fallStartY = active.pos.y;
-    }
-
-    const activeHpBefore = effectiveHp(active);
-    const unitStep = stepAllUnits(this, { x: 0, z: 0 }, false, dt);
-
-    if (active.alive && active.vel.y >= -4) {
-      active.fallStartY = active.pos.y;
-    }
-
-    stepCrates(this, dt);
-    checkCratePickups(this);
-    const mineTriggered = stepMines(this, dt, true);
-
-    this.events.push({
-      type: 'TOOL_TICK',
-      tool: 'jetpack',
-      unitId: active.id,
-      pos: { ...active.pos },
-      dir: getAimDirection(active.aimYaw, active.aimPitch),
-      active: tool.thrusting,
-    });
-
-    const activeDamaged = unitStep.activeDamaged || effectiveHp(active) < activeHpBefore || !active.alive;
-    if (activeDamaged) {
-      this.activeUnitDamagedThisTurn = true;
-      this.activeTool = null;
-      this.enterResolving();
-      return;
-    }
-
-    if (mineTriggered) {
-      this.activeTool = null;
-      this.enterRetreat(MINE_FUSE_TIME);
-      return;
-    }
-
-    if (tool.fuel <= 0) {
-      this.detachJetpack();
-      if (input.fireHeld) {
-        this.chargeSuppressed = true;
-      }
-      return;
-    }
-
-    if (this.turnTimer <= 0) {
-      this.activeTool = null;
-      this.endTurnIdle(active);
-    }
-  }
-
-  private bouncePogo(
-    active: UnitState,
-    tool: Extract<ActiveToolState, { kind: 'pogo' }>,
-    bounce: number,
-  ): void {
-    tool.bounce = bounce;
-    tool.topY = active.pos.y;
-    active.vel.y = bounceSpeed(bounce);
-    active.grounded = false;
-    active.settled = false;
-    active.sleepTimer = 0;
-    active.fallStartY = active.pos.y;
-    this.events.push({ type: 'JUMP', pos: { ...active.pos }, pogo: bounce });
-  }
-
-  private stepPogo(
-    active: UnitState,
-    tool: Extract<ActiveToolState, { kind: 'pogo' }>,
-    input: PlayerInput,
-    dt: number,
-  ): void {
-    applyUnitLookAndHeading(this, active, input, dt, keysTurnAim(this, active));
-
-    const mag = Math.max(1e-6, Math.hypot(input.moveX, input.moveZ));
-    const speed = mag > 0.01 ? MOVE_SPEED : 0;
-    const blend = Math.min(1, POGO_STEER_RATE * dt);
-    active.vel.x += ((input.moveX / mag) * speed - active.vel.x) * blend;
-    active.vel.z += ((input.moveZ / mag) * speed - active.vel.z) * blend;
-
-    // The spring takes every landing, so a fall only counts once the ball is off the stick.
-    active.fallStartY = active.pos.y;
-    const hpBefore = effectiveHp(active);
-    const unitStep = stepAllUnits(this, { x: 0, z: 0 }, false, dt);
-    active.fallStartY = active.pos.y;
-    tool.topY = Math.max(tool.topY, active.pos.y);
-
-    stepCrates(this, dt);
-    checkCratePickups(this);
-    const mineTriggered = stepMines(this, dt, true);
-
-    if (unitStep.activeDamaged || effectiveHp(active) < hpBefore || !active.alive) {
-      this.activeUnitDamagedThisTurn = true;
-      this.activeTool = null;
-      this.enterResolving();
-      return;
-    }
-
-    const under = active.vel.y < 0 ? this.ballUnder(active) : null;
-    const stomped = under !== null && under.teamIndex !== active.teamIndex;
-    if (stomped) this.stomp(active, under, tool);
-    else if (active.grounded || under) this.bouncePogo(active, tool, nextBounce(tool.bounce, input.jump));
-
-    if (mineTriggered) {
-      this.activeTool = null;
-      this.enterRetreat(this.mineRetreatSeconds(stomped));
-    } else if (stomped) {
-      this.activeTool = null;
-      this.enterResolving();
-    } else if (this.turnTimer <= 0) {
-      this.activeTool = null;
-      this.endTurnIdle(active);
-    }
-  }
-
-  /** The nearest ball the falling active one has come down on, if any. */
-  private ballUnder(active: UnitState): UnitState | null {
-    let best: UnitState | null = null;
-    for (const u of this.units) {
-      if (!u.alive || u === active || !landsOn(active.pos, u.pos)) continue;
-      if (!best || distance3(active.pos, u.pos) < distance3(active.pos, best.pos)) best = u;
-    }
-    return best;
-  }
-
-  private stomp(active: UnitState, foe: UnitState, tool: Extract<ActiveToolState, { kind: 'pogo' }>): void {
-    const def = WEAPONS.pogo;
-    applyDirectDamage(this, foe, stompDamage(tool.topY - foe.pos.y, def.maxDamage), active.teamIndex, 'pogo');
-    // Away from the rider, or the way the rider faces when it came down dead centre.
-    let away = { x: foe.pos.x - active.pos.x, z: foe.pos.z - active.pos.z };
-    if (Math.hypot(away.x, away.z) < 0.05) away = { x: Math.sin(active.yaw), z: Math.cos(active.yaw) };
-    const flat = Math.hypot(away.x, away.z);
-    const dir = normalize3({ x: away.x / flat, y: STOMP_LIFT, z: away.z / flat });
-    if (!foe.frozen) applyKnockback(foe, scale3(dir, def.knockbackStrength));
-
-    this.bouncePogo(active, tool, 0);
-    this.stats.shotsFired++;
-    this.events.push({
-      type: 'MELEE_STRIKE',
-      kind: 'stomp',
-      unitId: active.id,
-      pos: { ...foe.pos },
-      dir,
-      hitUnitId: foe.id,
-    });
-    this.emitQuip(active, 'fire');
-  }
-
-  private fireRope(active: UnitState): void {
-    if (this.ropeLatchesLeft <= 0) return;
-    // The only event: anything at the anchor would give away a hidden ball's rope.
-    this.events.push({ type: 'WEAPON_FIRED', unitId: active.id, weaponId: 'rope', pos: { ...active.pos } });
-    const hold = findRopeHold(this.grid, active);
-    if (!hold) return;
-    this.ropeLatchesLeft--;
-    this.activeTool = {
-      kind: 'rope',
-      swung: false,
-      standing: active.grounded,
-      restTime: 0,
-      ...attachRope(hold, active),
-    };
-  }
-
-  private stepRopeTool(
-    active: UnitState,
-    tool: Extract<ActiveToolState, { kind: 'rope' }>,
-    input: PlayerInput,
-    dt: number,
-  ): void {
-    // Walking with the rope attached turns the ball as ever; swinging in 3D doesn't.
-    applyUnitLookAndHeading(this, active, input, dt, Boolean(this.grid.strip) || tool.standing);
-
-    const activeHpBefore = effectiveHp(active);
-    stepAllUnits(this, { x: 0, z: 0 }, false, dt, true);
-    const keys = { x: input.moveX, z: input.moveZ };
-    const gravityScale = this.lowGravityActive ? LOW_GRAVITY_SCALE : 1.0;
-    const { drowned, standing } = stepRope(
-      this.grid,
-      active,
-      tool,
-      keys,
-      input.reel ?? 0,
-      this.waterLevel,
-      dt,
-      gravityScale,
-    );
-    if (drowned) drownUnit(this, active);
-
-    stepCrates(this, dt);
-    checkCratePickups(this);
-    const mineTriggered = stepMines(this, dt, true);
-
-    if (!active.alive || effectiveHp(active) < activeHpBefore) {
-      this.activeUnitDamagedThisTurn = true;
-      this.endRope(active);
-      this.enterResolving();
-      return;
-    }
-
-    if (mineTriggered) {
-      this.endRope(active);
-      this.enterRetreat(this.mineRetreatSeconds(false));
-      return;
-    }
-
-    tool.standing = standing;
-    if (!standing) tool.swung = true;
-    const reel = input.reel ?? 0;
-    const ledge = reel > 0 ? ledgeAbove(this.grid, tool, active.pos) : null;
-    if (ledge) {
-      this.endRope(active);
-      active.grounded = false;
-      this.leap = climbLeap(active, ledge, gravityScale);
-      this.events.push({ type: 'JUMP', pos: { ...active.pos } });
-    }
-    const still = standing && !held(keys) && reel === 0 && Math.hypot(active.vel.x, active.vel.y, active.vel.z) < 0.5;
-    tool.restTime = tool.swung && still ? tool.restTime + dt : 0;
-    if (tool.restTime >= ROPE_REST_SECONDS) this.endRope(active);
-
-    if (this.turnTimer <= 0) {
-      this.endRope(active);
-      this.endTurnIdle(active);
     }
   }
 
@@ -2918,7 +2508,7 @@ export class MatchEngine implements MatchView {
       if (lost === 0) continue;
       recordDamageOutcome(this, unit, lost, this.activeTeamIndex, 'sand');
       if (unit !== active || !playing) continue;
-      this.endRope(unit);
+      endRope(this, unit);
       this.detachJetpack();
       this.shotgunPendingSecondShot = false;
       this.cancelCharge();
@@ -2944,7 +2534,7 @@ export class MatchEngine implements MatchView {
     );
   }
 
-  private stepCritters(dt: number): void {
+  stepCritters(dt: number): void { // engine/*
     if (!this.critters.hasActiveCritters()) return;
     this.critters.step(
       dt,
@@ -2956,7 +2546,7 @@ export class MatchEngine implements MatchView {
     );
   }
 
-  private stepHazards(dt: number): void {
+  stepHazards(dt: number): void { // engine/*
     if (this.hazards.fireEmbers.length === 0) return;
     this.hazards.step(dt, this.grid, this.units, this.mines, this.waterLevel, this.wind, this.hazardCallbacks());
   }

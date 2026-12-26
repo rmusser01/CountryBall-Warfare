@@ -29,7 +29,15 @@ import {
   MAX_CUSTOM_SPAWNS,
   serializeCustomMap,
 } from './CustomMapFormat';
-import { captureObject, flattenShape, flipObject, MAX_OBJECT_SPAN, turnObject, type EditorObject } from './EditorObject';
+import {
+  captureObject,
+  flattenShape,
+  flipObject,
+  MAX_OBJECT_SPAN,
+  turnObject,
+  type EditorObject,
+  type ObjectShape,
+} from './EditorObject';
 import { EditorHistory, HistoryApplyResult } from './EditorHistory';
 import {
   type FortValidationReport,
@@ -435,7 +443,7 @@ export class EditorSession {
     if (!inside(c.x, this.grid.sizeX - 2) || !inside(c.y, this.grid.sizeY - 3)) return null;
     if (this.grid.strip) return { min: { ...c, z: 0 }, max: { ...c, z: this.grid.sizeZ - 1 } };
     if (!inside(c.z, this.grid.sizeZ - 2)) return null;
-    if (this.capture) return { min: c, max: c };
+    if (this.capturingObject) return { min: c, max: c };
     return { min: c, max: { ...c, y: Math.min(this.grid.sizeY - 3, c.y + this.boxHeight - 1) } };
   }
 
@@ -451,7 +459,7 @@ export class EditorSession {
   startBox(hit: { point: Vec3; normal: Vec3 }): void {
     const a = this.boxCorner(hit);
     // A capture may cover the building it starts beside, so it grows any way
-    const face = this.capture ? { x: 0, y: 0, z: 0 } : hit.normal;
+    const face = this.capturingObject ? { x: 0, y: 0, z: 0 } : hit.normal;
     this.boxDrag = { a, b: { ...a }, plane: hit.point.y, face };
   }
 
@@ -505,7 +513,7 @@ export class EditorSession {
       y: Math.min(this.grid.sizeY - 3, a.y + this.boxHeight - 1),
       z: Math.min(this.grid.sizeZ - 2, Math.max(a.z, b.z)),
     };
-    if (this.capture) max.y = Math.min(this.grid.sizeY - 3, this.captureTop(min, max));
+    if (this.capturingObject) max.y = Math.min(this.grid.sizeY - 3, this.captureTop(min, max));
     return min.x <= max.x && min.y <= max.y && min.z <= max.z ? { min, max } : null;
   }
 
@@ -515,7 +523,7 @@ export class EditorSession {
 
   /** Fills the dragged box with the selected material as one undo step; returns the cells changed. */
   finishBox(): number {
-    if (this.capture) return 0; // the drag belongs to finishCapture
+    if (this.capturingObject) return 0; // the drag belongs to finishCapture
     const drag = this.boxDrag;
     const range = this.boxPreview;
     this.boxDrag = null;
@@ -590,9 +598,24 @@ export class EditorSession {
   stampShape: EditorObject | null = null;
   private capture = false;
 
-  /** Whether the next drag saves an object instead of filling a box. */
+  /** Whether the next drag captures what is inside it instead of filling a box: New object, or Move with its hands free. */
   get capturingObject(): boolean {
-    return this.capture;
+    return this.capture || (this._tool === 'move' && !this.carried);
+  }
+
+  /** What the Move tool lifted from `at`, as turned so far, and the map without it for the pointer to aim at. */
+  private carry: { shape: ObjectShape; lifted: ObjectShape; at: Vec3; without: VoxelGrid; editCount: number } | null = null;
+
+  /** The carry, unless the map changed under it (undo, a template, a resize...). */
+  private get carried() {
+    return this.carry?.editCount === this.editCount ? this.carry : null;
+  }
+
+  /** Where the carried thing still stands; null when nothing is carried. */
+  get carrying(): BoxRange | null {
+    if (!this.carried) return null;
+    const { at, lifted } = this.carried;
+    return { min: at, max: { x: at.x + lifted.w - 1, y: at.y + lifted.h - 1, z: at.z + lifted.d - 1 } };
   }
 
   startObjectCapture(): void {
@@ -601,18 +624,29 @@ export class EditorSession {
     this.capture = true;
   }
 
+  /** Drops a capture or a carry; neither has changed the map yet. */
   cancelCapture(): void {
     this.boxDrag = null;
     this.capture = false;
+    this.carry = null;
   }
 
-  /** Ends a capture drag; null when nothing was being dragged. */
+  /** Ends a capture drag, and lifts what it caught with the Move tool; null when nothing was being dragged. */
   finishCapture(): ReturnType<typeof captureObject> | null {
-    if (!this.capture || !this.boxDrag) return null;
+    if (!this.capturingObject || !this.boxDrag) return null;
     const range = this.boxPreview;
     this.cancelCapture();
     // A strip's rectangle bounds the height too: there is no "everything above it" side on
-    return range ? captureObject(this.grid, range, this.grid.strip ? range.max.y : undefined) : { ok: false, error: 'Nothing solid in that rectangle.' };
+    const res: ReturnType<typeof captureObject> = range
+      ? captureObject(this.grid, range, this.grid.strip ? range.max.y : undefined)
+      : { ok: false, error: 'Nothing solid in that rectangle.' };
+    if (this._tool === 'move' && res.ok) {
+      const { shape, at } = res;
+      const without = this.grid.clone();
+      this.eachBlock(shape, at, (x, y, z) => without.set(x, y, z, VoxelMaterial.AIR));
+      this.carry = { shape, lifted: shape, at, without, editCount: this.editCount };
+    }
+    return res;
   }
 
   /** Highest solid cell in the rectangle, at least `min.y`; one layer when it is too wide to save. */
@@ -625,19 +659,24 @@ export class EditorSession {
     return top;
   }
 
+  /** A thing carried on a side view map does not turn: seen from its side it is one column of blocks. */
   turnStamp(): void {
-    if (this.stampShape) this.stampShape = turnObject(this.stampShape);
+    if (this._tool !== 'move') {
+      if (this.stampShape) this.stampShape = turnObject(this.stampShape);
+    } else if (this.carry && !this.grid.strip) this.carry.shape = turnObject(this.carry.shape);
   }
 
   flipStamp(): void {
-    if (this.stampShape) this.stampShape = flipObject(this.stampShape);
+    if (this._tool !== 'move') {
+      if (this.stampShape) this.stampShape = flipObject(this.stampShape);
+    } else if (this.carry) this.carry.shape = flipObject(this.carry.shape);
   }
 
-  private flatStamp: { from: EditorObject; to: EditorObject } | null = null;
+  private flatStamp: { from: ObjectShape; to: ObjectShape } | null = null;
 
-  /** The picked object as it will be placed: pressed flat on a side view map. */
-  get placedShape(): EditorObject | null {
-    const from = this.stampShape;
+  /** The picked object, or the carried thing, as it will be placed: pressed flat on a side view map. */
+  get placedShape(): ObjectShape | null {
+    const from = this._tool === 'move' ? (this.carried?.shape ?? null) : this.stampShape;
     if (!from || !this.grid.strip) return from;
     // Kept so the preview is not rebuilt every frame
     if (this.flatStamp?.from !== from) this.flatStamp = { from, to: flattenShape(from, this.grid.sizeZ) };
@@ -652,21 +691,32 @@ export class EditorSession {
     return { x: c.x - Math.floor(shape.w / 2), y: c.y, z: this.grid.strip ? 0 : c.z - Math.floor(shape.d / 2) };
   }
 
-  /** Places the picked object as one undo step; empty cells leave the map alone. */
+  /** Every solid block of `shape` standing at `at`, cut to the editable area. */
+  private eachBlock(shape: ObjectShape, at: Vec3, visit: (x: number, y: number, z: number, m: VoxelMaterial) => void): void {
+    for (let y = 0; y < shape.h; y++) {
+      for (let z = 0; z < shape.d; z++) {
+        for (let x = 0; x < shape.w; x++) {
+          const material = shape.voxels[(y * shape.d + z) * shape.w + x] as VoxelMaterial;
+          if (material === VoxelMaterial.AIR || !this.isEditableVoxelCoord(at.x + x, at.y + y, at.z + z)) continue;
+          visit(at.x + x, at.y + y, at.z + z, material);
+        }
+      }
+    }
+  }
+
+  /**
+   * Places the picked object as one undo step; empty cells leave the map alone. A carried thing
+   * leaves its old spot in the same step.
+   */
   stampObject(hit: { point: Vec3; normal: Vec3 }): number {
     const shape = this.placedShape;
     if (!shape) return 0;
     const o = this.stampOrigin(hit);
+    const { carry } = this;
+    this.carry = null;
     return this.editAsOneStep((set) => {
-      for (let y = 0; y < shape.h; y++) {
-        for (let z = 0; z < shape.d; z++) {
-          for (let x = 0; x < shape.w; x++) {
-            const material = shape.voxels[(y * shape.d + z) * shape.w + x] as VoxelMaterial;
-            if (material === VoxelMaterial.AIR || !this.isEditableVoxelCoord(o.x + x, o.y + y, o.z + z)) continue;
-            set(o.x + x, o.y + y, o.z + z, material);
-          }
-        }
-      }
+      if (carry) this.eachBlock(carry.lifted, carry.at, (x, y, z) => set(x, y, z, VoxelMaterial.AIR));
+      this.eachBlock(shape, o, set);
     });
   }
 
@@ -684,8 +734,9 @@ export class EditorSession {
   private strokeStartGrid: VoxelGrid | null = null;
   private raiseClock = 0;
 
-  /** Grid as it was at `beginStroke` during an open stroke; otherwise the live grid. */
+  /** Grid as it was at `beginStroke` during an open stroke, or without what is being moved; otherwise the live grid. */
   get aimGrid(): VoxelGrid {
+    if (this.carried) return this.carried.without;
     return this.strokeActive && this.strokeStartGrid ? this.strokeStartGrid : this.grid;
   }
 
@@ -846,7 +897,8 @@ export class EditorSession {
       this.tool === 'fort_slot' ||
       this.tool === 'fort_bridge' ||
       this.tool === 'box' ||
-      this.tool === 'objects'
+      this.tool === 'objects' ||
+      this.tool === 'move'
     ) {
       return 0;
     }

@@ -78,6 +78,7 @@ const TOOLS: ReadonlyArray<{ id: EditorToolId; hotkey: string; label: string; ti
   { id: 'fort_bridge', hotkey: '0', label: 'Bridge', title: 'Link or unlink Fort Bridgeheads (Hotkey 0)' },
   { id: 'box', hotkey: 'B', label: 'Box', title: 'Drag out floors and walls (Hotkey B)' },
   { id: 'objects', hotkey: 'O', label: 'Objects', title: 'Save and stamp your own objects (Hotkey O)' },
+  { id: 'move', hotkey: 'G', label: 'Move', title: 'Drag around something to pick it up, click to drop it (Hotkey G)' },
 ];
 
 const SHAPES: ReadonlyArray<{ id: BrushShape; label: string }> = [
@@ -1517,7 +1518,7 @@ export class EditorOverlay {
     setControlsHint(
       this.controlsHintEl,
       editorControlsHint(creativeFly, strip),
-      editorToolHelp(session.tool, creativeFly, strip),
+      editorToolHelp(session.tool, creativeFly, strip, session.carrying !== null),
       editorViewHelp(creativeFly, strip),
     );
 

@@ -48,6 +48,8 @@ export function editorKeyAction(code: string): EditorKeyAction | null {
       return { kind: 'tool', tool: 'box' };
     case 'KeyO':
       return { kind: 'tool', tool: 'objects' };
+    case 'KeyG':
+      return { kind: 'tool', tool: 'move' };
     case 'KeyR':
       return { kind: 'turnObject' };
     case 'KeyT':
@@ -110,12 +112,12 @@ export function createWheelStepper(): (delta: number) => 1 | -1 | 0 {
 /** Every key, for the help line's tooltip. */
 export function editorControlsHint(fly: boolean, strip = false): string {
   if (strip) {
-    return '1 Add · 2 Carve · 4 Paint · 5 Raise · 6 Flatten · 7 Spawn · B Box · O Objects · Q/E Material · [ ] or Shift+Wheel Size · Left click Use tool · Middle/Shift+Drag Pan · WASD Pan · Wheel Zoom · P Pick · Del Pin · H Home · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
+    return '1 Add · 2 Carve · 4 Paint · 5 Raise · 6 Flatten · 7 Spawn · B Box · O Objects · G Move · Q/E Material · [ ] or Shift+Wheel Size · Left click Use tool · Middle/Shift+Drag Pan · WASD Pan · Wheel Zoom · P Pick · Del Pin · H Home · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
   }
   if (fly) {
     return '1–7 Tools · 8–0 Forts · Q/E Material · [ ] or Wheel Size · WASD Fly · W×2 Sprint · Space/Shift Up/Down · F Fast · Left click Use tool · Right click Opposite of Add or Carve · Middle/P Pick · X X-ray · Del Pin · H Home · V Orbit · Esc Cursor · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
   }
-  return '1–7 Tools · 8–0 Forts · B Box · O Objects · Q/E Material · [ ] or Shift+Wheel Size or Box height · Left click Use tool · Right drag Orbit · Middle/Shift+Drag Pan · WASD Pan · Wheel Zoom · P Pick · X X-ray · Del Pin · H Home · V Fly · M Mirror Forts · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
+  return '1–7 Tools · 8–0 Forts · B Box · O Objects · G Move · Q/E Material · [ ] or Shift+Wheel Size or Box height · Left click Use tool · Right drag Orbit · Middle/Shift+Drag Pan · WASD Pan · Wheel Zoom · P Pick · X X-ray · Del Pin · H Home · V Fly · M Mirror Forts · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
 }
 
 const TOOL_HELP: Record<EditorToolId, string> = {
@@ -128,13 +130,15 @@ const TOOL_HELP: Record<EditorToolId, string> = {
   spawn: 'Left: place or remove a pin',
   box: 'Left drag: build a box',
   objects: 'Left: stamp · R: turn · T: flip',
+  move: 'Left drag: around what to move',
   fort_keep: 'Left: place or remove a Keep · M: mirror',
   fort_slot: 'Left: place or remove a Slot · M: mirror',
   fort_bridge: 'Left: click two ends to link or unlink · M: mirror · Esc: cancel',
 };
 
-/** What the picked tool does with the mouse and keys right now. */
-export function editorToolHelp(tool: EditorToolId, fly: boolean, strip = false): string {
+/** What the picked tool does with the mouse and keys right now. `carrying`: the Move tool holds something. */
+export function editorToolHelp(tool: EditorToolId, fly: boolean, strip = false, carrying = false): string {
+  if (carrying) return `Left: drop${strip ? '' : ' · R: turn'} · T: flip · Esc: cancel`;
   const parts = [TOOL_HELP[tool]];
   const opposite = fly ? flyClickTool(tool, 2) : null;
   if (opposite) parts.push(opposite === 'carve' ? 'Right: dig' : 'Right: add');

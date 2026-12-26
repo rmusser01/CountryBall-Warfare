@@ -11,7 +11,8 @@ const GUN_TOOLS: readonly WeaponId[] = ['blowtorch', 'drill', 'jetpack', 'rope',
 export const GUN_GAME_HP = 50;
 
 export const GUN_GAME_HINT =
-  'Beat a ball to move up a weapon. Beaten balls come back. Win with a ball beaten by the bat.';
+  'Beat a ball to move up a weapon. Beaten balls come back. Win with a ball beaten by the bat. ' +
+  'No sudden death, super weapons or ammo changes.';
 
 /** "3/8 Shotgun". */
 export function gunStepLabel(step: number): string {

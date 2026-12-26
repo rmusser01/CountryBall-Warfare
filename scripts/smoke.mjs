@@ -175,6 +175,7 @@ async function editor(browser) {
   await page.click('.editor-fly-btn');
   await page.mouse.click(640, 360); // the first click only captures the mouse
   await until('Fly view to capture the mouse', () => locked(page));
+  await frames(page, 2); // the camera moves to Fly view with the next frame; a press before that aims from the old spot
   let size = await terrainSize(page);
   await page.mouse.down();
   await until('the held button to paint', async () => (await terrainSize(page)) !== size);

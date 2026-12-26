@@ -353,6 +353,9 @@ const OFFENSIVE_WEAPON_IDS: readonly WeaponId[] = [
   'battle_axe',
 ];
 
+/** Gun game weapons that are thrown or launched, and so can be aimed anywhere. */
+const LOBBED: readonly WeaponId[] = ['bazooka', 'grenade', 'mortar', 'sticky_clay'];
+
 function isSelfCastUtilityWeapon(weaponId: WeaponId): boolean {
   return (
     weaponId === 'double_damage' ||
@@ -1381,6 +1384,11 @@ export class CpuPlanner {
           },
         ];
         this.stage = 'THINKING';
+        return;
+      }
+      const gunStep = engine.teams[active.teamIndex].gunStep;
+      if (engine.fog.enabled && anyEnemyAlive && gunStep !== undefined) {
+        this.searchForEnemy(engine, active, GUN_LADDER[gunStep]);
         return;
       }
       if (engine.fog.enabled && anyEnemyAlive) {
@@ -4324,24 +4332,21 @@ export class CpuPlanner {
       }
     }
 
-    // Gun game holds one weapon, so with no shot: close the distance, else throw it as near as it goes.
+    // Gun game holds one weapon. With no shot: close in on foot, throw it as near as it goes if the
+    // target is about a throw away, else teleport to where it can be used.
     const gunStep = engine.teams[active.teamIndex]?.gunStep;
     if (!selected && gunStep !== undefined) {
-      if (this.walkTowardEnemy(engine, active)) return;
-      const spot = this.teleportTowardEnemy(engine, active, GUN_LADDER[gunStep]);
-      if (spot) {
-        this.chosenPlan = {
-          weaponId: 'teleport',
-          targetUnitId: null,
-          aimYaw: active.aimYaw,
-          aimPitch: active.aimPitch,
-          power: 0,
-          fuseSeconds: 0,
-          teleportTo: spot,
-          skip: false,
-        };
-        this.stage = 'FIRING';
-        return;
+      const weapon = GUN_LADDER[gunStep];
+      const lobbed = LOBBED.includes(weapon);
+      const enemy = this.topTargets[0]?.unit;
+      const away = enemy ? Math.hypot(enemy.pos.x - active.pos.x, enemy.pos.z - active.pos.z) : Infinity;
+      // closer than this, a thrown weapon catches the thrower
+      const tooClose = lobbed && away < 12;
+      if (enemy && !tooClose && this.walkToward(engine, active, enemy.pos)) return;
+      if (lobbed && !tooClose && away <= 30) selected = this.buildSafeFallback(engine, active, weapon);
+      if (!selected) {
+        const spot = this.teleportSpot(engine, active, weapon);
+        if (spot) return this.planTeleport(active, spot);
       }
     }
 
@@ -4475,16 +4480,15 @@ export class CpuPlanner {
     this.enterAimingStage(AIM_MIN_TICKS, AIM_MAX_TICKS);
   }
 
-  /** Sets off toward the best target; `tickMoving` stops at water, cliffs and mines. Once a turn. */
-  private walkTowardEnemy(engine: MatchEngine, active: UnitState): boolean {
-    const enemy = this.topTargets[0]?.unit;
-    if (!enemy || !this.allowCrateMove) return false;
+  /** Sets off toward `target`; `tickMoving` stops at water, cliffs and mines. Once a turn. */
+  private walkToward(engine: MatchEngine, active: UnitState, target: Vec3): boolean {
+    if (!this.allowCrateMove) return false;
     this.allowCrateMove = false;
-    const dx = enemy.pos.x - active.pos.x;
-    const dz = enemy.pos.z - active.pos.z;
+    const dx = target.x - active.pos.x;
+    const dz = target.z - active.pos.z;
     const far = Math.hypot(dx, dz);
     if (far <= 1.2 || !isStepDirectionSafe(engine, active.pos, dx / far, dz / far, true)) return false;
-    this.moveTarget = { ...enemy.pos };
+    this.moveTarget = { ...target };
     this.moveCrateId = null;
     this.moveStartPos = { ...active.pos };
     this.moveTicks = 0;
@@ -4494,47 +4498,148 @@ export class CpuPlanner {
     return true;
   }
 
-  /** A place to stand that suits the weapon, when the target is out of its reach on foot. */
-  private teleportTowardEnemy(engine: MatchEngine, active: UnitState, weaponId: WeaponId): Vec3 | null {
-    const enemy = this.topTargets[0]?.unit;
-    if (!enemy || engine.teams[active.teamIndex].ammo.teleport <= 0) return null;
+  private planTeleport(active: UnitState, spot: Vec3): void {
+    this.chosenPlan = {
+      weaponId: 'teleport',
+      targetUnitId: null,
+      aimYaw: active.aimYaw,
+      aimPitch: active.aimPitch,
+      power: 0,
+      fuseSeconds: 0,
+      teleportTo: spot,
+      skip: false,
+    };
+    this.stage = 'FIRING';
+  }
+
+  /** Where `active` may teleport to: a free, mine-less place. */
+  private landingAt(engine: MatchEngine, active: UnitState, spot: Vec3): Vec3 | null {
+    const { valid, landingPos } = engine.validateTeleportTarget(spot, { x: 0, y: 1, z: 0 }, active.teamIndex);
+    if (!valid || hasArmedMineNear(engine, landingPos, MINE_AVOID_DIST)) return null;
+    // never onto a ball, nor back where it already stands
+    if (engine.units.some((u) => u.alive && distance3(u.pos, landingPos) < 1.5)) return null;
+    return landingPos;
+  }
+
+  /** A place from which the held weapon can be used on some enemy. */
+  private teleportSpot(engine: MatchEngine, active: UnitState, weaponId: WeaponId): Vec3 | null {
+    if (engine.teams[active.teamIndex].ammo.teleport <= 0) return null;
     const hitscan = weaponId === 'shotgun' || weaponId === 'sniper';
-    const melee = weaponId === 'bat' || weaponId === 'dynamite';
-    // a thrown weapon already in range is better thrown, however badly
-    if (!hitscan && !melee && Math.hypot(enemy.pos.x - active.pos.x, enemy.pos.z - active.pos.z) <= 30) return null;
-    const reach = weaponId === 'bat' ? 1.6 : weaponId === 'dynamite' ? 3 : weaponId === 'shotgun' ? 8 : 14;
-    for (const d of [reach, reach * 1.5, reach * 2.5]) {
-      for (const h of engine.grid.strip ? STRIP_HEADINGS : COMPASS_8) {
-        const x = enemy.pos.x + h.x * d;
-        const z = enemy.pos.z + h.z * d;
-        const spot = { x, y: engine.grid.floorBelow(x, enemy.pos.y + 4, z) + 1, z };
-        const { valid, landingPos } = engine.validateTeleportTarget(spot, { x: 0, y: 1, z: 0 }, active.teamIndex);
-        if (!valid || hasArmedMineNear(engine, landingPos, MINE_AVOID_DIST)) continue;
-        if (hitscan) {
-          const eye = { x: landingPos.x, y: landingPos.y + 0.35, z: landingPos.z };
-          const to = { x: enemy.pos.x - eye.x, y: enemy.pos.y - eye.y, z: enemy.pos.z - eye.z };
-          const far = Math.hypot(to.x, to.y, to.z);
-          if (raycastVoxels(engine.grid, eye, { x: to.x / far, y: to.y / far, z: to.z / far }, far - 1).hit) continue;
+    const reaches =
+      weaponId === 'bat' ? [2, 3]
+      : weaponId === 'dynamite' ? [2.5, 3.5]
+      : weaponId === 'shotgun' ? [8, 14, 22]
+      : weaponId === 'sniper' ? [12, 24, 40]
+      : [14, 21, 28];
+    const headings = engine.grid.strip ? STRIP_HEADINGS : COMPASS_8;
+    for (const { unit: enemy } of this.topTargets) {
+      for (const d of reaches) {
+        // not always the same side first: a spot that did not work out should not be picked for ever
+        const first = Math.floor(this.rng() * headings.length);
+        for (let i = 0; i < headings.length; i++) {
+          const h = headings[(first + i) % headings.length];
+          const x = enemy.pos.x + h.x * d;
+          const z = enemy.pos.z + h.z * d;
+          const spot = { x, y: engine.grid.floorBelow(x, enemy.pos.y + 4, z) + 1, z };
+          const landing = this.landingAt(engine, active, spot);
+          if (!landing) continue;
+          const away = distance3(landing, enemy.pos);
+          if (weaponId === 'bat' && away > 3.8) continue;
+          if (weaponId === 'dynamite' && (away > 4 || !hasSafeRetreatPath(engine, landing))) continue;
+          if (hitscan) {
+            const eye = { x: landing.x, y: landing.y + 0.35, z: landing.z };
+            const to = { x: enemy.pos.x - eye.x, y: enemy.pos.y - eye.y, z: enemy.pos.z - eye.z };
+            const far = Math.hypot(to.x, to.y, to.z);
+            const dir = { x: to.x / far, y: to.y / far, z: to.z / far };
+            if (raycastVoxels(engine.grid, eye, dir, far - 1).hit) continue;
+            const first = raycastUnits(engine.units, eye, dir, far, active.id);
+            if (first && first.unit.id !== enemy.id) continue;
+          }
+          return spot;
         }
-        return spot;
+      }
+    }
+    return null;
+  }
+
+  /** Gun game under fog, with no enemy in sight: go and look, carrying only the one weapon. */
+  private searchForEnemy(engine: MatchEngine, active: UnitState, weaponId: WeaponId): void {
+    const target = this.searchTarget(engine, active);
+    if (this.walkToward(engine, active, target)) return;
+    const spot = this.teleportToSearch(engine, active, target);
+    if (spot) return this.planTeleport(active, spot);
+    const shot = this.buildSafeFallback(engine, active, weaponId, target);
+    if (shot) {
+      this.chosenPlan = { ...shot, targetUnitId: null, skip: false };
+      this.enterAimingStage(AIM_MIN_TICKS, AIM_MAX_TICKS);
+      return;
+    }
+    this.chosenPlan = null;
+    this.stage = 'FIRING';
+  }
+
+  /** Where an enemy was last seen, else land far from your own balls, which is where beaten balls return. */
+  private searchTarget(engine: MatchEngine, active: UnitState): Vec3 {
+    const far = (p: Vec3) => Math.hypot(p.x - active.pos.x, p.z - active.pos.z);
+    const seen = engine.fog
+      .getLastKnownEnemyPositions(active.teamIndex, engine.units)
+      .map((m) => m.pos)
+      // in sight again and nobody there: that memory is stale
+      .filter((p) => !engine.fog.isPointVisible(active.teamIndex, p))
+      .sort((a, b) => far(a) - far(b))[0];
+    if (seen) return seen;
+
+    const { grid } = engine;
+    const own = engine.units.filter((u) => u.alive && u.teamIndex === active.teamIndex);
+    const cells: Array<{ pos: Vec3; room: number }> = [];
+    const step = grid.strip ? 4 : 8;
+    const zFirst = grid.strip ? Math.floor(grid.planeZ) : 10;
+    const zEnd = grid.strip ? zFirst + 1 : grid.sizeZ - 10;
+    for (let z = zFirst; z < zEnd; z += step) {
+      for (let x = 10; x < grid.sizeX - 10; x += step) {
+        const y = grid.getSurfaceY(x, z);
+        if (y < engine.waterLevel + 1) continue;
+        const pos = { x: x + 0.5, y: y + 1.5, z: grid.strip ? grid.planeZ : z + 0.5 };
+        cells.push({ pos, room: Math.min(...own.map((u) => Math.hypot(u.pos.x - pos.x, u.pos.z - pos.z))) });
+      }
+    }
+    const best = Math.max(0, ...cells.map((c) => c.room));
+    const good = cells.filter((c) => c.room >= best * 0.75);
+    return good[Math.floor(this.rng() * good.length)]?.pos ?? { ...active.pos };
+  }
+
+  /** The furthest place toward `target` that has been explored, if it is worth the turn. */
+  private teleportToSearch(engine: MatchEngine, active: UnitState, target: Vec3): Vec3 | null {
+    if (engine.teams[active.teamIndex].ammo.teleport <= 0) return null;
+    const dx = target.x - active.pos.x;
+    const dz = target.z - active.pos.z;
+    const far = Math.hypot(dx, dz);
+    if (far <= 10) return null;
+    for (const part of [1, 0.85, 0.7, 0.55, 0.4, 0.3]) {
+      for (const aside of engine.grid.strip ? [0] : [0, -8, 8]) {
+        const x = active.pos.x + dx * part - (dz / far) * aside;
+        const z = active.pos.z + dz * part + (dx / far) * aside;
+        const spot = { x, y: engine.grid.floorBelow(x, engine.grid.sizeY - 1, z) + 1, z };
+        const landing = this.landingAt(engine, active, spot);
+        if (landing && far - Math.hypot(target.x - landing.x, target.z - landing.z) >= 10) return spot;
       }
     }
     return null;
   }
 
   /** The thrown or launched weapon's shot that lands nearest a target without hurting your own. */
-  private buildSafeFallback(engine: MatchEngine, active: UnitState, weaponId: WeaponId): Candidate | null {
+  private buildSafeFallback(engine: MatchEngine, active: UnitState, weaponId: WeaponId, towards?: Vec3): Candidate | null {
     const team = engine.teams[active.teamIndex];
-    const lobbed: readonly WeaponId[] = ['bazooka', 'grenade', 'mortar', 'sticky_clay'];
-    if (!team || !lobbed.includes(weaponId) || team.ammo[weaponId] <= 0) return null;
+    if (!team || !LOBBED.includes(weaponId) || team.ammo[weaponId] <= 0) return null;
     const topEnemy = this.topTargets[0]?.unit;
     const topBuilding = this.topBuildings[0];
     const fallbackTargetPos: Vec3 | null =
-      topEnemy && topEnemy.alive
+      towards ??
+      (topEnemy && topEnemy.alive
         ? topEnemy.pos
         : topBuilding
           ? topBuilding.aimPoint
-          : null;
+          : null);
     if (!fallbackTargetPos) return null;
     const fallbackTargetId = topEnemy && topEnemy.alive ? topEnemy.id : '';
 

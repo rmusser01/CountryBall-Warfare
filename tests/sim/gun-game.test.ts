@@ -182,8 +182,8 @@ describe('gun game match', () => {
 
 describe('gun game computer player', () => {
   /** A CPU turn on the flat island with the grenade and the enemy far out of its reach. */
-  function farCpu(gunGame: boolean, moat = false, step = 1, foeX = 112.5) {
-    const s = setup(gunGame ? {} : { gunGame: false, ammo: { bazooka: 0 } });
+  function farCpu(gunGame: boolean, moat = false, step = 1, foeX = 112.5, fog = false) {
+    const s = setup(gunGame ? { fogOfWar: fog } : { gunGame: false, ammo: { bazooka: 0 } });
     const { engine } = s;
     engine.teams[0].isCpu = true;
     if (gunGame) {
@@ -201,13 +201,16 @@ describe('gun game computer player', () => {
       const beside = u.id.endsWith('_u0') ? 0 : 6;
       Object.assign(u.pos, { x: u.teamIndex === 0 ? 16.5 : foeX, z: 64.5 + beside });
     });
+    if (fog) engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
     const session = new LocalMatchSession(engine);
     const me = engine.getActiveUnit()!;
     const from = me.pos.x;
     const turn = engine.turnCount;
     for (let i = 0; i < 4000 && engine.turnCount === turn && engine.phase !== 'RESOLVING'; i++) session.step(FIXED_DT, null);
     const gap = Math.min(...engine.units.filter((u) => u.teamIndex === 1).map((u) => Math.hypot(u.pos.x - me.pos.x, u.pos.z - me.pos.z)));
-    return { engine, walked: me.pos.x - from, gap };
+    const others = engine.units.filter((u) => u !== me && u.alive);
+    const clear = Math.min(...others.map((u) => Math.hypot(u.pos.x - me.pos.x, u.pos.z - me.pos.z)));
+    return { engine, walked: me.pos.x - from, gap, clear, me };
   }
 
   it('walks toward an enemy it cannot hit, and still throws', () => {
@@ -232,5 +235,28 @@ describe('gun game computer player', () => {
     const { engine, gap } = farCpu(true, true, GUN_LADDER.indexOf(weapon));
     expect(gap).toBeLessThan(25);
     expect(engine.stats.shotsFired).toBe(1);
+  });
+
+  it.each(['grenade', 'shotgun'] as const)('goes looking with the %s when fog hides everyone', (weapon) => {
+    const { walked } = farCpu(true, false, GUN_LADDER.indexOf(weapon), 112.5, true);
+    expect(walked).toBeGreaterThan(3);
+  });
+
+  it('crosses water it has seen beyond, to search under fog', () => {
+    const { me } = farCpu(true, true, GUN_LADDER.indexOf('shotgun'), 112.5, true);
+    expect(me.pos.x).toBeGreaterThan(25);
+  });
+
+  it('teleports to where the weapon can be used, not on top of anyone', () => {
+    const { gap, clear } = farCpu(true, true, GUN_LADDER.indexOf('bat'));
+    expect(gap).toBeLessThan(4.4);
+    expect(clear).toBeGreaterThan(1.5);
+  });
+
+  it('gets away when its own weapon is too close to use', () => {
+    // sticky clay three blocks from an enemy would catch the thrower
+    const { engine, gap } = farCpu(true, false, GUN_LADDER.indexOf('sticky_clay'), 19.5);
+    expect(engine.stats.shotsFired).toBe(1);
+    expect(gap).toBeGreaterThan(6);
   });
 });

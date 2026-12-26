@@ -1,3 +1,4 @@
+import { withDeepSea } from './DeepSea';
 import {
   BiomeId,
   INITIAL_WATER_LEVEL,
@@ -25,6 +26,8 @@ export interface IslandGenOptions {
   countryMap?: ResolvedCountryMap;
   /** Adds floating rocks until all dry ground has something to rope to. */
   ropeAnchors?: boolean;
+  /** A sea 15 deep. `waterLevel` and the grid are then the deep board's: see `getBoardPreset`. */
+  deepSea?: boolean;
 }
 
 export interface IslandGenResult {
@@ -131,6 +134,10 @@ export function generateIsland(
   grid: VoxelGrid,
   options: IslandGenOptions,
 ): IslandGenResult {
+  if (options.deepSea) {
+    return withDeepSea(grid, options.waterLevel ?? INITIAL_WATER_LEVEL, (shallow, waterLevel) =>
+      generateIsland(shallow, { ...options, deepSea: false, waterLevel }));
+  }
   grid.clear();
 
   const sizeX = grid.sizeX;

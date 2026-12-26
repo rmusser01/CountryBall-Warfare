@@ -192,6 +192,7 @@ describe('resolveStripStyle', () => {
       spires: 'Spire field',
       construction: 'Construction site',
       cavern: 'Cavern',
+      lagoon: 'Lagoon',
     });
   });
 });

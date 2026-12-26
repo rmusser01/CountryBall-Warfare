@@ -233,6 +233,7 @@ function makeRoomState(overrides: Partial<RoomStatePayload> = {}): RoomStatePayl
       gameMode: 'classic',
       stripStyle: 'random',
       ropeAnchors: false,
+      deepSea: false,
       fortTemplate: 'twin_citadels',
       preset: 'shattered_archipelago',
       biome: 'temperate',
@@ -1623,6 +1624,35 @@ describe('LobbyOverlay', () => {
       lobby.syncRoomState(sideRoom, 'p1');
       expect([chips(), generated()]).toEqual([['strip'], 'Generated strip']);
       expect(parent.find((el) => el.dataset.customMapId === 'strip')!.title).toContain('Small (192)');
+      lobby.dispose();
+    });
+
+    it('Sea (Normal / Deep) is patched by the host, read by guests, and not offered in Forts', () => {
+      const parent = new FakeElement('div');
+      const cbs = makeCallbacks();
+      const lobby = new LobbyOverlay(parent as unknown as HTMLElement, cbs);
+      lobby.show();
+      const pills = () => parent.findAll((el) => el.dataset.deepSea !== undefined);
+      const row = () => parent.findAll((el) => el.classList.contains('lobby-summary-row')).find((r) => r.textContent.startsWith('Sea'));
+      const room = (patch: object) => makeRoomState({ configSummary: { ...makeRoomState().configSummary, ...patch } });
+
+      lobby.syncRoomState(room({}), 'p1');
+      expect(pills().map((p) => [p.textContent, p.classList.contains('active')])).toEqual([['Normal', true], ['Deep', false]]);
+      pills()[1].click();
+      expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({ deepSea: true });
+      lobby.syncRoomState(room({ deepSea: true }), 'p2');
+      expect(row()?.textContent).toContain('Deep');
+
+      const lagoon = room({ gameMode: 'side', stripStyle: 'lagoon' });
+      lobby.syncRoomState(lagoon, 'p1');
+      expect(pills().map((p) => [p.classList.contains('active'), p.disabled])).toEqual([[false, true], [true, true]]);
+      lobby.syncRoomState(lagoon, 'p2');
+      expect(row()?.textContent).toContain('Deep');
+
+      for (const who of ['p1', 'p2']) {
+        lobby.syncRoomState(room({ gameMode: 'forts', deepSea: true }), who);
+        expect([pills().length, row()]).toEqual([0, undefined]);
+      }
       lobby.dispose();
     });
 

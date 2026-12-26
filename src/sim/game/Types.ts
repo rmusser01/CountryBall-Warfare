@@ -174,13 +174,14 @@ export type FortActionCommand =
   | { action: 'repair'; buildingId: string };
 export type BiomeId = 'temperate' | 'alpine' | 'desert' | 'volcanic';
 export type MapSizeId = 'small' | 'medium' | 'large';
-export type StripStyleId = 'spires' | 'construction' | 'cavern';
+export type StripStyleId = 'spires' | 'construction' | 'cavern' | 'lagoon';
 export type StripStyleChoice = StripStyleId | 'random';
 export const STRIP_STYLE_LABELS: Record<StripStyleChoice, string> = {
   random: 'Random',
   spires: 'Spire field',
   construction: 'Construction site',
   cavern: 'Cavern',
+  lagoon: 'Lagoon',
 };
 
 export const COUNTRY_MAP_IDS = [
@@ -289,9 +290,25 @@ export const STRIP_SIZE_PRESETS: Record<MapSizeId, MapSizePreset> = {
   large: { id: 'large', label: 'Large (352)', sizeX: 352, sizeY: 96, sizeZ: 8, initialWaterLevel: 8.0, fogVisionScale: 1.3, maxOrbitDistance: 365, setupOrbitDistance: 245 },
 };
 
+/** A deep sea: the ordinary map this many blocks higher, on a board with this much more room for it. */
+export const DEEP_SEA_LIFT = 12;
+export const DEEP_SEA_ROOM = 16; // whole mesh chunks, so more than the lift
+
 /** The size preset for a match: strip sizes in Side View, the 3D presets otherwise. */
-export function getBoardPreset(mode: GameMode | undefined, size?: MapSizeId): MapSizePreset {
-  return mode === 'side' ? (STRIP_SIZE_PRESETS[size ?? 'small'] ?? STRIP_SIZE_PRESETS.small) : getMapSizePreset(size);
+export function getBoardPreset(mode: GameMode | undefined, size?: MapSizeId, deepSea = false): MapSizePreset {
+  const preset = mode === 'side' ? (STRIP_SIZE_PRESETS[size ?? 'small'] ?? STRIP_SIZE_PRESETS.small) : getMapSizePreset(size);
+  return deepSea
+    ? { ...preset, sizeY: preset.sizeY + DEEP_SEA_ROOM, initialWaterLevel: preset.initialWaterLevel + DEEP_SEA_LIFT }
+    : preset;
+}
+
+/**
+ * Whether the map is built with a deep sea: the match rule, or the Lagoon, which always has one.
+ * Never in Forts, nor on a saved map, which keeps the water its maker gave it.
+ */
+export function isDeepSea(m: Pick<MatchConfig, 'gameMode' | 'stripStyle' | 'deepSea' | 'customWaterLevel'>): boolean {
+  if (m.gameMode === 'forts' || m.customWaterLevel !== undefined) return false;
+  return Boolean(m.deepSea) || (m.gameMode === 'side' && m.stripStyle === 'lagoon');
 }
 
 /**
@@ -754,6 +771,8 @@ export interface MatchConfig {
   stripStyle?: StripStyleChoice;
   /** Side View: floating rocks so that all walkable ground has something to rope to. Absent = off. */
   ropeAnchors?: boolean;
+  /** A sea 15 blocks deep on a 3D or Side View map built from a seed. Absent = off. See `isDeepSea`. */
+  deepSea?: boolean;
   countryMap?: CountryMapConfig;
   customWaterLevel?: number;
   customSpawns?: CustomSpawnPin[];

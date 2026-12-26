@@ -5,6 +5,7 @@ interface PreviewKeyCfg {
   gameMode: GameMode;
   stripStyle: StripStyleChoice;
   ropeAnchors: boolean;
+  deepSea: boolean;
   fortTemplate: string;
   preset: string;
   biome: string;
@@ -14,7 +15,7 @@ interface PreviewKeyCfg {
 
 /** Cache key for the lobby's procedural preview; style only counts in Side View. */
 export function lobbyPreviewKey(cfg: PreviewKeyCfg, teamCount: number, countryKey: string): string {
-  const style = (cfg.gameMode === 'side' ? `${cfg.stripStyle}|` : '') + (cfg.ropeAnchors ? 'ropes|' : '');
+  const style = (cfg.gameMode === 'side' ? `${cfg.stripStyle}|` : '') + (cfg.ropeAnchors ? 'ropes|' : '') + (cfg.deepSea ? 'deep|' : '');
   return `proc:${cfg.gameMode}|${style}${cfg.fortTemplate}|${teamCount}|${cfg.preset}|${cfg.biome}|${cfg.mapSize}|${cfg.seed}|${countryKey}`;
 }
 

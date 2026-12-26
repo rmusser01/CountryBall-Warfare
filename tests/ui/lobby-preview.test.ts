@@ -5,6 +5,7 @@ const base = {
   gameMode: 'classic' as const,
   stripStyle: 'random' as const,
   ropeAnchors: false,
+  deepSea: false,
   fortTemplate: 'twin_citadels',
   preset: 'shattered_archipelago',
   biome: 'temperate',
@@ -32,6 +33,13 @@ describe('lobbyPreviewKey rope anchors', () => {
       expect(lobbyPreviewKey({ ...cfg, ropeAnchors: true }, 2, 'c')).not.toBe(lobbyPreviewKey(cfg, 2, 'c'));
     }
   });
+});
+
+it('the lobby map preview changes with the sea', () => {
+  for (const gameMode of ['classic', 'side'] as const) {
+    const cfg = { ...base, gameMode };
+    expect(lobbyPreviewKey({ ...cfg, deepSea: true }, 2, 'c')).not.toBe(lobbyPreviewKey(cfg, 2, 'c'));
+  }
 });
 
 describe('inferBoardSize', () => {

@@ -1,4 +1,5 @@
 import type { BiomeId, StripStyleChoice, StripStyleId } from '../game/Types';
+import { withDeepSea } from './DeepSea';
 import { pickVoxelMaterial } from './IslandGenerator';
 import { createNoise2D, createRng } from './Prng';
 import { addRopeAnchors } from './RopeAnchors';
@@ -8,6 +9,7 @@ import type { VoxelGrid } from './VoxelGrid';
 /** Columns of open sea at each end of a strip. */
 export const STRIP_SEA_MARGIN = 12;
 
+/** What Random picks from. The Lagoon plays so differently that it is only ever picked by name. */
 const STYLES: StripStyleId[] = ['spires', 'construction', 'cavern'];
 
 // Key order is placement order (round-robin), so each style's signature kind goes first.
@@ -15,6 +17,7 @@ const MIX: Record<StripStyleId, Partial<Record<StructureKind, number>>> = {
   spires: { spire: 5, floating: 3, overhang: 2, arch: 1, girder: 1 },
   construction: { girder: 6, arch: 1, overhang: 1, floating: 1, spire: 1 },
   cavern: { overhang: 3, spire: 2, floating: 2, arch: 1, girder: 1 },
+  lagoon: { arch: 2, overhang: 2, floating: 1, girder: 1, spire: 1 },
 };
 
 export function resolveStripStyle(choice: StripStyleChoice | undefined, seed: string): StripStyleId {
@@ -34,7 +37,12 @@ interface StripOptions {
   waterLevel: number;
   /** Adds floating rocks so that every stretch of walkable ground has something to rope to. */
   ropeAnchors?: boolean;
+  /** A sea 15 deep. `waterLevel` and the grid are then the deep board's: see `getBoardPreset`. */
+  deepSea?: boolean;
 }
+
+/** Lagoon: the columns of open sea in the middle. */
+const lagoonSea = (W: number): [number, number] => [Math.round(W * 0.3), Math.round(W * 0.7) - 1];
 
 /** The terrain alone (land, caves, biome materials) as an x–y plane `[y * W + x]`, plus the land top per column. */
 export function drawStripTerrain(W: number, H: number, opts: StripOptions): { plane: Uint8Array; top: Int16Array } {
@@ -45,6 +53,7 @@ export function drawStripTerrain(W: number, H: number, opts: StripOptions): { pl
   const seaTop = Math.floor(water) - 1;
   const seabed = Math.max(2, water - 4);
   const taper = Math.max(14, Math.round(W * 0.08));
+  const [seaFrom, seaTo] = lagoonSea(W);
   const top = new Int16Array(W);
   // Cavern only: the main tunnel's air runs from caveLo to caveHi (inclusive); caveLo > caveHi means none.
   const caveLo = new Int16Array(W);
@@ -57,14 +66,15 @@ export function drawStripTerrain(W: number, H: number, opts: StripOptions): { pl
       // tall rock is left to the spire structures.
       const ridge = 1 - Math.abs(n(x, 0.03, 13));
       h = water + H * (0.2 + 0.1 * n(x, 0.02, 0) + 0.04 * n(x, 0.08, 7)) + 14 * ridge ** 2;
-    } else if (style === 'construction') {
+    } else if (style === 'construction' || style === 'lagoon') {
       h = water + H * (0.16 + 0.06 * n(x, 0.015, 0) + 0.02 * n(x, 0.06, 7));
     } else {
       h = water + H * (0.42 + 0.06 * n(x, 0.02, 0) + 0.03 * n(x, 0.07, 7));
     }
-    const mask = smoothstep(STRIP_SEA_MARGIN, STRIP_SEA_MARGIN + taper, Math.min(x, W - 1 - x));
-    let t = Math.round(seabed + (h - seabed) * mask);
-    if (Math.min(x, W - 1 - x) < STRIP_SEA_MARGIN) t = Math.min(t, seaTop);
+    let inland = Math.min(x, W - 1 - x) - STRIP_SEA_MARGIN; // columns from the nearest sea
+    if (style === 'lagoon') inland = Math.min(inland, Math.max(seaFrom - x, x - seaTo));
+    let t = Math.round(seabed + (h - seabed) * smoothstep(0, taper, inland));
+    if (inland < 0) t = Math.min(t, seaTop);
     top[x] = Math.max(1, Math.min(H - 3, t));
   }
   // Walkable land: cut the profile down so no neighbouring columns differ by more than 2 (a jump).
@@ -104,6 +114,9 @@ export function drawStripTerrain(W: number, H: number, opts: StripOptions): { pl
 /** Fills a Side View strip: a land profile over the sea, caves, biome materials, then structures (and rope anchors if asked). */
 export function generateStrip(grid: VoxelGrid, opts: StripOptions): { structures: PlacedStructure[] } {
   if (!grid.strip) throw new Error('generateStrip needs a strip grid');
+  if (opts.deepSea) {
+    return withDeepSea(grid, opts.waterLevel, (shallow, waterLevel) => generateStrip(shallow, { ...opts, deepSea: false, waterLevel }));
+  }
   const { sizeX: W, sizeY: H, sizeZ: D } = grid;
   const { style, waterLevel: water } = opts;
   const { plane, top } = drawStripTerrain(W, H, opts);
@@ -129,6 +142,7 @@ export function generateStrip(grid: VoxelGrid, opts: StripOptions): { structures
       keepClearX: [
         [0, STRIP_SEA_MARGIN - 1],
         [W - STRIP_SEA_MARGIN, W - 1],
+        ...(style === 'lagoon' ? [lagoonSea(W)] : []),
       ],
     });
   }

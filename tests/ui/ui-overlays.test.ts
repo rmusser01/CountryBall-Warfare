@@ -272,12 +272,12 @@ describe('UI Overlays (Task 10)', () => {
           'Forts Siege',
           'Side View',
         ]);
-        expect(pills()).toHaveLength(4);
+        expect(pills()).toHaveLength(5);
         expect(pills().every((p) => p.parentNode!.parentNode!.style.display === 'none')).toBe(true);
         modeBtn('side').click();
-        expect(pills().map((p) => p.textContent)).toEqual(['Random', 'Spire field', 'Construction site', 'Cavern']);
+        expect(pills().map((p) => p.textContent)).toEqual(['Random', 'Spire field', 'Construction site', 'Cavern', 'Lagoon']);
         expect(pills()[0].parentNode!.parentNode!.style.display).not.toBe('none');
-        expect(pills().map((p) => p.classList.contains('active'))).toEqual([true, false, false, false]);
+        expect(pills().map((p) => p.classList.contains('active'))).toEqual([true, false, false, false, false]);
         pills()[3].click();
         expect(setup.getCurrentConfig().stripStyle).toBe('cavern');
         expect(setup.getPreviewParams().stripStyle).toBe('cavern');
@@ -370,6 +370,45 @@ describe('UI Overlays (Task 10)', () => {
         expect(onPreviewChange).toHaveBeenLastCalledWith(expect.objectContaining({ ropeAnchors: false }));
       });
 
+      it('Sea (Normal / Deep) starts Normal, is not offered in Forts, and changes the preview', () => {
+        const { parent, modeBtn, field, setup, onPreviewChange } = mk();
+        const pills = () => parent.findAll((el) => el.dataset.deepSea !== undefined);
+        const on = () => pills().map((p) => p.classList.contains('active'));
+        expect(pills().map((p) => [p.dataset.deepSea, p.textContent])).toEqual([
+          ['normal', 'Normal'],
+          ['deep', 'Deep'],
+        ]);
+        expect(on()).toEqual([true, false]);
+        expect(setup.getCurrentConfig().deepSea).toBeUndefined();
+        const n = onPreviewChange.mock.calls.length;
+        pills()[1].click();
+        expect(on()).toEqual([false, true]);
+        expect(onPreviewChange).toHaveBeenCalledTimes(n + 1);
+        for (const mode of ['classic', 'side']) {
+          modeBtn(mode).click();
+          expect(field('Sea').style.display).not.toBe('none');
+          expect(setup.getCurrentConfig().deepSea).toBe(true);
+          expect(setup.getPreviewParams().deepSea).toBe(true);
+        }
+        modeBtn('forts').click();
+        expect(field('Sea').style.display).toBe('none');
+        expect(setup.getCurrentConfig().deepSea).toBeUndefined();
+        modeBtn('classic').click();
+        pills()[0].click();
+        expect(setup.getCurrentConfig().deepSea).toBeUndefined();
+      });
+
+      it('the Lagoon always has a deep sea, so the rule is shown as Deep and shut', () => {
+        const { parent, modeBtn } = mk();
+        const pills = () => parent.findAll((el) => el.dataset.deepSea !== undefined);
+        const style = (id: string) => parent.find((el) => el.dataset.stripStyle === id)!;
+        modeBtn('side').click();
+        style('lagoon').click();
+        expect(pills().map((p) => [p.classList.contains('active'), p.disabled])).toEqual([[false, true], [true, true]]);
+        style('spires').click();
+        expect(pills().map((p) => [p.classList.contains('active'), p.disabled])).toEqual([[true, false], [false, false]]);
+      });
+
       it('clears a selected custom map when Side View is chosen', () => {
         const onSelectCustomMap = vi.fn();
         const { setup, modeBtn } = mk({ onSelectCustomMap });
@@ -405,6 +444,7 @@ describe('UI Overlays (Task 10)', () => {
         const config = setup.getCurrentConfig();
         expect([config.gameMode, config.customMapId, config.mapSize]).toEqual(['side', 'strip', 'small']);
         expect(parent.findAll((el) => el.dataset.ropeAnchors !== undefined).map((b) => b.disabled)).toEqual([true, true]);
+        expect(parent.findAll((el) => el.dataset.deepSea !== undefined).map((b) => b.disabled)).toEqual([true, true]);
 
         modeBtn('forts').click();
         expect(onSelectCustomMap).toHaveBeenLastCalledWith(null);
@@ -508,13 +548,16 @@ describe('UI Overlays (Task 10)', () => {
       const first = open();
       first.parent.find((el) => el.dataset.gameMode === 'side')!.click();
       first.parent.find((el) => el.dataset.ropeAnchors === 'everywhere')!.click();
+      first.parent.find((el) => el.dataset.deepSea === 'deep')!.click();
       first.click('setup-start-btn');
 
       const second = open();
       expect(second.setup.getCurrentConfig().ropeAnchors).toBe(true);
+      expect(second.setup.getCurrentConfig().deepSea).toBe(true);
       second.click('setup-reset-btn');
       second.parent.find((el) => el.dataset.gameMode === 'side')!.click();
       expect(second.setup.getCurrentConfig().ropeAnchors).toBe(false);
+      expect(second.setup.getCurrentConfig().deepSea).toBeUndefined();
     });
 
     it('starts a Side View practice range on the remembered ground from the title screen', () => {
@@ -532,8 +575,10 @@ describe('UI Overlays (Task 10)', () => {
       new SetupOverlay(parent as unknown as HTMLElement, { onPreviewChange: vi.fn(), onStartMatch });
       parent.find((el) => el.dataset.gameMode === 'side')!.click();
       parent.find((el) => el.dataset.ropeAnchors === 'everywhere')!.click();
+      parent.find((el) => el.dataset.deepSea === 'deep')!.click();
       parent.find((el) => el.classList.contains('setup-sideview-btn'))!.click();
       expect(onStartMatch.mock.calls[0][0].ropeAnchors).toBe(false);
+      expect(onStartMatch.mock.calls[0][0].deepSea).toBe(false);
     });
 
     it('falls back to the generated island when the saved map is gone', () => {

@@ -1,6 +1,6 @@
 # Underwater battles
 
-Status: waiting for the owner's approval (written 2026-12-25). Nothing is built. It builds on the shoes (`feat/shoes`), and comes after skipping shots.
+Status: approved by the owner 2026-12-25. It builds on the shoes (`feat/shoes`), and comes after skipping shots.
 
 ## Why
 

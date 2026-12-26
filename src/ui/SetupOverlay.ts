@@ -62,6 +62,7 @@ export interface PreviewParams {
   /** Side View only. */
   stripStyle?: StripStyleChoice;
   ropeAnchors?: boolean;
+  deepSea?: boolean;
   countryMap?: CountryMapConfig;
   resolvedCountryMap?: ResolvedCountryMap;
 }
@@ -324,7 +325,10 @@ export class SetupOverlay {
   private fogOfWar = true;
   private stripStyle: StripStyleChoice = 'random';
   private ropeAnchors = false;
+  private deepSea = false;
   private readonly ropeAnchorsButtons = new Map<boolean, HTMLButtonElement>();
+  private seaFieldEl!: HTMLElement;
+  private readonly deepSeaButtons = new Map<boolean, HTMLButtonElement>();
   private fogVisionRadius = 30;
   private superWeapons: SuperWeaponMode = 'crates';
   private teams: TeamConfig[] = createQuickPlayTeams();
@@ -409,6 +413,7 @@ export class SetupOverlay {
         gameMode: this.gameMode,
         stripStyle: this.stripStyle,
         ropeAnchors: this.ropeAnchors,
+        deepSea: this.deepSea,
         fortTemplate: this.fortTemplate,
         preset: this.preset,
         countryMap: this.countryMap,
@@ -439,6 +444,7 @@ export class SetupOverlay {
     this.gameMode = c.gameMode ?? this.gameMode;
     this.stripStyle = c.stripStyle ?? this.stripStyle;
     this.ropeAnchors = c.ropeAnchors ?? this.ropeAnchors;
+    this.deepSea = c.deepSea ?? this.deepSea;
     this.fortTemplate = c.fortTemplate ?? this.fortTemplate;
     this.preset = c.preset ?? this.preset;
     this.countryMap = c.countryMap && structuredClone(c.countryMap);
@@ -659,6 +665,7 @@ export class SetupOverlay {
         gameMode: 'side',
         stripStyle: 'random',
         ropeAnchors: false,
+        deepSea: false,
         fogOfWar: false,
         teams: createQuickPlayTeams(),
       });
@@ -999,6 +1006,35 @@ export class SetupOverlay {
     ropeField.appendChild(ropeLabel);
     ropeField.appendChild(ropeGroup);
     this.proceduralFieldsEl.appendChild(ropeField);
+
+    // Sea
+    const seaField = document.createElement('div');
+    seaField.className = 'setup-field';
+    this.seaFieldEl = seaField;
+    const seaLabel = document.createElement('span');
+    seaLabel.className = 'setup-label';
+    seaLabel.textContent = 'Sea';
+    const seaGroup = document.createElement('div');
+    seaGroup.className = 'pill-group';
+    for (const deep of [false, true]) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.textContent = deep ? 'Deep' : 'Normal';
+      btn.dataset.deepSea = deep ? 'deep' : 'normal';
+      btn.addEventListener('click', (e) => {
+        blurTarget(e);
+        if (this.deepSea === deep) return;
+        this.deepSea = deep;
+        this.syncMapAndRulesDom();
+        this.emitPreviewImmediate();
+      });
+      this.deepSeaButtons.set(deep, btn);
+      seaGroup.appendChild(btn);
+    }
+    seaField.appendChild(seaLabel);
+    seaField.appendChild(seaGroup);
+    this.proceduralFieldsEl.appendChild(seaField);
 
     // Map Size
     const mapSizeField = document.createElement('div');
@@ -1720,6 +1756,12 @@ export class SetupOverlay {
     for (const [on, btn] of this.ropeAnchorsButtons) {
       btn.classList.toggle('active', on === this.ropeAnchors);
       btn.disabled = isCustom; // a saved map plays as drawn
+    }
+    this.seaFieldEl.style.display = isForts ? 'none' : '';
+    const lagoon = isSide && this.stripStyle === 'lagoon'; // always deep
+    for (const [deep, btn] of this.deepSeaButtons) {
+      btn.classList.toggle('active', deep === (this.deepSea || lagoon));
+      btn.disabled = isCustom || lagoon;
     }
 
     for (const [id, btn] of this.fortTemplateButtons) {
@@ -2465,7 +2507,7 @@ export class SetupOverlay {
         : params.gameMode === 'side'
           ? `side|${params.stripStyle}`
           : 'classic';
-    return `${params.seed}|${modeKey}|${params.ropeAnchors ? 'ropes' : ''}|${params.preset}|${params.biome}|${params.mapSize}|${resolvedKey}`;
+    return `${params.seed}|${modeKey}|${params.ropeAnchors ? 'ropes' : ''}|${params.deepSea ? 'deep' : ''}|${params.preset}|${params.biome}|${params.mapSize}|${resolvedKey}`;
   }
 
   private emitPreviewChange(): void {
@@ -2510,12 +2552,14 @@ export class SetupOverlay {
 
   getPreviewParams(): PreviewParams {
     const seed = this.seed.trim() || 'clay-1914';
-    const strip =
-      this.gameMode === 'side'
+    const strip = {
+      ...(this.gameMode === 'side'
         ? { stripStyle: this.stripStyle, ropeAnchors: this.ropeAnchors }
         : this.ropeAnchors
           ? { ropeAnchors: true } // 3D: said only when on
-          : {};
+          : {}),
+      ...(this.deepSea && this.gameMode !== 'forts' ? { deepSea: true } : {}),
+    };
     if (this.preset !== 'country') {
       return {
         seed,
@@ -2565,6 +2609,7 @@ export class SetupOverlay {
         : this.ropeAnchors
           ? { ropeAnchors: true }
           : {}),
+      ...(preview.deepSea && !selectedCustom ? { deepSea: true } : {}),
       preset: preview.preset,
       biome: selectedCustom ? selectedCustom.biome : preview.biome,
       mapSize: selectedCustom ? selectedCustom.mapSize : preview.mapSize,

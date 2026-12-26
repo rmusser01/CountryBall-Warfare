@@ -178,6 +178,7 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     expect([shown(one('editor-box-hollow-btn')), shown(one('editor-strip-styles'))]).toEqual([true, true]);
     expect(all((e) => e.dataset.editorMapSize === 'small')[0].title).toBe('Small (192)');
 
+    expect(all((e) => e.dataset.editorStripStyle === 'lagoon')).toEqual([]); // no room for its sea on an editor map
     all((e) => e.dataset.editorStripStyle === 'cavern')[0].click();
     one('editor-roll-btn').click();
     expect(onRollStrip).toHaveBeenLastCalledWith('cavern');

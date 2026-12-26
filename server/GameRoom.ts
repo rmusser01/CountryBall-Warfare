@@ -39,6 +39,7 @@ import { EXTRA_TEAM_NATIONS, capTeamRoster, teamSizeCap } from '../src/sim/game/
 import {
   DEFAULT_ISLAND_PRESET,
   FIXED_DT,
+  isDeepSea,
   type CustomCountry,
   TEAM_COLORS,
   type CountryMapConfig,
@@ -276,6 +277,7 @@ export class GameRoom {
     gameMode: 'classic',
     stripStyle: 'random',
     ropeAnchors: false,
+    deepSea: false,
     fortTemplate: 'twin_citadels',
     preset: DEFAULT_ISLAND_PRESET,
     biome: 'temperate',
@@ -914,6 +916,7 @@ export class GameRoom {
     }
     if (patch.stripStyle !== undefined) this.configSummary.stripStyle = patch.stripStyle;
     if (patch.ropeAnchors !== undefined) this.configSummary.ropeAnchors = patch.ropeAnchors;
+    if (patch.deepSea !== undefined) this.configSummary.deepSea = patch.deepSea;
     if (patch.fortTemplate !== undefined) {
       this.configSummary.fortTemplate = patch.fortTemplate;
     }
@@ -1360,6 +1363,7 @@ export class GameRoom {
         : !isCustom && this.configSummary.ropeAnchors
           ? { ropeAnchors: true }
           : {}),
+      ...(!isCustom && this.configSummary.deepSea ? { deepSea: true } : {}),
       mapSize: isCustom ? this.customMapData!.mapSize : this.configSummary.mapSize,
       ...(isCustom
         ? {
@@ -1442,7 +1446,8 @@ export class GameRoom {
     const terrainInit: MatchTerrainInit =
       isCustom || matchConfig.gameMode === 'forts' || matchConfig.gameMode === 'side' ||
       // rocks are placed by ray maths, which browsers need not round alike: send the map itself
-      matchConfig.ropeAnchors
+      matchConfig.ropeAnchors ||
+      isDeepSea(matchConfig)
         ? this.buildRleTerrainInit(this.engine.grid)
         : {
             kind: 'procedural',

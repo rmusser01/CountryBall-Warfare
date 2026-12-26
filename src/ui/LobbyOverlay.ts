@@ -27,6 +27,9 @@ import {
 } from './teamIdentityLabels';
 import {
   getBoardPreset,
+  SEA_LABELS,
+  type SeaDepth,
+  seaOf,
   type BiomeId,
   type CpuDifficulty,
   type FortTemplateId,
@@ -1323,6 +1326,34 @@ export class LobbyOverlay {
     ropeField.appendChild(ropeGroup);
     procFields.appendChild(ropeField);
 
+    // Sea
+    const seaField = document.createElement('div');
+    seaField.className = 'setup-field';
+    const seaLabel = document.createElement('span');
+    seaLabel.className = 'setup-label';
+    seaLabel.textContent = 'Sea';
+    const seaGroup = document.createElement('div');
+    seaGroup.className = 'pill-group';
+    const lagoon = isSide && cfg.stripStyle === 'lagoon'; // always deep
+    for (const sea of Object.keys(SEA_LABELS) as SeaDepth[]) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.textContent = SEA_LABELS[sea];
+      btn.dataset.sea = sea;
+      btn.classList.toggle('active', (lagoon ? 'deep' : cfg.sea) === sea);
+      btn.disabled = isCustom || lagoon;
+      btn.addEventListener('click', (e) => {
+        blurTarget(e);
+        if (isCustom || lagoon || cfg.sea === sea) return;
+        this.callbacks.onUpdateConfig({ sea });
+      });
+      seaGroup.appendChild(btn);
+    }
+    seaField.appendChild(seaLabel);
+    seaField.appendChild(seaGroup);
+    procFields.appendChild(seaField);
+
     // Map Size
     const mapSizeField = document.createElement('div');
     mapSizeField.className = 'setup-field';
@@ -1865,6 +1896,7 @@ export class LobbyOverlay {
           ...(isForts ? ([['Fort Arena', formatFortTemplateLabel(cfg.fortTemplate)]] as Array<[string, string]>) : []),
           ...(isSide ? ([['Strip Style', STRIP_STYLE_LABELS[cfg.stripStyle]]] as Array<[string, string]>) : []),
           ['Rope Anchors', cfg.ropeAnchors ? 'Everywhere' : 'Off'],
+          ['Sea', SEA_LABELS[seaOf(cfg)]],
           ['Map Size', getBoardPreset(cfg.gameMode, cfg.mapSize).label],
           ['Biome', formatBiomeLabel(cfg.biome)],
           ['Island Seed', cfg.seed],

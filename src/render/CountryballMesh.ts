@@ -20,6 +20,7 @@ const SHOE_COLORS: Record<ShoeId, number> = {
   ice_shoes: 0xa8dcf0,
   water_shoes: 0xffd23f,
   climbing_shoes: 0x8a5a2b,
+  scuba: 0x1d9a8a,
 };
 
 /** Model-space ball radius: the mesh is built at nation size and the root scales it for matches. */
@@ -286,6 +287,7 @@ export class CountryballMesh {
   private readonly bodyGroup: THREE.Group;
   private readonly shoes = new THREE.Group();
   private readonly snorkel = new THREE.Group();
+  private readonly tank = new THREE.Group();
   private readonly spikes = new THREE.Group();
   private shoeMat!: THREE.MeshToonMaterial;
   private readonly eyeRig: EyeRig;
@@ -1565,7 +1567,7 @@ export class CountryballMesh {
     }
   }
 
-  /** One pair for all four kinds: `syncShoes` colours and stretches it. Big, so the ball doesn't hide them from behind. */
+  /** One pair for all five kinds: `syncShoes` colours and stretches it. Big, so the ball doesn't hide them from behind. */
   private buildShoes(): void {
     this.shoes.name = 'shoes';
     this.snorkel.name = 'snorkel';
@@ -1606,7 +1608,17 @@ export class CountryballMesh {
     mouth.rotation.set(0, 0.8, Math.PI / 2);
     this.snorkel.add(pipe, mouth);
 
-    this.bodyGroup.add(this.shoes, this.snorkel);
+    // On its back, where the camera behind it sees it.
+    this.tank.name = 'tank';
+    const tankGeo = this.trackGeometry(new THREE.CapsuleGeometry(0.36, 0.95, 4, 12));
+    const tank = new THREE.Mesh(tankGeo, toon(SHOE_COLORS.water_shoes));
+    tank.position.set(0, 1.3, -1.42);
+    tank.add(this.createInkOutline(tankGeo, 0.05));
+    const valve = new THREE.Mesh(this.trackGeometry(new THREE.CylinderGeometry(0.14, 0.14, 0.3, 8)), soleMat);
+    valve.position.set(0, 2.25, -1.42);
+    this.tank.add(tank, valve);
+
+    this.bodyGroup.add(this.shoes, this.snorkel, this.tank);
     this.syncShoes(undefined);
   }
 
@@ -1614,9 +1626,10 @@ export class CountryballMesh {
     this.shoes.visible = kind !== undefined;
     this.snorkel.visible = kind === 'water_shoes';
     this.spikes.visible = kind === 'ice_shoes';
+    this.tank.visible = kind === 'scuba';
     if (!kind) return;
     this.shoeMat.color.setHex(SHOE_COLORS[kind]);
-    this.shoes.scale.z = kind === 'water_shoes' ? 1.4 : 1; // flippers
+    this.shoes.scale.z = kind === 'water_shoes' ? 1.4 : kind === 'scuba' ? 1.7 : 1; // flippers
   }
 
   private applyOpacity(opacity: number): void {

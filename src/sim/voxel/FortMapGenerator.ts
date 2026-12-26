@@ -1,9 +1,13 @@
+import { sinkSeabed } from './DeepSea';
 import {
   BiomeId,
+  DEEP_SEA_LIFT,
+  DEEP_SEA_ROOM,
   FortSlotDef,
   FortTemplateId,
   MAP_SIZE_PRESETS,
   MapSizeId,
+  type SeaDepth,
   Vec3,
   VoxelMaterial,
 } from '../game/Types';
@@ -397,7 +401,21 @@ export function generateFortArena(
   mapSize: MapSizeId,
   teamCount: number,
   ropeAnchors?: boolean,
+  sea: SeaDepth = 'normal',
 ): GeneratedFortArena {
+  if (sea !== 'normal') {
+    const flat = generateFortArena(seed, template, biome, mapSize, teamCount, ropeAnchors);
+    const { sizeX, sizeY, sizeZ } = flat.grid;
+    const grid = new VoxelGrid(sizeX, sizeY + DEEP_SEA_ROOM, sizeZ);
+    sinkSeabed(flat.grid, grid, flat.waterLevel, sea === 'random' ? seed : null);
+    const lifted = <T extends Vec3>(p: T): T => ({ ...p, y: p.y + DEEP_SEA_LIFT });
+    return {
+      grid,
+      waterLevel: flat.waterLevel + DEEP_SEA_LIFT,
+      slots: flat.slots.map(lifted),
+      teamSpawnAnchors: flat.teamSpawnAnchors.map((team) => team.map(lifted)),
+    };
+  }
   const preset = MAP_SIZE_PRESETS[mapSize] ?? MAP_SIZE_PRESETS.medium;
   const teams = clamp(Math.floor(teamCount), 2, 4);
   const grid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ);

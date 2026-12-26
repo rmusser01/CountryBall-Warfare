@@ -332,11 +332,12 @@ describe('jumping in running shoes', () => {
 describe('a turn under water', () => {
   const drowned = (events: SimEvent[]) => events.filter((e) => e.type === 'UNIT_DROWNED').length;
 
-  it('must end ashore: time up or skipped, the ball drowns once and the match goes on', () => {
+  it('must end ashore the last time: time up or skipped, the ball drowns once and the match goes on', () => {
     for (const timeUp of [true, false]) {
       const engine = match();
       const u = engine.getActiveUnit()!;
       use(engine, 'water_shoes');
+      u.shoes!.turns = 1;
       intoTheSea(u);
       expect(drowned(run(engine, 60))).toBe(0);
       if (timeUp) engine.turnTimer = 0.01;
@@ -354,6 +355,7 @@ describe('a turn under water', () => {
     use(engine, 'water_shoes');
     use(engine, 'bat');
     expect(engine.phase).toBe('RETREAT');
+    u.shoes!.turns = 1;
     intoTheSea(u);
     const events = run(engine, 900, {}, () => engine.phase === 'ACTING');
     expect(drowned(events)).toBe(1);

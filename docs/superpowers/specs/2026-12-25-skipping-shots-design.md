@@ -1,6 +1,6 @@
 # Shots that skip across water
 
-Status: waiting for the owner's approval (written 2026-12-25). Nothing is built. It gets its own branch and pull request and needs neither shoes nor grip.
+Status: approved by the owner 2026-12-25. It gets its own branch and pull request and needs neither shoes nor grip.
 
 ## Why
 

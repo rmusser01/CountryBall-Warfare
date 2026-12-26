@@ -8,8 +8,9 @@ import {
   type UnitState,
   type Vec3,
 } from '../game/Types';
-import { CLIMB_SPEED, drowns, isSubmerged, RUN_SCALE, wears } from '../game/Shoes';
+import { CLIMB_SPEED, drowns, isSubmerged, RUN_SCALE, SWIM_SPEED, swims, wears } from '../game/Shoes';
 import { holdOnPlane } from '../game/StripPlane';
+import { TORPEDO_SPEED } from '../game/Weapons';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
 import { estimateSurfaceNormal } from './SurfaceNormal';
 import { raycastUnits, raycastVoxels } from './VoxelRaycast';
@@ -175,6 +176,7 @@ function tryStepUp(
   targetZ: number,
   radius: number,
   canStepUp: boolean,
+  maxHeight = STEP_UP_MAX_HEIGHT,
 ): boolean {
   if (!canStepUp) return false;
 
@@ -214,7 +216,7 @@ function tryStepUp(
   if (maxBlockY === -Infinity) return false;
 
   const fullTopY = maxBlockY + 1 + radius;
-  if (fullTopY - pos.y > STEP_UP_MAX_HEIGHT || fullTopY <= pos.y) {
+  if (fullTopY - pos.y > maxHeight || fullTopY <= pos.y) {
     return false;
   }
 
@@ -378,6 +380,86 @@ function skid(unit: UnitState, n: Vec3, g: number, dt: number, mu: number): void
   unit.vel.z *= keep;
 }
 
+/** How fast water takes the speed out of a ball that was hit, per second. */
+const WATER_DRAG = 4;
+/** How fast a swimming ball takes up the keys' speed, or stops, per second. */
+const SWIM_BLEND = 8;
+/** Water lifts a ball in diving gear over a step, and from the surface onto land one block above the water. */
+const WET_STEP = 1.3;
+const CLIMB_OUT_STEP = 2.3;
+
+/** How high a step a ball can take. */
+function stepHeight(unit: UnitState, waterLevel: number): number {
+  const deep = waterLevel - (unit.pos.y - UNIT_COLLISION_RADIUS);
+  if (deep <= 0 || !(wears(unit, 'water_shoes') || wears(unit, 'scuba'))) return STEP_UP_MAX_HEIGHT;
+  return deep < WET_STEP ? CLIMB_OUT_STEP : WET_STEP; // a swimmer floats 1.25 under the surface
+}
+
+/** Whether `pos` is over the board, which is as far as the sea goes. */
+function overBoard(grid: VoxelGrid, pos: Vec3): boolean {
+  return pos.x >= 0 && pos.x <= grid.sizeX && pos.z >= 0 && pos.z <= grid.sizeZ;
+}
+
+/**
+ * One tick of a ball in scuba gear under water: no weight, the same speed every way, still when no key is
+ * held. It stays below the surface unless a hit throws it out, never leaves the board, and climbs ashore
+ * (`stepHeight`). Never `grounded`, so nothing on land (jumps, falls, grip) applies.
+ */
+function swim(
+  grid: VoxelGrid,
+  unit: UnitState,
+  dir: Vec3,
+  waterLevel: number,
+  dt: number,
+): { landedFallDist: number; fallDamage: number; drowned: boolean; jumped: boolean } {
+  const { pos, vel } = unit;
+  if (!overBoard(grid, pos)) return { landedFallDist: 0, fallDamage: 0, drowned: true, jumped: false };
+  const knocked = unit.moveState === 'knocked';
+  const mag = Math.hypot(dir.x, dir.y, dir.z);
+  const held = !knocked && mag > 0.01;
+  const keep = Math.exp(-(knocked ? WATER_DRAG : SWIM_BLEND) * dt);
+  const top = held ? SWIM_SPEED / Math.max(1, mag) : 0;
+  vel.x = dir.x * top + (vel.x - dir.x * top) * keep;
+  vel.y = dir.y * top + (vel.y - dir.y * top) * keep;
+  vel.z = dir.z * top + (vel.z - dir.z * top) * keep;
+  holdOnPlane(grid, pos, vel);
+  unit.grounded = false;
+
+  const radius = UNIT_COLLISION_RADIUS;
+  // Just under the line where a ball counts as under water, so it doesn't bob in and out.
+  const surface = waterLevel + radius - 1.25;
+  const steps = Math.max(1, Math.ceil((Math.hypot(vel.x, vel.y, vel.z) * dt) / MAX_SUBSTEP_DIST));
+  const subDt = dt / steps;
+  for (let s = 0; s < steps; s++) {
+    for (const axis of ['x', 'z'] as const) {
+      const to = { x: pos.x, z: pos.z };
+      to[axis] += vel[axis] * subDt;
+      to[axis] = clamp(to[axis], radius, (axis === 'x' ? grid.sizeX : grid.sizeZ) - radius); // not off the board
+      if (to[axis] === pos[axis]) continue;
+      if (!overlapsSolid(grid, to.x, pos.y, to.z, radius)) pos[axis] = to[axis];
+      else if (!tryStepUp(grid, pos, to.x, to.z, radius, true, stepHeight(unit, waterLevel))) vel[axis] = 0;
+    }
+    let y = pos.y + vel.y * subDt;
+    if (!knocked && vel.y > 0) y = Math.max(pos.y, Math.min(y, surface));
+    const stop =
+      vel.y > 0
+        ? resolveCeilingY(grid, pos.x, pos.y, y, pos.z, radius)
+        : resolveLandingY(grid, pos.x, pos.y, y, pos.z, radius);
+    pos.y = stop ?? y;
+    if (stop !== null || y === surface) vel.y = 0;
+  }
+  unit.fallStartY = pos.y;
+
+  const still = !held && Math.hypot(vel.x, vel.y, vel.z) < SLEEP_SPEED_THRESHOLD;
+  unit.sleepTimer = still ? unit.sleepTimer + dt : 0;
+  unit.settled = still && unit.sleepTimer >= SLEEP_TIME_THRESHOLD;
+  if (unit.settled) {
+    unit.vel = { x: 0, y: 0, z: 0 };
+    unit.moveState = 'normal';
+  }
+  return { landedFallDist: 0, fallDamage: 0, drowned: isOutOfBoard(pos, grid), jumped: false };
+}
+
 export function stepUnitMovement(
   grid: VoxelGrid,
   unit: UnitState,
@@ -388,13 +470,21 @@ export function stepUnitMovement(
   gravityScale = 1.0,
   /** Walking on its own feet, not driven by a tool: running and climbing shoes count. */
   onFoot = false,
+  /** Up (above zero) and down for a swimming ball. */
+  up = 0,
 ): { landedFallDist: number; fallDamage: number; drowned: boolean; jumped: boolean } {
   if (!unit.alive) {
     return { landedFallDist: 0, fallDamage: 0, drowned: false, jumped: false };
   }
 
+  if (swims(unit, waterLevel)) return swim(grid, unit, { x: moveDir.x, y: up, z: moveDir.z }, waterLevel, dt);
+
   const radius = UNIT_COLLISION_RADIUS;
   const wasGrounded = unit.grounded;
+  if (unit.moveState === 'knocked' && isSubmerged(unit, waterLevel)) {
+    const keep = Math.exp(-WATER_DRAG * dt);
+    unit.vel = { x: unit.vel.x * keep, y: unit.vel.y * keep, z: unit.vel.z * keep };
+  }
   let jumped = false;
   const climber = onFoot && unit.moveState !== 'knocked' && wears(unit, 'climbing_shoes');
   const climbing = climber && unit.vel.y === CLIMB_SPEED; // as the last step left it
@@ -489,13 +579,13 @@ export function stepUnitMovement(
       if (!overlapsSolid(grid, nextX, unit.pos.y, nextZ, radius)) {
         unit.pos.x = nextX;
         unit.pos.z = nextZ;
-      } else if (!tryStepUp(grid, unit.pos, nextX, nextZ, radius, canStepUp)) {
+      } else if (!tryStepUp(grid, unit.pos, nextX, nextZ, radius, canStepUp, stepHeight(unit, waterLevel))) {
         // Resolve X and Z independently (wall slide)
         if (dx !== 0) {
           const tryX = unit.pos.x + dx;
           if (!overlapsSolid(grid, tryX, unit.pos.y, unit.pos.z, radius)) {
             unit.pos.x = tryX;
-          } else if (!tryStepUp(grid, unit.pos, tryX, unit.pos.z, radius, canStepUp)) {
+          } else if (!tryStepUp(grid, unit.pos, tryX, unit.pos.z, radius, canStepUp, stepHeight(unit, waterLevel))) {
             unit.vel.x = 0;
             if (isWall(tryX, unit.pos.z)) walled += moveDir.x ** 2;
           }
@@ -504,7 +594,7 @@ export function stepUnitMovement(
           const tryZ = unit.pos.z + dz;
           if (!overlapsSolid(grid, unit.pos.x, unit.pos.y, tryZ, radius)) {
             unit.pos.z = tryZ;
-          } else if (!tryStepUp(grid, unit.pos, unit.pos.x, tryZ, radius, canStepUp)) {
+          } else if (!tryStepUp(grid, unit.pos, unit.pos.x, tryZ, radius, canStepUp, stepHeight(unit, waterLevel))) {
             unit.vel.z = 0;
             if (isWall(unit.pos.x, tryZ)) walled += moveDir.z ** 2;
           }
@@ -733,6 +823,40 @@ function canSkip(proj: ProjectileState): boolean {
   return speed >= SKIP_MIN_SPEED && -proj.vel.y <= SKIP_MAX_SINE * speed;
 }
 
+/** Blocks per second a Depth Charge sinks. */
+const SINK_SPEED = 4;
+/** How fast a thrown Depth Charge loses its speed in the water, per second. */
+const CHARGE_BLEND = 3;
+/** How fast a Torpedo levels out: at 45 degrees from a low shore it just reaches the bottom of a deep sea. */
+const TORPEDO_BLEND = 1.7;
+
+/**
+ * A Torpedo or Depth Charge below the surface: no weight, no wind. The Depth Charge slows to a steady sink.
+ * A Torpedo fired down there (`gravityScale` 0) runs straight; one that fell in levels out. Neither leaves
+ * the water: a Torpedo that reaches the surface runs on just below it.
+ */
+export function runUnderWater(
+  proj: Pick<ProjectileState, 'weaponId' | 'pos' | 'vel' | 'gravityScale'>,
+  waterLevel: number,
+  dt: number,
+): void {
+  const { vel } = proj;
+  if (proj.weaponId === 'depth_charge') {
+    const keep = Math.exp(-CHARGE_BLEND * dt);
+    proj.vel = { x: vel.x * keep, y: -SINK_SPEED + (vel.y + SINK_SPEED) * keep, z: vel.z * keep };
+    return;
+  }
+  const surfaced = vel.y > 0 && proj.pos.y + vel.y * dt > waterLevel - 0.4;
+  if (proj.gravityScale === 0 && !surfaced) return;
+  const keep = surfaced ? 0 : Math.exp(-TORPEDO_BLEND * dt);
+  const run = TORPEDO_SPEED / Math.max(1e-6, Math.hypot(vel.x, vel.z));
+  proj.vel = {
+    x: vel.x * (run + (1 - run) * keep),
+    y: vel.y * keep,
+    z: vel.z * (run + (1 - run) * keep),
+  };
+}
+
 /**
  * One tick of projectile flight. Bouncing projectiles bounce off the smoothed ground normal and,
  * once a bounce leaves too little speed, roll along the ground (`rolling`); `bounced` is true only
@@ -766,15 +890,22 @@ export function stepProjectile(
 
   // Gravity & wind
   const gravity = GRAVITY * (proj.gravityScale ?? 1);
-  proj.vel.y -= gravity * dt;
-  proj.vel.x += wind.x * proj.windFactor * dt;
-  proj.vel.z += wind.z * proj.windFactor * dt;
+  const seaShot = proj.weaponId === 'torpedo' || proj.weaponId === 'depth_charge';
+  if (seaShot && proj.pos.y < waterLevel) {
+    runUnderWater(proj, waterLevel, dt);
+  } else {
+    proj.vel.y -= gravity * dt;
+    proj.vel.x += wind.x * proj.windFactor * dt;
+    proj.vel.z += wind.z * proj.windFactor * dt;
+  }
+  if (seaShot) waterLevel = -Infinity; // the water does not stop it
   holdOnPlane(grid, proj.pos, proj.vel);
   if (proj.rolling && proj.contactNormal) {
     roll(proj.vel, proj.contactNormal, gravity, dt, gap <= PROJECTILE_ROLL_TOUCH);
   }
 
-  const ignoreUnitId = proj.age < PROJECTILE_OWNER_GRACE_SECONDS ? proj.ownerId : undefined;
+  // A Depth Charge starts right under the ball that lets it go.
+  const ignoreUnitId = proj.age < PROJECTILE_OWNER_GRACE_SECONDS || proj.weaponId === 'depth_charge' ? proj.ownerId : undefined;
   const speed = Math.hypot(proj.vel.x, proj.vel.y, proj.vel.z);
   const steps = Math.max(1, Math.ceil((speed * dt) / MAX_SUBSTEP_DIST));
   const subDt = dt / steps;
@@ -812,7 +943,7 @@ export function stepProjectile(
     const toWater = stepDy < 0 ? ((proj.pos.y - waterLevel) / -stepDy) * segLen : Infinity;
     const toHit = Math.min(unitHit?.distance ?? Infinity, voxelHit.hit ? voxelHit.distance : Infinity);
     // Land level with the sea is as far away as the water: it counts as land, whatever the rounding says.
-    if (toWater <= segLen && toWater < toHit - 1e-6 && canSkip(proj)) {
+    if (toWater <= segLen && toWater < toHit - 1e-6 && canSkip(proj) && overBoard(grid, proj.pos)) {
       proj.pos = { x: proj.pos.x + dir.x * toWater, y: waterLevel, z: proj.pos.z + dir.z * toWater };
       proj.vel.x *= SKIP_KEEPS_FORWARD;
       proj.vel.y *= -SKIP_KEEPS_BOUNCE;

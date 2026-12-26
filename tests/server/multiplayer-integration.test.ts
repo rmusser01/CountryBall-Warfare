@@ -24,7 +24,7 @@ import {
 import type { MatchEngine } from '../../src/sim/game/MatchEngine';
 import { WEAPONS } from '../../src/sim/game/Weapons';
 import { RemoteMatchView } from '../../src/net/RemoteMatchView';
-import { getBoardPreset } from '../../src/sim/game/Types';
+import { getBoardPreset, seaOf } from '../../src/sim/game/Types';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 import { groundWithoutAnchor } from '../../src/sim/voxel/RopeAnchors';
 import { drawStripTerrain, generateStrip } from '../../src/sim/voxel/StripGenerator';
@@ -1897,10 +1897,38 @@ describe('Authoritative Multiplayer Server Integration', () => {
     expect(sameGrid(replay(init2, []).grid.rawData(), server.rawData())).toBe(true);
   });
 
+  it.each([
+    ['a deep sea in 3D', { gameMode: 'classic', sea: 'deep' }],
+    ['a random sea in 3D', { gameMode: 'classic', sea: 'random' }],
+    ['a deep sea in Side View', { sea: 'deep' }],
+    ['a random sea in Forts', { gameMode: 'forts', sea: 'random' }],
+    ['the Lagoon', { stripStyle: 'lagoon' }],
+  ] as const)('%s reaches both clients whole, water and all', async (_name, patch) => {
+    const srv = await startServer();
+    const { p1, p2, s1 } = await openSideRoom(srv);
+    p1.send({ type: 'update_room_config', ...patch });
+    await p2.waitForNext((m) => m.type === 'room_state' && Object.entries(patch).every(([k, v]) => (m.configSummary as unknown as Record<string, unknown>)[k] === v));
+    p2.send({ type: 'set_ready', ready: true });
+    await p1.waitForNext((m) => m.type === 'room_state' && m.players.some((p) => !p.isHost && p.ready));
+    p1.send({ type: 'start_match' });
+    const inits = await Promise.all([p1, p2].map((p) => p.waitFor<MatchInitMsg>((m) => m.type === 'match_init')));
+    const room = srv.roomManager.getRoom(s1.roomCode) as unknown as { engine: { grid: VoxelGrid; waterLevel: number } };
+    const { grid, waterLevel } = room.engine;
+    const side = inits[0].config.gameMode === 'side' ? 'side' : 'classic';
+    const normal = getBoardPreset(side, inits[0].config.mapSize!);
+    expect([grid.sizeY, waterLevel]).toEqual([normal.sizeY + 16, normal.initialWaterLevel + 12]);
+    for (const init of inits) {
+      expect(seaOf(init.config)).not.toBe('normal');
+      const view = replay(init, []);
+      expect(view.waterLevel).toBe(waterLevel);
+      expect(sameGrid(view.grid.rawData(), grid.rawData())).toBe(true);
+    }
+  });
+
   it('with it on, both clients and the server have the same strip', async () => {
     const srv = await startServer();
     const { p1, p2, s1 } = await openSideRoom(srv);
-    p1.send({ type: 'update_room_config', stripStyle: 'spires', ropeAnchors: true });
+    p1.send({ type: 'update_room_config', stripStyle: 'spires', ropeAnchors: true, sea: 'normal' });
     await p2.waitForNext((m) => m.type === 'room_state' && m.configSummary.ropeAnchors);
     p2.send({ type: 'set_ready', ready: true });
     await p1.waitForNext((m) => m.type === 'room_state' && m.players.some((p) => !p.isHost && p.ready));

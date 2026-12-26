@@ -1,6 +1,6 @@
 # Underwater battles
 
-Status: waiting for the owner's approval (written 2026-12-25). Nothing is built. It builds on the shoes (`feat/shoes`), and comes after skipping shots.
+Status: approved by the owner 2026-12-25. It builds on the shoes (`feat/shoes`), and comes after skipping shots.
 
 ## Why
 
@@ -10,9 +10,9 @@ The owner asked for battles under water: underwater weapons, the snorkel and wat
 
 Measured on ready-made maps: every sea is **3 blocks deep**, 2 in Forts. A ball is about 2 blocks tall. There is nothing to swim in. So this piece starts with deep seas:
 
-- A match rule, **Sea: Normal / Deep**, for 3D and Side View maps. Deep makes the sea 15 blocks deep by lifting the land and the surface 12 blocks. The shore goes down one block at a time, so a ball in water shoes can walk in and out.
+- A match rule, **Sea: Random / Normal / Deep**, for every map built from a seed: 3D, Side View and Forts. Deep makes the water 15 blocks deep by lifting the land and the surface 12 blocks. **Random**, the usual setting, gives each sea and each lake its own depth of 3 to 15 blocks, drawn from the map's seed (the owner asked for this on 2026-12-25). Two bodies of water of the same size in 3D and Forts get the same depth, so a mirrored Forts map stays fair. The shore goes down one block at a time, so a ball in water shoes can walk in and out.
 - Side View has sea only at its two ends, about 15% of the map. It gets a new map style, **Lagoon**: two shores with a deep sea between them.
-- Maps from the editor keep the water level their maker set. Forts stay as they are.
+- Maps from the editor keep the water level their maker set. The editor itself, and Practice, start with a normal sea. The Lagoon is always 15 deep.
 
 ## The gear
 

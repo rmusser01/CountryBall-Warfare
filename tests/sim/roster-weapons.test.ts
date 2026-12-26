@@ -59,15 +59,15 @@ describe('Roster & Weapons definitions', () => {
     expect(getMapSizePreset('large').sizeX).toBe(256);
   });
 
-  it('defines 49 weapons across 5 categories with spec-compliant ammo, renames, and quick bar', () => {
-    expect(WEAPON_ORDER).toHaveLength(49);
+  it('defines 52 weapons across 5 categories with spec-compliant ammo, renames, and quick bar', () => {
+    expect(WEAPON_ORDER).toHaveLength(52);
     expect(QUICK_BAR_WEAPONS).toHaveLength(9);
     expect(WEAPON_CATEGORIES).toHaveLength(5);
-    expect(WEAPON_CATEGORIES.map((c) => c.weapons.length)).toEqual([6, 14, 7, 16, 6]);
+    expect(WEAPON_CATEGORIES.map((c) => c.weapons.length)).toEqual([7, 15, 7, 17, 6]);
 
     const categorizedIds = WEAPON_CATEGORIES.flatMap((c) => [...c.weapons]);
-    expect(categorizedIds).toHaveLength(49);
-    expect(new Set(categorizedIds).size).toBe(49);
+    expect(categorizedIds).toHaveLength(52);
+    expect(new Set(categorizedIds).size).toBe(52);
     expect(WEAPON_ORDER).toEqual(categorizedIds);
 
     expect(WEAPON_CATEGORIES[0].weapons).toEqual([
@@ -77,6 +77,7 @@ describe('Roster & Weapons definitions', () => {
       'falcon',
       'airstrike',
       'napalm_strike',
+      'torpedo',
     ]);
     expect(WEAPON_CATEGORIES[1].weapons).toEqual([
       'grenade',
@@ -87,6 +88,7 @@ describe('Roster & Weapons definitions', () => {
       'molotov',
       'mustard_gas',
       'sticky_clay',
+      'depth_charge',
       'ram',
       'hussar',
       'babushka',
@@ -120,11 +122,12 @@ describe('Roster & Weapons definitions', () => {
       'ice_shoes',
       'water_shoes',
       'climbing_shoes',
+      'scuba',
     ]);
     expect(WEAPON_CATEGORIES[4]).toMatchObject({ id: 'super', label: 'Super Weapons', accent: '#facc15' });
     expect(WEAPON_CATEGORIES[4].weapons).toEqual([...SUPER_WEAPONS]);
     expect(SUPER_WEAPONS).toEqual(['obelisk', 'orbital_laser', 'bomb_500kg', 'meteor_barrage', 'earthquake', 'nuke']);
-    expect(WEAPON_ORDER.slice(43)).toEqual([...SUPER_WEAPONS]);
+    expect(WEAPON_ORDER.slice(46)).toEqual([...SUPER_WEAPONS]);
 
     // Verify renamed display metadata while preserving internal WeaponId keys
     expect(WEAPONS.banana.name).toBe('Potassium Cluster');

@@ -42,11 +42,11 @@ describe('saved preferences', () => {
     expect(Object.keys(loadSetup(storage)!.config)).toEqual(['gameMode', 'seed']);
   });
 
-  it('keeps a saved ropeAnchors, but only a boolean', () => {
+  it.each([['ropeAnchors', true], ['sea', 'deep']])('keeps a saved %s, but only one it knows', (key, value) => {
     const storage = memory();
-    storage.setItem(SETUP_KEY, JSON.stringify({ config: { ropeAnchors: true } }));
-    expect(loadSetup(storage)!.config).toEqual({ ropeAnchors: true });
-    storage.setItem(SETUP_KEY, JSON.stringify({ config: { ropeAnchors: 'yes' } }));
+    storage.setItem(SETUP_KEY, JSON.stringify({ config: { [key]: value } }));
+    expect(loadSetup(storage)!.config).toEqual({ [key]: value });
+    storage.setItem(SETUP_KEY, JSON.stringify({ config: { [key]: 'yes' } }));
     expect(loadSetup(storage)!.config).toEqual({});
   });
 

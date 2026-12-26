@@ -118,6 +118,7 @@ describe('touchWording', () => {
       ['Click island to drop Airstrike', 'Tap island to drop Airstrike'],
       ['[WASD] swing, [Q/E] up / down, [Space] lets go.', '◀▶▲▼ swing, ▲▼ up / down, Jump lets go.'],
       ['Left-click target to lock beacon, then hold [F] to launch.', 'Tap target to lock beacon, then hold Fire to launch.'],
+      ['[Space] up, [Shift] down.', 'Jump up, Long down.'],
       ['Press [G] for 1–5s fuse.', 'Press Fuse for 1–5s fuse.'],
       ['Free action (1/turn): click to place bridge.', 'Free action (1/turn): tap to place bridge.'],
       ['fly with [WASD/Arrows]!', 'fly with ◀▶▲▼!'],

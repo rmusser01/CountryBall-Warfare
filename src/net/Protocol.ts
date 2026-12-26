@@ -33,6 +33,8 @@ import {
   type FortStateView,
   type FortTemplateId,
   type GameMode,
+  SEA_LABELS,
+  type SeaDepth,
   type StripStyleChoice,
   type GasCloudState,
   type GraveStyle,
@@ -107,6 +109,7 @@ export interface RoomConfigPatch {
   gameMode?: GameMode;
   stripStyle?: StripStyleChoice;
   ropeAnchors?: boolean;
+  sea?: SeaDepth;
   fortTemplate?: FortTemplateId;
   preset?: IslandPreset;
   countryMap?: CountryMapConfig;
@@ -132,6 +135,7 @@ export interface RoomConfigSummary {
   gameMode: GameMode;
   stripStyle: StripStyleChoice;
   ropeAnchors: boolean;
+  sea: SeaDepth;
   fortTemplate: FortTemplateId;
   preset: IslandPreset;
   countryMap?: CountryMapConfig;
@@ -384,7 +388,7 @@ export type ServerMessage =
 
 const ROOM_CODE_CHARS = new Set(ROOM_CODE_ALPHABET);
 const VALID_GAME_MODES = new Set<string>(['classic', 'forts', 'side']);
-const VALID_STRIP_STYLES = new Set<string>(['random', 'spires', 'construction', 'cavern']);
+const VALID_STRIP_STYLES = new Set<string>(['random', 'spires', 'construction', 'cavern', 'lagoon']);
 const VALID_FORT_TEMPLATES = new Set<string>([
   'twin_citadels',
   'siege_causeway',
@@ -642,6 +646,10 @@ function isStripStyle(v: unknown): v is StripStyleChoice {
   return typeof v === 'string' && VALID_STRIP_STYLES.has(v);
 }
 
+function isSeaDepth(v: unknown): v is SeaDepth {
+  return typeof v === 'string' && Object.hasOwn(SEA_LABELS, v);
+}
+
 function isFortTemplate(v: unknown): v is FortTemplateId {
   return typeof v === 'string' && VALID_FORT_TEMPLATES.has(v);
 }
@@ -713,6 +721,10 @@ function parseRoomConfigPatch(
       return { ok: false, error: 'Invalid ropeAnchors' };
     }
     patch.ropeAnchors = obj.ropeAnchors;
+  }
+  if (obj.sea !== undefined) {
+    if (!isSeaDepth(obj.sea)) return { ok: false, error: 'Invalid sea' };
+    patch.sea = obj.sea;
   }
   if (obj.fortTemplate !== undefined) {
     if (!isFortTemplate(obj.fortTemplate)) return { ok: false, error: 'Invalid fortTemplate' };
@@ -1214,6 +1226,7 @@ function validateRoomStatePayload(obj: Record<string, unknown>): obj is Record<s
     !isGameMode(cfg.gameMode) ||
     !isStripStyle(cfg.stripStyle) ||
     typeof cfg.ropeAnchors !== 'boolean' ||
+    !isSeaDepth(cfg.sea) ||
     !isFortTemplate(cfg.fortTemplate) ||
     !isPreset(cfg.preset) ||
     !isBiome(cfg.biome) ||
@@ -1330,6 +1343,7 @@ function validateMatchConfig(raw: unknown): raw is MatchConfig {
   if (raw.gameMode !== undefined && !isGameMode(raw.gameMode)) return false;
   if (raw.stripStyle !== undefined && !isStripStyle(raw.stripStyle)) return false;
   if (raw.ropeAnchors !== undefined && typeof raw.ropeAnchors !== 'boolean') return false;
+  if (raw.sea !== undefined && !isSeaDepth(raw.sea)) return false;
   if (raw.fortTemplate !== undefined && !isFortTemplate(raw.fortTemplate)) return false;
   if (raw.countryMap !== undefined) {
     const res = parseCountryMapConfig(raw.countryMap);

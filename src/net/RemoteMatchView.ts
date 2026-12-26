@@ -7,8 +7,8 @@ import {
   aimPitchMinFor,
   DEFAULT_ISLAND_PRESET,
   getBoardPreset,
-  getMapSizePreset,
   INITIAL_WATER_LEVEL,
+  seaOf,
   UNIT_COLLISION_RADIUS,
   type ActiveToolState,
   type CrateState,
@@ -348,7 +348,8 @@ export class RemoteMatchView implements MatchView {
     this.fortFocusTimer = 0;
 
     if (init.terrain.kind === 'procedural') {
-      const preset = getMapSizePreset(init.terrain.mapSize);
+      const sea = seaOf(init.config);
+      const preset = getBoardPreset('classic', init.terrain.mapSize, sea);
       const grid = new VoxelGrid(preset.sizeX, preset.sizeY, preset.sizeZ);
       generateIsland(grid, {
         seed: init.terrain.seed,
@@ -356,6 +357,7 @@ export class RemoteMatchView implements MatchView {
         biome: init.terrain.biome,
         waterLevel: init.terrain.waterLevel,
         countryMap: init.terrain.countryMap,
+        sea,
       });
       grid.markAllDirty();
       this.grid = grid;

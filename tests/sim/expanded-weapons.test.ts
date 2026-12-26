@@ -356,8 +356,11 @@ describe('Expanded Offensive Arsenal', () => {
       'running_shoes',
       'water_shoes',
       'climbing_shoes',
+      'scuba',
+      'torpedo',
+      'depth_charge',
     ]);
-    expect(expectedNewPool.size).toBe(34);
+    expect(expectedNewPool.size).toBe(37);
 
     const smallGrid = new VoxelGrid(64, 32, 64);
     for (let z = 8; z < 56; z++) {

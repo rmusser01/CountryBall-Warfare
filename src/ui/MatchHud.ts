@@ -12,6 +12,7 @@ import {
   FORT_WONDER_MIN_BUILDINGS,
 } from '../sim/game/FortSystem';
 import {
+  UNIT_COLLISION_RADIUS,
   UNIT_START_HP,
   fullHp,
   type BridgeShape,
@@ -19,8 +20,8 @@ import {
   type MatchView,
   type WeaponId,
 } from '../sim/game/Types';
-import { isSubmerged } from '../sim/game/Shoes';
-import { QUICK_BAR_WEAPONS, WEAPON_CATEGORIES, WEAPON_ORDER, WEAPONS } from '../sim/game/Weapons';
+import { isSubmerged, SNORKEL_DEPTH } from '../sim/game/Shoes';
+import { QUICK_BAR_WEAPONS, UNDERWATER_WEAPONS, WEAPON_CATEGORIES, WEAPON_ORDER, WEAPONS } from '../sim/game/Weapons';
 import { HpCountdown, pendingTint } from './hpCountdown';
 import { TeamPanel } from './TeamPanel';
 import { FirstHints } from './FirstHints';
@@ -104,6 +105,9 @@ export const WEAPON_ICONS: Record<WeaponId, string> = {
   ice_shoes: '⛸️',
   water_shoes: '🤿',
   climbing_shoes: '🧗',
+  scuba: '🐠',
+  torpedo: '🦈',
+  depth_charge: '🛢️',
   double_damage: '💪',
   radar: '🧭',
   obelisk: '🗿',
@@ -128,6 +132,7 @@ const CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['F', 'Hold to fire'],
   ['9', 'Rope'],
   ['Q E', 'Rope up / down'],
+  ['Space / Shift', 'Swim up / down'],
   ['B', 'Fort build'],
   ['Tab', 'Arsenal'],
   ['T', 'Switch ball'],
@@ -154,6 +159,7 @@ const SIDE_CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['F', 'Hold to fire'],
   ['9', 'Rope'],
   ['Q E', 'Rope up / down'],
+  ['Space / Shift', 'Swim up / down'],
   ['Tab', 'Arsenal'],
   ['T', 'Switch ball'],
   ['Backspace', 'End retreat (×2: skip turn)'],
@@ -1361,7 +1367,13 @@ export class MatchHud {
 
     let promptText = '';
     if (localControlsTurn && activeUnit?.alive && isSubmerged(activeUnit, engine.waterLevel)) {
-      promptText = 'UNDER WATER · No weapons · Get ashore before your turn ends';
+      const depth = Math.ceil(engine.waterLevel - activeUnit.pos.y + UNIT_COLLISION_RADIUS);
+      const parts = ['UNDER WATER', activeUnit.shoes?.kind === 'scuba' ? `${depth} deep` : `${depth} of ${SNORKEL_DEPTH} deep`];
+      if (engine.phase === 'ACTING' && !UNDERWATER_WEAPONS.has(engine.selectedWeapon)) {
+        parts.push(`${WEAPONS[engine.selectedWeapon].name} doesn't work here`);
+      }
+      if (activeUnit.shoes?.turns === 1) parts.push('Last turn: get ashore before it ends');
+      promptText = parts.join(' · ');
     } else if (engine.phase === 'ACTING' && localControlsTurn) {
       if (
         this.fortPlacementMode !== null &&
@@ -1631,6 +1643,7 @@ export class MatchHud {
 
     // Hotbar always shows the local team's own ammo (opponent ammo is redacted online)
     const ammoTeam = localIdx !== null ? (engine.teams[localIdx] ?? activeTeam) : activeTeam;
+    const underWater = Boolean(activeUnit && isSubmerged(activeUnit, engine.waterLevel));
 
     const syncSlotNode = (id: WeaponId, slot: WeaponSlotNodes): void => {
       slot.button.hidden = id === 'radar' && !engine.fog.enabled;
@@ -1642,7 +1655,7 @@ export class MatchHud {
         id === 'parachute' && this.parachuteActiveNow && engine.phase === 'ACTING';
       const isPogoDetachSlot = id === 'pogo' && this.pogoActiveNow && engine.phase === 'ACTING';
       const isDetachSlot = isJetpackDetachSlot || isParachuteDetachSlot || isPogoDetachSlot;
-      const isFreeActionSpent =
+      const isShut =
         (id === 'jetpack' && engine.jetpackUsedThisTurn && !isJetpackDetachSlot) ||
         (id === 'pogo' && engine.pogoUsedThisTurn && !isPogoDetachSlot) ||
         (id === 'girder' && engine.bridgeUsedThisTurn) ||
@@ -1650,10 +1663,11 @@ export class MatchHud {
         (id === 'low_gravity' && engine.lowGravityUsedThisTurn) ||
         (id === 'double_damage' && engine.doubleDamageUsedThisTurn) ||
         (id === 'radar' && engine.radarScan !== null) ||
-        engine.getActiveUnit()?.shoes?.kind === id;
+        engine.getActiveUnit()?.shoes?.kind === id ||
+        (underWater && !UNDERWATER_WEAPONS.has(id));
       const isEmpty = slotAmmo <= 0 && !isDetachSlot;
       const isLockedOut =
-        ((shotgunLocked && id !== 'shotgun') || switchBlockedByPhase || isFreeActionSpent) &&
+        ((shotgunLocked && id !== 'shotgun') || switchBlockedByPhase || isShut) &&
         !isDetachSlot;
 
       slot.ammoSpan.textContent = formatAmmo(slotAmmo);
@@ -1661,10 +1675,10 @@ export class MatchHud {
       slot.button.classList.toggle('empty', isEmpty);
       slot.button.classList.toggle(
         'locked',
-        !isEmpty && isLockedOut && (!isActive || isFreeActionSpent),
+        !isEmpty && isLockedOut && (!isActive || isShut),
       );
       slot.button.disabled =
-        !localControlsTurn || isEmpty || (isLockedOut && (!isActive || isFreeActionSpent));
+        !localControlsTurn || isEmpty || (isLockedOut && (!isActive || isShut));
       const def = WEAPONS[id];
       if (def.category === 'super') {
         slot.button.title = isEmpty ? 'Crate only' : `${def.name} — ${def.tip}`;

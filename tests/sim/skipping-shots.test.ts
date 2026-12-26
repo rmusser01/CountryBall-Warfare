@@ -58,6 +58,12 @@ describe('a shot that meets the water', () => {
     expect(p.pos.z).toBe(z);
   });
 
+  it.each([[399, 1], [401, 0]])('skips up to the edge of the board and no further (from x %s)', (x, skips) => {
+    const p = low(10, 40, { pos: { x, y: SEA + 0.001, z: 20 } });
+    fly(sea(), p);
+    expect(p.skips).toBe(skips);
+  });
+
   it('sinks as before when it is not a shot that skips', () => {
     const p = low(10, 40, { skips: undefined });
     expect(fly(sea(), p).drowned).toBe(true);

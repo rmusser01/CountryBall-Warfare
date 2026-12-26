@@ -174,14 +174,18 @@ export type FortActionCommand =
   | { action: 'repair'; buildingId: string };
 export type BiomeId = 'temperate' | 'alpine' | 'desert' | 'volcanic';
 export type MapSizeId = 'small' | 'medium' | 'large';
-export type StripStyleId = 'spires' | 'construction' | 'cavern';
+export type StripStyleId = 'spires' | 'construction' | 'cavern' | 'lagoon';
 export type StripStyleChoice = StripStyleId | 'random';
 export const STRIP_STYLE_LABELS: Record<StripStyleChoice, string> = {
   random: 'Random',
   spires: 'Spire field',
   construction: 'Construction site',
   cavern: 'Cavern',
+  lagoon: 'Lagoon',
 };
+/** How deep the water of a map built from a seed is. Random: 3 to 15 blocks, for each sea and lake on its own. */
+export type SeaDepth = 'random' | 'normal' | 'deep';
+export const SEA_LABELS: Record<SeaDepth, string> = { random: 'Random', normal: 'Normal', deep: 'Deep' };
 
 export const COUNTRY_MAP_IDS = [
   'poland',
@@ -289,9 +293,25 @@ export const STRIP_SIZE_PRESETS: Record<MapSizeId, MapSizePreset> = {
   large: { id: 'large', label: 'Large (352)', sizeX: 352, sizeY: 96, sizeZ: 8, initialWaterLevel: 8.0, fogVisionScale: 1.3, maxOrbitDistance: 365, setupOrbitDistance: 245 },
 };
 
+/** A deep or random sea: the ordinary map this many blocks higher, on a board with this much more room for it. */
+export const DEEP_SEA_LIFT = 12;
+export const DEEP_SEA_ROOM = 16; // whole mesh chunks, so more than the lift
+
 /** The size preset for a match: strip sizes in Side View, the 3D presets otherwise. */
-export function getBoardPreset(mode: GameMode | undefined, size?: MapSizeId): MapSizePreset {
-  return mode === 'side' ? (STRIP_SIZE_PRESETS[size ?? 'small'] ?? STRIP_SIZE_PRESETS.small) : getMapSizePreset(size);
+export function getBoardPreset(mode: GameMode | undefined, size?: MapSizeId, sea: SeaDepth = 'normal'): MapSizePreset {
+  const preset = mode === 'side' ? (STRIP_SIZE_PRESETS[size ?? 'small'] ?? STRIP_SIZE_PRESETS.small) : getMapSizePreset(size);
+  return sea !== 'normal'
+    ? { ...preset, sizeY: preset.sizeY + DEEP_SEA_ROOM, initialWaterLevel: preset.initialWaterLevel + DEEP_SEA_LIFT }
+    : preset;
+}
+
+/**
+ * The sea a match's map is built with: the match rule, or deep on the Lagoon, which always is.
+ * A saved map keeps the water its maker gave it.
+ */
+export function seaOf(m: Pick<MatchConfig, 'gameMode' | 'stripStyle' | 'sea' | 'customWaterLevel'>): SeaDepth {
+  if (m.customWaterLevel !== undefined) return 'normal';
+  return m.gameMode === 'side' && m.stripStyle === 'lagoon' ? 'deep' : (m.sea ?? 'normal');
 }
 
 /**
@@ -395,6 +415,9 @@ export type WeaponId =
   | 'ice_shoes'
   | 'water_shoes'
   | 'climbing_shoes'
+  | 'scuba'
+  | 'torpedo'
+  | 'depth_charge'
   | 'obelisk'
   | 'earthquake'
   | 'nuke'
@@ -544,7 +567,7 @@ export interface PlayerInput {
   backflip?: boolean;
   /** With `jump` (Shift+Space): a long jump while walking, a backflip while standing. */
   longJump?: boolean;
-  /** Rope: above zero reels in, below zero pays out. */
+  /** Rope: above zero reels in, below zero pays out. Swimming: up and down. */
   reel?: number;
   aimDeltaYaw: number;
   aimDeltaPitch: number;
@@ -571,7 +594,7 @@ export interface RadarScan {
   pings: RadarPing[];
 }
 
-export type ShoeId = Extract<WeaponId, 'running_shoes' | 'ice_shoes' | 'water_shoes' | 'climbing_shoes'>;
+export type ShoeId = Extract<WeaponId, 'running_shoes' | 'ice_shoes' | 'water_shoes' | 'climbing_shoes' | 'scuba'>;
 
 export interface UnitState {
   id: string;
@@ -754,6 +777,8 @@ export interface MatchConfig {
   stripStyle?: StripStyleChoice;
   /** Side View: floating rocks so that all walkable ground has something to rope to. Absent = off. */
   ropeAnchors?: boolean;
+  /** The sea of a map built from a seed. Absent = normal. See `seaOf`. */
+  sea?: SeaDepth;
   countryMap?: CountryMapConfig;
   customWaterLevel?: number;
   customSpawns?: CustomSpawnPin[];

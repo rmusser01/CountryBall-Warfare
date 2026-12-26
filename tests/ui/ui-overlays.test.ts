@@ -272,12 +272,12 @@ describe('UI Overlays (Task 10)', () => {
           'Forts Siege',
           'Side View',
         ]);
-        expect(pills()).toHaveLength(4);
+        expect(pills()).toHaveLength(5);
         expect(pills().every((p) => p.parentNode!.parentNode!.style.display === 'none')).toBe(true);
         modeBtn('side').click();
-        expect(pills().map((p) => p.textContent)).toEqual(['Random', 'Spire field', 'Construction site', 'Cavern']);
+        expect(pills().map((p) => p.textContent)).toEqual(['Random', 'Spire field', 'Construction site', 'Cavern', 'Lagoon']);
         expect(pills()[0].parentNode!.parentNode!.style.display).not.toBe('none');
-        expect(pills().map((p) => p.classList.contains('active'))).toEqual([true, false, false, false]);
+        expect(pills().map((p) => p.classList.contains('active'))).toEqual([true, false, false, false, false]);
         pills()[3].click();
         expect(setup.getCurrentConfig().stripStyle).toBe('cavern');
         expect(setup.getPreviewParams().stripStyle).toBe('cavern');
@@ -370,6 +370,42 @@ describe('UI Overlays (Task 10)', () => {
         expect(onPreviewChange).toHaveBeenLastCalledWith(expect.objectContaining({ ropeAnchors: false }));
       });
 
+      it('Sea (Random / Normal / Deep) starts Random, is there in every mode, and changes the preview', () => {
+        const { parent, modeBtn, field, setup, onPreviewChange } = mk();
+        const pills = () => parent.findAll((el) => el.dataset.sea !== undefined);
+        const on = () => pills().map((p) => p.classList.contains('active'));
+        expect(pills().map((p) => [p.dataset.sea, p.textContent])).toEqual([
+          ['random', 'Random'],
+          ['normal', 'Normal'],
+          ['deep', 'Deep'],
+        ]);
+        expect(on()).toEqual([true, false, false]);
+        expect(setup.getCurrentConfig().sea).toBe('random');
+        const n = onPreviewChange.mock.calls.length;
+        pills()[2].click();
+        expect(on()).toEqual([false, false, true]);
+        expect(onPreviewChange).toHaveBeenCalledTimes(n + 1);
+        for (const mode of ['classic', 'side', 'forts']) {
+          modeBtn(mode).click();
+          expect(field('Sea').style.display).not.toBe('none');
+          expect(setup.getCurrentConfig().sea).toBe('deep');
+          expect(setup.getPreviewParams().sea).toBe('deep');
+        }
+        pills()[1].click();
+        expect(setup.getCurrentConfig().sea).toBe('normal');
+      });
+
+      it('the Lagoon always has a deep sea, so the rule is shown as Deep and shut', () => {
+        const { parent, modeBtn } = mk();
+        const pills = () => parent.findAll((el) => el.dataset.sea !== undefined);
+        const style = (id: string) => parent.find((el) => el.dataset.stripStyle === id)!;
+        modeBtn('side').click();
+        style('lagoon').click();
+        expect(pills().map((p) => [p.classList.contains('active'), p.disabled])).toEqual([[false, true], [false, true], [true, true]]);
+        style('spires').click();
+        expect(pills().map((p) => [p.classList.contains('active'), p.disabled])).toEqual([[true, false], [false, false], [false, false]]);
+      });
+
       it('clears a selected custom map when Side View is chosen', () => {
         const onSelectCustomMap = vi.fn();
         const { setup, modeBtn } = mk({ onSelectCustomMap });
@@ -405,6 +441,8 @@ describe('UI Overlays (Task 10)', () => {
         const config = setup.getCurrentConfig();
         expect([config.gameMode, config.customMapId, config.mapSize]).toEqual(['side', 'strip', 'small']);
         expect(parent.findAll((el) => el.dataset.ropeAnchors !== undefined).map((b) => b.disabled)).toEqual([true, true]);
+        expect(parent.findAll((el) => el.dataset.sea !== undefined).map((b) => b.disabled)).toEqual([true, true, true]);
+        expect(config.sea).toBeUndefined(); // the map brings its own water
 
         modeBtn('forts').click();
         expect(onSelectCustomMap).toHaveBeenLastCalledWith(null);
@@ -508,13 +546,16 @@ describe('UI Overlays (Task 10)', () => {
       const first = open();
       first.parent.find((el) => el.dataset.gameMode === 'side')!.click();
       first.parent.find((el) => el.dataset.ropeAnchors === 'everywhere')!.click();
+      first.parent.find((el) => el.dataset.sea === 'deep')!.click();
       first.click('setup-start-btn');
 
       const second = open();
       expect(second.setup.getCurrentConfig().ropeAnchors).toBe(true);
+      expect(second.setup.getCurrentConfig().sea).toBe('deep');
       second.click('setup-reset-btn');
       second.parent.find((el) => el.dataset.gameMode === 'side')!.click();
       expect(second.setup.getCurrentConfig().ropeAnchors).toBe(false);
+      expect(second.setup.getCurrentConfig().sea).toBe('random');
     });
 
     it('starts a Side View practice range on the remembered ground from the title screen', () => {
@@ -526,14 +567,16 @@ describe('UI Overlays (Task 10)', () => {
       expect(onStartMatch.mock.calls[0][0]).toMatchObject({ practice: true, gameMode: 'side', seed: 'my-range' });
     });
 
-    it('the title screen\'s Side View button starts with it off', () => {
+    it('the title screen\'s Side View button starts with the usual rules', () => {
       const parent = new FakeElement('div');
       const onStartMatch = vi.fn();
       new SetupOverlay(parent as unknown as HTMLElement, { onPreviewChange: vi.fn(), onStartMatch });
       parent.find((el) => el.dataset.gameMode === 'side')!.click();
       parent.find((el) => el.dataset.ropeAnchors === 'everywhere')!.click();
+      parent.find((el) => el.dataset.sea === 'deep')!.click();
       parent.find((el) => el.classList.contains('setup-sideview-btn'))!.click();
       expect(onStartMatch.mock.calls[0][0].ropeAnchors).toBe(false);
+      expect(onStartMatch.mock.calls[0][0].sea).toBe('random');
     });
 
     it('falls back to the generated island when the saved map is gone', () => {
@@ -628,6 +671,7 @@ describe('UI Overlays (Task 10)', () => {
         gameMode: 'classic',
         fortTemplate: 'twin_citadels',
         teamCount: 2,
+        sea: 'random',
       });
 
       // Preset & Biome fire immediately
@@ -642,6 +686,7 @@ describe('UI Overlays (Task 10)', () => {
         gameMode: 'classic',
         fortTemplate: 'twin_citadels',
         teamCount: 2,
+        sea: 'random',
       });
 
       const volcanicBtn = parent.find((el) => el.dataset.biome === 'volcanic')!;
@@ -655,6 +700,7 @@ describe('UI Overlays (Task 10)', () => {
         gameMode: 'classic',
         fortTemplate: 'twin_citadels',
         teamCount: 2,
+        sea: 'random',
       });
 
       // Randomize cancels any pending seed debounce and fires immediately
@@ -1895,7 +1941,8 @@ describe('UI Overlays (Task 10)', () => {
         ]) {
           hud.update(engine, 'tabletop', false);
           for (const row of ['Space=Hop / jump', 'Space ×2=Backflip', '9=Rope', 'Hold Space=Speed up CPU turn']) {
-            expect(rows()).toContain(row);
+            expect(rows()).toContain('Space / Shift=Swim up / down');
+          expect(rows()).toContain(row);
           }
           expect(rows().some((r) => r.includes('I K') || r.startsWith('I J K L='))).toBe(true);
           for (const row of ['Tab=Arsenal', 'T=Switch ball']) expect(rows()).toContain(row);
@@ -2931,7 +2978,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     refresh();
     const badge = findAll(root, (el) => el.classList.contains('hud-buff-shoes'))[0];
     const slot = (id: string) => findAll(root, (el) => el.dataset.weaponId === id || el.dataset.weapon === id)[0] as unknown as HTMLButtonElement;
-    const prompt = () => findAll(root, (el) => /Get ashore before your turn ends/.test(el.textContent) && el.style.display !== 'none').length > 0;
+    const prompt = (text: RegExp) => findAll(root, (el) => text.test(el.textContent) && el.style.display !== 'none').length > 0;
     expect(badge.style.display).toBe('none');
     expect(slot('water_shoes').disabled).toBe(false);
 
@@ -2941,11 +2988,22 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     expect(badge.textContent).toBe('🤿 2');
     expect(slot('water_shoes').disabled).toBe(true);
     expect(slot('running_shoes').disabled).toBe(false);
-    expect(prompt()).toBe(false);
+    expect(prompt(/UNDER WATER/)).toBe(false);
 
     engine.waterLevel = unit.pos.y + 3;
+    engine.selectWeapon('bazooka');
     refresh();
-    expect(prompt()).toBe(true);
+    expect(prompt(/UNDER WATER · 4 of 6 deep/)).toBe(true);
+    expect(prompt(/Bazooka doesn't work here/)).toBe(true);
+    expect(prompt(/Get ashore/)).toBe(false); // it may stay down for the other teams' turns
+    expect(['bazooka', 'shotgun', 'running_shoes', 'jetpack'].map((id) => slot(id).disabled)).toEqual([true, true, true, true]);
+    expect(['bat', 'uppercut', 'poke', 'battle_axe', 'torpedo', 'depth_charge'].map((id) => slot(id).disabled)).toEqual(Array(6).fill(false));
+
+    unit.shoes = { kind: 'scuba', turns: 1 };
+    engine.selectWeapon('bat');
+    refresh();
+    expect(prompt(/^UNDER WATER · 4 deep · Last turn: get ashore before it ends$/)).toBe(true); // no key names: they are in the Controls list
+    expect(prompt(/doesn't work here/)).toBe(false);
 
     vi.spyOn(engine.fog, 'isUnitVisibleToTeam').mockReturnValue(false);
     refresh();

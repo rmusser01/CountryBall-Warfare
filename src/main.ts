@@ -9,7 +9,7 @@ import { TouchControls } from './ui/TouchControls';
 import { createTurnAlert } from './ui/turnAlert';
 import { fastForwardFactor } from './ui/fastForward';
 import { spendDirectionKeys } from './ui/spentKeys';
-import { JumpTaps, pointingDelta, reelInput, releaseSpentKeys } from './ui/ropeKeys';
+import { JumpTaps, pointingDelta, reelInput, releaseSpentKeys, swimInput } from './ui/ropeKeys';
 import {
   dragAction,
   edgePanInput,
@@ -63,6 +63,8 @@ import {
   UNIT_COLLISION_RADIUS,
   VoxelMaterial,
   getBoardPreset,
+  type SeaDepth,
+  seaOf,
   type GameMode,
   getMapSizePreset,
   STRIP_STYLE_LABELS,
@@ -82,6 +84,7 @@ import {
   type WeaponId,
 } from './sim/game/Types';
 import { GunLock } from './sim/game/GunLock';
+import { swims } from './sim/game/Shoes';
 import { GUNS, isGun, QUICK_BAR_WEAPONS, WEAPONS } from './sim/game/Weapons';
 import { raycastUnits, raycastVoxels } from './sim/physics/VoxelRaycast';
 import { countryMapKey, resolveCountryMap } from './sim/voxel/CountryShapes';
@@ -657,6 +660,12 @@ function bootstrap(): void {
   const isHanging = (view: MatchView): boolean =>
     view.activeTool?.kind === 'rope' && view.isLocalPlayerControllingTurn();
 
+  /** The local player's ball is under water in scuba gear. */
+  const isSwimming = (view: MatchView): boolean => {
+    const unit = view.getActiveUnit();
+    return Boolean(unit?.alive && swims(unit, view.waterLevel) && view.isLocalPlayerControllingTurn());
+  };
+
   /** Arrows look around the map, on any turn. While a target is being picked, buildHumanInput pans. */
   const lookWithArrows = (dt: number): void => {
     if (paused || endOverlay.isOpen() || matchHud.isArsenalDrawerOpen() || arrowsAim()) return;
@@ -914,8 +923,8 @@ function bootstrap(): void {
     deathAnims.clear();
   };
 
-  const ensureBoardSize = (mapSize?: MapSizeId, baseWaterLevel?: number, gameMode?: GameMode) => {
-    const preset = getBoardPreset(gameMode, mapSize);
+  const ensureBoardSize = (mapSize?: MapSizeId, baseWaterLevel?: number, gameMode?: GameMode, sea?: SeaDepth) => {
+    const preset = getBoardPreset(gameMode, mapSize, sea);
     const targetWater = baseWaterLevel ?? preset.initialWaterLevel;
     const style = gameMode === 'side' ? 'side' : 'tabletop';
     const cur = diorama.getBoardSize();
@@ -1108,6 +1117,7 @@ function bootstrap(): void {
       teamCount: params.teamCount,
       ...(params.stripStyle ? { stripStyle: params.stripStyle } : {}),
       ropeAnchors: params.ropeAnchors,
+      sea: params.sea,
       ...(params.countryMap
         ? {
             countryMap: {
@@ -1161,7 +1171,8 @@ function bootstrap(): void {
       return;
     }
 
-    const preset = ensureBoardSize(params.mapSize, undefined, params.gameMode);
+    const sea = seaOf(params);
+    const preset = ensureBoardSize(params.mapSize, undefined, params.gameMode, sea);
     diorama.mesher.setBiome(params.biome);
     let waterLevel = preset.initialWaterLevel;
     if (params.gameMode === 'side') {
@@ -1173,6 +1184,7 @@ function bootstrap(): void {
         biome: params.biome,
         waterLevel,
         ropeAnchors: params.ropeAnchors,
+        sea,
       });
       previewCountryOwnerMask = null;
     } else if (params.gameMode === 'forts') {
@@ -1184,6 +1196,7 @@ function bootstrap(): void {
         params.mapSize,
         teamCount,
         params.ropeAnchors,
+        sea,
       );
       const fortPreviewSystem = new FortSystem(arena.slots, teamCount);
       fortPreviewSystem.initializeKeeps(arena.grid, arena.waterLevel);
@@ -1199,6 +1212,7 @@ function bootstrap(): void {
         waterLevel: preset.initialWaterLevel,
         countryMap: resolvedCountryMap,
         ropeAnchors: params.ropeAnchors,
+        sea,
       });
       previewCountryOwnerMask = genRes.countryOwnerMask;
     }
@@ -2249,6 +2263,7 @@ function bootstrap(): void {
         teamCount,
         ...(cfg.gameMode === 'side' ? { stripStyle: cfg.stripStyle } : {}),
         ropeAnchors: cfg.ropeAnchors,
+        sea: cfg.sea,
         ...(cfg.countryMap ? { countryMap: cfg.countryMap } : {}),
         ...(resolvedCountryMap ? { resolvedCountryMap } : {}),
       });
@@ -2702,7 +2717,8 @@ function bootstrap(): void {
     preloadTeamClips(safeConfig.teams);
 
     // Board & voxel grid handoff (custom map clone vs Forts arena vs zero-stutter Setup preview reuse)
-    const preset = ensureBoardSize(safeConfig.mapSize, safeConfig.customWaterLevel, safeConfig.gameMode);
+    const sea = seaOf(safeConfig);
+    const preset = ensureBoardSize(safeConfig.mapSize, safeConfig.customWaterLevel, safeConfig.gameMode, sea);
 
     if ((safeConfig.gameMode === 'forts' || safeConfig.gameMode === 'side') && !customGrid) {
       const localEngine = new MatchEngine(safeConfig);
@@ -2720,6 +2736,7 @@ function bootstrap(): void {
         teamCount: safeConfig.teams.length,
         ...(safeConfig.stripStyle ? { stripStyle: safeConfig.stripStyle } : {}),
         ropeAnchors: safeConfig.ropeAnchors,
+        sea,
       };
       previewGridDirty = true;
       session = new LocalMatchSession(localEngine);
@@ -2754,6 +2771,7 @@ function bootstrap(): void {
         previewParams.biome === safeConfig.biome &&
         previewParams.mapSize === preset.id &&
         Boolean(previewParams.ropeAnchors) === Boolean(safeConfig.ropeAnchors) &&
+        seaOf(previewParams) === sea &&
         countryMapKey(previewResolvedCountry) === countryMapKey(targetResolvedCountry);
 
       if (canReusePreview) {
@@ -2770,6 +2788,7 @@ function bootstrap(): void {
           waterLevel: preset.initialWaterLevel,
           countryMap: targetResolvedCountry ?? undefined,
           ropeAnchors: safeConfig.ropeAnchors,
+          sea,
         });
         matchOwnerMask = genRes.countryOwnerMask;
         diorama.mesher.syncDirtyChunks(matchGrid);
@@ -2784,6 +2803,7 @@ function bootstrap(): void {
           fortTemplate: safeConfig.fortTemplate ?? 'twin_citadels',
           teamCount: safeConfig.teams.length,
           ropeAnchors: safeConfig.ropeAnchors,
+          sea,
           ...(safeConfig.countryMap
             ? {
                 countryMap: {
@@ -2855,7 +2875,7 @@ function bootstrap(): void {
       init.config.customWaterLevel ??
       (init.terrain.kind === 'procedural' ? init.terrain.waterLevel : undefined);
 
-    ensureBoardSize(inferredMapSize, baseWater, init.config.gameMode);
+    ensureBoardSize(inferredMapSize, baseWater, init.config.gameMode, seaOf(init.config));
     diorama.mesher.setBiome(init.config.biome);
     remoteView.grid.markAllDirty();
     diorama.mesher.syncDirtyChunks(remoteView.grid);
@@ -4913,7 +4933,9 @@ function bootstrap(): void {
       !matchHud.isFortBuildTrayOpen() &&
       fortPlacement === null
     ) {
-      if (isHanging(view)) {
+      if (isSwimming(view)) {
+        jumpTaps.reset(); // held to swim up: see buildHumanInput
+      } else if (isHanging(view)) {
         // This press lets go: it never counts towards a backflip
         pendingJump = true;
         jumpTaps.reset();
@@ -5198,7 +5220,7 @@ function bootstrap(): void {
       jump,
       backflip,
       longJump,
-      reel: hanging ? reelInput(heldKeys, sideView) : 0,
+      reel: hanging ? reelInput(heldKeys, sideView) : isSwimming(view) ? swimInput(heldKeys) : 0,
       aimDeltaYaw,
       aimDeltaPitch,
       fireHeld,

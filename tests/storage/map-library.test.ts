@@ -286,10 +286,45 @@ describe('MapLibrary', () => {
     const { server, lib } = setup();
     server.items.set('map_a', { id: 'map_a', savedBy: 'Ann', savedAt: 1, data: makeMap('map_a') });
     await lib.refresh();
-    const res = await lib.importMapJson(JSON.stringify(makeMap('map_a')));
+    const res = await lib.importMapJson(JSON.stringify(makeMap('map_a', 'Another map')));
     expect(res.ok && res.meta.id).not.toBe('map_a');
     expect(res.ok).toBe(true);
     expect(server.items.size).toBe(2);
+  });
+
+  it.each(['online', 'offline', 'read-only'])('importing the same file again uses the map already there (%s)', async (mode) => {
+    const { server, lib } = setup();
+    if (mode === 'offline') server.down = true;
+    if (mode === 'read-only') {
+      server.readOnly = true;
+      server.items.set('map_a', { id: 'map_a', savedBy: 'Ann', savedAt: 1, data: makeMap('map_a') });
+    }
+    await lib.refresh();
+    const { grid, slots, waterLevel } = generateFortArena('same-file', 'twin_citadels', 'temperate', 'small', 2);
+    const fort = serializeCustomMap({
+      id: 'my fort!', // not an id the library can keep
+      name: 'Fort',
+      mapSize: 'small',
+      biome: 'temperate',
+      waterLevel,
+      spawns: [{ id: 's', x: 60, y: 9, z: 60, teamIndex: 1 }],
+      grid,
+      fortSlots: slots,
+      updatedAt: 5,
+    });
+    for (const file of [makeMap('map_a'), fort]) {
+      const first = await lib.importMapJson(JSON.stringify(file));
+      const count = lib.listMaps().length;
+      const again = await lib.importMapJson(JSON.stringify({ ...file, updatedAt: 9 }));
+      expect(again.ok && first.ok && again.meta.id === first.meta.id && again.map.id === first.map.id).toBe(true);
+      expect(lib.listMaps()).toHaveLength(count);
+    }
+    expect(lib.listMaps()).toHaveLength(2);
+    expect(server.items.size).toBe({ online: 2, offline: 0, 'read-only': 1 }[mode]);
+
+    // Other blocks under the same name make it another map
+    await lib.importMapJson(JSON.stringify({ ...makeMap('map_b', 'map_a'), voxelsRleBase64: fort.voxelsRleBase64 }));
+    expect(lib.listMaps()).toHaveLength(3);
   });
 
   it('server error text is surfaced', async () => {

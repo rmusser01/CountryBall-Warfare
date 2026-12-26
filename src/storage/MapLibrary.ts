@@ -203,15 +203,28 @@ export class MapLibrary {
   }
 
   async importMapJson(raw: string): Promise<ReturnType<CustomMapStore['importMapJson']>> {
-    if (!this.isOnline || this.isReadOnly) return this.local.importMapJson(raw);
     const parsed = parseCustomMapJson(raw);
     if (!parsed.ok) return parsed;
+    const same = this.findSame(parsed.map);
+    if (same) return same;
+    if (!this.isOnline || this.isReadOnly) return this.local.importMapJson(raw);
     let id = parsed.map.id;
     if (toLibraryId(id) !== id || !id || this.cache.has(id)) id = generateMapId();
     const map: CustomMapData = { ...parsed.map, id, updatedAt: Date.now() };
     const saved = await this.saveMap(map);
     if (!saved.ok) return saved;
     return { ok: true, map, grid: parsed.grid, meta: saved.meta };
+  }
+
+  /** A listed map that differs only in id and save time, so importing a file again adds no copy. */
+  private findSame(map: CustomMapData) {
+    const content = (m: CustomMapData) => JSON.stringify({ ...m, id: '', updatedAt: 0 });
+    for (const meta of this.listMaps()) {
+      if (meta.name !== map.name) continue;
+      const saved = this.loadMap(meta.id);
+      if (saved.ok && content(saved.map) === content(map)) return { ...saved, meta };
+    }
+    return null;
   }
 
   exportMapJson(map: CustomMapData): string {

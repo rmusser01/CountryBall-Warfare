@@ -1206,7 +1206,7 @@ export class CpuPlanner {
         }
 
         if (team && team.ammo.poke > 0 && dist <= POKE_RANGE) {
-          const pokeScore = this.scorePokeCandidate(engine, active, directYaw);
+          const pokeScore = scorePokeCandidate(engine, active, directYaw);
           if (pokeScore > 0) {
             tactical.push({
               weaponId: 'poke',
@@ -2250,11 +2250,6 @@ export class CpuPlanner {
     return tactical.concat(specialBallistic, siegeBallistic, ballistic).slice(0, MAX_CANDIDATES);
   }
 
-  /** A method too: a test reads what the planner makes of a poke. */
-  private scorePokeCandidate(engine: MatchEngine, active: UnitState, aimYaw: number): number {
-    return scorePokeCandidate(engine, active, aimYaw);
-  }
-
   private evaluateCandidate(engine: MatchEngine, active: UnitState, cand: Candidate): number {
     if (cand.preScored !== undefined) {
       return cand.preScored;
@@ -2281,11 +2276,6 @@ export class CpuPlanner {
     }
 
     return simulateBallisticCandidate(engine, active, cand, this.cachedFortBuildings);
-  }
-
-  /** A method too: a test reads where the planner thinks a shot lands. */
-  private rolloutProjectileImpact(engine: MatchEngine, active: UnitState, cand: Candidate): Vec3 | null {
-    return rolloutProjectileImpact(engine, active, cand);
   }
 
   private tickThinking(engine: MatchEngine, active: UnitState): CpuCommand {
@@ -2720,7 +2710,7 @@ export class CpuPlanner {
           fuseSeconds: def.defaultFuse,
         };
 
-        const impact = this.rolloutProjectileImpact(engine, active, cand);
+        const impact = rolloutProjectileImpact(engine, active, cand);
         if (!impact) {
           // Projectile flew into ocean — still safe (no self-damage), keep as distant fallback
           if (!bestFallback) {
@@ -2842,7 +2832,7 @@ export class CpuPlanner {
           fuseSeconds: 0,
         };
 
-        const impact = this.rolloutProjectileImpact(engine, active, cand);
+        const impact = rolloutProjectileImpact(engine, active, cand);
         if (!impact) continue;
 
         const safety = scoreExplosionImpact(

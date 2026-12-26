@@ -5,7 +5,7 @@ import {
 } from '../../src/sim/game/Types';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import { SKIPPING_WEAPONS } from '../../src/sim/game/Weapons';
-import { CpuPlanner } from '../../src/sim/ai/CpuPlanner';
+import { rolloutProjectileImpact } from '../../src/sim/ai/Rollouts';
 import { stepProjectile } from '../../src/sim/physics/PhysicsStepper';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 
@@ -259,11 +259,8 @@ describe('computer players', () => {
     // An island far out, only within reach of a shot that skips.
     for (let x = 95; x < 256; x++) for (let z = 0; z < 40; z++) for (let y = 0; y <= 24; y++) engine.grid.set(x, y, z, ROCK);
     const active = engine.getActiveUnit()!;
-    const planner = new CpuPlanner() as unknown as {
-      rolloutProjectileImpact(e: MatchEngine, a: UnitState, c: object): { x: number; y: number; z: number } | null;
-    };
-    const planned = planner.rolloutProjectileImpact(engine, active, {
-      weaponId, aimYaw: active.aimYaw, aimPitch: active.aimPitch, power: 1, fuseSeconds: 3,
+    const planned = rolloutProjectileImpact(engine, active, {
+      weaponId, targetUnitId: '', aimYaw: active.aimYaw, aimPitch: active.aimPitch, power: 1, fuseSeconds: 3,
     });
     const events = fireLow(engine, weaponId);
     expect(skipsOf(events).length).toBeGreaterThan(0);
@@ -277,12 +274,9 @@ describe('computer players', () => {
     const engine = match();
     engine.lowGravityActive = true;
     const active = engine.getActiveUnit()!;
-    const planner = new CpuPlanner() as unknown as {
-      rolloutProjectileImpact(e: MatchEngine, a: UnitState, c: object): unknown;
-    };
     for (const weaponId of ['bazooka', 'mortar'] as const) {
-      const cand = { weaponId, aimYaw: active.aimYaw, aimPitch: 0, power: 1, fuseSeconds: 3 };
-      expect(planner.rolloutProjectileImpact(engine, active, cand)).toBeNull(); // open sea: it sinks
+      const cand = { weaponId, targetUnitId: '', aimYaw: active.aimYaw, aimPitch: 0, power: 1, fuseSeconds: 3 };
+      expect(rolloutProjectileImpact(engine, active, cand)).toBeNull(); // open sea: it sinks
     }
   });
 });

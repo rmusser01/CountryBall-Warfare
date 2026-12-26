@@ -7,6 +7,7 @@ import {
   isPathSafeForMove,
   type CpuCommand,
 } from '../../src/sim/ai/CpuPlanner';
+import { scorePokeCandidate } from '../../src/sim/ai/ShotScoring';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
   FIXED_DT,
@@ -285,9 +286,7 @@ describe('CPU in Side View', () => {
       place(active, 93.5, z, RIGHT);
       place(target, 95.5, z);
       expect(hasCliffOrWaterNear(e, target.pos, 5)).toBe(false);
-      const poke = (new CpuPlanner() as unknown as {
-        scorePokeCandidate(engine: MatchEngine, active: UnitState, aimYaw: number): number;
-      }).scorePokeCandidate(e, active, RIGHT);
+      const poke = scorePokeCandidate(e, active, RIGHT);
       expect(poke).not.toBe(82);
     });
 

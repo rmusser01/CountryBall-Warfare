@@ -4,6 +4,10 @@
 // if you did not, your change altered the computer player.
 //
 // The numbers in the comments are the numbered sections of `buildCandidateQueue`.
+//
+// Apple silicon only, like cpu-matches.test.ts: on GitHub's x64 machines one of these cases gets
+// another hash (the chips round some last digits differently). So GitHub skips this file: run it
+// here before you push.
 import { describe, expect, it } from 'vitest';
 import { computeBuildingExteriorAimPoint, CpuPlanner } from '../../src/sim/ai/CpuPlanner';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
@@ -178,7 +182,7 @@ const pin = (r: ReturnType<typeof recordThinking>, name = 'thinking') =>
 
 // ---- Cases ----
 
-describe('what the computer player considers', () => {
+describe.runIf(process.arch === 'arm64')('what the computer player considers', () => {
   // 0 1 2 4 4b 5 6 7 8 9
   it('enemies within reach, beside a drop into the sea', () => {
     const p = position({ foes: [[32.2, 64.5], [30.5, 66.4]], friends: [[30.5, 58.5]], ammo: { ...ARSENAL, double_damage: 1, freeze: 1 } });
@@ -752,6 +756,20 @@ describe('what the computer player considers', () => {
       });
       pin(p.think(), `side ${side}`);
     }
+  });
+
+  // 10a sniper and the second shell: a building of our own in the splash, and nothing else to stop them
+  it('a Keep of ours where theirs stands', () => {
+    const p = siege(24);
+    p.buildingsOnly();
+    p.give({ shotgun: 1, sniper: 1 });
+    const { buildingMap } = p.engine.fortSystem as unknown as { buildingMap: Map<string, { state: FortBuildingState }> };
+    const own = p.engine.forts!.buildings.find((b) => b.kind === 'keep' && b.teamIndex === p.active.teamIndex)!;
+    buildingMap.get(own.id)!.state.bounds = { ...p.keep.bounds };
+    pin(p.think(), 'first shell');
+    p.engine.selectedWeapon = 'shotgun';
+    p.engine.shotgunShotsLeft = 1;
+    pin(p.think(), 'second shell');
   });
 
   // 10a-10g: what only the nearest building gets

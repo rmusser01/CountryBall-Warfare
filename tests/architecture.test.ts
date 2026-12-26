@@ -129,8 +129,9 @@ it('engine internals stay inside the engine', () => {
   expect(internal.size, 'a marked line whose name was not read').toBe(marked.length);
 
   // Without types there is no telling what is an engine, so this goes by name: a receiver whose last
-  // name ends in `engine`, `match` or `view` (in any case, so `localEngine` too), or a call to a function that returns the engine. An engine
-  // held under any other name, or taken apart (`const { rng } = engine`), is not seen.
+  // name ends in `engine`, `match` or `view` (in any case, so `localEngine` too), or a call to a
+  // function that returns the engine. An engine held under any other name, or taken apart
+  // (`const { rng } = engine`), is not seen.
   const RECEIVER = /(engine|match|view)$/i;
   const ENGINE_CALL = /^(engineOf|cpuViewOf)$/;
   const lastName = (e: ts.Expression): string =>

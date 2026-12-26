@@ -28,6 +28,20 @@ exports[`what the computer player considers > a Keep of ours right beside theirs
 }
 `;
 
+exports[`what the computer player considers > a Keep of ours where theirs stands > first shell 1`] = `
+{
+  "candidates": 1,
+  "hash": "d752cdb699dfe24f3a7de1636448597ce1100d6bb71295f0f7061822b5a93ae5",
+}
+`;
+
+exports[`what the computer player considers > a Keep of ours where theirs stands > second shell 1`] = `
+{
+  "candidates": 0,
+  "hash": "87e153ee14f65dd303efef305da7b4a0d89ab2ab0f4e5ea2e4d088b9bf56afde",
+}
+`;
+
 exports[`what the computer player considers > a Keep with its walls taken away > no outer wall 1`] = `
 {
   "candidates": 81,

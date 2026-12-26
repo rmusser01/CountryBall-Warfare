@@ -21,6 +21,8 @@ describe('recorded CPU matches', () => {
     ['classic-plain', { ...base, seed: 'rec-32', gameMode: 'classic', fogOfWar: false, superWeapons: 'off' }, 'MATCH_OVER'],
     ['side-plain', { ...base, seed: 'rec-23', gameMode: 'side', stripStyle: 'spires', superWeapons: 'off' }, 'MATCH_OVER'],
     ['forts-plain', { ...base, seed: 'rec-35', gameMode: 'forts', mapSize: 'medium', fortTemplate: 'twin_citadels', superWeapons: 'off' }, 'MATCH_OVER'],
+    // The CPU never puts diving gear on, so this covers the deep board and drowning in it, not swimming.
+    ['classic-deep', { ...base, seed: 'rec-10', gameMode: 'classic', fogOfWar: false, superWeapons: 'off', sea: 'deep' }, 'MATCH_OVER'],
     // Still being played when the recording stops.
     ['gun-game', { ...base, seed: 'rec-5', gameMode: 'classic', gunGame: true }, 'ACTING'],
   ])('%s match replays exactly', (_key, cfg, phase) => {

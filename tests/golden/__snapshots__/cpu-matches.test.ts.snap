@@ -1,14 +1,16 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`recorded CPU matches > classic match replays exactly 1`] = `"1f6832eb08f8e448bf2d93fc7641a83d517651571fcacb74d13a05abcabb6a7c"`;
+exports[`recorded CPU matches > classic match replays exactly 1`] = `"1a32d4951fb74cd8517e73e77e1b30a72fb5c7b11a0e089777d2b13fde1fb3d6"`;
+
+exports[`recorded CPU matches > classic-deep match replays exactly 1`] = `"48fa314bec7d46d7448d382e4c4a31f59231cb00815d76803c634795bf2eac99"`;
 
 exports[`recorded CPU matches > classic-plain match replays exactly 1`] = `"1931780f025940c2cbd5746fc186304f448276b557d7b109db2602ca33371846"`;
 
-exports[`recorded CPU matches > fog match replays exactly 1`] = `"9daf9ab995828570c43d2f5ce38cb8e588f0b75e8124149a320dbfe8c2cf37ff"`;
+exports[`recorded CPU matches > fog match replays exactly 1`] = `"dab8da519bf457a3334dd55e30ea5bf58931713870c32069dd6dfe1c3bb454c4"`;
 
-exports[`recorded CPU matches > forts match replays exactly 1`] = `"76bad41d4dc0e8e4307f15ce1eac99184473ae80f101dd5a802531fe915f71e4"`;
+exports[`recorded CPU matches > forts match replays exactly 1`] = `"5e09768215950a39068957bdec028df0dcf33330380c526dda0c17adf36f0fea"`;
 
-exports[`recorded CPU matches > forts-plain match replays exactly 1`] = `"8d81c846e90821a89ac392924837889fe77d7b54c5d1f4160d46deb29e825782"`;
+exports[`recorded CPU matches > forts-plain match replays exactly 1`] = `"fbcf63221c9927b9c38145bb1176cc469b3246b3032a2742583cfd916ee6cc5e"`;
 
 exports[`recorded CPU matches > gun-game match replays exactly 1`] = `"436e28002607ea9b0149d0b6d52f658e5f783e41987f515075f0be776f48ef45"`;
 

@@ -1,0 +1,99 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`recorded weapons > airstrike fires and replays exactly 1`] = `"17698066bc4b7277910503576f7ff16785c68db28d74bd6aac00b97737295a7c"`;
+
+exports[`recorded weapons > babushka fires and replays exactly 1`] = `"9699198b98db6f0d2a48d07fb7b1e66a00a72c2437c049936e68daca8097884c"`;
+
+exports[`recorded weapons > banana fires and replays exactly 1`] = `"7c3f48e2424dd61cb95527d8ba21b8df868c135d8ee2be68920dd5bf15705677"`;
+
+exports[`recorded weapons > bat fires and replays exactly 1`] = `"3346a1c7457a0fac6359a157165474a01489d60b0fd310698c478256476b03f3"`;
+
+exports[`recorded weapons > battle_axe fires and replays exactly 1`] = `"47bfa491e13c2297f87236217d239e5420113f79a0cf7c831e01a7ca1396ef7a"`;
+
+exports[`recorded weapons > bazooka fires and replays exactly 1`] = `"f84e5ee560ed82907d5a90fe9147c37c6e9798aeaefff2120a8fd13c2252ea39"`;
+
+exports[`recorded weapons > bison fires and replays exactly 1`] = `"17f41dfd254fe19f504c14208e1c0164ce8ca8f5d50c892eea7481b894e6ad73"`;
+
+exports[`recorded weapons > blowtorch fires and replays exactly 1`] = `"173a6cb55c2675cbd017f70ad07ba9881ff843a0cc7dc96a9e111de9abe93cd6"`;
+
+exports[`recorded weapons > bomb_500kg fires and replays exactly 1`] = `"6231823becb6763fc1b8648dccadbb24a18bd23470f3aac1ccc79dd28c0c01cf"`;
+
+exports[`recorded weapons > climbing_shoes fires and replays exactly 1`] = `"f683f1f13fa754d61226e05e0ca5154fb153a2394ac212bbea8dcc6dba9154fc"`;
+
+exports[`recorded weapons > cluster fires and replays exactly 1`] = `"aff813c529ad1f88801fa2a6617b847f1fe84beaacd6f31b7b06ea033d46d16b"`;
+
+exports[`recorded weapons > double_damage fires and replays exactly 1`] = `"3ab0318b4707c8b0d9e1bb720557ccde3aeb4f73a83f085ffd6eaa2814efccab"`;
+
+exports[`recorded weapons > drill fires and replays exactly 1`] = `"7faed8849c275e702c6fb838c443a8937576d49eb492a6183c29cfa91db93adc"`;
+
+exports[`recorded weapons > dynamite fires and replays exactly 1`] = `"5c93d790749cab4e9d172018788d3637173dc3332fc8fa46d1d64f9c030a4421"`;
+
+exports[`recorded weapons > earthquake fires and replays exactly 1`] = `"a8c57c13314996116c7326e4bc9d8b3d42d9d83e90eb1303ce9feb50b573e05d"`;
+
+exports[`recorded weapons > falcon fires and replays exactly 1`] = `"eec6b8df4d1822c5f9f4bfc7a753ad0aee4839d28c045955192c9d90a263d43c"`;
+
+exports[`recorded weapons > freeze fires and replays exactly 1`] = `"ee62a056d319f27189664f6e74a14c3ceb47b6a3d2b6029b2024b03b67cc5d78"`;
+
+exports[`recorded weapons > girder fires and replays exactly 1`] = `"080909d3225fbc50ad24fb235f139386097586445f4cbac21dd9292a9298c650"`;
+
+exports[`recorded weapons > grenade fires and replays exactly 1`] = `"aa8842ef9a329ebdc426a7714eb695865e3da3bce7d58684e6270b4bf2d57f4c"`;
+
+exports[`recorded weapons > holy_grenade fires and replays exactly 1`] = `"4dff30c291db8b55b8e4adfe74139713a9821d08dc487e5732bdcb8535676de9"`;
+
+exports[`recorded weapons > homing fires and replays exactly 1`] = `"f065c24b85ea1b239ef77f8fcaa2860dfb4f53e72ce17c808a4973d2541d60ef"`;
+
+exports[`recorded weapons > hussar fires and replays exactly 1`] = `"7e448f09aae3352dc9d19e4ce0ff4be1de9ab6cca1165beca3a64a5764999c35"`;
+
+exports[`recorded weapons > ice_shoes fires and replays exactly 1`] = `"302f42f6384e1e684271d960fafb0ab1bdf4bf698352f2b3f93e36c73e5c75d8"`;
+
+exports[`recorded weapons > jetpack fires and replays exactly 1`] = `"0c9810caf531a486ce82ec187408f754476297192eaa8ba6f05d6c241a95bbe1"`;
+
+exports[`recorded weapons > low_gravity fires and replays exactly 1`] = `"93059ca861567f20e6eea62fae54e13bcd280ed9d844d623cf1d6ae9891bb1b4"`;
+
+exports[`recorded weapons > meteor_barrage fires and replays exactly 1`] = `"8bd763e6455ea23a057e3c1da09b29dc8359537e7af2acf3d2a1e0ee585c6860"`;
+
+exports[`recorded weapons > mine fires and replays exactly 1`] = `"3da80b92c9d33b03ac7d91096c11a51f6744673b8c2b97c89ad2ebcbeca4f505"`;
+
+exports[`recorded weapons > molotov fires and replays exactly 1`] = `"8184b6463fe983f168510a2ed893cd8a8594a02d87262447a9e88852b7ba1e0f"`;
+
+exports[`recorded weapons > mortar fires and replays exactly 1`] = `"b594a2f73764dff26b56c229f23e72376348549f83cfe0724669448967669350"`;
+
+exports[`recorded weapons > mustard_gas fires and replays exactly 1`] = `"7f1cca92e38677b84f5fa46849885fd777bafa4c02c0609167b0879c0e26d6c2"`;
+
+exports[`recorded weapons > napalm_strike fires and replays exactly 1`] = `"5b666dc8dddb6ec48412a691003dc141df93e036166bf82b0a717e1ffea5035d"`;
+
+exports[`recorded weapons > nuke fires and replays exactly 1`] = `"4a3da51a9029fd40922b7d7f8ad05a007b423bab66b3e3451b8c7759e6b6fcc2"`;
+
+exports[`recorded weapons > obelisk fires and replays exactly 1`] = `"1568affa1d789ac9f8d86765e98b21ff6874e36bd6ba122134786d11fdef79b1"`;
+
+exports[`recorded weapons > orbital_laser fires and replays exactly 1`] = `"575778c6c876449d0687e6ce1df3734aa17a98a090d4aea6965476961b73010f"`;
+
+exports[`recorded weapons > parachute fires and replays exactly 1`] = `"1fea67c19e64b179796dabda46efaa04a3f54c7f08aac7edd2de3d600e65c18d"`;
+
+exports[`recorded weapons > pogo fires and replays exactly 1`] = `"e404e379c63348972393c2dd98bbfaa67762364ed602037eb9d92b844bc36478"`;
+
+exports[`recorded weapons > poke fires and replays exactly 1`] = `"791331d9548d0b9f4948a734d251b4707d82d54404a4e1eb08f746b2d89a2d5a"`;
+
+exports[`recorded weapons > poland_rocket fires and replays exactly 1`] = `"c9ee9b717113875dc13270f2de087eb3b8cabe1b7007300a0f493e4d3ed4a254"`;
+
+exports[`recorded weapons > radar fires and replays exactly 1`] = `"d068a502349c07eba95b557473f0b7a61e031540160b2dccea1de622655ec480"`;
+
+exports[`recorded weapons > ram fires and replays exactly 1`] = `"6a3bad5cf743efa9378512e9de237a22278627e13651722c02a34ee36cdc07c8"`;
+
+exports[`recorded weapons > rope fires and replays exactly 1`] = `"8a3e6d00216db103da097e94ebc7fa5cf80b8f021242a7037cc27230cc8d1d8c"`;
+
+exports[`recorded weapons > running_shoes fires and replays exactly 1`] = `"f95c1af137e0c47dffa10cbf82d67b07dc03058c83eca0c412b9295385beeccd"`;
+
+exports[`recorded weapons > shotgun fires and replays exactly 1`] = `"7b72c2e4de904d99bf7317803eb8c3dfa8eb678d3f82972e2c6822e50090a1c1"`;
+
+exports[`recorded weapons > smg fires and replays exactly 1`] = `"ce2dab18be77e1af09f01580c940bb5a1bc37c56e0b68e19a902c4f977bd2fa7"`;
+
+exports[`recorded weapons > sniper fires and replays exactly 1`] = `"6c4694712aa8a59b18caa9e852ce3837d60507ec921427f1a388bcf43c061e6f"`;
+
+exports[`recorded weapons > sticky_clay fires and replays exactly 1`] = `"4873af2f0c909e910e0a3be8211a0c50f5e08b16f46d7cd9bb824e998f5fa95d"`;
+
+exports[`recorded weapons > teleport fires and replays exactly 1`] = `"f72f085b2ada96a5828850acb838b82fc9f03292290621cbc10cf1993ed893b2"`;
+
+exports[`recorded weapons > uppercut fires and replays exactly 1`] = `"1ae1e5601c842d219ed13a41f44b6c15d374e966a79d5d6c32a01a6135437313"`;
+
+exports[`recorded weapons > water_shoes fires and replays exactly 1`] = `"03878cbaeebc8d264f7563d44d1f6787f74cf725bdc6b4b98c7b8c8ead26557f"`;

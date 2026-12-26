@@ -355,6 +355,7 @@ Constants used by one module move with it. `MUZZLE_OFFSET`, `AIM_ORIGIN_HEIGHT`,
 
 `ctx.engine` is the fog view the planner was given. No module calls `engineOf` except where the code does today. `CpuPlanner` keeps `evaluateCandidate` as a method (a test replaces it) and re-exports today's exports.
 
+- [ ] **Step 0, before moving anything: record what the planner considers.** The recorded matches fire only 17 of the 49 weapons, so they miss most candidate code. In `cpu-matches.test.ts`, also hash every queue `buildCandidateQueue` returns (each candidate in order, with its weapon, aim, power and score) and the score `evaluateCandidate` gives each one. Add set positions until every weapon the planner has candidate code for appears in a queue at least once; the test lists those weapons. Commit `test: pin what the computer player considers`.
 - [ ] One commit per file, each after `npx vitest run tests/golden tests/sim/cpu-planner.test.ts tests/sim/cpu-side-view.test.ts tests/sim/cpu-view.test.ts` and a full check: `refactor(ai): <plan types and terrain|fort actions|rollouts|shot scoring>`
 
 ### Task 15: Planner: candidates by weapon family

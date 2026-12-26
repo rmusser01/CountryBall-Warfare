@@ -132,6 +132,7 @@ const CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['F', 'Hold to fire'],
   ['9', 'Rope'],
   ['Q E', 'Rope up / down'],
+  ['Space / Shift', 'Swim up / down'],
   ['B', 'Fort build'],
   ['Tab', 'Arsenal'],
   ['T', 'Switch ball'],
@@ -158,6 +159,7 @@ const SIDE_CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['F', 'Hold to fire'],
   ['9', 'Rope'],
   ['Q E', 'Rope up / down'],
+  ['Space / Shift', 'Swim up / down'],
   ['Tab', 'Arsenal'],
   ['T', 'Switch ball'],
   ['Backspace', 'End retreat (×2: skip turn)'],
@@ -1366,7 +1368,7 @@ export class MatchHud {
     let promptText = '';
     if (localControlsTurn && activeUnit?.alive && isSubmerged(activeUnit, engine.waterLevel)) {
       const depth = Math.ceil(engine.waterLevel - activeUnit.pos.y + UNIT_COLLISION_RADIUS);
-      const parts = ['UNDER WATER', activeUnit.shoes?.kind === 'scuba' ? '[Space] up · [Shift] down' : `${depth} of ${SNORKEL_DEPTH} deep`];
+      const parts = ['UNDER WATER', activeUnit.shoes?.kind === 'scuba' ? `${depth} deep` : `${depth} of ${SNORKEL_DEPTH} deep`];
       if (engine.phase === 'ACTING' && !UNDERWATER_WEAPONS.has(engine.selectedWeapon)) {
         parts.push(`${WEAPONS[engine.selectedWeapon].name} doesn't work here`);
       }

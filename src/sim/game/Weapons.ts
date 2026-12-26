@@ -1159,7 +1159,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     maxSpeed: 0,
     shotsPerTurn: 1,
     retreatSeconds: 0,
-    tip: 'Free action: swim freely under water, for 3 of this ball\'s turns. Space up, Shift down. Be ashore when the last one ends!',
+    tip: 'Free action: swim freely under water, for 3 of this ball\'s turns. [Space] up, [Shift] down. Be ashore when the last one ends!',
   },
   obelisk: superWeapon('obelisk', 'Marble Obelisk', 'OBL', 6.0, 75, 30,
     'Crate-only super: click to drop a colossal marble obelisk that slams down repeatedly.'),

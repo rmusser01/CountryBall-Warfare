@@ -1940,7 +1940,8 @@ describe('UI Overlays (Task 10)', () => {
         ]) {
           hud.update(engine, 'tabletop', false);
           for (const row of ['Space=Hop / jump', 'Space ×2=Backflip', '9=Rope', 'Hold Space=Speed up CPU turn']) {
-            expect(rows()).toContain(row);
+            expect(rows()).toContain('Space / Shift=Swim up / down');
+          expect(rows()).toContain(row);
           }
           expect(rows().some((r) => r.includes('I K') || r.startsWith('I J K L='))).toBe(true);
           for (const row of ['Tab=Arsenal', 'T=Switch ball']) expect(rows()).toContain(row);
@@ -3000,7 +3001,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     unit.shoes = { kind: 'scuba', turns: 1 };
     engine.selectWeapon('bat');
     refresh();
-    expect(prompt(/\[Space\] up · \[Shift\] down · Last turn: get ashore before it ends/)).toBe(true);
+    expect(prompt(/^UNDER WATER · 4 deep · Last turn: get ashore before it ends$/)).toBe(true); // no key names: they are in the Controls list
     expect(prompt(/doesn't work here/)).toBe(false);
 
     vi.spyOn(engine.fog, 'isUnitVisibleToTeam').mockReturnValue(false);

@@ -27,7 +27,7 @@ import { bounceSpeed, landsOn, nextBounce, POGO_STEER_RATE, STOMP_LIFT, stompDam
 import { climbLeap, held, type Leap } from './Leap';
 import { GAS_CLOUD_RADIUS, HazardSystem, type HazardStepCallbacks } from './HazardSystem';
 import { scanRadar } from './Radar';
-import { drowns, isShoes, isSubmerged, SHOES, shoeTurns } from '../physics/Shoes';
+import { drowns, isShoes, isSubmerged, shoeTurns } from '../physics/Shoes';
 import { ballNames, pickQuip, resolveNation } from './Roster';
 import { attachRope, findRopeHold, ledgeAbove, stepRope } from '../physics/RopePhysics';
 import { holdOnPlane, planarDir, snapYawToPlane, STRIP_SEA_MARGIN } from '../voxel/StripPlane';
@@ -78,7 +78,7 @@ import {
   type WeaponId,
   fullHp,
 } from './Types';
-import { createFortsTeamAmmo, createInitialTeamAmmo, GUNS, SKY_WEAPONS, SUPER_WEAPONS, WEAPON_ORDER, RETREAT_TIMING, ROPE_LATCHES, ROPE_REST_SECONDS, SKIPPING_WEAPONS, UNDERWATER_WEAPONS, WEAPONS } from './Weapons';
+import { createFortsTeamAmmo, createInitialTeamAmmo, GUNS, SKY_WEAPONS, WEAPON_ORDER, RETREAT_TIMING, ROPE_LATCHES, ROPE_REST_SECONDS, SKIPPING_WEAPONS, UNDERWATER_WEAPONS, WEAPONS } from './Weapons';
 import {
   applyDirectDamage,
   getProtectedKeepVoxelPredicate,
@@ -99,8 +99,18 @@ import {
   stepAllUnits,
   stepLeaping,
 } from './engine/Movement';
+import {
+  MINE_FUSE_TIME,
+  MINE_RADIUS,
+  checkCratePickups,
+  spawnParachuteCrate,
+  stepCrateDrop,
+  stepCrates,
+  stepMines,
+} from './engine/Items';
 import { clamp, wrapAngle, scale3, normalize3, getAimDirection, distance3, rotateDirectionToward } from '../core/math';
 export { getAimDirection };
+export { CRATE_WEAPON_POOL, CRATE_WEAPON_POOL_NO_FOG } from './engine/Items';
 
 const TURN_INTRO_DURATION = 1.2;
 const TURN_END_DURATION = 1.2;
@@ -112,17 +122,9 @@ const SHOTGUN_LIFT = 0.35;
 const BAT_RANGE = 4.4;
 const BAT_CONE_DOT = 0.1;
 const BAT_LIFT = 0.5;
-const CRATE_PICKUP_DIST = 2.2;
-const CRATE_HEALTH_AMOUNT = 25;
-const CRATE_DROP_HEIGHT = 18;
-const CRATE_PARACHUTE_SPEED = 12;
 const CRATE_DROP_TIMEOUT = 2.5;
-const CRATE_RADIUS = 0.85;
 const MAX_CRATES = 4;
-const MINE_RADIUS = 0.55;
-const MINE_TRIGGER_DIST = 3.2;
 const MINE_ARM_TIME = 3.0;
-const MINE_FUSE_TIME = 1.5;
 const DYNAMITE_RADIUS = 0.45;
 const AIRSTRIKE_BOMB_COUNT = 5;
 const AIRSTRIKE_SPACING = 3.8;
@@ -210,7 +212,6 @@ const PARACHUTE_STEER_SPEED = 5.5;
 const PARACHUTE_WIND_FACTOR = 0.45;
 const PARACHUTE_AUTO_DEPLOY_VY = -2.5;
 
-const SUPER_WEAPON_CRATE_CHANCE = 0.06;
 const NUKE_RADIATION_DAMAGE = 5;
 const NUKE_WATER_RISE = 3.5;
 const MAX_WATER_LEVEL_RATIO = 0.6;
@@ -218,47 +219,6 @@ const METEOR_BLAST_RADIUS = 4.5;
 const METEOR_DAMAGE = 45;
 const METEOR_KNOCKBACK = 24;
 const METEOR_EMBER_COUNT = 2;
-
-export const CRATE_WEAPON_POOL: readonly WeaponId[] = [
-  'cluster',
-  'mortar',
-  'homing',
-  'falcon',
-  'airstrike',
-  'napalm_strike',
-  'sniper',
-  'smg',
-  'battle_axe',
-  'banana',
-  'holy_grenade',
-  'poland_rocket',
-  'molotov',
-  'mustard_gas',
-  'sticky_clay',
-  'torpedo',
-  'depth_charge',
-  'ram',
-  'hussar',
-  'babushka',
-  'bison',
-  'dynamite',
-  'mine',
-  'blowtorch',
-  'drill',
-  'jetpack',
-  'pogo',
-  'teleport',
-  'girder',
-  'parachute',
-  'freeze',
-  'low_gravity',
-  'double_damage',
-  'radar',
-  ...SHOES,
-];
-
-/** Fog-off matches never roll radar, so existing seeds draw identical crates. */
-export const CRATE_WEAPON_POOL_NO_FOG: readonly WeaponId[] = CRATE_WEAPON_POOL.filter((w) => w !== 'radar');
 
 /**
  * Authoritative pure-TypeScript match simulation engine.
@@ -295,8 +255,9 @@ export class MatchEngine implements MatchView {
   private readonly lastWeaponByTeam = new Map<number, WeaponId>();
   private readonly homeSpots = new Map<string, Vec3>();
   private practiceWater = 0;
+  // Used by engine/*. Not for UI, net or AI.
   /** Gun game is off in Forts and on the practice range. */
-  private readonly gunGame: boolean;
+  readonly gunGame: boolean;
   /** Gun game: who was standing as the turn began, to see whom the turn beat. */
   private aliveAtTurnStart = new Set<string>();
   fuseSeconds: number = WEAPONS.grenade.defaultFuse;
@@ -328,8 +289,8 @@ export class MatchEngine implements MatchView {
   isDraw = false;
   stats: MatchStats;
 
-  private readonly rng: () => number;
   // Used by engine/*. Not for UI, net or AI.
+  readonly rng: () => number;
   readonly events: SimEvent[] = [];
   private readonly hazards = new HazardSystem();
   private readonly critters = new CritterSystem();
@@ -460,9 +421,9 @@ export class MatchEngine implements MatchView {
   fortCollapseDepth = 0;
   resolveIdleTimer = 0;
   /** Whether the map started with ice on it: ice shoes are only given out where they do something. */
-  private hasIce = false;
+  hasIce = false;
   /** An inside map: see `SKY_WEAPONS`. */
-  private roofed = false;
+  roofed = false;
 
   constructor(
     config: MatchConfig,
@@ -720,7 +681,8 @@ export class MatchEngine implements MatchView {
     }
   }
 
-  private nextId(prefix: string): string {
+  // Used by engine/*. Not for UI, net or AI.
+  nextId(prefix: string): string {
     const id = `${prefix}_${this.nextEntitySeq}`;
     this.nextEntitySeq++;
     return id;
@@ -1165,7 +1127,8 @@ export class MatchEngine implements MatchView {
     return null;
   }
 
-  private beginTurnIntro(): void {
+  // Used by engine/*. Not for UI, net or AI.
+  beginTurnIntro(): void {
     this.phase = 'TURN_INTRO';
     this.aliveAtTurnStart = new Set(this.units.filter((u) => u.alive).map((u) => u.id));
     // no pause to announce whose turn it is on a practice range: it is always yours
@@ -1365,13 +1328,8 @@ export class MatchEngine implements MatchView {
     active.shoes = undefined;
   }
 
-  /** What a weapon crate can hold in this match. */
-  private crateWeaponPool(): WeaponId[] {
-    const pool = this.config.fogOfWar ? CRATE_WEAPON_POOL : CRATE_WEAPON_POOL_NO_FOG;
-    return this.usable(pool.filter((w) => w !== 'ice_shoes' || this.hasIce));
-  }
-
-  private usable(weapons: readonly WeaponId[]): WeaponId[] {
+  // Used by engine/*. Not for UI, net or AI.
+  usable(weapons: readonly WeaponId[]): WeaponId[] {
     return weapons.filter((w) => !this.roofed || !SKY_WEAPONS.has(w));
   }
 
@@ -2160,7 +2118,7 @@ export class MatchEngine implements MatchView {
 
     switch (this.phase) {
       case 'CRATE_DROP':
-        this.stepCrateDrop(dt);
+        stepCrateDrop(this, dt);
         break;
       case 'TURN_INTRO':
         this.stepTurnIntro(dt);
@@ -2190,69 +2148,11 @@ export class MatchEngine implements MatchView {
     this.prevJump = spaceHeld;
   }
 
-  private stepCrateDrop(dt: number): void {
-    this.phaseTimer -= dt;
-    let anyParachuting = false;
-
-    for (let i = this.crates.length - 1; i >= 0; i--) {
-      const crate = this.crates[i];
-      if (!crate.parachuting) continue;
-
-      crate.vel.x = 0;
-      crate.vel.y = -CRATE_PARACHUTE_SPEED;
-      crate.vel.z = 0;
-      crate.pos.y -= CRATE_PARACHUTE_SPEED * dt;
-
-      if (crate.pos.y < this.waterLevel) {
-        this.events.push({ type: 'SPLASH', pos: { ...crate.pos } });
-        this.crates.splice(i, 1);
-        continue;
-      }
-
-      const surfaceY = this.grid.getSurfaceY(crate.pos.x, crate.pos.z);
-      const landingCenterY = surfaceY >= 0 ? surfaceY + 1 + CRATE_RADIUS : -Infinity;
-
-      if (
-        (surfaceY >= 0 && crate.pos.y <= landingCenterY) ||
-        this.grid.isSolid(crate.pos.x, crate.pos.y - CRATE_RADIUS, crate.pos.z)
-      ) {
-        if (surfaceY >= 0) {
-          crate.pos.y = landingCenterY;
-        }
-        crate.vel.y = 0;
-        crate.parachuting = false;
-        crate.grounded = true;
-      } else {
-        anyParachuting = true;
-      }
-    }
-
-    stepAllUnits(this, { x: 0, z: 0 }, false, dt);
-
-    if (!anyParachuting || this.phaseTimer <= 0) {
-      for (let i = this.crates.length - 1; i >= 0; i--) {
-        const crate = this.crates[i];
-        if (!crate.parachuting) continue;
-        const surfaceY = this.grid.getSurfaceY(crate.pos.x, crate.pos.z);
-        crate.parachuting = false;
-        crate.vel = { x: 0, y: 0, z: 0 };
-        if (surfaceY >= 0 && surfaceY + 1 >= this.waterLevel) {
-          crate.pos.y = surfaceY + 1 + CRATE_RADIUS;
-          crate.grounded = true;
-        } else {
-          this.events.push({ type: 'SPLASH', pos: { ...crate.pos } });
-          this.crates.splice(i, 1);
-        }
-      }
-      this.beginTurnIntro();
-    }
-  }
-
   private stepTurnIntro(dt: number): void {
     this.phaseTimer -= dt;
     stepAllUnits(this, { x: 0, z: 0 }, false, dt);
-    this.stepMines(dt, false);
-    this.stepCrates(dt);
+    stepMines(this, dt, false);
+    stepCrates(this, dt);
 
     const active = this.getActiveUnit();
     if (!active || !active.alive) {
@@ -2320,11 +2220,11 @@ export class MatchEngine implements MatchView {
     const unitStep = stepLeaping(this, active, input, dt);
 
     // Step crates & pickups
-    this.stepCrates(dt);
-    this.checkCratePickups();
+    stepCrates(this, dt);
+    checkCratePickups(this);
 
     // Step mines (gravity, water splash, proximity trigger)
-    const mineTriggered = this.stepMines(dt, true);
+    const mineTriggered = stepMines(this, dt, true);
 
     const activeDamaged = unitStep.activeDamaged || effectiveHp(active) < activeHpBefore || !active.alive;
     if (activeDamaged) {
@@ -2919,9 +2819,9 @@ export class MatchEngine implements MatchView {
       active.fallStartY = active.pos.y;
     }
 
-    this.stepCrates(dt);
-    this.checkCratePickups();
-    const mineTriggered = this.stepMines(dt, true);
+    stepCrates(this, dt);
+    checkCratePickups(this);
+    const mineTriggered = stepMines(this, dt, true);
 
     const activeDamaged = unitStep.activeDamaged || effectiveHp(active) < activeHpBefore || !active.alive;
     if (activeDamaged) {
@@ -2968,9 +2868,9 @@ export class MatchEngine implements MatchView {
   ): void {
     const activeHpBefore = effectiveHp(active);
     const unitStep = stepAllUnits(this, { x: 0, z: 0 }, false, dt);
-    this.stepCrates(dt);
-    this.checkCratePickups();
-    this.stepMines(dt, true);
+    stepCrates(this, dt);
+    checkCratePickups(this);
+    stepMines(this, dt, true);
     this.stepHazards(dt);
 
     const activeDamagedBeforeControl =
@@ -3013,9 +2913,9 @@ export class MatchEngine implements MatchView {
 
     const activeHpBefore = effectiveHp(active);
     const unitStep = stepAllUnits(this, { x: 0, z: 0 }, false, dt);
-    this.stepCrates(dt);
-    this.checkCratePickups();
-    this.stepMines(dt, true);
+    stepCrates(this, dt);
+    checkCratePickups(this);
+    stepMines(this, dt, true);
 
     const activeDamaged = unitStep.activeDamaged || effectiveHp(active) < activeHpBefore || !active.alive;
     if (activeDamaged) {
@@ -3227,9 +3127,9 @@ export class MatchEngine implements MatchView {
     } else {
       stepAllUnits(this, { x: dir.x, z: dir.z }, false, dt);
     }
-    this.stepCrates(dt);
-    this.checkCratePickups();
-    const mineTriggered = this.stepMines(dt, true);
+    stepCrates(this, dt);
+    checkCratePickups(this);
+    const mineTriggered = stepMines(this, dt, true);
 
     if (active.alive && drowns(active, this.waterLevel)) {
       this.activeTool = null;
@@ -3349,9 +3249,9 @@ export class MatchEngine implements MatchView {
     });
 
     stepAllUnits(this, { x: 0, z: 0 }, false, dt, true);
-    this.stepCrates(dt);
-    this.checkCratePickups();
-    const mineTriggered = this.stepMines(dt, true);
+    stepCrates(this, dt);
+    checkCratePickups(this);
+    const mineTriggered = stepMines(this, dt, true);
 
     if (effectiveHp(active) < activeHpBefore || !active.alive) {
       this.activeUnitDamagedThisTurn = true;
@@ -3427,9 +3327,9 @@ export class MatchEngine implements MatchView {
       active.fallStartY = active.pos.y;
     }
 
-    this.stepCrates(dt);
-    this.checkCratePickups();
-    const mineTriggered = this.stepMines(dt, true);
+    stepCrates(this, dt);
+    checkCratePickups(this);
+    const mineTriggered = stepMines(this, dt, true);
 
     this.events.push({
       type: 'TOOL_TICK',
@@ -3504,9 +3404,9 @@ export class MatchEngine implements MatchView {
     active.fallStartY = active.pos.y;
     tool.topY = Math.max(tool.topY, active.pos.y);
 
-    this.stepCrates(dt);
-    this.checkCratePickups();
-    const mineTriggered = this.stepMines(dt, true);
+    stepCrates(this, dt);
+    checkCratePickups(this);
+    const mineTriggered = stepMines(this, dt, true);
 
     if (unitStep.activeDamaged || effectiveHp(active) < hpBefore || !active.alive) {
       this.activeUnitDamagedThisTurn = true;
@@ -3606,9 +3506,9 @@ export class MatchEngine implements MatchView {
     );
     if (drowned) drownUnit(this, active);
 
-    this.stepCrates(dt);
-    this.checkCratePickups();
-    const mineTriggered = this.stepMines(dt, true);
+    stepCrates(this, dt);
+    checkCratePickups(this);
+    const mineTriggered = stepMines(this, dt, true);
 
     if (!active.alive || effectiveHp(active) < activeHpBefore) {
       this.activeUnitDamagedThisTurn = true;
@@ -4296,9 +4196,9 @@ export class MatchEngine implements MatchView {
     const unitStep = stepLeaping(this, active, input, dt);
     this.stepProjectiles(dt);
     this.stepHazards(dt);
-    this.stepMines(dt, true);
-    this.stepCrates(dt);
-    this.checkCratePickups();
+    stepMines(this, dt, true);
+    stepCrates(this, dt);
+    checkCratePickups(this);
 
     const activeDamaged =
       !active || !active.alive || unitStep.activeDamaged || effectiveHp(active) < activeHpBefore;
@@ -4331,10 +4231,10 @@ export class MatchEngine implements MatchView {
     this.stepProjectiles(dt);
     this.stepCritters(dt);
     this.stepHazards(dt);
-    this.stepMines(dt, true);
-    this.stepCrates(dt);
+    stepMines(this, dt, true);
+    stepCrates(this, dt);
     stepAllUnits(this, { x: 0, z: 0 }, false, dt);
-    this.checkCratePickups();
+    checkCratePickups(this);
 
     if (this.shotLanded && RETREAT_TIMING[this.selectedWeapon] === 'land' && this.canRetreat()) {
       this.enterRetreat(this.attackRetreatSeconds());
@@ -4582,8 +4482,8 @@ export class MatchEngine implements MatchView {
   private stepTurnEnd(dt: number): void {
     this.phaseTimer -= dt;
     stepAllUnits(this, { x: 0, z: 0 }, false, dt);
-    this.stepMines(dt, false);
-    this.stepCrates(dt);
+    stepMines(this, dt, false);
+    stepCrates(this, dt);
     settleDamage(this); // a ball hurt during TURN_END itself (a fall, a mine)
 
     if (this.phaseTimer > 0 || !this.sand.quiet || (!this.config.fogOfWar && this.deathHoldTimer > 0)) return;
@@ -4679,7 +4579,7 @@ export class MatchEngine implements MatchView {
       this.turnCount % this.config.crateIntervalTurns === 0 &&
       this.crates.length < MAX_CRATES
     ) {
-      if (this.spawnParachuteCrate()) {
+      if (spawnParachuteCrate(this)) {
         this.phase = 'CRATE_DROP';
         this.phaseTimer = CRATE_DROP_TIMEOUT;
         return;
@@ -4709,58 +4609,6 @@ export class MatchEngine implements MatchView {
       firstTrigger,
     });
     raiseWaterLevel(this, SUDDEN_DEATH_WATER_STEP);
-  }
-
-  private spawnParachuteCrate(): boolean {
-    let spots = findSpawnPoints(this.grid, this.grid.strip ? 24 : 1, this.waterLevel, this.rng);
-    if (spots.length === 0) return false;
-    if (this.grid.strip) {
-      // Open sky only: nothing solid above the landing spot. Else drop on the highest column.
-      const g = this.grid;
-      const open = spots.filter((s) => g.getSurfaceY(Math.floor(s.x), g.planeZ) === Math.floor(s.y) - 1);
-      if (open.length > 0) spots = open;
-      else {
-        const row = Math.floor(g.planeZ) * g.sizeX;
-        let bestX = 0;
-        let bestY = -Infinity;
-        for (let x = 0; x < g.sizeX; x++) {
-          const y = g.getSurfaceY(x, g.planeZ);
-          if (!g.structureColumns?.[row + x] && y > bestY) [bestX, bestY] = [x, y];
-        }
-        spots = [{ x: bestX + 0.5, y: g.getSurfaceY(bestX, g.planeZ) + 1, z: g.planeZ }];
-      }
-    }
-    const sp = spots[0];
-    let dropY = sp.y + CRATE_DROP_HEIGHT;
-    if (this.roofed) {
-      // lowered from the roof, however near it is
-      dropY = sp.y + CRATE_RADIUS;
-      while (dropY < sp.y + CRATE_DROP_HEIGHT && !this.grid.isSolid(sp.x, dropY + 2, sp.z)) dropY++;
-    }
-
-    const isHealth = this.gunGame || this.rng() < 0.5; // a weapon crate would break the ladder
-    let weaponId: WeaponId | undefined;
-    if (!isHealth) {
-      const superMode = this.config.superWeapons ?? 'crates';
-      const pool = this.crateWeaponPool();
-      const supers = this.usable(SUPER_WEAPONS);
-      weaponId =
-        superMode !== 'off' && this.rng() < SUPER_WEAPON_CRATE_CHANCE
-          ? supers[Math.floor(this.rng() * supers.length)]
-          : pool[Math.floor(this.rng() * pool.length)];
-    }
-
-    this.crates.push({
-      id: this.nextId('crate'),
-      kind: isHealth ? 'health' : 'weapon',
-      weaponId,
-      pos: { x: sp.x, y: dropY, z: sp.z },
-      vel: { x: 0, y: -CRATE_PARACHUTE_SPEED, z: 0 },
-      parachuting: true,
-      grounded: false,
-    });
-
-    return true;
   }
 
   /** Teams with a ball the turn's hits have not already beaten. */
@@ -5190,144 +5038,6 @@ export class MatchEngine implements MatchView {
         });
       }
       this.resolveIdleTimer = 0;
-    }
-  }
-
-  private stepMines(dt: number, allowTriggerAndDetonate: boolean): boolean {
-    let triggeredAny = false;
-    const toDetonate: MineState[] = [];
-
-    for (let i = this.mines.length - 1; i >= 0; i--) {
-      const mine = this.mines[i];
-      const fall = stepFallingObject(
-        this.grid,
-        mine.pos,
-        mine.vel,
-        MINE_RADIUS,
-        this.waterLevel,
-        dt,
-      );
-      mine.grounded = fall.grounded;
-
-      if (fall.drowned) {
-        this.events.push({ type: 'SPLASH', pos: { ...mine.pos } });
-        this.mines.splice(i, 1);
-        continue;
-      }
-
-      if (!mine.armed) {
-        mine.armTimer = Math.max(0, mine.armTimer - dt);
-        if (mine.armTimer <= 0) {
-          mine.armed = true;
-        }
-      }
-
-      if (!allowTriggerAndDetonate) continue;
-
-      if (mine.armed && !mine.triggered) {
-        const nearUnit = this.units.some(
-          (u) => u.alive && distance3(u.pos, mine.pos) <= MINE_TRIGGER_DIST,
-        );
-        if (nearUnit) {
-          mine.triggered = true;
-          mine.fuseTimer = MINE_FUSE_TIME;
-          triggeredAny = true;
-          this.resolveIdleTimer = 0;
-          this.events.push({
-            type: 'MINE_TRIGGERED',
-            mineId: mine.id,
-            pos: { ...mine.pos },
-          });
-        }
-      }
-
-      if (mine.triggered) {
-        mine.fuseTimer -= dt;
-        if (mine.fuseTimer <= 0) {
-          toDetonate.push(mine);
-          this.mines.splice(i, 1);
-        }
-      }
-    }
-
-    for (const mine of toDetonate) {
-      const owner = this.units.find((u) => u.id === mine.ownerId);
-      const attackerTeam = owner ? owner.teamIndex : null;
-      triggerExplosion(
-        this,
-        mine.pos,
-        WEAPONS.mine.blastRadius,
-        WEAPONS.mine.maxDamage,
-        WEAPONS.mine.knockbackStrength,
-        attackerTeam,
-        'mine',
-      );
-    }
-
-    return triggeredAny;
-  }
-
-  private stepCrates(dt: number): void {
-    for (let i = this.crates.length - 1; i >= 0; i--) {
-      const crate = this.crates[i];
-      if (crate.parachuting) continue;
-
-      const fall = stepFallingObject(
-        this.grid,
-        crate.pos,
-        crate.vel,
-        CRATE_RADIUS,
-        this.waterLevel,
-        dt,
-      );
-      crate.grounded = fall.grounded;
-
-      if (fall.drowned) {
-        this.events.push({ type: 'SPLASH', pos: { ...crate.pos } });
-        this.crates.splice(i, 1);
-      }
-    }
-  }
-
-  private checkCratePickups(): void {
-    for (let i = this.crates.length - 1; i >= 0; i--) {
-      const crate = this.crates[i];
-      if (crate.parachuting) continue;
-
-      let collector: UnitState | null = null;
-      let bestDist = CRATE_PICKUP_DIST;
-      for (const unit of this.units) {
-        if (!unit.alive) continue;
-        const dist = distance3(unit.pos, crate.pos);
-        if (dist <= bestDist) {
-          bestDist = dist;
-          collector = unit;
-        }
-      }
-
-      if (!collector) continue;
-
-      this.crates.splice(i, 1);
-      this.stats.cratesCollected++;
-
-      if (crate.kind === 'health') {
-        collector.hp = Math.min(collector.maxHp, collector.hp + CRATE_HEALTH_AMOUNT);
-        collector.poisoned = false;
-      } else if (crate.weaponId) {
-        const team = this.teams[collector.teamIndex];
-        if (team && Number.isFinite(team.ammo[crate.weaponId])) {
-          team.ammo[crate.weaponId] += 1;
-        }
-      }
-
-      this.events.push({
-        type: 'CRATE_COLLECTED',
-        unitId: collector.id,
-        pos: { ...crate.pos },
-        kind: crate.kind,
-        weaponId: crate.weaponId,
-      });
-      this.emitQuip(collector, 'crate');
     }
   }
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { spawnParachuteCrate, stepCrateDrop } from '../../src/sim/game/engine/Items';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
   getBoardPreset, seaOf, VoxelMaterial as M,
@@ -184,18 +185,17 @@ describe('an inside map', () => {
 
   it('lowers its crates from the roof onto a cave floor, and none holds a sky weapon', () => {
     const e = match({ superWeapons: 'crates' });
-    const inner = e as unknown as { spawnParachuteCrate(): boolean; stepCrateDrop(dt: number): void; phaseTimer: number };
     const g = e.grid;
     for (let i = 0; i < 300; i++) {
-      expect(inner.spawnParachuteCrate()).toBe(true);
+      expect(spawnParachuteCrate(e)).toBe(true);
       const c = e.crates.pop()!;
       if (c.weaponId) expect(sky).not.toContain(c.weaponId);
       if (i % 10) continue;
       expect(g.isSolid(c.pos.x, c.pos.y, Z)).toBe(false);
       const floor = g.floorBelow(c.pos.x, c.pos.y, Z);
       e.crates.push(c);
-      inner.phaseTimer = 2.5;
-      for (let k = 0; k < 200 && c.parachuting; k++) inner.stepCrateDrop(1 / 60);
+      e.phaseTimer = 2.5;
+      for (let k = 0; k < 200 && c.parachuting; k++) stepCrateDrop(e, 1 / 60);
       expect(Math.abs(c.pos.y - floor - 1.85)).toBeLessThan(0.3);
       e.crates.length = 0;
     }

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { spawnParachuteCrate } from '../../src/sim/game/engine/Items';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
   getBoardPreset,
@@ -288,7 +289,7 @@ describe('rope anchors', () => {
     } satisfies MatchConfig);
   const dropCrate = (engine: MatchEngine) => {
     (engine.crates as unknown[]).length = 0;
-    expect((engine as unknown as { spawnParachuteCrate(): boolean }).spawnParachuteCrate()).toBe(true);
+    expect(spawnParachuteCrate(engine)).toBe(true);
     return engine.crates[0];
   };
 

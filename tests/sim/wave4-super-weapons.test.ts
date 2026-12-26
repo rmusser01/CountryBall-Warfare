@@ -1,6 +1,7 @@
 import { effectiveHp } from '../../src/sim/physics/Damage';
 import { describe, expect, it } from 'vitest';
 import { applyDirectDamage, triggerExplosion } from '../../src/sim/game/engine/Blasts';
+import { spawnParachuteCrate } from '../../src/sim/game/engine/Items';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
   FIXED_DT,
@@ -115,7 +116,6 @@ function ammoOf(engine: MatchEngine, teamIndex: number, weapon: WeaponId): numbe
 
 // Private hooks used for deterministic white-box checks.
 type EngineInternals = {
-  spawnParachuteCrate(): boolean;
   applySuddenDeathStep(): void;
   triggerExplosion(
     center: Vec3,
@@ -140,7 +140,7 @@ function rollWeaponCrates(engine: MatchEngine, rolls: number): WeaponId[] {
   const weapons: WeaponId[] = [];
   for (let i = 0; i < rolls; i++) {
     engine.crates.length = 0;
-    if (!internals(engine).spawnParachuteCrate()) continue;
+    if (!spawnParachuteCrate(engine)) continue;
     const crate = engine.crates[0];
     if (crate.kind === 'weapon' && crate.weaponId) weapons.push(crate.weaponId);
   }

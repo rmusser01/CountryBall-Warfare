@@ -48,7 +48,7 @@ export function scoreExplosionImpact(
   ignoreSelf = false,
   sourceWeaponId: WeaponId | undefined,
   fortBuildings: readonly FortBuildingState[] | undefined,
-  seenBuildingBonus?: Map<string, number>,
+  seenBuildingBonus: Map<string, number> | undefined,
 ): { score: number; enemyDamage: number; selfOrAllyPenalty: number } {
   let enemyScore = 0;
   let selfOrAllyPenalty = 0;
@@ -364,6 +364,7 @@ export function simulateBallisticCandidate(
       false,
       'cluster',
       fortBuildings,
+      undefined,
     );
     const selfDanger = scoreExplosionImpact(
       engine,
@@ -374,6 +375,7 @@ export function simulateBallisticCandidate(
       false,
       'cluster',
       fortBuildings,
+      undefined,
     );
     const penalty = Math.max(spread.selfOrAllyPenalty, selfDanger.selfOrAllyPenalty);
     const net = spread.enemyDamage - penalty - 4;
@@ -391,6 +393,7 @@ export function simulateBallisticCandidate(
       false,
       'mortar',
       fortBuildings,
+      undefined,
     );
     const shrapnelDanger = scoreExplosionImpact(
       engine,
@@ -401,6 +404,7 @@ export function simulateBallisticCandidate(
       false,
       'mortar',
       fortBuildings,
+      undefined,
     );
     const penalty = Math.max(scored.selfOrAllyPenalty, shrapnelDanger.selfOrAllyPenalty);
     if (scored.enemyDamage <= 0) {
@@ -421,6 +425,7 @@ export function simulateBallisticCandidate(
       false,
       'banana',
       fortBuildings,
+      undefined,
     );
     const selfDanger = scoreExplosionImpact(
       engine,
@@ -431,6 +436,7 @@ export function simulateBallisticCandidate(
       false,
       'banana',
       fortBuildings,
+      undefined,
     );
     const penalty = Math.max(spread.selfOrAllyPenalty, selfDanger.selfOrAllyPenalty);
     const net = spread.enemyDamage - penalty - 6;
@@ -448,6 +454,7 @@ export function simulateBallisticCandidate(
       false,
       'holy_grenade',
       fortBuildings,
+      undefined,
     );
     return scored.enemyDamage > 0 ? scored.score - 6 : -Infinity;
   }
@@ -466,6 +473,7 @@ export function simulateBallisticCandidate(
       false,
       'molotov',
       fortBuildings,
+      undefined,
     );
     let burnScore = 0;
     let enemiesInFire = 0;
@@ -547,6 +555,7 @@ export function simulateBallisticCandidate(
       false,
       'sticky_clay',
       fortBuildings,
+      undefined,
     );
     if (scored.enemyDamage <= 0) return -Infinity;
     const steepBonus = isSteepTerrainAt(engine, impact) ? 10 : 0;
@@ -564,6 +573,7 @@ export function simulateBallisticCandidate(
     false,
     cand.weaponId,
     fortBuildings,
+    undefined,
   );
   return scored.enemyDamage > 0 ? scored.score : -Infinity;
 }

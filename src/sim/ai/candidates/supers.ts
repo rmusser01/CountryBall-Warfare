@@ -13,7 +13,6 @@ import { FORT_BUILDING_DAMAGE_WEIGHT, FORT_EXPLOSION_REACH_MULT, DAMAGE_FALLOFF_
 import { horizontalDistance } from './shared';
 
 // Wave 4 super weapons
-// Wave 4 super weapons
 const SUPER_THROTTLE_ROUNDS = 2;
 const SUPER_MIN_EXPECTED_DAMAGE = 60;
 const SUPER_MIN_TARGETS_HIT = 2;

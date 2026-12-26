@@ -45,6 +45,7 @@ export function addHomingCandidates(
       false,
       'homing',
       ctx.fortBuildings,
+      undefined,
     );
     const homingScore = homingImpact.score - HOMING_AMMO_PENALTY;
     if (homingImpact.enemyDamage > 0 && homingScore > 0) {

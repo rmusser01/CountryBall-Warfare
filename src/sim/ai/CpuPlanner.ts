@@ -21,7 +21,7 @@ import { isSlippery } from '../physics/PhysicsStepper';
 import { raycastVoxels } from '../physics/VoxelRaycast';
 import { createRng } from '../voxel/Prng';
 import { cpuViewOf, engineOf } from './CpuView';
-import { clamp, distance3, getAimDirection } from '../core/math';
+import { DEG_TO_RAD, clamp, distance3, getAimDirection } from '../core/math';
 import type { SuperStrikeWeaponId, CpuCommand, Candidate, ScoredEnemy, ScoredBuilding, ChosenPlan } from './PlanTypes';
 import {
   MINE_AVOID_DIST,
@@ -47,7 +47,6 @@ import {
   evaluateBuildingHitscanCandidate,
 } from './ShotScoring';
 import { buildCandidateQueue, ROLLOUTS_PER_TICK, MAX_THINK_TICKS, MAX_CANDIDATES } from './candidates';
-import { DEG_TO_RAD } from './candidates/shared';
 import { SUPER_WEAPON_IDS } from './candidates/supers';
 import { canUseDefensiveFreeze, DEFENSIVE_FREEZE_SCORE } from './candidates/tactical';
 import {

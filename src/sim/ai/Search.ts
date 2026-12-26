@@ -7,11 +7,10 @@ import { UNIT_COLLISION_RADIUS, type FortBuildingState, type UnitState, type Vec
 import { WEAPONS } from '../game/Weapons';
 import { overlapsSolid } from '../physics/PhysicsStepper';
 import { raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
-import { clamp, distance3 } from '../core/math';
+import { DEG_TO_RAD, clamp, distance3 } from '../core/math';
 import type { Candidate, ChosenPlan, ScoredBuilding, ScoredEnemy } from './PlanTypes';
 import { MINE_AVOID_DIST, COMPASS_8, STRIP_HEADINGS, hasArmedMineNear, isPathSafeForMove, hasSafeRetreatPath } from './Terrain';
 import { scoreExplosionImpact, rolloutProjectileImpact } from './Rollouts';
-import { DEG_TO_RAD } from './candidates/shared';
 
 const CRATE_SEARCH_DIST = 7;
 
@@ -220,6 +219,7 @@ export function buildSafeFallback(
         false,
         weaponId,
         fortBuildings,
+        undefined,
       );
       if (evalImpact.selfOrAllyPenalty > 0) {
         continue;
@@ -340,6 +340,7 @@ export function buildFogScoutPlan(
         false,
         'bazooka',
         fortBuildings,
+        undefined,
       );
       if (safety.selfOrAllyPenalty > 0) continue;
 

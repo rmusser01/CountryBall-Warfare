@@ -1,11 +1,10 @@
-// Candidate section 0: the free buffs and Permafrost Shell, and with them the super weapons.
+// Candidate section 0: the free buffs and Permafrost Shell.
 import type { MatchEngine } from '../../game/MatchEngine';
 import type { UnitState, WeaponId } from '../../game/Types';
 import { hasRoofOverhead } from '../../voxel/VoxelGrid';
 import { engineOf } from '../CpuView';
 import { distance3 } from '../../core/math';
 import type { CandidateLists, PlanContext } from '../PlanTypes';
-import { buildSuperCandidates } from './supers';
 
 const LOW_GRAVITY_MIN_TARGET_DIST = 52;
 const OVERCHARGE_ENEMY_HP_MIN = 55;
@@ -160,7 +159,5 @@ export function addUtilityCandidates(ctx: PlanContext, lists: CandidateLists): v
         preScored: DEFENSIVE_FREEZE_SCORE,
       });
     }
-
-    tactical.push(...buildSuperCandidates(ctx));
   }
 }

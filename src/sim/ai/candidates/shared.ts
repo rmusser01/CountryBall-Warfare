@@ -9,9 +9,7 @@ import type { UnitState, Vec3 } from '../../game/Types';
 import { WEAPONS } from '../../game/Weapons';
 import { GRAVITY } from '../../physics/PhysicsStepper';
 import { raycastVoxels } from '../../physics/VoxelRaycast';
-import { getAimDirection } from '../../core/math';
-
-export const DEG_TO_RAD = Math.PI / 180;
+import { DEG_TO_RAD, getAimDirection } from '../../core/math';
 
 export const SAMPLE_PITCHES_DEG = [15, 30, 45, 60, 72] as const;
 export const SAMPLE_POWERS = [0.35, 0.55, 0.75, 0.95] as const;

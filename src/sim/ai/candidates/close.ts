@@ -21,7 +21,8 @@ import {
   evaluateSmgCandidate,
   evaluateSniperCandidate,
 } from '../ShotScoring';
-import { DEG_TO_RAD, SNIPER_MAX_DIST, horizontalDistance } from './shared';
+import { SNIPER_MAX_DIST, horizontalDistance } from './shared';
+import { DEG_TO_RAD } from '../../core/math';
 
 const POINT_BLANK_DIST = 4.2;
 const WAVE1_MELEE_MAX_DIST = 2.7;
@@ -142,6 +143,7 @@ export function addPointBlankCandidates(ctx: PlanContext, target: CandidateTarge
         true,
         'dynamite',
         ctx.fortBuildings,
+        undefined,
       );
       const dynScore = dynImpact.score - 4;
       if (dynScore > 0) {

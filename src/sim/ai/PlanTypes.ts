@@ -66,6 +66,7 @@ export interface ScoredBuilding {
 }
 
 export interface PlanContext {
+  /** What the team can see (the view from `cpuViewOf`): don't go round it with `engineOf`. */
   engine: MatchEngine;
   active: UnitState;
   targets: ScoredEnemy[];

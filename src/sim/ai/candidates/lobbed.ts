@@ -1,10 +1,9 @@
 // Candidate sections 5 to 9: mortar, the thrown weapons, bazooka, grenade and cluster bomb.
 import { GAS_CLOUD_RADIUS } from '../../game/HazardSystem';
 import { WEAPONS } from '../../game/Weapons';
-import { clamp, distance3 } from '../../core/math';
+import { DEG_TO_RAD, clamp, distance3 } from '../../core/math';
 import type { CandidateLists, CandidateTarget, PlanContext } from '../PlanTypes';
 import {
-  DEG_TO_RAD,
   SAMPLE_PITCHES_DEG,
   SAMPLE_POWERS,
   MORTAR_SAMPLE_PITCHES_DEG,

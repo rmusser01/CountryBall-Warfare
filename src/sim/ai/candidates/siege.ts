@@ -3,12 +3,11 @@ import type { Vec3 } from '../../game/Types';
 import { WEAPONS } from '../../game/Weapons';
 import { raycastVoxels } from '../../physics/VoxelRaycast';
 import { hasRoofOverhead } from '../../voxel/VoxelGrid';
-import { clamp, getAimDirection } from '../../core/math';
+import { DEG_TO_RAD, clamp, getAimDirection } from '../../core/math';
 import type { CandidateLists, PlanContext, SiegeTarget } from '../PlanTypes';
 import { scoreExplosionImpact } from '../Rollouts';
 import { SHOTGUN_LOS_DIST, SMG_LOS_DIST, evaluateBuildingHitscanCandidate } from '../ShotScoring';
 import {
-  DEG_TO_RAD,
   SAMPLE_PITCHES_DEG,
   SAMPLE_POWERS,
   MORTAR_SAMPLE_PITCHES_DEG,
@@ -94,6 +93,7 @@ function addSiegeHomingAndFalcon(
       false,
       'homing',
       ctx.fortBuildings,
+      undefined,
     );
     const homingScore = homingImpact.score - HOMING_AMMO_PENALTY;
     if (homingImpact.enemyDamage > 0 && homingImpact.selfOrAllyPenalty <= 0 && homingScore > 0) {
@@ -131,6 +131,7 @@ function addSiegeHomingAndFalcon(
         false,
         'falcon',
         ctx.fortBuildings,
+        undefined,
       );
       if (falconImpact.enemyDamage > 0 && falconImpact.selfOrAllyPenalty <= 0) {
         const falconScore = Math.max(0, falconImpact.score - FALCON_AMMO_PENALTY);

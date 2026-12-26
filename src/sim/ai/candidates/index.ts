@@ -20,8 +20,7 @@ import {
   addClusterCandidates,
 } from './lobbed';
 import { addSiegeCandidates } from './siege';
-
-export type { CandidateLists } from '../PlanTypes';
+import { buildSuperCandidates } from './supers';
 
 export const ROLLOUTS_PER_TICK = 8;
 export const MAX_THINK_TICKS = 20;
@@ -38,6 +37,7 @@ export function buildCandidateQueue(ctx: PlanContext): Candidate[] {
 
   // 0
   addUtilityCandidates(ctx, lists);
+  tactical.push(...buildSuperCandidates(ctx));
 
   // 1 to 9, for one ball after another
   for (let ti = 0; ti < targets.length; ti++) {

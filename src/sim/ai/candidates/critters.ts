@@ -168,6 +168,7 @@ export function addFalconCandidates(
           false,
           'falcon',
           ctx.fortBuildings,
+          undefined,
         )
       : null;
     if (falconImpact && falconImpact.enemyDamage > 0 && falconImpact.selfOrAllyPenalty <= 0) {
@@ -235,6 +236,7 @@ export function addHussarCandidates(
         false,
         'hussar',
         ctx.fortBuildings,
+        undefined,
       );
       if (hussarImpact.enemyDamage > 0 && hussarImpact.selfOrAllyPenalty <= 0) {
         let clusteredCount = 0;
@@ -301,6 +303,7 @@ export function addWalkerCandidates(ctx: PlanContext, target: CandidateTarget, l
           false,
           'ram',
           ctx.fortBuildings,
+          undefined,
         );
         if (ramImpact.enemyDamage > 0 && ramImpact.selfOrAllyPenalty <= 0) {
           const distPenalty = Math.max(0, horizDist - 26) * 0.5;
@@ -329,6 +332,7 @@ export function addWalkerCandidates(ctx: PlanContext, target: CandidateTarget, l
           false,
           'babushka',
           ctx.fortBuildings,
+          undefined,
         );
         if (babImpact.enemyDamage > 0 && babImpact.selfOrAllyPenalty <= 0) {
           const rangeBonus = horizDist <= 18 ? 3 : 0;
@@ -363,6 +367,7 @@ export function addWalkerCandidates(ctx: PlanContext, target: CandidateTarget, l
           false,
           'bison',
           ctx.fortBuildings,
+          undefined,
         );
         if (bisonImpact.enemyDamage > 0 && bisonImpact.selfOrAllyPenalty <= 0) {
           const bisonScore = clamp(bisonImpact.score * 0.95 - 2, 0, 68);

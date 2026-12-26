@@ -32,7 +32,7 @@ import {
 } from '../game/Types';
 import { WEAPONS } from '../game/Weapons';
 import { getExplosionDamageRadius } from '../physics/Explosion';
-import { GRAVITY, stepProjectile } from '../physics/PhysicsStepper';
+import { GRAVITY, stepProjectile, overlapsSolid } from '../physics/PhysicsStepper';
 import { distanceToUnitCapsule, raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import { createRng } from '../voxel/Prng';
 import { hasRoofOverhead, type VoxelGrid } from '../voxel/VoxelGrid';
@@ -4351,6 +4351,12 @@ export class CpuPlanner {
       selected = this.buildSafeFallback(engine, active, gunStep === undefined ? 'bazooka' : GUN_LADDER[gunStep]);
     }
 
+    // Gun game: nothing to do from here, so move; sitting still would be the same next turn
+    if (!selected && gunStep !== undefined) {
+      const spot = this.teleportToSearch(engine, active, this.searchTarget(engine, active));
+      if (spot) return this.planTeleport(active, spot);
+    }
+
     if (!selected && this.canUseDefensiveFreeze(engine, active)) {
       selected = {
         weaponId: 'freeze',
@@ -4513,6 +4519,8 @@ export class CpuPlanner {
   private landingAt(engine: MatchEngine, active: UnitState, spot: Vec3): Vec3 | null {
     const { valid, landingPos } = engine.validateTeleportTarget(spot, { x: 0, y: 1, z: 0 }, active.teamIndex);
     if (!valid || hasArmedMineNear(engine, landingPos, MINE_AVOID_DIST)) return null;
+    // nor into a slot narrower than a ball, which the physics would throw straight back out of
+    if (overlapsSolid(engine.grid, landingPos.x, landingPos.y + 1.05, landingPos.z, UNIT_COLLISION_RADIUS)) return null;
     // never onto a ball, nor back where it already stands
     if (engine.units.some((u) => u.alive && distance3(u.pos, landingPos) < 1.5)) return null;
     return landingPos;
@@ -4525,8 +4533,8 @@ export class CpuPlanner {
     const reaches =
       weaponId === 'bat' ? [2, 3]
       : weaponId === 'dynamite' ? [2.5, 3.5]
-      : weaponId === 'shotgun' ? [8, 14, 22]
-      : weaponId === 'sniper' ? [12, 24, 40]
+      : weaponId === 'shotgun' ? [8, 14, 4, 22]
+      : weaponId === 'sniper' ? [12, 24, 6, 18, 32, 40]
       : [14, 21, 28];
     const headings = engine.grid.strip ? STRIP_HEADINGS : COMPASS_8;
     for (const { unit: enemy } of this.topTargets) {
@@ -4537,26 +4545,34 @@ export class CpuPlanner {
           const h = headings[(first + i) % headings.length];
           const x = enemy.pos.x + h.x * d;
           const z = enemy.pos.z + h.z * d;
-          const spot = { x, y: engine.grid.floorBelow(x, enemy.pos.y + 4, z) + 1, z };
-          const landing = this.landingAt(engine, active, spot);
+          // beside the enemy's level, or up on whatever stands over it, for a line down
+          let spot = { x, y: engine.grid.floorBelow(x, enemy.pos.y + 4, z) + 1, z };
+          let landing = this.landingAt(engine, active, spot);
+          if (hitscan && !(landing && this.clearLine(engine, active, landing, enemy))) {
+            spot = { x, y: engine.grid.floorBelow(x, engine.grid.sizeY - 1, z) + 1, z };
+            landing = this.landingAt(engine, active, spot);
+          }
           if (!landing) continue;
           const away = distance3(landing, enemy.pos);
           if (weaponId === 'bat' && away > 3.8) continue;
           if (weaponId === 'dynamite' && (away > 4 || !hasSafeRetreatPath(engine, landing))) continue;
-          if (hitscan) {
-            const eye = { x: landing.x, y: landing.y + 0.35, z: landing.z };
-            const to = { x: enemy.pos.x - eye.x, y: enemy.pos.y - eye.y, z: enemy.pos.z - eye.z };
-            const far = Math.hypot(to.x, to.y, to.z);
-            const dir = { x: to.x / far, y: to.y / far, z: to.z / far };
-            if (raycastVoxels(engine.grid, eye, dir, far - 1).hit) continue;
-            const first = raycastUnits(engine.units, eye, dir, far, active.id);
-            if (first && first.unit.id !== enemy.id) continue;
-          }
+          if (hitscan && !this.clearLine(engine, active, landing, enemy)) continue;
           return spot;
         }
       }
     }
     return null;
+  }
+
+  /** Whether a shot from `from` would reach `enemy` before anything else. */
+  private clearLine(engine: MatchEngine, active: UnitState, from: Vec3, enemy: UnitState): boolean {
+    const eye = { x: from.x, y: from.y + 0.35, z: from.z };
+    const to = { x: enemy.pos.x - eye.x, y: enemy.pos.y - eye.y, z: enemy.pos.z - eye.z };
+    const far = Math.hypot(to.x, to.y, to.z);
+    const dir = { x: to.x / far, y: to.y / far, z: to.z / far };
+    if (raycastVoxels(engine.grid, eye, dir, far - 1).hit) return false;
+    const first = raycastUnits(engine.units, eye, dir, far, active.id);
+    return !first || first.unit.id === enemy.id;
   }
 
   /** Gun game under fog, with no enemy in sight: go and look, carrying only the one weapon. */

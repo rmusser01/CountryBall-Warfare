@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LocalMatchSession } from '../../src/net/MatchSession';
+import { CpuPlanner } from '../../src/sim/ai/CpuPlanner';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import { GUN_LADDER, gunAmmo, scoreTurn } from '../../src/sim/game/GunGame';
 import { practiceConfig } from '../../src/sim/game/Practice';
@@ -259,4 +260,56 @@ describe('gun game computer player', () => {
     expect(engine.stats.shotsFired).toBe(1);
     expect(gap).toBeGreaterThan(6);
   });
+
+  it('moves somewhere else rather than sit when no spot gives a shot', () => {
+    const s = setup();
+    const { engine } = s;
+    engine.teams[0].isCpu = true;
+    engine.teams[0].gunStep = GUN_LADDER.indexOf('sniper');
+    engine.teams[0].ammo.sniper = Infinity;
+    engine.selectWeapon('sniper');
+    const me = engine.getActiveUnit()!;
+    Object.assign(me.pos, { x: 16.5, z: 64.5 });
+    // water ahead, so it cannot walk
+    for (let z = 0; z < engine.grid.sizeZ; z++) {
+      for (let x = 18; x <= 24; x++) for (let y = 1; y < engine.grid.sizeY; y++) engine.grid.set(x, y, z, VoxelMaterial.AIR);
+    }
+    // both enemies sealed in stone: there is no line to them from anywhere
+    engine.units.filter((u) => u.teamIndex === 1).forEach((foe, i) => {
+      const x = 100 + i * 8;
+      Object.assign(foe.pos, { x: x + 0.5, z: 64.5 });
+      const floor = Math.floor(foe.pos.y - 0.9);
+      for (let dx = -3; dx <= 3; dx++) {
+        for (let dz = -3; dz <= 3; dz++) {
+          for (let dy = 0; dy <= 5; dy++) {
+            if (Math.abs(dx) < 2 && Math.abs(dz) < 2 && dy < 3) continue;
+            engine.grid.set(x + dx, floor + dy, 64 + dz, VoxelMaterial.ROCK);
+          }
+        }
+      }
+    });
+    const session = new LocalMatchSession(engine);
+    const from = { ...me.pos };
+    const turn = engine.turnCount;
+    for (let i = 0; i < 4000 && engine.turnCount === turn; i++) session.step(FIXED_DT, null);
+    expect(Math.hypot(me.pos.x - from.x, me.pos.z - from.z)).toBeGreaterThan(5);
+  });
+
+  it('does not teleport into a slot narrower than a ball', () => {
+    const { engine } = setup();
+    const me = engine.getActiveUnit()!;
+    const floor = Math.floor(me.pos.y - 0.9);
+    const planner = new CpuPlanner() as unknown as {
+      landingAt(e: MatchEngine, u: typeof me, spot: { x: number; y: number; z: number }): unknown;
+    };
+    const spot = { x: 60.5, y: floor, z: 60.5 };
+    expect(planner.landingAt(engine, me, spot)).not.toBeNull();
+    for (let dy = 0; dy < 6; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dz = -1; dz <= 1; dz++) if (dx || dz) engine.grid.set(60 + dx, floor + dy, 60 + dz, VoxelMaterial.ROCK);
+      }
+    }
+    expect(planner.landingAt(engine, me, spot)).toBeNull();
+  });
 });
+

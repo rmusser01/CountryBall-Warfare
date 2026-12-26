@@ -1,0 +1,91 @@
+// What the app is made of. main.ts builds the one App and fills it in before the first frame;
+// modules read `app.x` when they are called, not when they are built.
+import * as THREE from 'three';
+import type { SoundEngine } from '../audio/SoundEngine';
+import type { DioramaScene } from '../render/DioramaScene';
+import type { EditorRenderer } from '../render/EditorRenderer';
+import type { EffectsRenderer } from '../render/EffectsRenderer';
+import type { FortRenderer } from '../render/FortRenderer';
+import type { GraveField } from '../render/GraveField';
+import type { HybridCamera } from '../render/HybridCamera';
+import type { RenderInterpolator } from '../render/RenderInterpolator';
+import type { ShotGhost } from '../render/ShotGhost';
+import type { Vec3 } from '../sim/game/Types';
+import type { CountryLibrary } from '../storage/CountryLibrary';
+import type { EditorDraftStore } from '../storage/EditorDraftStore';
+import type { MapLibrary } from '../storage/MapLibrary';
+import type { ObjectLibrary } from '../storage/ObjectLibrary';
+import type { TeamLibrary } from '../storage/TeamLibrary';
+import type { EditorOverlay } from '../ui/EditorOverlay';
+import type { EndOverlay } from '../ui/EndOverlay';
+import type { LobbyOverlay } from '../ui/LobbyOverlay';
+import type { MatchHud } from '../ui/MatchHud';
+import type { PracticePanel } from '../ui/PracticePanel';
+import type { RadarOverlay } from '../ui/RadarOverlay';
+import type { SetupOverlay } from '../ui/SetupOverlay';
+import type { SpeechBubbles } from '../ui/SpeechBubbles';
+import type { MapChoice } from './MapChoice';
+import type { NetBanner } from './NetBanner';
+
+export interface App {
+  // long-lived parts, unchanged classes
+  diorama: DioramaScene;
+  effects: EffectsRenderer;
+  fortRenderer: FortRenderer;
+  graveField: GraveField;
+  shotGhost: ShotGhost;
+  editorRenderer: EditorRenderer;
+  camera: HybridCamera;
+  sound: SoundEngine;
+  speechBubbles: SpeechBubbles;
+  radarOverlay: RadarOverlay;
+  renderInterp: RenderInterpolator;
+  mapLibrary: MapLibrary;
+  teamLibrary: TeamLibrary;
+  countryLibrary: CountryLibrary;
+  objectLibrary: ObjectLibrary;
+  draftStore: EditorDraftStore;
+  setupOverlay: SetupOverlay;
+  lobbyOverlay: LobbyOverlay;
+  editorOverlay: EditorOverlay;
+  matchHud: MatchHud;
+  endOverlay: EndOverlay;
+  practicePanel: PracticePanel;
+  // modules, added by the task that creates each
+  banner: NetBanner;
+  mapChoice: MapChoice;
+  pointer: Pointer;
+  drag: DragState;
+}
+
+/** Where the mouse was last seen, and whether it is over the canvas. */
+export class Pointer {
+  at: { x: number; y: number } | null = null;
+  over = false;
+}
+
+/** The pointer button held down and how far it has moved. */
+export interface DragState {
+  active: boolean;
+  pointerId: number;
+  button: number;
+  startX: number;
+  startY: number;
+  lastX: number;
+  lastY: number;
+  totalDist: number;
+  shift: boolean;
+}
+
+export const raycaster = new THREE.Raycaster();
+export const pointerNdc = new THREE.Vector2();
+
+/** The camera ray under the pointer (the box preview may be dragged off the terrain). */
+export function pointerRay(diorama: DioramaScene, clientX: number, clientY: number): { origin: Vec3; dir: Vec3 } | null {
+  const rect = diorama.canvas.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  pointerNdc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+  raycaster.setFromCamera(pointerNdc, diorama.camera);
+  const { origin, direction } = raycaster.ray;
+  return { origin: { x: origin.x, y: origin.y, z: origin.z }, dir: { x: direction.x, y: direction.y, z: direction.z } };
+}

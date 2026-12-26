@@ -68,9 +68,7 @@ import {
   type GameMode,
   getMapSizePreset,
   STRIP_STYLE_LABELS,
-  type BiomeId,
   type BridgeShape,
-  type CustomSpawnPin,
   type FortSlotDef,
   type MapSizeId,
   type MatchConfig,
@@ -133,6 +131,9 @@ import { SetupOverlay, type PreviewParams } from './ui/SetupOverlay';
 import { RadarOverlay, visibleRadarScan } from './ui/RadarOverlay';
 import { SpeechBubbles } from './ui/SpeechBubbles';
 import { clamp, getAimDirection } from './sim/core/math';
+import { type App, Pointer, pointerNdc, pointerRay, raycaster } from './app/App';
+import { MapChoice } from './app/MapChoice';
+import { NetBanner } from './app/NetBanner';
 
 const MAX_FRAME_DT = 0.1;
 const MAX_ACCUMULATOR = FIXED_DT * 6;
@@ -152,7 +153,6 @@ const SPAWN_HOVER_RADIUS = 1.8;
 const AIRSTRIKE_ROTATE_STEP = Math.PI / 6;
 const SNIPER_RANGE_MAX_DIST = GUNS.sniper.range;
 const FPS_EYE_OFFSET_Y = 0.35;
-const NET_BANNER_AUTO_CLEAR_MS = 5000;
 
 /** Tools that only work in the orbit view. */
 function needsOrbitView(tool: EditorToolId): boolean {
@@ -347,18 +347,6 @@ interface UnitVisual {
   nameplate: NameplateSprite;
 }
 
-interface DragState {
-  active: boolean;
-  pointerId: number;
-  button: number;
-  startX: number;
-  startY: number;
-  lastX: number;
-  lastY: number;
-  totalDist: number;
-  shift: boolean;
-}
-
 function graveLook(team: TeamConfig | undefined, nationId: string): GraveLook {
   return {
     style: team?.graveStyle ?? 'headstone',
@@ -413,20 +401,25 @@ function isEditableElementFocused(target: EventTarget | null): boolean {
 
 function bootstrap(): void {
   const appRoot = document.getElementById('app') ?? document.body;
+  // filled in as each part is built, all before the first frame
+  const app = {} as App;
+  app.banner = new NetBanner();
+  app.mapChoice = new MapChoice();
+  app.pointer = new Pointer();
 
   // Core rendering, camera, audio, storage, and UI subsystems
-  const diorama = new DioramaScene(appRoot);
-  const effects = new EffectsRenderer();
+  const diorama = (app.diorama = new DioramaScene(appRoot));
+  const effects = (app.effects = new EffectsRenderer());
   diorama.scene.add(effects.group);
-  const shotGhost = new ShotGhost();
+  const shotGhost = (app.shotGhost = new ShotGhost());
   let shotGhostOn = loadShotGhost();
   diorama.scene.add(shotGhost.points);
-  const fortRenderer = new FortRenderer();
+  const fortRenderer = (app.fortRenderer = new FortRenderer());
   diorama.scene.add(fortRenderer.group);
-  const graveField = new GraveField();
+  const graveField = (app.graveField = new GraveField());
   diorama.scene.add(graveField.root);
 
-  const editorRenderer = new EditorRenderer();
+  const editorRenderer = (app.editorRenderer = new EditorRenderer());
   diorama.scene.add(editorRenderer.group);
 
   let landPack = loadLandPack();
@@ -441,30 +434,30 @@ function bootstrap(): void {
   unitGroup.name = 'units-root';
   diorama.scene.add(unitGroup);
 
-  const hybridCamera = new HybridCamera();
-  const sound = new SoundEngine();
+  const hybridCamera = (app.camera = new HybridCamera());
+  const sound = (app.sound = new SoundEngine());
   const savedAudio = loadAudio();
   if (savedAudio) {
     sound.setVolume(savedAudio.volume);
     sound.setMuted(savedAudio.muted);
   }
   const rememberAudio = (): void => saveAudio({ volume: sound.getVolume(), muted: sound.isMuted() });
-  const speechBubbles = new SpeechBubbles(appRoot);
-  const radarOverlay = new RadarOverlay(appRoot);
+  const speechBubbles = (app.speechBubbles = new SpeechBubbles(appRoot));
+  const radarOverlay = (app.radarOverlay = new RadarOverlay(appRoot));
   const customMapStore = new CustomMapStore();
-  const mapLibrary = new MapLibrary({
+  const mapLibrary = (app.mapLibrary = new MapLibrary({
     local: customMapStore,
     savedBy: () => loadPlayerName() ?? 'Commander',
-  });
-  const teamLibrary = new TeamLibrary({ savedBy: () => loadPlayerName() ?? 'Commander' });
-  const countryLibrary = new CountryLibrary({ savedBy: () => loadPlayerName() ?? 'Commander' });
+  }));
+  const teamLibrary = (app.teamLibrary = new TeamLibrary({ savedBy: () => loadPlayerName() ?? 'Commander' }));
+  const countryLibrary = (app.countryLibrary = new CountryLibrary({ savedBy: () => loadPlayerName() ?? 'Commander' }));
   const uploadAsset = async (blob: Blob, type: 'image/png' | 'audio/wav'): Promise<string> => {
     const r = await teamLibrary.uploadAsset(blob, type);
     if (!r.ok) throw new Error(r.error);
     return r.id;
   };
-  const draftStore = new EditorDraftStore();
-  const objectLibrary = new ObjectLibrary();
+  const draftStore = (app.draftStore = new EditorDraftStore());
+  const objectLibrary = (app.objectLibrary = new ObjectLibrary());
 
   // Mode & world/editor/match state
   let appMode: AppMode = 'setup';
@@ -487,7 +480,6 @@ function bootstrap(): void {
   let editorHoverHit: PlacementRayHit | null = null;
   let editorFlattenY: number | null = null;
   let editorSculpting = false;
-  let pointerOverCanvas = false;
   let editorCreativeFly = false;
   /** What fly mode goes back to when the picked tool does not work in it. */
   let lastFlyTool: EditorToolId = 'add';
@@ -499,15 +491,6 @@ function bootstrap(): void {
   let creativeHoldButton: 0 | 2 | null = null;
   let creativeRepeatTimer = 0;
 
-  let selectedSetupCustomMapId: string | null = null;
-  let activeCustomGridTemplate: VoxelGrid | null = null;
-  let activeCustomSpawns: CustomSpawnPin[] | null = null;
-  let activeCustomFortSlots: FortSlotDef[] | null = null;
-  let activeCustomWaterLevel: number | undefined = undefined;
-  let activeCustomMapId: string | undefined = undefined;
-  let activeCustomMapName: string | undefined = undefined;
-  let activeCustomBiome: BiomeId | undefined = undefined;
-  let activeCustomMapSize: MapSizeId | undefined = undefined;
   let returnToEditorAfterMatch = false;
 
   let session: ActiveMatchSession | null = null;
@@ -519,9 +502,6 @@ function bootstrap(): void {
   let matchOverShown = false;
   let newSkins: string[] = []; // unlocked by the match on the end screen
 
-  let netBannerText: string | null = null;
-  let netBannerWarn = false;
-  let netBannerTimer: ReturnType<typeof setTimeout> | null = null;
   let lastLobbyPreviewKey: string | null = null;
   let lobbyCustomMapPreviewId: string | null = null;
   let lobbyRoomActive = false;
@@ -565,9 +545,8 @@ function bootstrap(): void {
   let placementHoverHit: PlacementRayHit | null = null;
   let fortPlacement: FortPlacementMode | null = null;
   let hoveredFortBuildingId: string | null = null;
-  let lastPointerClient: { x: number; y: number } | null = null;
 
-  const dragState: DragState = {
+  app.drag = {
     active: false,
     pointerId: -1,
     button: -1,
@@ -579,13 +558,11 @@ function bootstrap(): void {
     shift: false,
   };
 
-  const raycaster = new THREE.Raycaster();
-  const pointerNdc = new THREE.Vector2();
   const tmpCameraDir = new THREE.Vector3();
 
   // Fixed-timestep clock state
   let simAccumulator = 0;
-  const renderInterp = new RenderInterpolator();
+  const renderInterp = (app.renderInterp = new RenderInterpolator());
   let elapsedTime = 0;
   let lastFrameMs = performance.now();
 
@@ -656,9 +633,9 @@ function bootstrap(): void {
   const setFreeLook = (on: boolean): void => {
     if (on === hybridCamera.freeLook || (on && !canFreeLook())) return;
     hybridCamera.freeLook = on;
-    dragState.active = false;
+    app.drag.active = false;
     // where the pointer was says nothing now: no rope aiming or edge scrolling until it moves again
-    pointerOverCanvas = false;
+    app.pointer.over = false;
     if (on) requestPointerLockSafe();
     else exitPointerLockSafe();
   };
@@ -758,8 +735,8 @@ function bootstrap(): void {
     hoveredFortBuildingId = null;
     hybridCamera.setMode('tabletop');
     matchHud.setFortPlacementMode(mode.mode, mode.mode === 'build' ? mode.kind : null);
-    if (lastPointerClient) {
-      placementHoverHit = raycastPlacementSurface(lastPointerClient.x, lastPointerClient.y, false);
+    if (app.pointer.at) {
+      placementHoverHit = raycastPlacementSurface(app.pointer.at.x, app.pointer.at.y, false);
     }
   };
 
@@ -774,38 +751,6 @@ function bootstrap(): void {
     if (view.selectedWeapon === 'teleport') return 'teleport';
     if (view.selectedWeapon === 'girder' && !view.bridgeUsedThisTurn) return 'girder';
     return null;
-  };
-
-  const clearNetBanner = (): void => {
-    if (netBannerTimer !== null) {
-      clearTimeout(netBannerTimer);
-      netBannerTimer = null;
-    }
-    netBannerText = null;
-    netBannerWarn = false;
-  };
-
-  const showTransientNetBanner = (text: string, warn = false): void => {
-    if (netBannerTimer !== null) {
-      clearTimeout(netBannerTimer);
-      netBannerTimer = null;
-    }
-    netBannerText = text;
-    netBannerWarn = warn;
-    netBannerTimer = setTimeout(() => {
-      netBannerTimer = null;
-      netBannerText = null;
-      netBannerWarn = false;
-    }, NET_BANNER_AUTO_CLEAR_MS);
-  };
-
-  const setPersistentNetBanner = (text: string, warn = false): void => {
-    if (netBannerTimer !== null) {
-      clearTimeout(netBannerTimer);
-      netBannerTimer = null;
-    }
-    netBannerText = text;
-    netBannerWarn = warn;
   };
 
   const countedSessions = new WeakSet<object>();
@@ -831,7 +776,7 @@ function bootstrap(): void {
     practicePanel.hide();
   };
 
-  const practicePanel = new PracticePanel(appRoot, {
+  const practicePanel = (app.practicePanel = new PracticePanel(appRoot, {
     onWind: (fraction, angle) => {
       if (session instanceof LocalMatchSession) session.engine.setPracticeWind(fraction, angle);
     },
@@ -842,7 +787,7 @@ function bootstrap(): void {
     },
     onSwitchView: () => startRange(lastMatchConfig?.seed, lastMatchConfig?.gameMode === 'side' ? 'classic' : 'side'),
     onNewGround: () => startRange(generateRandomSeed(), lastMatchConfig?.gameMode === 'side' ? 'side' : 'classic'),
-  });
+  }));
 
   const startRange = (seed: string | undefined, mode: 'classic' | 'side'): void => {
     previewGridDirty = true; // the last range may be full of craters
@@ -869,8 +814,8 @@ function bootstrap(): void {
     return {
       roomCode,
       pingMs: networkClient.getPingMs(),
-      bannerText: isReconnecting ? 'Connection lost — reconnecting...' : netBannerText,
-      bannerWarn: isReconnecting ? true : netBannerWarn,
+      bannerText: isReconnecting ? 'Connection lost — reconnecting...' : app.banner.text,
+      bannerWarn: isReconnecting ? true : app.banner.warn,
       teamControllers,
       watching: onlineRemoteView?.localTeamIndex === -1,
       watchers: (networkClient.getRoomState()?.players ?? []).filter((p) => p.watching).map((p) => p.name),
@@ -901,10 +846,10 @@ function bootstrap(): void {
     pendingAimDeltaPitch = 0;
     placementHoverHit = null;
     clearFortPlacement();
-    dragState.active = false;
-    dragState.pointerId = -1;
-    dragState.button = -1;
-    dragState.totalDist = 0;
+    app.drag.active = false;
+    app.drag.pointerId = -1;
+    app.drag.button = -1;
+    app.drag.totalDist = 0;
   };
 
   const cancelActiveCharge = (): void => {
@@ -953,17 +898,6 @@ function bootstrap(): void {
       preset.setupOrbitDistance,
     );
     return preset;
-  };
-
-  const clearCustomMapMatchTemplate = (): void => {
-    activeCustomGridTemplate = null;
-    activeCustomSpawns = null;
-    activeCustomFortSlots = null;
-    activeCustomWaterLevel = undefined;
-    activeCustomMapId = undefined;
-    activeCustomMapName = undefined;
-    activeCustomBiome = undefined;
-    activeCustomMapSize = undefined;
   };
 
   const isPointerLocked = (): boolean => {
@@ -1145,26 +1079,26 @@ function bootstrap(): void {
 
     if (
       appMode === 'setup' &&
-      selectedSetupCustomMapId !== null &&
-      activeCustomGridTemplate !== null
+      app.mapChoice.selectedId !== null &&
+      app.mapChoice.active !== null
     ) {
-      const mapSize = activeCustomMapSize ?? params.mapSize;
-      const biome = activeCustomBiome ?? params.biome;
+      const mapSize = app.mapChoice.active.mapSize ?? params.mapSize;
+      const biome = app.mapChoice.active.biome ?? params.biome;
       const customPreset = ensureBoardSize(
         mapSize,
-        activeCustomWaterLevel,
-        activeCustomGridTemplate.strip ? 'side' : undefined,
+        app.mapChoice.active.waterLevel,
+        app.mapChoice.active.grid.strip ? 'side' : undefined,
       );
-      const waterLevel = activeCustomWaterLevel ?? customPreset.initialWaterLevel;
+      const waterLevel = app.mapChoice.active.waterLevel ?? customPreset.initialWaterLevel;
       const clonedPreview =
-        params.gameMode === 'forts' && activeCustomFortSlots && activeCustomFortSlots.length > 0
+        params.gameMode === 'forts' && app.mapChoice.active.fortSlots && app.mapChoice.active.fortSlots.length > 0
           ? stampPreviewFortsOnClone(
-              activeCustomGridTemplate,
-              activeCustomFortSlots,
+              app.mapChoice.active.grid,
+              app.mapChoice.active.fortSlots,
               waterLevel,
               params.teamCount,
             )
-          : activeCustomGridTemplate.clone();
+          : app.mapChoice.active.grid.clone();
       previewGrid = clonedPreview;
       previewCountryOwnerMask = null;
       previewGridDirty = true;
@@ -1231,37 +1165,39 @@ function bootstrap(): void {
     previewGridDirty = false;
   };
 
-  const refreshSetupCustomMaps = (selectedId: string | null = selectedSetupCustomMapId): void => {
+  const refreshSetupCustomMaps = (selectedId: string | null = app.mapChoice.selectedId): void => {
     const maps = mapLibrary.listMaps();
     const validSelected =
       selectedId !== null && maps.some((m) => m.id === selectedId) ? selectedId : null;
     setupOverlay.setCustomMaps(maps, validSelected);
     // The overlay refuses a map that does not fit its mode: take its word for what is picked
-    selectedSetupCustomMapId = setupOverlay.getCurrentConfig().customMapId ?? null;
+    app.mapChoice.selectedId = setupOverlay.getCurrentConfig().customMapId ?? null;
   };
 
   const loadSetupCustomMapPreview = (mapId: string): boolean => {
     const loaded = mapLibrary.loadMap(mapId);
     if (!loaded.ok) {
-      selectedSetupCustomMapId = null;
-      clearCustomMapMatchTemplate();
+      app.mapChoice.selectedId = null;
+      app.mapChoice.clear();
       refreshSetupCustomMaps(null);
       buildPreviewIsland(setupOverlay.getPreviewParams());
       return false;
     }
 
-    selectedSetupCustomMapId = loaded.map.id;
-    activeCustomGridTemplate = loaded.grid;
-    activeCustomSpawns = loaded.map.spawns.map((pin) => ({ ...pin }));
-    activeCustomFortSlots =
-      loaded.map.fortSlots && loaded.map.fortSlots.length > 0
-        ? cloneFortSlotDefs(loaded.map.fortSlots)
-        : null;
-    activeCustomWaterLevel = loaded.map.waterLevel;
-    activeCustomMapId = loaded.map.id;
-    activeCustomMapName = loaded.map.name;
-    activeCustomBiome = loaded.map.biome;
-    activeCustomMapSize = loaded.map.mapSize;
+    app.mapChoice.selectedId = loaded.map.id;
+    app.mapChoice.active = {
+      grid: loaded.grid,
+      spawns: loaded.map.spawns.map((pin) => ({ ...pin })),
+      fortSlots:
+        loaded.map.fortSlots && loaded.map.fortSlots.length > 0
+          ? cloneFortSlotDefs(loaded.map.fortSlots)
+          : null,
+      waterLevel: loaded.map.waterLevel,
+      id: loaded.map.id,
+      name: loaded.map.name,
+      biome: loaded.map.biome,
+      mapSize: loaded.map.mapSize,
+    };
 
     previewCountryOwnerMask = null;
     buildPreviewIsland(setupOverlay.getPreviewParams());
@@ -1274,7 +1210,7 @@ function bootstrap(): void {
    * nobody plays a stale or deleted map.
    */
   const refreshLibraryFor = (mode: AppMode): void => {
-    const selectedBefore = selectedSetupCustomMapId;
+    const selectedBefore = app.mapChoice.selectedId;
     const updatedBefore = mapLibrary.listMaps().find((m) => m.id === selectedBefore)?.updatedAt;
     void Promise.all([countryLibrary.refresh(), teamLibrary.refresh()]).then(() => {
       if (mode === 'setup' && appMode === 'setup') setupOverlay.refreshTeamLibrary();
@@ -1286,21 +1222,21 @@ function bootstrap(): void {
         lobbyOverlay.setCustomMaps(mapLibrary.listMaps());
         return;
       }
-      const sel = selectedSetupCustomMapId;
+      const sel = app.mapChoice.selectedId;
       if (sel !== null && sel === selectedBefore) {
         const now = mapLibrary.listMaps().find((m) => m.id === sel);
         if (!now || now.updatedAt !== updatedBefore) {
           refreshSetupCustomMaps(sel); // it may be gone, or now be the other kind of map
-          if (selectedSetupCustomMapId !== null) {
+          if (app.mapChoice.selectedId !== null) {
             loadSetupCustomMapPreview(sel);
           } else {
-            clearCustomMapMatchTemplate();
+            app.mapChoice.clear();
             buildPreviewIsland(setupOverlay.getPreviewParams());
           }
           return;
         }
       }
-      refreshSetupCustomMaps(selectedSetupCustomMapId);
+      refreshSetupCustomMaps(app.mapChoice.selectedId);
     });
   };
 
@@ -1590,16 +1526,6 @@ function bootstrap(): void {
     return raycastEditorFromNdc(ndcX, ndcY, EDITOR_RAY_MAX_DIST, supportsSeaLevelPlane);
   };
 
-  /** The camera ray under the pointer (the box preview may be dragged off the terrain). */
-  const pointerRay = (clientX: number, clientY: number): { origin: Vec3; dir: Vec3 } | null => {
-    const rect = diorama.canvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
-    pointerNdc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
-    raycaster.setFromCamera(pointerNdc, diorama.camera);
-    const { origin, direction } = raycaster.ray;
-    return { origin: { x: origin.x, y: origin.y, z: origin.z }, dir: { x: direction.x, y: direction.y, z: direction.z } };
-  };
-
   /** The Spawn pin drawn under the pointer (Tabletop orbit only). */
   const drawnEditorPin = (clientX: number, clientY: number, hit: PlacementRayHit | null) => {
     if (!editorSession || editorCreativeFly) return null;
@@ -1782,8 +1708,8 @@ function bootstrap(): void {
     if (!editorSession) return;
     const hit = editorCreativeFly
       ? raycastEditorCenter()
-      : lastPointerClient
-        ? raycastEditorCursor(lastPointerClient.x, lastPointerClient.y)
+      : app.pointer.at
+        ? raycastEditorCursor(app.pointer.at.x, app.pointer.at.y)
         : null;
     if (!hit || !hit.voxel) return;
     const picked = editorSession.pickMaterialAt(hit.voxel.x, hit.voxel.y, hit.voxel.z);
@@ -1857,7 +1783,7 @@ function bootstrap(): void {
     toast: (m, e) => editorOverlay.showToast(m, e),
     askChoice: (m, c, cb) => editorOverlay.askChoice(m, c, cb),
     onSaved: () => {
-      if (appMode === 'setup') refreshSetupCustomMaps(selectedSetupCustomMapId);
+      if (appMode === 'setup') refreshSetupCustomMaps(app.mapChoice.selectedId);
     },
   });
 
@@ -1904,10 +1830,10 @@ function bootstrap(): void {
     const targetWeapon = weaponId ?? view.selectedWeapon;
     if (isTabletopForcedWeapon(targetWeapon, view.grid.strip)) {
       hybridCamera.setMode('tabletop');
-      if (lastPointerClient) {
+      if (app.pointer.at) {
         placementHoverHit = raycastPlacementSurface(
-          lastPointerClient.x,
-          lastPointerClient.y,
+          app.pointer.at.x,
+          app.pointer.at.y,
           false,
         );
       }
@@ -2231,7 +2157,7 @@ function bootstrap(): void {
         returnToEditorAfterMatch ||
           view.config.customMapId ||
           view.config.customMapName ||
-          activeCustomGridTemplate !== null ||
+          app.mapChoice.active !== null ||
           editorSession !== null,
       );
     endOverlay.showPause(sound.getVolume(), sound.isMuted(), isCustomMap, {
@@ -2377,7 +2303,7 @@ function bootstrap(): void {
     matchOverShown = false;
     wasCpuThinking = false;
     simAccumulator = 0;
-    clearNetBanner();
+    app.banner.clear();
 
     appMode = 'lobby';
     lastLobbyPreviewKey = null;
@@ -2416,7 +2342,7 @@ function bootstrap(): void {
     matchOverShown = false;
     wasCpuThinking = false;
     simAccumulator = 0;
-    clearNetBanner();
+    app.banner.clear();
 
     appMode = 'lobby';
     lobbyRoomActive = true;
@@ -2476,7 +2402,7 @@ function bootstrap(): void {
     resetInputState();
 
     clearMatchSession();
-    clearNetBanner();
+    app.banner.clear();
     lobbyRoomActive = false;
     paused = false;
     matchOverShown = false;
@@ -2715,7 +2641,7 @@ function bootstrap(): void {
     sound.unlock();
     leaveEditorVisuals();
     clearMatchSession();
-    clearNetBanner();
+    app.banner.clear();
     lobbyRoomActive = false;
     appMode = 'match';
 
@@ -2756,7 +2682,7 @@ function bootstrap(): void {
     let matchOwnerMask: Int8Array | null = null;
 
     if (customGrid) {
-      matchGrid = customGrid === activeCustomGridTemplate ? customGrid.clone() : customGrid;
+      matchGrid = customGrid === app.mapChoice.active?.grid ? customGrid.clone() : customGrid;
       previewGridDirty = true;
       previewCountryOwnerMask = null;
     } else {
@@ -2846,7 +2772,7 @@ function bootstrap(): void {
   const startOnlineMatch = (init: Extract<ServerMessage, { type: 'match_init' }>): void => {
     leaveEditorVisuals();
     clearMatchSession();
-    clearNetBanner();
+    app.banner.clear();
     lobbyRoomActive = false;
     appMode = 'match';
     previewGridDirty = true;
@@ -2892,8 +2818,8 @@ function bootstrap(): void {
 
   const restartSameSeed = (): void => {
     if (!lastMatchConfig) return;
-    if (activeCustomGridTemplate) {
-      startMatch(cloneMatchConfig(lastMatchConfig), activeCustomGridTemplate.clone());
+    if (app.mapChoice.active) {
+      startMatch(cloneMatchConfig(lastMatchConfig), app.mapChoice.active.grid.clone());
       return;
     }
     // Mark preview dirty so a clean un-cratered island is regenerated for the same seed
@@ -2904,7 +2830,7 @@ function bootstrap(): void {
   const startNewRandomIsland = (): void => {
     if (!lastMatchConfig) return;
     returnToEditorAfterMatch = false;
-    clearCustomMapMatchTemplate();
+    app.mapChoice.clear();
     dropEditorSession();
     const nextConfig = cloneMatchConfig(lastMatchConfig);
     delete nextConfig.customMapId;
@@ -2933,7 +2859,7 @@ function bootstrap(): void {
     resetInputState();
 
     clearMatchSession();
-    clearNetBanner();
+    app.banner.clear();
     lobbyRoomActive = false;
     dropEditorSession();
     paused = false;
@@ -2943,12 +2869,12 @@ function bootstrap(): void {
     appMode = 'setup';
 
     setupOverlay.setRejoinRoomCode(networkClient.getLastSeat()?.roomCode ?? null);
-    refreshSetupCustomMaps(selectedSetupCustomMapId);
+    refreshSetupCustomMaps(app.mapChoice.selectedId);
     refreshLibraryFor('setup');
-    if (selectedSetupCustomMapId !== null) {
-      loadSetupCustomMapPreview(selectedSetupCustomMapId);
+    if (app.mapChoice.selectedId !== null) {
+      loadSetupCustomMapPreview(app.mapChoice.selectedId);
     } else {
-      clearCustomMapMatchTemplate();
+      app.mapChoice.clear();
       buildPreviewIsland(setupOverlay.getPreviewParams());
     }
     hybridCamera.setSetupPreview(true);
@@ -3029,7 +2955,7 @@ function bootstrap(): void {
     },
     onNotice: (text, level) => {
       if (appMode === 'match') {
-        showTransientNetBanner(text, level === 'warn');
+        app.banner.showFor(text, level === 'warn');
       } else if (appMode === 'lobby') {
         lobbyOverlay.setConnectionStatus(text, level === 'warn');
       }
@@ -3096,20 +3022,20 @@ function bootstrap(): void {
       } else if (appMode === 'lobby') {
         lobbyOverlay.setConnectionStatus(message, true);
       } else if (appMode === 'match') {
-        showTransientNetBanner(message, true);
+        app.banner.showFor(message, true);
       }
     },
     onConnectionStateChange: (state: ConnectionState) => {
       if (state === 'reconnecting' || state === 'disconnected') lobbyOverlay.dropPendingRoster();
       if (appMode === 'match' && session?.mode === 'online') {
         if (state === 'reconnecting') {
-          setPersistentNetBanner('Connection lost — reconnecting...', true);
+          app.banner.hold('Connection lost — reconnecting...', true);
         } else if (state === 'connected') {
-          if (netBannerText === 'Connection lost — reconnecting...') {
-            clearNetBanner();
+          if (app.banner.text === 'Connection lost — reconnecting...') {
+            app.banner.clear();
           }
         } else if (state === 'disconnected') {
-          setPersistentNetBanner('Disconnected from server', true);
+          app.banner.hold('Disconnected from server', true);
         }
       } else if (appMode === 'lobby') {
         if (state === 'connecting') {
@@ -3134,7 +3060,7 @@ function bootstrap(): void {
   window.addEventListener('pagehide', () => networkClient.keepSeat());
 
   // UI Overlays
-  const setupOverlay = new SetupOverlay(appRoot, {
+  const setupOverlay = (app.setupOverlay = new SetupOverlay(appRoot, {
     teamLibrary: {
       online: () => teamLibrary.online,
       list: () => teamLibrary.list(),
@@ -3187,18 +3113,18 @@ function bootstrap(): void {
       // Match, and the overlay only ever names a map that fits its mode.
       const targetCustomId = config.customMapId ?? null;
       if (targetCustomId !== null) {
-        if (!activeCustomGridTemplate || activeCustomMapId !== targetCustomId) {
+        if (!app.mapChoice.active || app.mapChoice.active.id !== targetCustomId) {
           if (!loadSetupCustomMapPreview(targetCustomId)) {
             return;
           }
         }
-        if (activeCustomGridTemplate) {
+        if (app.mapChoice.active) {
           const checkSession = new EditorSession({
             mapSize: config.mapSize,
             biome: config.biome,
-            waterLevel: activeCustomWaterLevel ?? config.customWaterLevel,
-            spawns: activeCustomSpawns ?? [],
-            grid: activeCustomGridTemplate,
+            waterLevel: app.mapChoice.active.waterLevel ?? config.customWaterLevel,
+            spawns: app.mapChoice.active.spawns ?? [],
+            grid: app.mapChoice.active.grid,
           });
           if (!checkSession.hasPlayableDryLand(2)) {
             enterEditorMode(targetCustomId, {
@@ -3209,31 +3135,31 @@ function bootstrap(): void {
           }
 
           const customConfig = cloneMatchConfig(config);
-          customConfig.customMapId = activeCustomMapId ?? targetCustomId;
-          customConfig.customMapName = activeCustomMapName ?? config.customMapName;
-          customConfig.customWaterLevel = activeCustomWaterLevel ?? config.customWaterLevel;
-          customConfig.customSpawns = (activeCustomSpawns ?? []).map((pin) => ({ ...pin }));
+          customConfig.customMapId = app.mapChoice.active.id ?? targetCustomId;
+          customConfig.customMapName = app.mapChoice.active.name ?? config.customMapName;
+          customConfig.customWaterLevel = app.mapChoice.active.waterLevel ?? config.customWaterLevel;
+          customConfig.customSpawns = (app.mapChoice.active.spawns ?? []).map((pin) => ({ ...pin }));
           if (
             customConfig.gameMode === 'forts' &&
-            activeCustomFortSlots &&
-            activeCustomFortSlots.length > 0
+            app.mapChoice.active.fortSlots &&
+            app.mapChoice.active.fortSlots.length > 0
           ) {
-            customConfig.customFortSlots = cloneFortSlotDefs(activeCustomFortSlots);
+            customConfig.customFortSlots = cloneFortSlotDefs(app.mapChoice.active.fortSlots);
           } else {
             delete customConfig.customFortSlots;
           }
-          startMatch(customConfig, activeCustomGridTemplate.clone());
+          startMatch(customConfig, app.mapChoice.active.grid.clone());
           return;
         }
       }
 
-      clearCustomMapMatchTemplate();
+      app.mapChoice.clear();
       dropEditorSession();
       startMatch(config);
     },
     onOpenEditor: () => {
       sound.unlock();
-      enterEditorMode(selectedSetupCustomMapId);
+      enterEditorMode(app.mapChoice.selectedId);
     },
     onOpenMultiplayer: () => {
       sound.unlock();
@@ -3263,8 +3189,8 @@ function bootstrap(): void {
     onSelectCustomMap: (mapId) => {
       if (appMode !== 'setup') return;
       if (mapId === null) {
-        selectedSetupCustomMapId = null;
-        clearCustomMapMatchTemplate();
+        app.mapChoice.selectedId = null;
+        app.mapChoice.clear();
         buildPreviewIsland(setupOverlay.getPreviewParams());
       } else {
         loadSetupCustomMapPreview(mapId);
@@ -3289,15 +3215,15 @@ function bootstrap(): void {
       ) {
         dropEditorSession();
       }
-      const wasSelected = selectedSetupCustomMapId === mapId;
-      if (wasSelected) selectedSetupCustomMapId = null;
+      const wasSelected = app.mapChoice.selectedId === mapId;
+      if (wasSelected) app.mapChoice.selectedId = null;
       if (appMode !== 'setup') return;
       if (wasSelected) {
-        clearCustomMapMatchTemplate();
+        app.mapChoice.clear();
         refreshSetupCustomMaps(null);
         buildPreviewIsland(setupOverlay.getPreviewParams());
       } else {
-        refreshSetupCustomMaps(selectedSetupCustomMapId);
+        refreshSetupCustomMaps(app.mapChoice.selectedId);
       }
     },
     onImportCustomMapFile: async (rawJson) => {
@@ -3308,7 +3234,7 @@ function bootstrap(): void {
       }
       const fits = mapFitsMode(imported.meta, setupOverlay.getPreviewParams().gameMode);
       if (appMode === 'setup') {
-        refreshSetupCustomMaps(fits ? imported.meta.id : selectedSetupCustomMapId);
+        refreshSetupCustomMaps(fits ? imported.meta.id : app.mapChoice.selectedId);
         if (fits) loadSetupCustomMapPreview(imported.meta.id);
       }
       const where = imported.meta.view === 'side' ? 'Side View' : 'the 3D modes';
@@ -3316,11 +3242,11 @@ function bootstrap(): void {
         `Imported "${imported.meta.name}"!${fits ? '' : ` It is listed under ${where}.`}`,
       );
     },
-  });
+  }));
 
   /** What the player last tried to join, so a running match can be watched instead. */
   let lastJoin: { roomCode: string; playerName: string } | null = null;
-  const lobbyOverlay = new LobbyOverlay(appRoot, {
+  const lobbyOverlay = (app.lobbyOverlay = new LobbyOverlay(appRoot, {
     onReload: () => location.reload(),
     onCreateRoom: (playerName, serverUrl) => {
       sound.unlock();
@@ -3392,7 +3318,7 @@ function bootstrap(): void {
         return;
       }
       const maps = mapLibrary.listMaps();
-      setupOverlay.setCustomMaps(maps, selectedSetupCustomMapId);
+      setupOverlay.setCustomMaps(maps, app.mapChoice.selectedId);
       lobbyOverlay.setCustomMaps(maps);
       if (appMode !== 'lobby' || !networkClient.isConnected()) return;
       const loaded = mapLibrary.loadMap(imported.meta.id);
@@ -3454,10 +3380,10 @@ function bootstrap(): void {
       lobbyOverlay.hide();
       returnToSetup();
     },
-  });
+  }));
   lobbyOverlay.setShowOthersMedia(loadShowOthersMedia());
 
-  const editorOverlay = new EditorOverlay(appRoot, {
+  const editorOverlay = (app.editorOverlay = new EditorOverlay(appRoot, {
     onNameChange: (name) => {
       if (!editorSession) return;
       editorSession.name = name;
@@ -3705,7 +3631,7 @@ function bootstrap(): void {
         const keepRadius = editorSession?.radius ?? 0;
         editorSession = EditorSession.fromCustomMap(imported.map, imported.grid);
         editorSession.radius = keepRadius;
-        refreshSetupCustomMaps(selectedSetupCustomMapId);
+        refreshSetupCustomMaps(app.mapChoice.selectedId);
         refreshEditorBoard();
         editorOverlay.showToast(`Imported "${imported.map.name}"!`);
       });
@@ -3722,15 +3648,16 @@ function bootstrap(): void {
       editorReturnView = { session: editorSession, view: hybridCamera.getOrbitView() };
 
       const mapName = editorSession.name.trim() || 'Untitled Island';
-      activeCustomGridTemplate = editorSession.grid.clone();
-      activeCustomSpawns = editorSession.spawns.map((pin) => ({ ...pin }));
-      activeCustomFortSlots =
-        editorSession.fortSlots.length > 0 ? cloneFortSlotDefs(editorSession.fortSlots) : null;
-      activeCustomWaterLevel = editorSession.waterLevel;
-      activeCustomMapId = editorSession.mapId ?? undefined;
-      activeCustomMapName = mapName;
-      activeCustomBiome = editorSession.biome;
-      activeCustomMapSize = editorSession.mapSize;
+      app.mapChoice.active = {
+        grid: editorSession.grid.clone(),
+        spawns: editorSession.spawns.map((pin) => ({ ...pin })),
+        fortSlots: editorSession.fortSlots.length > 0 ? cloneFortSlotDefs(editorSession.fortSlots) : null,
+        waterLevel: editorSession.waterLevel,
+        id: editorSession.mapId ?? undefined,
+        name: mapName,
+        biome: editorSession.biome,
+        mapSize: editorSession.mapSize,
+      };
       returnToEditorAfterMatch = true;
 
       const baseConfig = setupOverlay.getCurrentConfig();
@@ -3767,14 +3694,16 @@ function bootstrap(): void {
       editorReturnView = { session: editorSession, view: hybridCamera.getOrbitView() };
 
       const mapName = editorSession.name.trim() || 'Untitled Island';
-      activeCustomGridTemplate = editorSession.grid.clone();
-      activeCustomSpawns = editorSession.spawns.map((pin) => ({ ...pin }));
-      activeCustomFortSlots = cloneFortSlotDefs(editorSession.fortSlots);
-      activeCustomWaterLevel = editorSession.waterLevel;
-      activeCustomMapId = editorSession.mapId ?? undefined;
-      activeCustomMapName = mapName;
-      activeCustomBiome = editorSession.biome;
-      activeCustomMapSize = editorSession.mapSize;
+      app.mapChoice.active = {
+        grid: editorSession.grid.clone(),
+        spawns: editorSession.spawns.map((pin) => ({ ...pin })),
+        fortSlots: cloneFortSlotDefs(editorSession.fortSlots),
+        waterLevel: editorSession.waterLevel,
+        id: editorSession.mapId ?? undefined,
+        name: mapName,
+        biome: editorSession.biome,
+        mapSize: editorSession.mapSize,
+      };
       returnToEditorAfterMatch = true;
 
       const baseConfig = setupOverlay.getCurrentConfig();
@@ -3798,9 +3727,9 @@ function bootstrap(): void {
       startMatch(matchConfig, editorSession.grid.clone());
     },
     onBackToSetup: () => confirmLeaveEditor(returnToSetup),
-  });
+  }));
 
-  const matchHud = new MatchHud(appRoot, {
+  const matchHud = (app.matchHud = new MatchHud(appRoot, {
     onPhrase: (index) => {
       if (session?.mode === 'online') networkClient.send({ type: 'action', kind: 'phrase', index });
     },
@@ -3940,9 +3869,9 @@ function bootstrap(): void {
         clearFortPlacement();
       }
     },
-  });
+  }));
 
-  const endOverlay = new EndOverlay(appRoot, {
+  const endOverlay = (app.endOverlay = new EndOverlay(appRoot, {
     onResume: () => resumeMatch(),
     onRestartSameSeed: () => restartSameSeed(),
     onNewIsland: () => startNewRandomIsland(),
@@ -3973,15 +3902,15 @@ function bootstrap(): void {
         enterEditorMode();
       } else if (lastMatchConfig?.customMapId) {
         enterEditorMode(lastMatchConfig.customMapId);
-      } else if (activeCustomGridTemplate && lastMatchConfig) {
+      } else if (app.mapChoice.active && lastMatchConfig) {
         editorSession = new EditorSession({
           name: lastMatchConfig.customMapName ?? 'Custom Map',
           mapSize: lastMatchConfig.mapSize,
           biome: lastMatchConfig.biome,
           waterLevel: lastMatchConfig.customWaterLevel,
           spawns: lastMatchConfig.customSpawns,
-          fortSlots: activeCustomFortSlots ? cloneFortSlotDefs(activeCustomFortSlots) : undefined,
-          grid: activeCustomGridTemplate.clone(),
+          fortSlots: app.mapChoice.active.fortSlots ? cloneFortSlotDefs(app.mapChoice.active.fortSlots) : undefined,
+          grid: app.mapChoice.active.grid.clone(),
         });
         enterEditorMode();
       }
@@ -4000,7 +3929,7 @@ function bootstrap(): void {
       shotGhostOn = !shotGhostOn;
       saveShotGhost(shotGhostOn);
     },
-  });
+  }));
 
   // Boot into live 3D Setup Preview immediately
   refreshSetupCustomMaps(null);
@@ -4053,11 +3982,11 @@ function bootstrap(): void {
   });
 
   diorama.canvas.addEventListener('pointerenter', () => {
-    pointerOverCanvas = true;
+    app.pointer.over = true;
   });
 
   diorama.canvas.addEventListener('pointerleave', () => {
-    pointerOverCanvas = false;
+    app.pointer.over = false;
     if (appMode === 'editor' && !editorSculpting && !editorCreativeFly) {
       editorHoverHit = null;
     }
@@ -4065,8 +3994,8 @@ function bootstrap(): void {
 
   diorama.canvas.addEventListener('pointerdown', (e) => {
     sound.unlock();
-    pointerOverCanvas = true;
-    lastPointerClient = { x: e.clientX, y: e.clientY };
+    app.pointer.over = true;
+    app.pointer.at = { x: e.clientX, y: e.clientY };
 
     if (appMode === 'editor' && editorSession) {
       if (
@@ -4122,15 +4051,15 @@ function bootstrap(): void {
         return;
       }
 
-      dragState.active = true;
-      dragState.pointerId = e.pointerId;
-      dragState.button = e.button;
-      dragState.startX = e.clientX;
-      dragState.startY = e.clientY;
-      dragState.lastX = e.clientX;
-      dragState.lastY = e.clientY;
-      dragState.totalDist = 0;
-      dragState.shift = e.shiftKey;
+      app.drag.active = true;
+      app.drag.pointerId = e.pointerId;
+      app.drag.button = e.button;
+      app.drag.startX = e.clientX;
+      app.drag.startY = e.clientY;
+      app.drag.lastX = e.clientX;
+      app.drag.lastY = e.clientY;
+      app.drag.totalDist = 0;
+      app.drag.shift = e.shiftKey;
 
       if (e.button === 0 && !e.shiftKey && !editorSession.mirrorPicking) {
         const hit = raycastEditorCursor(e.clientX, e.clientY);
@@ -4180,20 +4109,20 @@ function bootstrap(): void {
     if (hybridCamera.freeLook) return; // no pointer to click with
 
     // a second finger (a pinch) is not a tap, and neither is the drag it joins
-    if (e.pointerType === 'touch' && dragState.active) {
-      dragState.totalDist = Infinity;
+    if (e.pointerType === 'touch' && app.drag.active) {
+      app.drag.totalDist = Infinity;
       return;
     }
 
-    dragState.active = true;
-    dragState.pointerId = e.pointerId;
-    dragState.button = e.button;
-    dragState.startX = e.clientX;
-    dragState.startY = e.clientY;
-    dragState.lastX = e.clientX;
-    dragState.lastY = e.clientY;
-    dragState.totalDist = 0;
-    dragState.shift = e.shiftKey;
+    app.drag.active = true;
+    app.drag.pointerId = e.pointerId;
+    app.drag.button = e.button;
+    app.drag.startX = e.clientX;
+    app.drag.startY = e.clientY;
+    app.drag.lastX = e.clientX;
+    app.drag.lastY = e.clientY;
+    app.drag.totalDist = 0;
+    app.drag.shift = e.shiftKey;
     const placementMode = getPlacementMode();
     if (fortPlacement !== null && isHumanActing()) {
       placementHoverHit = raycastPlacementSurface(e.clientX, e.clientY, false);
@@ -4207,9 +4136,9 @@ function bootstrap(): void {
   });
 
   window.addEventListener('pointermove', (e) => {
-    lastPointerClient = { x: e.clientX, y: e.clientY };
+    app.pointer.at = { x: e.clientX, y: e.clientY };
     pointingPaused = false;
-    if (appMode !== 'editor') pointerOverCanvas = e.target === diorama.canvas;
+    if (appMode !== 'editor') app.pointer.over = e.target === diorama.canvas;
 
     if (appMode === 'editor' && editorSession) {
       if (editorCreativeFly) {
@@ -4221,33 +4150,33 @@ function bootstrap(): void {
         return;
       }
 
-      pointerOverCanvas = e.target === diorama.canvas;
-      if (pointerOverCanvas || editorSculpting) {
+      app.pointer.over = e.target === diorama.canvas;
+      if (app.pointer.over || editorSculpting) {
         editorHoverHit = raycastEditorCursor(e.clientX, e.clientY);
       } else {
         editorHoverHit = null;
       }
 
       if (
-        !dragState.active ||
-        (dragState.pointerId !== -1 && e.pointerId !== dragState.pointerId)
+        !app.drag.active ||
+        (app.drag.pointerId !== -1 && e.pointerId !== app.drag.pointerId)
       ) {
         return;
       }
 
-      const dx = e.clientX - dragState.lastX;
-      const dy = e.clientY - dragState.lastY;
-      const from = { x: dragState.lastX, y: dragState.lastY };
-      dragState.lastX = e.clientX;
-      dragState.lastY = e.clientY;
-      dragState.totalDist += Math.hypot(dx, dy);
+      const dx = e.clientX - app.drag.lastX;
+      const dy = e.clientY - app.drag.lastY;
+      const from = { x: app.drag.lastX, y: app.drag.lastY };
+      app.drag.lastX = e.clientX;
+      app.drag.lastY = e.clientY;
+      app.drag.totalDist += Math.hypot(dx, dy);
 
       if (editorSession.boxDragging) {
         // A second button pressed mid-drag arrives here, not as a pointerdown: right cancels
         if (e.buttons & 2) {
           cancelEditorModes();
         } else {
-          const ray = pointerRay(e.clientX, e.clientY);
+          const ray = pointerRay(diorama, e.clientX, e.clientY);
           if (ray) editorSession.dragBox(ray.origin, ray.dir);
         }
         return;
@@ -4265,9 +4194,9 @@ function bootstrap(): void {
         return;
       }
 
-      if (dragState.button === 1 || dragState.shift || e.shiftKey) {
+      if (app.drag.button === 1 || app.drag.shift || e.shiftKey) {
         hybridCamera.pan(dx, dy);
-      } else if (dragState.button === 2) {
+      } else if (app.drag.button === 2) {
         hybridCamera.orbit(dx, dy);
       }
       return;
@@ -4293,27 +4222,27 @@ function bootstrap(): void {
       );
     }
 
-    if (!dragState.active || (dragState.pointerId !== -1 && e.pointerId !== dragState.pointerId)) {
+    if (!app.drag.active || (app.drag.pointerId !== -1 && e.pointerId !== app.drag.pointerId)) {
       return;
     }
 
-    const dx = e.clientX - dragState.lastX;
-    const dy = e.clientY - dragState.lastY;
-    dragState.lastX = e.clientX;
-    dragState.lastY = e.clientY;
-    dragState.totalDist += Math.hypot(dx, dy);
+    const dx = e.clientX - app.drag.lastX;
+    const dy = e.clientY - app.drag.lastY;
+    app.drag.lastX = e.clientX;
+    app.drag.lastY = e.clientY;
+    app.drag.totalDist += Math.hypot(dx, dy);
 
     const sideAimDrag =
       hybridCamera.mode === 'side' &&
       placementMode === null &&
       !isAwaitingPick() &&
       fortPlacement === null &&
-      !dragState.shift &&
+      !app.drag.shift &&
       !e.shiftKey &&
-      dragState.button === 2;
+      app.drag.button === 2;
     if (hybridCamera.mode === 'behind' || hybridCamera.mode === 'fps' || sideAimDrag) {
       // Behind-the-Ball & FPS Aim: Left-drag or Right-drag directly steers aim yaw & pitch (no Pointer Lock)
-      if ((dragState.button === 0 || dragState.button === 2) && isHumanControlling()) {
+      if ((app.drag.button === 0 || app.drag.button === 2) && isHumanControlling()) {
         const yawSens =
           hybridCamera.mode === 'fps' ? FPS_DRAG_YAW_SENSITIVITY : BEHIND_DRAG_YAW_SENSITIVITY;
         const pitchSens =
@@ -4342,9 +4271,9 @@ function bootstrap(): void {
     // Tabletop and Side View. While a spot is being picked a drag this short is still a click
     const picking = fortPlacement !== null || isAwaitingPick();
     const clickPx = e.pointerType === 'touch' ? PLACEMENT_TAP_DRAG_PX : PLACEMENT_CLICK_DRAG_PX;
-    if (picking && dragState.button === 0 && dragState.totalDist <= clickPx) return;
-    const shift = dragState.shift || e.shiftKey;
-    if (dragAction(hybridCamera.mode, dragState.button, shift, picking) === 'orbit') {
+    if (picking && app.drag.button === 0 && app.drag.totalDist <= clickPx) return;
+    const shift = app.drag.shift || e.shiftKey;
+    if (dragAction(hybridCamera.mode, app.drag.button, shift, picking) === 'orbit') {
       hybridCamera.orbit(dx, dy);
     } else {
       hybridCamera.pan(dx, dy);
@@ -4365,14 +4294,14 @@ function bootstrap(): void {
       const wasSculpting = editorSculpting;
       const wasShortLeftClick =
         !wasSculpting &&
-        dragState.active &&
-        (dragState.pointerId === -1 || e.pointerId === dragState.pointerId) &&
-        dragState.button === 0 &&
-        !dragState.shift &&
+        app.drag.active &&
+        (app.drag.pointerId === -1 || e.pointerId === app.drag.pointerId) &&
+        app.drag.button === 0 &&
+        !app.drag.shift &&
         !e.shiftKey &&
-        dragState.totalDist <= PLACEMENT_CLICK_DRAG_PX;
+        app.drag.totalDist <= PLACEMENT_CLICK_DRAG_PX;
       // A short right click (a right drag orbits) drops a capture or a mirror pick
-      if (e.button === 2 && dragState.button === 2 && dragState.totalDist <= PLACEMENT_CLICK_DRAG_PX) {
+      if (e.button === 2 && app.drag.button === 2 && app.drag.totalDist <= PLACEMENT_CLICK_DRAG_PX) {
         cancelEditorModes();
       }
       const endsCapture = e.button === 0 && editorSession.capturingObject;
@@ -4392,10 +4321,10 @@ function bootstrap(): void {
         diorama.mesher.syncDirtyChunks(editorSession.grid);
       }
       commitActiveEditorStroke();
-      if (dragState.active && (dragState.pointerId === -1 || e.pointerId === dragState.pointerId)) {
-        dragState.active = false;
-        dragState.pointerId = -1;
-        dragState.button = -1;
+      if (app.drag.active && (app.drag.pointerId === -1 || e.pointerId === app.drag.pointerId)) {
+        app.drag.active = false;
+        app.drag.pointerId = -1;
+        app.drag.button = -1;
       }
       if (wasShortLeftClick && editorSession.mirrorPicking) {
         const keep = mirrorHalfAt(raycastEditorCursor(e.clientX, e.clientY)?.point);
@@ -4445,20 +4374,20 @@ function bootstrap(): void {
       return;
     }
 
-    if (!dragState.active || (dragState.pointerId !== -1 && e.pointerId !== dragState.pointerId)) {
+    if (!app.drag.active || (app.drag.pointerId !== -1 && e.pointerId !== app.drag.pointerId)) {
       return;
     }
 
     const wasShortLeftClick =
-      dragState.button === 0 &&
-      !dragState.shift &&
-      dragState.totalDist <= (e.pointerType === 'touch' ? PLACEMENT_TAP_DRAG_PX : PLACEMENT_CLICK_DRAG_PX);
+      app.drag.button === 0 &&
+      !app.drag.shift &&
+      app.drag.totalDist <= (e.pointerType === 'touch' ? PLACEMENT_TAP_DRAG_PX : PLACEMENT_CLICK_DRAG_PX);
     // a lifted finger is nowhere: left set, a tap near the edge would scroll the view for ever
-    if (e.pointerType === 'touch') pointerOverCanvas = false;
+    if (e.pointerType === 'touch') app.pointer.over = false;
 
-    dragState.active = false;
-    dragState.pointerId = -1;
-    dragState.button = -1;
+    app.drag.active = false;
+    app.drag.pointerId = -1;
+    app.drag.button = -1;
 
     const view = session?.view ?? null;
     if (
@@ -4568,9 +4497,9 @@ function bootstrap(): void {
     if (appMode === 'editor' && editorSession) {
       commitActiveEditorStroke();
     }
-    dragState.active = false;
-    dragState.pointerId = -1;
-    dragState.button = -1;
+    app.drag.active = false;
+    app.drag.pointerId = -1;
+    app.drag.button = -1;
   });
 
   diorama.canvas.addEventListener(
@@ -4747,8 +4676,8 @@ function bootstrap(): void {
           break;
         case 'deletePin': {
           const hovered =
-            (pointerOverCanvas && lastPointerClient
-              ? drawnEditorPin(lastPointerClient.x, lastPointerClient.y, editorHoverHit)
+            (app.pointer.over && app.pointer.at
+              ? drawnEditorPin(app.pointer.at.x, app.pointer.at.y, editorHoverHit)
               : null) ??
             (editorHoverHit
               ? editorSession.findNearestSpawn(editorHoverHit.point, SPAWN_HOVER_RADIUS)
@@ -5006,7 +4935,7 @@ function bootstrap(): void {
       commitActiveEditorStroke();
     }
     wSprintActive = false;
-    pointerOverCanvas = false; // no edge scrolling while the window is unfocused
+    app.pointer.over = false; // no edge scrolling while the window is unfocused
     if (session?.view.isCharging && isHumanControlling()) {
       session.cancelCharge();
     }
@@ -5098,11 +5027,11 @@ function bootstrap(): void {
       const has = (...c: string[]): number => (c.some((k) => heldKeys.has(k)) ? 1 : 0);
       let panFwd = has('KeyW', 'ArrowUp') - has('KeyS', 'ArrowDown');
       let panRight = has('KeyD', 'ArrowRight') - has('KeyA', 'ArrowLeft');
-      if (pointerOverCanvas && lastPointerClient && !dragState.active) {
+      if (app.pointer.over && app.pointer.at && !app.drag.active) {
         const r = diorama.canvas.getBoundingClientRect();
         const edge = edgePanInput(
-          lastPointerClient.x - r.left,
-          lastPointerClient.y - r.top,
+          app.pointer.at.x - r.left,
+          app.pointer.at.y - r.top,
           r.width,
           r.height,
         );
@@ -5153,11 +5082,11 @@ function bootstrap(): void {
       isHumanActing() &&
       !pointingPaused &&
       !hybridCamera.freeLook &&
-      !dragState.active &&
-      pointerOverCanvas &&
-      lastPointerClient
+      !app.drag.active &&
+      app.pointer.over &&
+      app.pointer.at
     ) {
-      const ray = pointerRay(lastPointerClient.x, lastPointerClient.y);
+      const ray = pointerRay(diorama, app.pointer.at.x, app.pointer.at.y);
       const hit = ray && raycastVoxels(view.grid, ray.origin, ray.dir, PLACEMENT_RAY_MAX_DIST);
       if (hit?.hit) {
         const delta = pointingDelta(active, hit.point, hit.normal);
@@ -5463,8 +5392,8 @@ function bootstrap(): void {
         clearFortPlacement();
       }
       if (fortPlacement !== null && view.forts !== null) {
-        placementHoverHit = lastPointerClient
-          ? raycastPlacementSurface(lastPointerClient.x, lastPointerClient.y, false)
+        placementHoverHit = app.pointer.at
+          ? raycastPlacementSurface(app.pointer.at.x, app.pointer.at.y, false)
           : null;
         const fortTeam = view.getLocalTeamIndex() ?? view.activeTeamIndex;
         const pick = pickFortTarget(
@@ -5501,8 +5430,8 @@ function bootstrap(): void {
       // Unified placement previews (Airstrike / Homing Beacon / Teleport Beam)
       const placementMode = getPlacementMode();
       if (placementMode === 'airstrike' || placementMode === 'napalm_strike') {
-        placementHoverHit = lastPointerClient
-          ? raycastPlacementSurface(lastPointerClient.x, lastPointerClient.y, false)
+        placementHoverHit = app.pointer.at
+          ? raycastPlacementSurface(app.pointer.at.x, app.pointer.at.y, false)
           : null;
         effects.setAirstrikePreview(
           placementHoverHit !== null,
@@ -5524,8 +5453,8 @@ function bootstrap(): void {
       }
 
       if (placementMode === 'teleport') {
-        placementHoverHit = lastPointerClient
-          ? raycastPlacementSurface(lastPointerClient.x, lastPointerClient.y, false)
+        placementHoverHit = app.pointer.at
+          ? raycastPlacementSurface(app.pointer.at.x, app.pointer.at.y, false)
           : null;
         if (placementHoverHit) {
           const check = view.validateTeleportTarget(
@@ -5549,8 +5478,8 @@ function bootstrap(): void {
       }
 
       if (placementMode === 'girder') {
-        placementHoverHit = lastPointerClient
-          ? raycastPlacementSurface(lastPointerClient.x, lastPointerClient.y, false)
+        placementHoverHit = app.pointer.at
+          ? raycastPlacementSurface(app.pointer.at.x, app.pointer.at.y, false)
           : null;
         if (placementHoverHit) {
           const check = validateBridgePlacement(
@@ -5572,8 +5501,8 @@ function bootstrap(): void {
       }
 
       if (placementMode === 'super_strike' && isSuperStrikeWeapon(view.selectedWeapon)) {
-        placementHoverHit = lastPointerClient
-          ? raycastPlacementSurface(lastPointerClient.x, lastPointerClient.y, false)
+        placementHoverHit = app.pointer.at
+          ? raycastPlacementSurface(app.pointer.at.x, app.pointer.at.y, false)
           : null;
         effects.setSuperStrikePreview(
           placementHoverHit !== null,
@@ -5739,8 +5668,8 @@ function bootstrap(): void {
         diorama.mesher.syncDirtyChunks(editorSession.grid);
         hybridCamera.update(diorama.camera, null, editorSculpting ? editorSession.aimGrid : editorSession.grid, frameDt);
 
-        if (lastPointerClient && (pointerOverCanvas || editorSculpting)) {
-          editorHoverHit = raycastEditorCursor(lastPointerClient.x, lastPointerClient.y);
+        if (app.pointer.at && (app.pointer.over || editorSculpting)) {
+          editorHoverHit = raycastEditorCursor(app.pointer.at.x, app.pointer.at.y);
         } else if (!editorSculpting) {
           editorHoverHit = null;
         }
@@ -5801,8 +5730,8 @@ function bootstrap(): void {
       }
 
       const hoveredPin =
-        (pointerOverCanvas && lastPointerClient
-          ? drawnEditorPin(lastPointerClient.x, lastPointerClient.y, editorHoverHit)
+        (app.pointer.over && app.pointer.at
+          ? drawnEditorPin(app.pointer.at.x, app.pointer.at.y, editorHoverHit)
           : null) ??
         (editorHoverHit !== null
           ? editorSession.findNearestSpawn(editorHoverHit.point, SPAWN_HOVER_RADIUS)
@@ -5860,8 +5789,8 @@ function bootstrap(): void {
       // Re-aimed every frame, so moving the camera mid-drag moves the far corner too
       if (sessionRef.boxDragging && editorCreativeFly) {
         sessionRef.dragBox(diorama.camera.position, getEditorCameraDir(), CREATIVE_BRUSH_REACH);
-      } else if (sessionRef.boxDragging && lastPointerClient) {
-        const ray = pointerRay(lastPointerClient.x, lastPointerClient.y);
+      } else if (sessionRef.boxDragging && app.pointer.at) {
+        const ray = pointerRay(diorama, app.pointer.at.x, app.pointer.at.y);
         if (ray) sessionRef.dragBox(ray.origin, ray.dir);
       }
       let boxRange = sessionRef.boxPreview;

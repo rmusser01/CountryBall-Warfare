@@ -3,7 +3,7 @@ import { UNLIMITED } from './Rules';
 import { recomputeFortSlotNeighbors, validateCustomFortSlots } from '../voxel/FortSlotGraph';
 import { applyExplosion } from '../physics/Explosion';
 import { addPendingDamage, effectiveHp } from '../physics/Damage';
-import { applyKnockback, isSlippery, MOVE_SPEED, rangedPush, stepFallingObject, stepProjectile, stepUnitMovement } from '../physics/PhysicsStepper';
+import { applyKnockback, isSlippery, MOVE_SPEED, rangedPush, stepFallingObject, stepProjectile, stepUnitMovement, TORPEDO_SPEED } from '../physics/PhysicsStepper';
 import { raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import { resolveCountryMap } from '../voxel/CountryShapes';
 import {
@@ -78,7 +78,6 @@ import {
   type WeaponId,
   fullHp,
 } from './Types';
-import { TORPEDO_SPEED } from '../physics/PhysicsStepper';
 import { createFortsTeamAmmo, createInitialTeamAmmo, GUNS, SKY_WEAPONS, SUPER_WEAPONS, WEAPON_ORDER, RETREAT_TIMING, ROPE_LATCHES, ROPE_REST_SECONDS, SKIPPING_WEAPONS, UNDERWATER_WEAPONS, WEAPONS } from './Weapons';
 
 const TURN_INTRO_DURATION = 1.2;

@@ -22,7 +22,8 @@ function importsOf(from: string): Import[] {
     if (!spec || !ts.isStringLiteralLike(spec)) return;
     let to = spec.text;
     if (to.startsWith('.')) {
-      to = posix.join(posix.dirname(from), to);
+      // a `.js` suffix names the `.ts` file too
+      to = posix.join(posix.dirname(from), to).replace(/\.js$/, '');
       to = [`${to}.ts`, `${to}/index.ts`].find((f) => existsSync(root + f)) ?? to;
     }
     found.push({ from, to, typeOnly });
@@ -59,6 +60,11 @@ const imports = readdirSync(`${root}src`, { recursive: true, encoding: 'utf8' })
 const sim = imports.filter((i) => i.from.startsWith('src/sim/'));
 const layerOf = (file: string) => file.split('/')[2]!;
 const say = (i: Import, why: string) => `${i.from} imports ${i.to}: ${why}`;
+
+it('reads the imports it checks', () => {
+  // without this, a renamed src/sim would leave the tests below with nothing to check
+  expect(sim.length).toBeGreaterThan(0);
+});
 
 it('src/sim imports nothing outside src/sim', () => {
   const offenders = sim

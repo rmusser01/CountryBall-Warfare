@@ -2321,6 +2321,39 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     hud.dispose();
   });
 
+  it('MatchHud names the Pogo Stick keys, gets off on a click and locks it once used', () => {
+    const root = new FakeElement('div');
+    const onDetachPogo = vi.fn();
+    const hud = new MatchHud(root as unknown as HTMLElement, {
+      onSelectWeapon: vi.fn(),
+      onToggleCamera: vi.fn(),
+      onSkipTurn: vi.fn(),
+      onOpenPause: vi.fn(),
+      onToggleMute: vi.fn(),
+      onDetachPogo,
+    });
+    const engine = new MatchEngine(makeTestConfig());
+    engine.phase = 'ACTING';
+    engine.selectWeapon('pogo');
+    engine.pogoUsedThisTurn = true;
+    engine.activeTool = { kind: 'pogo', bounce: 1, topY: 20 };
+    hud.update(engine, 'tabletop', false, false, null);
+
+    const prompt = findAll(root, (el) => el.className.includes('hud-airstrike-prompt'))[0];
+    expect(prompt.textContent).toBe('POGO STICK · hold [Space] higher · [WASD] steer · [X] get off');
+    const tile = root.find((el) => el.dataset.weaponId === 'pogo')!;
+    expect(tile.disabled).toBe(false);
+    tile.click();
+    expect(onDetachPogo).toHaveBeenCalledTimes(1);
+
+    engine.activeTool = null;
+    engine.selectedWeapon = 'bazooka';
+    hud.update(engine, 'tabletop', false, false, null);
+    expect(tile.disabled).toBe(true);
+    expect(tile.classList.contains('locked')).toBe(true);
+    hud.dispose();
+  });
+
   it('MatchHud renders 9 quick-bar slots, toggles the full-roster Arsenal drawer, and displays FPS Sniper range', () => {
     const root = new FakeElement('div');
     const onSelectWeapon = vi.fn();
@@ -3332,6 +3365,9 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
       },
       get jetpackUsedThisTurn() {
         return engine.jetpackUsedThisTurn;
+      },
+      get pogoUsedThisTurn() {
+        return engine.pogoUsedThisTurn;
       },
       get activeCritters() {
         return engine.activeCritters;

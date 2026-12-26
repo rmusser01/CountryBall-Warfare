@@ -3,7 +3,7 @@ import { UNLIMITED } from './Rules';
 import { recomputeFortSlotNeighbors, validateCustomFortSlots } from '../editor/FortSlotGraph';
 import { applyExplosion } from '../physics/Explosion';
 import { addPendingDamage, effectiveHp } from './Damage';
-import { applyKnockback, rangedPush, stepFallingObject, stepProjectile, stepUnitMovement } from '../physics/PhysicsStepper';
+import { applyKnockback, MOVE_SPEED, rangedPush, stepFallingObject, stepProjectile, stepUnitMovement } from '../physics/PhysicsStepper';
 import { raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import { resolveCountryMap } from '../voxel/CountryShapes';
 import {
@@ -22,6 +22,7 @@ import { CritterSystem, type CritterStepCallbacks } from './CritterSystem';
 import { DisasterSystem, type DisasterCallbacks } from './DisasterSystem';
 import { DEFAULT_FOG_VISION_RADIUS, FogOfWar } from './FogOfWar';
 import { FORT_MAX_COLLAPSE_QUEUE, FortSystem, type FortDamageResult } from './FortSystem';
+import { bounceSpeed, landsOn, nextBounce, POGO_STEER_RATE, STOMP_LIFT, stompDamage } from './Pogo';
 import { backflip, climbLeap, held, ignoresKeys, startLeap, startLongJump, steerLeap, type Leap } from './Leap';
 import { GAS_CLOUD_RADIUS, HazardSystem, type HazardStepCallbacks } from './HazardSystem';
 import { scanRadar } from './Radar';
@@ -222,6 +223,7 @@ export const CRATE_WEAPON_POOL: readonly WeaponId[] = [
   'blowtorch',
   'drill',
   'jetpack',
+  'pogo',
   'teleport',
   'girder',
   'parachute',
@@ -359,6 +361,7 @@ export class MatchEngine implements MatchView {
   shotgunShotsLeft: number = WEAPONS.shotgun.shotsPerTurn;
   activeTool: ActiveToolState | null = null;
   jetpackUsedThisTurn = false;
+  pogoUsedThisTurn = false;
   bridgeUsedThisTurn = false;
   parachuteUsedThisTurn = false;
   parachuteArmed = false;
@@ -1147,6 +1150,7 @@ export class MatchEngine implements MatchView {
     this.ropeFlight = false;
     this.ropeLatchesLeft = ROPE_LATCHES;
     this.jetpackUsedThisTurn = false;
+    this.pogoUsedThisTurn = false;
     this.bridgeUsedThisTurn = false;
     this.parachuteUsedThisTurn = false;
     this.parachuteArmed = false;
@@ -1338,6 +1342,7 @@ export class MatchEngine implements MatchView {
     if (weapon === 'jetpack' && this.jetpackUsedThisTurn && this.activeTool?.kind !== 'jetpack') {
       return true;
     }
+    if (weapon === 'pogo' && this.pogoUsedThisTurn) return true;
     if (weapon === 'girder' && this.bridgeUsedThisTurn) return true;
     if (weapon === 'parachute' && this.parachuteUsedThisTurn) return true;
     if (weapon === 'low_gravity' && this.lowGravityUsedThisTurn) return true;
@@ -1526,6 +1531,16 @@ export class MatchEngine implements MatchView {
     if (team && this.selectedWeapon === 'jetpack') {
       this.selectTurnWeapon('bazooka');
     }
+    return true;
+  }
+
+  /** Gets off the Pogo Stick with the shot still to come. False if not on one. */
+  detachPogo(): boolean {
+    if (this.phase !== 'ACTING' || this.activeTool?.kind !== 'pogo') return false;
+    this.activeTool = null;
+    this.jumpSuppressed = true;
+    if (this.prevFireHeld) this.chargeSuppressed = true;
+    this.selectTurnWeapon('bazooka');
     return true;
   }
 
@@ -2161,7 +2176,7 @@ export class MatchEngine implements MatchView {
     // Practice: the tools that don't end a turn come back once you're done with them.
     if (this.config.practice && !this.activeTool) {
       this.ropeLatchesLeft = ROPE_LATCHES;
-      this.jetpackUsedThisTurn = this.parachuteUsedThisTurn = this.bridgeUsedThisTurn = false;
+      this.jetpackUsedThisTurn = this.pogoUsedThisTurn = this.parachuteUsedThisTurn = this.bridgeUsedThisTurn = false;
     }
     if (this.grid.strip && input.moveZ !== 0) input = { ...input, moveZ: 0 };
     this.deathHoldTimer = Math.max(0, this.deathHoldTimer - dt);
@@ -2566,6 +2581,14 @@ export class MatchEngine implements MatchView {
           pos: { ...active.pos },
         });
         break;
+      case 'pogo':
+        if (this.pogoUsedThisTurn) break;
+        if (Number.isFinite(team.ammo.pogo)) team.ammo.pogo--;
+        this.pogoUsedThisTurn = true;
+        this.activeTool = { kind: 'pogo', bounce: 0, topY: active.pos.y };
+        this.events.push({ type: 'WEAPON_FIRED', unitId: active.id, weaponId: 'pogo', pos: { ...active.pos } });
+        if (active.grounded) this.bouncePogo(active, this.activeTool, 0);
+        break;
       case 'rope':
         this.fireRope(active);
         break;
@@ -2879,6 +2902,9 @@ export class MatchEngine implements MatchView {
         break;
       case 'parachute':
         this.stepParachute(active, input, dt);
+        break;
+      case 'pogo':
+        this.stepPogo(active, tool, input, dt);
         break;
       case 'rope':
         this.stepRopeTool(active, tool, input, dt);
@@ -3462,6 +3488,103 @@ export class MatchEngine implements MatchView {
       this.activeTool = null;
       this.endTurnIdle(active);
     }
+  }
+
+  private bouncePogo(
+    active: UnitState,
+    tool: Extract<ActiveToolState, { kind: 'pogo' }>,
+    bounce: number,
+  ): void {
+    tool.bounce = bounce;
+    tool.topY = active.pos.y;
+    active.vel.y = bounceSpeed(bounce);
+    active.grounded = false;
+    active.settled = false;
+    active.sleepTimer = 0;
+    active.fallStartY = active.pos.y;
+    this.events.push({ type: 'JUMP', pos: { ...active.pos }, pogo: bounce });
+  }
+
+  private stepPogo(
+    active: UnitState,
+    tool: Extract<ActiveToolState, { kind: 'pogo' }>,
+    input: PlayerInput,
+    dt: number,
+  ): void {
+    this.applyUnitLookAndHeading(active, input, dt, this.keysTurnAim(active));
+
+    const mag = Math.max(1e-6, Math.hypot(input.moveX, input.moveZ));
+    const speed = mag > 0.01 ? MOVE_SPEED : 0;
+    const blend = Math.min(1, POGO_STEER_RATE * dt);
+    active.vel.x += ((input.moveX / mag) * speed - active.vel.x) * blend;
+    active.vel.z += ((input.moveZ / mag) * speed - active.vel.z) * blend;
+
+    // The spring takes every landing, so a fall only counts once the ball is off the stick.
+    active.fallStartY = active.pos.y;
+    const hpBefore = effectiveHp(active);
+    const unitStep = this.stepAllUnits({ x: 0, z: 0 }, false, dt);
+    active.fallStartY = active.pos.y;
+    tool.topY = Math.max(tool.topY, active.pos.y);
+
+    this.stepCrates(dt);
+    this.checkCratePickups();
+    const mineTriggered = this.stepMines(dt, true);
+
+    if (unitStep.activeDamaged || effectiveHp(active) < hpBefore || !active.alive) {
+      this.activeUnitDamagedThisTurn = true;
+      this.activeTool = null;
+      this.enterResolving();
+      return;
+    }
+
+    const under = active.vel.y < 0 ? this.ballUnder(active) : null;
+    const stomped = under !== null && under.teamIndex !== active.teamIndex;
+    if (stomped) this.stomp(active, under, tool);
+    else if (active.grounded || under) this.bouncePogo(active, tool, nextBounce(tool.bounce, input.jump));
+
+    if (mineTriggered) {
+      this.activeTool = null;
+      this.enterRetreat(this.mineRetreatSeconds(stomped));
+    } else if (stomped) {
+      this.activeTool = null;
+      this.enterResolving();
+    } else if (this.turnTimer <= 0) {
+      this.activeTool = null;
+      this.endTurnIdle(active);
+    }
+  }
+
+  /** The nearest ball the falling active one has come down on, if any. */
+  private ballUnder(active: UnitState): UnitState | null {
+    let best: UnitState | null = null;
+    for (const u of this.units) {
+      if (!u.alive || u === active || !landsOn(active.pos, u.pos)) continue;
+      if (!best || distance3(active.pos, u.pos) < distance3(active.pos, best.pos)) best = u;
+    }
+    return best;
+  }
+
+  private stomp(active: UnitState, foe: UnitState, tool: Extract<ActiveToolState, { kind: 'pogo' }>): void {
+    const def = WEAPONS.pogo;
+    this.applyDirectDamage(foe, stompDamage(tool.topY - foe.pos.y, def.maxDamage), active.teamIndex, 'pogo');
+    // Away from the rider, or the way the rider faces when it came down dead centre.
+    let away = { x: foe.pos.x - active.pos.x, z: foe.pos.z - active.pos.z };
+    if (Math.hypot(away.x, away.z) < 0.05) away = { x: Math.sin(active.yaw), z: Math.cos(active.yaw) };
+    const flat = Math.hypot(away.x, away.z);
+    const dir = normalize3({ x: away.x / flat, y: STOMP_LIFT, z: away.z / flat });
+    if (!foe.frozen) applyKnockback(foe, scale3(dir, def.knockbackStrength));
+
+    this.bouncePogo(active, tool, 0);
+    this.stats.shotsFired++;
+    this.events.push({
+      type: 'MELEE_STRIKE',
+      kind: 'stomp',
+      unitId: active.id,
+      pos: { ...foe.pos },
+      dir,
+      hitUnitId: foe.id,
+    });
+    this.emitQuip(active, 'fire');
   }
 
   private fireRope(active: UnitState): void {

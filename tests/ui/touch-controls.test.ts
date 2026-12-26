@@ -117,6 +117,7 @@ describe('touchWording', () => {
     for (const [keys, touch] of [
       ['ROPE · 5 latches left · [F] fire', 'ROPE · 5 latches left · Fire: fire'],
       ['ROPE · [A/D] swing · [Q/E] climb · [Space] let go', 'ROPE · ◀▶: swing · ▲▼: climb · Jump: let go'],
+      ['POGO STICK · hold [Space] higher · [X] get off', 'POGO STICK · hold Jump higher · Drop: get off'],
       ['JETPACK · [WASD] steer · [X] detach', 'JETPACK · ◀▶▲▼: steer · Drop: detach'],
       ['TUNNELING · [A D / I J K L] steer', 'TUNNELING · ◀▶▲▼: steer'],
       ['Click island to drop Airstrike · [R] rotate sweep', 'Tap island to drop Airstrike · Flip: rotate sweep'],

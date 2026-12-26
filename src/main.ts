@@ -52,6 +52,7 @@ import {
 import type { EditorToolId } from './sim/editor/VoxelBrush';
 import { BRIDGE_SHAPE_ORDER, validateBridgePlacement } from './sim/game/BridgeBuilder';
 import { FortSystem } from './sim/game/FortSystem';
+import { usesHeldJump } from './sim/game/Pogo';
 import { CHARGE_DURATION, MatchEngine } from './sim/game/MatchEngine';
 import {
   fullHp,
@@ -3767,6 +3768,17 @@ function bootstrap(): void {
         }
       }
     },
+    onDetachPogo: () => {
+      sound.unlock();
+      const view = session?.view ?? null;
+      if (!session || !view || !isHumanActing()) return;
+      if (view.activeTool?.kind === 'pogo') {
+        session.detachPogo();
+        if (heldKeys.has('KeyF')) {
+          fireReleaseSuppressed = true;
+        }
+      }
+    },
     onDetachParachute: () => {
       sound.unlock();
       const view = session?.view ?? null;
@@ -4788,6 +4800,11 @@ function bootstrap(): void {
         if (heldKeys.has('KeyF')) {
           fireReleaseSuppressed = true;
         }
+      } else if (view.activeTool?.kind === 'pogo') {
+        session.detachPogo();
+        if (heldKeys.has('KeyF')) {
+          fireReleaseSuppressed = true;
+        }
       } else if (view.activeTool?.kind === 'parachute') {
         session.detachParachute();
         if (heldKeys.has('KeyF')) {
@@ -5088,7 +5105,7 @@ function bootstrap(): void {
     // Space does nothing while picking a spot, so a stray press can't hop the ball
     const jump =
       !awaitingPick &&
-      (pendingJump || (view.activeTool?.kind === 'jetpack' && heldKeys.has('Space')));
+      (pendingJump || (usesHeldJump(view.activeTool) && heldKeys.has('Space')));
     pendingJump = false;
     const longJump = !awaitingPick && pendingLongJump;
     const backflip = !awaitingPick && pendingBackflip;

@@ -1232,6 +1232,36 @@ describe('Forts Mode FogFilter redaction', () => {
   });
 });
 
+describe('FogFilter pogo', () => {
+  it("only its own team, or one who sees the ball, learns of the stick", () => {
+    for (const seen of [false, true]) {
+      const engine = makeFogEngine(true);
+      const ball = engine.units.find((u) => u.teamIndex === 1)!;
+      if (seen) ball.pos = { x: 30, y: 17, z: 25 };
+      engine.phase = 'ACTING';
+      engine.activeTeamIndex = 1;
+      engine.activeUnitId = ball.id;
+      engine.selectedWeapon = 'pogo';
+      engine.pogoUsedThisTurn = true;
+      engine.activeTool = { kind: 'pogo', bounce: 2, topY: 24 };
+      engine.fog.update(engine.units, engine.projectiles, engine.waterLevel, 0);
+      const events: SimEvent[] = [
+        { type: 'WEAPON_FIRED', unitId: ball.id, weaponId: 'pogo', pos: { ...ball.pos } },
+        { type: 'JUMP', pos: { ...ball.pos }, pogo: 2 },
+      ];
+
+      const foe = buildTeamSnapshot(engine, 0);
+      expect(foe.activeTool).toEqual(seen ? engine.activeTool : null);
+      expect(foe.pogoUsedThisTurn).toBe(false);
+      expect(filterTeamEvents(engine, events, 0)).toEqual(seen ? events : []);
+
+      const own = buildTeamSnapshot(engine, 1);
+      expect(own.activeTool).toEqual(engine.activeTool);
+      expect(own.pogoUsedThisTurn).toBe(true);
+    }
+  });
+});
+
 describe('FogFilter rope', () => {
   /** Team 1 on its turn, swinging; its ball is out of team 0's sight unless `seen`. */
   function ropeOut(seen = false) {

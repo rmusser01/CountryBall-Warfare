@@ -56,6 +56,7 @@ import { cleanCustomNations } from './CountryLibraryFormat';
 import { MAX_PLAYER_NAME_LEN, MAX_TEAM_NAME_LEN, sanitizeDisplayName } from './DisplayName';
 import { LIBRARY_ID_RE } from './LibraryApi';
 import { cleanMedia } from './TeamLibraryFormat';
+import { POGO_HEIGHTS } from '../sim/game/Pogo';
 import { ROPE_LATCHES, WEAPONS } from '../sim/game/Weapons';
 import { ROPE_MAX_PIVOTS } from '../sim/physics/RopePhysics';
 
@@ -241,6 +242,7 @@ export interface FilteredMatchSnapshot {
   ropeLatchesLeft: number;
   activeTool: ActiveToolState | null;
   jetpackUsedThisTurn: boolean;
+  pogoUsedThisTurn: boolean;
   bridgeUsedThisTurn: boolean;
   parachuteUsedThisTurn: boolean;
   parachuteArmed: boolean;
@@ -308,6 +310,7 @@ export type ClientActionPayload =
   | { kind: 'set_homing_target'; target: Vec3 }
   | { kind: 'clear_homing_target' }
   | { kind: 'detach_jetpack' }
+  | { kind: 'detach_pogo' }
   | { kind: 'detach_parachute' }
   | { kind: 'place_bridge'; hitPoint: Vec3; yaw: number; shape: BridgeShape }
   | { kind: 'execute_teleport'; hitPoint: Vec3; hitNormal: Vec3 }
@@ -843,6 +846,8 @@ function parseClientAction(
       return { ok: true, action: { kind: 'clear_homing_target' } };
     case 'detach_jetpack':
       return { ok: true, action: { kind: 'detach_jetpack' } };
+    case 'detach_pogo':
+      return { ok: true, action: { kind: 'detach_pogo' } };
     case 'detach_parachute':
       return { ok: true, action: { kind: 'detach_parachute' } };
     case 'place_bridge':
@@ -1627,6 +1632,8 @@ function validateActiveToolState(raw: unknown): raw is ActiveToolState {
       );
     case 'parachute':
       return true;
+    case 'pogo':
+      return isIntInRange(raw.bounce, 0, POGO_HEIGHTS.length - 1) && isFiniteNumber(raw.topY);
     case 'rope':
       return (
         typeof raw.swung === 'boolean' &&
@@ -1787,6 +1794,7 @@ function validateSnapshot(raw: unknown): raw is FilteredMatchSnapshot {
     !isIntInRange(raw.ropeLatchesLeft, 0, ROPE_LATCHES) ||
     (raw.activeTool !== null && !validateActiveToolState(raw.activeTool)) ||
     typeof raw.jetpackUsedThisTurn !== 'boolean' ||
+    typeof raw.pogoUsedThisTurn !== 'boolean' ||
     typeof raw.bridgeUsedThisTurn !== 'boolean' ||
     typeof raw.parachuteUsedThisTurn !== 'boolean' ||
     typeof raw.parachuteArmed !== 'boolean' ||

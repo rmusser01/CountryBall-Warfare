@@ -50,4 +50,6 @@ export type EngineCore = Pick<
   | 'homingTarget'
   | 'enterRetreat'
   | 'attackRetreatSeconds'
+  | 'shotgunShotsLeft'
+  | 'shotgunPendingSecondShot'
 >;

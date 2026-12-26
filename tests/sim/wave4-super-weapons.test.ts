@@ -117,7 +117,6 @@ function ammoOf(engine: MatchEngine, teamIndex: number, weapon: WeaponId): numbe
 // Private hooks used for deterministic white-box checks.
 type EngineInternals = {
   applySuddenDeathStep(): void;
-  resolveIdleTimer: number;
 };
 const internals = (engine: MatchEngine): EngineInternals => engine as unknown as EngineInternals;
 
@@ -331,7 +330,7 @@ describe('Wave 4 super weapons — fireSuperStrike', () => {
     expect(engine.fireSuperStrike({ x: 64.5, y: 17, z: 64.5 })).toBe(true);
     stepTicks(engine, 5);
     expect(engine.activeDisasters).toHaveLength(1);
-    internals(engine).resolveIdleTimer = 1000;
+    engine.resolveIdleTimer = 1000;
     stepTicks(engine, 1);
     expect(engine.activeDisasters).toHaveLength(0);
     expect(engine.phase).toBe('TURN_END');

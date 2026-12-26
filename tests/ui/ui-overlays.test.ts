@@ -1899,11 +1899,38 @@ describe('UI Overlays (Task 10)', () => {
           }
           expect(rows().some((r) => r.includes('I K') || r.startsWith('I J K L='))).toBe(true);
           for (const row of ['Tab=Arsenal', 'T=Switch ball']) expect(rows()).toContain(row);
+          expect(rows()).toContain('Backspace=End retreat (×2: skip turn)');
           expect(rows().some((r) => r.includes('Cycle weapon'))).toBe(false);
         }
         expect(rows()).toContain('I J K L=Aim');
         // 3D: the mouse turns the view; the arrows slide it
         for (const row of ['Drag / Q E=Turn camera', 'Z=Free look', 'Arrows=Slide view']) expect(rows()).toContain(row);
+      });
+
+      it('the skip button ends the retreat, and says so', () => {
+        const parent = new FakeElement('div');
+        const onSkipTurn = vi.fn();
+        const hud = new MatchHud(parent as unknown as HTMLElement, {
+          onSelectWeapon: vi.fn(),
+          onSkipTurn,
+          onToggleCamera: vi.fn(),
+          onToggleFps: vi.fn(),
+          onOpenPause: vi.fn(),
+          onToggleMute: vi.fn(),
+        });
+        hud.show();
+        const engine = new MatchEngine(makeTestConfig());
+        const skip = parent.find((el) => el.classList.contains('hud-skip-btn'))!;
+        const at = (phase: typeof engine.phase) => {
+          engine.phase = phase;
+          hud.update(engine, 'tabletop', false);
+          return [skip.disabled, skip.find((el) => el.classList.contains('hab-label'))!.textContent];
+        };
+        expect(at('ACTING')).toEqual([false, 'Skip turn']);
+        expect(at('RETREAT')).toEqual([false, 'End turn']);
+        skip.click();
+        expect(onSkipTurn).toHaveBeenCalledTimes(1);
+        expect(at('RESOLVING')).toEqual([true, 'Skip turn']);
       });
 
       it('free look: lit button, a prompt saying how to stop, and no first-person reticle', () => {

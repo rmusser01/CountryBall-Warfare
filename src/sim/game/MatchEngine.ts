@@ -1513,7 +1513,9 @@ export class MatchEngine implements MatchView {
     this.fuseSeconds = (this.fuseSeconds % 5) + 1;
   }
 
+  /** Skips the turn, or after the attack ends the retreat as if its time had run out. */
   skipTurn(): void {
+    if (this.phase === 'RETREAT') this.retreatTimer = 0;
     if (this.phase !== 'ACTING' && this.phase !== 'TURN_INTRO') return;
     if (
       this.activeTool?.kind === 'critter_control' ||

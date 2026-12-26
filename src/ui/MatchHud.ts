@@ -126,9 +126,9 @@ const CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['B', 'Fort build'],
   ['Tab', 'Arsenal'],
   ['T', 'Switch ball'],
+  ['Backspace', 'End retreat (×2: skip turn)'],
   ['G', 'Fuse / shape'],
   ['X', 'Detach'],
-  ['V', 'FPS aim'],
   ['C', 'Camera'],
   ['H', 'Recenter'],
   ['P', 'Say (online)'],
@@ -151,6 +151,7 @@ const SIDE_CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['Q E', 'Rope up / down'],
   ['Tab', 'Arsenal'],
   ['T', 'Switch ball'],
+  ['Backspace', 'End retreat (×2: skip turn)'],
   ['G', 'Fuse / shape'],
   ['X', 'Detach'],
   ['H', 'Recenter'],
@@ -373,7 +374,7 @@ export class MatchHud {
   private camAction!: ActionButton;
   private fpsAction!: ActionButton;
   private lookAction!: ActionButton;
-  private skipBtn!: HTMLButtonElement;
+  private skipAction!: ActionButton;
   private muteAction!: ActionButton;
   private pauseBtn!: HTMLButtonElement;
   private editorBtn!: HTMLButtonElement;
@@ -918,16 +919,14 @@ export class MatchHud {
     );
     this.arsenalToggle.btn.title = `Open full ${WEAPON_ORDER.length}-weapon Arsenal [Tab]`;
 
-    const skip = this.makeAction('⏭', 'Skip turn', null, 'hud-skip-btn', () =>
+    this.skipAction = this.makeAction('⏭', 'Skip turn', null, 'hud-skip-btn', () =>
       this.callbacks.onSkipTurn(),
     );
-    this.skipBtn = skip.btn;
-    this.skipBtn.title = 'Skip turn [Backspace twice]';
 
     this.actionsEl = actions;
     actions.appendChild(this.fortBuildToggle.btn);
     actions.appendChild(this.arsenalToggle.btn);
-    actions.appendChild(this.skipBtn);
+    actions.appendChild(this.skipAction.btn);
     this.root.appendChild(actions);
   }
 
@@ -1757,8 +1756,11 @@ export class MatchHud {
       this.fortTrayOpen ||
       activeTool?.kind === 'critter_control' ||
       isAwaitingTarget(engine.selectedWeapon, engine.homingTarget);
-    this.skipBtn.disabled =
-      !localControlsTurn || (engine.phase !== 'ACTING' && engine.phase !== 'TURN_INTRO');
+    const retreating = localControlsTurn && engine.phase === 'RETREAT';
+    this.skipAction.btn.disabled =
+      !retreating && (!localControlsTurn || (engine.phase !== 'ACTING' && engine.phase !== 'TURN_INTRO'));
+    this.skipAction.label.textContent = retreating ? 'End turn' : 'Skip turn';
+    this.skipAction.btn.title = retreating ? 'End your turn now [Backspace]' : 'Skip turn [Backspace twice]';
     this.muteAction.icon.textContent = muted ? '🔇' : '🔊';
     this.muteAction.btn.title = muted ? 'Unmute Audio' : 'Mute Audio';
   }

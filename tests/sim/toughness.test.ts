@@ -174,7 +174,7 @@ function dug(weapon: WeaponId, mat: VoxelMaterial): number {
 }
 
 describe('toughness: what breaks everything as usual', () => {
-  for (const weapon of ['blowtorch', 'drill', 'uppercut', 'orbital_laser', 'bomb_500kg', 'obelisk'] as WeaponId[]) {
+  for (const weapon of ['blowtorch', 'drill', 'uppercut', 'orbital_laser', 'meteor_barrage', 'bomb_500kg', 'obelisk'] as WeaponId[]) {
     it(`${weapon} removes as much rock and steel as dirt`, () => {
       const dirt = dug(weapon, M.DIRT);
       expect(dirt).toBeGreaterThan(20);
@@ -186,6 +186,28 @@ describe('toughness: what breaks everything as usual', () => {
   it('a bazooka does not', () => {
     expect(dug('bazooka', M.ROCK)).toBeLessThan(dug('bazooka', M.DIRT) * 0.7);
   });
+});
+
+describe('toughness: craters', () => {
+  for (const [name, mat] of REACH) {
+    it(`a ball gets out of a crater in ${name}`, () => {
+      for (const strip of [false, true]) {
+        const grid = strip ? new VoxelGrid(192, 64, 8, { strip }) : new VoxelGrid(96, 64, 96);
+        for (let y = 0; y < 30; y++) for (let z = 0; z < (strip ? 1 : 96); z++) for (let x = 0; x < grid.sizeX; x++) grid.set(x, y, z, y === 0 ? M.BEDROCK : mat);
+        const engine = new MatchEngine(config(strip ? { gameMode: 'side' } : {}), grid);
+        while (engine.phase !== 'ACTING') engine.step(IDLE, FIXED_DT);
+        engine.mines.length = 0;
+        const active = engine.getActiveUnit()!;
+        const z = strip ? 4 : 48.5;
+        engine.units.find((u) => u !== active)!.pos = { x: 80.5, y: 30 + UNIT_COLLISION_RADIUS, z };
+        grid.carveCrater({ x: 40.5, y: 30, z }, 4.5);
+        active.pos = { x: 40.5, y: grid.floorBelow(40.5, 40, z) + 1 + UNIT_COLLISION_RADIUS, z };
+        expect(active.pos.y).toBeLessThan(30);
+        for (let i = 0; i < 600 && active.pos.x < 50; i++) engine.step({ ...IDLE, moveX: 1, jump: i % 40 === 0 }, FIXED_DT);
+        expect([strip, active.pos.x > 49.9]).toEqual([strip, true]);
+      }
+    });
+  }
 });
 
 describe('toughness: Forts buildings', () => {

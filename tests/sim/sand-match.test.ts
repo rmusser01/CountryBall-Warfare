@@ -91,6 +91,7 @@ for (const side of [false, true]) {
     it('ends the turn of the ball it hurts, like any other damage', () => {
       const { engine, active, step, hang } = arena(side);
       const hp = active.hp;
+      engine.selectWeapon('drill'); // only in hand: it did not dig this sand loose
       hang(30, 4, 8)();
       step(90);
       expect(effectiveHp(active)).toBeLessThan(hp);
@@ -112,6 +113,92 @@ for (const side of [false, true]) {
       const { x } = other.pos;
       step(60, { moveX: 1, moveZ: 0 });
       expect(Math.abs(other.pos.x - x) + Math.abs(other.pos.z - z)).toBeGreaterThan(2); // and is free to go
+    });
+
+    it('a buried ball keeps its turn beside a bank that is still steep', () => {
+      const { engine, grid, active, other, step, place, z } = arena(side, { turnSeconds: 10 });
+      for (let y = FLOOR; y <= FLOOR + 34; y++) for (let zz = side ? 0 : z - 10; zz < (side ? 1 : z + 10); zz++) {
+        grid.set(34, y, zz, M.WOOD);
+        for (let x = 35; x <= 70; x++) grid.set(x, y, zz, M.SAND);
+      }
+      place(active, 10);
+      place(other, 31);
+      step(3);
+      for (let y = FLOOR; y <= FLOOR + 34; y++) for (let zz = side ? 0 : z - 10; zz < (side ? 1 : z + 10); zz++) grid.set(34, y, zz, M.AIR);
+      engine.skipTurn();
+      while (engine.phase !== 'ACTING' || engine.activeUnitId !== other.id) step();
+      const hp = other.hp;
+      expect(other.pos.y).toBeGreaterThan(FLOOR + 2);
+      step(9 * 60);
+      expect(engine.phase).toBe('ACTING');
+      expect(effectiveHp(other)).toBe(hp);
+    });
+
+    it('the next turn starts only when the sand is still, however the last one ended', () => {
+      for (const how of ['teleport', 'blowtorch'] as const) {
+        const { engine, grid, active, other, step, hang, z, events } = arena(side, { retreatSeconds: 0 });
+        const hp = other.hp;
+        const drop = hang(60, 4, 25);
+        active.yaw = active.aimYaw = Math.PI / 2;
+        engine.teams[active.teamIndex].ammo[how] = 1;
+        engine.selectWeapon(how);
+        if (how === 'teleport') {
+          drop();
+          step(5);
+          expect(engine.executeTeleport({ x: 20.5, y: FLOOR, z }, { x: 0, y: 1, z: 0 })).toBe(true);
+        } else {
+          engine.turnTimer = 0.5;
+          step(1, { fireHeld: true });
+          step(20);
+          drop();
+        }
+        while (engine.phase !== 'TURN_INTRO') step();
+        expect([how, other.hp]).toEqual([how, hp - 16]);
+        expect(events.filter((e) => e.type === 'UNIT_DAMAGED' && e.unitId === other.id)).toHaveLength(1);
+        expect(grid.get(60, FLOOR + 2, z)).toBe(M.SAND);
+      }
+    });
+
+    it('sand a ball digs loose itself does not hurt it, but does hurt others', () => {
+      for (const weapon of ['drill', 'blowtorch'] as const) {
+        const { engine, grid, active, other, step, place, events, z } = arena(side);
+        for (let x = 20; x < 70; x++) for (let zz = side ? 0 : z - 20; zz < (side ? 1 : z + 20); zz++) {
+          for (let y = 5; y < FLOOR; y++) grid.set(x, y, zz, M.SAND);
+          if (weapon === 'blowtorch' && x > 32) for (let y = FLOOR; y < FLOOR + 14; y++) grid.set(x, y, zz, M.SAND);
+        }
+        place(other, weapon === 'drill' ? 32 : 29);
+        active.yaw = active.aimYaw = Math.PI / 2;
+        active.aimPitch = 0;
+        const hp = effectiveHp(active);
+        engine.selectWeapon(weapon);
+        step(1, { fireHeld: true });
+        while (engine.phase !== 'TURN_INTRO') step();
+        const sandHits = events.filter((e) => e.type === 'UNIT_DAMAGED' && e.source === 'sand' && e.unitId === active.id);
+        expect([weapon, sandHits]).toEqual([weapon, []]);
+        expect(active.hp).toBeGreaterThan(hp - 1);
+      }
+      // the same tool, but the roof that comes down is over somebody else
+      const { engine, active, other, step, hang } = arena(side);
+      active.yaw = active.aimYaw = Math.PI / 2;
+      const hp = other.hp;
+      const drop = hang(60, 4, 8);
+      engine.selectWeapon('blowtorch');
+      step(1, { fireHeld: true });
+      step(5);
+      drop();
+      while (engine.phase !== 'TURN_INTRO') step();
+      expect(other.hp).toBe(hp - 16);
+    });
+
+    it('one collapse costs a ball 35 at most, and it stays buried until its next turn', () => {
+      const { engine, active, step, hang } = arena(side);
+      const hp = active.hp;
+      hang(30, 12, 12, 7)();
+      while (engine.phase !== 'TURN_INTRO') {
+        step();
+        if (engine.phase === 'RESOLVING') expect(active.pos.y).toBeLessThan(FLOOR + 2);
+      }
+      expect(active.hp).toBe(hp - 35);
     });
 
     it('leaves crates and mines on top', () => {

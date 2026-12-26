@@ -83,7 +83,7 @@ So on soft 3D ground a bazooka feels as it does now. On rocky maps, and with big
 
 **When it falls**
 - Sand with nothing under it drops, 20 blocks a second. Sand on a slope steeper than one block down per block across slides down it. So sand flows into craters and tunnels, and comes to rest in a heap.
-- A collapse slides for at most 3 seconds. Untouched slopes on desert maps are often a little too steep already, so without a limit one hit could set off a slide that creeps right across the map while everyone waits. After 3 seconds only sand with nothing under it still drops, so none is left hanging.
+- A collapse slides for at most 3 seconds. Untouched slopes on desert maps are often a little too steep already, so without a limit one hit could set off a slide that creeps right across the map while everyone waits. After 3 seconds only sand with nothing under it still drops, so none is left hanging. The 3 seconds start again when something other than sand goes, such as at the next hit, but not when a buried ball climbs out: otherwise the ball could set off a new slide and lose its turn to it.
 - It only starts when a block next to it goes away. A map never collapses by itself at the start of a match, and a sand roof in a player's own map holds until something hits it.
 - The same in 3D and Side View, on land and under water. No sand is lost or made: it only moves.
 - Sand no longer turns black, from blasts or from fire. A black crust would hold the sand up.
@@ -93,7 +93,8 @@ So on soft 3D ground a bazooka feels as it does now. On rocky maps, and with big
 - Sand doesn't pass through a ball. It lands on it, piles up round it and can bury it.
 - Sand that came down 3 blocks or more, falling or sliding, hurts the ball it lands on: 1 health for each block of sand in 3D, 2 in Side View (where a layer over a ball has half as many blocks). At most 35 for one collapse, the same as the most a fall can cost. The number appears when the sand stops.
 - A buried ball climbs out on top of the sand when its turn comes, so nobody misses a turn. "Buried" means sand right above it and no way to move a whole block. It can't climb through rock or other blocks.
-- A turn ends only once the sand has stopped.
+- A ball that digs with the Drill or the Blowtorch isn't hurt by the sand it brings down on itself, in that turn. Without this the Drill cost its own user up to 31 health on desert maps. Other balls are hurt as usual.
+- A turn ends only once the sand has stopped, however it ends (Teleport and running out of time included), so nobody is hurt in the next player's turn.
 
 **Other things**
 - Crates and mines end up on top of the sand that lands on them.
@@ -114,7 +115,7 @@ So on soft 3D ground a bazooka feels as it does now. On rocky maps, and with big
 ### Computer players
 
 - They choose shots by the damage to balls, which doesn't change. They never plan around craters.
-- 68 pairs of matches between computer players, today's craters against the new ones, with the usual sudden death. The middle match took 14 → 16 turns on Spire field, 21 → 21 on Cavern, 8 → 7 on volcanic 3D and 9 → 9 in Forts. (Played before the rules for super weapons and Forts buildings were added. I repeat it once this is built.)
+- 68 pairs of matches between computer players, today's craters against the new ones, with the usual sudden death. The middle match took 14 → 16 turns on Spire field, 21 → 21 on Cavern, 8 → 7 on volcanic 3D and 9 → 9 in Forts. (Played in the throwaway copy, before the rules for super weapons and Forts buildings and before falling sand.) Repeated with everything built: 14 → 18 turns on Spire field, 6 → 6 on volcanic 3D, 8 → 8 on temperate 3D, 14 → 12 on desert 3D and 9 → 9 in Forts. Every match ended.
 - With sudden death switched off, some Side View matches between computer players never get anywhere: 2 of 40 today, 4 of 40 with the new numbers. They shell each other through rock, or find no shot and skip. A person in the match can dig or move, so this piece leaves it alone.
 
 ### For the builder

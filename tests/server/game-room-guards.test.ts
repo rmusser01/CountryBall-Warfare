@@ -399,6 +399,27 @@ describe('GameRoom final-fix guards', () => {
     room.close();
   });
 
+  it('a collapse that changes a very large number of blocks at once reaches the players', () => {
+    const room = new GameRoom({ roomCode: 'CD45EH' });
+    const socket = new FakeServerSocket();
+    const hostId = room.addHostPlayer(socket.asWs(), 'Host');
+    room.handleMessage(hostId, {
+      type: 'update_room_config',
+      teamSlots: [{ kind: 'human' }, { kind: 'cpu', cpuDifficulty: 'normal' }],
+    });
+    room.handleMessage(hostId, { type: 'start_match' });
+    const internal = room as unknown as { engine: MatchEngine; stepSimulationOnce: () => void };
+    internal.stepSimulationOnce();
+    const { grid } = internal.engine;
+    let n = 0;
+    for (let y = grid.sizeY - 1; n < 100_000; y--) for (let z = 0; z < grid.sizeZ; z++) for (let x = 0; x < grid.sizeX; x++, n++) grid.set(x, y, z, VoxelMaterial.WOOD);
+    socket.sent.length = 0;
+    internal.stepSimulationOnce();
+    const tick = socket.sent.find((m) => m.type === 'match_tick') as Extract<ServerMessage, { type: 'match_tick' }>;
+    expect(tick.voxelDeltas!.length).toBeGreaterThan(190_000);
+    room.close();
+  });
+
   it('shotgun: F held past the first shell does not fire the second; a new press does', () => {
     const room = new GameRoom({ roomCode: 'CD45EF' });
     const hostId = room.addHostPlayer(new FakeServerSocket().asWs(), 'Host');

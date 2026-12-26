@@ -4561,7 +4561,12 @@ export class MatchEngine implements MatchView {
     const active = this.getActiveUnit();
     const playing = this.phase === 'ACTING' || this.phase === 'RETREAT';
 
+    // a ball that digs isn't hurt by the sand it brings down on itself
+    const fired = this.activeTool !== null || (this.phase !== 'ACTING' && this.phase !== 'TURN_INTRO');
+    const dug = fired && (this.selectedWeapon === 'drill' || this.selectedWeapon === 'blowtorch');
+
     for (const { unit, damage } of this.sand.step(dt, this.units)) {
+      if (dug && unit === active) continue;
       const lost = addPendingDamage(unit, damage);
       if (lost === 0) continue;
       this.recordDamageOutcome(unit, lost, this.activeTeamIndex, 'sand');
@@ -4573,7 +4578,8 @@ export class MatchEngine implements MatchView {
       this.enterResolving();
     }
 
-    if (active?.alive && !this.activeTool && this.sand.quiet && (playing || this.phase === 'TURN_INTRO')) {
+    const free = this.phase === 'ACTING' || this.phase === 'RETREAT' || this.phase === 'TURN_INTRO'; // may have changed above
+    if (active?.alive && !this.activeTool && this.sand.quiet && free) {
       climbOut(this.grid, active);
     }
   }
@@ -4705,7 +4711,7 @@ export class MatchEngine implements MatchView {
     this.stepCrates(dt);
     this.settleDamage(); // a ball hurt during TURN_END itself (a fall, a mine)
 
-    if (this.phaseTimer > 0 || (!this.config.fogOfWar && this.deathHoldTimer > 0)) return;
+    if (this.phaseTimer > 0 || !this.sand.quiet || (!this.config.fogOfWar && this.deathHoldTimer > 0)) return;
 
     if (this.gunGame && this.scoreGunTurn()) return;
     if (this.checkMatchOver()) return;

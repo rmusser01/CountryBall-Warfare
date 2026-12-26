@@ -51,6 +51,10 @@ describe('practice range', () => {
     }
   });
 
+  it('stays on open ground: never a style with a roof, islands or high perches', () => {
+    for (let i = 0; i < 40; i++) expect(['spires', 'construction', 'cavern']).toContain(practiceConfig(`r${i}`, 'side').stripStyle);
+  });
+
   it('faces your ball at the targets', () => {
     const { engine, targets } = range('side');
     const me = engine.units[0];

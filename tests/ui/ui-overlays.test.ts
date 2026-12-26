@@ -275,9 +275,11 @@ describe('UI Overlays (Task 10)', () => {
         expect(pills()).toHaveLength(9);
         expect(pills().every((p) => p.parentNode!.parentNode!.style.display === 'none')).toBe(true);
         modeBtn('side').click();
-        expect(pills().map((p) => p.textContent)).toEqual(['Random', 'Spire field', 'Construction site', 'Cavern', 'Lagoon']);
+        expect(pills().map((p) => p.textContent)).toEqual([
+          'Random', 'Spire field', 'Construction site', 'Cavern', 'Sea stacks', 'Split islands', 'Grotto', 'Twin forts', 'Lagoon',
+        ]);
         expect(pills()[0].parentNode!.parentNode!.style.display).not.toBe('none');
-        expect(pills().map((p) => p.classList.contains('active'))).toEqual([true, false, false, false, false]);
+        expect(pills().map((p) => p.classList.contains('active'))).toEqual([true, ...Array(8).fill(false)]);
         pills()[3].click();
         expect(setup.getCurrentConfig().stripStyle).toBe('cavern');
         expect(setup.getPreviewParams().stripStyle).toBe('cavern');

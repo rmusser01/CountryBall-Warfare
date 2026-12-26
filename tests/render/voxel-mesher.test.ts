@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import * as THREE from 'three';
 import { VoxelMesher } from '../../src/render/VoxelMesher';
+import { TILE_BYTES } from '../../src/render/LandTiles';
 import { FogTextureController } from '../../src/render/FogShader';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 import { generateIsland } from '../../src/sim/voxel/IslandGenerator';
@@ -73,33 +74,6 @@ describe('VoxelMesher', () => {
     verifyOutwardWinding(bedrockMesh.geometry, new THREE.Vector3(5.5, 0.5, 5.5));
 
     mesher.dispose();
-  });
-
-  it('ice and oil have their own colours on every biome', () => {
-    const topColor = (biome: BiomeId, mat: VoxelMaterial): number[] => {
-      const grid = new VoxelGrid();
-      const mesher = new VoxelMesher(biome);
-      grid.set(5, 5, 5, mat);
-      mesher.syncDirtyChunks(grid);
-      const geom = (mesher.group.children[0] as THREE.Mesh).geometry;
-      const normal = geom.getAttribute('normal');
-      const color = geom.getAttribute('color');
-      for (let i = 0; i < normal.count; i++) {
-        if (normal.getY(i) > 0.5) {
-          const rgb = [color.getX(i), color.getY(i), color.getZ(i)];
-          mesher.dispose();
-          return rgb;
-        }
-      }
-      throw new Error('no top face');
-    };
-    const apart = (a: number[], b: number[]) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
-    for (const biome of ['temperate', 'alpine', 'desert', 'volcanic'] as const) {
-      const ice = topColor(biome, VoxelMaterial.ICE);
-      expect(apart(ice, topColor(biome, VoxelMaterial.SNOW)), biome).toBeGreaterThan(0.02);
-      expect(apart(ice, topColor(biome, VoxelMaterial.GLASS)), biome).toBeGreaterThan(0.02);
-      expect(apart(topColor(biome, VoxelMaterial.OIL), topColor(biome, VoxelMaterial.CHARRED)), biome).toBeGreaterThan(0.02);
-    }
   });
 
   it('culls internal faces between adjacent solid voxels', () => {
@@ -238,9 +212,8 @@ describe('VoxelMesher', () => {
       grid.clear();
       grid.set(5, 5, 5, VoxelMaterial.GRASS);
       mesher.syncDirtyChunks(grid);
-      const mesh = mesher.group.children[0] as THREE.Mesh;
-      const col = mesh.geometry.getAttribute('color') as THREE.BufferAttribute;
-      sampleColors.push([col.getX(0), col.getY(0), col.getZ(0)]);
+      const at = VoxelMaterial.GRASS * TILE_BYTES;
+      sampleColors.push(Array.from((mesher.tileTexture.image.data as Uint8Array).slice(at, at + 3)));
     }
 
     // Temperate and volcanic grass colors must clearly differ

@@ -7,6 +7,20 @@ const TARGET_EXPLORED = 0.52;
 const TARGET_VISIBLE = 1.0;
 const FOG_LERP_RATE = 9.0;
 
+type ShaderSource = THREE.WebGLProgramParametersWithUniforms;
+
+/** Adds a shader change to a material after any it already has; `key` keeps differently patched programs apart. */
+export function chainShaderPatch(material: THREE.Material, key: string, patch: (shader: ShaderSource) => void): void {
+  const before = material.onBeforeCompile;
+  const keyBefore = Object.hasOwn(material, 'customProgramCacheKey') ? `${material.customProgramCacheKey()}|` : '';
+  material.customProgramCacheKey = () => keyBefore + key;
+  material.onBeforeCompile = (shader, renderer) => {
+    before.call(material, shader, renderer);
+    patch(shader);
+  };
+  material.needsUpdate = true;
+}
+
 /**
  * Manages the smoothly interpolated GPU Fog of War DataTexture (dynamically resizable
  * for 128/192/256 boards) and injects world-XZ fog + optional Tabletop 4×4 Bayer roof-cutaway
@@ -196,9 +210,8 @@ export class FogTextureController {
     terrainOutline = false,
   ): void {
     const sharedUniforms = this.uniforms;
-    material.customProgramCacheKey = () =>
-      `fog-of-war-${cacheKeySuffix}-${enableCutaway ? 'cutaway-' : ''}${terrainOutline ? 'outline-' : ''}v2`;
-    material.onBeforeCompile = (shader) => {
+    const key = `fog-of-war-${cacheKeySuffix}-${enableCutaway ? 'cutaway-' : ''}${terrainOutline ? 'outline-' : ''}v2`;
+    chainShaderPatch(material, key, (shader) => {
       shader.uniforms.uFogMap = sharedUniforms.uFogMap;
       shader.uniforms.uFogEnabled = sharedUniforms.uFogEnabled;
       shader.uniforms.uFogGridSize = sharedUniforms.uFogGridSize;
@@ -274,8 +287,7 @@ ${cutawayDecl}${terrainOutline ? 'uniform float uFogOutline;\nvarying vec3 vFogW
           }
           #include <tonemapping_fragment>`,
         );
-    };
-    material.needsUpdate = true;
+    });
   }
 
   dispose(): void {

@@ -1,9 +1,8 @@
 import * as THREE from 'three';
 import { BiomeId, VoxelMaterial } from '../sim/game/Types';
 import { VoxelGrid } from '../sim/voxel/VoxelGrid';
-
-type RgbTriplet = readonly [number, number, number];
-type BiomePalette = Record<VoxelMaterial, RgbTriplet>;
+import { chainShaderPatch } from './FogShader';
+import { GRASS_SIDE_TILE, TILE_COUNT, TILE_PX, paintTiles, type LandPack } from './LandTiles';
 
 interface FaceDef {
   /** Outward unit normal. */
@@ -158,88 +157,6 @@ const FACES: readonly FaceDef[] = [
   },
 ];
 
-function hexToLinearRgb(hex: string): RgbTriplet {
-  const c = new THREE.Color(hex);
-  return [c.r, c.g, c.b];
-}
-
-function buildPalette(colors: Record<Exclude<VoxelMaterial, VoxelMaterial.AIR>, string>): BiomePalette {
-  return {
-    [VoxelMaterial.AIR]: [0, 0, 0],
-    [VoxelMaterial.GRASS]: hexToLinearRgb(colors[VoxelMaterial.GRASS]),
-    [VoxelMaterial.DIRT]: hexToLinearRgb(colors[VoxelMaterial.DIRT]),
-    [VoxelMaterial.ROCK]: hexToLinearRgb(colors[VoxelMaterial.ROCK]),
-    [VoxelMaterial.SAND]: hexToLinearRgb(colors[VoxelMaterial.SAND]),
-    [VoxelMaterial.SNOW]: hexToLinearRgb(colors[VoxelMaterial.SNOW]),
-    [VoxelMaterial.CHARRED]: hexToLinearRgb(colors[VoxelMaterial.CHARRED]),
-    [VoxelMaterial.BEDROCK]: hexToLinearRgb(colors[VoxelMaterial.BEDROCK]),
-    [VoxelMaterial.STEEL]: hexToLinearRgb(colors[VoxelMaterial.STEEL]),
-    [VoxelMaterial.BRICK]: hexToLinearRgb(colors[VoxelMaterial.BRICK]),
-    [VoxelMaterial.CONCRETE]: hexToLinearRgb(colors[VoxelMaterial.CONCRETE]),
-    [VoxelMaterial.GLASS]: hexToLinearRgb(colors[VoxelMaterial.GLASS]),
-    [VoxelMaterial.WOOD]: hexToLinearRgb(colors[VoxelMaterial.WOOD]),
-    [VoxelMaterial.ICE]: hexToLinearRgb(colors[VoxelMaterial.ICE]),
-    [VoxelMaterial.OIL]: hexToLinearRgb(colors[VoxelMaterial.OIL]),
-  };
-}
-
-/** Building materials, ice and oil look the same in every biome. */
-const SHARED_COLORS = {
-  [VoxelMaterial.BRICK]: '#b5543f',
-  [VoxelMaterial.CONCRETE]: '#b9bcc0',
-  [VoxelMaterial.GLASS]: '#9fd0e8',
-  [VoxelMaterial.WOOD]: '#a9743f',
-  [VoxelMaterial.ICE]: '#8bdcf8',
-  [VoxelMaterial.OIL]: '#4b3288',
-};
-
-const BIOME_PALETTES: Record<BiomeId, BiomePalette> = {
-  temperate: buildPalette({
-    [VoxelMaterial.GRASS]: '#5eb842',
-    [VoxelMaterial.DIRT]: '#9a6b42',
-    [VoxelMaterial.ROCK]: '#7b848e',
-    [VoxelMaterial.SAND]: '#e6cc86',
-    [VoxelMaterial.SNOW]: '#edf4fa',
-    [VoxelMaterial.CHARRED]: '#3a3638',
-    [VoxelMaterial.BEDROCK]: '#3d4550',
-    [VoxelMaterial.STEEL]: '#8fa3b8',
-    ...SHARED_COLORS,
-  }),
-  alpine: buildPalette({
-    [VoxelMaterial.GRASS]: '#4f8f52',
-    [VoxelMaterial.DIRT]: '#7d644d',
-    [VoxelMaterial.ROCK]: '#6f7a88',
-    [VoxelMaterial.SAND]: '#b7b09d',
-    [VoxelMaterial.SNOW]: '#f2f7fc',
-    [VoxelMaterial.CHARRED]: '#34343a',
-    [VoxelMaterial.BEDROCK]: '#36404d',
-    [VoxelMaterial.STEEL]: '#8da0b8',
-    ...SHARED_COLORS,
-  }),
-  desert: buildPalette({
-    [VoxelMaterial.GRASS]: '#8fa848',
-    [VoxelMaterial.DIRT]: '#c27e49',
-    [VoxelMaterial.ROCK]: '#9c6644',
-    [VoxelMaterial.SAND]: '#e8c374',
-    [VoxelMaterial.SNOW]: '#f2ece1',
-    [VoxelMaterial.CHARRED]: '#3c302c',
-    [VoxelMaterial.BEDROCK]: '#574336',
-    [VoxelMaterial.STEEL]: '#93a1b0',
-    ...SHARED_COLORS,
-  }),
-  volcanic: buildPalette({
-    [VoxelMaterial.GRASS]: '#5f6b47',
-    [VoxelMaterial.DIRT]: '#b84a27',
-    [VoxelMaterial.ROCK]: '#4f535b',
-    [VoxelMaterial.SAND]: '#6b6560',
-    [VoxelMaterial.SNOW]: '#cfd4db',
-    [VoxelMaterial.CHARRED]: '#2b272c',
-    [VoxelMaterial.BEDROCK]: '#23242a',
-    [VoxelMaterial.STEEL]: '#7d8ea3',
-    ...SHARED_COLORS,
-  }),
-};
-
 /** Deterministic ±4% lightness variance from integer hash of `(x, y, z)`. */
 function voxelVariance(x: number, y: number, z: number): number {
   let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(z, 2147483647);
@@ -248,15 +165,41 @@ function voxelVariance(x: number, y: number, z: number): number {
   return 0.96 + (h / 0xffffffff) * 0.08;
 }
 
+/** Draws each face's `tile` layer, placed by world position so pictures stand upright and line up between blocks. */
+function applyTileShader(material: THREE.Material, texture: THREE.DataArrayTexture): void {
+  chainShaderPatch(material, 'land-tiles', (shader) => {
+    shader.uniforms.uTiles = { value: texture };
+    shader.vertexShader =
+      `attribute float tile;\nvarying float vTile;\nvarying vec3 vTilePos;\nvarying vec3 vTileNormal;\n${shader.vertexShader}`.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vTile = tile;
+        vTilePos = (modelMatrix * vec4(position, 1.0)).xyz;
+        vTileNormal = normal;`,
+      );
+    shader.fragmentShader =
+      `uniform highp sampler2DArray uTiles;\nvarying float vTile;\nvarying vec3 vTilePos;\nvarying vec3 vTileNormal;\n${shader.fragmentShader}`.replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        vec2 tileUv = abs(vTileNormal.y) > 0.5
+          ? vTilePos.xz
+          : vec2(abs(vTileNormal.x) > 0.5 ? -sign(vTileNormal.x) * vTilePos.z : sign(vTileNormal.z) * vTilePos.x, -vTilePos.y);
+        diffuseColor.rgb *= texture(uTiles, vec3(tileUv, floor(vTile + 0.5))).rgb;`,
+      );
+  });
+}
+
 /**
  * Chunked voxel mesher with per-vertex 4-corner ambient occlusion, anisotropy-free
- * quad diagonal flipping, biome palettes, and strict `BufferGeometry` disposal.
+ * quad diagonal flipping, and strict `BufferGeometry` disposal. Vertex colours hold only light and shade;
+ * a block's colour comes from its picture in `tileTexture`, repainted for each biome and imported pack.
  */
 export class VoxelMesher {
   readonly group = new THREE.Group();
 
   private biome: BiomeId;
-  private palette: BiomePalette;
+  private pack: LandPack = {};
+  readonly tileTexture: THREE.DataArrayTexture;
   private readonly material: THREE.MeshLambertMaterial;
   private readonly chunkMeshes = new Map<number, THREE.Mesh>();
   private lastChunksX = -1;
@@ -264,15 +207,35 @@ export class VoxelMesher {
 
   constructor(biome: BiomeId = 'temperate') {
     this.biome = biome;
-    this.palette = BIOME_PALETTES[biome];
     this.group.name = 'voxel-terrain';
+    this.tileTexture = new THREE.DataArrayTexture(paintTiles(biome, this.pack), TILE_PX, TILE_PX, TILE_COUNT);
+    this.tileTexture.colorSpace = THREE.SRGBColorSpace;
+    this.tileTexture.wrapS = this.tileTexture.wrapT = THREE.RepeatWrapping;
+    this.tileTexture.magFilter = THREE.NearestFilter;
+    this.tileTexture.minFilter = THREE.LinearMipmapLinearFilter;
+    this.tileTexture.generateMipmaps = true;
+    this.tileTexture.anisotropy = 4;
+    this.tileTexture.needsUpdate = true;
     this.material = new THREE.MeshLambertMaterial({ vertexColors: true });
+    applyTileShader(this.material, this.tileTexture);
   }
 
-  /** Switches the active biome color palette for subsequent chunk rebuilds. */
+  /** Repaints the land in another biome's colours; the meshes stay. */
   setBiome(biome: BiomeId): void {
+    if (biome === this.biome) return;
     this.biome = biome;
-    this.palette = BIOME_PALETTES[biome];
+    this.repaint();
+  }
+
+  /** Lays imported pictures over the built-in ones; `{}` goes back to those. */
+  setPack(pack: LandPack): void {
+    this.pack = pack;
+    this.repaint();
+  }
+
+  private repaint(): void {
+    (this.tileTexture.image.data as Uint8Array).set(paintTiles(this.biome, this.pack));
+    this.tileTexture.needsUpdate = true;
   }
 
   /** Returns the currently configured biome id. */
@@ -319,9 +282,9 @@ export class VoxelMesher {
     const positions: number[] = [];
     const normals: number[] = [];
     const colors: number[] = [];
+    const tiles: number[] = [];
     const indices: number[] = [];
 
-    const palette = this.palette;
     const occs = new Uint8Array(4);
     let vertexCount = 0;
 
@@ -331,7 +294,9 @@ export class VoxelMesher {
           const mat = grid.get(x, y, z);
           if (mat === VoxelMaterial.AIR) continue;
 
-          const baseColor = palette[mat] ?? palette[VoxelMaterial.ROCK];
+          const known = mat < TILE_COUNT ? mat : VoxelMaterial.ROCK;
+          const grass = mat === VoxelMaterial.GRASS;
+          const lipped = grass && !grid.isSolid(x, y + 1, z);
           const variance = voxelVariance(x, y, z);
 
           for (let f = 0; f < FACES.length; f++) {
@@ -354,6 +319,8 @@ export class VoxelMesher {
             occs[3] = occ3;
 
             const faceBaseShade = face.shade * variance;
+            // Grass is green on top, dirt below, and shows its lip only under open air
+            const tile = !grass || face.ny === 1 ? known : lipped && face.ny === 0 ? GRASS_SIDE_TILE : VoxelMaterial.DIRT;
 
             for (let c = 0; c < 4; c++) {
               const corner = face.corners[c];
@@ -361,11 +328,8 @@ export class VoxelMesher {
               normals.push(face.nx, face.ny, face.nz);
 
               const shade = AO_SHADE[occs[c]] * faceBaseShade;
-              colors.push(
-                Math.min(1, baseColor[0] * shade),
-                Math.min(1, baseColor[1] * shade),
-                Math.min(1, baseColor[2] * shade),
-              );
+              colors.push(shade, shade, shade);
+              tiles.push(tile);
             }
 
             // Flip quad diagonal when occ0 + occ2 > occ1 + occ3 so AO gradients avoid diagonal streaks
@@ -410,6 +374,7 @@ export class VoxelMesher {
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geometry.setAttribute('tile', new THREE.Uint8BufferAttribute(tiles, 1));
 
     const indexArray = vertexCount < 65535 ? new Uint16Array(indices) : new Uint32Array(indices);
     geometry.setIndex(new THREE.BufferAttribute(indexArray, 1));
@@ -450,7 +415,7 @@ export class VoxelMesher {
     return (s1 + s2 + corner) as 0 | 1 | 2 | 3;
   }
 
-  /** Disposes all chunk geometries and the shared chunk material. */
+  /** Disposes all chunk geometries, the shared chunk material and its texture. */
   dispose(): void {
     for (const mesh of this.chunkMeshes.values()) {
       this.group.remove(mesh);
@@ -460,5 +425,6 @@ export class VoxelMesher {
     this.lastChunksX = -1;
     this.lastChunksZ = -1;
     this.material.dispose();
+    this.tileTexture.dispose();
   }
 }

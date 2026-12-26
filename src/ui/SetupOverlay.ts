@@ -35,7 +35,9 @@ import {
   SEA_LABELS,
   type SeaDepth,
   INSIDE_MAP_HINT,
+  STRIP_STYLE_GROUPS,
   STRIP_STYLE_LABELS,
+  stripBase,
   type StripStyleChoice,
   type SuperWeaponMode,
   type TeamConfig,
@@ -127,7 +129,6 @@ const GAME_MODES: ReadonlyArray<{ id: GameMode; label: string }> = [
   { id: 'side', label: 'Side View' },
 ];
 
-const STRIP_STYLES = Object.keys(STRIP_STYLE_LABELS) as StripStyleChoice[];
 const SEA_DEPTHS = Object.keys(SEA_LABELS) as SeaDepth[];
 
 const FORT_TEMPLATES: ReadonlyArray<{ id: FortTemplateId; label: string }> = [
@@ -961,29 +962,31 @@ export class SetupOverlay {
     const stripStyleField = document.createElement('div');
     stripStyleField.className = 'setup-field';
     this.stripStyleFieldEl = stripStyleField;
-    const stripStyleLabel = document.createElement('span');
-    stripStyleLabel.className = 'setup-label';
-    stripStyleLabel.textContent = 'Strip Style';
-    const stripStyleGroup = document.createElement('div');
-    stripStyleGroup.className = 'pill-group';
-    for (const id of STRIP_STYLES) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'pill-btn';
-      btn.textContent = STRIP_STYLE_LABELS[id];
-      btn.dataset.stripStyle = id;
-      btn.addEventListener('click', (e) => {
-        blurTarget(e);
-        if (this.stripStyle === id) return;
-        this.stripStyle = id;
-        this.syncMapAndRulesDom();
-        this.emitPreviewImmediate();
-      });
-      this.stripStyleButtons.set(id, btn);
-      stripStyleGroup.appendChild(btn);
+    for (const { title, ids } of STRIP_STYLE_GROUPS) {
+      const label = document.createElement('span');
+      label.className = 'setup-label';
+      label.textContent = title;
+      const group = document.createElement('div');
+      group.className = 'pill-group';
+      for (const id of ids) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pill-btn';
+        btn.textContent = STRIP_STYLE_LABELS[id];
+        btn.dataset.stripStyle = id;
+        btn.addEventListener('click', (e) => {
+          blurTarget(e);
+          if (this.stripStyle === id) return;
+          this.stripStyle = id;
+          this.syncMapAndRulesDom();
+          this.emitPreviewImmediate();
+        });
+        this.stripStyleButtons.set(id, btn);
+        group.appendChild(btn);
+      }
+      stripStyleField.appendChild(label);
+      stripStyleField.appendChild(group);
     }
-    stripStyleField.appendChild(stripStyleLabel);
-    stripStyleField.appendChild(stripStyleGroup);
     this.proceduralFieldsEl.appendChild(stripStyleField);
 
     // Rope anchors
@@ -1769,7 +1772,7 @@ export class SetupOverlay {
       btn.classList.toggle('active', on === this.ropeAnchors);
       btn.disabled = isCustom; // a saved map plays as drawn
     }
-    const lagoon = isSide && this.stripStyle === 'lagoon'; // always deep
+    const lagoon = isSide && stripBase(this.stripStyle) === 'lagoon'; // always deep
     for (const [sea, btn] of this.seaButtons) {
       btn.classList.toggle('active', sea === (lagoon ? 'deep' : this.sea));
       btn.disabled = isCustom || lagoon;
@@ -1802,7 +1805,7 @@ export class SetupOverlay {
         : 'Custom map selected.';
     } else if (isSide) {
       this.footerHintEl.textContent =
-        this.stripStyle === 'grotto' ? INSIDE_MAP_HINT : 'Live strip preview updates as you change style, biome, or seed.';
+        stripBase(this.stripStyle) === 'grotto' ? INSIDE_MAP_HINT : 'Live strip preview updates as you change style, biome, or seed.';
     } else if (isForts) {
       this.footerHintEl.textContent =
         'Live 3D fort arena updates as you change template, biome, seed, or team count.';

@@ -188,7 +188,7 @@ describe('resolveStripStyle', () => {
   });
 
   it('labels the styles', () => {
-    expect(STRIP_STYLE_LABELS).toEqual({
+    expect(STRIP_STYLE_LABELS).toMatchObject({
       random: 'Random',
       spires: 'Spire field',
       construction: 'Construction site',

@@ -280,14 +280,14 @@ describe('UI Overlays (Task 10)', () => {
           'Forts Siege',
           'Side View',
         ]);
-        expect(pills()).toHaveLength(9);
+        expect(pills()).toHaveLength(27);
         expect(pills().every((p) => p.parentNode!.parentNode!.style.display === 'none')).toBe(true);
         modeBtn('side').click();
-        expect(pills().map((p) => p.textContent)).toEqual([
+        expect(pills().slice(0, 9).map((p) => p.textContent)).toEqual([
           'Random', 'Spire field', 'Construction site', 'Cavern', 'Sea stacks', 'Split islands', 'Grotto', 'Twin forts', 'Lagoon',
         ]);
         expect(pills()[0].parentNode!.parentNode!.style.display).not.toBe('none');
-        expect(pills().map((p) => p.classList.contains('active'))).toEqual([true, ...Array(8).fill(false)]);
+        expect(pills().map((p) => p.classList.contains('active'))).toEqual([true, ...Array(26).fill(false)]);
         pills()[3].click();
         expect(setup.getCurrentConfig().stripStyle).toBe('cavern');
         expect(setup.getPreviewParams().stripStyle).toBe('cavern');
@@ -414,6 +414,8 @@ describe('UI Overlays (Task 10)', () => {
         expect(pills().map((p) => [p.classList.contains('active'), p.disabled])).toEqual([[false, true], [false, true], [true, true]]);
         style('spires').click();
         expect(pills().map((p) => [p.classList.contains('active'), p.disabled])).toEqual([[true, false], [false, false], [false, false]]);
+        style('reef').click(); // a named map built from it
+        expect(pills().map((p) => [p.classList.contains('active'), p.disabled])).toEqual([[false, true], [false, true], [true, true]]);
       });
 
       it('says that the Grotto has no weapons from the sky', () => {
@@ -425,6 +427,8 @@ describe('UI Overlays (Task 10)', () => {
         expect(hint()).toContain('no airstrikes');
         style('islands').click();
         expect(hint()).not.toContain('no airstrikes');
+        style('shafts').click(); // a named map built from it
+        expect(hint()).toContain('no airstrikes');
       });
 
       it('clears a selected custom map when Side View is chosen', () => {

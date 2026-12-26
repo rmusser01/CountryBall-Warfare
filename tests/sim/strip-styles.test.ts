@@ -100,9 +100,14 @@ describe('what makes each style', () => {
     expect(seen.size).toBe(3);
   });
 
-  it('twin forts mirror each other, and a ball can walk up from cellar to roof', () => {
+  // where the rooms are, as a share of the width, and how far up it is from the lowest one to the roof
+  it.each([
+    { style: 'twin_forts' as const, from: 0.18, wide: 0.12, rise: 27 },
+    { style: 'keeps' as const, from: 0.16, wide: 0.14, rise: 36 },
+    { style: 'bunkers' as const, from: 0.19, wide: 0.12, rise: 18 },
+  ])('twin forts mirror each other, and a ball can walk up from cellar to roof: $style', ({ style, from, wide, rise }) => {
     for (const size of SIZES) for (const seed of SEEDS) {
-      const { grid: g, water, label } = make('twin_forts', size, seed);
+      const { grid: g, water, label } = make(style, size, seed);
       for (let y = 0; y < g.sizeY; y++) for (let x = 0; x < g.sizeX / 2; x++) {
         if (g.get(x, y, Z) !== g.get(g.sizeX - 1 - x, y, Z)) throw new Error(`${label}: not mirrored at ${x},${y}`);
       }
@@ -113,7 +118,7 @@ describe('what makes each style', () => {
         while (!open(x, y)) y++;
         return y;
       };
-      const inside = Array.from({ length: Math.round(g.sizeX * 0.12) }, (_, i) => Math.round(g.sizeX * 0.18) + i);
+      const inside = Array.from({ length: Math.round(g.sizeX * wide) }, (_, i) => Math.round(g.sizeX * from) + i);
       const cellar = Math.min(...inside.map(lowest));
       const floor = inside.filter((x) => lowest(x) === cellar);
       // from both ends of the cellar: steps of up to 2, drops, and level hops over a gap
@@ -133,7 +138,7 @@ describe('what makes each style', () => {
             }
           }
         }
-        expect(highest, label).toBeGreaterThanOrEqual(cellar + 27); // the cellar and two storeys, then the roof
+        expect(highest, label).toBeGreaterThanOrEqual(cellar + rise);
       }
     }
   });

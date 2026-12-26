@@ -1578,6 +1578,8 @@ describe('LobbyOverlay', () => {
       expect(parent.find((el) => el.dataset.stripStyle === 'cavern')!.classList.contains('active')).toBe(true);
       parent.find((el) => el.dataset.stripStyle === 'spires')!.click();
       expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({ stripStyle: 'spires' });
+      parent.find((el) => el.dataset.stripStyle === 'great_hall')!.click(); // a named map
+      expect(cbs.onUpdateConfig).toHaveBeenLastCalledWith({ stripStyle: 'great_hall' });
 
       lobby.syncRoomState(sideRoom, 'p2');
       expect(parent.find((el) => el.dataset.stripStyle !== undefined)).toBeUndefined();

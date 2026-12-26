@@ -10,6 +10,7 @@ import {
   COUNTRY_MAP_IDS,
   MAP_SIZE_PRESETS,
   STRIP_STYLE_LABELS,
+  stripBase,
   TEAM_COLORS,
   getBoardPreset,
   VoxelMaterial,
@@ -1116,7 +1117,7 @@ export class EditorOverlay {
     this.stripStylesEl.className = 'pill-group editor-pill-row editor-strip-styles';
     this.stripStylesEl.style.display = 'none';
     for (const id of Object.keys(STRIP_STYLE_LABELS) as StripStyleChoice[]) {
-      if (id === 'lagoon') continue; // needs the taller board that editor maps don't have
+      if (stripBase(id) === 'lagoon') continue; // needs the taller board that editor maps don't have
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'pill-btn editor-pill-sm';

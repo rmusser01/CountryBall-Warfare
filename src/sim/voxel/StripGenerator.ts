@@ -11,6 +11,8 @@ export { STRIP_SEA_MARGIN };
 
 /** What Random picks from. The Lagoon plays so differently that it is only ever picked by name. */
 const STYLES: StripStyleId[] = ['spires', 'construction', 'cavern', 'stacks', 'islands', 'grotto', 'twin_forts'];
+/** The practice range's: level enough for its targets, open to the sky, and the same ground for a seed as ever. */
+export const RANGE_STYLES: StripStyleId[] = ['spires', 'construction', 'cavern'];
 
 // Key order is placement order (round-robin), so each style's signature kind goes first.
 const MIX: Record<StripStyleId, Partial<Record<StructureKind, number>>> = {
@@ -27,9 +29,9 @@ const MIX: Record<StripStyleId, Partial<Record<StructureKind, number>>> = {
 const isShape = (style: StripStyleId): style is ShapeStyleId =>
   style === 'stacks' || style === 'islands' || style === 'grotto' || style === 'twin_forts';
 
-export function resolveStripStyle(choice: StripStyleChoice | undefined, seed: string): StripStyleId {
+export function resolveStripStyle(choice: StripStyleChoice | undefined, seed: string, from = STYLES): StripStyleId {
   if (choice && choice !== 'random') return choice;
-  return STYLES[Math.floor(createRng(`${seed}:strip-style`)() * STYLES.length)];
+  return from[Math.floor(createRng(`${seed}:strip-style`)() * from.length)];
 }
 
 const smoothstep = (a: number, b: number, x: number): number => {

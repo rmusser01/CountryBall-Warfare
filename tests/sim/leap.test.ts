@@ -328,3 +328,77 @@ describe.each([
     expect(r.ball.pos.x).toBeLessThan(39);
   });
 });
+
+describe.each([
+  ['strip', true, -Math.PI / 2],
+  ['3D', false, 0.6],
+])('long jump (%s)', (_name, strip, yaw) => {
+  const long = (input: PlayerInput): PlayerInput => ({ ...input, jump: true, longJump: true });
+
+  /** Long jumps while walking and rides it out until the skid is over. */
+  function longJump(r: Rig, during: PlayerInput = IDLE) {
+    tick(r, r.walk); // the take-off is from a walk
+    const from = { ...r.ball.pos };
+    tick(r, long(r.walk));
+    const peak = land(r, during);
+    const landed = ahead(r, from);
+    for (let i = 0; i < 40; i++) tick(r, during);
+    return { from, peak: peak - from.y, landed, rest: ahead(r, from) };
+  }
+
+  it('goes about 13 blocks, about 2 high, and does no damage', () => {
+    const r = setup(strip, yaw);
+    const hp = r.ball.hp;
+    const { peak, landed, rest } = longJump(r, r.walk);
+    expect(landed).toBeGreaterThan(11);
+    expect(landed).toBeLessThan(13.5);
+    expect(rest - landed).toBeGreaterThan(0.5); // the skid
+    expect(peak).toBeGreaterThan(1.7);
+    expect(peak).toBeLessThan(2.6);
+    expect(r.ball.hp).toBe(hp);
+  });
+
+  it('cannot be steered or stopped on the way', () => {
+    const free = longJump(setup(strip, yaw));
+    const r = setup(strip, yaw);
+    const back: PlayerInput = { ...IDLE, moveX: -r.walk.moveX, moveZ: -r.walk.moveZ };
+    expect(longJump(r, back).landed).toBeCloseTo(free.landed, 5);
+  });
+
+  it('skids for half a second: no walking or jumping, then both again', () => {
+    const r = setup(strip, yaw);
+    tick(r, r.walk);
+    tick(r, long(r.walk));
+    land(r);
+    for (let i = 0; i < 15; i++) tick(r, i === 5 ? { ...r.walk, jump: true } : r.walk);
+    expect(r.ball.grounded).toBe(true);
+    expect(speedAhead(r)).toBeLessThan(5.5);
+    for (let i = 0; i < 30; i++) tick(r, r.walk);
+    expect(speedAhead(r)).toBeGreaterThan(8);
+    tick(r, { ...r.walk, jump: true });
+    expect(r.ball.grounded).toBe(false);
+  });
+
+  it('from standing still is a backflip', () => {
+    const r = setup(strip, yaw);
+    r.engine.drainEvents();
+    tick(r, long(IDLE));
+    const flips = r.engine.drainEvents().filter((e) => e.type === 'JUMP' && e.flipUnitId === r.ball.id);
+    const peak = land(r);
+    expect(flips).toHaveLength(1);
+    expect(peak - GROUND).toBeGreaterThan(4.5);
+    expect(ahead(r, { x: START, z: strip ? r.engine.grid.planeZ : 64.5 })).toBeLessThan(-2.5);
+  });
+
+  it('pressed just before landing still happens', () => {
+    const r = setup(strip, yaw);
+    tick(r, { ...r.walk, jump: true });
+    while (!(r.ball.vel.y < 0 && r.ball.pos.y < GROUND + 0.6)) tick(r, r.walk);
+    tick(r, long(r.walk));
+    while (!r.ball.grounded) tick(r, r.walk);
+    const from = { ...r.ball.pos };
+    tick(r, r.walk);
+    land(r, r.walk);
+    expect(ahead(r, from)).toBeGreaterThan(11);
+  });
+});

@@ -7,6 +7,14 @@ export const HOP_DISTANCE = 4;
 export const BACKFLIP_HEIGHT = 5;
 /** Blocks behind the take-off point a backflip comes down. */
 export const BACKFLIP_BACK = 3;
+/** Blocks a long jump carries the ball through the air on flat ground. */
+export const LONG_JUMP_AIR = 12;
+/** Peak of a long jump, blocks above the take-off point. */
+export const LONG_JUMP_HEIGHT = 2;
+/** After a long jump the ball skids this long, with no walking or jumping: chaining them can't replace walking. */
+export const LONG_SKID_SECONDS = 0.5;
+/** Speed the skid starts at; it dies away over `LONG_SKID_SECONDS`. */
+const LONG_SKID_SPEED = 5;
 
 /** The active ball's jump in flight: a hop, a walking jump, or either turned into a backflip. */
 export interface Leap {
@@ -18,6 +26,8 @@ export interface Leap {
   flipped: boolean;
   /** A movement key was held when the flip started and hasn't been let go since. */
   ignoreHeld: boolean;
+  /** A long jump, flying at `speed` along `face`; `skid` is the time left once it has come down. */
+  long?: { speed: number; landed: boolean; skid: number };
 }
 
 export const held = (move: { x: number; z: number }) => Math.hypot(move.x, move.z) > 0.01;
@@ -25,7 +35,9 @@ export const held = (move: { x: number; z: number }) => Math.hypot(move.x, move.
 /** Movement keys neither steer nor turn a flipped ball while it rises, or while one held since before is still down. */
 export function ignoresKeys(leap: Leap | null, unit: UnitState): boolean {
   // A leap outlives its landing or knock until the next step clears it; it holds nothing back by then.
-  if (!leap?.flipped || unit.grounded || unit.moveState === 'knocked') return false;
+  if (!leap || unit.moveState === 'knocked') return false;
+  if (leap.long) return true; // committed until the skid is over
+  if (!leap.flipped || unit.grounded) return false;
   return unit.vel.y > 0 || leap.ignoreHeld;
 }
 
@@ -38,6 +50,25 @@ export function startLeap(unit: UnitState, move: { x: number; z: number }): Leap
     push: held(move) ? null : { x: face.x * speed, z: face.z * speed },
     flipped: false,
     ignoreHeld: false,
+  };
+}
+
+/** A long, low jump the way the ball is walking. `vy` replaces the ordinary jump's on take-off. */
+export function startLongJump(unit: UnitState, move: { x: number; z: number }): { leap: Leap; vy: number } {
+  const length = Math.hypot(move.x, move.z);
+  const face = { x: move.x / length, z: move.z / length };
+  const vy = Math.sqrt(2 * GRAVITY * LONG_JUMP_HEIGHT);
+  const speed = (LONG_JUMP_AIR * GRAVITY) / (2 * vy);
+  return {
+    vy,
+    leap: {
+      takeoff: { ...unit.pos },
+      face,
+      push: null,
+      flipped: false,
+      ignoreHeld: false,
+      long: { speed, landed: false, skid: LONG_SKID_SECONDS },
+    },
   };
 }
 
@@ -64,6 +95,13 @@ export function steerLeap(
   unit: UnitState,
   move: { x: number; z: number },
 ): { x: number; z: number } {
+  if (leap.long) {
+    const { landed, skid, speed } = leap.long;
+    const v = landed ? (LONG_SKID_SPEED * skid) / LONG_SKID_SECONDS : speed;
+    unit.vel.x = leap.face.x * v;
+    unit.vel.z = leap.face.z * v;
+    return { x: 0, z: 0 };
+  }
   if (!held(move)) leap.ignoreHeld = false;
   const deaf = ignoresKeys(leap, unit);
   if (!deaf && held(move)) {

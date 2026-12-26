@@ -42,6 +42,14 @@ function setup() {
 }
 
 describe('TouchControls', () => {
+  it('the Long button holds Shift then Space, and lets go the other way round', () => {
+    const { root, log } = setup();
+    root.one('Long').fire('pointerdown');
+    expect(log).toEqual(['+ShiftLeft', '+Space']);
+    root.one('Long').fire('pointerup');
+    expect(log).toEqual(['+ShiftLeft', '+Space', '-Space', '-ShiftLeft']);
+  });
+
   it('holds a key for as long as the finger is down', () => {
     const { root, log } = setup();
     root.one('◀').fire('pointerdown');

@@ -22,7 +22,7 @@ import { CritterSystem, type CritterStepCallbacks } from './CritterSystem';
 import { DisasterSystem, type DisasterCallbacks } from './DisasterSystem';
 import { DEFAULT_FOG_VISION_RADIUS, FogOfWar } from './FogOfWar';
 import { FORT_MAX_COLLAPSE_QUEUE, FortSystem, type FortDamageResult } from './FortSystem';
-import { backflip, held, ignoresKeys, startLeap, steerLeap, type Leap } from './Leap';
+import { backflip, held, ignoresKeys, startLeap, startLongJump, steerLeap, type Leap } from './Leap';
 import { GAS_CLOUD_RADIUS, HazardSystem, type HazardStepCallbacks } from './HazardSystem';
 import { scanRadar } from './Radar';
 import { ballNames, pickQuip, resolveNation } from './Roster';
@@ -479,6 +479,7 @@ export class MatchEngine implements MatchView {
   private jumpSuppressed = false;
   /** Seconds a jump pressed in the air still counts: landing within them hops. */
   private earlyJump = 0;
+  private earlyLong = false;
   /** Off the rope and not landed yet: in 3D, movement keys don't turn the aim. */
   private ropeFlight = false;
   ropeLatchesLeft = ROPE_LATCHES;
@@ -4645,18 +4646,45 @@ export class MatchEngine implements MatchView {
     let flip = !this.isCharging && Boolean(input.backflip);
     if (!active?.alive) return this.stepAllUnits(move, jump, dt);
 
-    if (active.grounded || active.moveState === 'knocked') this.leap = null;
+    if (active.moveState === 'knocked') this.leap = null;
+    else if (this.leap?.long) {
+      const long = this.leap.long;
+      if (active.grounded) {
+        long.landed = true;
+        long.skid -= dt;
+        if (long.skid <= 0) this.leap = null;
+      } else if (long.landed) this.leap = null; // skidded off a ledge
+    } else if (active.grounded) this.leap = null;
+    // Nothing starts during a skid.
+    if (this.leap?.long?.landed) jump = flip = false;
+    let long = jump && Boolean(input.longJump);
     // A backflip press with no hop left to turn is an ordinary jump press.
     if (flip && (!this.leap || this.leap.flipped)) {
       jump = true;
       flip = input.jump; // unless the hop it turns starts in this very step
     }
-    if (jump && !active.grounded && active.moveState !== 'knocked') this.earlyJump = EARLY_JUMP_SECONDS;
-    if (active.grounded) {
-      if (this.earlyJump > 0 && !this.isCharging) jump = true;
+    if (jump && !active.grounded && active.moveState !== 'knocked') {
+      this.earlyJump = EARLY_JUMP_SECONDS;
+      this.earlyLong = long;
+    }
+    if (active.grounded && !this.leap?.long) {
+      if (this.earlyJump > 0 && !this.isCharging) {
+        jump = true;
+        long ||= this.earlyLong;
+      }
       this.earlyJump = 0;
     }
-    if (jump && active.grounded && active.moveState !== 'knocked') this.leap = startLeap(active, move);
+    let longVy: number | null = null;
+    if (jump && active.grounded && active.moveState !== 'knocked') {
+      if (long && held(move)) {
+        const start = startLongJump(active, move);
+        this.leap = start.leap;
+        longVy = start.vy;
+      } else {
+        this.leap = startLeap(active, move);
+        if (long) flip = true; // Shift+Space standing still
+      }
+    }
 
     if (this.leap) {
       const { ignoreHeld } = this.leap;
@@ -4666,6 +4694,8 @@ export class MatchEngine implements MatchView {
     }
     const result = this.stepAllUnits(move, jump, dt);
 
+    // After the step, which has just given an ordinary jump's speed.
+    if (longVy !== null && !active.grounded) active.vel.y = longVy;
     // After the step, so a take-off and a flip in the same tick don't overwrite each other.
     if (flip && this.leap && !active.grounded && active.moveState !== 'knocked') {
       const gravityScale = this.lowGravityActive ? LOW_GRAVITY_SCALE : 1.0;

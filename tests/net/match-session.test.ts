@@ -386,6 +386,15 @@ describe('MatchSession rope and backflip', () => {
     expect(sent.map((m) => m.backflipPressed)).toEqual([true, false]);
   });
 
+  it('online, a long jump goes as a jump press flagged long, once', () => {
+    const { sent, session } = online();
+    session.step(DT, { ...still, jump: true, longJump: true });
+    session.step(DT, still);
+    session.step(0.06, still);
+    expect([sent[0]!.jumpPressed, sent[0]!.longJumpPressed]).toEqual([true, true]);
+    expect(sent.filter((m) => m.longJumpPressed)).toHaveLength(1);
+  });
+
   it('online, moving keeps the local aim while the rope is out', () => {
     const roped = online({ kind: 'rope', standing: false });
     roped.session.step(DT, { ...still, moveX: 1 });

@@ -509,6 +509,7 @@ function bootstrap(): void {
   const heldKeys = new Set<string>();
   let pendingJump = false;
   let pendingBackflip = false;
+  let pendingLongJump = false;
   const jumpTaps = new JumpTaps();
   const aimYawRamp = new KeyRamp();
   const aimPitchRamp = new KeyRamp();
@@ -516,7 +517,6 @@ function bootstrap(): void {
   let zoomLeft = 0; // wheel movement still to be eased in
   // I/J/K/L stop the rope following the mouse until it moves again
   let pointingPaused = false;
-  let shiftDragged = false;
   let fireReleaseSuppressed = false;
   // Keys still down when our blowtorch stopped or rope let go; inert until released (see spendDirectionKeys)
   const spentKeys = new Set<string>();
@@ -840,11 +840,11 @@ function bootstrap(): void {
     prevOwnTool = null;
     pendingJump = false;
     pendingBackflip = false;
+    pendingLongJump = false;
     jumpTaps.reset();
     cameraTurnSpeed = 0;
     zoomLeft = 0;
     pointingPaused = false;
-    shiftDragged = false;
     fireReleaseSuppressed = false;
     pendingAimDeltaYaw = 0;
     pendingAimDeltaPitch = 0;
@@ -4053,10 +4053,6 @@ function bootstrap(): void {
     dragState.lastY = e.clientY;
     dragState.totalDist = 0;
     dragState.shift = e.shiftKey;
-    if (e.shiftKey || heldKeys.has('ShiftLeft') || heldKeys.has('ShiftRight')) {
-      shiftDragged = true;
-    }
-
     const placementMode = getPlacementMode();
     if (fortPlacement !== null && isHumanActing()) {
       placementHoverHit = raycastPlacementSurface(e.clientX, e.clientY, false);
@@ -4164,10 +4160,6 @@ function bootstrap(): void {
     dragState.lastX = e.clientX;
     dragState.lastY = e.clientY;
     dragState.totalDist += Math.hypot(dx, dy);
-
-    if (dragState.shift || e.shiftKey || heldKeys.has('ShiftLeft') || heldKeys.has('ShiftRight')) {
-      shiftDragged = true;
-    }
 
     const sideAimDrag =
       hybridCamera.mode === 'side' &&
@@ -4660,10 +4652,6 @@ function bootstrap(): void {
       return;
     }
 
-    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
-      shiftDragged = dragState.active;
-    }
-
     // Camera controls
     if (e.code === 'KeyZ') {
       setFreeLook(!hybridCamera.freeLook);
@@ -4805,6 +4793,11 @@ function bootstrap(): void {
         // This press lets go: it never counts towards a backflip
         pendingJump = true;
         jumpTaps.reset();
+      } else if (e.shiftKey || heldKeys.has('ShiftLeft') || heldKeys.has('ShiftRight')) {
+        // Shift is "crouch": a long jump while walking, a backflip while standing
+        pendingJump = true;
+        pendingLongJump = true;
+        jumpTaps.reset();
       } else {
         const unit = view.getActiveUnit();
         const canHop =
@@ -4820,28 +4813,13 @@ function bootstrap(): void {
   });
 
   window.addEventListener('keyup', (e) => {
-    const wasHeld = heldKeys.delete(e.code);
+    heldKeys.delete(e.code);
     spentKeys.delete(e.code);
     if (e.code === 'KeyW') {
       wSprintActive = false;
     }
     if (e.code === 'KeyF') {
       fireReleaseSuppressed = false;
-    }
-    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
-      if (
-        wasHeld &&
-        !shiftDragged &&
-        isHumanControlling() &&
-        session &&
-        !isHanging(session.view) && // moving the camera must not drop the ball
-        !matchHud.isArsenalDrawerOpen() &&
-        !matchHud.isFortBuildTrayOpen() &&
-        fortPlacement === null
-      ) {
-        pendingJump = true;
-      }
-      shiftDragged = false;
     }
   });
 
@@ -4872,6 +4850,7 @@ function bootstrap(): void {
   const dropInput = (view: ActiveMatchSession['view']): void => {
     pendingJump = false;
     pendingBackflip = false;
+    pendingLongJump = false;
     pendingAimDeltaYaw = 0;
     pendingAimDeltaPitch = 0;
     aimYawRamp.step(0, 0);
@@ -4903,6 +4882,7 @@ function bootstrap(): void {
       pendingAimDeltaPitch = 0;
       pendingJump = false;
       pendingBackflip = false;
+      pendingLongJump = false;
       const fireHeld = heldKeys.has('KeyF') && !fireReleaseSuppressed;
       return { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw, aimDeltaPitch, fireHeld };
     }
@@ -5031,8 +5011,10 @@ function bootstrap(): void {
       !awaitingPick &&
       (pendingJump || (view.activeTool?.kind === 'jetpack' && heldKeys.has('Space')));
     pendingJump = false;
+    const longJump = !awaitingPick && pendingLongJump;
     const backflip = !awaitingPick && pendingBackflip;
     pendingBackflip = false;
+    pendingLongJump = false;
 
     const fireHeld =
       fortPlacement === null &&
@@ -5067,6 +5049,7 @@ function bootstrap(): void {
       moveZ,
       jump,
       backflip,
+      longJump,
       reel: hanging ? reelInput(heldKeys, sideView) : 0,
       aimDeltaYaw,
       aimDeltaPitch,

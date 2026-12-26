@@ -4620,6 +4620,12 @@ html.touch .touch-controls > div {
   height: 68px;
 }
 
+.touch-long {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+}
+
 .touch-fire {
   width: 86px;
   height: 86px;

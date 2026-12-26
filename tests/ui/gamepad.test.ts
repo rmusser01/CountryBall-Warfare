@@ -97,6 +97,13 @@ describe('GamepadInput in play', () => {
     expect(r.step()).toEqual(['-Escape']);
   });
 
+  it('holds Shift with the left trigger, ahead of a jump pressed with it', () => {
+    const r = rig();
+    r.press(PAD.LT);
+    r.press(PAD.A);
+    expect(r.step()).toEqual(['+ShiftLeft', '+Space']);
+  });
+
   it('skips the turn only when Back is held down', () => {
     const r = rig();
     r.press(PAD.SELECT);

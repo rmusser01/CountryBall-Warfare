@@ -431,6 +431,7 @@ export class OnlineMatchSession implements ActiveMatchSession {
         strafe: Boolean(input.strafe),
         reel,
         backflipPressed: backflipEdge,
+        longJumpPressed: this.pendingJumpPressed && Boolean(input.longJump),
       });
 
       this.pendingJumpPressed = false;

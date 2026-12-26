@@ -288,6 +288,8 @@ export interface ClientInputPayload {
   reel?: number;
   /** A press: `PlayerInput.backflip`. */
   backflipPressed?: boolean;
+  /** With `jumpPressed`: `PlayerInput.longJump`. */
+  longJumpPressed?: boolean;
   aimMode: 'absolute' | 'delta';
   aimYaw: number;
   aimPitch: number;
@@ -1125,7 +1127,8 @@ export function parseClientMessage(
         (obj.strafe !== undefined && typeof obj.strafe !== 'boolean') ||
         (obj.releaseCharge !== undefined && !isFiniteInRange(obj.releaseCharge, 0, 1)) ||
         (obj.reel !== undefined && !isFiniteInRange(obj.reel, -1, 1)) ||
-        (obj.backflipPressed !== undefined && typeof obj.backflipPressed !== 'boolean')
+        (obj.backflipPressed !== undefined && typeof obj.backflipPressed !== 'boolean') ||
+        (obj.longJumpPressed !== undefined && typeof obj.longJumpPressed !== 'boolean')
       ) {
         return { ok: false, error: 'Invalid input payload' };
       }
@@ -1146,6 +1149,7 @@ export function parseClientMessage(
           strafe: obj.strafe === true,
           reel: obj.reel ?? 0,
           backflipPressed: obj.backflipPressed === true,
+          longJumpPressed: obj.longJumpPressed === true,
           ...(obj.releaseCharge !== undefined && { releaseCharge: obj.releaseCharge }),
         },
       };

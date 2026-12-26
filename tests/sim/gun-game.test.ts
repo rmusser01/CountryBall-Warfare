@@ -207,17 +207,20 @@ describe('gun game computer player', () => {
     const me = engine.getActiveUnit()!;
     const from = me.pos.x;
     const turn = engine.turnCount;
-    for (let i = 0; i < 4000 && engine.turnCount === turn && engine.phase !== 'RESOLVING'; i++) session.step(FIXED_DT, null);
+    let teleports = 0;
+    for (let i = 0; i < 4000 && engine.turnCount === turn && engine.phase !== 'RESOLVING'; i++) {
+      teleports += session.step(FIXED_DT, null).filter((e) => e.type === 'TELEPORT').length;
+    }
     const gap = Math.min(...engine.units.filter((u) => u.teamIndex === 1).map((u) => Math.hypot(u.pos.x - me.pos.x, u.pos.z - me.pos.z)));
     const others = engine.units.filter((u) => u !== me && u.alive);
     const clear = Math.min(...others.map((u) => Math.hypot(u.pos.x - me.pos.x, u.pos.z - me.pos.z)));
-    return { engine, walked: me.pos.x - from, gap, clear, me };
+    return { engine, walked: me.pos.x - from, gap, clear, me, teleports };
   }
 
-  it('walks toward an enemy it cannot hit, and still throws', () => {
-    const { engine, walked } = farCpu(true);
+  it('walks toward an enemy it cannot hit, then teleports nearer', () => {
+    const { walked, teleports } = farCpu(true);
     expect(walked).toBeGreaterThan(3);
-    expect(engine.stats.shotsFired).toBe(1);
+    expect(teleports).toBe(1);
   });
 
   it('throws from where it stands when it cannot walk at all', () => {
@@ -233,9 +236,9 @@ describe('gun game computer player', () => {
   });
 
   it.each(['bat', 'shotgun'] as const)('teleports to an enemy it cannot walk to with the %s', (weapon) => {
-    const { engine, gap } = farCpu(true, true, GUN_LADDER.indexOf(weapon));
+    const { teleports, gap } = farCpu(true, true, GUN_LADDER.indexOf(weapon));
     expect(gap).toBeLessThan(25);
-    expect(engine.stats.shotsFired).toBe(1);
+    expect(teleports).toBe(1);
   });
 
   it.each(['grenade', 'shotgun'] as const)('goes looking with the %s when fog hides everyone', (weapon) => {
@@ -256,8 +259,8 @@ describe('gun game computer player', () => {
 
   it('gets away when its own weapon is too close to use', () => {
     // sticky clay three blocks from an enemy would catch the thrower
-    const { engine, gap } = farCpu(true, false, GUN_LADDER.indexOf('sticky_clay'), 19.5);
-    expect(engine.stats.shotsFired).toBe(1);
+    const { teleports, gap } = farCpu(true, false, GUN_LADDER.indexOf('sticky_clay'), 19.5);
+    expect(teleports).toBe(1);
     expect(gap).toBeGreaterThan(6);
   });
 

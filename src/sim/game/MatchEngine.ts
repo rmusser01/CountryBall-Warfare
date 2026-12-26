@@ -504,7 +504,7 @@ export class MatchEngine implements MatchView {
   private retreatTaken = false;
   /** The torch drives the ball only while its flame is cutting; otherwise the ball walks and falls. */
   private torchCutting = false;
-  /** The turn's ball has moved, jumped or fired, so the team can no longer pick another. */
+  /** The turn's ball has moved, jumped, fired or used gear, so the team can no longer pick another. */
   private unitCommitted = false;
   private shotsAtTurnStart = 0;
   private shotLanded = false;
@@ -1736,7 +1736,7 @@ export class MatchEngine implements MatchView {
     }
     const voxelCount = stampBridgeVoxels(this.grid, check.voxels);
     this.bridgeUsedThisTurn = true;
-    this.stats.shotsFired++;
+    this.unitCommitted = true;
     this.events.push({
       type: 'WEAPON_FIRED',
       unitId: active.id,
@@ -1814,7 +1814,7 @@ export class MatchEngine implements MatchView {
     active.settled = true;
     active.fallStartY = active.pos.y;
 
-    this.stats.shotsFired++;
+    this.unitCommitted = true;
     this.events.push({
       type: 'TELEPORT',
       unitId: active.id,
@@ -2540,7 +2540,7 @@ export class MatchEngine implements MatchView {
     this.activeTool = { kind: 'parachute' };
     active.vel.y = Math.max(active.vel.y, -PARACHUTE_MAX_FALL_SPEED);
     active.fallStartY = active.pos.y;
-    this.stats.shotsFired++;
+    this.unitCommitted = true;
     this.events.push({
       type: 'WEAPON_FIRED',
       unitId: active.id,
@@ -2591,7 +2591,7 @@ export class MatchEngine implements MatchView {
     if (active.shoes?.kind === kind) return;
     team.ammo[kind]--; // Infinity stays Infinity
     active.shoes = { kind, turns: shoeTurns(kind) };
-    this.stats.shotsFired++; // like the other free actions, so Ball Select sees that the ball has acted
+    this.unitCommitted = true;
     this.events.push({ type: 'WEAPON_FIRED', unitId: active.id, weaponId: kind, pos: { ...active.pos } });
     this.events.push({ type: 'BUFF_ACTIVATED', kind: 'shoes', unitId: active.id, teamIndex: this.activeTeamIndex, pos: { ...active.pos } });
     this.chargeSuppressed = true;
@@ -2779,7 +2779,7 @@ export class MatchEngine implements MatchView {
             u.frozen = true;
           }
         }
-        this.stats.shotsFired++;
+        this.unitCommitted = true;
         this.events.push({
           type: 'WEAPON_FIRED',
           unitId: active.id,
@@ -2803,7 +2803,7 @@ export class MatchEngine implements MatchView {
         }
         this.lowGravityActive = true;
         this.lowGravityUsedThisTurn = true;
-        this.stats.shotsFired++;
+        this.unitCommitted = true;
         this.events.push({
           type: 'WEAPON_FIRED',
           unitId: active.id,
@@ -2827,7 +2827,7 @@ export class MatchEngine implements MatchView {
         }
         this.damageMultiplier = 2;
         this.doubleDamageUsedThisTurn = true;
-        this.stats.shotsFired++;
+        this.unitCommitted = true;
         this.events.push({
           type: 'WEAPON_FIRED',
           unitId: active.id,
@@ -2851,7 +2851,7 @@ export class MatchEngine implements MatchView {
         if (this.radarScan.pings.length > 0 && Number.isFinite(team.ammo.radar)) {
           team.ammo.radar--;
         }
-        this.stats.shotsFired++;
+        this.unitCommitted = true;
         this.events.push({
           type: 'WEAPON_FIRED',
           unitId: active.id,

@@ -9,6 +9,7 @@ import { WEAPONS } from '../../src/sim/game/Weapons';
 import { CpuPlanner } from '../../src/sim/ai/CpuPlanner';
 import { applyKnockback } from '../../src/sim/physics/PhysicsStepper';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
+import { LocalMatchSession } from '../../src/net/MatchSession';
 
 const R = UNIT_COLLISION_RADIUS;
 const { BEDROCK, ROCK } = VoxelMaterial;
@@ -331,13 +332,14 @@ describe('a turn under water', () => {
     engine.teams[0].isCpu = true;
     const cpu = new CpuPlanner();
     cpu.resetForTurn(engine);
+    const session = new LocalMatchSession(engine, cpu);
     const drive = (ticks: number, done: () => boolean) => {
-      for (let i = 0; i < ticks && !done(); i++) engine.step(cpu.tick(engine), FIXED_DT);
+      for (let i = 0; i < ticks && !done(); i++) session.step(FIXED_DT, null);
     };
     drive(seconds(20), () => !isSubmerged(u, WATER));
     expect([isSubmerged(u, WATER), u.alive, engine.phase]).toEqual([false, true, 'ACTING']);
-    drive(seconds(20), () => engine.stats.shotsFired > 1 || engine.phase !== 'ACTING');
-    expect(engine.stats.shotsFired).toBeGreaterThan(1);
+    drive(seconds(20), () => engine.stats.shotsFired > 0 || engine.phase !== 'ACTING');
+    expect(engine.stats.shotsFired).toBeGreaterThan(0);
   });
 });
 

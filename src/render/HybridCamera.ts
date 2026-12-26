@@ -127,6 +127,12 @@ export const EDITOR_RAY_MAX_DIST = 2000;
 const FPS_DEFAULT_FOV = 55;
 const FPS_MIN_FOV = 28;
 const FPS_MAX_FOV = 65;
+/** Sniper scope: times the plain first-person view. */
+const SCOPE_START = 4;
+const SCOPE_MAX = 8;
+const SCOPE_ZOOM_RATE = 0.05; // a wheel notch is ~6: about 1.35x
+/** The scope stays on the hit this long after the shot, then the earlier view comes back. */
+const SCOPE_AFTER_SHOT = 0.7;
 const FPS_EYE_OFFSET_Y = 0.35;
 const HUSSAR_CHASE_FOV = 68;
 const HUSSAR_CHASE_BACK_DIST = 9.0;
@@ -220,6 +226,9 @@ export class HybridCamera {
 
   private lastNonFpsMode: 'tabletop' | 'behind' = 'tabletop';
   private fpsFov = FPS_DEFAULT_FOV;
+  /** Sniper scope magnification while it is open, else null. */
+  private scope: number | null = null;
+  private scopeHold = 0;
   private setupPreview = false;
   private setupYaw = DEFAULT_YAW;
 
@@ -781,7 +790,11 @@ export class HybridCamera {
   zoom(delta: number): void {
     if (!Number.isFinite(delta)) return;
     if (this.mode === 'fps') {
-      this.fpsFov = clamp(this.fpsFov + delta * 1.4, FPS_MIN_FOV, FPS_MAX_FOV);
+      if (this.scope !== null) {
+        this.scope = clamp(this.scope * Math.exp(-delta * SCOPE_ZOOM_RATE), 1, SCOPE_MAX);
+      } else {
+        this.fpsFov = clamp(this.fpsFov + delta * 1.4, FPS_MIN_FOV, FPS_MAX_FOV);
+      }
       return;
     }
     this.preBarrageDistance = null;
@@ -791,6 +804,34 @@ export class HybridCamera {
       return;
     }
     this.distance = clamp(this.distance * Math.exp(delta * ZOOM_RATE), this.minDistance, this.maxDistance);
+  }
+
+  /** Sniper scope magnification, or null while it is closed. */
+  get scopeZoom(): number | null {
+    return this.scope;
+  }
+
+  /** Slows aiming to match the scope, so a drag covers the same stretch of screen at any zoom. */
+  get aimScale(): number {
+    return 1 / (this.scope ?? 1);
+  }
+
+  /** First person with the sniper in hand is its scope. */
+  private updateScope(engine: MatchView, dt: number): void {
+    const acting = this.mode === 'fps' && engine.phase === 'ACTING' && this.isLocalActingOrRetreat(engine);
+    if (acting && engine.selectedWeapon === 'sniper' && engine.activeTool === null && !this.freeLook) {
+      this.scope ??= SCOPE_START;
+      this.scopeHold = SCOPE_AFTER_SHOT;
+      return;
+    }
+    if (this.scope === null) return;
+    if (!acting) {
+      this.scopeHold -= dt;
+      const fired = engine.isLocalPlayerControllingTurn() && (engine.phase === 'RETREAT' || engine.phase === 'RESOLVING');
+      if (fired && this.mode === 'fps' && this.scopeHold > 0) return;
+      this.exitFps(); // or the next turn would start zoomed in
+    }
+    this.scope = null;
   }
 
   getFpsFov(): number {
@@ -927,6 +968,7 @@ export class HybridCamera {
         this.lookYaw = this.lookPitch = 0;
       }
       this.updateOwnHit(engine);
+      this.updateScope(engine, safeDt);
       this.lastPhase = engine.phase;
 
       // Re-follow once the ball is FOLLOW_REENGAGE_DIST from where it stood at the pan (any mode).
@@ -975,6 +1017,7 @@ export class HybridCamera {
         engine.projectiles.some((p) => p.weaponId !== 'dynamite'));
     const isActionPhase =
       engine !== null &&
+      this.scope === null && // still looking at the hit through it
       (engine.phase === 'RESOLVING' ||
         engine.phase === 'CRATE_DROP' ||
         watchingRetreat ||
@@ -1137,12 +1180,17 @@ export class HybridCamera {
     this.wasHussarChase = false;
 
     const active = engine ? engine.getActiveUnit() : null;
-    const isHumanActingOrRetreat = this.isLocalActingOrRetreat(engine);
+    const isHumanActingOrRetreat = this.isLocalActingOrRetreat(engine) || this.scope !== null;
 
     // 3. First-Person Aim mode (only on human ACTING/RETREAT turns so camera never traps inside a CPU ball)
     if (this.mode === 'fps' && isHumanActingOrRetreat && active && active.alive) {
       this.wasBehindMode = false;
-      this.applyCameraFov(camera, this.fpsFov);
+      this.applyCameraFov(
+        camera,
+        this.scope === null
+          ? this.fpsFov
+          : THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(FPS_DEFAULT_FOV / 2)) / this.scope)),
+      );
 
       const eyeX = active.pos.x + shakeOffsetX * 0.15;
       const eyeY = active.pos.y + FPS_EYE_OFFSET_Y + shakeOffsetY * 0.15;

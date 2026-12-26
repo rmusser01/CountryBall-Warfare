@@ -637,7 +637,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     maxSpeed: 0,
     shotsPerTurn: 1,
     retreatSeconds: 0,
-    tip: 'Pinpoint 105-voxel hitscan shot. Pair with [V] FPS scope zoom!',
+    tip: 'Pinpoint 105-voxel hitscan shot. [V] opens the scope.',
   },
   smg: {
     id: 'smg',

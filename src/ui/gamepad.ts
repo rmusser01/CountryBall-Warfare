@@ -26,12 +26,12 @@ const EDGE = 32;
 /** Back must be held this long: a skipped turn cannot be taken back. */
 const SKIP_HOLD_SECONDS = 0.7;
 
-type Control = PadDir | `look-${PadDir}` | 'a' | 'b' | 'x' | 'y' | 'lb' | 'rb' | 'lt' | 'rt' | 'select' | 'start' | 'r3';
+type Control = PadDir | `look-${PadDir}` | 'a' | 'b' | 'x' | 'y' | 'lb' | 'rb' | 'lt' | 'rt' | 'select' | 'start' | 'l3' | 'r3';
 
 const BUTTONS: ReadonlyArray<[Control, number]> = [
   // ahead of A: Shift has to be down when a jump pressed on the same frame arrives
   ['lt', PAD.LT], ['a', PAD.A], ['b', PAD.B], ['x', PAD.X], ['y', PAD.Y], ['lb', PAD.LB], ['rb', PAD.RB],
-  ['rt', PAD.RT], ['select', PAD.SELECT], ['start', PAD.START], ['r3', PAD.R3],
+  ['rt', PAD.RT], ['select', PAD.SELECT], ['start', PAD.START], ['l3', PAD.L3], ['r3', PAD.R3],
   ['up', PAD.UP], ['down', PAD.DOWN], ['left', PAD.LEFT], ['right', PAD.RIGHT],
 ];
 
@@ -48,7 +48,7 @@ const KEYS: Record<PadMode, Partial<Record<Control, string>>> = {
   play: {
     ...SHARED,
     left: 'KeyA', right: 'KeyD', up: 'KeyW', down: 'KeyS',
-    a: 'Space', b: 'KeyX', rt: 'KeyF', lt: 'ShiftLeft',
+    a: 'Space', b: 'KeyX', rt: 'KeyF', lt: 'ShiftLeft', l3: 'KeyV',
   },
   pick: { ...SHARED, b: 'Tab' },
   menu: { b: 'Escape', start: 'Escape', y: 'Tab' },

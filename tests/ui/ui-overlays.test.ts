@@ -2003,6 +2003,9 @@ describe('UI Overlays (Task 10)', () => {
       hud.update(engine, 'fps', false, true);
       const fpsReticle = parent.find((el) => el.classList.contains('fps-reticle'))!;
       expect(fpsReticle.style.display).toBe('flex');
+      engine.selectedWeapon = 'sniper';
+      hud.update(engine, 'fps', false, true, 63.2, 'flat', null, false, 4);
+      expect(parent.find((el) => el.classList.contains('fps-range-readout'))!.textContent).toBe('RNG 63m · Zoom 4.0×');
       hud.update(engine, 'tabletop', false, false);
       expect(fpsReticle.style.display).toBe('none');
 

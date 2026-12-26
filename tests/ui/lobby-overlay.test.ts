@@ -804,6 +804,35 @@ describe('LobbyOverlay', () => {
       expect(patch).toEqual({ victorySound: 'drumroll' });
     });
 
+    it('a skin pick sends the roster with its skins, and they follow the balls', () => {
+      const skinProgress = () => ({ played: 1, won: 1, damage: 0, wonWith: ['poland'] });
+      const { parent, cbs } = setup(
+        room([slot(0, { nations: ['poland', 'usa', 'uk'], ballNames: [] }), slot(1)]),
+        'p1',
+        { skinProgress },
+      );
+      parent.find((el) => el.classList.contains('roster-names-toggle'))!.click();
+      const select = byAria(parent, 'Skin for T0 ball 3');
+      select.value = 'camo';
+      select.dispatch('change');
+      expect(cbs.onUpdateTeamRoster).toHaveBeenLastCalledWith({
+        nations: ['poland', 'usa', 'uk'],
+        ballNames: ['', '', ''],
+        ballSkins: ['classic', 'classic', 'camo'],
+        seq: 1,
+      });
+      const chips = parent.find((el) => el.dataset.teamIndex === '0')!.findAll((el) => el.classList.contains('roster-chip'));
+      chips[0].click();
+      expect(vi.mocked(cbs.onUpdateTeamRoster).mock.lastCall![0]).toMatchObject({
+        nations: ['usa', 'uk'],
+        ballSkins: ['classic', 'camo'],
+      });
+      const team = byAria(parent, 'Team skin for T0');
+      team.value = 'frost';
+      team.dispatch('change');
+      expect(vi.mocked(cbs.onUpdateTeamRoster).mock.lastCall![0]).toMatchObject({ ballSkins: ['frost', 'frost'] });
+    });
+
     it('removing a chip sends nations and the aligned ball names', () => {
       const { parent, cbs } = setup(room([slot(0, { nations: ['poland', 'usa', 'uk'], ballNames: ['A', '', 'C'] }), slot(1)]));
       const chips = parent.find((el) => el.dataset.teamIndex === '0')!.findAll((el) => el.classList.contains('roster-chip'));

@@ -2,12 +2,14 @@ import { HpCountdown, pendingTint } from './hpCountdown';
 import { gunStepLabel } from '../sim/game/GunGame';
 import { flagImg, safeMiniFlagUrl } from './teamMedia';
 import { effectiveHp } from '../sim/game/Damage';
+import type { SkinId } from '../sim/game/Skins';
 import { ballNames } from '../sim/game/Roster';
 import { fullHp, type MatchView } from '../sim/game/Types';
 
 export interface BallRow {
   unitId: string;
   nationId: string;
+  skin?: SkinId;
   name: string;
   hp: number | null;
   /** What a full bar stands for. */
@@ -64,6 +66,7 @@ export function buildTeamPanelModel(
 
   return view.teams.map((team, t) => {
     const nations = view.config.teams[t]?.nations ?? [];
+    const skins = view.config.teams[t]?.ballSkins;
     const names = ballNames(nations, view.config.teams[t]?.ballNames);
     const returned =
       team.gunStep !== undefined &&
@@ -88,6 +91,7 @@ export function buildTeamPanelModel(
       return {
         unitId,
         nationId,
+        skin: skins?.[slot],
         name: names[slot],
         hp: known?.hp ?? null,
         // every ball in a match starts alike, so a hidden one borrows another's cap
@@ -323,7 +327,7 @@ export class TeamPanel {
         const ballRow = el('div', 'tp-ball');
         const flag = el('span', 'tp-flag');
         const img = el('img', '');
-        img.src = safeMiniFlagUrl(ball.nationId);
+        img.src = safeMiniFlagUrl(ball.nationId, ball.skin);
         img.alt = '';
         flag.appendChild(img);
         const bar = el('span', 'tp-bar');

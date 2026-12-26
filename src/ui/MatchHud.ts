@@ -1,3 +1,4 @@
+import type { SkinId } from '../sim/game/Skins';
 import { getMiniFlagDataUrl } from '../render/FlagCanvas';
 import { gunStepLabel } from '../sim/game/GunGame';
 import { PhraseMenu } from './PhraseMenu';
@@ -230,9 +231,9 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-function safeMiniFlagUrl(nationId: string): string {
+function safeMiniFlagUrl(nationId: string, skin?: SkinId): string {
   try {
-    return getMiniFlagDataUrl(nationId);
+    return getMiniFlagDataUrl(nationId, skin);
   } catch {
     return '';
   }
@@ -279,7 +280,7 @@ export class MatchHud {
   // Top-left active unit card
   private unitCardEl!: HTMLDivElement;
   private unitFlagImg!: HTMLImageElement;
-  private unitFlagNationId = '';
+  private unitFlagKey = '|';
   private unitNameSpan!: HTMLSpanElement;
   private unitTeamSpan!: HTMLSpanElement;
   private unitHpSpan!: HTMLSpanElement;
@@ -1180,9 +1181,11 @@ export class MatchHud {
     this.unitCardEl.style.borderColor = teamColor;
 
     const flagNation = !isActiveHiddenByFog && activeUnit ? activeUnit.nationId : '';
-    if (flagNation !== this.unitFlagNationId) {
-      this.unitFlagNationId = flagNation;
-      const url = flagNation ? safeMiniFlagUrl(flagNation) : '';
+    const flagSkin = flagNation ? activeUnit?.skin : undefined;
+    const flagKey = `${flagNation}|${flagSkin ?? ''}`;
+    if (flagKey !== this.unitFlagKey) {
+      this.unitFlagKey = flagKey;
+      const url = flagNation ? safeMiniFlagUrl(flagNation, flagSkin) : '';
       this.unitFlagImg.src = url;
       this.unitFlagImg.style.visibility = url ? 'visible' : 'hidden';
       this.turnBannerFlag.src = url;

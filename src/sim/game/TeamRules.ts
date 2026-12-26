@@ -13,6 +13,7 @@ export function capTeamRoster(team: TeamConfig, teamCount: number): TeamConfig {
   const cap = teamSizeCap(teamCount);
   const capped: TeamConfig = { ...team, nations: team.nations.slice(0, cap) };
   if (team.ballNames) capped.ballNames = team.ballNames.slice(0, cap);
+  if (team.ballSkins) capped.ballSkins = team.ballSkins.slice(0, cap);
   return capped;
 }
 

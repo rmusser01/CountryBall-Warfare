@@ -1383,6 +1383,50 @@ describe('UI Overlays (Task 10)', () => {
       const add = (p: FakeElement) =>
         p.find((el) => el.tagName === 'BUTTON' && el.textContent.includes('+ Add Team'))!.click();
 
+      const played = { played: 1, won: 1, damage: 0, wonWith: ['poland'] };
+      const pick = (p: FakeElement, label: string, value: string) => {
+        const select = p.find((el) => el.attributes['aria-label'] === label)!;
+        select.value = value;
+        select.dispatch('change');
+      };
+      const openNames = (p: FakeElement) => p.find((el) => el.textContent === '\u270E Names & skins')!.click();
+
+      it('lists locked skins with how to unlock them', () => {
+        const { parent } = mk({ skinProgress: () => played });
+        openNames(parent);
+        const select = byLabel(parent, 'Skin for ')[0];
+        const option = (id: string) => select.findAll((el) => el.tagName === 'OPTION' && el.value === id)[0];
+        expect(option('camo').disabled).toBe(false);
+        expect(option('camo').textContent).toBe('Camo');
+        expect(option('tiger').disabled).toBe(true);
+        expect(option('tiger').textContent).toBe('Tiger (finish 10 matches)');
+        expect(option('golden').disabled).toBe(false); // ball 1 is Poland
+      });
+
+      it('dresses one ball, and keeps each skin with its ball when another leaves', () => {
+        const { parent, setup } = mk({ skinProgress: () => played });
+        openNames(parent);
+        const name = setup.getCurrentConfig().teams[0].name;
+        pick(parent, `Skin for ${name} ball 1`, 'golden');
+        pick(parent, `Skin for ${name} ball 3`, 'frost');
+        expect(setup.getCurrentConfig().teams[0].ballSkins).toEqual(['golden', 'classic', 'frost']);
+        parent.findAll((el) => el.classList.contains('roster-chip'))[1].click();
+        expect(setup.getCurrentConfig().teams[0].ballSkins).toEqual(['golden', 'frost']);
+      });
+
+      it('dresses the whole team at once, leaving out balls that have not unlocked the skin', () => {
+        const { parent, setup } = mk({ skinProgress: () => played });
+        const { name, nations } = setup.getCurrentConfig().teams[0];
+        pick(parent, `Team skin for ${name}`, 'camo');
+        expect(setup.getCurrentConfig().teams[0].ballSkins).toEqual(nations.map(() => 'camo'));
+        pick(parent, `Team skin for ${name}`, 'golden'); // won with Poland only
+        expect(setup.getCurrentConfig().teams[0].ballSkins).toEqual(
+          nations.map((n) => (n === 'poland' ? 'golden' : 'camo')),
+        );
+        pick(parent, `Team skin for ${name}`, 'classic');
+        expect(setup.getCurrentConfig().teams[0]).not.toHaveProperty('ballSkins');
+      });
+
       it('grows a 2-team roster to 8 and ignores a 9th pick', () => {
         const { parent, setup } = mk();
         grow(parent, 0, 6);
@@ -1408,7 +1452,7 @@ describe('UI Overlays (Task 10)', () => {
 
       it('removing a middle ball keeps the other names in place', () => {
         const { parent, setup } = mk();
-        parent.find((el) => el.textContent === '\u270E Names')!.click();
+        parent.find((el) => el.textContent === '\u270E Names & skins')!.click();
         const inputs = () => byLabel(parent, 'Name for ');
         inputs()[0].value = 'A';
         inputs()[0].dispatch('input');
@@ -1424,7 +1468,7 @@ describe('UI Overlays (Task 10)', () => {
         const { parent } = mk();
         // team 0 default: poland, uk, usa, israel -> add a 2nd Poland
         grow(parent, 0, 1);
-        parent.find((el) => el.textContent === '\u270E Names')!.click();
+        parent.find((el) => el.textContent === '\u270E Names & skins')!.click();
         const inputs = () => byLabel(parent, 'Name for ');
         const before = inputs()[0];
         expect(inputs()[4].placeholder).toBe('Poland 2');
@@ -1473,7 +1517,7 @@ describe('UI Overlays (Task 10)', () => {
         const n = setup.getCurrentConfig().teams[0].name;
         expect(byLabel(parent, `Preview victory sound for ${n}`)).toHaveLength(1);
         expect(byLabel(parent, `Preview loser sound for ${n}`)).toHaveLength(1);
-        parent.find((el) => el.textContent === '\u270E Names')!.click();
+        parent.find((el) => el.textContent === '\u270E Names & skins')!.click();
         expect(byLabel(parent, `Name for ${n} ball 1`)).toHaveLength(1);
       });
 
@@ -1633,7 +1677,7 @@ describe('UI Overlays (Task 10)', () => {
         const callsBeforeUnrelated = onPreviewChange.mock.calls.length;
 
         // Unrelated team edits (ball name, grave style, opening Names drawer) MUST NOT trigger preview rebuild
-        parent.find((el) => el.textContent === '\u270E Names')!.click();
+        parent.find((el) => el.textContent === '\u270E Names & skins')!.click();
         const ballInput = parent.find(
           (el) => (el.attributes['aria-label'] ?? '').startsWith('Name for '),
         )!;
@@ -2225,6 +2269,13 @@ describe('UI Overlays (Task 10)', () => {
       expect(
         parent.find((el) => el.classList.contains('victory-team-flag'))!.src.endsWith(`/api/library/assets/${flagId}`),
       ).toBe(true);
+
+      // Newly unlocked skins are named, and only when there are any
+      expect(parent.find((el) => el.classList.contains('skin-unlocks'))).toBeUndefined();
+      overlay.showMatchOver(engine, { unlocked: ['Camo', 'Golden Poland'] });
+      expect(parent.find((el) => el.classList.contains('skin-unlocks'))!.textContent).toBe(
+        'New skins unlocked: Camo, Golden Poland',
+      );
 
       // Match over draw state
       engine.winnerTeamIndex = null;

@@ -5,6 +5,7 @@ import { PHRASES } from './Phrases';
 import { GAS_CLOUD_TURN_ENDS } from '../sim/game/HazardSystem';
 import { CUSTOM_NATION_RE, MAX_BALL_NAME_LEN, ROSTER } from '../sim/game/Roster';
 import { MAX_BALLS_PER_TEAM } from '../sim/game/TeamRules';
+import { cleanSkins, isSkinId, type SkinId } from '../sim/game/Skins';
 import {
   COUNTRY_MAP_IDS,
   GRAVE_STYLES,
@@ -158,6 +159,8 @@ export interface RoomTeamSlotState {
   color: string;
   nations: string[];
   ballNames: string[];
+  /** Parallel to `nations`; absent = all classic. */
+  ballSkins?: SkinId[];
   graveStyle: GraveStyle;
   victorySound: VictorySoundId;
   loserSound: LoserSoundId;
@@ -172,6 +175,7 @@ export interface TeamIdentityPatch {
   name: string;
   nations: string[];
   ballNames: string[];
+  ballSkins: SkinId[];
   graveStyle: GraveStyle;
   victorySound: VictorySoundId;
   loserSound: LoserSoundId;
@@ -1065,6 +1069,12 @@ export function parseClientMessage(
           sanitizeDisplayName(n, '', MAX_BALL_NAME_LEN),
         );
       }
+      if (obj.ballSkins !== undefined) {
+        if (!Array.isArray(obj.ballSkins) || obj.ballSkins.length > MAX_BALLS_PER_TEAM || !obj.ballSkins.every(isSkinId)) {
+          return { ok: false, error: 'Invalid ball skins' };
+        }
+        msg.ballSkins = obj.ballSkins;
+      }
       if (obj.graveStyle !== undefined) {
         if (!isGraveStyle(obj.graveStyle)) return { ok: false, error: 'Invalid grave style' };
         msg.graveStyle = obj.graveStyle;
@@ -1268,6 +1278,7 @@ function validateRoomStatePayload(obj: Record<string, unknown>): obj is Record<s
       return false;
     }
     slot.rosterSeq ??= 0;
+    if (slot.ballSkins !== undefined) slot.ballSkins = cleanSkins(slot.ballSkins);
     // Older servers send no media; unchecked values are dropped.
     slot.media = cleanMedia(slot.media);
     slot.customNations = cleanCustomNations(slot.customNations, slot.nations as string[]);
@@ -1364,6 +1375,7 @@ function validateMatchConfig(raw: unknown): raw is MatchConfig {
       !isCpuDifficulty(team.cpuDifficulty) ||
       !isStringArray(team.nations) ||
       (team.ballNames !== undefined && !isStringArray(team.ballNames)) ||
+      (team.ballSkins !== undefined && !(Array.isArray(team.ballSkins) && team.ballSkins.every(isSkinId))) ||
       (team.graveStyle !== undefined && !isGraveStyle(team.graveStyle)) ||
       (team.victorySound !== undefined && !isVictorySound(team.victorySound)) ||
       (team.loserSound !== undefined && !isLoserSound(team.loserSound))

@@ -61,3 +61,15 @@ describe('saved preferences', () => {
     expect(loadSetup(storage)).toMatchObject({ config: {}, teams: [] });
   });
 });
+
+describe('saved skins', () => {
+  it('come back with the team', () => {
+    const storage = memory();
+    const teams = [
+      { ...team(TEAM_COLORS[0], ['poland', 'usa']), ballSkins: ['classic' as const, 'camo' as const] },
+      team(TEAM_COLORS[1], ['uk']),
+    ];
+    saveSetup({ config: {}, customMapId: null, teams, customNations: {} }, storage);
+    expect(loadSetup(storage)!.teams.map((t) => t.ballSkins)).toEqual([['classic', 'camo'], undefined]);
+  });
+});

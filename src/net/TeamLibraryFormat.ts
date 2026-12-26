@@ -1,3 +1,4 @@
+import { cleanSkins, type SkinId } from '../sim/game/Skins';
 /** Shared (server + client) saved-team format and media ids. Pure: no DOM types. */
 import { CUSTOM_NATION_RE, MAX_BALL_NAME_LEN, ROSTER } from '../sim/game/Roster';
 import { MAX_BALLS_PER_TEAM } from '../sim/game/TeamRules';
@@ -27,6 +28,7 @@ export interface SavedTeam {
   name: string;
   nations: string[];
   ballNames: string[];
+  ballSkins?: SkinId[];
   graveStyle: GraveStyle;
   victorySound: VictorySoundId;
   loserSound: LoserSoundId;
@@ -76,6 +78,7 @@ export function parseSavedTeam(
   }
   const names = Array.isArray(o.ballNames) ? o.ballNames : [];
   if (!names.every((n) => typeof n === 'string')) return { ok: false, error: 'Invalid ball names' };
+  const skins = cleanSkins(o.ballSkins, nations.length);
   if (!(GRAVE_STYLES as readonly unknown[]).includes(o.graveStyle)) return { ok: false, error: 'Invalid grave style' };
   if (!(VICTORY_SOUNDS as readonly unknown[]).includes(o.victorySound)) return { ok: false, error: 'Invalid victory sound' };
   if (!(LOSER_SOUNDS as readonly unknown[]).includes(o.loserSound)) return { ok: false, error: 'Invalid loser sound' };
@@ -87,6 +90,7 @@ export function parseSavedTeam(
       ballNames: (names as string[])
         .slice(0, nations.length)
         .map((n) => sanitizeDisplayName(n, '', MAX_BALL_NAME_LEN)),
+      ...(skins.length > 0 && { ballSkins: skins }),
       graveStyle: o.graveStyle as GraveStyle,
       victorySound: o.victorySound as VictorySoundId,
       loserSound: o.loserSound as LoserSoundId,

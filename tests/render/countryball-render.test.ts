@@ -18,6 +18,7 @@ import {
   createSmoothOutlineMesh,
 } from '../../src/render/CountryballMesh';
 import { NameplateSprite } from '../../src/render/NameplateSprite';
+import { SKIN_IDS } from '../../src/sim/game/Skins';
 
 interface RecordedCanvasOp {
   op: string;
@@ -845,5 +846,61 @@ describe('CountryballMesh backflip', () => {
     expect(body.position.y).toBeCloseTo(-R, 5);
     expect(body.position.z).toBe(0);
     mesh.dispose();
+  });
+});
+
+describe('ball skins', () => {
+  const opsOf = (tex: THREE.Texture) => (tex.image as unknown as MockCanvasElement).ops;
+  const skinned = SKIN_IDS.filter((s) => s !== 'classic');
+
+  it('paints each skin over the flag, on its own cached texture', () => {
+    const classic = getSphereFlagTexture('france');
+    const plain = opsOf(classic).length;
+    const painted = new Set<string>();
+    for (const skin of skinned) {
+      const tex = getSphereFlagTexture('france', skin);
+      expect(tex).not.toBe(classic);
+      expect(getSphereFlagTexture('france', skin)).toBe(tex);
+      expect(opsOf(tex).length).toBeGreaterThan(plain);
+      painted.add(JSON.stringify(opsOf(tex).slice(plain)));
+    }
+    expect(painted.size).toBe(skinned.length);
+    expect(opsOf(classic)).toHaveLength(plain);
+    expect(getSphereFlagTexture('france', 'classic')).toBe(classic);
+  });
+
+  it('dresses sphere, box and flat balls', () => {
+    const bodyMaps = (nation: string, skin?: 'tiger') => {
+      const mesh = new CountryballMesh(nation, '#fff', 1, skin);
+      const body = mesh.root.getObjectByName('countryball-body') as THREE.Mesh;
+      const mats = (Array.isArray(body.material) ? body.material : [body.material]) as THREE.MeshToonMaterial[];
+      return mats.map((m) => m.map).filter((m) => m !== null); // Nepal's edge has no picture
+    };
+    expect(bodyMaps('france', 'tiger')).toEqual([getSphereFlagTexture('france', 'tiger')]);
+    for (const nation of ['israel', 'kazakhstan', 'reichtangle', 'nepal']) {
+      const plain = bodyMaps(nation);
+      bodyMaps(nation, 'tiger').forEach((map, i) => expect(map).not.toBe(plain[i]));
+    }
+  });
+
+  it('shows the skin on the little flag too', () => {
+    expect(getMiniFlagDataUrl('france', 'frost')).not.toBe(getMiniFlagDataUrl('france'));
+  });
+
+  it('paints over an uploaded flag once it loads', () => {
+    const images: Array<{ onload?: () => void }> = [];
+    vi.stubGlobal('Image', function (this: object) {
+      images.push(this);
+    });
+    try {
+      registerCustomNations({ c_skin: { name: 'Skinland', flag: 'c'.repeat(64) + '.png', accessory: 'none', quips: {} } });
+      const ops = opsOf(getSphereFlagTexture('c_skin', 'camo'));
+      images[0].onload!();
+      const at = ops.findIndex((o) => o.op === 'drawImage');
+      expect(ops.slice(at + 1).some((o) => o.op === 'arc')).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      clearCustomNations();
+    }
   });
 });

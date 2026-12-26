@@ -118,6 +118,7 @@ import {
 } from './ui/FortTargeting';
 import { formatMapSummary } from './ui/MapSelectorControl';
 import { practiceConfig } from './sim/game/Practice';
+import { playedTeams, recordFinishedMatch } from './storage/SkinProgress';
 import { loadPracticeSeed, savePracticeSeed } from './storage/PracticeSeed';
 import { PracticePanel } from './ui/PracticePanel';
 import { MatchHud, SIEGE_TOAST_MS, type MatchHudNetStatus } from './ui/MatchHud';
@@ -231,6 +232,7 @@ function buildPlaytestFortTeams(
       cpuDifficulty: existing?.cpuDifficulty ?? 'normal',
       nations: existing?.nations?.length ? [...existing.nations] : [...fallback.nations],
       ...(existing?.ballNames ? { ballNames: [...existing.ballNames] } : {}),
+      ...(existing?.ballSkins ? { ballSkins: [...existing.ballSkins] } : {}),
       graveStyle: existing?.graveStyle ?? 'headstone',
       victorySound: existing?.victorySound ?? 'fanfare',
       loserSound: existing?.loserSound ?? 'trombone',
@@ -499,6 +501,7 @@ function bootstrap(): void {
   let wasCpuThinking = false;
   let paused = false;
   let matchOverShown = false;
+  let newSkins: string[] = []; // unlocked by the match on the end screen
 
   let netBannerText: string | null = null;
   let netBannerWarn = false;
@@ -1278,7 +1281,7 @@ function bootstrap(): void {
       let visual = unitVisuals.get(unit.id);
       if (!visual) {
         const teamColor = view.teams[unit.teamIndex]?.color ?? '#ffffff';
-        const mesh = new CountryballMesh(unit.nationId, teamColor, BALL_SCALE);
+        const mesh = new CountryballMesh(unit.nationId, teamColor, BALL_SCALE, unit.skin);
         const nameplate = new NameplateSprite(unit.name, unit.hp, teamColor, fullHp(unit));
         unitGroup.add(mesh.root);
         unitGroup.add(nameplate.sprite);
@@ -2932,6 +2935,7 @@ function bootstrap(): void {
           endOverlay.showMatchOver(session.view, {
             isOnline: true,
             isHost: isLocalHost(),
+            unlocked: newSkins,
           });
         }
         return;
@@ -5588,9 +5592,21 @@ function bootstrap(): void {
         matchOverShown = true;
         sound.updateChargeHum(false, 0);
         const isOnline = activeSession.mode === 'online';
+        // A map playtest is for trying the map, so it earns nothing.
+        newSkins = returnToEditorAfterMatch
+          ? []
+          : recordFinishedMatch(
+              view,
+              playedTeams(view.config, isOnline ? (onlineRemoteView?.localTeamIndex ?? -1) : null),
+              // A reload or rejoin shows an online end screen again; the key counts it once.
+              isOnline
+                ? { key: `${networkClient.getRoomCode()}|${view.winnerTeamIndex}|${view.stats.totalDamageByTeam.join(',')}` }
+                : {},
+            );
         endOverlay.showMatchOver(view, {
           isOnline,
           isHost: isOnline ? isLocalHost() : false,
+          unlocked: newSkins,
         });
       }
     } else if (appMode === 'editor' && editorSession !== null) {

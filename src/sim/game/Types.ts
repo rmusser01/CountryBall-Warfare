@@ -1,3 +1,4 @@
+import type { SkinId } from './Skins';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
 import type { AmmoRules } from './Rules';
 import type { FogOfWar } from './FogOfWar';
@@ -567,6 +568,8 @@ export interface UnitState {
   id: string;
   teamIndex: number;
   nationId: string;
+  /** Absent for the plain flag. */
+  skin?: SkinId;
   name: string;
   hp: number;
   /** Hits this turn that come off `hp` when it settles; see game/Damage.ts. */
@@ -701,6 +704,8 @@ export interface TeamConfig {
   nations: string[];
   /** Parallel to `nations`; '' or missing = the country's default name. */
   ballNames?: string[];
+  /** Parallel to `nations`; 'classic' or missing = the plain flag. */
+  ballSkins?: SkinId[];
   graveStyle?: GraveStyle;
   victorySound?: VictorySoundId;
   loserSound?: LoserSoundId;

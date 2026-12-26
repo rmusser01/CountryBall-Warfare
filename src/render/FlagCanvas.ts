@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { getCustomFlag, getNationDef, isCustomNationId } from '../sim/game/Roster';
 import { assetUrl } from '../net/TeamLibraryFormat';
+import type { SkinId } from '../sim/game/Skins';
+import { paintSkin } from './SkinArt';
 
 const SPHERE_W = 512;
 const SPHERE_H = 256;
@@ -1186,8 +1188,9 @@ function drawFlagArt(
 }
 
 /** Cache key: custom ids include their flag asset so a changed flag redraws. */
-function cacheKey(nationId: string): string {
-  return isCustomNationId(nationId) ? `${nationId}|${getCustomFlag(nationId) ?? ''}` : nationId;
+function cacheKey(nationId: string, skin: SkinId = 'classic'): string {
+  const flag = isCustomNationId(nationId) ? `${nationId}|${getCustomFlag(nationId) ?? ''}` : nationId;
+  return skin === 'classic' ? flag : `${flag}#${skin}`;
 }
 
 /**
@@ -1201,13 +1204,16 @@ function drawCustomFlag(
   h: number,
   mode: 'sphere' | 'flat',
   tex: () => THREE.CanvasTexture,
+  skin: SkinId,
 ): void {
   drawFlagArt(ctx, nationId, w, h, mode);
+  paintSkin(ctx, w, h, skin);
   const flag = getCustomFlag(nationId);
   if (!flag || typeof Image === 'undefined') return;
   const img = new Image();
   img.onload = () => {
     ctx.drawImage(img, 0, 0, w, h);
+    paintSkin(ctx, w, h, skin);
     tex().needsUpdate = true;
   };
   img.src = assetUrl(flag);
@@ -1216,9 +1222,9 @@ function drawCustomFlag(
 /**
  * Globally cached 512×256 equatorial-safe MS-Paint CanvasTexture for spherical countryballs.
  */
-export function getSphereFlagTexture(nationId: string): THREE.CanvasTexture {
+export function getSphereFlagTexture(nationId: string, skin: SkinId = 'classic'): THREE.CanvasTexture {
   getNationDef(nationId);
-  const key = cacheKey(nationId);
+  const key = cacheKey(nationId, skin);
   const cached = sphereTextureCache.get(key);
   if (cached) {
     return cached;
@@ -1226,7 +1232,7 @@ export function getSphereFlagTexture(nationId: string): THREE.CanvasTexture {
 
   const { canvas, ctx } = createCanvas(SPHERE_W, SPHERE_H);
   const tex = createFlagTexture(canvas);
-  drawCustomFlag(ctx, nationId, SPHERE_W, SPHERE_H, 'sphere', () => tex);
+  drawCustomFlag(ctx, nationId, SPHERE_W, SPHERE_H, 'sphere', () => tex, skin);
   tex.needsUpdate = true;
   sphereTextureCache.set(key, tex);
   return tex;
@@ -1235,9 +1241,9 @@ export function getSphereFlagTexture(nationId: string): THREE.CanvasTexture {
 /**
  * Globally cached flat front/back CanvasTexture (512×512) for flat/extruded shapes like Nepal.
  */
-export function getFlatFlagTexture(nationId: string): THREE.CanvasTexture {
+export function getFlatFlagTexture(nationId: string, skin: SkinId = 'classic'): THREE.CanvasTexture {
   getNationDef(nationId);
-  const key = cacheKey(nationId);
+  const key = cacheKey(nationId, skin);
   const cached = flatTextureCache.get(key);
   if (cached) {
     return cached;
@@ -1246,7 +1252,7 @@ export function getFlatFlagTexture(nationId: string): THREE.CanvasTexture {
   const size = 512;
   const { canvas, ctx } = createCanvas(size, size);
   const tex = createFlagTexture(canvas);
-  drawCustomFlag(ctx, nationId, size, size, 'flat', () => tex);
+  drawCustomFlag(ctx, nationId, size, size, 'flat', () => tex, skin);
   tex.needsUpdate = true;
   flatTextureCache.set(key, tex);
   return tex;
@@ -1280,13 +1286,14 @@ export function getFlagPalette(nationId: string, max = 3): string[] {
     .map(([hex]) => hex);
 }
 
-function makeSolidFaceTexture(color: string, key: string): THREE.CanvasTexture {
+function makeSolidFaceTexture(color: string, key: string, skin: SkinId): THREE.CanvasTexture {
   const { canvas, ctx } = createCanvas(64, 64);
   const rng = createRng(`solid:${key}`);
   ctx.fillStyle = color;
   ctx.fillRect(0, 0, 64, 64);
   // Subtle hand-painted border warmth
   drawWobblyRect(ctx, 1, 1, 62, 62, color, rng, 0.5);
+  paintSkin(ctx, 64, 64, skin);
   return createFlagTexture(canvas);
 }
 
@@ -1294,9 +1301,10 @@ function makeSolidFaceTexture(color: string, key: string): THREE.CanvasTexture {
  * Globally cached 6-face MeshToonMaterial[] ([+X, -X, +Y, -Y, +Z, -Z]) for box-based canon shapes
  * (Israel cube, Kazakhstan brick, Reichtangle tall slab).
  */
-export function getBoxFlagMaterials(nationId: string): THREE.MeshToonMaterial[] {
+export function getBoxFlagMaterials(nationId: string, skin: SkinId = 'classic'): THREE.MeshToonMaterial[] {
   getNationDef(nationId);
-  const cached = boxMaterialsCache.get(nationId);
+  const key = cacheKey(nationId, skin);
+  const cached = boxMaterialsCache.get(key);
   if (cached) {
     return cached;
   }
@@ -1310,8 +1318,9 @@ export function getBoxFlagMaterials(nationId: string): THREE.MeshToonMaterial[] 
   if (nationId === 'israel') {
     const { canvas: sideCanvas, ctx: sideCtx } = createCanvas(256, 256);
     drawFlagArt(sideCtx, 'israel', 256, 256, 'flat');
+    paintSkin(sideCtx, 256, 256, skin);
     const sideTex = createFlagTexture(sideCanvas);
-    const capTex = makeSolidFaceTexture('#f8f8f8', 'israel-cap');
+    const capTex = makeSolidFaceTexture('#f8f8f8', 'israel-cap', skin);
 
     // BoxGeometry material group order: [+X, -X, +Y, -Y, +Z, -Z]
     materials = [
@@ -1325,6 +1334,7 @@ export function getBoxFlagMaterials(nationId: string): THREE.MeshToonMaterial[] 
   } else if (nationId === 'kazakhstan') {
     const { canvas: frontCanvas, ctx: frontCtx } = createCanvas(512, 256);
     drawFlagArt(frontCtx, 'kazakhstan', 512, 256, 'flat');
+    paintSkin(frontCtx, 512, 256, skin);
     const frontTex = createFlagTexture(frontCanvas);
 
     // Side faces carry sky-blue field with golden ornament strip
@@ -1332,9 +1342,10 @@ export function getBoxFlagMaterials(nationId: string): THREE.MeshToonMaterial[] 
     sideCtx.fillStyle = '#00afca';
     sideCtx.fillRect(0, 0, 256, 256);
     drawKazakhOrnament(sideCtx, 96, 16, 64, 224, '#fec50c');
+    paintSkin(sideCtx, 256, 256, skin);
     const sideTex = createFlagTexture(sideCanvas);
 
-    const capTex = makeSolidFaceTexture('#00afca', 'kazakhstan-cap');
+    const capTex = makeSolidFaceTexture('#00afca', 'kazakhstan-cap', skin);
 
     materials = [
       toToon(sideTex),
@@ -1347,10 +1358,11 @@ export function getBoxFlagMaterials(nationId: string): THREE.MeshToonMaterial[] 
   } else if (nationId === 'reichtangle') {
     const { canvas: wallCanvas, ctx: wallCtx } = createCanvas(256, 512);
     drawFlagArt(wallCtx, 'reichtangle', 256, 512, 'flat');
+    paintSkin(wallCtx, 256, 512, skin);
     const wallTex = createFlagTexture(wallCanvas);
 
-    const topTex = makeSolidFaceTexture('#141414', 'reichtangle-top');
-    const bottomTex = makeSolidFaceTexture('#cc0000', 'reichtangle-bottom');
+    const topTex = makeSolidFaceTexture('#141414', 'reichtangle-top', skin);
+    const bottomTex = makeSolidFaceTexture('#cc0000', 'reichtangle-bottom', skin);
 
     materials = [
       toToon(wallTex),
@@ -1361,7 +1373,7 @@ export function getBoxFlagMaterials(nationId: string): THREE.MeshToonMaterial[] 
       toToon(wallTex),
     ];
   } else {
-    const flatTex = getFlatFlagTexture(nationId);
+    const flatTex = getFlatFlagTexture(nationId, skin);
     materials = [
       toToon(flatTex),
       toToon(flatTex),
@@ -1372,25 +1384,27 @@ export function getBoxFlagMaterials(nationId: string): THREE.MeshToonMaterial[] 
     ];
   }
 
-  boxMaterialsCache.set(nationId, materials);
+  boxMaterialsCache.set(key, materials);
   return materials;
 }
 
 /**
  * Globally cached 64×42 PNG data URL for Setup UI nation badges.
  */
-export function getMiniFlagDataUrl(nationId: string): string {
+export function getMiniFlagDataUrl(nationId: string, skin: SkinId = 'classic'): string {
   getNationDef(nationId);
   const flag = getCustomFlag(nationId);
-  if (flag) return assetUrl(flag);
-  const cached = miniDataUrlCache.get(nationId);
+  if (flag) return assetUrl(flag); // an uploaded picture is shown as it is
+  const key = cacheKey(nationId, skin);
+  const cached = miniDataUrlCache.get(key);
   if (cached) {
     return cached;
   }
 
   const { canvas, ctx } = createCanvas(MINI_W, MINI_H);
   drawFlagArt(ctx, nationId, MINI_W, MINI_H, 'mini');
+  paintSkin(ctx, MINI_W, MINI_H, skin);
   const url = canvas.toDataURL('image/png');
-  miniDataUrlCache.set(nationId, url);
+  miniDataUrlCache.set(key, url);
   return url;
 }

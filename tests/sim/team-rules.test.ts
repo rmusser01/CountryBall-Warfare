@@ -43,6 +43,18 @@ describe('team size cap', () => {
     expect(teamSizeCap(4)).toBe(6);
   });
 
+  it('capTeamRoster slices skins with the nations', () => {
+    const big = { ...team(Array(8).fill('poland')), ballSkins: Array<'camo'>(8).fill('camo') };
+    expect(capTeamRoster(big, 4).ballSkins).toHaveLength(6);
+    expect(big.ballSkins).toHaveLength(8);
+  });
+
+  it('a unit wears its own ball’s skin, and a classic one carries none', () => {
+    const units = engineWith({ ballSkins: ['classic', 'tiger'] }).units.filter((u) => u.teamIndex === 0);
+    expect(units.find((u) => u.nationId === 'usa')!.skin).toBe('tiger');
+    expect(units.find((u) => u.nationId === 'poland')).not.toHaveProperty('skin');
+  });
+
   it('capTeamRoster slices nations and names without mutating', () => {
     const big = team(Array(8).fill('poland'), ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']);
     const out = capTeamRoster(big, 4);

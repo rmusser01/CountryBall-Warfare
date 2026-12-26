@@ -666,4 +666,23 @@ describe('EditorRenderer saved-object preview and mirror guide', () => {
     expect(guide.visible).toBe(false);
     renderer.dispose();
   });
+
+  it('lays the centre line over the ground and the water, and follows an edit', () => {
+    const renderer = new EditorRenderer();
+    const line = renderer.group.getObjectByName('editor-centre-line') as THREE.Mesh;
+    expect(line.visible).toBe(false);
+    const grid = new VoxelGrid(16, 32, 16);
+    for (let z = 0; z < 8; z++) grid.set(8, 10, z, VoxelMaterial.GRASS);
+    renderer.updateCentreLine(grid, 7);
+    const heightAt = (z: number): number => line.geometry.getAttribute('position').getY(z * 4);
+    expect(line.visible).toBe(true);
+    expect(line.geometry.getAttribute('position').getX(0)).toBeCloseTo(7.7);
+    expect([heightAt(2), heightAt(12)]).toEqual([expect.closeTo(11.06), expect.closeTo(7.3)]);
+    grid.set(7, 20, 2, VoxelMaterial.BRICK);
+    renderer.updateCentreLine(grid, 7);
+    expect(heightAt(2)).toBeCloseTo(21.06);
+    renderer.updateCentreLine(null);
+    expect(line.visible).toBe(false);
+    renderer.dispose();
+  });
 });

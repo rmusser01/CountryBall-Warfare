@@ -80,6 +80,8 @@ function makeCallbacks(overrides: Partial<EditorOverlayCallbacks> = {}): EditorO
     onToggleTunnelMode: vi.fn(),
     onSelectSpawnTeam: vi.fn(),
     onToggleXray: vi.fn(),
+    onToggleCentreLine: vi.fn(),
+    onSquareUp: vi.fn(),
     onSelectMapSize: vi.fn(),
     onSelectBiome: vi.fn(),
     onWaterPreview: vi.fn(),
@@ -308,6 +310,11 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     expect(xrayBtn.classList.contains('active')).toBe(true);
     xrayBtn.click();
     expect(cbs.onToggleXray).toHaveBeenCalledTimes(1);
+
+    findAll(root, (e) => e.className.includes('editor-centre-line-btn'))[0].click();
+    expect(cbs.onToggleCentreLine).toHaveBeenCalledTimes(1);
+    findAll(root, (e) => e.className.includes('editor-square-up-btn'))[0].click();
+    expect(cbs.onSquareUp).toHaveBeenCalledTimes(1);
 
     // Collapsible right panel toggle
     const rightPanel = findAll(root, (e) => e.className.includes('editor-right-panel'))[0];

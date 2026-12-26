@@ -1434,16 +1434,43 @@ describe('HybridCamera', () => {
       return { cam, three, grid: createFlatGrid(14) };
     };
 
-    it('followGround eases target.y toward the ground, or water outside the land', () => {
+    it('followGround eases target.y toward the ground, or water outside the land, as the view travels', () => {
       const { cam, grid } = setup();
       cam.recenter({ x: 64, y: 40, z: 64 });
       cam.followGround(grid, 6, 1 / 60);
+      const travel = (frames: number): void => {
+        for (let i = 0; i < frames; i++) {
+          cam.panByInput(1, 0, 1 / 60);
+          cam.followGround(grid, 6, 1 / 60);
+        }
+      };
+      travel(1);
       expect(Math.abs(cam.getTarget().y - 40)).toBeLessThan(3);
+      travel(120);
+      expect(Math.abs(cam.getTarget().y - 15)).toBeLessThan(1);
+      travel(600); // 20 blocks out to sea
+      expect(Math.abs(cam.getTarget().y - 6)).toBeLessThan(1);
+    });
+
+    it('followGround leaves a view that stays put alone when something is built under it', () => {
+      const { cam, grid } = setup();
+      cam.recenter({ x: 64, y: 15, z: 64 });
+      cam.followGround(grid, 6, 1 / 60);
+      for (let y = 15; y < 35; y++) grid.set(64, y, 64, VoxelMaterial.BRICK);
       for (let i = 0; i < 120; i++) cam.followGround(grid, 6, 1 / 60);
-      expect(cam.getTarget().y).toBeCloseTo(15, 0);
-      cam.recenter({ x: 5, y: 40, z: 5 });
-      for (let i = 0; i < 300; i++) cam.followGround(grid, 6, 1 / 60);
-      expect(cam.getTarget().y).toBeCloseTo(6, 1);
+      expect(cam.getTarget().y).toBe(15);
+    });
+
+    it('squareUp goes to the nearest side, then a quarter turn at a time', () => {
+      const { cam } = setup();
+      const view = cam.getOrbitView();
+      cam.setOrbitView({ ...view, yaw: 1.3 });
+      const yaws = [0, 1, 2, 3].map(() => {
+        cam.squareUp();
+        return cam.getOrbitView().yaw / (Math.PI / 2);
+      });
+      expect(yaws.map((q) => ((Math.round(q) % 4) + 4) % 4)).toEqual([1, 2, 3, 0]);
+      for (const q of yaws) expect(q).toBeCloseTo(Math.round(q), 6);
     });
 
     it('zoomToward keeps the focus fixed on screen, clamps, and ignores a null focus pivot move', () => {

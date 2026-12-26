@@ -277,6 +277,12 @@ export class MapChoice { selectedId: string | null; active: CustomMapChoice | nu
 - [ ] **Step 1: `SetupPreview`,** full check, smoke, commit `refactor(app): setup preview`
 - [ ] **Step 2: `EditorAim`.** Add `tests/app/editor-aim.test.ts`: on a flat grid, a hit on a block's top face gives that block to break and the one above to place; a hit on the water plane gives nothing to break. Commit `refactor(app): editor aiming`
 - [ ] **Step 3: `EditorMode` and `EditorFrame`.** Losing the pointer lock mid-stroke calls `commitActiveEditorStroke`. Full check, smoke, commit `refactor(app): editor mode`
+- [ ] **Step 4: Cut `EditorMode.ts`** (1,488 lines) into three files, each about one thing:
+  - `EditorFiles.ts`, `createEditorFiles(app)`: maps in and out. Save, drafts (`saveEditorDraft`, `offerDraft`, `draftSaveFailed`), export, import, delete, both playtests, `buildPlaytestFortTeams`.
+  - `EditorCallbacks.ts`, `createEditorCallbacks(app): EditorOverlayCallbacks`: what the overlay's buttons do; file buttons call `EditorFiles`.
+  - `EditorMode.ts` keeps the state, enter and leave, undo and redo, and the pointer and key handlers. The other two change its state only through its functions.
+
+  Commit `refactor(app): editor files and panel callbacks`
 
 ### Task 9: Lobby, modes, listeners
 

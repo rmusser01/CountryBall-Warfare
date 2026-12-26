@@ -212,6 +212,52 @@ describe('retreat: rules', () => {
     expect(engine.retreatTimer).toBeCloseTo(expected, 1);
   });
 
+  it('skipping ends the window at once, and the next team is up', () => {
+    const engine = setup('sniper');
+    const team = engine.activeTeamIndex;
+    engine.step(FIRE, FIXED_DT);
+    step(engine, 1);
+    expect(engine.phase).toBe('RETREAT');
+    engine.skipTurn();
+    engine.step(IDLE, FIXED_DT);
+    expect(engine.phase).toBe('RESOLVING');
+    engine.skipTurn(); // a second press does nothing more
+    until(engine, () => engine.phase === 'ACTING');
+    expect(engine.activeTeamIndex).not.toBe(team);
+  });
+
+  it('skipping with a grenade still live: it goes off before the turn changes', () => {
+    const engine = setup('grenade');
+    engine.getActiveUnit()!.aimPitch = 0.8;
+    engine.fuseSeconds = 5;
+    step(engine, 0.5, FIRE);
+    until(engine, () => engine.phase === 'RETREAT');
+    expect(engine.projectiles.length).toBe(1);
+    engine.skipTurn();
+    engine.step(IDLE, FIXED_DT);
+    expect(engine.phase).toBe('RESOLVING');
+    expect(engine.projectiles.length).toBe(1);
+    until(engine, () => engine.phase !== 'RETREAT' && engine.phase !== 'RESOLVING');
+    expect(engine.phase).toBe('TURN_END');
+    expect(engine.projectiles.length).toBe(0);
+  });
+
+  it('skipping in mid-air: the ball lands first, and the fall still counts', () => {
+    const engine = setup('sniper');
+    const active = engine.getActiveUnit()!;
+    engine.step(FIRE, FIXED_DT);
+    active.pos.y = GROUND + 20;
+    active.fallStartY = active.pos.y;
+    active.grounded = false;
+    engine.skipTurn();
+    engine.step(IDLE, FIXED_DT);
+    expect(engine.phase).toBe('RESOLVING');
+    expect(active.grounded).toBe(false);
+    until(engine, () => engine.phase === 'TURN_END');
+    expect(active.grounded).toBe(true);
+    expect(effectiveHp(active)).toBeLessThan(100);
+  });
+
   it('own shot that hurts you gives no window', () => {
     const engine = setup('bazooka');
     const active = engine.getActiveUnit()!;

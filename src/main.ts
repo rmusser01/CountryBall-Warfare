@@ -585,7 +585,7 @@ function bootstrap(): void {
     return view !== null && view.isLocalPlayerControllingTurn();
   };
 
-  /** The HUD's Skip turn button, and the gamepad's held Back. */
+  /** The HUD's Skip turn / End turn button, and the gamepad's held Back. */
   const skipOwnTurn = (): void => {
     sound.unlock();
     if (!session || paused || endOverlay.isOpen() || !isHumanTurn()) return;
@@ -4899,9 +4899,10 @@ function bootstrap(): void {
       }
     }
     if (e.code === 'Backspace') {
-      // one stray press must not end a turn: the banner asks, a second press does it
-      if (e.repeat || (view.phase !== 'ACTING' && view.phase !== 'TURN_INTRO')) return;
-      if (skipAsked(`${view.turnCount}:${view.activeUnitId}`, performance.now())) session.skipTurn();
+      // one stray press must not end a turn: the banner asks, a second press does it.
+      // After the attack there is only the retreat left to give up, so one press will do.
+      if (e.repeat || (view.phase !== 'ACTING' && view.phase !== 'TURN_INTRO' && view.phase !== 'RETREAT')) return;
+      if (view.phase === 'RETREAT' || skipAsked(`${view.turnCount}:${view.activeUnitId}`, performance.now())) session.skipTurn();
       else matchHud.showSiegeToast('Press Backspace again to skip your turn', 'danger');
       return;
     }

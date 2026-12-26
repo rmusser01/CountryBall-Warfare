@@ -31,7 +31,8 @@ behave as they do today.
   seconds.
 
 - **Forts mode:** turrets always shoot after your retreat.
-- **No button** to end the window early.
+- **Ending it early** (since 2026-12-25; first there was no way to): one press of Backspace, or the
+  Skip turn button, which reads "End turn" during the window. A shot still in play finishes first.
 
 ## Approaches
 

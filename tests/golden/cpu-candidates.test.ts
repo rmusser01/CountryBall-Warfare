@@ -3,7 +3,7 @@
 // you changed gameplay on purpose, run `npx vitest run tests/golden -u` and commit the new hashes;
 // if you did not, your change altered the computer player.
 //
-// The numbers in the comments are the numbered sections of `buildCandidateQueue`.
+// The numbers in the comments are the numbered sections in the files of src/sim/ai/candidates/.
 //
 // Apple silicon only, like cpu-matches.test.ts: on GitHub's x64 machines one of these cases gets
 // another hash (the chips round some last digits differently). So GitHub skips this file: run it
@@ -841,6 +841,37 @@ describe.runIf(process.arch === 'arm64')('what the computer player considers', (
     expect(actions).toMatchSnapshot();
   });
 
+  // the fallback throw keeps off our own buildings
+  it('no shot but beside our own Keep', () => {
+    const p = siege(24);
+    const own = p.engine.forts!.buildings.find((b) => b.kind === 'keep' && b.teamIndex === p.active.teamIndex)!;
+    const b = own.bounds;
+    p.active.pos = { x: b.maxX + 12, y: b.maxY + 2, z: own.pos.z };
+    p.enemies[0].pos = { x: b.maxX + 0.5, y: b.minY + 2, z: own.pos.z };
+    for (const u of p.enemies.slice(1)) u.alive = false;
+    p.give({ bazooka: 1 });
+    p.look();
+    pin(p.think());
+  });
+
+  // the scout shot keeps off our own buildings, and tries the harder throws of an angle after one that would hurt
+  it.each([0, 4.8])('a scout shot by our own Keep, from %s radians round', (round) => {
+    const p = position({ cfg: { gameMode: 'forts', mapSize: 'medium', fortTemplate: 'twin_citadels', fogOfWar: true }, teams: 3, generated: true, ammo: { bazooka: 1 } });
+    const own = p.engine.forts!.buildings.find((b) => b.kind === 'keep' && b.teamIndex === p.active.teamIndex)!;
+    p.active.pos = { x: own.pos.x + Math.cos(round) * 8, y: own.bounds.maxY + 2, z: own.pos.z + Math.sin(round) * 8 };
+    p.look();
+    p.engine.radarScan = { origin: { ...p.active.pos }, pings: [{ bearing: round + Math.PI, distance: 6 }] } as never;
+    pin(p.think());
+  });
+
+  // 0: Permafrost counts the enemies there are, not only those in sight
+  it('outnumbered by enemies out of sight', () => {
+    const p = position({ cfg: { fogOfWar: true }, foes: [[100.5, 90.5], [104.5, 90.5], [100.5, 100.5]], ammo: { freeze: 1, bazooka: 1 } });
+    p.mates[0].alive = false;
+    p.look();
+    pin(p.think());
+  });
+
   // Keep this last, and run the whole file: it looks over what all the cases above put in a queue,
   // so picked out alone with -t it finds nothing.
   it('the cases above put every weapon the planner knows in a queue, at balls and at buildings', () => {
@@ -852,5 +883,8 @@ describe.runIf(process.arch === 'arm64')('what the computer player considers', (
       ...Object.entries(OTHERS).flatMap(([s, ids]) => ids.filter((id) => !has(id)).map((id) => `${s} ${id}`)),
     ];
     expect(missing, 'no case puts these in a queue (run the whole file, not this test alone)').toEqual([]);
+    const listed = new Set([AT_BALLS, AT_BUILDINGS, OTHERS].flatMap((list) => Object.values(list).flat()));
+    const unlisted = [...new Set(considered.map((c) => c.weaponId))].filter((id) => !listed.has(id));
+    expect(unlisted, 'add these to AT_BALLS, AT_BUILDINGS or OTHERS').toEqual([]);
   });
 });

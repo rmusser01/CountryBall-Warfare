@@ -196,6 +196,20 @@ exports[`what the computer player considers > a ruined Keep from all round, and 
 }
 `;
 
+exports[`what the computer player considers > a scout shot by our own Keep, from 0 radians round > thinking 1`] = `
+{
+  "candidates": 0,
+  "hash": "61e74b485ae2e91b4e551c6ae71c6cf9a8625078a86be792da010ac9aec61e32",
+}
+`;
+
+exports[`what the computer player considers > a scout shot by our own Keep, from 4.8 radians round > thinking 1`] = `
+{
+  "candidates": 0,
+  "hash": "0d4cd3f0a479d1b0b24847d40a1b1afb987d7bfd237c4a85cad24dee44eea9f2",
+}
+`;
+
 exports[`what the computer player considers > a side view map > thinking 1`] = `
 {
   "candidates": 160,
@@ -840,10 +854,24 @@ exports[`what the computer player considers > no enemy to aim at > skip 1`] = `
 }
 `;
 
+exports[`what the computer player considers > no shot but beside our own Keep > thinking 1`] = `
+{
+  "candidates": 49,
+  "hash": "469d2e99fadd1dfeb48b2b419ef6595253eff0a06d2fd0ef24739db65db4d4f8",
+}
+`;
+
 exports[`what the computer player considers > one enemy across open ground, a friend in the way > thinking 1`] = `
 {
   "candidates": 123,
   "hash": "cc7a076d68eba176ecb742728a349482c364931ca920cbe4ae605d5c562e3b23",
+}
+`;
+
+exports[`what the computer player considers > outnumbered by enemies out of sight > thinking 1`] = `
+{
+  "candidates": 1,
+  "hash": "d7a02e6dc29d2e78a90b99b2c5ea890425e4d7b6a2fac14c25d1b1103af8ebfb",
 }
 `;
 

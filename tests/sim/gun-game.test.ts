@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { LocalMatchSession } from '../../src/net/MatchSession';
-import { CpuPlanner } from '../../src/sim/ai/CpuPlanner';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import { GUN_LADDER, gunAmmo, scoreTurn } from '../../src/sim/game/GunGame';
 import { practiceConfig } from '../../src/sim/game/Practice';
 import { FIXED_DT, VoxelMaterial, type MatchConfig, type PlayerInput } from '../../src/sim/game/Types';
 import { createInitialTeamAmmo } from '../../src/sim/game/Weapons';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
+import { landingAt } from '../../src/sim/ai/Search';
 
 const IDLE: PlayerInput = { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false };
 
@@ -302,17 +302,14 @@ describe('gun game computer player', () => {
     const { engine } = setup();
     const me = engine.getActiveUnit()!;
     const floor = Math.floor(me.pos.y - 0.9);
-    const planner = new CpuPlanner() as unknown as {
-      landingAt(e: MatchEngine, u: typeof me, spot: { x: number; y: number; z: number }): unknown;
-    };
     const spot = { x: 60.5, y: floor, z: 60.5 };
-    expect(planner.landingAt(engine, me, spot)).not.toBeNull();
+    expect(landingAt(engine, me, spot)).not.toBeNull();
     for (let dy = 0; dy < 6; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
         for (let dz = -1; dz <= 1; dz++) if (dx || dz) engine.grid.set(60 + dx, floor + dy, 60 + dz, VoxelMaterial.ROCK);
       }
     }
-    expect(planner.landingAt(engine, me, spot)).toBeNull();
+    expect(landingAt(engine, me, spot)).toBeNull();
   });
 });
 

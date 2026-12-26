@@ -53,7 +53,6 @@ import { canUseDefensiveFreeze, DEFENSIVE_FREEZE_SCORE } from './candidates/tact
 import {
   LOBBED,
   planTeleport,
-  landingAt,
   teleportSpot,
   searchTarget,
   teleportToSearch,
@@ -774,11 +773,6 @@ export class CpuPlanner {
   private planTeleport(active: UnitState, spot: Vec3): void {
     this.chosenPlan = planTeleport(active, spot);
     this.stage = 'FIRING';
-  }
-
-  /** Only a test calls this (gun-game.test.ts reads where a ball may teleport to), so it is not private. */
-  landingAt(engine: MatchEngine, active: UnitState, spot: Vec3): Vec3 | null {
-    return landingAt(engine, active, spot);
   }
 
   private safeFallback(engine: MatchEngine, active: UnitState, weaponId: WeaponId, towards: Vec3 | undefined): Candidate | null {

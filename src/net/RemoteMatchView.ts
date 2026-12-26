@@ -33,7 +33,7 @@ import {
   type WeaponId,
 } from '../sim/game/Types';
 import { hazardFocusPoint } from '../sim/game/HazardSystem';
-import { snapYawToPlane } from '../sim/game/StripPlane';
+import { snapYawToPlane } from '../sim/voxel/StripPlane';
 import { ROPE_LATCHES, WEAPON_ORDER, WEAPONS } from '../sim/game/Weapons';
 import { generateIsland } from '../sim/voxel/IslandGenerator';
 import { VoxelGrid } from '../sim/voxel/VoxelGrid';

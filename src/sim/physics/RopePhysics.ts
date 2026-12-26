@@ -1,6 +1,6 @@
-import { holdOnPlane, planarDir } from '../game/StripPlane';
-import { drowns } from '../game/Shoes';
-import { UNIT_COLLISION_RADIUS, type UnitState, type Vec3 } from '../game/Types';
+import { holdOnPlane, planarDir } from '../voxel/StripPlane';
+import { drowns } from './Shoes';
+import { UNIT_COLLISION_RADIUS, type UnitState, type Vec3 } from '../core/Types';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
 import {
   GRAVITY,

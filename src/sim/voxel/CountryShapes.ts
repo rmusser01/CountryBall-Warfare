@@ -4,7 +4,7 @@ import {
   type CountryMapConfig,
   type CountryMapId,
   type ResolvedCountryMap,
-} from '../game/Types';
+} from '../core/Types';
 import { createRng } from './Prng';
 
 export type Point2D = readonly [number, number];

@@ -15,7 +15,7 @@ import {
   type RoomStatePayload,
   type ServerMessage,
 } from '../../src/net/Protocol';
-import { MAX_CUSTOM_FORT_SLOTS } from '../../src/sim/editor/FortSlotGraph';
+import { MAX_CUSTOM_FORT_SLOTS } from '../../src/sim/voxel/FortSlotGraph';
 import {
   COUNTRY_MAP_IDS,
   DEFAULT_ISLAND_PRESET,

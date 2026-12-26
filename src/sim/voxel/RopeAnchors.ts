@@ -2,11 +2,11 @@
  * The "Rope Anchors" setting: adds small floating rocks until every stretch of walkable ground has
  * a block to rope to. Side View strips first, 3D maps below.
  */
-import { UNIT_COLLISION_RADIUS, VoxelMaterial, type Vec3 } from '../game/Types';
-import type { Rng } from '../game/HazardSystem';
+import { UNIT_COLLISION_RADIUS, VoxelMaterial, type Vec3 } from '../core/Types';
+import type { Rng } from './Prng';
 import { ROPE_REACH } from '../physics/RopePhysics';
 import { raycastVoxels } from '../physics/VoxelRaycast';
-import { STRIP_SEA_MARGIN } from './StripGenerator';
+import { STRIP_SEA_MARGIN } from './StripPlane';
 import { floatingProfile, stampProfile, type PlacedStructure, type Profile2D } from './Structures';
 import { revolve, type Shape3D, type Structure3D } from './Structures3D';
 import type { VoxelGrid } from './VoxelGrid';

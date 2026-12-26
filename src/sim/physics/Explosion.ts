@@ -1,5 +1,5 @@
-import { addPendingDamage } from '../game/Damage';
-import type { UnitState, Vec3 } from '../game/Types';
+import { addPendingDamage } from './Damage';
+import type { UnitState, Vec3 } from '../core/Types';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
 import { applyKnockback, rangedPush } from './PhysicsStepper';
 import { distanceToUnitCapsule } from './VoxelRaycast';

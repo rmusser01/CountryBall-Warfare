@@ -1,4 +1,4 @@
-import type { Vec3 } from '../game/Types';
+import type { Vec3 } from '../core/Types';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
 
 /** Columns read on each side of the contact column when fitting the ground's slope. */

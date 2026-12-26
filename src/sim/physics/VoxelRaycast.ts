@@ -1,4 +1,4 @@
-import { UNIT_COLLISION_RADIUS, type UnitState, type Vec3 } from '../game/Types';
+import { UNIT_COLLISION_RADIUS, type UnitState, type Vec3 } from '../core/Types';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
 
 export interface VoxelRayHit {

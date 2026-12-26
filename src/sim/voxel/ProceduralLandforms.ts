@@ -1,4 +1,4 @@
-import type { ProceduralPreset } from '../game/Types';
+import type { ProceduralPreset } from '../core/Types';
 
 /** Seeded 2D gradient noise function returning values in `[-1, 1]`. */
 export type Noise2D = (x: number, y: number) => number;

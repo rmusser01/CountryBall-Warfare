@@ -4,9 +4,8 @@ import { applyKnockback } from '../physics/PhysicsStepper';
 import { distanceToUnitCapsule, raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import { findSpawnPoints } from '../voxel/SpawnValidator';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
-import { planarDir } from './StripPlane';
-
-export type Rng = () => number;
+import { planarDir } from '../voxel/StripPlane';
+import type { Rng } from '../voxel/Prng';
 
 // Marble Obelisk
 export const OBELISK_FALL_SPEED = 30;

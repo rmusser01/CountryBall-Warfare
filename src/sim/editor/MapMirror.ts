@@ -7,7 +7,7 @@ import {
   MAX_CUSTOM_FORT_SLOTS,
   mirrorSlotAcrossX,
   swapMirroredTeamIndex,
-} from './FortSlotGraph';
+} from '../voxel/FortSlotGraph';
 
 /** Which half of x is kept. */
 export type MirrorKeep = 'low' | 'high';

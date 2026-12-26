@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DisasterSystem, EARTHQUAKE_JOLT_MAX, EARTHQUAKE_JOLT_MIN, EARTHQUAKE_JOLT_VY } from '../../src/sim/game/DisasterSystem';
 import { HazardSystem } from '../../src/sim/game/HazardSystem';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
-import { holdOnPlane, planarDir, snapYawToPlane } from '../../src/sim/game/StripPlane';
+import { holdOnPlane, planarDir, snapYawToPlane } from '../../src/sim/voxel/StripPlane';
 import {
   FIXED_DT,
   type MatchConfig,

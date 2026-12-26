@@ -9,7 +9,7 @@ import {
   recomputeFortSlotNeighbors,
   swapMirroredTeamIndex,
   validateCustomFortSlots,
-} from '../../src/sim/editor/FortSlotGraph';
+} from '../../src/sim/voxel/FortSlotGraph';
 import { VoxelMaterial, type FortSlotDef } from '../../src/sim/game/Types';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 

@@ -1,6 +1,6 @@
-import { measurePadSupport } from '../game/FortBlueprints';
-import { TEAM_COLORS, type FortSlotDef } from '../game/Types';
-import type { VoxelGrid } from '../voxel/VoxelGrid';
+import { measurePadSupport } from './PadSupport';
+import { TEAM_COLORS, type FortSlotDef } from '../core/Types';
+import type { VoxelGrid } from './VoxelGrid';
 
 export type FortSlotValidationStatus =
   | 'valid'

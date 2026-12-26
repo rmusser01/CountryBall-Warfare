@@ -1,4 +1,4 @@
-import { DEEP_SEA_LIFT, DEEP_SEA_ROOM } from '../game/Types';
+import { DEEP_SEA_LIFT, DEEP_SEA_ROOM } from '../core/Types';
 import { createRng } from './Prng';
 import { VoxelGrid } from './VoxelGrid';
 

@@ -1,5 +1,8 @@
-import type { Vec3 } from './Types';
-import type { VoxelGrid } from '../voxel/VoxelGrid';
+import type { Vec3 } from '../core/Types';
+import type { VoxelGrid } from './VoxelGrid';
+
+/** Columns of open sea at each end of a strip. */
+export const STRIP_SEA_MARGIN = 12;
 
 /** Side View: pins a moving body to the strip's centre plane. No-op off strips. */
 export function holdOnPlane(grid: VoxelGrid, pos: Vec3, vel: Vec3): void {

@@ -1,4 +1,4 @@
-import { effectiveHp } from '../../src/sim/game/Damage';
+import { effectiveHp } from '../../src/sim/physics/Damage';
 import { describe, expect, it } from 'vitest';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {

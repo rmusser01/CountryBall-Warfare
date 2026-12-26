@@ -4,7 +4,7 @@ import {
   type MatchConfig, type PlayerInput, type SimEvent, type UnitState, type Vec3, type WeaponId,
 } from '../../src/sim/game/Types';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
-import { isSubmerged } from '../../src/sim/game/Shoes';
+import { isSubmerged } from '../../src/sim/physics/Shoes';
 import { CpuPlanner } from '../../src/sim/ai/CpuPlanner';
 import { applyKnockback, stepUnitMovement } from '../../src/sim/physics/PhysicsStepper';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';

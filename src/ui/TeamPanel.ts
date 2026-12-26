@@ -1,7 +1,7 @@
 import { HpCountdown, pendingTint } from './hpCountdown';
 import { gunStepLabel } from '../sim/game/GunGame';
 import { flagImg, safeMiniFlagUrl } from './teamMedia';
-import { effectiveHp } from '../sim/game/Damage';
+import { effectiveHp } from '../sim/physics/Damage';
 import type { SkinId } from '../sim/game/Skins';
 import { ballNames } from '../sim/game/Roster';
 import { fullHp, type MatchView } from '../sim/game/Types';

@@ -8,7 +8,7 @@ import {
 import { WEAPONS } from './Weapons';
 import { raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
-import { holdOnPlane, planarDir } from './StripPlane';
+import { holdOnPlane, planarDir } from '../voxel/StripPlane';
 
 export const CRITTER_RADIUS = 0.85;
 export const CRITTER_GRAVITY = 30;

@@ -8,9 +8,8 @@ import {
 } from './Types';
 import { applyKnockback, isOutOfBoard } from '../physics/PhysicsStepper';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
-import { holdOnPlane } from './StripPlane';
-
-export type Rng = () => number;
+import { holdOnPlane } from '../voxel/StripPlane';
+import type { Rng } from '../voxel/Prng';
 
 export const MAX_ACTIVE_FIRE_EMBERS = 36;
 export const FIRE_EMBER_LIFETIME = 6.0;

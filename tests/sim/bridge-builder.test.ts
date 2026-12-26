@@ -1,4 +1,4 @@
-import { effectiveHp } from '../../src/sim/game/Damage';
+import { effectiveHp } from '../../src/sim/physics/Damage';
 import { describe, it, expect, vi } from 'vitest';
 import {
   scaleBallSize,

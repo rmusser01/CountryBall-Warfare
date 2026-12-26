@@ -10,6 +10,8 @@ export function hashSeed(seed: string): number {
   return h >>> 0;
 }
 
+export type Rng = () => number;
+
 /**
  * Deterministic Mulberry32 PRNG returning floats in `[0, 1)`.
  */

@@ -19,7 +19,8 @@ import { resolveCountryMap } from '../voxel/CountryShapes';
 import { generateFortArena } from '../voxel/FortMapGenerator';
 import { generateIsland } from '../voxel/IslandGenerator';
 import { findSpawnPoints } from '../voxel/SpawnValidator';
-import { generateStrip, resolveStripStyle, STRIP_SEA_MARGIN, sealShell } from '../voxel/StripGenerator';
+import { generateStrip, resolveStripStyle, sealShell } from '../voxel/StripGenerator';
+import { STRIP_SEA_MARGIN } from '../voxel/StripPlane';
 import { VoxelGrid } from '../voxel/VoxelGrid';
 import {
   CUSTOM_WATER_MAX,
@@ -46,7 +47,7 @@ import {
   recomputeFortSlotNeighbors,
   swapMirroredTeamIndex,
   validateCustomFortSlots,
-} from './FortSlotGraph';
+} from '../voxel/FortSlotGraph';
 import { mirrorMarkers, mirrorVoxels, type MirrorKeep } from './MapMirror';
 import {
   isHillTool,

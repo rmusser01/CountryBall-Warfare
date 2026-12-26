@@ -1,4 +1,4 @@
-import { effectiveHp } from '../../src/sim/game/Damage';
+import { effectiveHp } from '../../src/sim/physics/Damage';
 import { describe, expect, it } from 'vitest';
 import { DisasterSystem, LASER_LOCK, type DisasterCallbacks } from '../../src/sim/game/DisasterSystem';
 import { HazardSystem } from '../../src/sim/game/HazardSystem';

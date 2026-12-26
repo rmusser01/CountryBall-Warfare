@@ -1,8 +1,8 @@
-import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../editor/CustomMapFormat';
+import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../core/Types';
 import { UNLIMITED } from './Rules';
-import { recomputeFortSlotNeighbors, validateCustomFortSlots } from '../editor/FortSlotGraph';
+import { recomputeFortSlotNeighbors, validateCustomFortSlots } from '../voxel/FortSlotGraph';
 import { applyExplosion } from '../physics/Explosion';
-import { addPendingDamage, effectiveHp } from './Damage';
+import { addPendingDamage, effectiveHp } from '../physics/Damage';
 import { applyKnockback, isSlippery, MOVE_SPEED, rangedPush, stepFallingObject, stepProjectile, stepUnitMovement } from '../physics/PhysicsStepper';
 import { raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import { resolveCountryMap } from '../voxel/CountryShapes';
@@ -16,7 +16,7 @@ import { createRng } from '../voxel/Prng';
 import { rangeSpots } from './Practice';
 import { findSpawnPoints, inlandSpotTiers, standingSpots } from '../voxel/SpawnValidator';
 import { GUN_LADDER, gunAmmo, scoreTurn } from './GunGame';
-import { generateStrip, resolveStripStyle, STRIP_SEA_MARGIN } from '../voxel/StripGenerator';
+import { generateStrip, resolveStripStyle } from '../voxel/StripGenerator';
 import { VoxelGrid } from '../voxel/VoxelGrid';
 import { stampBridgeVoxels, validateBridgePlacement } from './BridgeBuilder';
 import { CritterSystem, type CritterStepCallbacks } from './CritterSystem';
@@ -27,10 +27,10 @@ import { bounceSpeed, landsOn, nextBounce, POGO_STEER_RATE, STOMP_LIFT, stompDam
 import { backflip, climbLeap, held, ignoresKeys, startLeap, startLongJump, steerLeap, type Leap } from './Leap';
 import { GAS_CLOUD_RADIUS, HazardSystem, type HazardStepCallbacks } from './HazardSystem';
 import { scanRadar } from './Radar';
-import { drowns, isShoes, isSubmerged, SHOES, shoeTurns, swims, wears } from './Shoes';
+import { drowns, isShoes, isSubmerged, SHOES, shoeTurns, swims, wears } from '../physics/Shoes';
 import { ballNames, pickQuip, resolveNation } from './Roster';
 import { attachRope, findRopeHold, ledgeAbove, stepRope } from '../physics/RopePhysics';
-import { holdOnPlane, planarDir, snapYawToPlane } from './StripPlane';
+import { holdOnPlane, planarDir, snapYawToPlane, STRIP_SEA_MARGIN } from '../voxel/StripPlane';
 import {
   AIM_PITCH_MAX,
   BLOWTORCH_PITCH_MAX,
@@ -78,7 +78,8 @@ import {
   type WeaponId,
   fullHp,
 } from './Types';
-import { createFortsTeamAmmo, createInitialTeamAmmo, GUNS, SKY_WEAPONS, SUPER_WEAPONS, TORPEDO_SPEED, WEAPON_ORDER, RETREAT_TIMING, ROPE_LATCHES, ROPE_REST_SECONDS, SKIPPING_WEAPONS, UNDERWATER_WEAPONS, WEAPONS } from './Weapons';
+import { TORPEDO_SPEED } from '../physics/PhysicsStepper';
+import { createFortsTeamAmmo, createInitialTeamAmmo, GUNS, SKY_WEAPONS, SUPER_WEAPONS, WEAPON_ORDER, RETREAT_TIMING, ROPE_LATCHES, ROPE_REST_SECONDS, SKIPPING_WEAPONS, UNDERWATER_WEAPONS, WEAPONS } from './Weapons';
 
 const TURN_INTRO_DURATION = 1.2;
 const TURN_END_DURATION = 1.2;

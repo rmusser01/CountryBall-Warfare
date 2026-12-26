@@ -9,21 +9,20 @@ import {
   type FortSlotDef,
   type MapSizeId,
 } from '../game/Types';
+import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../core/Types';
 import { VoxelGrid } from '../voxel/VoxelGrid';
 import {
   MAX_CUSTOM_FORT_SLOTS,
   recomputeFortSlotNeighbors,
   validateCustomFortSlots,
-} from './FortSlotGraph';
+} from '../voxel/FortSlotGraph';
 
-export { MAX_CUSTOM_FORT_SLOTS };
+export { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN, MAX_CUSTOM_FORT_SLOTS };
 
 /** 2 adds the building materials; a version 1 map is still valid. */
 export const CUSTOM_MAP_VERSION = 2 as const;
 /** A side view (strip) map. Its own version, so an older build refuses it instead of misreading it. */
 export const CUSTOM_STRIP_VERSION = 3 as const;
-export const CUSTOM_WATER_MIN = 2.0;
-export const CUSTOM_WATER_MAX = 14.0;
 export const MAX_CUSTOM_SPAWNS = 20;
 export const MAX_CBMAP_BYTES = 2 * 1024 * 1024;
 

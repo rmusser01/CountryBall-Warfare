@@ -11,7 +11,8 @@ import type { HybridCamera } from '../render/HybridCamera';
 import type { RenderInterpolator } from '../render/RenderInterpolator';
 import type { ShotGhost } from '../render/ShotGhost';
 import type { ActiveMatchSession } from '../net/MatchSession';
-import type { Vec3 } from '../sim/game/Types';
+import type { VoxelGrid } from '../sim/voxel/VoxelGrid';
+import type { MatchConfig, Vec3 } from '../sim/game/Types';
 import type { CountryLibrary } from '../storage/CountryLibrary';
 import type { EditorDraftStore } from '../storage/EditorDraftStore';
 import type { MapLibrary } from '../storage/MapLibrary';
@@ -25,6 +26,7 @@ import type { PracticePanel } from '../ui/PracticePanel';
 import type { RadarOverlay } from '../ui/RadarOverlay';
 import type { SetupOverlay } from '../ui/SetupOverlay';
 import type { SpeechBubbles } from '../ui/SpeechBubbles';
+import type { EditorMode } from './EditorMode';
 import type { MapChoice } from './MapChoice';
 import type { MatchScene } from './MatchScene';
 import type { NetBanner } from './NetBanner';
@@ -63,6 +65,7 @@ export interface App {
   drag: DragState;
   controls: PlayerControls;
   setupPreview: SetupPreview;
+  editor: EditorMode;
   placement: Placement;
   matchScene: MatchScene;
   // stand-in that main.ts fills from its own variables until the modes have a module
@@ -77,6 +80,9 @@ export interface App {
     netStatus(): MatchHudNetStatus | null;
     /** The next CPU turn gets its thinking bubble again. */
     clearCpuThinking(): void;
+    /** Plays the editor's map; leaving that match leads back to the editor. */
+    playtest(config: MatchConfig, grid: VoxelGrid): void;
+    returnToSetup(): void;
   };
 }
 
@@ -90,6 +96,9 @@ export type PlacementMode =
   | 'teleport'
   | 'girder'
   | null;
+
+/** A press that moved no further than this is a click, not a drag. */
+export const PLACEMENT_CLICK_DRAG_PX = 6;
 
 /** Where a pointer ray landed on the map. */
 export interface PlacementRayHit {
@@ -132,4 +141,17 @@ export function pointerRay(diorama: DioramaScene, clientX: number, clientY: numb
   raycaster.setFromCamera(pointerNdc, diorama.camera);
   const { origin, direction } = raycaster.ray;
   return { origin: { x: origin.x, y: origin.y, z: origin.z }, dir: { x: direction.x, y: direction.y, z: direction.z } };
+}
+
+/** Whether the keys belong to a text field right now. */
+export function isEditableElementFocused(target: EventTarget | null): boolean {
+  const check = (node: unknown): boolean => {
+    if (!(node instanceof HTMLElement)) return false;
+    const tag = node.tagName;
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') {
+      return true;
+    }
+    return node.isContentEditable;
+  };
+  return check(target) || check(document.activeElement);
 }

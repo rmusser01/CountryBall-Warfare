@@ -252,6 +252,6 @@ export function createEditorFiles(app: App) {
     importMap,
     playMap,
     playtestForts,
-    backToSetup: (): void => confirmLeaveEditor(() => app.modes.returnToSetup()),
+    backToSetup: (): void => confirmLeaveEditor(() => app.modes.toSetup()),
   };
 }

@@ -551,7 +551,7 @@ export function createMatchScene(app: App) {
       fpsActive,
       fpsTargetDistance,
       app.placement.getCurrentBridgeShape(),
-      app.modes.netStatus(),
+      app.lobby.netStatus(),
       app.camera.freeLook,
       app.camera.scopeZoom,
     );

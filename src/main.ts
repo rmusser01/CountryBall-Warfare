@@ -1,9 +1,8 @@
 import './style.css';
 import { ObjectLibrary } from './storage/ObjectLibrary';
-import { lobbyPreviewKey, inferBoardSize } from './ui/lobbyPreview';
+import { inferBoardSize } from './ui/lobbyPreview';
 import { connectGamepad, type PadMode } from './ui/gamepad';
 import { TouchControls } from './ui/TouchControls';
-import { createTurnAlert } from './ui/turnAlert';
 import { fastForwardFactor } from './ui/fastForward';
 import { dragAction } from './ui/targetPan';
 import { SoundEngine, soundFileUrl } from './audio/SoundEngine';
@@ -12,12 +11,7 @@ import {
   OnlineMatchSession,
   type ActiveMatchSession,
 } from './net/MatchSession';
-import { NetworkClient, type ConnectionState } from './net/NetworkClient';
-import {
-  isValidRoomCode,
-  type RoomStatePayload,
-  type ServerMessage,
-} from './net/Protocol';
+import type { RoomStatePayload, ServerMessage } from './net/Protocol';
 import { RemoteMatchView } from './net/RemoteMatchView';
 import { createCountryPreview } from './render/CountryPreview';
 import { DioramaScene } from './render/DioramaScene';
@@ -52,12 +46,11 @@ import { preparePicture } from './ui/PicturePrep';
 import { packFromZip, pictureToTile } from './ui/ResourcePack';
 import { loadLandPack, saveLandPack, type SavedLandPack } from './storage/LandPackStore';
 import { loadPlayerName } from './storage/PlayerName';
-import { loadShowOthersMedia, saveShowOthersMedia } from './storage/MediaPrefs';
+import { loadShowOthersMedia } from './storage/MediaPrefs';
 import { ShotGhost } from './render/ShotGhost';
 import { visibleCustomNations, visibleMedia } from './ui/teamMedia';
 import { assetUrl } from './net/TeamLibraryFormat';
 import { EditorDraftStore } from './storage/EditorDraftStore';
-import { mapSizeError } from './sim/editor/CustomMapFormat';
 import { EditorOverlay } from './ui/EditorOverlay';
 import { EndOverlay } from './ui/EndOverlay';
 import { LobbyOverlay } from './ui/LobbyOverlay';
@@ -65,7 +58,7 @@ import { practiceConfig } from './sim/game/Practice';
 import { playedTeams, recordFinishedMatch } from './storage/SkinProgress';
 import { loadPracticeSeed, savePracticeSeed } from './storage/PracticeSeed';
 import { PracticePanel } from './ui/PracticePanel';
-import { MatchHud, type MatchHudNetStatus } from './ui/MatchHud';
+import { MatchHud } from './ui/MatchHud';
 import { SetupOverlay, type PreviewParams } from './ui/SetupOverlay';
 import { RadarOverlay } from './ui/RadarOverlay';
 import { SpeechBubbles } from './ui/SpeechBubbles';
@@ -78,7 +71,8 @@ import {
   PLACEMENT_CLICK_DRAG_PX,
 } from './app/App';
 import { MapChoice, cloneFortSlotDefs, generateRandomSeed } from './app/MapChoice';
-import { createSetupPreview, stampPreviewFortsOnClone } from './app/SetupPreview';
+import { createSetupPreview } from './app/SetupPreview';
+import { createOnlineLobby } from './app/OnlineLobby';
 import { NetBanner } from './app/NetBanner';
 import { drawEditorFrame } from './app/EditorFrame';
 import { createEditorCallbacks } from './app/EditorCallbacks';
@@ -197,11 +191,6 @@ function bootstrap(): void {
   let matchOverShown = false;
   let newSkins: string[] = []; // unlocked by the match on the end screen
 
-  let lastLobbyPreviewKey: string | null = null;
-  let lobbyCustomMapPreviewId: string | null = null;
-  let lobbyRoomActive = false;
-  let suppressLobbyDisconnectNotice = false;
-  let silentAutoRejoinInFlight = false;
 
   // stand-in until modes get their own module
   app.modes = {
@@ -220,7 +209,19 @@ function bootstrap(): void {
     get onlineLocalTeamIndex() {
       return onlineRemoteView?.localTeamIndex;
     },
-    netStatus: () => getCurrentNetStatus(),
+    get onlineRemoteView() {
+      return onlineRemoteView;
+    },
+    get matchOverShown() {
+      return matchOverShown;
+    },
+    refreshMatchOver: () => {
+      if (!session || !matchOverShown || !endOverlay.isOpen() || endOverlay.isPauseOpen()) return;
+      endOverlay.showMatchOver(session.view, { isOnline: true, isHost: app.lobby.isHost(), unlocked: newSkins });
+    },
+    toLobby: (prefill, room) => openLobbyMode(prefill, room),
+    backToLobby: (room) => returnToOnlineLobby(room),
+    startOnline: (init) => startOnlineMatch(init),
     clearCpuThinking: () => {
       wasCpuThinking = false;
     },
@@ -228,7 +229,7 @@ function bootstrap(): void {
       returnToEditorAfterMatch = true;
       startMatch(config, grid);
     },
-    returnToSetup: () => returnToSetup(),
+    toSetup: () => returnToSetup(),
   };
   app.setupPreview = createSetupPreview(app);
   app.editor = createEditorMode(app);
@@ -295,40 +296,6 @@ function bootstrap(): void {
     startMatch(practiceConfig(seed ?? loadPracticeSeed(), mode));
   };
 
-  const isLocalHost = (): boolean => {
-    const room = networkClient.getRoomState();
-    const localId = networkClient.getLocalPlayerId();
-    return Boolean(room && localId && room.hostPlayerId === localId);
-  };
-
-  const getCurrentNetStatus = (): MatchHudNetStatus | null => {
-    if (session?.mode !== 'online') return null;
-    const roomCode = networkClient.getRoomCode() ?? '------';
-    const connState = networkClient.getConnectionState();
-    const isReconnecting = connState === 'reconnecting';
-    const teamControllers: (string | null)[] = [];
-    for (const player of networkClient.getRoomState()?.players ?? []) {
-      if (player.connected && player.teamIndex !== null) {
-        teamControllers[player.teamIndex] = player.name;
-      }
-    }
-    return {
-      roomCode,
-      pingMs: networkClient.getPingMs(),
-      bannerText: isReconnecting ? 'Connection lost — reconnecting...' : app.banner.text,
-      bannerWarn: isReconnecting ? true : app.banner.warn,
-      teamControllers,
-      watching: onlineRemoteView?.localTeamIndex === -1,
-      watchers: (networkClient.getRoomState()?.players ?? []).filter((p) => p.watching).map((p) => p.name),
-    };
-  };
-
-  const cancelSilentAutoRejoin = (): void => {
-    if (!silentAutoRejoinInFlight) return;
-    silentAutoRejoinInFlight = false;
-    networkClient.disconnect(true);
-  };
-
   window.addEventListener('beforeunload', (e) => {
     if (!app.editor.session?.dirty) return;
     app.editorFiles.saveDraft();
@@ -381,116 +348,11 @@ function bootstrap(): void {
     endOverlay.hide();
   };
 
-  const syncLobbyPreview = (room: RoomStatePayload): void => {
-    if (room.customMapSummary === null) {
-      lobbyCustomMapPreviewId = null;
-      const cfg = room.configSummary;
-      const teamCount = room.teamSlots.length;
-      const resolvedCountryMap =
-        cfg.gameMode !== 'forts' && cfg.preset === 'country'
-          ? resolveCountryMap(cfg.countryMap, room.teamSlots, cfg.seed)
-          : undefined;
-      const key = lobbyPreviewKey(cfg, teamCount, countryMapKey(resolvedCountryMap));
-      if (key === lastLobbyPreviewKey) return;
-      lastLobbyPreviewKey = key;
-      app.setupPreview.build({
-        preset: cfg.preset,
-        biome: cfg.biome,
-        mapSize: cfg.mapSize,
-        seed: cfg.seed,
-        gameMode: cfg.gameMode,
-        fortTemplate: cfg.fortTemplate,
-        teamCount,
-        ...(cfg.gameMode === 'side' ? { stripStyle: cfg.stripStyle } : {}),
-        ropeAnchors: cfg.ropeAnchors,
-        sea: cfg.sea,
-        ...(cfg.countryMap ? { countryMap: cfg.countryMap } : {}),
-        ...(resolvedCountryMap ? { resolvedCountryMap } : {}),
-      });
-      return;
-    }
-
-    const custom = room.customMapSummary;
-    const key = `custom:${custom.name}|${custom.biome}|${custom.mapSize}|${custom.waterLevel}|${room.configSummary.gameMode}|${room.teamSlots.length}|${lobbyCustomMapPreviewId ?? ''}`;
-    if (key === lastLobbyPreviewKey) return;
-    lastLobbyPreviewKey = key;
-
-    if (lobbyCustomMapPreviewId !== null) {
-      const loaded = mapLibrary.loadMap(lobbyCustomMapPreviewId);
-      if (
-        loaded.ok &&
-        loaded.map.name === custom.name &&
-        loaded.map.biome === custom.biome &&
-        loaded.map.mapSize === custom.mapSize &&
-        loaded.map.view === custom.view
-      ) {
-        const lobbyPreviewGrid =
-          room.configSummary.gameMode === 'forts' &&
-          loaded.map.fortSlots &&
-          loaded.map.fortSlots.length > 0
-            ? stampPreviewFortsOnClone(
-                loaded.grid,
-                loaded.map.fortSlots,
-                loaded.map.waterLevel,
-                room.teamSlots.length,
-              )
-            : loaded.grid.clone();
-        app.setupPreview.adopt({ grid: lobbyPreviewGrid });
-        app.setupPreview.ensureBoardSize(loaded.map.mapSize, loaded.map.waterLevel, loaded.map.view);
-        diorama.mesher.setBiome(loaded.map.biome);
-        lobbyPreviewGrid.markAllDirty();
-        diorama.mesher.syncDirtyChunks(lobbyPreviewGrid);
-        diorama.setWaterLevel(loaded.map.waterLevel, true);
-        diorama.fogTexture.setEnabled(false);
-        diorama.fogTexture.setCutaway(false);
-        diorama.fogTexture.resetImmediate(null);
-        return;
-      }
-    }
-
-    const fallbackResolved =
-      room.configSummary.preset === 'country'
-        ? resolveCountryMap(room.configSummary.countryMap, room.teamSlots, room.configSummary.seed)
-        : undefined;
-    app.setupPreview.build({
-      preset: room.configSummary.preset,
-      biome: custom.biome,
-      mapSize: custom.mapSize,
-      seed: room.configSummary.seed,
-      gameMode: custom.view ?? 'classic',
-      fortTemplate: room.configSummary.fortTemplate,
-      teamCount: room.teamSlots.length,
-      ...(custom.view === 'side' ? { stripStyle: room.configSummary.stripStyle } : {}),
-      ...(room.configSummary.countryMap ? { countryMap: room.configSummary.countryMap } : {}),
-      ...(fallbackResolved ? { resolvedCountryMap: fallbackResolved } : {}),
-    });
-  };
-
-  const connectAndSend = (
-    serverUrl: string | undefined,
-    onConnected: () => void,
-    opts?: { silent?: boolean; connectingText?: string },
-  ): void => {
-    if (!opts?.silent) {
-      lobbyOverlay.setConnectionStatus(opts?.connectingText ?? 'Connecting...', false);
-    }
-    void networkClient
-      .connect(serverUrl)
-      .then(() => {
-        onConnected();
-      })
-      .catch(() => {
-        if (opts?.silent) {
-          silentAutoRejoinInFlight = false;
-        }
-      });
-  };
-
   const openLobbyMode = (
     prefillJoinCode?: string | null,
     activeRoom: RoomStatePayload | null = null,
   ): void => {
-    cancelSilentAutoRejoin();
+    app.lobby.cancelRejoin();
     app.editor.session?.commitStroke();
     app.editor.leave();
     sound.updateChargeHum(false, 0);
@@ -512,12 +374,12 @@ function bootstrap(): void {
     app.banner.clear();
 
     appMode = 'lobby';
-    lastLobbyPreviewKey = null;
+    app.lobby.forgetPreview();
     hybridCamera.setSetupPreview(true);
     lobbyOverlay.setCustomMaps(mapLibrary.listMaps());
     app.setupPreview.refreshLibraryFor('lobby');
     const currentRoom = activeRoom && networkClient.isConnected() ? activeRoom : null;
-    lobbyRoomActive = currentRoom !== null;
+    app.lobby.setRoomActive(currentRoom !== null);
     lobbyOverlay.syncRoomState(
       currentRoom,
       currentRoom ? networkClient.getLocalPlayerId() : null,
@@ -526,7 +388,7 @@ function bootstrap(): void {
       lobbyOverlay.setConnectionStatus('', false);
     } else {
       lobbyOverlay.setConnectionStatus('Connected', false);
-      syncLobbyPreview(currentRoom);
+      app.lobby.syncPreview(currentRoom);
     }
     lobbyOverlay.show(prefillJoinCode);
   };
@@ -551,8 +413,8 @@ function bootstrap(): void {
     app.banner.clear();
 
     appMode = 'lobby';
-    lobbyRoomActive = true;
-    lastLobbyPreviewKey = null;
+    app.lobby.setRoomActive(true);
+    app.lobby.forgetPreview();
     app.setupPreview.markDirty();
     hybridCamera.setSetupPreview(true);
     lobbyOverlay.setCustomMaps(mapLibrary.listMaps());
@@ -560,7 +422,7 @@ function bootstrap(): void {
     lobbyOverlay.syncRoomState(room, networkClient.getLocalPlayerId());
     lobbyOverlay.setConnectionStatus('Connected', false);
     lobbyOverlay.show();
-    syncLobbyPreview(room);
+    app.lobby.syncPreview(room);
   };
 
   const enterEditorMode = (
@@ -571,7 +433,7 @@ function bootstrap(): void {
       resumed ? enterEditorMode() : enterEditorMode(fromCustomMapId, initialToast),
     );
     if (offered) return;
-    cancelSilentAutoRejoin();
+    app.lobby.cancelRejoin();
     sound.updateChargeHum(false, 0);
     app.matchScene.clear();
     effects.clear();
@@ -586,7 +448,7 @@ function bootstrap(): void {
 
     clearMatchSession();
     app.banner.clear();
-    lobbyRoomActive = false;
+    app.lobby.setRoomActive(false);
     paused = false;
     matchOverShown = false;
     wasCpuThinking = false;
@@ -670,7 +532,7 @@ function bootstrap(): void {
       false,
       null,
       app.placement.getCurrentBridgeShape(),
-      getCurrentNetStatus(),
+      app.lobby.netStatus(),
     );
   };
 
@@ -694,12 +556,12 @@ function bootstrap(): void {
   };
 
   const startMatch = (config: MatchConfig, customGrid?: VoxelGrid): void => {
-    cancelSilentAutoRejoin();
+    app.lobby.cancelRejoin();
     sound.unlock();
     app.editor.leave();
     clearMatchSession();
     app.banner.clear();
-    lobbyRoomActive = false;
+    app.lobby.setRoomActive(false);
     appMode = 'match';
 
     const safeConfig = cloneMatchConfig(config);
@@ -826,7 +688,7 @@ function bootstrap(): void {
     app.editor.leave();
     clearMatchSession();
     app.banner.clear();
-    lobbyRoomActive = false;
+    app.lobby.setRoomActive(false);
     appMode = 'match';
     app.setupPreview.markDirty();
 
@@ -913,7 +775,7 @@ function bootstrap(): void {
 
     clearMatchSession();
     app.banner.clear();
-    lobbyRoomActive = false;
+    app.lobby.setRoomActive(false);
     app.editor.drop();
     paused = false;
     matchOverShown = false;
@@ -935,181 +797,9 @@ function bootstrap(): void {
     setupOverlay.show();
   };
 
-  const clearJoinParamFromUrl = (): void => {
-    try {
-      if (typeof window.history?.replaceState !== 'function') return;
-      const url = new URL(window.location.href);
-      if (!url.searchParams.has('join')) return;
-      url.searchParams.delete('join');
-      const cleanUrl = `${url.pathname}${url.search}${url.hash}`;
-      window.history.replaceState(null, '', cleanUrl);
-    } catch {
-      // Ignore restricted history/URL environments
-    }
-  };
-
   // Authoritative Multiplayer WebSocket Client
-  const alertTurn = createTurnAlert(document, () => sound.playTurnAlert());
-
-  const networkClient = new NetworkClient({
-    onSessionAssigned: (msg) => {
-      silentAutoRejoinInFlight = false;
-      clearJoinParamFromUrl();
-      setupOverlay.setRejoinRoomCode(msg.roomCode);
-      if (appMode === 'lobby') {
-        lobbyOverlay.setConnectionStatus('Connected', false);
-      }
-    },
-    onRoomState: (room) => {
-      silentAutoRejoinInFlight = false;
-      for (const slot of room.teamSlots) registerCustomNations(slot.customNations ?? {});
-      lobbyOverlay.syncRoomState(room, networkClient.getLocalPlayerId());
-      setupOverlay.setRejoinRoomCode(networkClient.getLastSeat()?.roomCode ?? null);
-
-      if (appMode === 'match' && session?.mode === 'online') {
-        if (room.status === 'LOBBY') {
-          returnToOnlineLobby(room);
-        } else if (matchOverShown && endOverlay.isOpen() && !endOverlay.isPauseOpen()) {
-          endOverlay.showMatchOver(session.view, {
-            isOnline: true,
-            isHost: isLocalHost(),
-            unlocked: newSkins,
-          });
-        }
-        return;
-      }
-
-      if (appMode === 'setup' && room.status === 'LOBBY') {
-        openLobbyMode(null, room);
-        return;
-      }
-
-      if (appMode === 'lobby') {
-        lobbyRoomActive = true;
-        syncLobbyPreview(room);
-      }
-    },
-    onMatchInit: (init) => {
-      silentAutoRejoinInFlight = false;
-      clearJoinParamFromUrl();
-      startOnlineMatch(init);
-    },
-    onMatchTick: (msg) => {
-      if (appMode !== 'match' || !onlineRemoteView || session?.mode !== 'online') return;
-      onlineRemoteView.applyTick(msg);
-      diorama.mesher.syncDirtyChunks(onlineRemoteView.grid);
-      const drained = onlineRemoteView.drainEvents();
-      if (drained.length > 0) {
-        app.matchScene.handleEvents(drained);
-      }
-      app.placement.forceTabletopIfNeeded(onlineRemoteView);
-      // Only server messages reach a hidden tab: the frame loop stops there.
-      alertTurn(onlineRemoteView.phase === 'ACTING' && onlineRemoteView.isLocalPlayerControllingTurn());
-    },
-    onNotice: (text, level) => {
-      if (appMode === 'match') {
-        app.banner.showFor(text, level === 'warn');
-      } else if (appMode === 'lobby') {
-        lobbyOverlay.setConnectionStatus(text, level === 'warn');
-      }
-    },
-    onError: (code, message) => {
-      lobbyOverlay.dropPendingRoster();
-      setupOverlay.setRejoinRoomCode(networkClient.getLastSeat()?.roomCode ?? null);
-
-      if (silentAutoRejoinInFlight) {
-        silentAutoRejoinInFlight = false;
-        // A version mismatch falls through to the terminal block so the player sees the reload message
-        if (code !== 'VERSION_MISMATCH') {
-          networkClient.disconnect(true);
-          return;
-        }
-      }
-
-      // The results stay up when the room is gone; the banner says that the connection is too
-      if (
-        appMode === 'match' &&
-        matchOverShown &&
-        (code === 'INVALID_TOKEN' || code === 'ROOM_NOT_FOUND' || code === 'VERSION_MISMATCH')
-      ) {
-        return;
-      }
-
-      const isTerminalExitError =
-        code === 'KICKED' ||
-        code === 'ROOM_CLOSED' ||
-        code === 'VERSION_MISMATCH' ||
-        (appMode === 'match' &&
-          (code === 'INVALID_TOKEN' ||
-            code === 'ROOM_NOT_FOUND' ||
-            code === 'SESSION_EXPIRED' ||
-            code === 'WATCH_UNAVAILABLE' ||
-            code === 'ROOM_FULL'));
-
-      if (isTerminalExitError) {
-        lobbyRoomActive = false;
-        lobbyCustomMapPreviewId = null;
-        lastLobbyPreviewKey = null;
-        suppressLobbyDisconnectNotice = true;
-        try {
-          networkClient.disconnect(true);
-        } finally {
-          suppressLobbyDisconnectNotice = false;
-        }
-        lobbyOverlay.syncRoomState(null, null);
-        if (appMode === 'match' || code === 'VERSION_MISMATCH') {
-          openLobbyMode(null, null);
-        }
-        lobbyOverlay.setConnectionStatus(message, true, code === 'VERSION_MISMATCH');
-        return;
-      }
-
-      const join = lastJoin;
-      const seat = networkClient.getLastSeat();
-      if (appMode === 'lobby' && code === 'MATCH_IN_PROGRESS' && join && seat?.roomCode === join.roomCode) {
-        // This browser already plays in that match: a closed tab left the seat behind
-        const { roomCode, playerName, reconnectToken } = seat;
-        networkClient.send({ type: 'join_room', roomCode, playerName, reconnectToken });
-      } else if (appMode === 'lobby' && code === 'MATCH_IN_PROGRESS' && join) {
-        lobbyOverlay.offerWatch(message, () => networkClient.send({ type: 'join_room', ...join, watch: true }));
-      } else if (appMode === 'lobby') {
-        lobbyOverlay.setConnectionStatus(message, true);
-      } else if (appMode === 'match') {
-        app.banner.showFor(message, true);
-      }
-    },
-    onConnectionStateChange: (state: ConnectionState) => {
-      if (state === 'reconnecting' || state === 'disconnected') lobbyOverlay.dropPendingRoster();
-      if (appMode === 'match' && session?.mode === 'online') {
-        if (state === 'reconnecting') {
-          app.banner.hold('Connection lost — reconnecting...', true);
-        } else if (state === 'connected') {
-          if (app.banner.text === 'Connection lost — reconnecting...') {
-            app.banner.clear();
-          }
-        } else if (state === 'disconnected') {
-          app.banner.hold('Disconnected from server', true);
-        }
-      } else if (appMode === 'lobby') {
-        if (state === 'connecting') {
-          lobbyOverlay.setConnectionStatus('Connecting...', false);
-        } else if (state === 'reconnecting') {
-          lobbyOverlay.setConnectionStatus('Reconnecting...', true);
-        } else if (state === 'connected') {
-          lobbyOverlay.setConnectionStatus('Connected', false);
-        } else if (state === 'disconnected') {
-          if (!suppressLobbyDisconnectNotice && lobbyRoomActive) {
-            lobbyRoomActive = false;
-            lobbyCustomMapPreviewId = null;
-            lastLobbyPreviewKey = null;
-            lobbyOverlay.syncRoomState(null, null);
-            lobbyOverlay.setConnectionStatus('Disconnected from server', true);
-          }
-        }
-      }
-    },
-  });
-
+  app.lobby = createOnlineLobby(app);
+  const networkClient = app.lobby.client;
   window.addEventListener('pagehide', () => networkClient.keepSeat());
 
   // UI Overlays
@@ -1218,27 +908,7 @@ function bootstrap(): void {
       sound.unlock();
       openLobbyMode();
     },
-    onRejoinRoom: () => {
-      sound.unlock();
-      const saved = networkClient.getLastSeat();
-      if (!saved) {
-        setupOverlay.setRejoinRoomCode(null);
-        return;
-      }
-      openLobbyMode();
-      connectAndSend(
-        saved.serverUrl,
-        () => {
-          networkClient.send({
-            type: 'join_room',
-            roomCode: saved.roomCode,
-            playerName: saved.playerName,
-            reconnectToken: saved.reconnectToken,
-          });
-        },
-        { connectingText: `Rejoining room ${saved.roomCode}...` },
-      );
-    },
+    onRejoinRoom: () => app.lobby.rejoin(),
     onSelectCustomMap: (mapId) => {
       if (appMode !== 'setup') return;
       if (mapId === null) {
@@ -1297,151 +967,13 @@ function bootstrap(): void {
     },
   }));
 
-  /** What the player last tried to join, so a running match can be watched instead. */
-  let lastJoin: { roomCode: string; playerName: string } | null = null;
-  const lobbyOverlay = (app.lobbyOverlay = new LobbyOverlay(appRoot, {
-    onReload: () => location.reload(),
-    onCreateRoom: (playerName, serverUrl) => {
-      sound.unlock();
-      silentAutoRejoinInFlight = false;
-      connectAndSend(
-        serverUrl,
-        () => {
-          networkClient.send({ type: 'create_room', playerName });
-        },
-        { connectingText: 'Connecting to server...' },
-      );
-    },
-    onJoinRoom: (roomCode, playerName, serverUrl) => {
-      sound.unlock();
-      silentAutoRejoinInFlight = false;
-      lastJoin = { roomCode, playerName };
-      connectAndSend(
-        serverUrl,
-        () => {
-          networkClient.send({ type: 'join_room', roomCode, playerName });
-        },
-        { connectingText: `Joining room ${roomCode}...` },
-      );
-    },
-    onLeaveRoom: () => {
-      lobbyRoomActive = false;
-      suppressLobbyDisconnectNotice = true;
-      try {
-        networkClient.send({ type: 'leave_room' });
-        networkClient.disconnect(true);
-        networkClient.clearSavedSession();
-      } finally {
-        suppressLobbyDisconnectNotice = false;
-      }
-      setupOverlay.setRejoinRoomCode(null);
-      lobbyCustomMapPreviewId = null;
-      lastLobbyPreviewKey = null;
-      lobbyOverlay.syncRoomState(null, null);
-      lobbyOverlay.setConnectionStatus('', false);
-    },
-    onUpdateConfig: (patch) => {
-      networkClient.send({ type: 'update_room_config', ...patch });
-    },
-    onSelectCustomMap: (mapId) => {
-      if (mapId === null) {
-        lobbyCustomMapPreviewId = null;
-        networkClient.send({ type: 'set_custom_map', mapJson: null });
-        return;
-      }
-      const loaded = mapLibrary.loadMap(mapId);
-      if (!loaded.ok) {
-        lobbyOverlay.setConnectionStatus(loaded.error, true);
-        return;
-      }
-      lobbyCustomMapPreviewId = loaded.map.id;
-      const mapJson = mapLibrary.exportMapJson(loaded.map);
-      // Too big for the socket too: sending it would drop the connection.
-      const tooLarge = mapSizeError(mapJson);
-      if (tooLarge) {
-        lobbyOverlay.setConnectionStatus(tooLarge, true);
-        return;
-      }
-      networkClient.send({ type: 'set_custom_map', mapJson });
-    },
-    onImportCustomMapFile: async (rawJson) => {
-      const imported = await mapLibrary.importMapJson(rawJson);
-      if (!imported.ok) {
-        lobbyOverlay.setConnectionStatus(imported.error, true);
-        return;
-      }
-      const maps = mapLibrary.listMaps();
-      setupOverlay.setCustomMaps(maps, app.mapChoice.selectedId);
-      lobbyOverlay.setCustomMaps(maps);
-      if (appMode !== 'lobby' || !networkClient.isConnected()) return;
-      const loaded = mapLibrary.loadMap(imported.meta.id);
-      if (loaded.ok) {
-        lobbyCustomMapPreviewId = loaded.map.id;
-        networkClient.send({
-          type: 'set_custom_map',
-          mapJson: mapLibrary.exportMapJson(loaded.map),
-        });
-        lobbyOverlay.setConnectionStatus(`Uploaded "${imported.meta.name}"`, false);
-      }
-    },
-    onSelectTeam: (teamIndex) => {
-      networkClient.send({ type: 'select_team', teamIndex });
-    },
-    onUpdateTeamRoster: (patch) => networkClient.send({ type: 'update_team_roster', ...patch }),
-    onLoadLibraryTeam: (teamId) => {
-      networkClient.send({ type: 'load_library_team', teamId });
-    },
-    teamLibraryItems: () => teamLibrary.list(),
-    onAddLibraryCountry: (countryId) => {
-      networkClient.send({ type: 'add_library_country', countryId });
-    },
-    countryLibraryItems: () => countryLibrary.list(),
-    onShowOthersMediaChange: (show) => {
-      saveShowOthersMedia(show);
-      lobbyOverlay.setShowOthersMedia(show);
-    },
-    onPreviewTeamSound: (kind, id, clipUrl) => {
-      sound.unlock();
-      if (clipUrl) sound.previewClip(clipUrl);
-      else if (kind === 'victory') sound.playVictorySound(id as VictorySoundId);
-      else sound.playLoserSound(id as LoserSoundId);
-    },
-    onSetReady: (ready) => {
-      sound.unlock();
-      networkClient.send({ type: 'set_ready', ready });
-    },
-    onKickPlayer: (playerId) => {
-      networkClient.send({ type: 'kick_player', playerId });
-    },
-    onStartMatch: () => {
-      sound.unlock();
-      networkClient.send({ type: 'start_match' });
-    },
-    onBackToSetup: () => {
-      lobbyRoomActive = false;
-      suppressLobbyDisconnectNotice = true;
-      try {
-        if (networkClient.getRoomState() !== null) {
-          networkClient.send({ type: 'leave_room' });
-        }
-        networkClient.disconnect(true);
-      } finally {
-        suppressLobbyDisconnectNotice = false;
-      }
-      lobbyCustomMapPreviewId = null;
-      lobbyOverlay.syncRoomState(null, null);
-      lobbyOverlay.hide();
-      returnToSetup();
-    },
-  }));
+  const lobbyOverlay = (app.lobbyOverlay = new LobbyOverlay(appRoot, app.lobby.callbacks));
   lobbyOverlay.setShowOthersMedia(loadShowOthersMedia());
 
   app.editorOverlay = new EditorOverlay(appRoot, createEditorCallbacks(app));
 
   const matchHud = (app.matchHud = new MatchHud(appRoot, {
-    onPhrase: (index) => {
-      if (session?.mode === 'online') networkClient.send({ type: 'action', kind: 'phrase', index });
-    },
+    onPhrase: (index) => app.lobby.sendPhrase(index),
     onSelectWeapon: (weaponId) => {
       sound.unlock();
       if (!session || paused || endOverlay.isOpen() || !playerControls.isHumanTurn()) return;
@@ -1578,20 +1110,10 @@ function bootstrap(): void {
     onResume: () => resumeMatch(),
     onRestartSameSeed: () => restartSameSeed(),
     onNewIsland: () => startNewRandomIsland(),
-    onReturnToLobby: () => {
-      if (session?.mode === 'online' && isLocalHost()) {
-        networkClient.send({ type: 'rematch' });
-      }
-    },
+    onReturnToLobby: () => app.lobby.rematch(),
     onBackToSetup: () => {
       if (session?.mode === 'online') {
-        networkClient.send({ type: 'leave_room' });
-        networkClient.disconnect(true);
-        networkClient.clearSavedSession();
-        lobbyCustomMapPreviewId = null;
-        lobbyOverlay.syncRoomState(null, null);
-        lobbyOverlay.hide();
-        setupOverlay.setRejoinRoomCode(null);
+        app.lobby.leaveMatchRoom();
       } else if (returnToEditorAfterMatch && app.editor.session !== null) {
         returnToEditorAfterMatch = false;
         enterEditorMode();
@@ -1640,31 +1162,7 @@ function bootstrap(): void {
   hybridCamera.setSetupPreview(true);
   setupOverlay.show();
 
-  const savedSession = networkClient.getSavedSession();
-  setupOverlay.setRejoinRoomCode(networkClient.getLastSeat()?.roomCode ?? null);
-
-  const joinParamRaw = new URLSearchParams(window.location.search).get('join');
-  const parsedJoinCode = joinParamRaw ? joinParamRaw.trim().toUpperCase() : null;
-  const joinParamCode =
-    parsedJoinCode && isValidRoomCode(parsedJoinCode) ? parsedJoinCode : null;
-
-  if (savedSession !== null && (!joinParamCode || savedSession.roomCode === joinParamCode)) {
-    silentAutoRejoinInFlight = true;
-    connectAndSend(
-      savedSession.serverUrl,
-      () => {
-        networkClient.send({
-          type: 'join_room',
-          roomCode: savedSession.roomCode,
-          playerName: savedSession.playerName,
-          reconnectToken: savedSession.reconnectToken,
-        });
-      },
-      { silent: true },
-    );
-  } else if (joinParamCode) {
-    openLobbyMode(joinParamCode);
-  }
+  app.lobby.joinFromUrl();
 
   // Input listeners (Pointer Lock: the Level Editor's Creative Fly mode, and free look in matches)
   document.addEventListener('pointerlockchange', () => {
@@ -2062,7 +1560,7 @@ function bootstrap(): void {
         newSkins = countForSkins();
         endOverlay.showMatchOver(view, {
           isOnline,
-          isHost: isOnline ? isLocalHost() : false,
+          isHost: isOnline ? app.lobby.isHost() : false,
           unlocked: newSkins,
         });
       }

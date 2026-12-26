@@ -11,6 +11,8 @@ import type { HybridCamera } from '../render/HybridCamera';
 import type { RenderInterpolator } from '../render/RenderInterpolator';
 import type { ShotGhost } from '../render/ShotGhost';
 import type { ActiveMatchSession } from '../net/MatchSession';
+import type { RoomStatePayload, ServerMessage } from '../net/Protocol';
+import type { RemoteMatchView } from '../net/RemoteMatchView';
 import type { VoxelGrid } from '../sim/voxel/VoxelGrid';
 import type { MatchConfig, Vec3 } from '../sim/game/Types';
 import type { CountryLibrary } from '../storage/CountryLibrary';
@@ -21,7 +23,7 @@ import type { TeamLibrary } from '../storage/TeamLibrary';
 import type { EditorOverlay } from '../ui/EditorOverlay';
 import type { EndOverlay } from '../ui/EndOverlay';
 import type { LobbyOverlay } from '../ui/LobbyOverlay';
-import type { MatchHud, MatchHudNetStatus } from '../ui/MatchHud';
+import type { MatchHud } from '../ui/MatchHud';
 import type { PracticePanel } from '../ui/PracticePanel';
 import type { RadarOverlay } from '../ui/RadarOverlay';
 import type { SetupOverlay } from '../ui/SetupOverlay';
@@ -31,6 +33,7 @@ import type { EditorMode } from './EditorMode';
 import type { MapChoice } from './MapChoice';
 import type { MatchScene } from './MatchScene';
 import type { NetBanner } from './NetBanner';
+import type { OnlineLobby } from './OnlineLobby';
 import type { Placement } from './Placement';
 import type { PlayerControls } from './PlayerControls';
 import type { SetupPreview } from './SetupPreview';
@@ -70,6 +73,7 @@ export interface App {
   editorFiles: EditorFiles;
   placement: Placement;
   matchScene: MatchScene;
+  lobby: OnlineLobby;
   // stand-in that main.ts fills from its own variables until the modes have a module
   modes: {
     readonly mode: AppMode;
@@ -79,12 +83,18 @@ export interface App {
     readonly elapsedTime: number;
     /** Our team in an online match (-1 while watching); undefined offline. */
     readonly onlineLocalTeamIndex: number | undefined;
-    netStatus(): MatchHudNetStatus | null;
+    readonly onlineRemoteView: RemoteMatchView | null;
+    readonly matchOverShown: boolean;
+    /** The end screen on show is drawn again: the room may have a new host. */
+    refreshMatchOver(): void;
+    toLobby(prefillJoinCode?: string | null, activeRoom?: RoomStatePayload | null): void;
+    backToLobby(room: RoomStatePayload): void;
+    startOnline(init: Extract<ServerMessage, { type: 'match_init' }>): void;
     /** The next CPU turn gets its thinking bubble again. */
     clearCpuThinking(): void;
     /** Plays the editor's map; leaving that match leads back to the editor. */
     playtest(config: MatchConfig, grid: VoxelGrid): void;
-    returnToSetup(): void;
+    toSetup(): void;
   };
 }
 

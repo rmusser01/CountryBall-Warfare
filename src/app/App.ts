@@ -10,7 +10,8 @@ import type { GraveField } from '../render/GraveField';
 import type { HybridCamera } from '../render/HybridCamera';
 import type { RenderInterpolator } from '../render/RenderInterpolator';
 import type { ShotGhost } from '../render/ShotGhost';
-import type { Vec3 } from '../sim/game/Types';
+import type { ActiveMatchSession } from '../net/MatchSession';
+import type { MatchView, Vec3, WeaponId } from '../sim/game/Types';
 import type { CountryLibrary } from '../storage/CountryLibrary';
 import type { EditorDraftStore } from '../storage/EditorDraftStore';
 import type { MapLibrary } from '../storage/MapLibrary';
@@ -22,10 +23,12 @@ import type { LobbyOverlay } from '../ui/LobbyOverlay';
 import type { MatchHud } from '../ui/MatchHud';
 import type { PracticePanel } from '../ui/PracticePanel';
 import type { RadarOverlay } from '../ui/RadarOverlay';
+import type { FortPlacementMode } from '../ui/FortTargeting';
 import type { SetupOverlay } from '../ui/SetupOverlay';
 import type { SpeechBubbles } from '../ui/SpeechBubbles';
 import type { MapChoice } from './MapChoice';
 import type { NetBanner } from './NetBanner';
+import type { PlayerControls } from './PlayerControls';
 
 export interface App {
   // long-lived parts, unchanged classes
@@ -56,7 +59,39 @@ export interface App {
   mapChoice: MapChoice;
   pointer: Pointer;
   drag: DragState;
+  controls: PlayerControls;
+  // stand-ins that main.ts fills from its own variables until these modules exist
+  modes: {
+    readonly mode: AppMode;
+    readonly session: ActiveMatchSession | null;
+    readonly paused: boolean;
+  };
+  placement: {
+    mode(): PlacementMode;
+    readonly fort: FortPlacementMode | null;
+    clearFort(): void;
+    /** Forget the spot under the pointer. */
+    clearHover(): void;
+    turn(dir: 1 | -1): void;
+    cycleBridge(): void;
+    isTabletopForced(view: MatchView): boolean;
+    applyPostWeaponSelect(weaponId?: WeaponId): void;
+  };
 }
+
+export type AppMode = 'setup' | 'lobby' | 'editor' | 'match';
+
+export type PlacementMode =
+  | 'airstrike'
+  | 'napalm_strike'
+  | 'super_strike'
+  | 'homing'
+  | 'teleport'
+  | 'girder'
+  | null;
+
+/** How far a pointer ray reaches when it picks a spot on the map. */
+export const PLACEMENT_RAY_MAX_DIST = 420;
 
 /** Where the mouse was last seen, and whether it is over the canvas. */
 export class Pointer {

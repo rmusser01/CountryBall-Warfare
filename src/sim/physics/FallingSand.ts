@@ -195,7 +195,7 @@ function cellsIn(pos: Vec3): Vec3[] {
 }
 
 /**
- * Lifts a buried ball onto the sand over it. Buried: sand right above it and no room to either side.
+ * Lifts a buried ball onto the sand over it. Buried: sand right above it and no way to move a whole block.
  * Returns false when it isn't, or when something other than sand is in the way.
  */
 export function climbOut(grid: VoxelGrid, unit: UnitState): boolean {
@@ -203,7 +203,7 @@ export function climbOut(grid: VoxelGrid, unit: UnitState): boolean {
   const r = UNIT_COLLISION_RADIUS;
   if (grid.get(x, Math.floor(y + r - 1e-3) + 1, z) !== SAND) return false;
   const ways = grid.strip ? [[1, 0], [-1, 0]] : [[1, 0], [-1, 0], [0, 1], [0, -1]];
-  if (ways.some(([dx, dz]) => !overlapsSolid(grid, x + dx * 0.3, y, z + dz * 0.3, r))) return false;
+  if (ways.some(([dx, dz]) => !overlapsSolid(grid, x + dx, y, z + dz, r))) return false;
   for (let floor = Math.floor(y - r) + 1; floor <= grid.sizeY; floor++) {
     const pos = { x, y: floor + r, z };
     const inWay = cellsIn(pos).map((c) => grid.get(c.x, c.y, c.z)).filter((m) => m !== AIR);

@@ -92,7 +92,7 @@ So on soft 3D ground a bazooka feels as it does now. On rocky maps, and with big
 **Balls**
 - Sand doesn't pass through a ball. It lands on it, piles up round it and can bury it.
 - Sand that came down 3 blocks or more, falling or sliding, hurts the ball it lands on: 1 health for each block of sand in 3D, 2 in Side View (where a layer over a ball has half as many blocks). At most 35 for one collapse, the same as the most a fall can cost. The number appears when the sand stops.
-- A buried ball climbs out on top of the sand when its turn comes, so nobody misses a turn. "Buried" means sand right above it and no room to move to any side. It can't climb through rock or other blocks.
+- A buried ball climbs out on top of the sand when its turn comes, so nobody misses a turn. "Buried" means sand right above it and no way to move a whole block. It can't climb through rock or other blocks.
 - A turn ends only once the sand has stopped.
 
 **Other things**

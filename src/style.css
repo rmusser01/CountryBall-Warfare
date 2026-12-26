@@ -2466,12 +2466,11 @@ button.tp-head {
 /* ---------- FPS aim reticle ---------- */
 .fps-reticle {
   position: fixed;
-  inset: 0;
+  inset: calc(50% - 29px) 0 0; /* the ring, not the ring plus its text, sits on the shot */
   pointer-events: none;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
   z-index: 12;
 }
 

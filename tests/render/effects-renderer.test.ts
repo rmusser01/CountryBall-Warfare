@@ -270,6 +270,42 @@ describe('EffectsRenderer', () => {
     effects.dispose();
   });
 
+  it('3D guns show a laser up to what they would hit, cyan on an enemy, instead of dots', () => {
+    const grid = createFlatGrid(14);
+    const engine = new MatchEngine(createTestConfig(), grid);
+    const effects = new EffectsRenderer();
+    engine.phase = 'ACTING';
+    engine.selectedWeapon = 'shotgun';
+    const active = engine.getActiveUnit()!;
+    const enemy = engine.units.find((u) => u.teamIndex !== active.teamIndex)!;
+    for (const u of engine.units) if (u !== active && u !== enemy) u.alive = false;
+    active.pos = { x: 40, y: 30, z: 40 };
+    enemy.pos = { x: 40, y: 30, z: 60 };
+    active.aimYaw = 0;
+    active.aimPitch = 0;
+
+    effects.syncEntities(engine, 0.5);
+    const sight = effects.group.getObjectByName('gun-sight') as THREE.Group;
+    const [, dot] = sight.children as THREE.Mesh[];
+    const color = (dot.material as THREE.MeshBasicMaterial).color;
+    expect(sight.visible).toBe(true);
+    expect(effects.group.getObjectByName('aim-dots')!.visible).toBe(false);
+    expect(color.getHexString()).toBe('2ff3ff');
+    expect(dot.position.z).toBeGreaterThan(58.5);
+    expect(dot.position.z).toBeLessThan(60);
+
+    active.aimPitch = -0.6; // the ground in front
+    effects.syncEntities(engine, 0.6);
+    expect(color.getHexString()).toBe('ff2e2e');
+    expect(dot.position.y).toBeCloseTo(15, 1);
+
+    engine.selectedWeapon = 'bazooka';
+    effects.syncEntities(engine, 0.7);
+    expect(sight.visible).toBe(false);
+
+    effects.dispose();
+  });
+
   it('projects airstrike preview markers onto cave roofs via raycastVoxels', () => {
     const grid = createFlatGrid(14);
     // Add a cave roof at y = 30 above center (64, 64)

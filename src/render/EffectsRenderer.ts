@@ -12,9 +12,11 @@ import {
   type MineState,
   type ProjectileState,
   type SimEvent,
+  type UnitState,
   type Vec3,
 } from '../sim/game/Types';
-import { WEAPONS } from '../sim/game/Weapons';
+import { gunHit, GUN_MUZZLE_Y } from '../sim/game/GunLock';
+import { GUNS, isGun, WEAPONS } from '../sim/game/Weapons';
 import { GAS_CLOUD_TURN_ENDS, GAS_CLOUD_VERTICAL_SCALE } from '../sim/game/HazardSystem';
 import { GRAVITY } from '../sim/physics/PhysicsStepper';
 import { findRopeHold, ROPE_MAX_PIVOTS } from '../sim/physics/RopePhysics';
@@ -142,6 +144,10 @@ export class EffectsRenderer {
   private readonly aimArrowGroup: THREE.Group;
   private readonly aimDotsGroup: THREE.Group;
   private readonly aimDots: THREE.Mesh[] = [];
+  private readonly sightGroup: THREE.Group;
+  private readonly sightBeam: THREE.Mesh;
+  private readonly sightDot: THREE.Mesh;
+  private readonly matSight: THREE.MeshBasicMaterial;
   private readonly airstrikePreviewGroup: THREE.Group;
   private readonly airstrikeRing: THREE.Mesh;
   private readonly airstrikeRingMat: THREE.MeshBasicMaterial;
@@ -709,7 +715,20 @@ export class EffectsRenderer {
       this.aimDotsGroup.add(dot);
     }
 
-    this.aimGroup.add(this.aimArrowGroup, this.aimDotsGroup);
+    // Laser sight of the 3D guns
+    this.sightGroup = new THREE.Group();
+    this.sightGroup.name = 'gun-sight';
+    this.matSight = this.track(
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false }),
+    );
+    this.sightBeam = new THREE.Mesh(
+      this.track(new THREE.CylinderGeometry(0.045, 0.045, 1, 6, 1, true)),
+      this.matSight,
+    );
+    this.sightDot = new THREE.Mesh(this.track(new THREE.SphereGeometry(0.2, 10, 8)), this.matSight);
+    this.sightGroup.add(this.sightBeam, this.sightDot);
+
+    this.aimGroup.add(this.aimArrowGroup, this.aimDotsGroup, this.sightGroup);
     this.group.add(this.aimGroup);
 
     // Airstrike Surface Preview
@@ -2480,11 +2499,12 @@ export class EffectsRenderer {
     // Launch-tangent dots: in FPS mode, hide straight shotgun dots (crosshair is exact)
     // and push ballistic arc dots slightly further out so no blobby dot blocks the reticle.
     const weapon = WEAPONS[engine.selectedWeapon];
-    const isHitscanAim =
-      engine.selectedWeapon === 'shotgun' ||
-      engine.selectedWeapon === 'sniper' ||
-      engine.selectedWeapon === 'smg';
-    const showDots = fpsActive ? weapon.chargeable : weapon.chargeable || isHitscanAim;
+    const gun = isGun(engine.selectedWeapon) ? GUNS[engine.selectedWeapon] : null;
+    this.sightGroup.visible = gun !== null && !engine.grid.strip;
+    if (gun && this.sightGroup.visible) {
+      this.syncGunSight(engine, active, gun.range, fpsActive, viewerTeamIndex);
+    }
+    const showDots = weapon.chargeable || (gun !== null && !fpsActive && !this.sightGroup.visible);
     this.aimDotsGroup.visible = showDots;
     if (!showDots) return;
 
@@ -2522,6 +2542,44 @@ export class EffectsRenderer {
         this.aimDots[i].scale.setScalar(1.0);
       }
     }
+  }
+
+  /** The laser runs to whatever the shot would hit: red, or cyan with a bigger dot on an enemy. */
+  private syncGunSight(
+    engine: MatchView,
+    active: UnitState,
+    range: number,
+    fpsActive: boolean,
+    viewerTeamIndex: number | null,
+  ): void {
+    const seen = engine.units.filter(
+      (u) => viewerTeamIndex === null || engine.fog.isUnitVisibleToTeam(viewerTeamIndex, u),
+    );
+    const aim = { yaw: active.aimYaw, pitch: active.aimPitch };
+    const { point, unit } = gunHit(engine.grid, seen, active, aim, range);
+    const onEnemy = unit !== null && unit.teamIndex !== active.teamIndex;
+    this.matSight.color.set(onEnemy ? '#2ff3ff' : '#ff2e2e');
+
+    const dir = getAimDirection(aim.yaw, aim.pitch);
+    // First person looks straight down the barrel: start lower, or the beam is one dot
+    const start = fpsActive ? 1.2 : 1.3;
+    const width = fpsActive ? 0.3 : 1;
+    const from = this.sightBeam.position.set(
+      active.pos.x + dir.x * start,
+      active.pos.y + GUN_MUZZLE_Y - (fpsActive ? 0.3 : 0) + dir.y * start,
+      active.pos.z + dir.z * start,
+    );
+    this.sightDot.position.set(point.x, point.y, point.z);
+    this.tmpDir.subVectors(this.sightDot.position, from);
+    const length = this.tmpDir.length();
+    this.sightBeam.visible = length > 0.05;
+    this.sightBeam.scale.set(width, Math.max(length, 0.05), width);
+    this.sightBeam.quaternion.setFromUnitVectors(UP_AXIS, this.tmpDir.normalize());
+    from.lerp(this.sightDot.position, 0.5);
+
+    // Far away the dot grows, or it is too small to see
+    const far = Math.hypot(point.x - active.pos.x, point.y - active.pos.y, point.z - active.pos.z);
+    this.sightDot.scale.setScalar((onEnemy ? 1.5 : 1) * Math.max(fpsActive ? 0.4 : 1, far / 30));
   }
 
   setAirstrikePreview(

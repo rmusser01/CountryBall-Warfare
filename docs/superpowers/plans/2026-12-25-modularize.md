@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- **Do not start until PRs 69, 77, 79, 80 and 81 are merged.** Then rebase this branch on `origin/main`.
+- Each PR starts from `origin/main` after the one before it is merged. If another branch changes a function after it has moved, make the same change in its new home when rebasing.
 - Move code, do not rewrite it. The only edits allowed inside a moved body: `this.` becomes the first parameter, names of moved functions, imports.
 - Order of `rng()` calls, `nextId()` calls and `events.push()` must not change.
 - A recorded hash (`tests/golden/__snapshots__/`) may change only in a commit that changes gameplay, never on a refactor branch.
@@ -223,6 +223,18 @@ export class MapChoice { selectedId: string | null; active: CustomMapChoice | nu
 ```
 
 **Rule for tasks 5–9:** a module is `createX(app: App)` or a class. Its state is private; others call its functions. If two modules write one variable today, it belongs to the one named here and the other calls a function.
+
+**Homes for newer code (tasks 5–9):**
+
+- `App.ts`: `pointerRay` with its `raycaster` and `pointerNdc`, as a function that takes the diorama; placement and the editor both use it.
+- `PlayerControls`: `isSwimming isShotgunMidBurst skipOwnTurn skipAsked isPointerLocked requestPointerLockSafe exitPointerLockSafe lookDelta`.
+- `Placement`: `getPlacementMode` (as `mode()`), `sweepYawFor getCurrentBridgeShape isTabletopForced forceTabletopIfNeeded applyPostWeaponSelect`.
+- `MatchScene`: `unitGroup surfacePos`.
+- `EditorMode`: `lastFlyTool` and every function whose name contains `Editor`, except those listed for `EditorAim`; also `setsBoxHeight executeCreativeAction`. `editableOrNull` goes to `EditorAim`.
+- `OnlineLobby`: `isLocalHost connectAndSend clearJoinParamFromUrl joinParamRaw`.
+- `Modes`: `newSkins countedSessions countForSkins startRange inTestMatch initMatchPresentation preloadTeamClips startPracticeControls clearMatchSession`.
+- `Listeners`: `useTouch touchControls`.
+- Stay in `main.ts`: overlay construction, with callbacks that only call the owner; `rememberAudio`, `uploadAsset`.
 
 - [ ] **Step 1: Test `NetBanner`** with fake timers: `showFor('hi')` clears after 5,000 ms; `hold('hi')` is still there after 60,000 ms; `hold` after `showFor` cancels the timer; `clear()` resets `text` to null and `warn` to false.
 - [ ] **Step 2: Implement both, use them in `main.ts`.** The three `netBanner*` variables and nine map-choice variables (`selectedSetupCustomMapId`, eight `activeCustom*`) disappear; `lastPointerClient` and `pointerOverCanvas` become `app.pointer`.

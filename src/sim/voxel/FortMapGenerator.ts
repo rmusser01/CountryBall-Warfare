@@ -10,12 +10,12 @@ import {
   type SeaDepth,
   Vec3,
   VoxelMaterial,
-} from '../game/Types';
+} from '../core/Types';
 import { PATCH_NOISE } from './IslandGenerator';
 import { createNoise2D, createRng } from './Prng';
 import { addRopeAnchors3D } from './RopeAnchors';
 import { placeStructures3D } from './Structures3D';
-import { recomputeFortSlotNeighbors } from '../editor/FortSlotGraph';
+import { recomputeFortSlotNeighbors } from './FortSlotGraph';
 import { VoxelGrid } from './VoxelGrid';
 
 export interface GeneratedFortArena {

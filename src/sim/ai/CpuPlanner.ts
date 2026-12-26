@@ -10,8 +10,8 @@ import {
 } from '../game/FortSystem';
 import { GAS_CLOUD_RADIUS } from '../game/HazardSystem';
 import { AIM_ORIGIN_HEIGHT, DEFAULT_SAFETY_FUSE, HOMING_CLIMB_SECONDS, MatchEngine, MUZZLE_OFFSET } from '../game/MatchEngine';
-import { isSubmerged } from '../game/Shoes';
-import { snapYawToPlane } from '../game/StripPlane';
+import { isSubmerged } from '../physics/Shoes';
+import { snapYawToPlane } from '../voxel/StripPlane';
 import {
   AIM_PITCH_MAX,
   aimPitchMinFor,

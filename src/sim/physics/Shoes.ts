@@ -1,4 +1,4 @@
-import { isUnderWaterline, UNIT_COLLISION_RADIUS, type ShoeId, type UnitState, type WeaponId } from './Types';
+import { isUnderWaterline, UNIT_COLLISION_RADIUS, type ShoeId, type UnitState, type WeaponId } from '../core/Types';
 
 /** How many of the ball's own turns a pair lasts, the one it goes on in included. */
 export const shoeTurns = (kind: ShoeId): number => (kind === 'scuba' ? 3 : 2);

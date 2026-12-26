@@ -1,4 +1,4 @@
-import { Vec3, VoxelMaterial } from '../game/Types';
+import { Vec3, VoxelMaterial } from '../core/Types';
 import { VoxelGrid } from './VoxelGrid';
 
 interface SpawnCandidate {

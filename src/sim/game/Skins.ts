@@ -1,7 +1,8 @@
 /** Ball skins and what earns each one. Looks only: nothing here changes how a match plays. */
 
-export const SKIN_IDS = ['classic', 'camo', 'warpaint', 'frost', 'tiger', 'midnight', 'golden'] as const;
-export type SkinId = (typeof SKIN_IDS)[number];
+import { SKIN_IDS, type SkinId } from '../core/Types';
+
+export { SKIN_IDS, type SkinId };
 
 export function isSkinId(v: unknown): v is SkinId {
   return (SKIN_IDS as readonly unknown[]).includes(v);

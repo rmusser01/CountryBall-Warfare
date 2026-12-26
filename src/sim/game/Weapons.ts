@@ -169,9 +169,6 @@ export const WEAPON_CATEGORIES: ReadonlyArray<{
   },
 ];
 
-/** A Torpedo's blocks per second under water. */
-export const TORPEDO_SPEED = 20;
-
 /** Shared shape for crate-only super weapons: non-chargeable, single-shot, no fuse/wind/bounce. */
 function superWeapon(
   id: WeaponId,

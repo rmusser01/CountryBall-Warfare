@@ -6,7 +6,7 @@ import {
   ResolvedCountryMap,
   type SeaDepth,
   VoxelMaterial,
-} from '../game/Types';
+} from '../core/Types';
 import { composeCountryTerrain } from './CountryComposer';
 import { resolveCountryMap } from './CountryShapes';
 import { createNoise2D, createNoise3D, createRng } from './Prng';

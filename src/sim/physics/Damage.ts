@@ -1,4 +1,4 @@
-import type { UnitState } from './Types';
+import type { UnitState } from '../core/Types';
 
 /** Health a ball will have once the turn settles; 0 means it is beaten but still in play. */
 export function effectiveHp(unit: UnitState): number {

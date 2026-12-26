@@ -7,7 +7,8 @@ import {
 import { SKY_WEAPONS } from '../../src/sim/game/Weapons';
 import { createRng } from '../../src/sim/voxel/Prng';
 import { findSpawnPoints } from '../../src/sim/voxel/SpawnValidator';
-import { generateStrip, resolveStripStyle, STRIP_SEA_MARGIN } from '../../src/sim/voxel/StripGenerator';
+import { generateStrip, resolveStripStyle } from '../../src/sim/voxel/StripGenerator';
+import { STRIP_SEA_MARGIN } from '../../src/sim/voxel/StripPlane';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 
 const STYLES: StripStyleId[] = ['stacks', 'islands', 'grotto', 'twin_forts'];

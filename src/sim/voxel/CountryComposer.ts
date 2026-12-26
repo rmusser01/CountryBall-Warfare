@@ -1,4 +1,4 @@
-import type { CountryMapId, ResolvedCountryMap } from '../game/Types';
+import type { CountryMapId, ResolvedCountryMap } from '../core/Types';
 import {
   getProjectedCountryShape,
   type Point2D,

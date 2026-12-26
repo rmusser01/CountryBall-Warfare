@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { LocalMatchSession } from '../../src/net/MatchSession';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
-import { isSubmerged, swims } from '../../src/sim/game/Shoes';
+import { isSubmerged, swims } from '../../src/sim/physics/Shoes';
 import {
   FIXED_DT,
   type MatchConfig,

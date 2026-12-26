@@ -14,7 +14,7 @@ import {
   parseCustomMapJson,
   serializeCustomMap,
 } from '../../src/sim/editor/CustomMapFormat';
-import { validateCustomFortSlots } from '../../src/sim/editor/FortSlotGraph';
+import { validateCustomFortSlots } from '../../src/sim/voxel/FortSlotGraph';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
   MAP_SIZE_PRESETS,

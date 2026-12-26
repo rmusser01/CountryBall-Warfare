@@ -30,7 +30,7 @@ import {
   parseCustomMapJson,
   type CustomMapData,
 } from '../src/sim/editor/CustomMapFormat';
-import { validateCustomFortSlots } from '../src/sim/editor/FortSlotGraph';
+import { validateCustomFortSlots } from '../src/sim/voxel/FortSlotGraph';
 import { DEFAULT_FOG_VISION_RADIUS } from '../src/sim/game/FogOfWar';
 import { GUN_GAME_HP } from '../src/sim/game/GunGame';
 import { MatchEngine } from '../src/sim/game/MatchEngine';

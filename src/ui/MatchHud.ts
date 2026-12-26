@@ -4,7 +4,7 @@ import { gunStepLabel } from '../sim/game/GunGame';
 import { PhraseMenu } from './PhraseMenu';
 import type { CameraMode } from '../render/HybridCamera';
 import { BRIDGE_SHAPE_LABELS } from '../sim/game/BridgeBuilder';
-import { effectiveHp } from '../sim/game/Damage';
+import { effectiveHp } from '../sim/physics/Damage';
 import { FORT_BUILDING_DEFS, FORT_CONSTRUCTIBLE_KINDS } from '../sim/game/FortBlueprints';
 import {
   FORT_BRIDGE_CAP,
@@ -20,7 +20,7 @@ import {
   type MatchView,
   type WeaponId,
 } from '../sim/game/Types';
-import { isSubmerged, SNORKEL_DEPTH } from '../sim/game/Shoes';
+import { isSubmerged, SNORKEL_DEPTH } from '../sim/physics/Shoes';
 import { QUICK_BAR_WEAPONS, UNDERWATER_WEAPONS, SKY_WEAPONS, WEAPON_CATEGORIES, WEAPON_ORDER, WEAPONS } from '../sim/game/Weapons';
 import { HpCountdown, pendingTint } from './hpCountdown';
 import { TeamPanel } from './TeamPanel';

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { recomputeFortSlotNeighbors, validateCustomFortSlots } from '../../src/sim/editor/FortSlotGraph';
+import { recomputeFortSlotNeighbors, validateCustomFortSlots } from '../../src/sim/voxel/FortSlotGraph';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
   PROCEDURAL_PRESETS,

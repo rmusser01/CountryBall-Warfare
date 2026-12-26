@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { STRIP_STYLE_LABELS, VoxelMaterial, type BiomeId, type StripStyleId } from '../../src/sim/game/Types';
-import { STRIP_SEA_MARGIN, drawStripTerrain, generateStrip, resolveStripStyle } from '../../src/sim/voxel/StripGenerator';
+import { drawStripTerrain, generateStrip, resolveStripStyle } from '../../src/sim/voxel/StripGenerator';
+import { STRIP_SEA_MARGIN } from '../../src/sim/voxel/StripPlane';
 import type { StructureKind } from '../../src/sim/voxel/Structures';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 

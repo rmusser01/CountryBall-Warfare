@@ -15,7 +15,7 @@ import {
   type CustomSpawnPin,
   type FortSlotDef,
 } from '../../src/sim/game/Types';
-import type { FortValidationReport } from '../../src/sim/editor/FortSlotGraph';
+import type { FortValidationReport } from '../../src/sim/voxel/FortSlotGraph';
 import type { FortPlacementPreview } from '../../src/sim/editor/EditorSession';
 
 describe('EditorRenderer brush cursor & spawn pin visuals', () => {

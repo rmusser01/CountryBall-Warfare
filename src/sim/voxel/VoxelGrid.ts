@@ -1,4 +1,4 @@
-import { CHUNK_SIZE, GRID_X, GRID_Y, GRID_Z, Vec3, VoxelMaterial } from '../game/Types';
+import { CHUNK_SIZE, GRID_X, GRID_Y, GRID_Z, Vec3, VoxelMaterial } from '../core/Types';
 
 const MAX_CARVE_RUBBLE = 24;
 const SPECK_PRUNE_PASSES = 2;

@@ -1,6 +1,6 @@
 /** Spires, arches, overhangs, floating rocks and girder frames on a finished 3D map, made from the Side View's 2D shapes. */
-import { VoxelMaterial } from '../game/Types';
-import type { Rng } from '../game/HazardSystem';
+import { VoxelMaterial } from '../core/Types';
+import type { Rng } from './Prng';
 import {
   archProfile,
   floatingProfile,

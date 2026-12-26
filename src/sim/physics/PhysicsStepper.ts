@@ -1,4 +1,4 @@
-import { addPendingDamage } from '../game/Damage';
+import { addPendingDamage } from './Damage';
 import {
   GRID_X,
   GRID_Z,
@@ -7,10 +7,9 @@ import {
   type ProjectileState,
   type UnitState,
   type Vec3,
-} from '../game/Types';
-import { CLIMB_SPEED, drowns, isSubmerged, RUN_SCALE, SWIM_SPEED, swims, wears } from '../game/Shoes';
-import { holdOnPlane } from '../game/StripPlane';
-import { TORPEDO_SPEED } from '../game/Weapons';
+} from '../core/Types';
+import { CLIMB_SPEED, drowns, isSubmerged, RUN_SCALE, SWIM_SPEED, swims, wears } from './Shoes';
+import { holdOnPlane } from '../voxel/StripPlane';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
 import { estimateSurfaceNormal } from './SurfaceNormal';
 import { raycastUnits, raycastVoxels } from './VoxelRaycast';
@@ -19,6 +18,8 @@ export const GRAVITY = 32;
 export const MOVE_SPEED = 9.5;
 export const JUMP_SPEED = 13.5;
 export const BOARD_OUT_MARGIN = 12;
+/** A Torpedo's blocks per second under water. */
+export const TORPEDO_SPEED = 20;
 
 const MAX_SUBSTEP_DIST = 0.35;
 const OVERLAP_EPS = 1e-3;

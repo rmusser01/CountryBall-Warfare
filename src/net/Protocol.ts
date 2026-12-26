@@ -1,4 +1,4 @@
-import { MAX_CUSTOM_FORT_SLOTS } from '../sim/editor/FortSlotGraph';
+import { MAX_CUSTOM_FORT_SLOTS } from '../sim/voxel/FortSlotGraph';
 import { GUN_LADDER } from '../sim/game/GunGame';
 import { isAmmoRules, isStartHp, type AmmoRules } from '../sim/game/Rules';
 import { PHRASES } from './Phrases';
@@ -62,7 +62,7 @@ import { MAX_PLAYER_NAME_LEN, MAX_TEAM_NAME_LEN, sanitizeDisplayName } from './D
 import { LIBRARY_ID_RE } from './LibraryApi';
 import { cleanMedia } from './TeamLibraryFormat';
 import { POGO_HEIGHTS } from '../sim/game/Pogo';
-import { isShoes } from '../sim/game/Shoes';
+import { isShoes } from '../sim/physics/Shoes';
 import { ROPE_LATCHES, WEAPONS } from '../sim/game/Weapons';
 import { ROPE_MAX_PIVOTS } from '../sim/physics/RopePhysics';
 import { MAX_SKIPS } from '../sim/physics/PhysicsStepper';

@@ -1,4 +1,4 @@
-import { effectiveHp } from '../../src/sim/game/Damage';
+import { effectiveHp } from '../../src/sim/physics/Damage';
 import { describe, it, expect } from 'vitest';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
 import {

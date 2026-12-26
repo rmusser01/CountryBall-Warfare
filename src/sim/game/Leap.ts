@@ -1,5 +1,5 @@
 import { GRAVITY, JUMP_SPEED } from '../physics/PhysicsStepper';
-import { RUN_SCALE, wears } from './Shoes';
+import { RUN_SCALE, wears } from '../physics/Shoes';
 import type { UnitState, Vec3 } from './Types';
 
 /** Blocks a standing jump carries the ball forward on flat ground. */

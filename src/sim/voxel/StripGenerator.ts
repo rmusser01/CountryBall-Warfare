@@ -1,13 +1,12 @@
-import { VoxelMaterial, type BiomeId, type SeaDepth, type StripStyleChoice, type StripStyleId } from '../game/Types';
+import { VoxelMaterial, type BiomeId, type SeaDepth, type StripStyleChoice, type StripStyleId } from '../core/Types';
 import { withDeepSea } from './DeepSea';
 import { pickVoxelMaterial } from './IslandGenerator';
 import { createNoise2D, createRng } from './Prng';
 import { addRopeAnchors } from './RopeAnchors';
-import { drawShape, GROUND, STRIP_SEA_MARGIN, type ShapeStyleId } from './StripShapes';
+import { drawShape, GROUND, type ShapeStyleId } from './StripShapes';
 import { placeStructures, type PlacedStructure, type StructureKind } from './Structures';
+import { STRIP_SEA_MARGIN } from './StripPlane';
 import type { VoxelGrid } from './VoxelGrid';
-
-export { STRIP_SEA_MARGIN };
 
 /** What Random picks from. The Lagoon plays so differently that it is only ever picked by name. */
 const STYLES: StripStyleId[] = ['spires', 'construction', 'cavern', 'stacks', 'islands', 'grotto', 'twin_forts'];

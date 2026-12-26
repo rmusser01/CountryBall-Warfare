@@ -18,7 +18,7 @@ import {
   isSuperStrikeWeapon,
   isTabletopForcedWeapon,
 } from './ui/targetPan';
-import { snapYawToPlane } from './sim/game/StripPlane';
+import { snapYawToPlane } from './sim/voxel/StripPlane';
 import * as THREE from 'three';
 import { SoundEngine, soundFileUrl } from './audio/SoundEngine';
 import {
@@ -48,7 +48,7 @@ import { EditorSession } from './sim/editor/EditorSession';
 import {
   recomputeFortSlotNeighbors,
   validateCustomFortSlots,
-} from './sim/editor/FortSlotGraph';
+} from './sim/voxel/FortSlotGraph';
 import { isHillTool, type EditorToolId } from './sim/editor/VoxelBrush';
 import { BRIDGE_SHAPE_ORDER, validateBridgePlacement } from './sim/game/BridgeBuilder';
 import { FortSystem } from './sim/game/FortSystem';
@@ -84,7 +84,7 @@ import {
   type WeaponId,
 } from './sim/game/Types';
 import { GunLock } from './sim/game/GunLock';
-import { swims } from './sim/game/Shoes';
+import { swims } from './sim/physics/Shoes';
 import { GUNS, isGun, QUICK_BAR_WEAPONS, WEAPONS } from './sim/game/Weapons';
 import { raycastUnits, raycastVoxels } from './sim/physics/VoxelRaycast';
 import { countryMapKey, resolveCountryMap } from './sim/voxel/CountryShapes';

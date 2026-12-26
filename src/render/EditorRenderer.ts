@@ -4,7 +4,7 @@ import type { MirrorKeep } from '../sim/editor/MapMirror';
 import { VoxelGrid } from '../sim/voxel/VoxelGrid';
 import { VoxelMesher } from './VoxelMesher';
 import type { FortPlacementPreview, SpawnPinStatus } from '../sim/editor/EditorSession';
-import type { FortValidationReport } from '../sim/editor/FortSlotGraph';
+import type { FortValidationReport } from '../sim/voxel/FortSlotGraph';
 import { isHillTool } from '../sim/editor/VoxelBrush';
 import type { BrushShape, EditorToolId } from '../sim/editor/VoxelBrush';
 import {

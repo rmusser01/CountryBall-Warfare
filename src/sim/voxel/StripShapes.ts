@@ -1,14 +1,12 @@
-import { VoxelMaterial as M, type StripStyleId } from '../game/Types';
+import { VoxelMaterial as M, type StripStyleId } from '../core/Types';
 import { createNoise2D, createRng } from './Prng';
+import { STRIP_SEA_MARGIN } from './StripPlane';
 
 /** The styles drawn as a picture, because they have rock over air: caps, decks and rooms. */
 export type ShapeStyleId = Extract<StripStyleId, 'stacks' | 'islands' | 'grotto' | 'twin_forts'>;
 
 /** A cell of natural ground, to be given the biome's materials. Any other value is the material itself. */
 export const GROUND = 255;
-
-/** Columns of open sea at each end of a strip. */
-export const STRIP_SEA_MARGIN = 12;
 
 /** Floor to floor in a fort, and the steps of a stair between them. */
 const STOREY = 9;

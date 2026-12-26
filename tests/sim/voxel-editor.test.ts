@@ -8,7 +8,7 @@ import {
   encodeVoxelsRle,
   parseCustomMapJson,
 } from '../../src/sim/editor/CustomMapFormat';
-import { getFortMaxBridgeSpan } from '../../src/sim/editor/FortSlotGraph';
+import { getFortMaxBridgeSpan } from '../../src/sim/voxel/FortSlotGraph';
 import { VoxelMaterial, type FortTemplateId } from '../../src/sim/game/Types';
 import { generateIsland } from '../../src/sim/voxel/IslandGenerator';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';

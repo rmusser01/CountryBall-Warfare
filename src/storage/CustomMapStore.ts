@@ -1,5 +1,5 @@
 import { mapSizeError, parseCustomMapJson, type CustomMapData } from '../sim/editor/CustomMapFormat';
-import { countStructuralFortTeams } from '../sim/editor/FortSlotGraph';
+import { countStructuralFortTeams } from '../sim/voxel/FortSlotGraph';
 import { MAP_SIZE_PRESETS, type BiomeId, type MapSizeId } from '../sim/game/Types';
 import type { VoxelGrid } from '../sim/voxel/VoxelGrid';
 

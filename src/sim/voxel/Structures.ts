@@ -1,5 +1,5 @@
-import { VoxelMaterial } from '../game/Types';
-import type { Rng } from '../game/HazardSystem';
+import { VoxelMaterial } from '../core/Types';
+import type { Rng } from './Prng';
 import type { VoxelGrid } from './VoxelGrid';
 
 export type StructureKind = 'spire' | 'arch' | 'overhang' | 'floating' | 'girder';

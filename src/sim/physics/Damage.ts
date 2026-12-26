@@ -6,7 +6,7 @@ export function effectiveHp(unit: UnitState): number {
 }
 
 /**
- * Records a hit that comes off when the turn settles (see MatchEngine.settleDamage). Returns how much
+ * Records a hit that comes off when the turn settles (see engine/Blasts.settleDamage). Returns how much
  * was added: never more than the ball has left.
  */
 export function addPendingDamage(unit: UnitState, amount: number): number {

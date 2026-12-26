@@ -1774,6 +1774,9 @@ export class GameRoom {
         if (!fired) {
           engine.step(IDLE_INPUT, FIXED_DT);
         }
+      } else if (cmd.triggerTeleport) {
+        engine.selectWeapon('teleport');
+        if (!engine.executeTeleport(cmd.triggerTeleport, { x: 0, y: 1, z: 0 })) engine.skipTurn();
       } else if (cmd.triggerSuperStrike) {
         engine.selectWeapon(cmd.triggerSuperStrike.weaponId);
         const fired =

@@ -1,4 +1,5 @@
 import { FOG_UNEXPLORED } from '../game/FogOfWar';
+import { GUN_LADDER } from '../game/GunGame';
 import { FORT_BUILDING_DEFS, measurePadSupport } from '../game/FortBlueprints';
 import {
   FORT_BRIDGE_CAP,
@@ -52,6 +53,8 @@ export interface CpuCommand extends PlayerInput {
     weaponId: SuperStrikeWeaponId;
   };
   triggerSkip?: boolean;
+  /** Gun game: dispatch via `engine.selectWeapon('teleport')` + `engine.executeTeleport(point, up)`. */
+  triggerTeleport?: Vec3;
 }
 
 type PlannerStage = 'IDLE' | 'THINKING' | 'MOVING' | 'AIMING' | 'FIRING';
@@ -82,6 +85,7 @@ interface ChosenPlan {
   homingTarget?: Vec3;
   superTarget?: Vec3;
   skip: boolean;
+  teleportTo?: Vec3;
 }
 
 interface ScoredEnemy {
@@ -2304,7 +2308,9 @@ export class CpuPlanner {
         }
       }
 
-      if (team && team.ammo.sniper > 0 && dist >= SNIPER_MIN_DIST && dist <= SNIPER_MAX_DIST) {
+      // in gun game it may be all you hold, so it serves close up too
+      const sniperMin = team?.gunStep !== undefined ? 3 : SNIPER_MIN_DIST;
+      if (team && team.ammo.sniper > 0 && dist >= sniperMin && dist <= SNIPER_MAX_DIST) {
         const sniperCand = this.evaluateSniperCandidate(engine, active, enemy);
         if (sniperCand) {
           hasClearLos = true;
@@ -4318,8 +4324,29 @@ export class CpuPlanner {
       }
     }
 
+    // Gun game holds one weapon, so with no shot: close the distance, else throw it as near as it goes.
+    const gunStep = engine.teams[active.teamIndex]?.gunStep;
+    if (!selected && gunStep !== undefined) {
+      if (this.walkTowardEnemy(engine, active)) return;
+      const spot = this.teleportTowardEnemy(engine, active, GUN_LADDER[gunStep]);
+      if (spot) {
+        this.chosenPlan = {
+          weaponId: 'teleport',
+          targetUnitId: null,
+          aimYaw: active.aimYaw,
+          aimPitch: active.aimPitch,
+          power: 0,
+          fuseSeconds: 0,
+          teleportTo: spot,
+          skip: false,
+        };
+        this.stage = 'FIRING';
+        return;
+      }
+    }
+
     if (!selected) {
-      selected = this.buildSafeFallbackBazooka(engine, active);
+      selected = this.buildSafeFallback(engine, active, gunStep === undefined ? 'bazooka' : GUN_LADDER[gunStep]);
     }
 
     if (!selected && this.canUseDefensiveFreeze(engine, active)) {
@@ -4448,9 +4475,58 @@ export class CpuPlanner {
     this.enterAimingStage(AIM_MIN_TICKS, AIM_MAX_TICKS);
   }
 
-  private buildSafeFallbackBazooka(engine: MatchEngine, active: UnitState): Candidate | null {
+  /** Sets off toward the best target; `tickMoving` stops at water, cliffs and mines. Once a turn. */
+  private walkTowardEnemy(engine: MatchEngine, active: UnitState): boolean {
+    const enemy = this.topTargets[0]?.unit;
+    if (!enemy || !this.allowCrateMove) return false;
+    this.allowCrateMove = false;
+    const dx = enemy.pos.x - active.pos.x;
+    const dz = enemy.pos.z - active.pos.z;
+    const far = Math.hypot(dx, dz);
+    if (far <= 1.2 || !isStepDirectionSafe(engine, active.pos, dx / far, dz / far, true)) return false;
+    this.moveTarget = { ...enemy.pos };
+    this.moveCrateId = null;
+    this.moveStartPos = { ...active.pos };
+    this.moveTicks = 0;
+    this.brakingAfterMove = false;
+    this.brakeTicks = 0;
+    this.stage = 'MOVING';
+    return true;
+  }
+
+  /** A place to stand that suits the weapon, when the target is out of its reach on foot. */
+  private teleportTowardEnemy(engine: MatchEngine, active: UnitState, weaponId: WeaponId): Vec3 | null {
+    const enemy = this.topTargets[0]?.unit;
+    if (!enemy || engine.teams[active.teamIndex].ammo.teleport <= 0) return null;
+    const hitscan = weaponId === 'shotgun' || weaponId === 'sniper';
+    const melee = weaponId === 'bat' || weaponId === 'dynamite';
+    // a thrown weapon already in range is better thrown, however badly
+    if (!hitscan && !melee && Math.hypot(enemy.pos.x - active.pos.x, enemy.pos.z - active.pos.z) <= 30) return null;
+    const reach = weaponId === 'bat' ? 1.6 : weaponId === 'dynamite' ? 3 : weaponId === 'shotgun' ? 8 : 14;
+    for (const d of [reach, reach * 1.5, reach * 2.5]) {
+      for (const h of engine.grid.strip ? STRIP_HEADINGS : COMPASS_8) {
+        const x = enemy.pos.x + h.x * d;
+        const z = enemy.pos.z + h.z * d;
+        const spot = { x, y: engine.grid.floorBelow(x, enemy.pos.y + 4, z) + 1, z };
+        const { valid, landingPos } = engine.validateTeleportTarget(spot, { x: 0, y: 1, z: 0 }, active.teamIndex);
+        if (!valid || hasArmedMineNear(engine, landingPos, MINE_AVOID_DIST)) continue;
+        if (hitscan) {
+          const eye = { x: landingPos.x, y: landingPos.y + 0.35, z: landingPos.z };
+          const to = { x: enemy.pos.x - eye.x, y: enemy.pos.y - eye.y, z: enemy.pos.z - eye.z };
+          const far = Math.hypot(to.x, to.y, to.z);
+          if (raycastVoxels(engine.grid, eye, { x: to.x / far, y: to.y / far, z: to.z / far }, far - 1).hit) continue;
+        }
+        return spot;
+      }
+    }
+    return null;
+  }
+
+  /** The thrown or launched weapon's shot that lands nearest a target without hurting your own. */
+  private buildSafeFallback(engine: MatchEngine, active: UnitState, weaponId: WeaponId): Candidate | null {
     const team = engine.teams[active.teamIndex];
-    if (!team || team.ammo.bazooka <= 0) return null;
+    const lobbed: readonly WeaponId[] = ['bazooka', 'grenade', 'mortar', 'sticky_clay'];
+    if (!team || !lobbed.includes(weaponId) || team.ammo[weaponId] <= 0) return null;
     const topEnemy = this.topTargets[0]?.unit;
     const topBuilding = this.topBuildings[0];
     const fallbackTargetPos: Vec3 | null =
@@ -4465,7 +4541,7 @@ export class CpuPlanner {
     const dx = fallbackTargetPos.x - active.pos.x;
     const dz = fallbackTargetPos.z - active.pos.z;
     const horizDist = Math.hypot(dx, dz);
-    const bazDef = WEAPONS.bazooka;
+    const def = WEAPONS[weaponId];
 
     let bestFallback: Candidate | null = null;
     let bestDistToEnemy = Infinity;
@@ -4474,23 +4550,23 @@ export class CpuPlanner {
       const pitchRad = pitchDeg * DEG_TO_RAD;
       const cosP = Math.max(0.2, Math.cos(pitchRad));
       for (const power of [0.65, 0.85, 0.45, 0.95]) {
-        const speed = bazDef.minSpeed + (bazDef.maxSpeed - bazDef.minSpeed) * power;
+        const speed = def.minSpeed + (def.maxSpeed - def.minSpeed) * power;
         const estFlight = clamp(
           horizDist / (speed * cosP),
           0.2,
           engine.lowGravityActive ? 6.5 : 3.8,
         );
-        const compX = fallbackTargetPos.x - 0.5 * engine.wind.x * estFlight * estFlight;
-        const compZ = fallbackTargetPos.z - 0.5 * engine.wind.z * estFlight * estFlight;
+        const compX = fallbackTargetPos.x - 0.5 * engine.wind.x * def.windFactor * estFlight * estFlight;
+        const compZ = fallbackTargetPos.z - 0.5 * engine.wind.z * def.windFactor * estFlight * estFlight;
         const yaw = Math.atan2(compX - active.pos.x, compZ - active.pos.z);
 
         const cand: Candidate = {
-          weaponId: 'bazooka',
+          weaponId,
           targetUnitId: fallbackTargetId,
           aimYaw: yaw,
           aimPitch: pitchRad,
           power,
-          fuseSeconds: 0,
+          fuseSeconds: def.defaultFuse,
         };
 
         const impact = this.rolloutProjectileImpact(engine, active, cand);
@@ -4507,10 +4583,10 @@ export class CpuPlanner {
           engine,
           active,
           impact,
-          bazDef.blastRadius,
-          bazDef.maxDamage,
+          def.blastRadius,
+          def.maxDamage,
           false,
-          'bazooka',
+          weaponId,
           this.cachedFortBuildings,
         );
         if (evalImpact.selfOrAllyPenalty > 0) {
@@ -4696,10 +4772,10 @@ export class CpuPlanner {
 
     this.moveTicks++;
 
-    const crateStillExists =
-      this.moveCrateId !== null && engine.crates.some((c) => c.id === this.moveCrateId);
+    // a walk toward an enemy has no crate to lose
+    const crateTaken = this.moveCrateId !== null && !engine.crates.some((c) => c.id === this.moveCrateId);
 
-    if (!this.moveTarget || !crateStillExists || this.moveTicks > MAX_MOVE_TICKS) {
+    if (!this.moveTarget || crateTaken || this.moveTicks > MAX_MOVE_TICKS) {
       this.beginPostMoveTransition(engine, active);
       return makeIdleCommand();
     }
@@ -4759,7 +4835,8 @@ export class CpuPlanner {
     this.brakeTicks = 0;
     this.allowCrateMove = false;
 
-    if (movedDist > 0.5) {
+    // a walk toward an enemy starts with no plan, so think even if it got nowhere
+    if (movedDist > 0.5 || !this.chosenPlan) {
       // Re-run time-sliced THINKING from the settled post-move position (without re-entering MOVING)
       // so Shotgun LOS, ballistic clearance, and any newly collected crate ammo are evaluated accurately.
       this.startThinking(engine, active);
@@ -4850,6 +4927,10 @@ export class CpuPlanner {
     const weaponId = this.chosenPlan.weaponId;
     if (!team || team.ammo[weaponId] <= 0) {
       return { ...makeIdleCommand(), triggerSkip: true };
+    }
+
+    if (weaponId === 'teleport') {
+      return { ...makeIdleCommand(), triggerTeleport: this.chosenPlan.teleportTo };
     }
 
     if (weaponId === 'airstrike' || weaponId === 'napalm_strike') {

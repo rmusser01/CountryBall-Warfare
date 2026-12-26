@@ -22,6 +22,7 @@ export function gunAmmo(step: number, usual: Record<WeaponId, number>): Record<W
   const ammo = {} as Record<WeaponId, number>;
   for (const id of Object.keys(usual) as WeaponId[]) ammo[id] = GUN_TOOLS.includes(id) ? usual[id] : 0;
   ammo[GUN_LADDER[step]] = Infinity;
+  ammo.teleport = Infinity; // it costs the turn, and is the only way to an enemy across water
   return ammo;
 }
 

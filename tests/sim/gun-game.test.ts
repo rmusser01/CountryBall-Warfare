@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { LocalMatchSession } from '../../src/net/MatchSession';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import { GUN_LADDER, gunAmmo, scoreTurn } from '../../src/sim/game/GunGame';
 import { practiceConfig } from '../../src/sim/game/Practice';
@@ -68,7 +69,7 @@ describe('gun game ladder', () => {
       expect(ammo[id]).toBe(0);
     }
     expect(ammo.rope).toBe(usual.rope);
-    expect(ammo.teleport).toBe(usual.teleport);
+    expect(ammo.teleport).toBe(Infinity); // the way to an enemy you cannot walk to
   });
 
   it('moves a step at a time, and wins with a ball beaten on the last step', () => {
@@ -171,5 +172,60 @@ describe('gun game match', () => {
     const { engine } = setup({ gunGame: false });
     expect(engine.teams[0].gunStep).toBeUndefined();
     expect(engine.teams[0].ammo.grenade).toBeGreaterThan(0);
+  });
+});
+
+describe('gun game computer player', () => {
+  /** A CPU turn on the flat island with the grenade and the enemy far out of its reach. */
+  function farCpu(gunGame: boolean, moat = false, step = 1, foeX = 112.5) {
+    const s = setup(gunGame ? {} : { gunGame: false, ammo: { bazooka: 0 } });
+    const { engine } = s;
+    engine.teams[0].isCpu = true;
+    if (gunGame) {
+      engine.teams[0].gunStep = step;
+      engine.teams[0].ammo.bazooka = 0;
+      engine.teams[0].ammo[GUN_LADDER[step]] = Infinity;
+    }
+    engine.selectWeapon(GUN_LADDER[step]);
+    // a channel a step ahead: there is nowhere to walk
+    for (let z = 0; moat && z < engine.grid.sizeZ; z++) {
+      for (let x = 18; x <= 24; x++) for (let y = 1; y < engine.grid.sizeY; y++) engine.grid.set(x, y, z, VoxelMaterial.AIR);
+    }
+    // side by side, so nobody stands in a team mate's line of fire
+    engine.units.forEach((u) => {
+      const beside = u.id.endsWith('_u0') ? 0 : 6;
+      Object.assign(u.pos, { x: u.teamIndex === 0 ? 16.5 : foeX, z: 64.5 + beside });
+    });
+    const session = new LocalMatchSession(engine);
+    const me = engine.getActiveUnit()!;
+    const from = me.pos.x;
+    const turn = engine.turnCount;
+    for (let i = 0; i < 4000 && engine.turnCount === turn && engine.phase !== 'RESOLVING'; i++) session.step(FIXED_DT, null);
+    const gap = Math.min(...engine.units.filter((u) => u.teamIndex === 1).map((u) => Math.hypot(u.pos.x - me.pos.x, u.pos.z - me.pos.z)));
+    return { engine, walked: me.pos.x - from, gap };
+  }
+
+  it('walks toward an enemy it cannot hit, and still throws', () => {
+    const { engine, walked } = farCpu(true);
+    expect(walked).toBeGreaterThan(3);
+    expect(engine.stats.shotsFired).toBe(1);
+  });
+
+  it('throws from where it stands when it cannot walk at all', () => {
+    const { engine, walked } = farCpu(true, true, 1, 40.5);
+    expect(Math.abs(walked)).toBeLessThan(1);
+    expect(engine.stats.shotsFired).toBe(1);
+  });
+
+  it('takes a sniper shot from close up, having nothing else', () => {
+    const { engine, walked } = farCpu(true, false, GUN_LADDER.indexOf('sniper'), 28.5);
+    expect(Math.abs(walked)).toBeLessThan(1);
+    expect(engine.stats.totalDamageByTeam[0]).toBeGreaterThan(0);
+  });
+
+  it.each(['bat', 'shotgun'] as const)('teleports to an enemy it cannot walk to with the %s', (weapon) => {
+    const { engine, gap } = farCpu(true, true, GUN_LADDER.indexOf(weapon));
+    expect(gap).toBeLessThan(25);
+    expect(engine.stats.shotsFired).toBe(1);
   });
 });

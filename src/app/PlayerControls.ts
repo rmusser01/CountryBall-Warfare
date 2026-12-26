@@ -701,6 +701,7 @@ export function createPlayerControls(app: App) {
         if (jumpTaps.press(performance.now(), canHop) === 'backflip') pendingBackflip = true;
         else pendingJump = true;
       }
+      return true;
     }
     return false;
   };

@@ -5,6 +5,7 @@ import {
 } from '../../src/sim/game/Types';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import { isSubmerged } from '../../src/sim/game/Shoes';
+import { WEAPONS } from '../../src/sim/game/Weapons';
 import { CpuPlanner } from '../../src/sim/ai/CpuPlanner';
 import { applyKnockback } from '../../src/sim/physics/PhysicsStepper';
 import { VoxelGrid } from '../../src/sim/voxel/VoxelGrid';
@@ -290,4 +291,174 @@ describe('weapons under water', () => {
       expect([engine.stats.shotsFired, engine.phase, engine.isCharging, u.shoes?.kind]).toEqual([shotsFired, 'ACTING', false, 'scuba']);
     },
   );
+});
+
+/** Follows the one shot in the air until it is gone: where it went, and what happened on the way. */
+function follow(engine: MatchEngine, input: Partial<PlayerInput> = {}): { path: Vec3[]; events: SimEvent[] } {
+  const path: Vec3[] = [];
+  const events: SimEvent[] = [];
+  for (let i = 0; i < seconds(20) && engine.projectiles.length > 0; i++) {
+    path.push({ ...engine.projectiles[0].pos });
+    engine.step({ ...IDLE, ...input }, FIXED_DT);
+    events.push(...engine.drainEvents());
+  }
+  expect(engine.projectiles).toHaveLength(0);
+  return { path, events };
+}
+const boom = (events: SimEvent[]) => {
+  const e = events.find((x) => x.type === 'EXPLOSION');
+  return e?.type === 'EXPLOSION' ? e.pos : undefined;
+};
+/** The active ball on a cliff of `h` above the sea's edge, looking out over deep water. */
+function cliff(h: number, pitch: number, more: Partial<MatchConfig> = {}): MatchEngine {
+  const engine = match({ turnSeconds: 60, ...more });
+  const u = engine.getActiveUnit()!;
+  const zs = engine.grid.strip ? [0] : Array.from({ length: 12 }, (_, i) => i + 15);
+  for (let x = 74; x < 82; x++) for (const z of zs) for (let y = 1; y < WATER + h; y++) engine.grid.set(x, y, z, ROCK);
+  place(engine, u, { x: 81.7, y: WATER + h + R, z: 20.5 }); // at the very edge
+  u.yaw = u.aimYaw = Math.PI / 2;
+  u.aimPitch = pitch;
+  return engine;
+}
+
+describe('the Torpedo', () => {
+  it('is 2 each team, has the Bazooka\'s blast, and is in crates', () => {
+    const engine = match();
+    expect(engine.teams.map((t) => t.ammo.torpedo)).toEqual([2, 2]);
+    const { blastRadius, maxDamage } = WEAPONS.bazooka;
+    expect(WEAPONS.torpedo).toMatchObject({ blastRadius, maxDamage });
+    expect((engine as unknown as { crateWeaponPool(): WeaponId[] }).crateWeaponPool()).toContain('torpedo');
+  });
+
+  it.each(['classic', 'side'] as const)('fired under water it runs dead straight at one speed, whatever the wind (%s)', (gameMode) => {
+    for (const pitch of [-0.5, 0, 0.35]) {
+      const { engine, u } = diver({ gameMode }, 8);
+      for (let y = 1; y < 40; y++) for (let z = 0; z < (gameMode === 'side' ? 1 : 40); z++) engine.grid.set(122, y, z, ROCK); // something to hit
+      engine.wind = { x: 12, z: 5, strength: 1, angle: 0 } as typeof engine.wind;
+      u.yaw = u.aimYaw = Math.PI / 2;
+      u.aimPitch = pitch;
+      use(engine, 'torpedo');
+      expect(engine.teams[0].ammo.torpedo).toBe(1);
+      const a = { ...engine.projectiles[0].pos };
+      run(engine, 18);
+      const b = engine.projectiles[0].pos;
+      expect(Math.atan2(b.y - a.y, b.x - a.x)).toBeCloseTo(pitch, 2);
+      expect(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / (18 * FIXED_DT)).toBeCloseTo(20, 1);
+      expect(boom(follow(engine).events)).toBeDefined();
+      expect(u.hp).toBe(100);
+    }
+  });
+
+  it('never leaves the water: aimed up it runs on just under the surface', () => {
+    for (const depth of [0.5, 5]) {
+      const { engine, u } = diver({}, depth);
+      u.yaw = u.aimYaw = -Math.PI / 2; // at the shore
+      u.aimPitch = 1.2;
+      use(engine, 'torpedo');
+      const { path, events } = follow(engine);
+      expect(Math.max(...path.map((p) => p.y))).toBeLessThan(WATER);
+      expect(boom(events)!.x).toBeLessThan(70); // it ran into the beach
+    }
+  });
+
+  it.each(['classic', 'side'] as const)('fired from land it splashes, levels out and runs on, deeper after a steeper dive (%s)', (gameMode) => {
+    const depths = [0, -0.4, -0.75].map((pitch) => {
+      const engine = cliff(2, pitch, { gameMode });
+      use(engine, 'torpedo');
+      const wet = () => engine.projectiles[0].pos.y < WATER;
+      const events = run(engine, seconds(2), {}, () => wet() && Math.abs(engine.projectiles[0].vel.y) < 0.5);
+      expect(count(events, 'SPLASH')).toBe(1);
+      const { pos, vel } = engine.projectiles[0];
+      expect(Math.abs(vel.y)).toBeLessThan(0.5);
+      expect(Math.abs(vel.x - 20)).toBeLessThan(1);
+      return WATER - pos.y;
+    });
+    expect(depths[0]).toBeGreaterThan(3);
+    expect(depths[1]).toBeGreaterThan(depths[0] + 1.2);
+    expect(depths[2]).toBeGreaterThan(depths[1] + 1.2);
+    expect(depths[2]).toBeLessThan(13);
+  });
+
+  it('hits a diver it runs into', () => {
+    const { engine, u } = diver();
+    const foe = engine.units.find((o) => o.teamIndex === 1)!;
+    foe.shoes = { kind: 'scuba', turns: 3 };
+    place(engine, foe, { x: 110.5, y: u.pos.y, z: 20.5 });
+    u.yaw = u.aimYaw = Math.PI / 2;
+    u.aimPitch = 0;
+    use(engine, 'torpedo');
+    expect(boom(follow(engine).events)!.x).toBeLessThan(111);
+    run(engine, seconds(8), {}, () => engine.getActiveUnit() !== u);
+    expect(foe.hp).toBeLessThan(70);
+    expect(u.hp).toBe(100);
+  });
+
+  it('bursts on land like any missile', () => {
+    const engine = match();
+    const u = engine.getActiveUnit()!;
+    u.yaw = u.aimYaw = Math.PI / 2;
+    u.aimPitch = 0;
+    use(engine, 'torpedo');
+    expect(boom(follow(engine).events)!.y).toBeCloseTo(LAND, 0);
+  });
+});
+
+describe('the Depth Charge', () => {
+  it('is 2 each team, stronger and wider than a Grenade, and is in crates', () => {
+    const engine = match();
+    expect(engine.teams.map((t) => t.ammo.depth_charge)).toEqual([2, 2]);
+    expect(WEAPONS.depth_charge).toMatchObject({ blastRadius: 5.5, maxDamage: 50 });
+    expect((engine as unknown as { crateWeaponPool(): WeaponId[] }).crateWeaponPool()).toContain('depth_charge');
+  });
+
+  it.each(['classic', 'side'] as const)('thrown from land it splashes, sinks slowly and bursts on the bottom (%s)', (gameMode) => {
+    const engine = cliff(4, 0, { gameMode });
+    engine.selectWeapon('depth_charge');
+    run(engine, 30, { fireHeld: true });
+    expect(engine.isCharging).toBe(true);
+    run(engine, 1);
+    expect(engine.phase).toBe('RETREAT'); // it takes its time: the ball can walk off
+    const { path, events } = follow(engine);
+    expect(count(events, 'SPLASH')).toBe(1);
+    const end = path.slice(-31);
+    expect((end[0].y - end[30].y) / (30 * FIXED_DT)).toBeCloseTo(4, 0);
+    expect(boom(events)!.y).toBeCloseTo(BED, 0);
+  });
+
+  it('let go while swimming it drops from under the ball with one press, and the ball can swim off', () => {
+    const { engine, u } = diver({}, 6);
+    use(engine, 'depth_charge');
+    expect([engine.phase, engine.teams[0].ammo.depth_charge, engine.projectiles.length]).toEqual(['RETREAT', 1, 1]);
+    const x = u.pos.x;
+    const { path, events } = follow(engine, { moveX: 1 });
+    expect(Math.abs(path[path.length - 1].x - x)).toBeLessThan(0.1);
+    expect(boom(events)!.y).toBeCloseTo(BED, 0);
+    expect(u.pos.x).toBeGreaterThan(x + 7);
+    expect(u.hp).toBe(100);
+  });
+
+  it('bursts on a diver below, not on the ball that lets it go', () => {
+    const { engine, u } = diver({}, 2);
+    const foe = engine.units.find((o) => o.teamIndex === 1)!;
+    foe.shoes = { kind: 'scuba', turns: 3 };
+    place(engine, foe, { x: u.pos.x, y: WATER - 11, z: 20.5 });
+    use(engine, 'depth_charge');
+    const at = boom(follow(engine, { reel: 1 }).events)!;
+    expect(at.y).toBeGreaterThan(WATER - 11);
+    run(engine, seconds(12), {}, () => engine.getActiveUnit() !== u);
+    expect(foe.hp).toBeLessThan(65);
+    expect(u.hp).toBe(100);
+  });
+});
+
+describe('a turn that starts under water', () => {
+  it('starts with a weapon that works there', () => {
+    const { engine, u } = diver();
+    engine.selectWeapon('bazooka');
+    do endTurn(engine); while (engine.getActiveUnit() !== u);
+    expect(engine.selectedWeapon).toBe('torpedo');
+    engine.teams[0].ammo.torpedo = engine.teams[0].ammo.depth_charge = 0;
+    do endTurn(engine); while (engine.getActiveUnit() !== u);
+    expect(engine.selectedWeapon).toBe('bat');
+  });
 });

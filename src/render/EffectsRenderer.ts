@@ -1362,6 +1362,7 @@ export class EffectsRenderer {
         proj.weaponId === 'bazooka' ||
         proj.weaponId === 'homing' ||
         proj.weaponId === 'mortar' ||
+        proj.weaponId === 'torpedo' ||
         proj.weaponId === 'poland_rocket'
       ) {
         const speed = Math.hypot(proj.vel.x, proj.vel.y, proj.vel.z);
@@ -1590,6 +1591,33 @@ export class EffectsRenderer {
         if (isBomblet) {
           group.scale.setScalar(0.58);
         }
+        break;
+      }
+
+      case 'torpedo': {
+        const body = new THREE.Mesh(this.homingBodyGeo, this.matOlive);
+        const nose = new THREE.Mesh(this.bazNoseGeo, this.matRed);
+        nose.scale.set(0.85, 1.15, 0.85);
+        nose.position.y = 0.74;
+        const finA = new THREE.Mesh(this.bazFinGeo, this.matBrass);
+        finA.position.y = -0.5;
+        const finB = new THREE.Mesh(this.bazFinGeo, this.matBrass);
+        finB.position.y = -0.5;
+        finB.rotation.y = Math.PI / 2;
+        group.add(body, nose, finA, finB);
+        break;
+      }
+
+      case 'depth_charge': {
+        const body = new THREE.Mesh(this.canisterBodyGeo, this.matDarkMetal);
+        body.scale.setScalar(1.35);
+        for (const y of [-0.3, 0.3]) {
+          const band = new THREE.Mesh(this.canisterBandGeo, this.matRed);
+          band.scale.setScalar(1.35);
+          band.position.y = y;
+          group.add(band);
+        }
+        group.add(body);
         break;
       }
 

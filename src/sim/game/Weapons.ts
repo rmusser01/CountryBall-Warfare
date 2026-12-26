@@ -31,6 +31,7 @@ export const WEAPON_ORDER: readonly WeaponId[] = [
   'falcon',
   'airstrike',
   'napalm_strike',
+  'torpedo',
   'grenade',
   'cluster',
   'banana',
@@ -39,6 +40,7 @@ export const WEAPON_ORDER: readonly WeaponId[] = [
   'molotov',
   'mustard_gas',
   'sticky_clay',
+  'depth_charge',
   'ram',
   'hussar',
   'babushka',
@@ -94,7 +96,7 @@ export const WEAPON_CATEGORIES: ReadonlyArray<{
     id: 'artillery',
     label: 'Artillery',
     accent: '#ef4444',
-    weapons: ['bazooka', 'mortar', 'homing', 'falcon', 'airstrike', 'napalm_strike'],
+    weapons: ['bazooka', 'mortar', 'homing', 'falcon', 'airstrike', 'napalm_strike', 'torpedo'],
   },
   {
     id: 'explosives',
@@ -109,6 +111,7 @@ export const WEAPON_CATEGORIES: ReadonlyArray<{
       'molotov',
       'mustard_gas',
       'sticky_clay',
+      'depth_charge',
       'ram',
       'hussar',
       'babushka',
@@ -154,6 +157,9 @@ export const WEAPON_CATEGORIES: ReadonlyArray<{
     weapons: SUPER_WEAPONS,
   },
 ];
+
+/** A Torpedo's blocks per second under water. */
+export const TORPEDO_SPEED = 20;
 
 /** Shared shape for crate-only super weapons: non-chargeable, single-shot, no fuse/wind/bounce. */
 function superWeapon(
@@ -566,6 +572,48 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     shotsPerTurn: 1,
     retreatSeconds: 0,
     tip: 'Unleashes 3 charging bison that smash straight into enemies or walls.',
+  },
+  torpedo: {
+    id: 'torpedo',
+    category: 'artillery',
+    name: 'Torpedo',
+    shortName: 'TRP',
+    initialAmmo: 2,
+    blastRadius: 4.5,
+    maxDamage: 45,
+    knockbackStrength: 24,
+    windFactor: 0,
+    bounces: false,
+    bounceRestitution: 0,
+    hasFuse: false,
+    defaultFuse: 0,
+    chargeable: false,
+    minSpeed: 36, // through the air; the faster it leaves, the more the aim decides how deep it runs
+    maxSpeed: 36,
+    shotsPerTurn: 1,
+    retreatSeconds: 0,
+    tip: 'Runs straight through water. From land, fire it into the sea: it levels out, deeper after a steeper dive.',
+  },
+  depth_charge: {
+    id: 'depth_charge',
+    category: 'explosives',
+    name: 'Depth Charge',
+    shortName: 'DPTH',
+    initialAmmo: 2,
+    blastRadius: 5.5,
+    maxDamage: 50,
+    knockbackStrength: 25,
+    windFactor: 0,
+    bounces: false,
+    bounceRestitution: 0,
+    hasFuse: false,
+    defaultFuse: 0,
+    chargeable: true,
+    minSpeed: 6,
+    maxSpeed: 30,
+    shotsPerTurn: 1,
+    retreatSeconds: 3,
+    tip: 'Throw it into the sea, or let it go while swimming: it sinks slowly and bursts on a ball or the bottom.',
   },
   dynamite: {
     id: 'dynamite',
@@ -1189,14 +1237,14 @@ export const SKIPPING_WEAPONS: ReadonlySet<WeaponId> = new Set<WeaponId>([
 ]);
 
 /** What a ball under water can use. Everything else is shut down there. */
-export const UNDERWATER_WEAPONS: ReadonlySet<WeaponId> = new Set<WeaponId>(['bat', 'uppercut', 'poke', 'battle_axe']);
+export const UNDERWATER_WEAPONS: ReadonlySet<WeaponId> = new Set<WeaponId>(['torpedo', 'depth_charge', 'bat', 'uppercut', 'poke', 'battle_axe']);
 
 /**
  * When an attack's retreat window opens: at once, when the shot first lands, or once everything it
  * set off has finished. Weapons not listed are not attacks and give no window.
  */
 export const RETREAT_TIMING: Partial<Record<WeaponId, 'fire' | 'land' | 'done'>> = {
-  shotgun: 'fire', sniper: 'fire', smg: 'fire', bat: 'fire', uppercut: 'fire', poke: 'fire', battle_axe: 'fire', pogo: 'fire', dynamite: 'fire', mine: 'fire', blowtorch: 'fire', drill: 'fire',
-  bazooka: 'land', mortar: 'land', grenade: 'land', cluster: 'land', banana: 'land', holy_grenade: 'land', poland_rocket: 'land', molotov: 'land', mustard_gas: 'land', sticky_clay: 'land',
+  shotgun: 'fire', sniper: 'fire', smg: 'fire', bat: 'fire', uppercut: 'fire', poke: 'fire', battle_axe: 'fire', pogo: 'fire', dynamite: 'fire', mine: 'fire', depth_charge: 'fire', blowtorch: 'fire', drill: 'fire',
+  bazooka: 'land', mortar: 'land', grenade: 'land', cluster: 'land', banana: 'land', holy_grenade: 'land', poland_rocket: 'land', molotov: 'land', mustard_gas: 'land', sticky_clay: 'land', torpedo: 'land',
   homing: 'done', falcon: 'done', airstrike: 'done', napalm_strike: 'done', obelisk: 'done', orbital_laser: 'done', bomb_500kg: 'done', earthquake: 'done', meteor_barrage: 'done', nuke: 'done', ram: 'done', hussar: 'done', babushka: 'done', bison: 'done',
 };

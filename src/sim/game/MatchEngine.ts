@@ -78,7 +78,7 @@ import {
   type WeaponId,
   fullHp,
 } from './Types';
-import { createFortsTeamAmmo, createInitialTeamAmmo, GUNS, SUPER_WEAPONS, WEAPON_ORDER, RETREAT_TIMING, ROPE_LATCHES, ROPE_REST_SECONDS, SKIPPING_WEAPONS, UNDERWATER_WEAPONS, WEAPONS } from './Weapons';
+import { createFortsTeamAmmo, createInitialTeamAmmo, GUNS, SUPER_WEAPONS, TORPEDO_SPEED, WEAPON_ORDER, RETREAT_TIMING, ROPE_LATCHES, ROPE_REST_SECONDS, SKIPPING_WEAPONS, UNDERWATER_WEAPONS, WEAPONS } from './Weapons';
 
 const TURN_INTRO_DURATION = 1.2;
 const TURN_END_DURATION = 1.2;
@@ -217,6 +217,8 @@ export const CRATE_WEAPON_POOL: readonly WeaponId[] = [
   'molotov',
   'mustard_gas',
   'sticky_clay',
+  'torpedo',
+  'depth_charge',
   'ram',
   'hussar',
   'babushka',
@@ -1458,11 +1460,13 @@ export class MatchEngine implements MatchView {
     return this.getActiveUnit()?.shoes?.kind === weapon; // already on
   }
 
-  /** The team's last weapon, unless the match rules have left it empty. */
+  /** The team's last weapon, unless it is empty or doesn't work where the ball is. */
   private selectTurnWeapon(preferred: WeaponId): void {
     const team = this.teams[this.activeTeamIndex];
     this.selectedWeapon = preferred;
-    if (team && !(team.ammo[preferred] > 0)) this.selectPostFreeActionWeapon(team);
+    if (!team || (team.ammo[preferred] > 0 && !this.weaponsBlocked())) return;
+    if (this.isActiveUnderWater()) this.selectedWeapon = [...UNDERWATER_WEAPONS].find((w) => team.ammo[w] > 0) ?? preferred;
+    else this.selectPostFreeActionWeapon(team);
   }
 
   private selectPostFreeActionWeapon(team: TeamState): void {
@@ -2601,7 +2605,8 @@ export class MatchEngine implements MatchView {
 
     const firePressed = input.fireHeld && !this.prevFireHeld;
 
-    if (def.chargeable) {
+    // A swimming ball just lets a Depth Charge go.
+    if (def.chargeable && !(weaponId === 'depth_charge' && this.isActiveUnderWater())) {
       if (input.fireHeld && !this.chargeSuppressed) {
         this.isCharging = true;
         this.chargeRatio = Math.min(1, this.chargeRatio + dt / CHARGE_DURATION);
@@ -2867,6 +2872,10 @@ export class MatchEngine implements MatchView {
       case 'mustard_gas':
       case 'sticky_clay':
         // Handled in chargeable branch above
+        break;
+      case 'torpedo':
+      case 'depth_charge':
+        this.releaseChargedWeapon(active);
         break;
       case 'sniper':
         this.fireSniper(active, team);
@@ -3888,18 +3897,27 @@ export class MatchEngine implements MatchView {
     }
 
     const aimDir = getAimDirection(active.aimYaw, active.aimPitch);
-    const speed = def.minSpeed + (def.maxSpeed - def.minSpeed) * clamp(this.chargeRatio, 0, 1);
+    const under = this.isActiveUnderWater();
+    const dropped = under && weaponId === 'depth_charge';
+    const speed = dropped ? 0 : under ? TORPEDO_SPEED : def.minSpeed + (def.maxSpeed - def.minSpeed) * clamp(this.chargeRatio, 0, 1);
 
     const baseOrigin: Vec3 = {
       x: active.pos.x,
       y: active.pos.y + AIM_ORIGIN_HEIGHT,
       z: active.pos.z,
     };
-    const offsetOrigin: Vec3 = {
-      x: baseOrigin.x + aimDir.x * MUZZLE_OFFSET,
-      y: baseOrigin.y + aimDir.y * MUZZLE_OFFSET,
-      z: baseOrigin.z + aimDir.z * MUZZLE_OFFSET,
-    };
+    const offsetOrigin: Vec3 = dropped
+      ? { ...active.pos, y: active.pos.y - UNIT_COLLISION_RADIUS - 0.4 }
+      : {
+          x: baseOrigin.x + aimDir.x * MUZZLE_OFFSET,
+          y: baseOrigin.y + aimDir.y * MUZZLE_OFFSET,
+          z: baseOrigin.z + aimDir.z * MUZZLE_OFFSET,
+        };
+    if (under) {
+      // the tube stays in the water
+      baseOrigin.y = Math.min(baseOrigin.y, this.waterLevel - 0.4);
+      offsetOrigin.y = Math.min(offsetOrigin.y, this.waterLevel - 0.4);
+    }
     const spawnPos = this.grid.isSolid(offsetOrigin.x, offsetOrigin.y, offsetOrigin.z)
       ? baseOrigin
       : offsetOrigin;
@@ -3938,7 +3956,7 @@ export class MatchEngine implements MatchView {
       holySinging: isHoly ? false : undefined,
       homingTarget,
       homingElapsed: weaponId === 'homing' ? 0 : undefined,
-      gravityScale: this.lowGravityActive ? LOW_GRAVITY_SCALE : undefined,
+      gravityScale: under ? 0 : this.lowGravityActive ? LOW_GRAVITY_SCALE : undefined,
       isMolotov: weaponId === 'molotov' || undefined,
       isMustardGas: weaponId === 'mustard_gas' || undefined,
       isStickyClay: weaponId === 'sticky_clay' || undefined,
@@ -3954,7 +3972,8 @@ export class MatchEngine implements MatchView {
       pos: { ...spawnPos },
     });
     this.emitQuip(active, 'fire');
-    this.enterResolving();
+    if (weaponId === 'depth_charge') this.enterRetreat(this.attackRetreatSeconds()); // it sinks for a while
+    else this.enterResolving();
   }
 
   private fireSniper(active: UnitState, team: TeamState): void {
@@ -5205,9 +5224,12 @@ export class MatchEngine implements MatchView {
       }
 
       const skips = proj.skips;
+      const dry = proj.pos.y >= this.waterLevel;
       const res = stepProjectile(this.grid, this.units, proj, this.wind, this.waterLevel, dt);
       if (proj.skips !== skips) {
         this.events.push({ type: 'SPLASH', pos: { x: proj.pos.x, y: this.waterLevel, z: proj.pos.z }, skip: proj.skips });
+      } else if (dry && !res.drowned && proj.pos.y < this.waterLevel) {
+        this.events.push({ type: 'SPLASH', pos: { ...proj.pos, y: this.waterLevel } }); // a Torpedo or Depth Charge goes on down
       }
       if (res.hit || res.bounced || res.drowned || proj.rolling) this.shotLanded = true;
       if (res.bounced) {

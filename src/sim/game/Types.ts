@@ -413,6 +413,8 @@ export type WeaponId =
   | 'water_shoes'
   | 'climbing_shoes'
   | 'scuba'
+  | 'torpedo'
+  | 'depth_charge'
   | 'obelisk'
   | 'earthquake'
   | 'nuke'

@@ -106,6 +106,8 @@ export const WEAPON_ICONS: Record<WeaponId, string> = {
   water_shoes: '🤿',
   climbing_shoes: '🧗',
   scuba: '🐠',
+  torpedo: '🦈',
+  depth_charge: '🛢️',
   double_damage: '💪',
   radar: '🧭',
   obelisk: '🗿',

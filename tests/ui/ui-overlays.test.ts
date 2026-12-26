@@ -2995,7 +2995,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     expect(prompt(/Bazooka doesn't work here/)).toBe(true);
     expect(prompt(/Get ashore/)).toBe(false); // it may stay down for the other teams' turns
     expect(['bazooka', 'shotgun', 'running_shoes', 'jetpack'].map((id) => slot(id).disabled)).toEqual([true, true, true, true]);
-    expect(['bat', 'uppercut', 'poke', 'battle_axe'].map((id) => slot(id).disabled)).toEqual([false, false, false, false]);
+    expect(['bat', 'uppercut', 'poke', 'battle_axe', 'torpedo', 'depth_charge'].map((id) => slot(id).disabled)).toEqual(Array(6).fill(false));
 
     unit.shoes = { kind: 'scuba', turns: 1 };
     engine.selectWeapon('bat');

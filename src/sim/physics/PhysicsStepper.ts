@@ -10,6 +10,7 @@ import {
 } from '../game/Types';
 import { CLIMB_SPEED, drowns, isSubmerged, RUN_SCALE, SWIM_SPEED, swims, wears } from '../game/Shoes';
 import { holdOnPlane } from '../game/StripPlane';
+import { TORPEDO_SPEED } from '../game/Weapons';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
 import { estimateSurfaceNormal } from './SurfaceNormal';
 import { raycastUnits, raycastVoxels } from './VoxelRaycast';
@@ -805,6 +806,34 @@ function canSkip(proj: ProjectileState): boolean {
   return speed >= SKIP_MIN_SPEED && -proj.vel.y <= SKIP_MAX_SINE * speed;
 }
 
+/** Blocks per second a Depth Charge sinks. */
+const SINK_SPEED = 4;
+/** How fast a shot that fell into the water loses its dive, per second. */
+const SEA_SHOT_BLEND = 3;
+
+/**
+ * A Torpedo or Depth Charge below the surface: no weight, no wind. The Depth Charge slows to a steady sink.
+ * A Torpedo fired down there (`gravityScale` 0) runs straight; one that fell in levels out. Neither leaves
+ * the water: a Torpedo that reaches the surface runs on just below it.
+ */
+function runUnderWater(proj: ProjectileState, waterLevel: number, dt: number): void {
+  const { vel } = proj;
+  if (proj.weaponId === 'depth_charge') {
+    const keep = Math.exp(-SEA_SHOT_BLEND * dt);
+    proj.vel = { x: vel.x * keep, y: -SINK_SPEED + (vel.y + SINK_SPEED) * keep, z: vel.z * keep };
+    return;
+  }
+  const surfaced = vel.y > 0 && proj.pos.y + vel.y * dt > waterLevel - 0.4;
+  if (proj.gravityScale === 0 && !surfaced) return;
+  const keep = surfaced ? 0 : Math.exp(-SEA_SHOT_BLEND * dt);
+  const run = TORPEDO_SPEED / Math.max(1e-6, Math.hypot(vel.x, vel.z));
+  proj.vel = {
+    x: vel.x * (run + (1 - run) * keep),
+    y: vel.y * keep,
+    z: vel.z * (run + (1 - run) * keep),
+  };
+}
+
 /**
  * One tick of projectile flight. Bouncing projectiles bounce off the smoothed ground normal and,
  * once a bounce leaves too little speed, roll along the ground (`rolling`); `bounced` is true only
@@ -838,15 +867,22 @@ export function stepProjectile(
 
   // Gravity & wind
   const gravity = GRAVITY * (proj.gravityScale ?? 1);
-  proj.vel.y -= gravity * dt;
-  proj.vel.x += wind.x * proj.windFactor * dt;
-  proj.vel.z += wind.z * proj.windFactor * dt;
+  const seaShot = proj.weaponId === 'torpedo' || proj.weaponId === 'depth_charge';
+  if (seaShot && proj.pos.y < waterLevel) {
+    runUnderWater(proj, waterLevel, dt);
+  } else {
+    proj.vel.y -= gravity * dt;
+    proj.vel.x += wind.x * proj.windFactor * dt;
+    proj.vel.z += wind.z * proj.windFactor * dt;
+  }
+  if (seaShot) waterLevel = -Infinity; // the water does not stop it
   holdOnPlane(grid, proj.pos, proj.vel);
   if (proj.rolling && proj.contactNormal) {
     roll(proj.vel, proj.contactNormal, gravity, dt, gap <= PROJECTILE_ROLL_TOUCH);
   }
 
-  const ignoreUnitId = proj.age < PROJECTILE_OWNER_GRACE_SECONDS ? proj.ownerId : undefined;
+  // A Depth Charge starts right under the ball that lets it go.
+  const ignoreUnitId = proj.age < PROJECTILE_OWNER_GRACE_SECONDS || proj.weaponId === 'depth_charge' ? proj.ownerId : undefined;
   const speed = Math.hypot(proj.vel.x, proj.vel.y, proj.vel.z);
   const steps = Math.max(1, Math.ceil((speed * dt) / MAX_SUBSTEP_DIST));
   const subDt = dt / steps;

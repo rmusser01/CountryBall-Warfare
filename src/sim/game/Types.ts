@@ -84,10 +84,13 @@ export enum VoxelMaterial {
   CONCRETE = 10,
   GLASS = 11,
   WOOD = 12,
+  // Slippery ground (see the grip table in PhysicsStepper)
+  ICE = 13,
+  OIL = 14,
 }
 
 /** Highest valid voxel material id; decoders reject anything above. */
-export const MAX_VOXEL_MATERIAL = VoxelMaterial.WOOD;
+export const MAX_VOXEL_MATERIAL = VoxelMaterial.OIL;
 
 export type ProceduralPreset =
   | 'shattered_archipelago'

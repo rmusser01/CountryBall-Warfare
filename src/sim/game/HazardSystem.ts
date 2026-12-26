@@ -91,7 +91,8 @@ function isScorchableMaterial(mat: VoxelMaterial): boolean {
     mat === VoxelMaterial.GRASS ||
     mat === VoxelMaterial.DIRT ||
     mat === VoxelMaterial.SAND ||
-    mat === VoxelMaterial.SNOW
+    mat === VoxelMaterial.SNOW ||
+    mat === VoxelMaterial.OIL
   );
 }
 

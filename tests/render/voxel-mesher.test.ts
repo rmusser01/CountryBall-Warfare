@@ -75,6 +75,33 @@ describe('VoxelMesher', () => {
     mesher.dispose();
   });
 
+  it('ice and oil have their own colours on every biome', () => {
+    const topColor = (biome: BiomeId, mat: VoxelMaterial): number[] => {
+      const grid = new VoxelGrid();
+      const mesher = new VoxelMesher(biome);
+      grid.set(5, 5, 5, mat);
+      mesher.syncDirtyChunks(grid);
+      const geom = (mesher.group.children[0] as THREE.Mesh).geometry;
+      const normal = geom.getAttribute('normal');
+      const color = geom.getAttribute('color');
+      for (let i = 0; i < normal.count; i++) {
+        if (normal.getY(i) > 0.5) {
+          const rgb = [color.getX(i), color.getY(i), color.getZ(i)];
+          mesher.dispose();
+          return rgb;
+        }
+      }
+      throw new Error('no top face');
+    };
+    const apart = (a: number[], b: number[]) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+    for (const biome of ['temperate', 'alpine', 'desert', 'volcanic'] as const) {
+      const ice = topColor(biome, VoxelMaterial.ICE);
+      expect(apart(ice, topColor(biome, VoxelMaterial.SNOW)), biome).toBeGreaterThan(0.02);
+      expect(apart(ice, topColor(biome, VoxelMaterial.GLASS)), biome).toBeGreaterThan(0.02);
+      expect(apart(topColor(biome, VoxelMaterial.OIL), topColor(biome, VoxelMaterial.CHARRED)), biome).toBeGreaterThan(0.02);
+    }
+  });
+
   it('culls internal faces between adjacent solid voxels', () => {
     const grid = new VoxelGrid();
     const mesher = new VoxelMesher('temperate');

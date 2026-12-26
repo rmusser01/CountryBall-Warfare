@@ -23,6 +23,8 @@ const BUILDING = [
   VoxelMaterial.GLASS,
   VoxelMaterial.WOOD,
   VoxelMaterial.STEEL,
+  VoxelMaterial.ICE,
+  VoxelMaterial.OIL,
 ];
 
 describe('building materials', () => {
@@ -35,7 +37,7 @@ describe('building materials', () => {
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
     BUILDING.forEach((m, i) => expect(parsed.grid.get(10 + i, 5, 10)).toBe(m));
-    expect(new Set(BUILDING).size).toBe(5);
+    expect(new Set(BUILDING).size).toBe(7);
     expect(BUILDING.every((m) => Number.isInteger(m) && m < 16)).toBe(true);
   });
 
@@ -48,7 +50,7 @@ describe('building materials', () => {
 
   it('pick block takes every buildable material', () => {
     const s = ocean();
-    for (const m of [VoxelMaterial.BRICK, VoxelMaterial.WOOD, VoxelMaterial.STEEL]) {
+    for (const m of [VoxelMaterial.BRICK, VoxelMaterial.WOOD, VoxelMaterial.STEEL, VoxelMaterial.ICE, VoxelMaterial.OIL]) {
       s.grid.set(10, 5, 10, m);
       expect(s.pickMaterialAt(10, 5, 10)).toBe(m);
     }

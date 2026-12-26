@@ -58,6 +58,9 @@ function applyMildTerracing(height: number, waterLevel: number, strength: number
   return height * (1 - strength) + terraced * strength;
 }
 
+/** Ice and oil lie in patches one block deep, where the column's pocket noise is above this (about 17% of it). */
+export const PATCH_NOISE = 0.3;
+
 export function pickVoxelMaterial(
   biome: BiomeId,
   y: number,
@@ -87,13 +90,16 @@ export function pickVoxelMaterial(
         return VoxelMaterial.ROCK;
       }
       if (depth === 0) {
-        return VoxelMaterial.SNOW;
+        return pocketNoise > PATCH_NOISE ? VoxelMaterial.ICE : VoxelMaterial.SNOW;
       }
       return VoxelMaterial.DIRT;
 
     case 'desert':
       if (depth <= 2 && slope >= 2.2 && topY > waterLevel + 4) {
         return VoxelMaterial.ROCK;
+      }
+      if (depth === 0 && topY > waterLevel + 2 && pocketNoise > PATCH_NOISE) {
+        return VoxelMaterial.OIL;
       }
       if (depth <= 2 || topY <= waterLevel + 6) {
         return VoxelMaterial.SAND;
@@ -105,7 +111,8 @@ export function pickVoxelMaterial(
 
     case 'volcanic':
       if (depth === 0 || topY <= waterLevel + 3) {
-        return slope >= 2.5 && topY > waterLevel + 4 ? VoxelMaterial.ROCK : VoxelMaterial.CHARRED;
+        if (slope >= 2.5 && topY > waterLevel + 4) return VoxelMaterial.ROCK;
+        return depth === 0 && topY > waterLevel + 3 && pocketNoise > PATCH_NOISE ? VoxelMaterial.OIL : VoxelMaterial.CHARRED;
       }
       if (depth <= 3 && pocketNoise > 0.15) {
         return VoxelMaterial.DIRT;

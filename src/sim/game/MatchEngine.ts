@@ -132,8 +132,8 @@ const PARACHUTE_AUTO_DEPLOY_VY = -2.5;
 /**
  * Authoritative pure-TypeScript match simulation engine.
  * This class holds the match state and its setup, the hazard, critter and disaster callbacks, the turn
- * phases, falling sand, eyes, wind, gun game scoring, unit, weapon and aim choice, Forts actions, sudden
- * death and the winner. The rest is in engine/:
+ * phases, falling sand, eyes, wind, gun game scoring, unit, weapon and aim choice, releasing tools, Forts
+ * actions, queries, sudden death and the winner. The rest is in engine/:
  * - Blasts: explosions and damage
  * - Movement: walking, jumping, swimming and the rising water
  * - Items: mines and crates

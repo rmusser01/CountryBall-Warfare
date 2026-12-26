@@ -1,4 +1,5 @@
 // What the engine modules may use of the match. A `Pick`, so each signature lives in one place.
+// It is about half the class: a list of what is used, not a protective boundary.
 import type { MatchEngine } from '../MatchEngine';
 
 export type EngineCore = Pick<

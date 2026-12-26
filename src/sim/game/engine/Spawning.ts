@@ -371,7 +371,7 @@ export function returnBeatenBalls(m: EngineCore, teamIndex: number): void {
         for (const s of tier) {
           const far = room(s);
           if (far <= most || !living.every((u) => apart(u.pos, s) > gap)) continue;
-          if (!m.mines.every((m) => apart(m.pos, s) > 5)) continue;
+          if (!m.mines.every((mine) => apart(mine.pos, s) > 5)) continue;
           [best, most] = [s, far];
         }
       }

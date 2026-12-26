@@ -1,6 +1,8 @@
 // Small maths shared by the whole game.
 import type { Vec3 } from './Types';
 
+export const DEG_TO_RAD = Math.PI / 180;
+
 export function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }

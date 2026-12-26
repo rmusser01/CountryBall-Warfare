@@ -364,6 +364,8 @@ Constants used by one module move with it. `MUZZLE_OFFSET`, `AIM_ORIGIN_HEIGHT`,
 
 ### Task 14: Planner: shared parts
 
+- [ ] **Before Step 0,** commit `test: engine internals stay inside the engine`: `tests/architecture.test.ts` reads the names marked `// engine/*` in `MatchEngine.ts` and fails when a file in `src` or `server` outside `src/sim/game` uses one of them on an engine. `EngineCore.ts` says it is about half the class, not a protective boundary. In `Spawning.ts` the mine in `returnBeatenBalls` is called `mine`. The header of `MatchEngine` also names releasing tools and queries.
+
 **Files:** Create `src/sim/ai/PlanTypes.ts`, `Terrain.ts`, `FortActions.ts`, `Rollouts.ts`, `ShotScoring.ts`. Modify `CpuPlanner.ts`.
 
 **Produces:**
@@ -375,7 +377,7 @@ Constants used by one module move with it. `MUZZLE_OFFSET`, `AIM_ORIGIN_HEIGHT`,
 
 `ctx.engine` is the fog view the planner was given. No module calls `engineOf` except where the code does today. `CpuPlanner` keeps `evaluateCandidate` as a method (a test replaces it) and re-exports today's exports.
 
-- [ ] **Step 0, before moving anything: record what the planner considers.** The recorded matches fire only about a third of the weapons, so they miss most candidate code. In `cpu-matches.test.ts`, also hash every queue `buildCandidateQueue` returns (each candidate in order, with its weapon, aim, power and score) and the score `evaluateCandidate` gives each one. Add set positions until every weapon the planner has candidate code for appears in a queue at least once; the test lists those weapons. Include a computer player that starts in scuba gear under water: it never puts gear on by itself, so no match covers its swimming. Commit `test: pin what the computer player considers`.
+- [ ] **Step 0, before moving anything: record what the planner considers.** The recorded matches fire only about a third of the weapons, so they miss most candidate code. In a new `tests/golden/cpu-candidates.test.ts`, hash every queue `buildCandidateQueue` returns (each candidate in order, with its weapon, aim, power and score) and the score `evaluateCandidate` gives each one. Add set positions until every weapon the planner has candidate code for appears in a queue at least once; the test lists those weapons. Include a computer player that starts in scuba gear under water: it never puts gear on by itself, so no match covers its swimming. Commit `test: pin what the computer player considers`.
 - [ ] One commit per file, each after `npx vitest run tests/golden tests/sim/cpu-planner.test.ts tests/sim/cpu-side-view.test.ts tests/sim/cpu-view.test.ts` and a full check: `refactor(ai): <plan types and terrain|fort actions|rollouts|shot scoring>`
 
 ### Task 15: Planner: candidates by weapon family
@@ -392,15 +394,18 @@ export function buildCandidateQueue(ctx: PlanContext): Candidate[]; // candidate
 | File | Sections of today's `buildCandidateQueue` |
 |---|---|
 | `tactical.ts` | 0 |
-| `close.ts` | 1, 2 |
+| `close.ts` | 1, 2, 2b |
 | `sky.ts` | 3, 4, 4b |
 | `critters.ts` | 3b, 3c, 3d |
 | `lobbed.ts` | 5, 6, 6b, 7, 8, 9 |
 | `siege.ts` | 10a–10g |
 | `supers.ts` | `buildSuperCandidates findBestPlacementTarget passesSuperValueGate` |
 
-- [ ] **Step 1: Turn each numbered section into its own function** `(ctx, target, ti, lists) => void`. `index.ts` keeps the loop over targets and calls them **in today's order** (1, 2, 3, 3b, 3c, 3d, 4, 4b, 5 …), even though that alternates between files. The planner checks a limited number of candidates, so order decides what it finds. Values shared by sections (`dist`, `horizDist`, yaw) are computed once in the loop and passed on `target`.
-- [ ] **Step 2: Same tests as Task 14,** full check, commit `refactor(ai): candidates by weapon family`. **Open PR E.**
+- [ ] **Step 1: Turn each numbered section into its own function** `(ctx, target, ti, lists) => void`. `index.ts` keeps the loop over targets and calls them **in today's order** (1, 2, 2b, 3, 3b, 3c, 3d, 4, 4b, 5 …), even though that alternates between files. The planner checks a limited number of candidates, so order decides what it finds. Values shared by sections (`dist`, `horizDist`, yaw) are computed once in the loop and passed on `target`.
+A helper that only one family uses goes to that family's file (`depthChargePower`, `isHomingLaunchBlocked`, `evaluateGroundCritterPath`, `hasAllyOnCritterCorridor`, `isSafeHazardLanding`, `pickNearestFuses`, `findNearestMeleeTarget` …).
+
+- [ ] **Step 2: Same tests as Task 14,** full check, commit `refactor(ai): candidates by weapon family`.
+- [ ] **Step 3: `src/sim/ai/Search.ts`:** what the computer player does without a shot: `planTeleport landingAt teleportSpot clearLine searchForEnemy searchTarget teleportToSearch buildSafeFallback buildFogScoutPlan findSafeNearbyCrate`. They return a plan or a place; `CpuPlanner` stores it. What is left there is state, the stages (thinking, moving, aiming, firing, retreat) and choosing the plan. Same tests, full check, commit `refactor(ai): searching and fallbacks`. **Open PR E.**
 
 ### Task 16: Effects: assets and models
 

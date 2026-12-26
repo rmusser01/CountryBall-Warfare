@@ -1,0 +1,1293 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`what the computer player considers > a Keep in throwing range > battered 1`] = `
+{
+  "candidates": 81,
+  "hash": "0fe1b1c782fa94b5b2634f9407fe24ece60b46b94436a6a4ce6538aea6312a1a",
+}
+`;
+
+exports[`what the computer player considers > a Keep in throwing range > whole 1`] = `
+{
+  "candidates": 81,
+  "hash": "7660ac1db5cf2edb890710cf032d4d35fa7f289a6db08acc9c7b03ab5316b65f",
+}
+`;
+
+exports[`what the computer player considers > a Keep of ours right beside theirs > side -1 1`] = `
+{
+  "candidates": 6,
+  "hash": "e650d26f59d47005a3d1b0686d800d8388cd529b97d0c075170f6ec6d844e6ef",
+}
+`;
+
+exports[`what the computer player considers > a Keep of ours right beside theirs > side 1 1`] = `
+{
+  "candidates": 6,
+  "hash": "2ce55f58d2f6a16b852abfc23f516bdc7e604bbfe434314117a597c7ba2197e7",
+}
+`;
+
+exports[`what the computer player considers > a Keep of ours where theirs stands > first shell 1`] = `
+{
+  "candidates": 1,
+  "hash": "d752cdb699dfe24f3a7de1636448597ce1100d6bb71295f0f7061822b5a93ae5",
+}
+`;
+
+exports[`what the computer player considers > a Keep of ours where theirs stands > second shell 1`] = `
+{
+  "candidates": 0,
+  "hash": "87e153ee14f65dd303efef305da7b4a0d89ab2ab0f4e5ea2e4d088b9bf56afde",
+}
+`;
+
+exports[`what the computer player considers > a Keep with its walls taken away > no outer wall 1`] = `
+{
+  "candidates": 81,
+  "hash": "2a9709a9df5b92b5f7619cbee0576f46212be7d3a741f6a33e9055bc464c69c9",
+}
+`;
+
+exports[`what the computer player considers > a Keep with its walls taken away > nothing left 1`] = `
+{
+  "candidates": 79,
+  "hash": "596edca663efd3fd48e23638daf3f9c01d1b4ab5222b03cdeb799904b0c94191",
+}
+`;
+
+exports[`what the computer player considers > a Keep with its walls taken away > only the footing 1`] = `
+{
+  "candidates": 81,
+  "hash": "b53e949f9b8defab3ecd78769d6ccc5ab479a1316def5f0417f7eed67f5b324d",
+}
+`;
+
+exports[`what the computer player considers > a Keep with its walls taken away > solid 1`] = `
+{
+  "candidates": 81,
+  "hash": "547648b970bf26d84ea926db5f1ad6617a15312db485ba8b9c07ff9c81cf5e6a",
+}
+`;
+
+exports[`what the computer player considers > a Keep with no guns > thinking 1`] = `
+{
+  "candidates": 37,
+  "hash": "6f1cea479c5c2aaa8da0e93fe92620d56194e6c18b70b2106beb960f1482fda3",
+}
+`;
+
+exports[`what the computer player considers > a computer player that starts in diving gear under water > thinking 1`] = `
+{
+  "candidates": 128,
+  "hash": "0d10c2d2d3f9a73ff5f7d728f65b3d78e207862ffa32187c6c400122f5b70def",
+}
+`;
+
+exports[`what the computer player considers > a crate on the way, then a mine on it > crate 1`] = `
+{
+  "candidates": 20,
+  "hash": "0022bdc8e242724b3d70aa3996332aaf92c2040ac20e630cfee3640f756a8d52",
+}
+`;
+
+exports[`what the computer player considers > a crate on the way, then a mine on it > mine 1`] = `
+{
+  "candidates": 20,
+  "hash": "15e0750244defdf0b40b564b77b23cf459dd3725e0788278110634dfa23e14b3",
+}
+`;
+
+exports[`what the computer player considers > a far Keep, and a Forts map in fog > far 1`] = `
+{
+  "candidates": 30,
+  "hash": "aac67ef7ef24a46189c85e538b69f2e8b8b5e387aef33ea33a7a19b59e056964",
+}
+`;
+
+exports[`what the computer player considers > a far Keep, and a Forts map in fog > fog 1`] = `
+{
+  "candidates": 160,
+  "hash": "7ba290891b386f49bfc7dbc4d15faca92c561ff91a37cbbc567a362e4a248230",
+}
+`;
+
+exports[`what the computer player considers > a far Keep, and a Forts map in fog > second shell 1`] = `
+{
+  "candidates": 0,
+  "hash": "7f49d774690dafcdc0b77ab999498d512e77b5c1ba1f5c4baebe704f8d8a6f1f",
+}
+`;
+
+exports[`what the computer player considers > a far enemy and nothing that reaches well > mortar and sniper 1`] = `
+{
+  "candidates": 27,
+  "hash": "9d7ab7e94e241006269ec486de353fc2bcee2746a5ecbff8adbd257fcbfaaefe",
+}
+`;
+
+exports[`what the computer player considers > a far enemy and nothing that reaches well > thinking 1`] = `
+{
+  "candidates": 82,
+  "hash": "a399ef506e372e937c28f027d79ce63058f471dd28edd7c29ca678b50e345177",
+}
+`;
+
+exports[`what the computer player considers > a friend standing by a far cluster > thinking 1`] = `
+{
+  "candidates": 160,
+  "hash": "7dcac1ade23201aa070b27129b7fdcec7e8610edda638a4e22539e22ea5c6276",
+}
+`;
+
+exports[`what the computer player considers > a ruined Keep from all round, and enemies at home > an enemy beside our Keep 1`] = `
+{
+  "candidates": 160,
+  "hash": "6e560d9614a4a274b37b28407642288b225725715fc2af5beb5e783c0113d283",
+}
+`;
+
+exports[`what the computer player considers > a ruined Keep from all round, and enemies at home > from our side 1`] = `
+{
+  "candidates": 160,
+  "hash": "2133f30705b1be95740d0aecbe52c9f37b0512e559162db29943df47c39d0a49",
+}
+`;
+
+exports[`what the computer player considers > a ruined Keep from all round, and enemies at home > ruin -1.57 1`] = `
+{
+  "candidates": 34,
+  "hash": "599d35ac0af505388e217bb48310f9d18b35c25c44ed6847f207d30acf0ea0db",
+}
+`;
+
+exports[`what the computer player considers > a ruined Keep from all round, and enemies at home > ruin 1.57 1`] = `
+{
+  "candidates": 34,
+  "hash": "89c5cdd853188306f2bddac30648d8e74c910cb6f084bca6f4c80aa4a85734ec",
+}
+`;
+
+exports[`what the computer player considers > a ruined Keep from all round, and enemies at home > ruin 3.14 1`] = `
+{
+  "candidates": 34,
+  "hash": "8551969c7e523e454659e7b4e07487bc165ed9300c0129458f169c4f47064d5c",
+}
+`;
+
+exports[`what the computer player considers > a ruined Keep from all round, and enemies at home > side -1.57 1`] = `
+{
+  "candidates": 81,
+  "hash": "6066ecee579e47e1487d53e7eeb25ee870a7b268c56d59c4798772eddd1cbad4",
+}
+`;
+
+exports[`what the computer player considers > a ruined Keep from all round, and enemies at home > side 1.57 1`] = `
+{
+  "candidates": 81,
+  "hash": "59cadf93e3fd3e67d1afa9192264d9fc03e494d503b948762171b03d0598cfbf",
+}
+`;
+
+exports[`what the computer player considers > a ruined Keep from all round, and enemies at home > side 3.14 1`] = `
+{
+  "candidates": 81,
+  "hash": "7ca697ea7f7a76f108f3aab73b98e008f36782865bb772a62c7742331098e869",
+}
+`;
+
+exports[`what the computer player considers > a scout shot by our own Keep, from 0 radians round > thinking 1`] = `
+{
+  "candidates": 0,
+  "hash": "61e74b485ae2e91b4e551c6ae71c6cf9a8625078a86be792da010ac9aec61e32",
+}
+`;
+
+exports[`what the computer player considers > a scout shot by our own Keep, from 4.8 radians round > thinking 1`] = `
+{
+  "candidates": 0,
+  "hash": "0d4cd3f0a479d1b0b24847d40a1b1afb987d7bfd237c4a85cad24dee44eea9f2",
+}
+`;
+
+exports[`what the computer player considers > a side view map > thinking 1`] = `
+{
+  "candidates": 160,
+  "hash": "bcc7b5f5373609cd7fbc217857d18a4cfa36331127e266034d59f0a5b1ed1f3d",
+}
+`;
+
+exports[`what the computer player considers > a weak ball choosing between its buffs and a poor shot > a fair shot 1`] = `
+{
+  "candidates": 21,
+  "hash": "809329942a7011f6a537b592d83dcae5df087e435af95598da36264e6e1b0037",
+}
+`;
+
+exports[`what the computer player considers > a weak ball choosing between its buffs and a poor shot > a poke is no follow-up 1`] = `
+{
+  "candidates": 1,
+  "hash": "86b63c6e7df8b6e9fe3b8e12a56e7f4d9ee70c1314d961a4390750b879ab0c65",
+}
+`;
+
+exports[`what the computer player considers > a weak ball choosing between its buffs and a poor shot > a poor shot 1`] = `
+{
+  "candidates": 2,
+  "hash": "44993e3e184affee25fbfd2825d2110c0c83fc5a7e6b55d8dbccf483784283d1",
+}
+`;
+
+exports[`what the computer player considers > a weak ball choosing between its buffs and a poor shot > nothing reaches 1`] = `
+{
+  "candidates": 22,
+  "hash": "eb077bed7fca0d5fb5653ab9b2bc5a466d87bcc10c1f922828c7440dfff0134e",
+}
+`;
+
+exports[`what the computer player considers > across a wide sea, and up some steps > a step up 1`] = `
+{
+  "candidates": 2,
+  "hash": "5a420a17f03a50c3f921a7335db5484b7f4639b501943d6173856470c18b2df1",
+}
+`;
+
+exports[`what the computer player considers > across a wide sea, and up some steps > sea 1`] = `
+{
+  "candidates": 106,
+  "hash": "a3fe2ea3d95ca09a32c85f13a105f8fde7a14c0cbf1c2b25ef6b041c6115e1ac",
+}
+`;
+
+exports[`what the computer player considers > across a wide sea, and up some steps > step before the enemy 1`] = `
+{
+  "candidates": 1,
+  "hash": "7ee3c697b56af4bf028c1142bcc55d7b71c8f6351a4ab450fbf9224ed0c69cf2",
+}
+`;
+
+exports[`what the computer player considers > across a wide sea, and up some steps > wall close ahead 1`] = `
+{
+  "candidates": 0,
+  "hash": "beb7ea1903fe6e0a7fdb7b1d1a9f65a991f4d14e441aea1f4ac7ec9c7e0b5522",
+}
+`;
+
+exports[`what the computer player considers > across a wide sea, and up some steps > wall further on 1`] = `
+{
+  "candidates": 0,
+  "hash": "beb7ea1903fe6e0a7fdb7b1d1a9f65a991f4d14e441aea1f4ac7ec9c7e0b5522",
+}
+`;
+
+exports[`what the computer player considers > an enemy behind a wall > thinking 1`] = `
+{
+  "candidates": 160,
+  "hash": "ca28724ed1eacd05edd418d5ef9fc477783341ab705740f5040e1c58e96bae7f",
+}
+`;
+
+exports[`what the computer player considers > an enemy out of reach, then walled in with no way to shoot > boxed in 1`] = `
+{
+  "candidates": 20,
+  "hash": "2ea0eed7cae7c5edeae53b86d132fbc77efd9f293a0adcb101cc59a74f63b370",
+}
+`;
+
+exports[`what the computer player considers > an enemy out of reach, then walled in with no way to shoot > boxed in with Permafrost 1`] = `
+{
+  "candidates": 21,
+  "hash": "81994a9b2c3e16914244f334b4082157284eb22051b2059504c7839175979db5",
+}
+`;
+
+exports[`what the computer player considers > an enemy out of reach, then walled in with no way to shoot > out of reach 1`] = `
+{
+  "candidates": 20,
+  "hash": "5cc2a02b813ae6f9d6c880fd81b08a90c4e62dcb05366b0059a4cefbed440ffa",
+}
+`;
+
+exports[`what the computer player considers > an enemy under a roof past a water gap, in low gravity too > low gravity 1`] = `
+{
+  "candidates": 129,
+  "hash": "638879cd11ea30385c09c96663776312618052f5abe4fb8e6c6bb66f0fb09ea5",
+}
+`;
+
+exports[`what the computer player considers > an enemy under a roof past a water gap, in low gravity too > roofed 1`] = `
+{
+  "candidates": 129,
+  "hash": "2644129607e0ac5b9fdb04186b1af0145fde43e224eddb76763b93fe73339703",
+}
+`;
+
+exports[`what the computer player considers > divers > thinking 1`] = `
+{
+  "candidates": 160,
+  "hash": "8b85d7604acda751d4dd583ba07e9ae1474fdfde0dc450ce64871885993b1b34",
+}
+`;
+
+exports[`what the computer player considers > divers in low gravity > thinking 1`] = `
+{
+  "candidates": 22,
+  "hash": "88d4d689ba7199e0755c0e5a478b08829cc5bb8013f5f21fa29fcbe3133e7175",
+}
+`;
+
+exports[`what the computer player considers > enemies within reach, beside a drop into the sea > thinking 1`] = `
+{
+  "candidates": 160,
+  "hash": "66e7323fc6ce325eb38ed2f62a9af9c21f78d4ddacea189306b41ad3c7d984e6",
+}
+`;
+
+exports[`what the computer player considers > enemy balls beside our Keep > from 3.3 1`] = `
+{
+  "candidates": 160,
+  "hash": "51b20d7de390a5388bc679bf88b218d8d13378fb133e1922191c3a7b7688bd43",
+}
+`;
+
+exports[`what the computer player considers > enemy balls beside our Keep > from 16 1`] = `
+{
+  "candidates": 160,
+  "hash": "e8cb6ce2af62ccdc38803586b82060e3953948c990dcbb2e4a1b7cc0728bda3c",
+}
+`;
+
+exports[`what the computer player considers > enemy balls beside our Keep > from 30 1`] = `
+{
+  "candidates": 160,
+  "hash": "39adade6e8da6cd1240045aced5beb7fdfb6bdf0e588cc607687462592cdedf8",
+}
+`;
+
+exports[`what the computer player considers > enemy balls beside our Keep > homing over a wall 1`] = `
+{
+  "candidates": 4,
+  "hash": "41cb8bddb7951425d4c9e2b7eb9ff57555a775976a3cb0715b621f1793593aaf",
+}
+`;
+
+exports[`what the computer player considers > enemy balls beside their Keep > from 3.3 1`] = `
+{
+  "candidates": 160,
+  "hash": "ac6b0a58a5ebd174c4c7b692acfbbafc4703ade50c2318cd81d3178880be5f87",
+}
+`;
+
+exports[`what the computer player considers > enemy balls beside their Keep > from 16 1`] = `
+{
+  "candidates": 160,
+  "hash": "c18ef49f4df8d7dea9be27c829e17757a4aba1ac17033fdf921100b6bccaea9c",
+}
+`;
+
+exports[`what the computer player considers > enemy balls beside their Keep > from 30 1`] = `
+{
+  "candidates": 160,
+  "hash": "336444dada52fe1e23ecdc149a866f7435d974292d6265722e68d6ec24584419",
+}
+`;
+
+exports[`what the computer player considers > enemy balls beside their Keep > homing over a wall 1`] = `
+{
+  "candidates": 4,
+  "hash": "5e00817d1a037a2c2b917f21ff659f5ad753d58420f274553e2156f2034f83bf",
+}
+`;
+
+exports[`what the computer player considers > fire and gas by a drop, among friends and the poisoned > a friend a few steps off 1`] = `
+{
+  "candidates": 25,
+  "hash": "5712e3cefd0aa58ee79cc7e6699bd214c3a698aab537ae6da0c6b8d7c4da3aae",
+}
+`;
+
+exports[`what the computer player considers > fire and gas by a drop, among friends and the poisoned > a friend beside them 1`] = `
+{
+  "candidates": 25,
+  "hash": "b35b0d3465707f6d3c55cc8482b9ac692512d9390e97bc3a6952e1cc67d555f3",
+}
+`;
+
+exports[`what the computer player considers > fire and gas by a drop, among friends and the poisoned > friends on both sides 1`] = `
+{
+  "candidates": 25,
+  "hash": "b3ace8c49cd86357710576616b8245006f9dd06f5ac00eac1f01d174ad6d7aba",
+}
+`;
+
+exports[`what the computer player considers > fire and gas by a drop, among friends and the poisoned > one poisoned already 1`] = `
+{
+  "candidates": 25,
+  "hash": "8eae30fad8a8c282d4d0ddc256fdd1cc3cab4178ae1c5f9e96437cb0903a28bd",
+}
+`;
+
+exports[`what the computer player considers > fire and gas by a drop, among friends and the poisoned > one remembered 1`] = `
+{
+  "candidates": 24,
+  "hash": "e267e6d26794bf64f80ef9ebbe6e19190a275846787d789d40a004b8c09ffd56",
+}
+`;
+
+exports[`what the computer player considers > fire and gas by a drop, among friends and the poisoned > two by the water 1`] = `
+{
+  "candidates": 25,
+  "hash": "10de6ef42fb3e56794bbf361fc1a5086f371064e4b94a231752f29790fc3d370",
+}
+`;
+
+exports[`what the computer player considers > fog > thinking 1`] = `
+{
+  "candidates": 135,
+  "hash": "a9b339029d6d0fa7a79456e8635f3b031bcc4426a56f110188db31c399ac191e",
+}
+`;
+
+exports[`what the computer player considers > fog with no enemy in sight > last seen 1`] = `
+{
+  "candidates": 0,
+  "hash": "a3d00aa4ca88c2c04ae38ecdc7a53e05a479c53bf499da656967cd012696d052",
+}
+`;
+
+exports[`what the computer player considers > fog with no enemy in sight > radar 1`] = `
+{
+  "candidates": 1,
+  "hash": "d9e5621bd89768438bf0853bd154e89b783e48b494bea1d35a8d3e1a94d3aa24",
+}
+`;
+
+exports[`what the computer player considers > fog with no enemy in sight > radar pings 1`] = `
+{
+  "candidates": 0,
+  "hash": "ce91d125ec2cd2ca2a5e4b822b565d29f4a53d5f5b2dc07b8f794641a3857241",
+}
+`;
+
+exports[`what the computer player considers > fog with no enemy in sight > unexplored 1`] = `
+{
+  "candidates": 0,
+  "hash": "966b6b24f44a42ffb36a3532b3914c4b592140119b6ebff5ac03de0978c6a8ab",
+}
+`;
+
+exports[`what the computer player considers > fog: going back to where an enemy was > classic gun game false 1`] = `
+{
+  "candidates": 0,
+  "hash": "c691fbd90fac6b6fded23af93e79a38d0a695d691cfc066d93278271902f0f24",
+}
+`;
+
+exports[`what the computer player considers > fog: going back to where an enemy was > classic gun game false, no teleport 1`] = `
+{
+  "candidates": 0,
+  "hash": "c691fbd90fac6b6fded23af93e79a38d0a695d691cfc066d93278271902f0f24",
+}
+`;
+
+exports[`what the computer player considers > fog: going back to where an enemy was > classic gun game true 1`] = `
+{
+  "candidates": 0,
+  "hash": "dcc354a2c531ada5981151ca894a73169cc1633fe73c95474f2c6809a844dd6d",
+}
+`;
+
+exports[`what the computer player considers > fog: going back to where an enemy was > classic gun game true, no teleport 1`] = `
+{
+  "candidates": 0,
+  "hash": "dcc354a2c531ada5981151ca894a73169cc1633fe73c95474f2c6809a844dd6d",
+}
+`;
+
+exports[`what the computer player considers > fog: going back to where an enemy was > side gun game false 1`] = `
+{
+  "candidates": 0,
+  "hash": "f8c254676721fba6cca5927a543be02963c6545e85dbe4446435c1afcf672383",
+}
+`;
+
+exports[`what the computer player considers > fog: going back to where an enemy was > side gun game false, no teleport 1`] = `
+{
+  "candidates": 0,
+  "hash": "f8c254676721fba6cca5927a543be02963c6545e85dbe4446435c1afcf672383",
+}
+`;
+
+exports[`what the computer player considers > fog: going back to where an enemy was > side gun game true 1`] = `
+{
+  "candidates": 0,
+  "hash": "ca0fae60ded98538794714f628f1f4e1c2a467dd4239fa57e7612b7dca7b4715",
+}
+`;
+
+exports[`what the computer player considers > fog: going back to where an enemy was > side gun game true, no teleport 1`] = `
+{
+  "candidates": 0,
+  "hash": "ca0fae60ded98538794714f628f1f4e1c2a467dd4239fa57e7612b7dca7b4715",
+}
+`;
+
+exports[`what the computer player considers > friends among weakened enemies > over a cliff 1`] = `
+{
+  "candidates": 160,
+  "hash": "66c724e1f92548936c8f5368a51fd9e126a96cb1c1e8bfbab23c3bd5d4d6b371",
+}
+`;
+
+exports[`what the computer player considers > friends among weakened enemies > thinking 1`] = `
+{
+  "candidates": 160,
+  "hash": "041e0dac8be2e97a47ba6d62c86c65fd416ccdf80aa88315f65aed896c04ef88",
+}
+`;
+
+exports[`what the computer player considers > gun game under fog: a short hop back to where an enemy was > thinking 1`] = `
+{
+  "candidates": 0,
+  "hash": "fd476750409f0ecdaf44652013235734d32e3886a4ee3e5b38e57cd4665af4f9",
+}
+`;
+
+exports[`what the computer player considers > gun game under fog: looking for the enemy > shooting blind 1`] = `
+{
+  "candidates": 0,
+  "hash": "92fedc15c4e019a047eee7ba19e9573250de6f329cacf1785f6f4d4c437b15fc",
+}
+`;
+
+exports[`what the computer player considers > gun game under fog: looking for the enemy > teleporting 1`] = `
+{
+  "candidates": 0,
+  "hash": "07d019837574c2722c9ecf47a4eef211504cc2065bcbd90afe7bb7dd662ebb11",
+}
+`;
+
+exports[`what the computer player considers > gun game under fog: looking for the enemy > walking 1`] = `
+{
+  "candidates": 0,
+  "hash": "4d45afb64e87e32d0a7bdf8bd667bd115b46bbd973626acf9c0cd7bed8dce87b",
+}
+`;
+
+exports[`what the computer player considers > gun game: a thrown weapon too near, and just in throwing reach > bazooka, near 1`] = `
+{
+  "candidates": 20,
+  "hash": "99ec458caed0f9a5647e539d54ce5c1415c58a0e1ca61e872b3783411981a2f6",
+}
+`;
+
+exports[`what the computer player considers > gun game: a thrown weapon too near, and just in throwing reach > bazooka, no teleport 1`] = `
+{
+  "candidates": 20,
+  "hash": "5a81c477043511c7a4fd3b43ca1e5eedaf775344baff7fb76fff79c492f49b22",
+}
+`;
+
+exports[`what the computer player considers > gun game: a thrown weapon too near, and just in throwing reach > bazooka, over a wall 1`] = `
+{
+  "candidates": 20,
+  "hash": "5a81c477043511c7a4fd3b43ca1e5eedaf775344baff7fb76fff79c492f49b22",
+}
+`;
+
+exports[`what the computer player considers > gun game: a thrown weapon too near, and just in throwing reach > grenade, near 1`] = `
+{
+  "candidates": 60,
+  "hash": "5959ad442878f8ebb1be46a467260623c16882ce2c27acb7ad7eefc818d65e69",
+}
+`;
+
+exports[`what the computer player considers > gun game: a thrown weapon too near, and just in throwing reach > grenade, no teleport 1`] = `
+{
+  "candidates": 60,
+  "hash": "9fc9cf6d5ab630064a2ae1cd38272eb1551ea4d38a17aeaad901d34404a82205",
+}
+`;
+
+exports[`what the computer player considers > gun game: a thrown weapon too near, and just in throwing reach > grenade, over a wall 1`] = `
+{
+  "candidates": 60,
+  "hash": "9fc9cf6d5ab630064a2ae1cd38272eb1551ea4d38a17aeaad901d34404a82205",
+}
+`;
+
+exports[`what the computer player considers > gun game: a thrown weapon too near, and just in throwing reach > mortar, near 1`] = `
+{
+  "candidates": 6,
+  "hash": "67eace62903d948fba3c630502fc870e4ee83d78c0dfeea7a8274e03ab84f5e2",
+}
+`;
+
+exports[`what the computer player considers > gun game: a thrown weapon too near, and just in throwing reach > mortar, no teleport 1`] = `
+{
+  "candidates": 6,
+  "hash": "6f3c4cce1fbad04ce21c499dc90f883201382abbc8ed6c4153dcb3bf9a21d8f2",
+}
+`;
+
+exports[`what the computer player considers > gun game: a thrown weapon too near, and just in throwing reach > mortar, over a wall 1`] = `
+{
+  "candidates": 6,
+  "hash": "6f3c4cce1fbad04ce21c499dc90f883201382abbc8ed6c4153dcb3bf9a21d8f2",
+}
+`;
+
+exports[`what the computer player considers > gun game: a thrown weapon too near, and just in throwing reach > sticky_clay, near 1`] = `
+{
+  "candidates": 0,
+  "hash": "6d106c993cf97ab799fe6a262f177861e384c17e682861f4daf32d6b703d22bd",
+}
+`;
+
+exports[`what the computer player considers > gun game: a thrown weapon too near, and just in throwing reach > sticky_clay, no teleport 1`] = `
+{
+  "candidates": 9,
+  "hash": "d6f135a8aa3d9ac00756205c17c6f1092ab736ed8313f24349d8482cc55f2d34",
+}
+`;
+
+exports[`what the computer player considers > gun game: a thrown weapon too near, and just in throwing reach > sticky_clay, over a wall 1`] = `
+{
+  "candidates": 9,
+  "hash": "d6f135a8aa3d9ac00756205c17c6f1092ab736ed8313f24349d8482cc55f2d34",
+}
+`;
+
+exports[`what the computer player considers > gun game: an enemy with nowhere to teleport to, and a side view > shotgun 1`] = `
+{
+  "candidates": 0,
+  "hash": "f0392002ee6944335632ad6cee46331be8639f0acaa8eb90f9c2708f3376b215",
+}
+`;
+
+exports[`what the computer player considers > gun game: an enemy with nowhere to teleport to, and a side view > side bat 1`] = `
+{
+  "candidates": 0,
+  "hash": "cb2db0163414d7fc6611a6b32294e117bb100f20f6acc236be9ea4090734b390",
+}
+`;
+
+exports[`what the computer player considers > gun game: an enemy with nowhere to teleport to, and a side view > side shotgun 1`] = `
+{
+  "candidates": 0,
+  "hash": "42062859de6aa68756382ba4360a353f1a676ab7de0d73716fa486d13b3bdb1f",
+}
+`;
+
+exports[`what the computer player considers > gun game: an enemy with nowhere to teleport to, and a side view > sniper 1`] = `
+{
+  "candidates": 0,
+  "hash": "f0392002ee6944335632ad6cee46331be8639f0acaa8eb90f9c2708f3376b215",
+}
+`;
+
+exports[`what the computer player considers > gun game: every weapon with no shot from here > bat, teleporting 1`] = `
+{
+  "candidates": 0,
+  "hash": "87e3f4216656645a519d98836692e5dcc0e252bebd5cb60f5560ece750101801",
+}
+`;
+
+exports[`what the computer player considers > gun game: every weapon with no shot from here > bat, walking 1`] = `
+{
+  "candidates": 0,
+  "hash": "741b6cb3d91fdb35b77bc5701ec7edc5cf4731e07a7cafeec622a3537ce7e7b5",
+}
+`;
+
+exports[`what the computer player considers > gun game: every weapon with no shot from here > bazooka, teleporting 1`] = `
+{
+  "candidates": 20,
+  "hash": "4e8ada1ca70745e0d77be9e1ade4ba3fd480023b3365197ad38ad5f70b65ab9c",
+}
+`;
+
+exports[`what the computer player considers > gun game: every weapon with no shot from here > bazooka, walking 1`] = `
+{
+  "candidates": 20,
+  "hash": "4e8ada1ca70745e0d77be9e1ade4ba3fd480023b3365197ad38ad5f70b65ab9c",
+}
+`;
+
+exports[`what the computer player considers > gun game: every weapon with no shot from here > dynamite, teleporting 1`] = `
+{
+  "candidates": 0,
+  "hash": "92c46b3ec6cf266552f8e63b958a84bb3566c0b1daceabf567cb54febf7c0896",
+}
+`;
+
+exports[`what the computer player considers > gun game: every weapon with no shot from here > dynamite, walking 1`] = `
+{
+  "candidates": 0,
+  "hash": "741b6cb3d91fdb35b77bc5701ec7edc5cf4731e07a7cafeec622a3537ce7e7b5",
+}
+`;
+
+exports[`what the computer player considers > gun game: every weapon with no shot from here > grenade, teleporting 1`] = `
+{
+  "candidates": 60,
+  "hash": "b1d61fd2b897dcce740e42816cfe5765fdc2c7e211eaf3aad908b6f56aa9b8c1",
+}
+`;
+
+exports[`what the computer player considers > gun game: every weapon with no shot from here > grenade, walking 1`] = `
+{
+  "candidates": 60,
+  "hash": "adb351f82d28d375e10a87ab1a4972e12e9a358148db488ec12e100381b42402",
+}
+`;
+
+exports[`what the computer player considers > gun game: every weapon with no shot from here > mortar, teleporting 1`] = `
+{
+  "candidates": 6,
+  "hash": "04bbf58ec1775e89c73bc658952d63853a1f3a5038cab44d756e9bd9ca88b261",
+}
+`;
+
+exports[`what the computer player considers > gun game: every weapon with no shot from here > mortar, walking 1`] = `
+{
+  "candidates": 6,
+  "hash": "04bbf58ec1775e89c73bc658952d63853a1f3a5038cab44d756e9bd9ca88b261",
+}
+`;
+
+exports[`what the computer player considers > gun game: every weapon with no shot from here > shotgun, teleporting 1`] = `
+{
+  "candidates": 0,
+  "hash": "9b7631a28e86099c858b1119f00980d4c5064a1dd1f0f84ac0e6beaac3caaa88",
+}
+`;
+
+exports[`what the computer player considers > gun game: every weapon with no shot from here > shotgun, walking 1`] = `
+{
+  "candidates": 0,
+  "hash": "741b6cb3d91fdb35b77bc5701ec7edc5cf4731e07a7cafeec622a3537ce7e7b5",
+}
+`;
+
+exports[`what the computer player considers > gun game: every weapon with no shot from here > sniper, teleporting 1`] = `
+{
+  "candidates": 0,
+  "hash": "66fab2c6a22d6a48168fc5b021f6175a19d6dc9906e190139f0087dc7bbba4ae",
+}
+`;
+
+exports[`what the computer player considers > gun game: every weapon with no shot from here > sniper, walking 1`] = `
+{
+  "candidates": 0,
+  "hash": "741b6cb3d91fdb35b77bc5701ec7edc5cf4731e07a7cafeec622a3537ce7e7b5",
+}
+`;
+
+exports[`what the computer player considers > gun game: every weapon with no shot from here > sticky_clay, teleporting 1`] = `
+{
+  "candidates": 0,
+  "hash": "c0d8c9d0782c6a9d4f1cee99ae78a9bf7f0fb511980fb29200707d4eade18cfd",
+}
+`;
+
+exports[`what the computer player considers > gun game: every weapon with no shot from here > sticky_clay, walking 1`] = `
+{
+  "candidates": 0,
+  "hash": "741b6cb3d91fdb35b77bc5701ec7edc5cf4731e07a7cafeec622a3537ce7e7b5",
+}
+`;
+
+exports[`what the computer player considers > gun shots at a Keep > a friend by the wall 1`] = `
+{
+  "candidates": 4,
+  "hash": "1a9b26ece4b3e4a92da103d9f610c5d7d5e05dd3415207189e4f8938b70e8af6",
+}
+`;
+
+exports[`what the computer player considers > gun shots at a Keep > a friend in the way 1`] = `
+{
+  "candidates": 4,
+  "hash": "7604e0559314c42ec86a150f2d6e61a9f1234f97f8b96471473d1b4d1f969793",
+}
+`;
+
+exports[`what the computer player considers > gun shots at a Keep > nearly down 1`] = `
+{
+  "candidates": 4,
+  "hash": "3b6f1427ad00426ea953ad720c93617b5bb1c2ad18552e3412d0414d37201147",
+}
+`;
+
+exports[`what the computer player considers > gun shots at a Keep > right up against it 1`] = `
+{
+  "candidates": 0,
+  "hash": "0b0f48c79aad0fd7be060b76f1c73cd4e41339673b8464b2d12a9de3c7f9bee1",
+}
+`;
+
+exports[`what the computer player considers > narrow ditches > by an enemy 1`] = `
+{
+  "candidates": 20,
+  "hash": "59849fdce353195444fe50862b6086f1aac414ee74dc9734afcb0a5cc6d75c2f",
+}
+`;
+
+exports[`what the computer player considers > narrow ditches > eight blocks from two enemies 1`] = `
+{
+  "candidates": 1,
+  "hash": "cbbc478dc01342f16182a78e463802fef7ea6a6193b41c1d54fb5cb0b1da54e3",
+}
+`;
+
+exports[`what the computer player considers > no enemy to aim at > Permafrost 1`] = `
+{
+  "candidates": 1,
+  "hash": "d7a02e6dc29d2e78a90b99b2c5ea890425e4d7b6a2fac14c25d1b1103af8ebfb",
+}
+`;
+
+exports[`what the computer player considers > no enemy to aim at > skip 1`] = `
+{
+  "candidates": 0,
+  "hash": "dcbcf64bea45dfa28edd69c04fb3f84e740a1e73cde364a5a7f19ce791a689de",
+}
+`;
+
+exports[`what the computer player considers > no shot but beside our own Keep > thinking 1`] = `
+{
+  "candidates": 49,
+  "hash": "469d2e99fadd1dfeb48b2b419ef6595253eff0a06d2fd0ef24739db65db4d4f8",
+}
+`;
+
+exports[`what the computer player considers > one enemy across open ground, a friend in the way > thinking 1`] = `
+{
+  "candidates": 123,
+  "hash": "cc7a076d68eba176ecb742728a349482c364931ca920cbe4ae605d5c562e3b23",
+}
+`;
+
+exports[`what the computer player considers > outnumbered by enemies out of sight > thinking 1`] = `
+{
+  "candidates": 1,
+  "hash": "d7a02e6dc29d2e78a90b99b2c5ea890425e4d7b6a2fac14c25d1b1103af8ebfb",
+}
+`;
+
+exports[`what the computer player considers > super weapons on a plain > thinking 1`] = `
+{
+  "candidates": 5,
+  "hash": "0be1969355b3fa5f4e5dc07297d2362d6fbdb4be1c9251db3ca60dce69fcf907",
+}
+`;
+
+exports[`what the computer player considers > super weapons, then too soon for another > a round later 1`] = `
+{
+  "candidates": 0,
+  "hash": "4a03d2fd478aa6d346917e53ed4d0800d6eaebd4543c5ff7da2901c91259e7f8",
+}
+`;
+
+exports[`what the computer player considers > super weapons, then too soon for another > first 1`] = `
+{
+  "candidates": 6,
+  "hash": "e70af3813b9a037291fef93a0a81672a66fc1e5d02210a4224468ae9343c25da",
+}
+`;
+
+exports[`what the computer player considers > the second shotgun shell > at a ball 1`] = `
+{
+  "candidates": 0,
+  "hash": "df2e14bc8ed9af2e748169a88cc148d8cd0b4b8a478ef14fe2fb9de61e4d45f6",
+}
+`;
+
+exports[`what the computer player considers > the second shotgun shell > at nothing 1`] = `
+{
+  "candidates": 0,
+  "hash": "f7b9dea918439146f192f04e22ef05c1be5c161fd258743aa9eca50d26af8e1e",
+}
+`;
+
+exports[`what the computer player considers > the second shotgun shell > over a wall 1`] = `
+{
+  "candidates": 0,
+  "hash": "98414522db90952eb9f13f33056bf6baf35e6d48ea7eafcaddbde216f6f10ac5",
+}
+`;
+
+exports[`what the computer player considers > three enemies in the open, two close together > thinking 1`] = `
+{
+  "candidates": 160,
+  "hash": "cced783f4539ee3e25c08cb18f081b945acdbd8b44427f32ef2881f39ae7e460",
+}
+`;
+
+exports[`what the computer player considers > two Keeps side by side > thinking 1`] = `
+{
+  "candidates": 81,
+  "hash": "106a44f342fd40757b978c6e9862b638fe8c3535032d2a56f72581033fd061c1",
+}
+`;
+
+exports[`what the computer player considers > two enemies and only bombs > thinking 1`] = `
+{
+  "candidates": 88,
+  "hash": "4b34eea040ab9379ea72e67fe672c097d33f46cf66734bf057e8ceb6f1223531",
+}
+`;
+
+exports[`what the computer player considers > what it builds, upgrades and repairs (highland_bastion, fog false, every site false) 1`] = `
+[
+  {
+    "action": "build",
+    "building": "depot",
+    "slotId": "t0_s2",
+  },
+  {
+    "action": "build",
+    "building": "turret",
+    "slotId": "t0_s1",
+  },
+  {
+    "action": "build",
+    "building": "wonder",
+    "slotId": "t0_s4",
+  },
+  {
+    "action": "build",
+    "building": "bridge",
+    "slotId": "t0_s5",
+  },
+  {
+    "action": "build",
+    "building": "bunker",
+    "slotId": "t0_s3",
+  },
+  {
+    "action": "build",
+    "building": "watchtower",
+    "slotId": "center_0",
+  },
+  {
+    "action": "upgrade",
+    "buildingId": "fort_turret_2",
+  },
+  {
+    "action": "upgrade",
+    "buildingId": "fort_depot_1",
+  },
+  {
+    "action": "upgrade",
+    "buildingId": "fort_watchtower_6",
+  },
+  {
+    "action": "upgrade",
+    "buildingId": "fort_bunker_5",
+  },
+  null,
+  null,
+  null,
+  null,
+  {
+    "action": "repair",
+    "buildingId": "fort_bridge_4",
+  },
+  null,
+  null,
+  null,
+  {
+    "action": "repair",
+    "buildingId": "fort_bridge_4",
+  },
+  null,
+  null,
+  {
+    "action": "repair",
+    "buildingId": "fort_keep_t0",
+  },
+  null,
+  null,
+]
+`;
+
+exports[`what the computer player considers > what it builds, upgrades and repairs (highland_bastion, fog false, every site true) 1`] = `
+[
+  {
+    "action": "build",
+    "building": "depot",
+    "slotId": "t0_s2",
+  },
+  {
+    "action": "build",
+    "building": "turret",
+    "slotId": "center_0",
+  },
+  {
+    "action": "build",
+    "building": "bunker",
+    "slotId": "t0_s4",
+  },
+  {
+    "action": "build",
+    "building": "wonder",
+    "slotId": "t0_s1",
+  },
+  {
+    "action": "build",
+    "building": "watchtower",
+    "slotId": "t1_s3",
+  },
+  {
+    "action": "upgrade",
+    "buildingId": "fort_depot_1",
+  },
+  {
+    "action": "upgrade",
+    "buildingId": "fort_bunker_3",
+  },
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  {
+    "action": "build",
+    "building": "watchtower",
+    "slotId": "t1_s4",
+  },
+  {
+    "action": "repair",
+    "buildingId": "fort_depot_1",
+  },
+  null,
+  null,
+  {
+    "action": "repair",
+    "buildingId": "fort_keep_t0",
+  },
+  null,
+]
+`;
+
+exports[`what the computer player considers > what it builds, upgrades and repairs (siege_causeway, fog false, every site false) 1`] = `
+[
+  {
+    "action": "build",
+    "building": "depot",
+    "slotId": "t0_s2",
+  },
+  {
+    "action": "build",
+    "building": "turret",
+    "slotId": "t0_s1",
+  },
+  {
+    "action": "build",
+    "building": "wonder",
+    "slotId": "t0_s4",
+  },
+  {
+    "action": "build",
+    "building": "bridge",
+    "slotId": "t0_s5",
+  },
+  {
+    "action": "build",
+    "building": "bunker",
+    "slotId": "t0_s3",
+  },
+  {
+    "action": "build",
+    "building": "watchtower",
+    "slotId": "center_0",
+  },
+  {
+    "action": "upgrade",
+    "buildingId": "fort_turret_2",
+  },
+  {
+    "action": "upgrade",
+    "buildingId": "fort_depot_1",
+  },
+  {
+    "action": "upgrade",
+    "buildingId": "fort_watchtower_6",
+  },
+  {
+    "action": "upgrade",
+    "buildingId": "fort_bunker_5",
+  },
+  null,
+  null,
+  null,
+  null,
+  {
+    "action": "repair",
+    "buildingId": "fort_bridge_4",
+  },
+  null,
+  null,
+  null,
+  {
+    "action": "repair",
+    "buildingId": "fort_bridge_4",
+  },
+  null,
+  null,
+  {
+    "action": "repair",
+    "buildingId": "fort_keep_t0",
+  },
+  null,
+  null,
+]
+`;
+
+exports[`what the computer player considers > what it builds, upgrades and repairs (twin_citadels, fog false, every site false) 1`] = `
+[
+  {
+    "action": "build",
+    "building": "depot",
+    "slotId": "t0_s2",
+  },
+  {
+    "action": "build",
+    "building": "turret",
+    "slotId": "t0_s1",
+  },
+  {
+    "action": "build",
+    "building": "wonder",
+    "slotId": "t0_s4",
+  },
+  {
+    "action": "build",
+    "building": "bridge",
+    "slotId": "t0_s5",
+  },
+  {
+    "action": "build",
+    "building": "bunker",
+    "slotId": "t0_s3",
+  },
+  {
+    "action": "build",
+    "building": "watchtower",
+    "slotId": "center_0",
+  },
+  {
+    "action": "upgrade",
+    "buildingId": "fort_turret_2",
+  },
+  {
+    "action": "upgrade",
+    "buildingId": "fort_depot_1",
+  },
+  {
+    "action": "upgrade",
+    "buildingId": "fort_watchtower_6",
+  },
+  {
+    "action": "upgrade",
+    "buildingId": "fort_bunker_5",
+  },
+  null,
+  null,
+  null,
+  null,
+  {
+    "action": "repair",
+    "buildingId": "fort_bridge_4",
+  },
+  null,
+  null,
+  null,
+  {
+    "action": "repair",
+    "buildingId": "fort_bridge_4",
+  },
+  null,
+  null,
+  {
+    "action": "repair",
+    "buildingId": "fort_keep_t0",
+  },
+  null,
+  null,
+]
+`;
+
+exports[`what the computer player considers > what it builds, upgrades and repairs (twin_citadels, fog true, every site false) 1`] = `
+[
+  {
+    "action": "build",
+    "building": "watchtower",
+    "slotId": "t0_s2",
+  },
+  {
+    "action": "build",
+    "building": "depot",
+    "slotId": "t0_s1",
+  },
+  {
+    "action": "build",
+    "building": "wonder",
+    "slotId": "t0_s4",
+  },
+  {
+    "action": "build",
+    "building": "turret",
+    "slotId": "t0_s5",
+  },
+  {
+    "action": "build",
+    "building": "bunker",
+    "slotId": "t0_s3",
+  },
+  {
+    "action": "upgrade",
+    "buildingId": "fort_depot_2",
+  },
+  {
+    "action": "upgrade",
+    "buildingId": "fort_turret_4",
+  },
+  {
+    "action": "upgrade",
+    "buildingId": "fort_bunker_5",
+  },
+  {
+    "action": "upgrade",
+    "buildingId": "fort_watchtower_1",
+  },
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  {
+    "action": "repair",
+    "buildingId": "fort_watchtower_1",
+  },
+  null,
+  null,
+  {
+    "action": "repair",
+    "buildingId": "fort_keep_t0",
+  },
+  null,
+  null,
+]
+`;

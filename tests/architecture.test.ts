@@ -117,3 +117,45 @@ it('src/sim has no runtime import cycles', () => {
   [...edges.keys()].forEach(walk);
   expect(cycles).toEqual([]);
 });
+
+it('engine internals stay inside the engine', () => {
+  const engineFile = 'src/sim/game/MatchEngine.ts';
+  // Only lines ending in the mark: the header comment that explains it has more after it.
+  const marked = readFileSync(root + engineFile, 'utf8').split('\n').filter((l) => l.endsWith('// engine/*'));
+  const internal = new Set(
+    marked.flatMap((l) => /^\s*(?:(?:readonly|private|public)\s+)*(\w+)\s*[(:=;?!<]/.exec(l)?.[1] ?? []),
+  );
+  expect(marked.length).toBeGreaterThan(0);
+  expect(internal.size, 'a marked line whose name was not read').toBe(marked.length);
+
+  // Without types there is no telling what is an engine, so this goes by name: a receiver whose last
+  // name ends in `engine`, `match` or `view` (in any case, so `localEngine` too), or a call to a
+  // function that returns the engine. An engine held under any other name, or taken apart
+  // (`const { rng } = engine`), is not seen.
+  const RECEIVER = /(engine|match|view)$/i;
+  const ENGINE_CALL = /^(engineOf|cpuViewOf)$/;
+  const lastName = (e: ts.Expression): string =>
+    ts.isIdentifier(e) ? e.text : ts.isPropertyAccessExpression(e) ? e.name.text : '';
+  const isEngine = (e: ts.Expression): boolean => {
+    while (ts.isNonNullExpression(e) || ts.isParenthesizedExpression(e) || ts.isAsExpression(e)) e = e.expression;
+    return ts.isCallExpression(e) ? ENGINE_CALL.test(lastName(e.expression)) : RECEIVER.test(lastName(e));
+  };
+  const offenders: string[] = [];
+  const files = ['src', 'server'].flatMap((dir) =>
+    readdirSync(root + dir, { recursive: true, encoding: 'utf8' })
+      .filter((f) => f.endsWith('.ts'))
+      .map((f) => `${dir}/${f.replaceAll('\\', '/')}`),
+  );
+  for (const file of files.filter((f) => !f.startsWith('src/sim/game/')).sort()) {
+    const source = ts.createSourceFile(file, readFileSync(root + file, 'utf8'), ts.ScriptTarget.Latest);
+    const visit = (node: ts.Node) => {
+      if (ts.isPropertyAccessExpression(node) && internal.has(node.name.text) && isEngine(node.expression)) {
+        const line = source.getLineAndCharacterOfPosition(node.name.pos).line + 1;
+        offenders.push(`${file}:${line} uses ${node.name.text}, which is marked engine/* in ${engineFile}`);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  expect(offenders).toEqual([]);
+});

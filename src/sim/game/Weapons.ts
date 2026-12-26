@@ -1072,6 +1072,11 @@ export function createFortsTeamAmmo(superWeapons: SuperWeaponMode = 'crates'): R
  * When an attack's retreat window opens: at once, when the shot first lands, or once everything it
  * set off has finished. Weapons not listed are not attacks and give no window.
  */
+/** Missiles and grenades that skip off the water when they meet it flat and fast. */
+export const SKIPPING_WEAPONS: ReadonlySet<WeaponId> = new Set<WeaponId>([
+  'bazooka', 'mortar', 'homing', 'poland_rocket', 'grenade', 'cluster', 'banana', 'holy_grenade', 'mustard_gas',
+]);
+
 export const RETREAT_TIMING: Partial<Record<WeaponId, 'fire' | 'land' | 'done'>> = {
   shotgun: 'fire', sniper: 'fire', smg: 'fire', bat: 'fire', uppercut: 'fire', poke: 'fire', battle_axe: 'fire', pogo: 'fire', dynamite: 'fire', mine: 'fire', blowtorch: 'fire', drill: 'fire',
   bazooka: 'land', mortar: 'land', grenade: 'land', cluster: 'land', banana: 'land', holy_grenade: 'land', poland_rocket: 'land', molotov: 'land', mustard_gas: 'land', sticky_clay: 'land',

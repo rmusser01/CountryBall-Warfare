@@ -293,6 +293,21 @@ describe('SoundEngine', () => {
     sound.dispose();
   });
 
+  it('plays a plip that gets higher with each skip', () => {
+    const { MockAudioContext, state } = createMockAudioContextClass();
+    (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
+    const sound = new SoundEngine();
+    sound.unlock();
+    const buffers = state.bufferSources.length;
+    const starts = [1, 2, 3, 4].map((skip) => {
+      sound.handleEvents([{ type: 'SPLASH', pos: { x: 0, y: 0, z: 0 }, skip }]);
+      return state.oscillators.at(-1)!.frequency.setValueAtTime.mock.calls[0][0] as number;
+    });
+    expect(state.bufferSources.length).toBe(buffers); // not the big splash
+    expect(starts).toEqual([...starts].sort((a, b) => a - b));
+    expect(new Set(starts).size).toBe(4);
+  });
+
   it('deduplicates splash SFX when UNIT_DROWNED and SPLASH occur at the same XZ in one batch', () => {
     const { MockAudioContext, state } = createMockAudioContextClass();
     (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;

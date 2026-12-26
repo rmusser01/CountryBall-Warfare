@@ -604,6 +604,8 @@ export interface ProjectileState {
   age: number;
   bounces: boolean;
   bounceRestitution?: number;
+  /** Skips off the water so far. Absent: this shot never skips. */
+  skips?: number;
   /** A bouncing projectile resting or rolling on the ground rather than in flight. */
   rolling?: boolean;
   /** Grid index of the block last touched while rolling; `contactNormal` belongs to it. */
@@ -777,7 +779,8 @@ export type SimEvent =
   | { type: 'SHOTGUN_TRACE'; from: Vec3; to: Vec3 }
   | { type: 'BAT_SWING'; pos: Vec3; dir: Vec3 }
   | { type: 'BOUNCE'; pos: Vec3 }
-  | { type: 'SPLASH'; pos: Vec3 }
+  /** `skip`: a shot's 1st to 4th skip off the water, rather than something sinking. */
+  | { type: 'SPLASH'; pos: Vec3; skip?: number }
   /** `pogo`: a Pogo Stick bounce, by its place in POGO_HEIGHTS. */
   | { type: 'JUMP'; pos: Vec3; flipUnitId?: string; pogo?: number }
   | { type: 'MINE_TRIGGERED'; mineId: string; pos: Vec3 }

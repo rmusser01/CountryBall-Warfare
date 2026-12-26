@@ -229,7 +229,8 @@ export class SoundEngine {
           this.playMineBeep();
           break;
         case 'SPLASH':
-          this.playSplash();
+          if (event.skip) this.playSkip(event.skip);
+          else this.playSplash();
           break;
         case 'UNIT_DROWNED': {
           const key = `${Math.round(event.pos.x * 100)},${Math.round(event.pos.z * 100)}`;
@@ -777,6 +778,27 @@ export class SoundEngine {
       osc.start(start);
       osc.stop(start + 0.09);
     }
+  }
+
+  /** A short plip, higher with each skip so they can be counted: no pitch jitter here. */
+  private playSkip(skip: number): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const pitch = 520 * 1.25 ** (skip - 1);
+
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(pitch, now);
+    osc.frequency.exponentialRampToValueAtTime(pitch * 1.8, now + 0.07);
+
+    gain.gain.setValueAtTime(0.24, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.14);
   }
 
   private playSplash(): void {

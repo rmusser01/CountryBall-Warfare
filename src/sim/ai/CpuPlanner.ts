@@ -8,7 +8,7 @@ import {
   FORT_WONDER_MIN_BUILDINGS,
 } from '../game/FortSystem';
 import { GAS_CLOUD_RADIUS } from '../game/HazardSystem';
-import { AIM_ORIGIN_HEIGHT, HOMING_CLIMB_SECONDS, MatchEngine, MUZZLE_OFFSET } from '../game/MatchEngine';
+import { AIM_ORIGIN_HEIGHT, DEFAULT_SAFETY_FUSE, HOMING_CLIMB_SECONDS, MatchEngine, MUZZLE_OFFSET } from '../game/MatchEngine';
 import { snapYawToPlane } from '../game/StripPlane';
 import {
   AIM_PITCH_MAX,
@@ -29,7 +29,7 @@ import {
   type Vec3,
   type WeaponId,
 } from '../game/Types';
-import { WEAPONS } from '../game/Weapons';
+import { SKIPPING_WEAPONS, WEAPONS } from '../game/Weapons';
 import { getExplosionDamageRadius } from '../physics/Explosion';
 import { GRAVITY, stepProjectile } from '../physics/PhysicsStepper';
 import { distanceToUnitCapsule, raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
@@ -4203,6 +4203,7 @@ export class CpuPlanner {
       age: 0,
       bounces: def.bounces,
       bounceRestitution: def.bounceRestitution,
+      skips: SKIPPING_WEAPONS.has(cand.weaponId) ? 0 : undefined,
       windFactor: def.windFactor,
       blastRadius: def.blastRadius,
       maxDamage: def.maxDamage,
@@ -4210,7 +4211,7 @@ export class CpuPlanner {
       gravityScale: engine.lowGravityActive ? LOW_GRAVITY_SCALE : 1.0,
     };
 
-    const maxSteps = Math.ceil(fuse / FIXED_DT) + 2;
+    const maxSteps = Math.ceil(DEFAULT_SAFETY_FUSE / FIXED_DT) + 2; // the fuse ends it sooner
     for (let s = 0; s < maxSteps; s++) {
       const res = stepProjectile(
         engine.grid,
@@ -4223,6 +4224,8 @@ export class CpuPlanner {
       if (res.drowned) {
         return null;
       }
+      // Skips take a shot past the time a plain one needs: let it fly on for as long as the real one.
+      if (proj.skips && !def.hasFuse) proj.fuse = DEFAULT_SAFETY_FUSE - proj.age;
 
       if (proj.bounces) {
         if (res.hit) {

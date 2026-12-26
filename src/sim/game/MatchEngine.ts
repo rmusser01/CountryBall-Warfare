@@ -75,7 +75,7 @@ import {
   type WeaponId,
   fullHp,
 } from './Types';
-import { createFortsTeamAmmo, createInitialTeamAmmo, GUNS, SUPER_WEAPONS, WEAPON_ORDER, RETREAT_TIMING, ROPE_LATCHES, ROPE_REST_SECONDS, WEAPONS } from './Weapons';
+import { createFortsTeamAmmo, createInitialTeamAmmo, GUNS, SUPER_WEAPONS, WEAPON_ORDER, RETREAT_TIMING, ROPE_LATCHES, ROPE_REST_SECONDS, SKIPPING_WEAPONS, WEAPONS } from './Weapons';
 
 const TURN_INTRO_DURATION = 1.2;
 const TURN_END_DURATION = 1.2;
@@ -112,7 +112,7 @@ const CLUSTER_BOMBLET_DAMAGE = 20;
 const CLUSTER_BOMBLET_KNOCKBACK = 18;
 const RESOLVING_SAFETY_TIMEOUT = 15.0;
 const SUDDEN_DEATH_WATER_STEP = 2.5;
-const DEFAULT_SAFETY_FUSE = 12.0;
+export const DEFAULT_SAFETY_FUSE = 12.0;
 const MAX_WIND_STRENGTH = 10.0;
 const CHAIN_REACTION_PADDING = 1.0;
 
@@ -3720,6 +3720,7 @@ export class MatchEngine implements MatchView {
         polandTarget: { x: targetX, y: targetY, z: targetZ },
         polandSpinPhase: 0,
         gravityScale: 0,
+        skips: 0,
       });
 
       this.isCharging = false;
@@ -3780,6 +3781,7 @@ export class MatchEngine implements MatchView {
       age: 0,
       bounces: def.bounces,
       bounceRestitution: def.bounceRestitution,
+      skips: SKIPPING_WEAPONS.has(weaponId) ? 0 : undefined,
       windFactor: def.windFactor,
       blastRadius: def.blastRadius,
       maxDamage: def.maxDamage,
@@ -5046,7 +5048,11 @@ export class MatchEngine implements MatchView {
         }
       }
 
+      const skips = proj.skips;
       const res = stepProjectile(this.grid, this.units, proj, this.wind, this.waterLevel, dt);
+      if (proj.skips !== skips) {
+        this.events.push({ type: 'SPLASH', pos: { x: proj.pos.x, y: this.waterLevel, z: proj.pos.z }, skip: proj.skips });
+      }
       if (res.hit || res.bounced || res.drowned || proj.rolling) this.shotLanded = true;
       if (res.bounced) {
         this.events.push({ type: 'BOUNCE', pos: { ...proj.pos } });

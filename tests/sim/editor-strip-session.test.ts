@@ -64,6 +64,28 @@ describe('the editor session on a side view map', () => {
     expect(s.mapId).toBe('strip');
   });
 
+  it('a Grotto stays closed when it is edited, resized, saved and loaded', () => {
+    const s = strip();
+    s.applyStripTemplate('grotto', 'g1');
+    const cave = [96, 45, 4] as const; // open air in the middle
+    expect([s.grid.roofed, s.grid.isSolid(...cave)]).toEqual([true, false]);
+    for (const size of ['large', 'medium', 'small'] as const) {
+      expect(s.resizeMapSize(size)).toBe(true);
+      expect([size, s.grid.roofed, uneven(s.grid)]).toEqual([size, true, 0]);
+      const { sizeX: W, sizeY: H } = s.grid;
+      let shell = 0;
+      for (let y = 1; y < H; y++) for (let x = 0; x < W; x++) {
+        if (s.grid.get(x, y, 4) !== VoxelMaterial.BEDROCK) continue;
+        shell++;
+        expect(y === H - 1 || x === 0 || x === W - 1, `${size}: old shell left at ${x},${y}`).toBe(true);
+      }
+      expect(shell).toBe(W + 2 * (H - 2));
+    }
+    expect(s.grid.isSolid(...cave)).toBe(false);
+    const parsed = parseCustomMapJson(JSON.stringify(s.toCustomMapData()));
+    expect(parsed.ok && parsed.grid.roofed).toBe(true);
+  });
+
   it('resize stays a strip and keeps the middle', () => {
     const s = strip();
     s.grid.set(96, 20, 0, VoxelMaterial.STEEL);

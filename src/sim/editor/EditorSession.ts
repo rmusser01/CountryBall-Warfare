@@ -19,7 +19,7 @@ import { resolveCountryMap } from '../voxel/CountryShapes';
 import { generateFortArena } from '../voxel/FortMapGenerator';
 import { generateIsland } from '../voxel/IslandGenerator';
 import { findSpawnPoints } from '../voxel/SpawnValidator';
-import { generateStrip, resolveStripStyle, STRIP_SEA_MARGIN } from '../voxel/StripGenerator';
+import { generateStrip, resolveStripStyle, STRIP_SEA_MARGIN, sealShell } from '../voxel/StripGenerator';
 import { VoxelGrid } from '../voxel/VoxelGrid';
 import {
   CUSTOM_WATER_MAX,
@@ -2510,13 +2510,17 @@ export class EditorSession {
     const nextPreset = presetFor(strip, nextSize);
     const newGrid = new VoxelGrid(nextPreset.sizeX, nextPreset.sizeY, nextPreset.sizeZ, { strip });
     fillBlankOcean(newGrid);
+    // An inside map stays closed: solid rock around what is kept, in a new shell. The old shell stays behind.
+    const roofed = oldGrid.roofed;
+    const shell = roofed ? 1 : 0;
+    if (roofed) newGrid.rawData().fill(VoxelMaterial.ROCK, nextPreset.sizeX * nextPreset.sizeZ);
 
     const offsetX = Math.floor((nextPreset.sizeX - oldGrid.sizeX) / 2);
     // A strip is the same at every depth: all of its slices move as they are
     const offsetZ = strip ? 0 : Math.floor((nextPreset.sizeZ - oldGrid.sizeZ) / 2);
-    const copyY = Math.min(oldGrid.sizeY, nextPreset.sizeY - 2);
-    const srcStartX = Math.max(0, 1 - offsetX);
-    const srcEndX = Math.min(oldGrid.sizeX, nextPreset.sizeX - 1 - offsetX);
+    const copyY = Math.min(oldGrid.sizeY - shell, nextPreset.sizeY - 2);
+    const srcStartX = Math.max(shell, 1 - offsetX);
+    const srcEndX = Math.min(oldGrid.sizeX - shell, nextPreset.sizeX - 1 - offsetX);
     const srcStartZ = strip ? 0 : Math.max(0, 1 - offsetZ);
     const srcEndZ = strip ? oldGrid.sizeZ : Math.min(oldGrid.sizeZ, nextPreset.sizeZ - 1 - offsetZ);
     const rowLen = srcEndX - srcStartX;
@@ -2541,6 +2545,8 @@ export class EditorSession {
 
       dstData.fill(VoxelMaterial.BEDROCK, 0, dstLayer);
     }
+
+    if (roofed) sealShell(newGrid);
 
     const marks = oldGrid.structureColumns;
     if (marks && rowLen > 0) {

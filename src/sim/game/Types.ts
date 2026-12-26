@@ -174,15 +174,20 @@ export type FortActionCommand =
   | { action: 'repair'; buildingId: string };
 export type BiomeId = 'temperate' | 'alpine' | 'desert' | 'volcanic';
 export type MapSizeId = 'small' | 'medium' | 'large';
-export type StripStyleId = 'spires' | 'construction' | 'cavern' | 'lagoon';
+export type StripStyleId = 'spires' | 'construction' | 'cavern' | 'stacks' | 'islands' | 'grotto' | 'twin_forts' | 'lagoon';
 export type StripStyleChoice = StripStyleId | 'random';
 export const STRIP_STYLE_LABELS: Record<StripStyleChoice, string> = {
   random: 'Random',
   spires: 'Spire field',
   construction: 'Construction site',
   cavern: 'Cavern',
+  stacks: 'Sea stacks',
+  islands: 'Split islands',
+  grotto: 'Grotto',
+  twin_forts: 'Twin forts',
   lagoon: 'Lagoon',
 };
+export const INSIDE_MAP_HINT = 'Inside a cave: the roof is solid, so no airstrikes or other weapons from the sky.';
 /** How deep the water of a map built from a seed is. Random: 3 to 15 blocks, for each sea and lake on its own. */
 export type SeaDepth = 'random' | 'normal' | 'deep';
 export const SEA_LABELS: Record<SeaDepth, string> = { random: 'Random', normal: 'Normal', deep: 'Deep' };

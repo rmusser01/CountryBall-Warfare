@@ -34,6 +34,7 @@ import {
   type FortTemplateId,
   type GameMode,
   SEA_LABELS,
+  STRIP_STYLE_LABELS,
   type SeaDepth,
   type StripStyleChoice,
   type GasCloudState,
@@ -388,7 +389,7 @@ export type ServerMessage =
 
 const ROOM_CODE_CHARS = new Set(ROOM_CODE_ALPHABET);
 const VALID_GAME_MODES = new Set<string>(['classic', 'forts', 'side']);
-const VALID_STRIP_STYLES = new Set<string>(['random', 'spires', 'construction', 'cavern', 'lagoon']);
+const VALID_STRIP_STYLES = new Set<string>(Object.keys(STRIP_STYLE_LABELS));
 const VALID_FORT_TEMPLATES = new Set<string>([
   'twin_citadels',
   'siege_causeway',

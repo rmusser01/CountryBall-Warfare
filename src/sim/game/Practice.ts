@@ -1,6 +1,7 @@
 import { UNLIMITED } from './Rules';
 import type { VoxelGrid } from '../voxel/VoxelGrid';
 import { standingSpots } from '../voxel/SpawnValidator';
+import { RANGE_STYLES, resolveStripStyle } from '../voxel/StripGenerator';
 import type { MatchConfig, Vec3 } from './Types';
 import { WEAPON_ORDER } from './Weapons';
 
@@ -42,7 +43,7 @@ export function practiceConfig(seed: string, mode: 'classic' | 'side'): MatchCon
     preset: 'shattered_archipelago',
     biome: 'temperate',
     mapSize: 'small',
-    ...(mode === 'side' ? { stripStyle: 'random' as const, ropeAnchors: true } : {}),
+    ...(mode === 'side' ? { stripStyle: resolveStripStyle('random', seed, RANGE_STYLES), ropeAnchors: true } : {}),
     turnSeconds: 45, // never counts down
     retreatSeconds: 0,
     suddenDeathRound: 0,

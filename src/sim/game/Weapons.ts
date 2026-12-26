@@ -14,6 +14,17 @@ export const GUNS = {
 
 export const isGun = (id: WeaponId): id is keyof typeof GUNS => id in GUNS;
 
+/** What comes down from above the map: no use, and not given out, on an inside map (`VoxelGrid.roofed`). */
+export const SKY_WEAPONS: ReadonlySet<WeaponId> = new Set<WeaponId>([
+  'airstrike',
+  'napalm_strike',
+  'poland_rocket',
+  'meteor_barrage',
+  'orbital_laser',
+  'obelisk',
+  'bomb_500kg',
+]);
+
 /** Crate-only super weapons (Wave 4), in drawer order. */
 export const SUPER_WEAPONS: readonly WeaponId[] = [
   'obelisk',

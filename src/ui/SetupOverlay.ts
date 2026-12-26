@@ -34,6 +34,7 @@ import {
   type ResolvedCountryMap,
   SEA_LABELS,
   type SeaDepth,
+  INSIDE_MAP_HINT,
   STRIP_STYLE_LABELS,
   type StripStyleChoice,
   type SuperWeaponMode,
@@ -1800,7 +1801,8 @@ export class SetupOverlay {
         ? `Custom map "${selected.name}" selected — switch to Procedural Island to edit seed or preset.`
         : 'Custom map selected.';
     } else if (isSide) {
-      this.footerHintEl.textContent = 'Live strip preview updates as you change style, biome, or seed.';
+      this.footerHintEl.textContent =
+        this.stripStyle === 'grotto' ? INSIDE_MAP_HINT : 'Live strip preview updates as you change style, biome, or seed.';
     } else if (isForts) {
       this.footerHintEl.textContent =
         'Live 3D fort arena updates as you change template, biome, seed, or team count.';

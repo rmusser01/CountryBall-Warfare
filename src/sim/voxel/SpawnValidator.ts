@@ -78,19 +78,48 @@ function selectFarthestNext(
   return bestCappedIdx !== -1 ? bestCappedIdx : bestUncappedIdx;
 }
 
-/** Air cells of the strip's centre plane reachable from the top row (4-neighbour), as `[y * sizeX + x]`. */
+/**
+ * Air cells of the strip's centre plane reachable from the top row (4-neighbour), as `[y * sizeX + x]`.
+ * An inside map has no sky: there it is the largest cave.
+ */
 function skyAir(grid: VoxelGrid, z: number): Uint8Array {
   const { sizeX, sizeY } = grid;
+  if (grid.roofed) return largestCave(grid, z);
   const seen = new Uint8Array(sizeX * sizeY);
+  flood(grid, z, seen, Array.from({ length: sizeX }, (_, x) => [x, sizeY - 1]));
+  return seen;
+}
+
+function largestCave(grid: VoxelGrid, z: number): Uint8Array {
+  const { sizeX, sizeY } = grid;
+  const seen = new Uint8Array(sizeX * sizeY);
+  let start = [0, 0];
+  let most = 0;
+  for (let y = 0; y < sizeY; y++) {
+    for (let x = 0; x < sizeX; x++) {
+      const size = flood(grid, z, seen, [[x, y]]);
+      if (size > most) [start, most] = [[x, y], size];
+    }
+  }
+  seen.fill(0);
+  flood(grid, z, seen, [start]);
+  return seen;
+}
+
+/** Marks every air cell reachable from `from` that is not marked yet, and counts them. */
+function flood(grid: VoxelGrid, z: number, seen: Uint8Array, from: number[][]): number {
+  const { sizeX, sizeY } = grid;
+  let count = 0;
   const stack: number[] = [];
   const visit = (x: number, y: number) => {
     if (x < 0 || x >= sizeX || y < 0 || y >= sizeY) return;
     const i = y * sizeX + x;
     if (seen[i] !== 0 || grid.isSolid(x, y, z)) return;
     seen[i] = 1;
+    count++;
     stack.push(i);
   };
-  for (let x = 0; x < sizeX; x++) visit(x, sizeY - 1);
+  for (const [x, y] of from) visit(x, y);
   while (stack.length > 0) {
     const i = stack.pop()!;
     const x = i % sizeX;
@@ -100,7 +129,7 @@ function skyAir(grid: VoxelGrid, z: number): Uint8Array {
     visit(x, y - 1);
     visit(x, y + 1);
   }
-  return seen;
+  return count;
 }
 
 /** Strip candidates: any floor on the centre plane (cave, deck, islet) with a 3-wide pad, head room and open sky access. */

@@ -78,6 +78,7 @@ describe('GamepadInput in play', () => {
       [PAD.Y, 'Tab'],
       [PAD.LB, 'KeyT'],
       [PAD.RB, 'KeyR'],
+      [PAD.L3, 'KeyV'],
       [PAD.R3, 'KeyH'],
       [PAD.START, 'Escape'],
     ] as const) {

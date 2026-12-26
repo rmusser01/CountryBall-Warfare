@@ -1331,8 +1331,9 @@ function bootstrap(): void {
           unit.pos.z,
         );
         const plate = visual.nameplate;
-        const plateK = nameplateScale(
-          diorama.camera.position.distanceTo(plate.sprite.position),
+        // The same size on screen in the scope as out of it, or it hides what is above the ball
+        const plateK = hybridCamera.aimScale * nameplateScale(
+          diorama.camera.position.distanceTo(plate.sprite.position) / hybridCamera.aimScale,
           diorama.camera.fov,
           viewH,
         );
@@ -4209,8 +4210,8 @@ function bootstrap(): void {
           hybridCamera.mode === 'fps' ? FPS_DRAG_YAW_SENSITIVITY : BEHIND_DRAG_YAW_SENSITIVITY;
         const pitchSens =
           hybridCamera.mode === 'fps' ? FPS_DRAG_PITCH_SENSITIVITY : BEHIND_DRAG_PITCH_SENSITIVITY;
-        const deltaYaw = sideAimDrag ? 0 : -dx * yawSens; // Side View: only vertical motion aims
-        const deltaPitch = -dy * pitchSens;
+        const deltaYaw = sideAimDrag ? 0 : -dx * yawSens * hybridCamera.aimScale; // Side View: only vertical motion aims
+        const deltaPitch = -dy * pitchSens * hybridCamera.aimScale;
         if (
           session.mode === 'online' &&
           view.isLocalPlayerControllingTurn() &&
@@ -4993,10 +4994,11 @@ function bootstrap(): void {
 
     const aim = aimKeys(heldKeys, arrowsAim(), hanging, turnAims());
     const keyYawDelta =
-      aimYawRamp.step(sideView || awaitingPick ? 0 : aim.yaw, stepDt) * KEY_AIM_YAW_SPEED * stepDt;
+      aimYawRamp.step(sideView || awaitingPick ? 0 : aim.yaw, stepDt) * KEY_AIM_YAW_SPEED * hybridCamera.aimScale * stepDt;
     const keyPitchDelta =
       aimPitchRamp.step(awaitingPick ? 0 : sideView ? sideKeys.aimPitchDir : aim.pitch, stepDt) *
       KEY_AIM_PITCH_SPEED *
+      hybridCamera.aimScale *
       stepDt;
 
     let aimDeltaYaw = sideView ? 0 : keyYawDelta + pendingAimDeltaYaw;
@@ -5054,6 +5056,7 @@ function bootstrap(): void {
         { yaw: aimDeltaYaw, pitch: aimDeltaPitch },
         stepDt,
         heldKeys.has('KeyF'),
+        hybridCamera.aimScale,
       );
       aimDeltaYaw = turn.yaw;
       aimDeltaPitch = turn.pitch;
@@ -5321,7 +5324,7 @@ function bootstrap(): void {
 
       // Sync countryball meshes, nameplates, projectiles, mines, crates, aim arrow & VFX
       syncAllUnitVisuals(elapsedTime, activeUnitOpacity, hideActiveIndicators, viewerTeam);
-      effects.syncEntities(view, elapsedTime, fpsActive, viewerTeam);
+      effects.syncEntities(view, elapsedTime, fpsActive, viewerTeam, hybridCamera.aimScale);
 
       // Forts placement preview & hovered building badge illumination
       if (
@@ -5541,6 +5544,7 @@ function bootstrap(): void {
         getCurrentBridgeShape(),
         getCurrentNetStatus(),
         hybridCamera.freeLook,
+        hybridCamera.scopeZoom,
       );
       const viewW = diorama.canvas.clientWidth || window.innerWidth || 1;
       const viewH = diorama.canvas.clientHeight || window.innerHeight || 1;

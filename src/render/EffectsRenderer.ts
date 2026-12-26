@@ -151,6 +151,8 @@ export class EffectsRenderer {
   private readonly sightGroup: THREE.Group;
   private readonly sightBeam: THREE.Mesh;
   private readonly sightDot: THREE.Mesh;
+  /** Below 1 in a scope, so the laser does not grow over the target. */
+  private sightScale = 1;
   private readonly matSight: THREE.MeshBasicMaterial;
   private readonly airstrikePreviewGroup: THREE.Group;
   private readonly airstrikeRing: THREE.Mesh;
@@ -1120,8 +1122,10 @@ export class EffectsRenderer {
     time: number,
     fpsActive = false,
     viewerTeamIndex: number | null = null,
+    sightScale = 1,
   ): void {
     if (this.disposed) return;
+    this.sightScale = sightScale;
     this.boardCenterX = engine.grid.sizeX * 0.5;
     this.boardCenterZ = engine.grid.sizeZ * 0.5;
     this.syncProjectiles(engine, time, viewerTeamIndex);
@@ -2567,7 +2571,7 @@ export class EffectsRenderer {
     const dir = getAimDirection(aim.yaw, aim.pitch);
     // First person looks straight down the barrel: start lower, or the beam is one dot
     const start = fpsActive ? 1.2 : 1.3;
-    const width = fpsActive ? 0.3 : 1;
+    const width = (fpsActive ? 0.3 : 1) * this.sightScale;
     const from = this.sightBeam.position.set(
       active.pos.x + dir.x * start,
       active.pos.y + GUN_MUZZLE_Y - (fpsActive ? 0.3 : 0) + dir.y * start,
@@ -2583,7 +2587,7 @@ export class EffectsRenderer {
 
     // Far away the dot grows, or it is too small to see
     const far = Math.hypot(point.x - active.pos.x, point.y - active.pos.y, point.z - active.pos.z);
-    this.sightDot.scale.setScalar((onEnemy ? 1.5 : 1) * Math.max(fpsActive ? 0.4 : 1, far / 30));
+    this.sightDot.scale.setScalar((onEnemy ? 1.5 : 1) * Math.max(fpsActive ? 0.4 : 1, far / 30) * this.sightScale);
   }
 
   setAirstrikePreview(

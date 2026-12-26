@@ -66,6 +66,22 @@ beforeEach(() => {
 });
 
 describe('GunLock', () => {
+  it('in a scope it catches less far out and lets go after as much less steering', () => {
+    const step = (yaw: number) => lock.step('turn', grid, engine.units, me, RANGE, { yaw, pitch: 0 }, DT, false, 1 / 8);
+    const edge = Math.asin(foe.capsuleRadius / 15);
+    me.aimYaw = edge + 0.03; // well inside the plain catch zone
+    step(0);
+    expect(lock.targetId).toBeNull();
+    me.aimYaw = edge + 0.003;
+    step(0);
+    expect(lock.targetId).toBe(foe.id);
+    me.aimYaw = 0;
+    lock.reset();
+    step(0);
+    step((edge + 0.052 / 8) * 1.3 + 0.001);
+    expect(lock.targetId).toBeNull();
+  });
+
   it('snaps onto an enemy near the aim, over a few steps, and settles', () => {
     me.aimYaw = 0.09;
     run(1);

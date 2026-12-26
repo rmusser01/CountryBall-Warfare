@@ -566,6 +566,68 @@ describe('HybridCamera', () => {
     expect(hybrid.toggleFps()).toBe('tabletop');
   });
 
+  describe('sniper scope', () => {
+    function scoped() {
+      const grid = createFlatGrid(14);
+      const engine = new MatchEngine(createTestConfig(), grid);
+      engine.phase = 'ACTING';
+      engine.selectedWeapon = 'sniper';
+      engine.getActiveUnit()!.pos = { x: 64.5, y: 16.2, z: 64.5 };
+      const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.15, 500);
+      const hybrid = new HybridCamera();
+      hybrid.setMode('behind');
+      hybrid.toggleFps();
+      const run = (seconds = 1 / 60) => { for (let i = 0; i < Math.round(seconds * 60); i++) hybrid.update(cam, engine, grid, 1 / 60); };
+      const magnified = () => Math.tan((55 * Math.PI) / 360) / Math.tan((cam.fov * Math.PI) / 360);
+      run();
+      return { engine, cam, hybrid, run, magnified };
+    }
+
+    it('opens at 4x, zooms between 1x and 8x, and slows aiming to match', () => {
+      const { hybrid, run, magnified } = scoped();
+      for (const [wheel, zoom] of [[0, 4], [-500, 8], [500, 1]]) {
+        hybrid.zoom(wheel);
+        run();
+        expect(hybrid.scopeZoom).toBeCloseTo(zoom);
+        expect(magnified()).toBeCloseTo(zoom, 1);
+        expect(hybrid.aimScale).toBeCloseTo(1 / zoom);
+      }
+    });
+
+    it.each(['RETREAT', 'RESOLVING'] as const)('%s: stays on the hit for a moment, then gives back the earlier view', (phase) => {
+      const { engine, hybrid, run, magnified } = scoped();
+      engine.phase = phase;
+      hybrid.focusExplosion({ x: 64, y: 16, z: 100 });
+      run(0.5);
+      expect(hybrid.scopeZoom).toBe(4);
+      expect(magnified()).toBeCloseTo(4, 1);
+      run(0.4);
+      expect([hybrid.mode, hybrid.scopeZoom, hybrid.aimScale]).toEqual(['behind', null, 1]);
+    });
+
+    it('closes when the turn ends without a shot, so the next one does not start zoomed in', () => {
+      const { engine, hybrid, run } = scoped();
+      engine.phase = 'TURN_INTRO';
+      run();
+      expect([hybrid.mode, hybrid.scopeZoom]).toEqual(['behind', null]);
+    });
+
+    it('another weapon or a free look drops the zoom but stays in first person', () => {
+      const { engine, cam, hybrid, run } = scoped();
+      engine.selectedWeapon = 'bazooka';
+      run();
+      expect([hybrid.mode, hybrid.scopeZoom, hybrid.aimScale]).toEqual(['fps', null, 1]);
+      expect(cam.fov).toBeCloseTo(55, 1);
+
+      engine.selectedWeapon = 'sniper';
+      run();
+      expect(hybrid.scopeZoom).toBe(4);
+      hybrid.freeLook = true;
+      run();
+      expect([hybrid.mode, hybrid.scopeZoom]).toEqual(['fps', null]);
+    });
+  });
+
   it('scales zoom limits and setup preview orbit to Large 256×80×256 board', () => {
     const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.15, 600);
     const largeGrid = new VoxelGrid(256, 80, 256);

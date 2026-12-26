@@ -112,6 +112,7 @@ const CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['Drag / Q E', 'Turn camera'],
   ['Z', 'Free look'],
   ['Arrows', 'Slide view'],
+  ['V', 'First person / sniper scope'],
   ['I J K L', 'Aim'],
   ['F', 'Hold to fire'],
   ['9', 'Rope'],
@@ -149,6 +150,7 @@ const SIDE_CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['Esc', 'Menu'],
   ['Pad RT / A', 'Fire / jump'],
   ['Pad Y / Start', 'Weapons / menu'],
+  ['Pad L stick click', 'First person / scope'],
 ];
 
 const ropeLabel = (latches: number): string => `ROPE · ${latches} ${latches === 1 ? 'latch' : 'latches'} left`;
@@ -1122,6 +1124,7 @@ export class MatchHud {
     bridgeShape: BridgeShape = 'flat',
     netStatus: MatchHudNetStatus | null = null,
     freeLook = false,
+    scopeZoom: number | null = null,
   ): void {
     const activeTeam = engine.teams[engine.activeTeamIndex] ?? null;
     const activeUnit = engine.getActiveUnit();
@@ -1696,17 +1699,13 @@ export class MatchHud {
       this.fpsChargeArcEl.style.opacity = engine.isCharging ? '1' : '0';
       this.fpsChargeArcEl.style.background = `conic-gradient(#ffd166 0deg, #ff595e ${chargeDeg}deg, transparent ${chargeDeg}deg 360deg)`;
 
-      if (
-        engine.selectedWeapon === 'sniper' &&
-        fpsTargetDistance !== null &&
-        Number.isFinite(fpsTargetDistance)
-      ) {
-        this.fpsRangeEl.textContent = `RNG ${Math.round(fpsTargetDistance)}m`;
-        this.fpsRangeEl.style.display = 'inline';
-      } else {
-        this.fpsRangeEl.textContent = '';
-        this.fpsRangeEl.style.display = 'none';
+      const sights: string[] = [];
+      if (engine.selectedWeapon === 'sniper' && fpsTargetDistance !== null && Number.isFinite(fpsTargetDistance)) {
+        sights.push(`RNG ${Math.round(fpsTargetDistance)}m`);
       }
+      if (scopeZoom !== null) sights.push(`Zoom ${scopeZoom.toFixed(1)}×`);
+      this.fpsRangeEl.textContent = sights.join(' · ');
+      this.fpsRangeEl.style.display = sights.length > 0 ? 'inline' : 'none';
     }
 
     // Action buttons (Side View has a single camera, so neither button does anything there)
@@ -1718,7 +1717,7 @@ export class MatchHud {
     this.camAction.label.textContent =
       camMode === 'fps' ? 'FPS' : camMode === 'behind' ? 'Behind' : 'Tabletop';
     this.fpsAction.btn.classList.toggle('active', camMode === 'fps');
-    this.fpsAction.label.textContent = camMode === 'fps' ? 'Exit FPS' : 'FPS Aim';
+    this.fpsAction.label.textContent = camMode === 'fps' ? 'Exit FPS' : engine.selectedWeapon === 'sniper' ? 'Scope' : 'FPS Aim';
     this.fpsAction.btn.disabled =
       !localControlsTurn ||
       this.fortPlacementMode !== null ||

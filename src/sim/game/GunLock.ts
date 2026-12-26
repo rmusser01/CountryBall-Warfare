@@ -74,6 +74,7 @@ export class GunLock {
   /**
    * One input step: takes the player's own steering, returns the aim change to use.
    * `turnKey` names the turn and ball, `settle` finishes the snap at once (the shot is going off).
+   * `grip` below 1 catches and holds less far out: a scope slows the steering that has to break the lock.
    */
   step(
     turnKey: string,
@@ -84,13 +85,14 @@ export class GunLock {
     steer: Angles,
     dt: number,
     settle: boolean,
+    grip = 1,
   ): Angles {
     if (turnKey !== this.owner) this.reset();
     this.owner = turnKey;
 
     const aim = { yaw: shooter.aimYaw, pitch: shooter.aimPitch };
     const held = units.find((u) => u.id === this.targetId);
-    let line = held ? this.lineTo(grid, units, shooter, held, lockRange) : null;
+    let line = held ? this.lineTo(grid, units, shooter, held, lockRange, grip) : null;
 
     if (line) {
       const steering = steer.yaw !== 0 || steer.pitch !== 0;
@@ -111,7 +113,7 @@ export class GunLock {
       let best = Infinity;
       for (const unit of units) {
         if (!unit.alive || unit.teamIndex === shooter.teamIndex) continue;
-        const to = this.lineTo(grid, units, shooter, unit, lockRange, {
+        const to = this.lineTo(grid, units, shooter, unit, lockRange, grip, {
           yaw: aim.yaw + steer.yaw,
           pitch: aim.pitch + steer.pitch,
         });
@@ -141,6 +143,7 @@ export class GunLock {
     shooter: UnitState,
     target: UnitState,
     lockRange: number,
+    grip: number,
     near?: Angles,
   ): (Angles & { reach: number; off: number }) | null {
     if (!target.alive) return null;
@@ -151,7 +154,7 @@ export class GunLock {
       target.pos.z - from.z,
     );
     if (distance > lockRange) return null;
-    const reach = Math.asin(Math.min(1, target.capsuleRadius / Math.max(distance, 0.01))) + CATCH_MARGIN;
+    const reach = Math.asin(Math.min(1, target.capsuleRadius / Math.max(distance, 0.01))) + CATCH_MARGIN * grip;
     for (const height of AIM_HEIGHTS) {
       const x = target.pos.x - from.x;
       const z = target.pos.z - from.z;

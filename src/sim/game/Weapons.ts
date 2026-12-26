@@ -206,7 +206,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     maxSpeed: 48,
     shotsPerTurn: 1,
     retreatSeconds: 0,
-    tip: 'Hold Fire to charge rocket speed. Affected by wind.',
+    tip: 'Hold [F] to charge rocket speed. Affected by wind.',
   },
   mortar: {
     id: 'mortar',

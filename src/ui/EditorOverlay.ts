@@ -1,7 +1,7 @@
 import type { EditorObject } from '../sim/editor/EditorObject';
 import { READY_MADE } from '../sim/editor/ReadyMadeObjects';
 import { HIDDEN_ON_STRIPS } from '../sim/editor/EditorSession';
-import { editorControlsHint, editorToolHelp, editorViewHelp, toolHasSize, toolUsesMaterial } from './editorKeys';
+import { editorControlsHelp, editorToolHelp, toolHasSize, toolUsesMaterial } from './editorKeys';
 import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../sim/editor/CustomMapFormat';
 import type { EditorSession, EditorStarterId, SpawnPinStatus } from '../sim/editor/EditorSession';
 import { isHillTool } from '../sim/editor/VoxelBrush';
@@ -68,20 +68,20 @@ export interface EditorOverlayCallbacks {
   onBackToSetup: () => void;
 }
 
-const TOOLS: ReadonlyArray<{ id: EditorToolId; hotkey: string; label: string; title: string }> = [
-  { id: 'add', hotkey: '1', label: 'Add', title: 'Add voxels (Hotkey 1)' },
-  { id: 'carve', hotkey: '2', label: 'Carve', title: 'Carve voxels away (Hotkey 2)' },
-  { id: 'tunnel', hotkey: '3', label: 'Tunnel', title: 'Bore a tunnel into terrain (Hotkey 3)' },
-  { id: 'paint', hotkey: '4', label: 'Paint', title: 'Paint surface material (Hotkey 4)' },
-  { id: 'raise', hotkey: '5', label: 'Raise', title: 'Raise, lower or smooth the ground (Hotkey 5, again for the next)' },
-  { id: 'flatten', hotkey: '6', label: 'Flatten', title: 'Flatten terrain to clicked height (Hotkey 6)' },
-  { id: 'spawn', hotkey: '7', label: 'Spawn', title: 'Place or remove Spawn Pins (Hotkey 7)' },
-  { id: 'fort_keep', hotkey: '8', label: 'Keep', title: 'Place or remove Team Keep Marker (Hotkey 8)' },
-  { id: 'fort_slot', hotkey: '9', label: 'Slot', title: 'Place or remove Fort Build Slot (Hotkey 9)' },
-  { id: 'fort_bridge', hotkey: '0', label: 'Bridge', title: 'Link or unlink Fort Bridgeheads (Hotkey 0)' },
-  { id: 'box', hotkey: 'B', label: 'Box', title: 'Drag out floors and walls (Hotkey B)' },
-  { id: 'objects', hotkey: 'O', label: 'Objects', title: 'Save and stamp your own objects (Hotkey O)' },
-  { id: 'move', hotkey: 'G', label: 'Move', title: 'Drag around something to pick it up, click to drop it (Hotkey G)' },
+const TOOLS: ReadonlyArray<{ id: EditorToolId; label: string; title: string }> = [
+  { id: 'add', label: 'Add', title: 'Add voxels (Hotkey 1)' },
+  { id: 'carve', label: 'Carve', title: 'Carve voxels away (Hotkey 2)' },
+  { id: 'tunnel', label: 'Tunnel', title: 'Bore a tunnel into terrain (Hotkey 3)' },
+  { id: 'paint', label: 'Paint', title: 'Paint surface material (Hotkey 4)' },
+  { id: 'raise', label: 'Raise', title: 'Raise, lower or smooth the ground (Hotkey 5, again for the next)' },
+  { id: 'flatten', label: 'Flatten', title: 'Flatten terrain to clicked height (Hotkey 6)' },
+  { id: 'spawn', label: 'Spawn', title: 'Place or remove Spawn Pins (Hotkey 7)' },
+  { id: 'fort_keep', label: 'Keep', title: 'Place or remove Team Keep Marker (Hotkey 8)' },
+  { id: 'fort_slot', label: 'Slot', title: 'Place or remove Fort Build Slot (Hotkey 9)' },
+  { id: 'fort_bridge', label: 'Bridge', title: 'Link or unlink Fort Bridgeheads (Hotkey 0)' },
+  { id: 'box', label: 'Box', title: 'Drag out floors and walls (Hotkey B)' },
+  { id: 'objects', label: 'Objects', title: 'Save and stamp your own objects (Hotkey O)' },
+  { id: 'move', label: 'Move', title: 'Drag around something to pick it up, click to drop it (Hotkey G)' },
 ];
 
 const HILLS: ReadonlyArray<{ id: EditorToolId; label: string; title: string }> = [
@@ -182,17 +182,23 @@ const BIOMES: ReadonlyArray<{ id: BiomeId; label: string }> = [
   { id: 'volcanic', label: 'Volcanic' },
 ];
 
-/** Help for the picked tool, then for the view (hidden under 900px via CSS); every key is in the tooltip. */
-function setControlsHint(el: HTMLElement, full: string, tool: string, view: string): void {
-  // unchanged: keep the spans (hover/tooltip stay stable)
-  if (el.title === full && el.children[0]?.textContent === tool && el.children[1]?.textContent === view) return;
-  el.title = full;
-  el.textContent = '';
-  for (const [cls, text] of [['hint-tool', tool], ['hint-view', view]]) {
-    const span = document.createElement('span');
-    span.className = cls;
-    span.textContent = text;
-    el.appendChild(span);
+/** Fills the Controls list from "key: what it does" lines: the picked tool's first, then every key. */
+function fillControls(list: HTMLElement, tool: string, all: string): void {
+  if (list.dataset.shown === tool + all) return;
+  list.dataset.shown = tool + all;
+  list.textContent = '';
+  for (const [help, cls] of [[tool, 'editor-controls-tool'], [all, 'hud-controls-action']]) {
+    for (const line of help.split(' · ')) {
+      const at = line.indexOf(': ');
+      const key = document.createElement('kbd');
+      key.className = 'kbd';
+      key.textContent = line.slice(0, at);
+      const action = document.createElement('span');
+      action.className = cls;
+      action.textContent = line.slice(at + 2);
+      list.appendChild(key);
+      list.appendChild(action);
+    }
   }
 }
 
@@ -392,7 +398,7 @@ export class EditorOverlay {
   private dirtyBadgeEl!: HTMLSpanElement;
   private fortHoverHintEl!: HTMLSpanElement;
   private toastEl!: HTMLSpanElement;
-  private controlsHintEl!: HTMLSpanElement;
+  private controlsEl!: HTMLDivElement;
   private crosshairEl!: HTMLDivElement;
   private flyPromptEl!: HTMLDivElement;
   private reachHintEl!: HTMLDivElement;
@@ -419,6 +425,7 @@ export class EditorOverlay {
     this.root.appendChild(this.buildRightMapPanel());
     this.root.appendChild(this.buildCreativeHud());
     this.root.appendChild(this.buildBottomStatusBar());
+    this.root.appendChild(this.controlsEl);
   }
 
   private buildTopBar(): HTMLElement {
@@ -523,7 +530,7 @@ export class EditorOverlay {
     this.flyModeBtn = document.createElement('button');
     this.flyModeBtn.type = 'button';
     this.flyModeBtn.className = 'btn btn-sm editor-fly-btn';
-    this.flyModeBtn.textContent = 'Orbit [V]';
+    this.flyModeBtn.textContent = 'Orbit';
     this.flyModeBtn.title = 'Toggle Minecraft Creative Fly mode (Hotkey V)';
     bindButtonClick(this.flyModeBtn, () => this.callbacks.onToggleCreativeFly?.());
 
@@ -553,7 +560,7 @@ export class EditorOverlay {
     this.squareUpBtn = document.createElement('button');
     this.squareUpBtn.type = 'button';
     this.squareUpBtn.className = 'btn btn-sm editor-square-up-btn';
-    this.squareUpBtn.textContent = 'Square Up [C]';
+    this.squareUpBtn.textContent = 'Square Up';
     this.squareUpBtn.title = 'Turn the view square to the board; again for the next side (Hotkey C)';
     bindButtonClick(this.squareUpBtn, () => this.callbacks.onSquareUp());
 
@@ -587,15 +594,10 @@ export class EditorOverlay {
       btn.dataset.editorTool = tool.id;
       btn.title = tool.title;
 
-      const keySpan = document.createElement('span');
-      keySpan.className = 'editor-tool-key';
-      keySpan.textContent = tool.hotkey;
-
       const nameSpan = document.createElement('span');
       nameSpan.className = 'editor-tool-name';
       nameSpan.textContent = tool.label;
 
-      btn.appendChild(keySpan);
       btn.appendChild(nameSpan);
       bindButtonClick(btn, () => this.callbacks.onSelectTool(tool.id));
 
@@ -612,7 +614,7 @@ export class EditorOverlay {
     this.hillGroupEl.className = 'editor-rail-section';
     const hillLabel = document.createElement('div');
     hillLabel.className = 'editor-section-label';
-    hillLabel.textContent = 'Ground [5]';
+    hillLabel.textContent = 'Ground';
     const hillPills = document.createElement('div');
     hillPills.className = 'pill-group editor-pill-row';
     for (const hill of HILLS) {
@@ -661,7 +663,8 @@ export class EditorOverlay {
     radiusHead.className = 'editor-slider-head';
     const radiusLabel = document.createElement('span');
     radiusLabel.className = 'editor-section-label';
-    radiusLabel.textContent = 'Size [ / ]';
+    radiusLabel.textContent = 'Size';
+    radiusLabel.title = 'Hotkeys [ and ]';
     this.radiusReadoutEl = document.createElement('span');
     this.radiusReadoutEl.className = 'editor-slider-value';
     this.radiusReadoutEl.textContent = sizeText(3);
@@ -701,7 +704,8 @@ export class EditorOverlay {
     heightHead.className = 'editor-slider-head';
     const heightLabel = document.createElement('span');
     heightLabel.className = 'editor-section-label';
-    heightLabel.textContent = 'Height [ / ]';
+    heightLabel.textContent = 'Height';
+    heightLabel.title = 'Hotkeys [ and ]';
     this.boxHeightReadoutEl = document.createElement('span');
     this.boxHeightReadoutEl.className = 'editor-slider-value';
     heightHead.appendChild(heightLabel);
@@ -746,10 +750,10 @@ export class EditorOverlay {
     this.objectListEl.className = 'editor-object-list';
     const turnRow = document.createElement('div');
     turnRow.className = 'editor-object-row';
-    this.objectTurnBtn = railButton('editor-object-turn', 'Turn [R]', 'Turn the picked object a quarter', () =>
+    this.objectTurnBtn = railButton('editor-object-turn', 'Turn', 'Turn the picked object a quarter (Hotkey R)', () =>
       this.callbacks.onTurnObject?.(),
     );
-    this.objectFlipBtn = railButton('editor-object-flip', 'Flip [T]', 'Flip the picked object left to right', () =>
+    this.objectFlipBtn = railButton('editor-object-flip', 'Flip', 'Flip the picked object left to right (Hotkey T)', () =>
       this.callbacks.onFlipObject?.(),
     );
     turnRow.appendChild(this.objectTurnBtn);
@@ -779,7 +783,8 @@ export class EditorOverlay {
     this.materialGroupEl.className = 'editor-rail-section';
     const matLabel = document.createElement('div');
     matLabel.className = 'editor-section-label';
-    matLabel.textContent = 'Material [Q / E]';
+    matLabel.textContent = 'Material';
+    matLabel.title = 'Hotkeys Q and E';
     const matGrid = document.createElement('div');
     matGrid.className = 'editor-material-grid';
 
@@ -943,7 +948,7 @@ export class EditorOverlay {
     this.fortMirrorBtn.type = 'button';
     this.fortMirrorBtn.className = 'pill-btn editor-toggle-btn editor-fort-mirror-btn';
     this.fortMirrorBtn.dataset.fortMirrorX = 'false';
-    this.fortMirrorBtn.textContent = 'Mirror X [M]: OFF';
+    this.fortMirrorBtn.textContent = 'Mirror X: OFF';
     this.fortMirrorBtn.title = 'Mirror Keep, Slot, and Bridge placement symmetrically across X (Hotkey M)';
     bindButtonClick(this.fortMirrorBtn, () => {
       this.callbacks.onToggleFortMirrorX?.(!this.lastFortMirrorX);
@@ -981,13 +986,13 @@ export class EditorOverlay {
     centreLineSection.appendChild(this.centreLineBtn);
     rail.appendChild(centreLineSection);
 
-    // X-Ray [X] toggle (always visible in tool rail)
+    // X-Ray toggle (always visible in tool rail)
     const xraySection = document.createElement('div');
     xraySection.className = 'editor-rail-section editor-xray-section';
     this.xrayBtn = document.createElement('button');
     this.xrayBtn.type = 'button';
     this.xrayBtn.className = 'pill-btn editor-toggle-btn editor-xray-btn';
-    this.xrayBtn.textContent = 'X-Ray [X]: OFF';
+    this.xrayBtn.textContent = 'X-Ray: OFF';
     this.xrayBtn.title = 'Toggle translucent surface X-Ray to inspect tunnels and caves (Hotkey X)';
     bindButtonClick(this.xrayBtn, () => this.callbacks.onToggleXray());
     xraySection.appendChild(this.xrayBtn);
@@ -1398,7 +1403,7 @@ export class EditorOverlay {
     // Unlocked Creative Fly prompt pill
     this.flyPromptEl = document.createElement('div');
     this.flyPromptEl.className = 'editor-fly-prompt hud-outline';
-    this.flyPromptEl.textContent = 'Creative Fly · Click viewport to fly & build · [V] Tabletop Orbit';
+    this.flyPromptEl.textContent = 'Creative Fly · Click viewport to fly & build';
     this.flyPromptEl.style.display = 'none';
 
     this.reachHintEl = document.createElement('div');
@@ -1479,13 +1484,27 @@ export class EditorOverlay {
     this.toastEl.className = 'editor-toast';
     this.toastEl.style.display = 'none';
 
-    this.controlsHintEl = document.createElement('span');
-    this.controlsHintEl.className = 'editor-controls-hint';
+    // Every key, only when asked for (the list sits above the bar, which clips)
+    this.controlsEl = document.createElement('div');
+    this.controlsEl.className = 'hud-controls-legend editor-controls-list';
+    this.controlsEl.style.display = 'none';
+    const controlsBtn = document.createElement('button');
+    controlsBtn.type = 'button';
+    controlsBtn.className = 'hud-controls-toggle editor-controls-toggle';
+    controlsBtn.textContent = '⌨ Controls';
+    controlsBtn.title = 'Show or hide every key';
+    controlsBtn.setAttribute('aria-expanded', 'false');
+    bindButtonClick(controlsBtn, () => {
+      const open = this.controlsEl.style.display === 'none';
+      this.controlsEl.style.display = open ? 'grid' : 'none';
+      controlsBtn.classList.toggle('active', open);
+      controlsBtn.setAttribute('aria-expanded', String(open));
+    });
 
     bar.appendChild(leftMeta);
     bar.appendChild(this.fortHoverHintEl);
     bar.appendChild(this.toastEl);
-    bar.appendChild(this.controlsHintEl);
+    bar.appendChild(controlsBtn);
     return bar;
   }
 
@@ -1562,14 +1581,14 @@ export class EditorOverlay {
     this.flyModeBtn.style.display = strip ? 'none' : '';
     this.squareUpBtn.style.display = strip || creativeFly ? 'none' : '';
     this.centreLineBtn.classList.toggle('active', centreLine);
-    this.centreLineBtn.textContent = centreLine ? 'Centre Line [L]: ON' : 'Centre Line [L]: OFF';
+    this.centreLineBtn.textContent = centreLine ? 'Centre Line: ON' : 'Centre Line: OFF';
     this.xraySectionEl.style.display = strip ? 'none' : '';
     this.fortStarterEl.style.display = strip ? 'none' : '';
     this.boxHeightEl.style.display = strip ? 'none' : '';
     for (const [id, btn] of this.mapSizeButtons) btn.title = getBoardPreset(strip ? 'side' : undefined, id).label;
 
     this.flyModeBtn.classList.toggle('active', creativeFly);
-    this.flyModeBtn.textContent = creativeFly ? '✈ Creative [V]' : 'Orbit [V]';
+    this.flyModeBtn.textContent = creativeFly ? '✈ Creative' : 'Orbit';
 
     this.crosshairEl.style.display = creativeFly && pointerLocked ? 'block' : 'none';
     this.reachHintEl.style.display = creativeFly && pointerLocked && outOfReach ? 'block' : 'none';
@@ -1581,11 +1600,10 @@ export class EditorOverlay {
       session.tool === 'fort_slot' ||
       session.tool === 'fort_bridge';
 
-    setControlsHint(
-      this.controlsHintEl,
-      editorControlsHint(creativeFly, strip),
+    fillControls(
+      this.controlsEl,
       editorToolHelp(session.tool, creativeFly, strip, session.carrying !== null),
-      editorViewHelp(creativeFly, strip),
+      editorControlsHelp(creativeFly, strip),
     );
 
     this.undoBtn.disabled = !session.history.canUndo;
@@ -1654,7 +1672,7 @@ export class EditorOverlay {
     this.lastFortMirrorX = session.fortMirrorX;
     this.fortMirrorBtn.dataset.fortMirrorX = String(session.fortMirrorX);
     this.fortMirrorBtn.classList.toggle('active', session.fortMirrorX);
-    this.fortMirrorBtn.textContent = session.fortMirrorX ? 'Mirror X [M]: ON' : 'Mirror X [M]: OFF';
+    this.fortMirrorBtn.textContent = session.fortMirrorX ? 'Mirror X: ON' : 'Mirror X: OFF';
     this.fortClearBtn.disabled = session.fortSlots.length === 0;
 
     this.fortReadinessEl.classList.toggle('ready', fortValidation.ready);
@@ -1712,7 +1730,7 @@ export class EditorOverlay {
     }
 
     this.xrayBtn.classList.toggle('active', xrayEnabled);
-    this.xrayBtn.textContent = xrayEnabled ? 'X-Ray [X]: ON' : 'X-Ray [X]: OFF';
+    this.xrayBtn.textContent = xrayEnabled ? 'X-Ray: ON' : 'X-Ray: OFF';
 
     // Right map panel: Map Size, Biome, Water Level, Spawn Pins
     for (const [id, btn] of this.mapSizeButtons) {

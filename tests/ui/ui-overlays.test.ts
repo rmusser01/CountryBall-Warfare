@@ -2421,7 +2421,45 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     hud.dispose();
   });
 
-  it('MatchHud names the Pogo Stick keys, gets off on a click and locks it once used', () => {
+  it('MatchHud names no keys outside the Controls list and the arsenal', () => {
+    const root = new FakeElement('div');
+    const hud = new MatchHud(root as unknown as HTMLElement, {
+      onSelectWeapon: vi.fn(),
+      onToggleCamera: vi.fn(),
+      onToggleFps: vi.fn(),
+      onSkipTurn: vi.fn(),
+      onOpenPause: vi.fn(),
+      onToggleMute: vi.fn(),
+    });
+    hud.show();
+    const engine = new MatchEngine(makeTestConfig());
+    const reference = new Set(
+      ['hud-controls-legend', 'arsenal-drawer'].flatMap((cls) =>
+        root.find((el) => el.classList.contains(cls))!.findAll(() => true)),
+    );
+    const named = () =>
+      root.findAll((el) => !reference.has(el) && el.children.length === 0 &&
+        (el.tagName === 'KBD' || /\[|\b(Backspace|WASD|Esc|Tab|(hold|press) Space)\b/i.test(el.textContent)))
+        .map((el) => el.textContent);
+    for (const phase of ['TURN_INTRO', 'ACTING', 'RETREAT'] as const) {
+      engine.phase = phase;
+      for (const cpu of [false, true]) {
+        engine.teams[engine.activeTeamIndex].isCpu = cpu;
+        for (const id of WEAPON_ORDER) {
+          engine.selectedWeapon = id;
+          hud.update(engine, 'tabletop', false);
+          expect(named(), `${phase} ${id}`).toEqual([]);
+        }
+      }
+    }
+    // what a weapon does stays on its card; how to work it does not
+    engine.selectedWeapon = 'sniper';
+    hud.update(engine, 'tabletop', false);
+    expect(root.find((el) => el.classList.contains('hud-line-tip'))!.textContent).toBe('Pinpoint 105-voxel hitscan shot.');
+    hud.dispose();
+  });
+
+  it('MatchHud gets off the Pogo Stick on a click and locks it once used', () => {
     const root = new FakeElement('div');
     const onDetachPogo = vi.fn();
     const hud = new MatchHud(root as unknown as HTMLElement, {
@@ -2440,7 +2478,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     hud.update(engine, 'tabletop', false, false, null);
 
     const prompt = findAll(root, (el) => el.className.includes('hud-airstrike-prompt'))[0];
-    expect(prompt.textContent).toBe('POGO STICK · hold [Space] higher · [WASD] steer · [X] get off');
+    expect(prompt.style.display).toBe('none');
     const tile = root.find((el) => el.dataset.weaponId === 'pogo')!;
     expect(tile.disabled).toBe(false);
     tile.click();
@@ -2580,17 +2618,17 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     hud.update(engine, 'tabletop', false, false, null);
     expect(chargeFill.classList.contains('dig-mode')).toBe(true);
     expect(chargeFill.style.width).toBe('50%');
-    expect(promptEl.textContent).toContain('TUNNELING');
+    expect(promptEl.style.display).toBe('none');
 
     // Homing, Napalm Strike & Teleport contextual prompts
     engine.activeTool = null;
     engine.selectWeapon('homing');
     hud.update(engine, 'tabletop', false, false, null);
     expect(promptEl.textContent).toContain('HOMING MISSILE');
-    expect(promptEl.textContent).toContain('unlocked');
+    expect(promptEl.textContent).toContain('Click a target');
     engine.setHomingTarget({ x: 30, y: 12, z: 30 });
     hud.update(engine, 'tabletop', false, false, null);
-    expect(promptEl.textContent).toContain('LOCKED');
+    expect(promptEl.textContent).toContain('Target locked');
 
     engine.selectWeapon('napalm_strike');
     hud.update(engine, 'tabletop', false, false, null);
@@ -2660,7 +2698,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     hud.dispose();
   });
 
-  it('MatchHud displays Carrier Falcon placement prompt and live Ram / Winged Hussar critter control banners', () => {
+  it('MatchHud displays Carrier Falcon placement prompt, and none for a live Ram / Winged Hussar', () => {
     const root = new FakeElement('div');
     const hud = new MatchHud(root as unknown as HTMLElement, {
       onSelectWeapon: vi.fn(),
@@ -2703,7 +2741,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     hud.update(falconEngine, 'tabletop', false, false, null);
     expect(promptEl.style.display).toBe('block');
     expect(promptEl.textContent).toBe(
-      'CARRIER FALCON · Left-click target to lock (unlocked) · [F] launch · Drag to pan',
+      'CARRIER FALCON · Click a target to lock · Drag to pan',
     );
     expect(fpsBtn.disabled).toBe(true); // the target is picked from above; first person comes back once it is set
 
@@ -2711,9 +2749,9 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     hud.update(falconEngine, 'tabletop', false, false, null);
     expect(fpsBtn.disabled).toBe(false);
     expect(promptEl.style.display).toBe('block');
-    expect(promptEl.textContent).toBe('CARRIER FALCON · Target locked · Press [F] to launch');
+    expect(promptEl.textContent).toBe('CARRIER FALCON · Target locked');
 
-    // 2. Woolly Ram live critter control banner
+    // 2. Woolly Ram, steered: nothing to say
     const ramEngine = makeActingEngine('hud-ram');
     ramEngine.selectWeapon('ram');
     ramEngine.step(
@@ -2723,11 +2761,10 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     expect(ramEngine.activeTool?.kind).toBe('critter_control');
     expect(ramEngine.getControlledCritter()?.kind).toBe('ram');
     hud.update(ramEngine, 'tabletop', false, false, null);
-    expect(promptEl.style.display).toBe('block');
-    expect(promptEl.textContent).toBe('WOOLLY RAM · [F] Detonate');
+    expect(promptEl.style.display).toBe('none');
     expect(fpsBtn.disabled).toBe(true);
 
-    // 3. Winged Hussar ground -> flying live critter control banners
+    // 3. Winged Hussar, on the ground and flying
     const hussarEngine = makeActingEngine('hud-hussar');
     hussarEngine.selectWeapon('hussar');
     hussarEngine.step(
@@ -2738,8 +2775,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     expect(hussarEngine.getControlledCritter()?.kind).toBe('hussar');
     expect(hussarEngine.getControlledCritter()?.flying).toBe(false);
     hud.update(hussarEngine, 'tabletop', false, false, null);
-    expect(promptEl.style.display).toBe('block');
-    expect(promptEl.textContent).toBe('WINGED HUSSAR · [F] Unfold Wings');
+    expect(promptEl.style.display).toBe('none');
     expect(fpsBtn.disabled).toBe(true);
 
     // Advance past CRITTER_ACTION_GRACE with Space released, then press Space to unfold wings
@@ -2755,8 +2791,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     );
     expect(hussarEngine.getControlledCritter()?.flying).toBe(true);
     hud.update(hussarEngine, 'tabletop', false, false, null);
-    expect(promptEl.style.display).toBe('block');
-    expect(promptEl.textContent).toBe('WINGED HUSSAR · [WASD / I J K L] Steer · [F] Detonate');
+    expect(promptEl.style.display).toBe('none');
     expect(fpsBtn.disabled).toBe(true);
 
     hud.dispose();
@@ -3033,19 +3068,19 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     hud.update(engine, 'tabletop', false, false, null);
     expect(promptEl.style.display).toBe('block');
     expect(promptEl.textContent).toBe(
-      'STEEL BRIDGE · Click to place · [R] rotate · [G] shape (Flat Bridge) · Drag to pan',
+      'STEEL BRIDGE · Click to place · Flat Bridge · Drag to pan',
     );
     expect(fpsBtn.disabled).toBe(true);
 
     hud.update(engine, 'tabletop', false, false, null, 'ramp');
     expect(promptEl.textContent).toBe(
-      'STEEL BRIDGE · Click to place · [R] rotate · [G] shape (30° Ramp) · Drag to pan',
+      'STEEL BRIDGE · Click to place · 30° Ramp · Drag to pan',
     );
     expect(fpsBtn.disabled).toBe(true);
 
     hud.update(engine, 'tabletop', false, false, null, 'wall');
     expect(promptEl.textContent).toBe(
-      'STEEL BRIDGE · Click to place · [R] rotate · [G] shape (Blast Wall) · Drag to pan',
+      'STEEL BRIDGE · Click to place · Blast Wall · Drag to pan',
     );
     expect(fpsBtn.disabled).toBe(true);
 
@@ -3057,11 +3092,10 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
     expect(promptEl.textContent).toBe('GLIDE CHUTE ARMED · Step/jump off a ledge to glide!');
     expect(fpsBtn.disabled).toBe(false);
 
-    // Glide Chute active banner
+    // Gliding: nothing to say
     engine.activeTool = { kind: 'parachute' };
     hud.update(engine, 'tabletop', false, false, null);
-    expect(promptEl.style.display).toBe('block');
-    expect(promptEl.textContent).toBe('GLIDE CHUTE · [WASD] steer · [X] detach');
+    expect(promptEl.style.display).toBe('none');
 
     hud.dispose();
   });
@@ -3090,11 +3124,11 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
       };
 
       expect(prompt()).toBe(
-        side ? 'ROPE · 5 latches left · [F] fire' : 'ROPE · 5 latches left · point at a block · [F] fire',
+        side ? 'ROPE · 5 latches left' : 'ROPE · 5 latches left · point at a block',
       );
       engine.ropeLatchesLeft = 1;
       expect(prompt()).toBe(
-        side ? 'ROPE · 1 latch left · [F] fire' : 'ROPE · 1 latch left · point at a block · [F] fire',
+        side ? 'ROPE · 1 latch left' : 'ROPE · 1 latch left · point at a block',
       );
       engine.ropeLatchesLeft = 4;
       engine.activeTool = {
@@ -3107,11 +3141,7 @@ describe('Map Size selector and 4-category Arsenal Drawer', () => {
         standing: false,
         restTime: 0,
       };
-      expect(prompt()).toBe(
-        side
-          ? 'ROPE · 4 latches left · [A/D] swing · [Q/E] climb · [Space] let go'
-          : 'ROPE · 4 latches left · [WASD] swing · [Q/E] climb · [Space] let go',
-      );
+      expect(prompt()).toBe('ROPE · 4 latches left');
       engine.activeTool = null;
       engine.ropeLatchesLeft = 0;
       expect(prompt()).toBe('ROPE · no latches left this turn');
@@ -4430,19 +4460,19 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
       const promptEl = parent.find((el) => el.classList.contains('hud-airstrike-prompt'))!;
       expect(promptEl.style.display).toBe('block');
       expect(promptEl.textContent).toBe(
-        'FORT BUILD (WATCHTOWER) · Click a highlighted slot · [Esc] cancel',
+        'FORT BUILD (WATCHTOWER) · Click a highlighted slot',
       );
 
       // Placement banner for Upgrade & Repair
       hud.setFortPlacementMode('upgrade');
       hud.update(fortsEngine, 'tabletop', false);
       expect(promptEl.textContent).toBe(
-        'FORT UPGRADE (LV.2) · Click a connected Lv.1 building · [Esc] cancel',
+        'FORT UPGRADE (LV.2) · Click a connected Lv.1 building',
       );
       hud.setFortPlacementMode('repair');
       hud.update(fortsEngine, 'tabletop', false);
       expect(promptEl.textContent).toBe(
-        'FORT REPAIR (+30% HP) · Click a damaged building or Keep · [Esc] cancel',
+        'FORT REPAIR (+30% HP) · Click a damaged building or Keep',
       );
       hud.setFortPlacementMode(null);
 

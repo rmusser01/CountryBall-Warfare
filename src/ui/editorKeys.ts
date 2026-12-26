@@ -122,15 +122,15 @@ export function createWheelStepper(): (delta: number) => 1 | -1 | 0 {
   };
 }
 
-/** Every key, for the help line's tooltip. */
-export function editorControlsHint(fly: boolean, strip = false): string {
+/** Every key, as "key: what it does" parts, for the Controls list. */
+export function editorControlsHelp(fly: boolean, strip = false): string {
   if (strip) {
-    return '1 Add · 2 Carve · 4 Paint · 5 Raise, Lower, Smooth · 6 Flatten · 7 Spawn · B Box · O Objects · G Move · Q/E Material · [ ] or Shift+Wheel Size · Left click Use tool · Middle/Shift+Drag Pan · WASD Pan · Wheel Zoom · P Pick · L Centre line · Del Pin · H Home · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
+    return '1: Add · 2: Carve · 4: Paint · 5: Raise, Lower, Smooth · 6: Flatten · 7: Spawn · B: Box · O: Objects · G: Move · Q/E: Material · [ ] or Shift+Wheel: Size · Left click: Use tool · Middle/Shift+Drag: Pan · WASD: Pan · Wheel: Zoom · P: Pick · L: Centre line · Del: Remove pin · H: Whole map · Esc: Cancel · Ctrl+Z/Y: Undo/Redo · Ctrl+S: Save';
   }
   if (fly) {
-    return '1–7 Tools (5 again: Lower, Smooth) · 8–0 Forts · B Box · Q/E Material · [ ] or Wheel Size or Box height · WASD Fly · W×2 Sprint · Space/Shift Up/Down · F Fast · Left click Use tool · Right click Opposite of Add, Carve, Raise or Lower · Middle/P Pick · X X-ray · L Centre line · Del Pin · H Home · V Orbit · Esc Cursor · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
+    return '1–7: Tools (5 again: Lower, Smooth) · 8–0: Forts · B: Box · Q/E: Material · [ ] or Wheel: Size or Box height · WASD: Fly · W×2: Sprint · Space/Shift: Up/Down · F: Fast · Left click: Use tool · Right click: Opposite of Add, Carve, Raise or Lower · Middle/P: Pick · X: X-ray · L: Centre line · Del: Remove pin · H: Whole map · V: Orbit view · Esc: Cursor · Ctrl+Z/Y: Undo/Redo · Ctrl+S: Save';
   }
-  return '1–7 Tools (5 again: Lower, Smooth) · 8–0 Forts · B Box · O Objects · G Move · Q/E Material · [ ] or Shift+Wheel Size or Box height · Left click Use tool · Right drag Orbit · Middle/Shift+Drag Pan · WASD Pan · Wheel Zoom · P Pick · X X-ray · L Centre line · C Square up · Del Pin · H Home · V Fly · M Mirror Forts · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
+  return '1–7: Tools (5 again: Lower, Smooth) · 8–0: Forts · B: Box · O: Objects · G: Move · Q/E: Material · [ ] or Shift+Wheel: Size or Box height · Left click: Use tool · Right drag: Orbit · Middle/Shift+Drag: Pan · WASD: Pan · Wheel: Zoom · P: Pick · X: X-ray · L: Centre line · C: Square up · Del: Remove pin · H: Whole map · V: Fly · M: Mirror Forts · Esc: Cancel · Ctrl+Z/Y: Undo/Redo · Ctrl+S: Save';
 }
 
 const TOOL_HELP: Record<EditorToolId, string> = {
@@ -162,11 +162,4 @@ export function editorToolHelp(tool: EditorToolId, fly: boolean, strip = false, 
   if (tool === 'box' && !strip) parts.push(`${wheel}: height`);
   if (toolUsesMaterial(tool) || (opposite && toolUsesMaterial(opposite))) parts.push('Q/E: material');
   return parts.join(' · ');
-}
-
-/** How to move the view. */
-export function editorViewHelp(fly: boolean, strip = false): string {
-  if (fly) return 'WASD: fly · Space/Shift: up/down · F: fast · V: orbit view · Esc: cursor';
-  if (strip) return 'WASD: move · Wheel: zoom · H: whole map';
-  return 'Right drag: turn · C: square up · WASD: move · Wheel: zoom · H: whole map · V: fly';
 }

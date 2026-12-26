@@ -37,7 +37,9 @@ export class PhraseMenu {
       return b;
     };
 
-    this.root.appendChild(button('💬 Say [P]', 'phrase-toggle', () => this.toggle()));
+    const toggle = button('💬 Say', 'phrase-toggle', () => this.toggle());
+    toggle.title = 'Say something [P]';
+    this.root.appendChild(toggle);
     this.list = document.createElement('div');
     this.list.className = 'phrase-list';
     PHRASES.forEach((phrase, i) => {

@@ -2,10 +2,9 @@ import { describe, it, expect } from 'vitest';
 import {
   EDITOR_TOOL_KEYS,
   createWheelStepper,
-  editorControlsHint,
+  editorControlsHelp,
   editorKeyAction,
   editorToolHelp,
-  editorViewHelp,
   flyClickTool, nextHillTool,
 } from '../../src/ui/editorKeys';
 
@@ -18,20 +17,20 @@ describe('editorKeyAction', () => {
   });
   it('maps B to the Box tool and names it in the hints', () => {
     expect(editorKeyAction('KeyB')).toEqual({ kind: 'tool', tool: 'box' });
-    expect(editorControlsHint(false)).toContain('B Box');
+    expect(editorControlsHelp(false)).toContain('B: Box');
   });
 
   it('maps O to the Objects tool and R and T to turning and flipping', () => {
     expect(editorKeyAction('KeyO')).toEqual({ kind: 'tool', tool: 'objects' });
     expect(editorKeyAction('KeyR')).toEqual({ kind: 'turnObject' });
     expect(editorKeyAction('KeyT')).toEqual({ kind: 'flipObject' });
-    expect(editorControlsHint(false)).toContain('O Objects');
+    expect(editorControlsHelp(false)).toContain('O: Objects');
   });
 
   it('maps G to the Move tool', () => {
     expect(editorKeyAction('KeyG')).toEqual({ kind: 'tool', tool: 'move' });
-    expect(editorControlsHint(false)).toContain('G Move');
-    expect(editorControlsHint(false, true)).toContain('G Move');
+    expect(editorControlsHelp(false)).toContain('G: Move');
+    expect(editorControlsHelp(false, true)).toContain('G: Move');
   });
 
   it('maps the other keys', () => {
@@ -112,6 +111,6 @@ describe('help line', () => {
   });
   it('leaves out what a side view map does not have', () => {
     expect(editorToolHelp('box', false, true)).not.toContain('height');
-    expect(editorViewHelp(false, true)).not.toContain('fly');
+    expect(editorControlsHelp(false, true)).not.toContain('Fly');
   });
 });

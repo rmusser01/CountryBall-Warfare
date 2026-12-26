@@ -4903,7 +4903,7 @@ function bootstrap(): void {
       // After the attack there is only the retreat left to give up, so one press will do.
       if (e.repeat || (view.phase !== 'ACTING' && view.phase !== 'TURN_INTRO' && view.phase !== 'RETREAT')) return;
       if (view.phase === 'RETREAT' || skipAsked(`${view.turnCount}:${view.activeUnitId}`, performance.now())) session.skipTurn();
-      else matchHud.showSiegeToast('Press Backspace again to skip your turn', 'danger');
+      else matchHud.showSiegeToast('Press again to skip your turn', 'danger');
       return;
     }
     if (
@@ -5804,7 +5804,7 @@ function bootstrap(): void {
           } else if (fortPreview?.action === 'link') {
             fortHint = 'Click to link Bridge';
           } else {
-            fortHint = 'Click destination slot to link Bridge · [Esc] cancel';
+            fortHint = 'Click destination slot to link Bridge';
           }
         } else if (fortPreview?.action === 'remove') {
           fortHint =
@@ -5859,9 +5859,9 @@ function bootstrap(): void {
       );
       editorRenderer.updateCentreLine(editorCentreLine ? sessionRef.grid : null, sessionRef.waterLevel);
       if (sessionRef.mirrorPicking) {
-        editorOverlay.setFortHoverHint('Click the half to keep · [Esc] cancel');
+        editorOverlay.setFortHoverHint('Click the half to keep');
       } else if (sessionRef.capturingObject && !sessionRef.boxDragging && sessionRef.tool !== 'move') {
-        editorOverlay.setFortHoverHint('Drag around what you built · [Esc] cancel');
+        editorOverlay.setFortHoverHint('Drag around what you built');
       }
 
       editorOverlay.sync(

@@ -132,12 +132,12 @@ const CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['Tab', 'Arsenal'],
   ['T', 'Switch ball'],
   ['Backspace', 'End retreat (×2: skip turn)'],
-  ['G', 'Fuse / shape'],
+  ['G / R', 'Fuse, shape / rotate'],
   ['X', 'Detach'],
   ['C', 'Camera'],
   ['H', 'Recenter'],
   ['P', 'Say (online)'],
-  ['Esc', 'Menu'],
+  ['Esc', 'Cancel / menu'],
 ];
 
 /** Side View has one camera, walks left and right only and aims with the right button. */
@@ -157,11 +157,11 @@ const SIDE_CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
   ['Tab', 'Arsenal'],
   ['T', 'Switch ball'],
   ['Backspace', 'End retreat (×2: skip turn)'],
-  ['G', 'Fuse / shape'],
+  ['G / R', 'Fuse, shape / rotate'],
   ['X', 'Detach'],
   ['H', 'Recenter'],
   ['P', 'Say (online)'],
-  ['Esc', 'Menu'],
+  ['Esc', 'Cancel / menu'],
   ['Pad RT / A', 'Fire / jump'],
   ['Pad Y / Start', 'Weapons / menu'],
   ['Pad L stick click', 'First person / scope'],
@@ -170,6 +170,9 @@ const SIDE_CONTROLS_LEGEND: ReadonlyArray<[string, string]> = [
 const ropeLabel = (latches: number): string => `ROPE · ${latches} ${latches === 1 ? 'latch' : 'latches'} left`;
 
 const QUICK_BAR_SET = new Set<WeaponId>(QUICK_BAR_WEAPONS);
+
+/** What a weapon does, without the sentences on which keys work it: those are for the arsenal and tooltips. */
+const withoutKeys = (tip: string): string => tip.replace(/[^.!]*\[[^.!]*[.!]\s*/g, '');
 
 /** Text that names keys, reworded on a touch screen. */
 const inHandWords = (text: string): string =>
@@ -326,7 +329,6 @@ export class MatchHud {
   private fpsPitchEl!: HTMLSpanElement;
   private fpsWindEl!: HTMLSpanElement;
   private fpsRangeEl!: HTMLSpanElement;
-  private fpsHintEl!: HTMLDivElement;
 
   // Bottom-left team roster panel
   private readonly teamPanel = new TeamPanel();
@@ -519,7 +521,7 @@ export class MatchHud {
     this.airstrikePromptEl = el(
       'div',
       'hud-airstrike-prompt',
-      'Click island to drop Airstrike · [R] rotate sweep',
+      'Click island to drop Airstrike',
     );
     this.airstrikePromptEl.style.display = 'none';
 
@@ -616,15 +618,8 @@ export class MatchHud {
     telemetry.appendChild(this.fpsWindEl);
     telemetry.appendChild(this.fpsRangeEl);
 
-    this.fpsHintEl = el(
-      'div',
-      'fps-hint hud-outline',
-      'Drag or [Arrows] aim · [Z] look around · [Wheel] zoom · [F] hold to fire · [V] exit FPS',
-    );
-
     this.fpsReticleEl.appendChild(ring);
     this.fpsReticleEl.appendChild(telemetry);
-    this.fpsReticleEl.appendChild(this.fpsHintEl);
     this.root.appendChild(this.fpsReticleEl);
   }
 
@@ -660,15 +655,9 @@ export class MatchHud {
 
     const drawerHead = el('div', 'arsenal-drawer-header');
     drawerHead.appendChild(el('span', 'arsenal-drawer-title', `Arsenal · ${WEAPON_ORDER.length}`));
-    const closeHint = el('span', 'arsenal-drawer-hint');
-    closeHint.appendChild(el('kbd', 'kbd', 'Tab'));
-    closeHint.appendChild(el('span', '', ' or '));
-    closeHint.appendChild(el('kbd', 'kbd', 'Esc'));
-    closeHint.appendChild(el('span', '', ' to close'));
-    drawerHead.appendChild(closeHint);
-    // touch screens have no Tab or Esc (shown only there)
     const close = el('button', 'arsenal-close', '✕');
     close.type = 'button';
+    close.title = 'Close [Tab or Esc]';
     close.setAttribute('aria-label', 'Close the weapon list');
     close.addEventListener('click', (e) => {
       blurTarget(e);
@@ -751,12 +740,6 @@ export class MatchHud {
     fortHead.appendChild(el('span', 'fort-tray-title', '🏰 Fort Construction'));
     this.fortTrayStatusEl = el('span', 'fort-tray-status', 'Buildings 0/5 · Bridges 0/2');
     fortHead.appendChild(this.fortTrayStatusEl);
-    const fortCloseHint = el('span', 'arsenal-drawer-hint');
-    fortCloseHint.appendChild(el('kbd', 'kbd', 'B'));
-    fortCloseHint.appendChild(el('span', '', ' or '));
-    fortCloseHint.appendChild(el('kbd', 'kbd', 'Esc'));
-    fortCloseHint.appendChild(el('span', '', ' to close'));
-    fortHead.appendChild(fortCloseHint);
     this.fortTrayEl.appendChild(fortHead);
 
     const fortRow = el('div', 'fort-tray-row');
@@ -893,7 +876,6 @@ export class MatchHud {
   private makeAction(
     icon: string,
     label: string,
-    key: string | null,
     className: string,
     onClick: () => void,
   ): ActionButton {
@@ -903,7 +885,6 @@ export class MatchHud {
     btn.appendChild(iconEl);
     const labelEl = el('span', 'hab-label', label);
     btn.appendChild(labelEl);
-    if (key) btn.appendChild(el('kbd', 'kbd', key));
     btn.addEventListener('click', (e) => {
       blurTarget(e);
       onClick();
@@ -914,7 +895,7 @@ export class MatchHud {
   private buildBottomRight(): void {
     const actions = el('div', 'hud-bottom-right hud-actions hud-interactive');
 
-    this.fortBuildToggle = this.makeAction('🏰', 'Build', 'B', 'fort-build-toggle-btn', () =>
+    this.fortBuildToggle = this.makeAction('🏰', 'Build', 'fort-build-toggle-btn', () =>
       this.toggleFortBuildTray(),
     );
     this.fortBuildToggle.btn.dataset.fortBuildToggle = 'true';
@@ -922,12 +903,12 @@ export class MatchHud {
     this.fortBuildToggle.btn.title = 'Open Fort Build Tray [B]';
     this.fortBuildToggle.btn.style.display = 'none';
 
-    this.arsenalToggle = this.makeAction('🧰', 'Arsenal', 'Tab', 'arsenal-toggle-btn', () =>
+    this.arsenalToggle = this.makeAction('🧰', 'Arsenal', 'arsenal-toggle-btn', () =>
       this.toggleArsenalDrawer(),
     );
     this.arsenalToggle.btn.title = `Open full ${WEAPON_ORDER.length}-weapon Arsenal [Tab]`;
 
-    this.skipAction = this.makeAction('⏭', 'Skip turn', null, 'hud-skip-btn', () =>
+    this.skipAction = this.makeAction('⏭', 'Skip turn', 'hud-skip-btn', () =>
       this.callbacks.onSkipTurn(),
     );
 
@@ -942,12 +923,12 @@ export class MatchHud {
   private buildSystemRow(): HTMLDivElement {
     const row = el('div', 'hud-system-row hud-interactive');
 
-    this.camAction = this.makeAction('🎥', 'Tabletop', 'C', '', () =>
+    this.camAction = this.makeAction('🎥', 'Tabletop', '', () =>
       this.callbacks.onToggleCamera(),
     );
     this.camAction.btn.title = 'Cycle camera [C]';
 
-    this.fpsAction = this.makeAction('🎯', 'FPS Aim', 'V', '', () => {
+    this.fpsAction = this.makeAction('🎯', 'FPS Aim', '', () => {
       if (this.callbacks.onToggleFps) {
         this.callbacks.onToggleFps();
       } else {
@@ -956,20 +937,21 @@ export class MatchHud {
     });
     this.fpsAction.btn.title = 'First-person aim [V]';
 
-    this.lookAction = this.makeAction('👁', '', 'Z', 'hud-icon-btn', () => this.callbacks.onToggleLook?.());
+    this.lookAction = this.makeAction('👁', '', 'hud-icon-btn', () => this.callbacks.onToggleLook?.());
     this.lookAction.btn.title = 'Free look: the mouse turns the view [Z]';
     this.lookAction.btn.setAttribute('aria-label', 'Free look');
 
-    this.muteAction = this.makeAction('🔊', '', null, 'hud-icon-btn', () =>
+    this.muteAction = this.makeAction('🔊', '', 'hud-icon-btn', () =>
       this.callbacks.onToggleMute(),
     );
     this.muteAction.btn.title = 'Toggle Mute';
     this.muteAction.btn.setAttribute('aria-label', 'Toggle Mute');
 
-    const pause = this.makeAction('☰', 'Menu', 'Esc', '', () => this.callbacks.onOpenPause());
+    const pause = this.makeAction('☰', 'Menu', '', () => this.callbacks.onOpenPause());
     this.pauseBtn = pause.btn;
+    this.pauseBtn.title = 'Menu [Esc]';
 
-    const editor = this.makeAction('✏️', 'Editor', 'M', 'hud-editor-btn hud-interactive', () => this.callbacks.onBackToEditor?.());
+    const editor = this.makeAction('✏️', 'Editor', 'hud-editor-btn hud-interactive', () => this.callbacks.onBackToEditor?.());
     this.editorBtn = editor.btn;
     this.editorBtn.title = 'Back to the Level Editor [M]';
     this.editorBtn.style.display = 'none';
@@ -1254,7 +1236,7 @@ export class MatchHud {
       const gunStep = activeTeam.gunStep;
       const side = gunStep === undefined ? activeTeam.name : `${activeTeam.name} · ${gunStepLabel(gunStep)}`;
       this.turnBannerSub.textContent = isCpuTurn
-        ? inHandWords(`${side} · CPU turn${netStatus ? '' : ' · hold Space to speed up'}`)
+        ? `${side} · CPU turn`
         : netStatus?.watching
           ? `${side} · Turn`
           : isRemoteHumanTurn
@@ -1299,7 +1281,7 @@ export class MatchHud {
       this.weaponIconEl.textContent = WEAPON_ICONS[weaponId];
       this.weaponNameSpan.textContent = `${weaponDef.name}${fuseText}`;
       this.weaponAmmoSpan.textContent = ammoText;
-      this.tipLineEl.textContent = inHandWords(weaponDef.tip);
+      this.tipLineEl.textContent = inHandWords(withoutKeys(weaponDef.tip));
     }
 
     // Wind dial: arrow points the way the wind blows (+X = east/right, +Z = south/down)
@@ -1371,7 +1353,7 @@ export class MatchHud {
       this.sdBannerEl.style.display = 'none';
     }
 
-    // Contextual prompt (Jetpack / Pogo Stick / Glide Chute / Tunneling / Critter Control / Airstrike / Homing / Falcon / Teleport / Bridge)
+    // Contextual prompt (fuel, latches, or what to click): keys are in the Controls list, the arsenal and the tooltips
     const activeTool = engine.activeTool;
     this.jetpackActiveNow = localControlsTurn && activeTool?.kind === 'jetpack';
     this.pogoActiveNow = localControlsTurn && activeTool?.kind === 'pogo';
@@ -1389,55 +1371,37 @@ export class MatchHud {
       ) {
         if (this.fortPlacementMode === 'build' && this.fortBuildKind !== null) {
           const def = FORT_BUILDING_DEFS[this.fortBuildKind];
-          promptText = `FORT BUILD (${def.name.toUpperCase()}) · Click a highlighted slot · [Esc] cancel`;
+          promptText = `FORT BUILD (${def.name.toUpperCase()}) · Click a highlighted slot`;
         } else if (this.fortPlacementMode === 'upgrade') {
-          promptText = 'FORT UPGRADE (LV.2) · Click a connected Lv.1 building · [Esc] cancel';
+          promptText = 'FORT UPGRADE (LV.2) · Click a connected Lv.1 building';
         } else if (this.fortPlacementMode === 'repair') {
-          promptText = 'FORT REPAIR (+30% HP) · Click a damaged building or Keep · [Esc] cancel';
+          promptText = 'FORT REPAIR (+30% HP) · Click a damaged building or Keep';
         }
       } else if (activeTool?.kind === 'rope') {
-        const keys = engine.grid.strip ? '[A/D] swing · [Q/E] climb' : '[WASD] swing · [Q/E] climb';
-        promptText = `${ropeLabel(engine.ropeLatchesLeft)} · ${keys} · [Space] let go`;
+        promptText = ropeLabel(engine.ropeLatchesLeft);
       } else if (activeTool?.kind === 'jetpack') {
         const fuelPct = Math.round(
           clamp(activeTool.maxFuel > 0 ? activeTool.fuel / activeTool.maxFuel : 0, 0, 1) * 100,
         );
-        promptText = `JETPACK FUEL ${fuelPct}% · [Space] thrust · [WASD] steer · [X] detach`;
-      } else if (activeTool?.kind === 'pogo') {
-        promptText = `POGO STICK · hold [Space] higher · [${engine.grid.strip ? 'A/D' : 'WASD'}] steer · [X] get off`;
-      } else if (activeTool?.kind === 'parachute') {
-        promptText = 'GLIDE CHUTE · [WASD] steer · [X] detach';
-      } else if (activeTool?.kind === 'blowtorch' || activeTool?.kind === 'drill') {
-        promptText = 'TUNNELING · [A D / I J K L] steer · [F] stop early';
-      } else if (activeTool?.kind === 'critter_control') {
-        const controlled = engine.getControlledCritter();
-        if (controlled?.kind === 'ram') {
-          promptText = 'WOOLLY RAM · [F] Detonate';
-        } else if (controlled?.kind === 'hussar') {
-          promptText = controlled.flying
-            ? 'WINGED HUSSAR · [WASD / I J K L] Steer · [F] Detonate'
-            : 'WINGED HUSSAR · [F] Unfold Wings';
-        }
+        promptText = `JETPACK FUEL ${fuelPct}%`;
       } else if (activeTool === null) {
         if (engine.selectedWeapon === 'airstrike') {
-          promptText = 'Click island to drop Airstrike · [R] rotate sweep';
+          promptText = 'Click island to drop Airstrike';
         } else if (engine.selectedWeapon === 'napalm_strike') {
-          promptText = 'Click island to drop Napalm Strike · [R] rotate sweep';
+          promptText = 'Click island to drop Napalm Strike';
         } else if (engine.selectedWeapon === 'homing') {
-          promptText = `HOMING MISSILE · Left-click target to lock (${engine.homingTarget ? 'LOCKED' : 'unlocked'}) · [F] launch`;
+          promptText = `HOMING MISSILE · ${engine.homingTarget ? 'Target locked' : 'Click a target to lock'}`;
         } else if (engine.selectedWeapon === 'falcon') {
-          promptText = engine.homingTarget
-            ? 'CARRIER FALCON · Target locked · Press [F] to launch'
-            : 'CARRIER FALCON · Left-click target to lock (unlocked) · [F] launch';
+          promptText = `CARRIER FALCON · ${engine.homingTarget ? 'Target locked' : 'Click a target to lock'}`;
         } else if (engine.selectedWeapon === 'teleport') {
           promptText = 'TELEPORT · Click explored dry ground or cave floor (cyan = valid)';
         } else if (engine.selectedWeapon === 'rope') {
           const point = engine.grid.strip ? '' : ' · point at a block';
           promptText = engine.ropeLatchesLeft > 0
-            ? `${ropeLabel(engine.ropeLatchesLeft)}${point} · [F] fire`
+            ? `${ropeLabel(engine.ropeLatchesLeft)}${point}`
             : 'ROPE · no latches left this turn';
         } else if (engine.selectedWeapon === 'girder') {
-          promptText = `STEEL BRIDGE · Click to place · [R] rotate · [G] shape (${BRIDGE_SHAPE_LABELS[bridgeShape]})`;
+          promptText = `STEEL BRIDGE · Click to place · ${BRIDGE_SHAPE_LABELS[bridgeShape]}`;
         } else if (engine.selectedWeapon === 'parachute' && engine.parachuteArmed) {
           promptText = 'GLIDE CHUTE ARMED · Step/jump off a ledge to glide!';
         } else if (engine.selectedWeapon === 'obelisk') {

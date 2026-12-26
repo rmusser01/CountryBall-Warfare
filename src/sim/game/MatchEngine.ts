@@ -4580,7 +4580,8 @@ export class MatchEngine implements MatchView {
 
     const free = this.phase === 'ACTING' || this.phase === 'RETREAT' || this.phase === 'TURN_INTRO'; // may have changed above
     if (active?.alive && !this.activeTool && this.sand.quiet && free) {
-      climbOut(this.grid, active);
+      // the hole it leaves may bring a slope down on it, and that must not cost it the turn
+      if (climbOut(this.grid, active)) this.sand.spare(active);
     }
   }
 

@@ -35,6 +35,7 @@ export class FallingSand {
   /** Seconds sand has moved since something other than sand last went away. */
   private age = 0;
   private moving = false;
+  private spared: UnitState | null = null;
 
   constructor(private readonly grid: VoxelGrid) {
     this.layer = grid.sizeX * grid.sizeZ;
@@ -46,6 +47,11 @@ export class FallingSand {
   get quiet(): boolean {
     this.wake();
     return !this.moving && this.hits.size === 0;
+  }
+
+  /** `unit` sets the next slide off itself, so that one doesn't hurt it. Ends when something other than sand goes. */
+  spare(unit: UnitState): void {
+    this.spared = unit;
   }
 
   /** Moves the sand on. When it comes to rest, returns the balls it hurt. */
@@ -73,7 +79,10 @@ export class FallingSand {
   /** The sand beside and above every block that went away may move now. `own`: it was sand moving on. */
   private wake(own = false): void {
     if (this.emptied.length === 0) return;
-    if (!own) this.age = 0;
+    if (!own) {
+      this.age = 0;
+      this.spared = null;
+    }
     for (const at of this.emptied) {
       if (this.grid.strip && at % this.layer >= this.grid.sizeX) continue; // the other slices are copies
       this.loosen(at + this.layer);
@@ -157,7 +166,7 @@ export class FallingSand {
     let below = at - this.layer;
     while (below >= 0 && this.grid.rawData()[below] === SAND) below -= this.layer;
     const unit = held.get(below);
-    if (unit && !unit.frozen) this.hits.set(unit, (this.hits.get(unit) ?? 0) + 1);
+    if (unit && !unit.frozen && unit !== this.spared) this.hits.set(unit, (this.hits.get(unit) ?? 0) + 1);
   }
 
   private touchesBall(at: number, held: ReadonlyMap<number, UnitState>): boolean {

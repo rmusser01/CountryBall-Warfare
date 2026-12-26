@@ -96,7 +96,7 @@ src/
   - Jump (`[J]` or `[Shift]`) imparts an upward+forward impulse (`vy = 13.5`) capable of clearing ~2.5-voxel cliffs.
 - **Settling, Fall Damage & Drowning:**
   - Units with `speed < 0.08` voxels/s on solid ground for `0.25s` snap to `settled = true` to prevent micro-jitter stalls.
-  - Falling more than `9` voxels onto solid ground deals `floor((fallDist - 9) * 2.5)` fall damage (capped at `35`) and ends `ACTING` if suffered by the active ball.
+  - Falling more than `14` voxels (`9` until 2026-12-25) onto solid ground deals `floor((fallDist - 14) * 2.5)` fall damage (capped at `35`) and ends `ACTING` if suffered by the active ball.
   - Any unit whose center drops below `waterLevel` is immediately drowned (`HP = 0`, splash event, comic drowning quip).
   - **Non-Unit Water & Gravity Rules:** Projectiles, bomblets, mines, and crates crossing `y < waterLevel` immediately splash and are removed cleanly. Mines and crates also obey gravity/falling physics during `RESOLVING` if ground beneath them is carved away.
 - **Explosion Damage & Knockback:**

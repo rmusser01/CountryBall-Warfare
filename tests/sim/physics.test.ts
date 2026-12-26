@@ -235,16 +235,16 @@ describe('PhysicsStepper', () => {
     expect(unit.vel.y).toBeLessThan(0);
   });
 
-  it('applies fall damage for drops > 9 voxels and kills units drowning below waterLevel', () => {
+  it('applies fall damage for drops > 14 voxels and kills units drowning below waterLevel', () => {
     const grid = new VoxelGrid();
     fillFlatFloor(grid, 30, 50, 35, 45, 9);
 
-    // Drop from feet y = 24 onto floor top y = 10 => fallDist = 14.0
-    // Expected damage: min(35, floor((14 - 9) * 2.5)) = floor(12.5) = 12
+    // Drop from feet y = 29 onto floor top y = 10 => fallDist = 19.0
+    // Expected damage: min(35, floor((19 - 14) * 2.5)) = floor(12.5) = 12
     const dropper = makeUnit({
-      pos: { x: 40.5, y: 24 + UNIT_COLLISION_RADIUS, z: 40.5 },
+      pos: { x: 40.5, y: 29 + UNIT_COLLISION_RADIUS, z: 40.5 },
       grounded: false,
-      fallStartY: 24 + UNIT_COLLISION_RADIUS,
+      fallStartY: 29 + UNIT_COLLISION_RADIUS,
     });
 
     let totalFallDamage = 0;
@@ -257,16 +257,16 @@ describe('PhysicsStepper', () => {
       }
     }
 
-    expect(recordedFallDist).toBeCloseTo(14.0, 1);
+    expect(recordedFallDist).toBeCloseTo(19.0, 1);
     expect(totalFallDamage).toBe(12);
     expect(effectiveHp(dropper)).toBe(88);
     expect(dropper.alive).toBe(true);
 
-    // Short drop of 8 voxels should deal 0 fall damage
+    // Short drop of 13 voxels should deal 0 fall damage
     const shortDrop = makeUnit({
-      pos: { x: 40.5, y: 18 + UNIT_COLLISION_RADIUS, z: 40.5 },
+      pos: { x: 40.5, y: 23 + UNIT_COLLISION_RADIUS, z: 40.5 },
       grounded: false,
-      fallStartY: 18 + UNIT_COLLISION_RADIUS,
+      fallStartY: 23 + UNIT_COLLISION_RADIUS,
     });
     for (let i = 0; i < 90; i++) {
       const res = stepUnitMovement(grid, shortDrop, { x: 0, z: 0 }, false, 4, FIXED_DT);

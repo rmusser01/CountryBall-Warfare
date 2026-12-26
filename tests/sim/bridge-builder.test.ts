@@ -334,8 +334,8 @@ describe('Low-G & Frozen physics/damage hooks', () => {
     expect(maxY - startY).toBeGreaterThan(5.0);
     expect(lowGUnit.grounded).toBe(true);
 
-    // 14v drop: deals 12 damage at 1.0G, but 0 damage at 0.48G (14 * 0.48 = 6.72 <= 9)
-    const dropY = 24 + UNIT_COLLISION_RADIUS;
+    // 19v drop: deals 12 damage at 1.0G, but 0 damage at 0.48G (19 * 0.48 = 9.12 <= 14)
+    const dropY = 29 + UNIT_COLLISION_RADIUS;
     const normalDrop = makeUnit({
       id: 'norm-drop',
       pos: { x: 35.5, y: dropY, z: 40.5 },

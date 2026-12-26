@@ -138,7 +138,7 @@ function makeRoomStatePayload(overrides: Partial<RoomStatePayload> = {}): RoomSt
       gameMode: 'classic',
       stripStyle: 'random',
       ropeAnchors: false,
-      deepSea: false,
+      sea: 'normal',
       fortTemplate: 'twin_citadels',
       preset: 'shattered_archipelago',
       biome: 'temperate',
@@ -2216,23 +2216,23 @@ describe('Side View config', () => {
   });
 });
 
-describe.each(['ropeAnchors', 'deepSea'] as const)('%s config', (key) => {
-  it('must be a boolean', () => {
+describe.each([['ropeAnchors', [true, false], 'yes'], ['sea', ['random', 'normal', 'deep'], true]] as const)('%s config', (key, good, bad) => {
+  it('takes only its own values', () => {
     const patch = (value: unknown) =>
       parseClientMessage(JSON.stringify({ type: 'update_room_config', [key]: value }));
-    for (const on of [true, false]) {
-      const res = patch(on);
-      expect(res.ok && res.msg.type === 'update_room_config' && res.msg[key]).toBe(on);
+    for (const value of good) {
+      const res = patch(value);
+      expect(res.ok && res.msg.type === 'update_room_config' && res.msg[key]).toBe(value);
     }
-    expect(patch('yes').ok).toBe(false);
+    expect(patch(bad).ok).toBe(false);
 
     const payload = makeRoomStatePayload();
     const state = (value: unknown) =>
       parseServerMessage(
         JSON.stringify({ type: 'room_state', ...payload, configSummary: { ...payload.configSummary, [key]: value } }),
       ).ok;
-    expect(state(true)).toBe(true);
-    expect(state('yes')).toBe(false);
+    expect(state(good[0])).toBe(true);
+    expect(state(bad)).toBe(false);
     expect(state(undefined)).toBe(false);
   });
 });

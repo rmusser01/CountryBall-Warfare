@@ -4,6 +4,7 @@ import {
   INITIAL_WATER_LEVEL,
   IslandPreset,
   ResolvedCountryMap,
+  type SeaDepth,
   VoxelMaterial,
 } from '../game/Types';
 import { composeCountryTerrain } from './CountryComposer';
@@ -26,8 +27,8 @@ export interface IslandGenOptions {
   countryMap?: ResolvedCountryMap;
   /** Adds floating rocks until all dry ground has something to rope to. */
   ropeAnchors?: boolean;
-  /** A sea 15 deep. `waterLevel` and the grid are then the deep board's: see `getBoardPreset`. */
-  deepSea?: boolean;
+  /** Unless normal (or absent), `waterLevel` and the grid are the deeper board's: see `getBoardPreset`. */
+  sea?: SeaDepth;
 }
 
 export interface IslandGenResult {
@@ -134,9 +135,10 @@ export function generateIsland(
   grid: VoxelGrid,
   options: IslandGenOptions,
 ): IslandGenResult {
-  if (options.deepSea) {
-    return withDeepSea(grid, options.waterLevel ?? INITIAL_WATER_LEVEL, (shallow, waterLevel) =>
-      generateIsland(shallow, { ...options, deepSea: false, waterLevel }));
+  const { sea = 'normal', seed } = options;
+  if (sea !== 'normal') {
+    return withDeepSea(grid, options.waterLevel ?? INITIAL_WATER_LEVEL, sea === 'random' ? seed : null, (shallow, waterLevel) =>
+      generateIsland(shallow, { ...options, sea: 'normal', waterLevel }));
   }
   grid.clear();
 

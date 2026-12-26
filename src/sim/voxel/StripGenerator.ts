@@ -1,4 +1,4 @@
-import type { BiomeId, StripStyleChoice, StripStyleId } from '../game/Types';
+import type { BiomeId, SeaDepth, StripStyleChoice, StripStyleId } from '../game/Types';
 import { withDeepSea } from './DeepSea';
 import { pickVoxelMaterial } from './IslandGenerator';
 import { createNoise2D, createRng } from './Prng';
@@ -37,8 +37,8 @@ interface StripOptions {
   waterLevel: number;
   /** Adds floating rocks so that every stretch of walkable ground has something to rope to. */
   ropeAnchors?: boolean;
-  /** A sea 15 deep. `waterLevel` and the grid are then the deep board's: see `getBoardPreset`. */
-  deepSea?: boolean;
+  /** Unless normal (or absent), `waterLevel` and the grid are the deeper board's: see `getBoardPreset`. */
+  sea?: SeaDepth;
 }
 
 /** Lagoon: the columns of open sea in the middle. */
@@ -114,8 +114,10 @@ export function drawStripTerrain(W: number, H: number, opts: StripOptions): { pl
 /** Fills a Side View strip: a land profile over the sea, caves, biome materials, then structures (and rope anchors if asked). */
 export function generateStrip(grid: VoxelGrid, opts: StripOptions): { structures: PlacedStructure[] } {
   if (!grid.strip) throw new Error('generateStrip needs a strip grid');
-  if (opts.deepSea) {
-    return withDeepSea(grid, opts.waterLevel, (shallow, waterLevel) => generateStrip(shallow, { ...opts, deepSea: false, waterLevel }));
+  const { sea = 'normal', seed } = opts;
+  if (sea !== 'normal') {
+    return withDeepSea(grid, opts.waterLevel, sea === 'random' ? seed : null, (shallow, waterLevel) =>
+      generateStrip(shallow, { ...opts, sea: 'normal', waterLevel }));
   }
   const { sizeX: W, sizeY: H, sizeZ: D } = grid;
   const { style, waterLevel: water } = opts;

@@ -27,7 +27,9 @@ import {
 } from './teamIdentityLabels';
 import {
   getBoardPreset,
-  isDeepSea,
+  SEA_LABELS,
+  type SeaDepth,
+  seaOf,
   type BiomeId,
   type CpuDifficulty,
   type FortTemplateId,
@@ -1325,34 +1327,32 @@ export class LobbyOverlay {
     procFields.appendChild(ropeField);
 
     // Sea
-    if (!isForts) {
-      const seaField = document.createElement('div');
-      seaField.className = 'setup-field';
-      const seaLabel = document.createElement('span');
-      seaLabel.className = 'setup-label';
-      seaLabel.textContent = 'Sea';
-      const seaGroup = document.createElement('div');
-      seaGroup.className = 'pill-group';
-      const lagoon = isSide && cfg.stripStyle === 'lagoon'; // always deep
-      for (const deep of [false, true]) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'pill-btn';
-        btn.textContent = deep ? 'Deep' : 'Normal';
-        btn.dataset.deepSea = deep ? 'deep' : 'normal';
-        btn.classList.toggle('active', (cfg.deepSea || lagoon) === deep);
-        btn.disabled = isCustom || lagoon;
-        btn.addEventListener('click', (e) => {
-          blurTarget(e);
-          if (isCustom || lagoon || cfg.deepSea === deep) return;
-          this.callbacks.onUpdateConfig({ deepSea: deep });
-        });
-        seaGroup.appendChild(btn);
-      }
-      seaField.appendChild(seaLabel);
-      seaField.appendChild(seaGroup);
-      procFields.appendChild(seaField);
+    const seaField = document.createElement('div');
+    seaField.className = 'setup-field';
+    const seaLabel = document.createElement('span');
+    seaLabel.className = 'setup-label';
+    seaLabel.textContent = 'Sea';
+    const seaGroup = document.createElement('div');
+    seaGroup.className = 'pill-group';
+    const lagoon = isSide && cfg.stripStyle === 'lagoon'; // always deep
+    for (const sea of Object.keys(SEA_LABELS) as SeaDepth[]) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill-btn';
+      btn.textContent = SEA_LABELS[sea];
+      btn.dataset.sea = sea;
+      btn.classList.toggle('active', (lagoon ? 'deep' : cfg.sea) === sea);
+      btn.disabled = isCustom || lagoon;
+      btn.addEventListener('click', (e) => {
+        blurTarget(e);
+        if (isCustom || lagoon || cfg.sea === sea) return;
+        this.callbacks.onUpdateConfig({ sea });
+      });
+      seaGroup.appendChild(btn);
     }
+    seaField.appendChild(seaLabel);
+    seaField.appendChild(seaGroup);
+    procFields.appendChild(seaField);
 
     // Map Size
     const mapSizeField = document.createElement('div');
@@ -1896,7 +1896,7 @@ export class LobbyOverlay {
           ...(isForts ? ([['Fort Arena', formatFortTemplateLabel(cfg.fortTemplate)]] as Array<[string, string]>) : []),
           ...(isSide ? ([['Strip Style', STRIP_STYLE_LABELS[cfg.stripStyle]]] as Array<[string, string]>) : []),
           ['Rope Anchors', cfg.ropeAnchors ? 'Everywhere' : 'Off'],
-          ...(isForts ? [] : ([['Sea', isDeepSea(cfg) ? 'Deep' : 'Normal']] as Array<[string, string]>)),
+          ['Sea', SEA_LABELS[seaOf(cfg)]],
           ['Map Size', getBoardPreset(cfg.gameMode, cfg.mapSize).label],
           ['Biome', formatBiomeLabel(cfg.biome)],
           ['Island Seed', cfg.seed],

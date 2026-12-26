@@ -5,7 +5,7 @@ const base = {
   gameMode: 'classic' as const,
   stripStyle: 'random' as const,
   ropeAnchors: false,
-  deepSea: false,
+  sea: 'normal' as const,
   fortTemplate: 'twin_citadels',
   preset: 'shattered_archipelago',
   biome: 'temperate',
@@ -16,7 +16,7 @@ const base = {
 describe('lobbyPreviewKey', () => {
   it('keeps the classic format and changes with mode and strip style', () => {
     expect(lobbyPreviewKey(base, 2, 'c')).toBe(
-      'proc:classic|twin_citadels|2|shattered_archipelago|temperate|medium|s1|c',
+      'proc:classic|normal|twin_citadels|2|shattered_archipelago|temperate|medium|s1|c',
     );
     const side = lobbyPreviewKey({ ...base, gameMode: 'side' }, 2, 'c');
     const cave = lobbyPreviewKey({ ...base, gameMode: 'side', stripStyle: 'cavern' }, 2, 'c');
@@ -36,9 +36,9 @@ describe('lobbyPreviewKey rope anchors', () => {
 });
 
 it('the lobby map preview changes with the sea', () => {
-  for (const gameMode of ['classic', 'side'] as const) {
+  for (const gameMode of ['classic', 'side', 'forts'] as const) {
     const cfg = { ...base, gameMode };
-    expect(lobbyPreviewKey({ ...cfg, deepSea: true }, 2, 'c')).not.toBe(lobbyPreviewKey(cfg, 2, 'c'));
+    expect(lobbyPreviewKey({ ...cfg, sea: 'deep' }, 2, 'c')).not.toBe(lobbyPreviewKey(cfg, 2, 'c'));
   }
 });
 

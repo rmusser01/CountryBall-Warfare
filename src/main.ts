@@ -63,7 +63,8 @@ import {
   UNIT_COLLISION_RADIUS,
   VoxelMaterial,
   getBoardPreset,
-  isDeepSea,
+  type SeaDepth,
+  seaOf,
   type GameMode,
   getMapSizePreset,
   STRIP_STYLE_LABELS,
@@ -922,8 +923,8 @@ function bootstrap(): void {
     deathAnims.clear();
   };
 
-  const ensureBoardSize = (mapSize?: MapSizeId, baseWaterLevel?: number, gameMode?: GameMode, deepSea = false) => {
-    const preset = getBoardPreset(gameMode, mapSize, deepSea);
+  const ensureBoardSize = (mapSize?: MapSizeId, baseWaterLevel?: number, gameMode?: GameMode, sea?: SeaDepth) => {
+    const preset = getBoardPreset(gameMode, mapSize, sea);
     const targetWater = baseWaterLevel ?? preset.initialWaterLevel;
     const style = gameMode === 'side' ? 'side' : 'tabletop';
     const cur = diorama.getBoardSize();
@@ -1116,7 +1117,7 @@ function bootstrap(): void {
       teamCount: params.teamCount,
       ...(params.stripStyle ? { stripStyle: params.stripStyle } : {}),
       ropeAnchors: params.ropeAnchors,
-      deepSea: params.deepSea,
+      sea: params.sea,
       ...(params.countryMap
         ? {
             countryMap: {
@@ -1170,8 +1171,8 @@ function bootstrap(): void {
       return;
     }
 
-    const deepSea = isDeepSea(params);
-    const preset = ensureBoardSize(params.mapSize, undefined, params.gameMode, deepSea);
+    const sea = seaOf(params);
+    const preset = ensureBoardSize(params.mapSize, undefined, params.gameMode, sea);
     diorama.mesher.setBiome(params.biome);
     let waterLevel = preset.initialWaterLevel;
     if (params.gameMode === 'side') {
@@ -1183,7 +1184,7 @@ function bootstrap(): void {
         biome: params.biome,
         waterLevel,
         ropeAnchors: params.ropeAnchors,
-        deepSea,
+        sea,
       });
       previewCountryOwnerMask = null;
     } else if (params.gameMode === 'forts') {
@@ -1195,6 +1196,7 @@ function bootstrap(): void {
         params.mapSize,
         teamCount,
         params.ropeAnchors,
+        sea,
       );
       const fortPreviewSystem = new FortSystem(arena.slots, teamCount);
       fortPreviewSystem.initializeKeeps(arena.grid, arena.waterLevel);
@@ -1210,7 +1212,7 @@ function bootstrap(): void {
         waterLevel: preset.initialWaterLevel,
         countryMap: resolvedCountryMap,
         ropeAnchors: params.ropeAnchors,
-        deepSea,
+        sea,
       });
       previewCountryOwnerMask = genRes.countryOwnerMask;
     }
@@ -2261,7 +2263,7 @@ function bootstrap(): void {
         teamCount,
         ...(cfg.gameMode === 'side' ? { stripStyle: cfg.stripStyle } : {}),
         ropeAnchors: cfg.ropeAnchors,
-        deepSea: cfg.deepSea,
+        sea: cfg.sea,
         ...(cfg.countryMap ? { countryMap: cfg.countryMap } : {}),
         ...(resolvedCountryMap ? { resolvedCountryMap } : {}),
       });
@@ -2715,8 +2717,8 @@ function bootstrap(): void {
     preloadTeamClips(safeConfig.teams);
 
     // Board & voxel grid handoff (custom map clone vs Forts arena vs zero-stutter Setup preview reuse)
-    const deepSea = isDeepSea(safeConfig);
-    const preset = ensureBoardSize(safeConfig.mapSize, safeConfig.customWaterLevel, safeConfig.gameMode, deepSea);
+    const sea = seaOf(safeConfig);
+    const preset = ensureBoardSize(safeConfig.mapSize, safeConfig.customWaterLevel, safeConfig.gameMode, sea);
 
     if ((safeConfig.gameMode === 'forts' || safeConfig.gameMode === 'side') && !customGrid) {
       const localEngine = new MatchEngine(safeConfig);
@@ -2734,7 +2736,7 @@ function bootstrap(): void {
         teamCount: safeConfig.teams.length,
         ...(safeConfig.stripStyle ? { stripStyle: safeConfig.stripStyle } : {}),
         ropeAnchors: safeConfig.ropeAnchors,
-        deepSea,
+        sea,
       };
       previewGridDirty = true;
       session = new LocalMatchSession(localEngine);
@@ -2769,7 +2771,7 @@ function bootstrap(): void {
         previewParams.biome === safeConfig.biome &&
         previewParams.mapSize === preset.id &&
         Boolean(previewParams.ropeAnchors) === Boolean(safeConfig.ropeAnchors) &&
-        isDeepSea(previewParams) === deepSea &&
+        seaOf(previewParams) === sea &&
         countryMapKey(previewResolvedCountry) === countryMapKey(targetResolvedCountry);
 
       if (canReusePreview) {
@@ -2786,7 +2788,7 @@ function bootstrap(): void {
           waterLevel: preset.initialWaterLevel,
           countryMap: targetResolvedCountry ?? undefined,
           ropeAnchors: safeConfig.ropeAnchors,
-          deepSea,
+          sea,
         });
         matchOwnerMask = genRes.countryOwnerMask;
         diorama.mesher.syncDirtyChunks(matchGrid);
@@ -2801,7 +2803,7 @@ function bootstrap(): void {
           fortTemplate: safeConfig.fortTemplate ?? 'twin_citadels',
           teamCount: safeConfig.teams.length,
           ropeAnchors: safeConfig.ropeAnchors,
-          deepSea,
+          sea,
           ...(safeConfig.countryMap
             ? {
                 countryMap: {
@@ -2873,7 +2875,7 @@ function bootstrap(): void {
       init.config.customWaterLevel ??
       (init.terrain.kind === 'procedural' ? init.terrain.waterLevel : undefined);
 
-    ensureBoardSize(inferredMapSize, baseWater, init.config.gameMode, isDeepSea(init.config));
+    ensureBoardSize(inferredMapSize, baseWater, init.config.gameMode, seaOf(init.config));
     diorama.mesher.setBiome(init.config.biome);
     remoteView.grid.markAllDirty();
     diorama.mesher.syncDirtyChunks(remoteView.grid);

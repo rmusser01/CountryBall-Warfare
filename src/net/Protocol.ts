@@ -33,6 +33,8 @@ import {
   type FortStateView,
   type FortTemplateId,
   type GameMode,
+  SEA_LABELS,
+  type SeaDepth,
   type StripStyleChoice,
   type GasCloudState,
   type GraveStyle,
@@ -107,7 +109,7 @@ export interface RoomConfigPatch {
   gameMode?: GameMode;
   stripStyle?: StripStyleChoice;
   ropeAnchors?: boolean;
-  deepSea?: boolean;
+  sea?: SeaDepth;
   fortTemplate?: FortTemplateId;
   preset?: IslandPreset;
   countryMap?: CountryMapConfig;
@@ -133,7 +135,7 @@ export interface RoomConfigSummary {
   gameMode: GameMode;
   stripStyle: StripStyleChoice;
   ropeAnchors: boolean;
-  deepSea: boolean;
+  sea: SeaDepth;
   fortTemplate: FortTemplateId;
   preset: IslandPreset;
   countryMap?: CountryMapConfig;
@@ -644,6 +646,10 @@ function isStripStyle(v: unknown): v is StripStyleChoice {
   return typeof v === 'string' && VALID_STRIP_STYLES.has(v);
 }
 
+function isSeaDepth(v: unknown): v is SeaDepth {
+  return typeof v === 'string' && Object.hasOwn(SEA_LABELS, v);
+}
+
 function isFortTemplate(v: unknown): v is FortTemplateId {
   return typeof v === 'string' && VALID_FORT_TEMPLATES.has(v);
 }
@@ -716,9 +722,9 @@ function parseRoomConfigPatch(
     }
     patch.ropeAnchors = obj.ropeAnchors;
   }
-  if (obj.deepSea !== undefined) {
-    if (typeof obj.deepSea !== 'boolean') return { ok: false, error: 'Invalid deepSea' };
-    patch.deepSea = obj.deepSea;
+  if (obj.sea !== undefined) {
+    if (!isSeaDepth(obj.sea)) return { ok: false, error: 'Invalid sea' };
+    patch.sea = obj.sea;
   }
   if (obj.fortTemplate !== undefined) {
     if (!isFortTemplate(obj.fortTemplate)) return { ok: false, error: 'Invalid fortTemplate' };
@@ -1220,7 +1226,7 @@ function validateRoomStatePayload(obj: Record<string, unknown>): obj is Record<s
     !isGameMode(cfg.gameMode) ||
     !isStripStyle(cfg.stripStyle) ||
     typeof cfg.ropeAnchors !== 'boolean' ||
-    typeof cfg.deepSea !== 'boolean' ||
+    !isSeaDepth(cfg.sea) ||
     !isFortTemplate(cfg.fortTemplate) ||
     !isPreset(cfg.preset) ||
     !isBiome(cfg.biome) ||
@@ -1337,7 +1343,7 @@ function validateMatchConfig(raw: unknown): raw is MatchConfig {
   if (raw.gameMode !== undefined && !isGameMode(raw.gameMode)) return false;
   if (raw.stripStyle !== undefined && !isStripStyle(raw.stripStyle)) return false;
   if (raw.ropeAnchors !== undefined && typeof raw.ropeAnchors !== 'boolean') return false;
-  if (raw.deepSea !== undefined && typeof raw.deepSea !== 'boolean') return false;
+  if (raw.sea !== undefined && !isSeaDepth(raw.sea)) return false;
   if (raw.fortTemplate !== undefined && !isFortTemplate(raw.fortTemplate)) return false;
   if (raw.countryMap !== undefined) {
     const res = parseCountryMapConfig(raw.countryMap);

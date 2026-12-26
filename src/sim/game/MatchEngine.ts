@@ -38,7 +38,7 @@ import {
   aimPitchMinFor,
   FIXED_DT,
   getBoardPreset,
-  isDeepSea,
+  seaOf,
   type StripStyleId,
   INITIAL_WATER_LEVEL,
   scaleBallSize,
@@ -535,8 +535,8 @@ export class MatchEngine implements MatchView {
     const effectiveMapSize: MapSizeId | undefined = isFortsMode
       ? (config.mapSize ?? 'medium')
       : config.mapSize;
-    const deepSea = isDeepSea(config);
-    const mapPreset = getBoardPreset(config.gameMode, effectiveMapSize, deepSea);
+    const sea = seaOf(config);
+    const mapPreset = getBoardPreset(config.gameMode, effectiveMapSize, sea);
 
     let fortTeamSpawnAnchors: readonly Vec3[][] | undefined;
     let honorCustomSpawns = true;
@@ -639,6 +639,7 @@ export class MatchEngine implements MatchView {
           mapPreset.id,
           config.teams.length,
           config.ropeAnchors,
+          sea,
         );
         this.grid = arena.grid;
         this.waterLevel =
@@ -673,7 +674,7 @@ export class MatchEngine implements MatchView {
           biome: config.biome,
           waterLevel: this.waterLevel,
           ropeAnchors: config.ropeAnchors,
-          deepSea,
+          sea,
         });
       }
     } else {
@@ -681,7 +682,7 @@ export class MatchEngine implements MatchView {
         config.customWaterLevel !== undefined && Number.isFinite(config.customWaterLevel)
           ? clamp(config.customWaterLevel, CUSTOM_WATER_MIN, CUSTOM_WATER_MAX)
           : existingGrid
-            ? config.mapSize || deepSea
+            ? config.mapSize || sea !== 'normal'
               ? mapPreset.initialWaterLevel
               : INITIAL_WATER_LEVEL
             : mapPreset.initialWaterLevel;
@@ -701,7 +702,7 @@ export class MatchEngine implements MatchView {
           waterLevel: this.waterLevel,
           countryMap: this.resolvedCountryMap ?? undefined,
           ropeAnchors: config.ropeAnchors,
-          deepSea,
+          sea,
         });
         this.countryOwnerMask = genResult.countryOwnerMask;
       }

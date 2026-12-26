@@ -1,11 +1,11 @@
-import type { GameMode, MapSizeId, StripStyleChoice } from '../sim/game/Types';
+import type { GameMode, MapSizeId, SeaDepth, StripStyleChoice } from '../sim/game/Types';
 import { getBoardPreset } from '../sim/game/Types';
 
 interface PreviewKeyCfg {
   gameMode: GameMode;
   stripStyle: StripStyleChoice;
   ropeAnchors: boolean;
-  deepSea: boolean;
+  sea: SeaDepth;
   fortTemplate: string;
   preset: string;
   biome: string;
@@ -13,9 +13,9 @@ interface PreviewKeyCfg {
   seed: string;
 }
 
-/** Cache key for the lobby's procedural preview; style only counts in Side View. */
+/** Cache key for the lobby's procedural preview; strip style only counts in Side View. */
 export function lobbyPreviewKey(cfg: PreviewKeyCfg, teamCount: number, countryKey: string): string {
-  const style = (cfg.gameMode === 'side' ? `${cfg.stripStyle}|` : '') + (cfg.ropeAnchors ? 'ropes|' : '') + (cfg.deepSea ? 'deep|' : '');
+  const style = (cfg.gameMode === 'side' ? `${cfg.stripStyle}|` : '') + (cfg.ropeAnchors ? 'ropes|' : '') + `${cfg.sea}|`;
   return `proc:${cfg.gameMode}|${style}${cfg.fortTemplate}|${teamCount}|${cfg.preset}|${cfg.biome}|${cfg.mapSize}|${cfg.seed}|${countryKey}`;
 }
 

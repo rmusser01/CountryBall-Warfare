@@ -469,7 +469,7 @@ export function createEditorMode(app: App) {
       activeEditor.spawns,
       (pin) => activeEditor.validateSpawnPin(pin),
       null,
-      app.modes.elapsedTime,
+      app.elapsedTime(),
       app.diorama.camera.position,
     );
     app.editorRenderer.syncFortMarkers(
@@ -477,7 +477,7 @@ export function createEditorMode(app: App) {
       activeEditor.fortSlotsVersion,
       activeEditor.getFortValidation(),
       activeEditor.fortBridgeSourceId,
-      app.modes.elapsedTime,
+      app.elapsedTime(),
     );
     app.editorRenderer.setFortHoverPreview(
       null,

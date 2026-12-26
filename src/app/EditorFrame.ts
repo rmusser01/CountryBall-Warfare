@@ -132,7 +132,7 @@ export function drawEditorFrame(app: App, frameDt: number): void {
     sessionRef.spawns,
     (pin) => sessionRef.validateSpawnPin(pin),
     hoveredPin?.id ?? null,
-    app.modes.elapsedTime,
+    app.elapsedTime(),
     app.diorama.camera.position,
   );
   app.editorRenderer.syncFortMarkers(
@@ -140,7 +140,7 @@ export function drawEditorFrame(app: App, frameDt: number): void {
     sessionRef.fortSlotsVersion,
     sessionRef.getFortValidation(),
     sessionRef.fortBridgeSourceId,
-    app.modes.elapsedTime,
+    app.elapsedTime(),
   );
   if (!editorCreativeFly && !sessionRef.mirrorPicking && isFortEditorTool(sessionRef.tool)) {
     const fortPreview = editorHoverHit

@@ -1,7 +1,7 @@
 import type { EditorObject } from '../sim/editor/EditorObject';
 import { READY_MADE } from '../sim/editor/ReadyMadeObjects';
 import { HIDDEN_ON_STRIPS } from '../sim/editor/EditorSession';
-import { editorControlsHint, editorControlsHintShort } from './editorKeys';
+import { editorControlsHint, editorToolHelp, editorViewHelp, toolHasSize, toolUsesMaterial } from './editorKeys';
 import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../sim/editor/CustomMapFormat';
 import type { EditorSession, EditorStarterId, SpawnPinStatus } from '../sim/editor/EditorSession';
 import type { BrushShape, EditorToolId, TunnelMode } from '../sim/editor/VoxelBrush';
@@ -168,12 +168,13 @@ const BIOMES: ReadonlyArray<{ id: BiomeId; label: string }> = [
   { id: 'volcanic', label: 'Volcanic' },
 ];
 
-/** Full list (shown wide) and short list (shown under 900px via CSS); the full one is also the tooltip. */
-function setControlsHint(el: HTMLElement, full: string, short: string): void {
-  if (el.title === full && el.children[1]?.textContent === short) return; // unchanged: keep the spans (hover/tooltip stay stable)
+/** Help for the picked tool, then for the view (hidden under 900px via CSS); every key is in the tooltip. */
+function setControlsHint(el: HTMLElement, full: string, tool: string, view: string): void {
+  // unchanged: keep the spans (hover/tooltip stay stable)
+  if (el.title === full && el.children[0]?.textContent === tool && el.children[1]?.textContent === view) return;
   el.title = full;
   el.textContent = '';
-  for (const [cls, text] of [['hint-full', full], ['hint-short', short]]) {
+  for (const [cls, text] of [['hint-tool', tool], ['hint-view', view]]) {
     const span = document.createElement('span');
     span.className = cls;
     span.textContent = text;
@@ -650,7 +651,7 @@ export class EditorOverlay {
     heightHead.className = 'editor-slider-head';
     const heightLabel = document.createElement('span');
     heightLabel.className = 'editor-section-label';
-    heightLabel.textContent = 'Height';
+    heightLabel.textContent = 'Height [ / ]';
     this.boxHeightReadoutEl = document.createElement('span');
     this.boxHeightReadoutEl.className = 'editor-slider-value';
     heightHead.appendChild(heightLabel);
@@ -1422,7 +1423,6 @@ export class EditorOverlay {
 
     this.controlsHintEl = document.createElement('span');
     this.controlsHintEl.className = 'editor-controls-hint';
-    setControlsHint(this.controlsHintEl, editorControlsHint(false), editorControlsHintShort(false));
 
     bar.appendChild(leftMeta);
     bar.appendChild(this.fortHoverHintEl);
@@ -1514,8 +1514,12 @@ export class EditorOverlay {
       session.tool === 'fort_slot' ||
       session.tool === 'fort_bridge';
 
-    const controlsHint = editorControlsHint(creativeFly, isFortTool, strip);
-    setControlsHint(this.controlsHintEl, controlsHint, editorControlsHintShort(creativeFly, isFortTool, strip));
+    setControlsHint(
+      this.controlsHintEl,
+      editorControlsHint(creativeFly, strip),
+      editorToolHelp(session.tool, creativeFly, strip),
+      editorViewHelp(creativeFly, strip),
+    );
 
     this.undoBtn.disabled = !session.history.canUndo;
     this.undoBtn.textContent = `↶ Undo (${session.history.undoCount})`;
@@ -1534,14 +1538,9 @@ export class EditorOverlay {
 
     const isBox = session.tool === 'box';
     const isObjects = session.tool === 'objects';
-    const usesBrush = session.tool !== 'spawn' && !isFortTool && !isBox && !isObjects;
+    const usesBrush = toolHasSize(session.tool);
     const usesShape = usesBrush && session.tool !== 'tunnel';
-    const usesMaterial =
-      isBox ||
-      session.tool === 'add' ||
-      session.tool === 'paint' ||
-      session.tool === 'raise' ||
-      session.tool === 'flatten';
+    const usesMaterial = toolUsesMaterial(session.tool);
     const usesAutoGrass =
       session.tool === 'add' || session.tool === 'raise' || session.tool === 'flatten';
 

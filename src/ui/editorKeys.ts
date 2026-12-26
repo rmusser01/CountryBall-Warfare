@@ -72,28 +72,82 @@ export function editorKeyAction(code: string): EditorKeyAction | null {
   }
 }
 
-export function editorControlsHint(fly: boolean, isFortTool = false, strip = false): string {
-  if (strip) {
-    return '1 Add · 2 Carve · 4 Paint · 5 Raise · 6 Flatten · 7 Spawn · B Box · O Objects · Q/E Material · [ ] Size · LMB Sculpt · MMB/Shift+Drag Pan · WASD Pan · Wheel Zoom · P Pick · Del Pin · H Home · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
-  }
-  if (fly) {
-    return '1–7 Tools · 8–0 Forts · Q/E Material · [ ] Size · WASD Fly · W×2 Sprint · Space/Shift Up/Down · F Fast · Wheel Forward/Back · LMB Break · RMB Place · MMB/P Pick · X X-ray · Del Pin · H Home · V Orbit · Esc Cursor · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
-  }
-  if (isFortTool) {
-    return 'LMB Place/Toggle · 8 Keep · 9 Slot · 0 Bridge · M Mirror X · Esc Cancel Bridge · RMB Orbit · MMB/Shift+Drag Pan · WASD Pan · Wheel Zoom · H Home · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
-  }
-  return '1–7 Tools · 8–0 Forts · B Box · O Objects · Q/E Material · [ ] Size · LMB Sculpt · RMB Orbit · MMB/Shift+Drag Pan · WASD Pan · Wheel Zoom · P Pick · X X-ray · Del Pin · H Home · V Fly · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
+/** Tools with a brush size. */
+export function toolHasSize(tool: EditorToolId): boolean {
+  return ['add', 'carve', 'tunnel', 'paint', 'raise', 'flatten'].includes(tool);
 }
 
-export function editorControlsHintShort(fly: boolean, isFortTool = false, strip = false): string {
+/** Tools that build with the picked material. */
+export function toolUsesMaterial(tool: EditorToolId): boolean {
+  return ['add', 'paint', 'raise', 'flatten', 'box'].includes(tool);
+}
+
+/**
+ * Fly mode: what a click does. Left always uses the picked tool, as in the orbit view;
+ * right does the opposite of Add and Carve, and nothing for the other tools.
+ */
+export function flyClickTool(tool: EditorToolId, button: 0 | 2): EditorToolId | null {
+  if (button === 0) return tool;
+  return tool === 'add' ? 'carve' : tool === 'carve' ? 'add' : null;
+}
+
+/** Scroll distance for one size step. A wheel notch is often 100, but a slow one on a Mac is about 4. */
+const WHEEL_STEP_PX = 24;
+
+/** Turns wheel events into size steps: up is bigger, at most one step per event. */
+export function createWheelStepper(): (delta: number) => 1 | -1 | 0 {
+  let left = 0;
+  return (delta) => {
+    if (left * delta < 0) left = 0; // turned back
+    left += delta;
+    if (Math.abs(left) < WHEEL_STEP_PX) return 0;
+    const step = left < 0 ? 1 : -1;
+    left = 0;
+    return step;
+  };
+}
+
+/** Every key, for the help line's tooltip. */
+export function editorControlsHint(fly: boolean, strip = false): string {
   if (strip) {
-    return 'B Box · O Objects · LMB Sculpt · Shift+Drag / WASD Pan · Wheel Zoom · Ctrl+Z Undo';
+    return '1 Add · 2 Carve · 4 Paint · 5 Raise · 6 Flatten · 7 Spawn · B Box · O Objects · Q/E Material · [ ] or Shift+Wheel Size · Left click Use tool · Middle/Shift+Drag Pan · WASD Pan · Wheel Zoom · P Pick · Del Pin · H Home · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
   }
   if (fly) {
-    return '1–7 Tools · WASD Fly · Space/Shift Up/Down · LMB Break · RMB Place · V Orbit · Esc Cursor · Ctrl+Z Undo';
+    return '1–7 Tools · 8–0 Forts · Q/E Material · [ ] or Wheel Size · WASD Fly · W×2 Sprint · Space/Shift Up/Down · F Fast · Left click Use tool · Right click Opposite of Add or Carve · Middle/P Pick · X X-ray · Del Pin · H Home · V Orbit · Esc Cursor · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
   }
-  if (isFortTool) {
-    return 'LMB Place · 8 Keep · 9 Slot · 0 Bridge · M Mirror · RMB Orbit · Ctrl+Z Undo';
-  }
-  return '1–7 Tools · B Box · O Objects · LMB Sculpt · RMB Orbit · WASD Pan · Wheel Zoom · V Fly · Ctrl+Z Undo';
+  return '1–7 Tools · 8–0 Forts · B Box · O Objects · Q/E Material · [ ] or Shift+Wheel Size or Box height · Left click Use tool · Right drag Orbit · Middle/Shift+Drag Pan · WASD Pan · Wheel Zoom · P Pick · X X-ray · Del Pin · H Home · V Fly · M Mirror Forts · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
+}
+
+const TOOL_HELP: Record<EditorToolId, string> = {
+  add: 'Left: add',
+  carve: 'Left: dig',
+  tunnel: 'Left: bore a tunnel',
+  paint: 'Left: paint',
+  raise: 'Hold left: raise',
+  flatten: 'Left drag: level to where you start',
+  spawn: 'Left: place or remove a pin',
+  box: 'Left drag: build a box',
+  objects: 'Left: stamp · R: turn · T: flip',
+  fort_keep: 'Left: place or remove a Keep · M: mirror',
+  fort_slot: 'Left: place or remove a Slot · M: mirror',
+  fort_bridge: 'Left: click two ends to link or unlink · M: mirror · Esc: cancel',
+};
+
+/** What the picked tool does with the mouse and keys right now. */
+export function editorToolHelp(tool: EditorToolId, fly: boolean, strip = false): string {
+  const parts = [TOOL_HELP[tool]];
+  const opposite = fly ? flyClickTool(tool, 2) : null;
+  if (opposite) parts.push(opposite === 'carve' ? 'Right: dig' : 'Right: add');
+  const wheel = fly ? 'Wheel' : 'Shift+Wheel';
+  if (toolHasSize(tool)) parts.push(`${wheel}: size`);
+  if (tool === 'box' && !strip) parts.push(`${wheel}: height`);
+  if (toolUsesMaterial(tool) || opposite === 'add') parts.push('Q/E: material');
+  return parts.join(' · ');
+}
+
+/** How to move the view. */
+export function editorViewHelp(fly: boolean, strip = false): string {
+  if (fly) return 'WASD: fly · Space/Shift: up/down · F: fast · V: orbit view · Esc: cursor';
+  if (strip) return 'WASD: move · Wheel: zoom · H: whole map';
+  return 'Right drag: turn · WASD: move · Wheel: zoom · H: whole map · V: fly';
 }

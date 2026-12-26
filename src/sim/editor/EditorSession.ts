@@ -434,7 +434,9 @@ export class EditorSession {
     const inside = (v: number, last: number): boolean => v >= 1 && v <= last;
     if (!inside(c.x, this.grid.sizeX - 2) || !inside(c.y, this.grid.sizeY - 3)) return null;
     if (this.grid.strip) return { min: { ...c, z: 0 }, max: { ...c, z: this.grid.sizeZ - 1 } };
-    return inside(c.z, this.grid.sizeZ - 2) ? { min: c, max: c } : null;
+    if (!inside(c.z, this.grid.sizeZ - 2)) return null;
+    if (this.capture) return { min: c, max: c };
+    return { min: c, max: { ...c, y: Math.min(this.grid.sizeY - 3, c.y + this.boxHeight - 1) } };
   }
 
   /** The empty block next to the clicked face. */

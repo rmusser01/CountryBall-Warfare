@@ -280,10 +280,11 @@ describe('box tool', () => {
     expect(cellsOf(s, VoxelMaterial.BRICK).count).toBe(126 * 126 * 40);
   });
 
-  it('previews the block it would start at, and none outside the editable area', () => {
+  it('previews the column it would start with, and none outside the editable area', () => {
     const s = boxSession();
     const at = (x: number, z: number, normal = UP) => s.boxHover({ point: { x, y: 2, z }, normal });
-    expect(at(20.5, 30.5)).toEqual({ min: { x: 20, y: 2, z: 30 }, max: { x: 20, y: 2, z: 30 } });
+    s.boxHeight = 8;
+    expect(at(20.5, 30.5)).toEqual({ min: { x: 20, y: 2, z: 30 }, max: { x: 20, y: 9, z: 30 } });
     expect(at(0.5, 30.5)).toBeNull(); // the map's outer column
     expect(at(128, 30.5, { x: 1, y: 0, z: 0 })).toBeNull(); // past the far edge
     expect(s.boxDragging).toBe(false);

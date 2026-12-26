@@ -216,7 +216,7 @@ export interface OrbitView {
  * 4. Automatic Action Follow-Cam during RESOLVING / CRATE_DROP with explosion hold & trauma shake
  * 5. Side View ('side', via setSideBoard): square in front of a strip, the only mode while the strip is the board
  *
- * Free look (main.ts locks the pointer) turns any 3D view with the bare mouse and never touches the aim.
+ * Free look (PlayerControls locks the pointer) turns any 3D view with the bare mouse and never touches the aim.
  */
 export class HybridCamera {
   mode: CameraMode = 'tabletop';
@@ -296,7 +296,7 @@ export class HybridCamera {
 
   private orbitLift = 0;
   private sightLift = 0;
-  /** True when no orbit pitch can see the visible active ball (a deep roofless shaft): main.ts then enables the roof cutaway. */
+  /** True when no orbit pitch can see the visible active ball (a deep roofless shaft): MatchScene then enables the roof cutaway. */
   sightBlocked = false;
 
   private readonly tmpLookDir = new THREE.Vector3();

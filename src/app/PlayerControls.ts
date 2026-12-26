@@ -1,5 +1,5 @@
 // The local player's controls: the held keys, the input waiting for the next step, what they mean
-// for the camera and the ball, and pointer lock. The listeners call in; nobody else writes this state.
+// for the camera and the ball, and pointer lock. The listeners call in; others change this state only through the functions below.
 import type { ActiveMatchSession } from '../net/MatchSession';
 import { clamp } from '../sim/core/math';
 import { CHARGE_DURATION } from '../sim/game/MatchEngine';
@@ -885,7 +885,6 @@ export function createPlayerControls(app: App) {
     setFreeLook,
     canFreeLook,
     skipOwnTurn,
-    isHumanTurn,
     isHumanActing,
     isHumanControlling,
     isTargetNeeded,
@@ -898,7 +897,6 @@ export function createPlayerControls(app: App) {
     lookDelta,
     lockedTargetId,
     holdKey,
-    holdFireUntilRelease,
     dropAimDelta,
     dropOnlineHold,
     resumePointing,

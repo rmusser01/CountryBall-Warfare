@@ -1,4 +1,5 @@
 // What a match looks like: the balls, deaths and graves, and what each frame and sim event draws.
+// It also resets what a new turn resets.
 import * as THREE from 'three';
 import { CountryballMesh } from '../render/CountryballMesh';
 import { FIREWORK_DELAYS, ropeRingHold } from '../render/EffectsRenderer';

@@ -2390,7 +2390,7 @@ export class LobbyOverlay {
             if (slot.nations.length >= cap) return;
             // ponytail: add_library_country (like load_library_team) resolves on the server asynchronously and isn't in
             // pendingRoster, so a quick pick right after it can drop the added country; route it through pendingRoster
-            // once the server applies it synchronously. Any server error also drops pendingRoster (main.ts), falling back
+            // once the server applies it synchronously. Any server error also drops pendingRoster (OnlineLobby), falling back
             // to the server's roster.
             this.callbacks.onAddLibraryCountry?.(entry.id);
           });

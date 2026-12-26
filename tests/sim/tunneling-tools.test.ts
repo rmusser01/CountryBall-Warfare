@@ -243,7 +243,7 @@ describe('Tunneling & Mobility Tools', () => {
 
       const steps = 10;
       for (let i = 0; i < steps; i++) {
-        // Mirror main.ts camera-relative lateral input: right = (-cos(yaw), sin(yaw))
+        // Mirror PlayerControls.buildInput camera-relative lateral input: right = (-cos(yaw), sin(yaw))
         const moveX = -Math.cos(active.aimYaw) * rightInput;
         const moveZ = Math.sin(active.aimYaw) * rightInput;
         engine.step({ ...IDLE, moveX, moveZ }, FIXED_DT);

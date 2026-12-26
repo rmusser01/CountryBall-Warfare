@@ -41,7 +41,7 @@ async function until(what, probe, timeout = 20000) {
   for (;;) {
     const value = await probe();
     if (value) return value;
-    if (Date.now() > end) throw new Error(`timed out after ${timeout / 1000} s waiting for: ${what}`);
+    if (Date.now() > end) throw new Error(`timed out after ${Math.round(timeout / 1000)} s waiting for: ${what}`);
     await new Promise((r) => setTimeout(r, 50));
   }
 }
@@ -247,25 +247,38 @@ async function online(browser) {
   await guest.click('[data-testid="lobby-join-btn"]');
   await guest.click('[data-testid="lobby-ready-btn"]');
   await host.click('[data-testid="lobby-start-btn"]'); // waits until the button is enabled
-  const inMatch = async (page) => (await text(page, '.hud-net-pill')).startsWith(`ROOM ${code}`);
+  // as a player: the pill of someone who came back as a spectator ends in "Watching"
+  const inMatch = async (page) => {
+    const pill = await text(page, '.hud-net-pill');
+    return pill.startsWith(`ROOM ${code}`) && !pill.endsWith('· Watching');
+  };
   await until('both players in the match', async () => (await inMatch(host)) && (await inMatch(guest)));
   await until('a turn to be under way', async () => (await clock(guest)) < 45);
   const before = await board(guest);
   const teams = await guest.locator('.tp-panel').textContent();
 
-  await guest.reload();
+  const reloaded = Date.now(); // the 10 s cover the reload itself
+  await guest.reload({ timeout: 10000 });
   await until(
-    `the reloaded page to be back in room ${code}`,
+    `the reloaded page to be back in room ${code} as a player, 10 s after the reload`,
     async () => (await inMatch(guest)) && (await board(guest)).balls.length === before.balls.length && (await clock(guest)) > 0,
-    10000,
+    10000 - (Date.now() - reloaded),
   );
   assert.equal(await guest.locator('.tp-panel').textContent(), teams, 'the reloaded page shows different teams');
   await gameSeconds(guest, 2);
 }
 
 const started = Date.now();
-const browser = await chromium.launch({ executablePath: CHROME_PATH, args: ['--use-angle=metal', '--enable-gpu'] });
 const scenarios = [match, editor, side, online];
+const unfinished = new Set(scenarios.map((run) => run.name));
+// A page stuck in a loop never answers page.evaluate, which has no time limit of its own.
+// Playwright kills its Chrome when the process exits.
+const LIMIT_S = 180;
+setTimeout(() => {
+  console.error(`FAIL: not finished after ${LIMIT_S} s: ${[...unfinished].join(', ') || 'closing the browser'}`);
+  process.exit(1);
+}, LIMIT_S * 1000).unref();
+const browser = await chromium.launch({ executablePath: CHROME_PATH, args: ['--use-angle=metal', '--enable-gpu'] });
 const failed = [];
 await Promise.all(
   scenarios.map(async (run) => {
@@ -276,6 +289,7 @@ await Promise.all(
       failed.push(run.name);
       console.error(`FAIL ${run.name}: ${e.message}`);
     }
+    unfinished.delete(run.name);
   }),
 );
 await browser.close();

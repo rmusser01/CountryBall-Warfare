@@ -321,7 +321,7 @@ Every moved function takes `m: EngineCore` first and keeps its name and other pa
 
 - `Blasts.ts`: `triggerExplosion triggerChainReactions collectChainReactions revealExplosionToTeams applyDirectDamage recordDamageOutcome settleDamage processFortDamageResult eliminateTeamUnitsFromKeepCollapse reconcileFortTerrain getProtectedKeepVoxelPredicate`
 - `Movement.ts`: `stepAllUnits stepLeaping applyUnitLookAndHeading keysTurnAim drownUnit raiseWaterLevel`
-- `Items.ts`: `stepMines stepCrates checkCratePickups spawnParachuteCrate`, with `CRATE_WEAPON_POOL*` (re-exported from `MatchEngine`)
+- `Items.ts`: `stepMines stepCrates stepCrateDrop checkCratePickups spawnParachuteCrate crateWeaponPool`, with `CRATE_WEAPON_POOL*` (re-exported from `MatchEngine`)
 
 - [ ] **Step 1: `EngineCore` and `Blasts`.** The callback objects on the class call the functions. `npx vitest run tests/golden`, full check, commit `refactor(engine): blasts`
 - [ ] **Step 2: `Movement`,** same checks, commit `refactor(engine): movement`
@@ -349,7 +349,7 @@ Constants used by one module move with it. `MUZZLE_OFFSET`, `AIM_ORIGIN_HEIGHT`,
 **Produces:**
 - `DigTools.ts`: `stepBlowtorch stepDrill`
 - `MoveTools.ts`: `stepParachute deployParachute stepJetpack stepPogo bouncePogo stomp ballUnder fireRope stepRopeTool endRope stepCritterControl`
-- `WeaponInput.ts`: `handleActingWeaponInput(m, active, input, dt)`, `stepActiveTool(m, input, dt)`, and one repeated block pulled out: `noteShot(m, active, weaponId, { counted }: { counted: boolean })`, which pushes `WEAPON_FIRED` and, when counted, adds to `stats.shotsFired`. Jetpack and pogo pass `counted: false`; they do not count today.
+- `WeaponInput.ts`: `handleActingWeaponInput(m, active, input, dt)`, `stepActiveTool(m, active, input, dt)`, `putOnShoes`, and one repeated block pulled out: `noteShot(m, active, weaponId, { counted }: { counted: boolean })`, which pushes `WEAPON_FIRED` and, when counted, adds to `stats.shotsFired`. Jetpack and pogo pass `counted: false`; they do not count today.
 
 - [ ] One commit per file, same checks: `refactor(engine): <dig tools|movement tools|weapon input>`
 
@@ -357,9 +357,9 @@ Constants used by one module move with it. `MUZZLE_OFFSET`, `AIM_ORIGIN_HEIGHT`,
 
 **Files:** Create `engine/Spawning.ts`. Modify `MatchEngine.ts`.
 
-**Produces:** `spawnInitialUnits validateCustomSpawnPin isInsideKeepSpawnExclusion fallbackSpawnPoint layOutRange restockPractice`
+**Produces:** `spawnInitialUnits validateCustomSpawnPin isInsideKeepSpawnExclusion fallbackSpawnPoint layOutRange restockPractice putBack returnBeatenBalls`
 
-- [ ] **Step 1: Move.** Constructor order stays: spawning draws random numbers before the first wind roll. What is left in `MatchEngine` is state, the phase machine, unit and weapon choice, Forts actions, sudden death and the winner.
+- [ ] **Step 1: Move.** Constructor order stays: spawning draws random numbers before the first wind roll. What is left in `MatchEngine` (about 1,900 lines) is state, the callback objects, the phase machine, falling sand (`stepSand`), eyes, gun game scoring, unit and weapon choice, Forts actions, sudden death and the winner.
 - [ ] **Step 2:** `npx vitest run tests/golden`, full check, commit `refactor(engine): spawning`. **Open PR D.**
 
 ### Task 14: Planner: shared parts

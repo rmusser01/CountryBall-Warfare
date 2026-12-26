@@ -1,0 +1,133 @@
+# More layouts for 2D maps, and new 3D maps
+
+Date: 2026-12-25. Branch `feat/map-layouts`, on top of `feat/map-styles` (PR #90).
+
+## Why
+
+The owner wants more variety and better quality in generated maps. Six seeds of each random 2D style and each 3D
+kind, drawn side by side, showed:
+
+- 2D maps of one style look alike. Construction site and Cavern are one long slab, the Grotto always has the same
+  three levels, and Twin forts mostly differ in height and colour.
+- The outlines of the five 3D kinds vary well, but there are only five, and a match uses Shattered archipelago
+  unless somebody changes it. There is no Random for 3D.
+
+## Decided by the owner
+
+- Several layouts for each 2D style. No new 2D styles.
+- 3D gets new layouts and maps as well.
+- Landmarks (trees, ruins, wrecks and so on, in 2D and 3D) come after this, with a design of their own.
+
+## Order
+
+Two pull requests, each useful alone: **1.** 2D layouts and the map check. **2.** The new 3D maps and Random.
+
+## Part 1: 2D layouts
+
+The seed picks the layout, evenly. The first layout of each style is today's map. There is no layout picker: a
+player who likes a map keeps its seed.
+
+| Style | Today's | New |
+|---|---|---|
+| Spire field | Rolling field | **Great peak**: one mountain in the middle, low shores. **Valley**: high at both ends, a low middle under a natural rock bridge |
+| Construction site | Flat yard | **Pit**: a deep dig with stepped sides and girders across it. **Tower**: a half-built block of concrete floors on columns. **Split yard**: two yards at different heights, a gap to the sea, a crane bridge over it |
+| Cavern | One long tunnel | **Chambers**: round caves on two levels, joined by tunnels. **Sinkhole**: the roof has fallen in at the middle, with a tunnel to each side |
+| Sea stacks | A row of stacks | **Bridged**: neighbouring stacks joined high up by rock bridges. **Lone giant**: one huge stack among small ones |
+| Split islands | Islands in a row | **Mainland**: one big island between two islets. **Arches**: islands joined by rock arches over the water |
+| Grotto | Broken deck | **Shafts**: tall chambers side by side, with openings at different heights. **Great hall**: one high hall with terraces up both walls. **Flooded**: mostly water, with rock islands and wall ledges |
+| Twin forts | Stacked storeys | **Keeps**: a tall narrow tower behind a courtyard and a curtain wall. **Bunkers**: low rooms dug into a hill, with earth on top |
+| Lagoon | One open bay | **Two bays**: an island in the middle. **Reef**: rock pillars that end just under the surface |
+
+```
+Valley                           Pit                              Tower
+ ##_                    _##       ______            ______              =======
+ ####\    _______     /####       ######|_        _|######              |  |  |
+ ######\_/       \___/#####       ########|_====_|########        ___  =======  ____
+ ##########      ##########       ##########|__|##########       ####  |  |  |  ####
+~~########################~~     ~~######################~~     ~~##################~~
+
+Sinkhole                         Bridged                          Arches
+  ________        ________        ____        ____                       ____
+ /########\      /########\       \##/========\##/  ___           ___ __/    \__ ___
+ #####             ######         |#|          |#|  \#/          /###\          /###\
+ ##      ________      ###       _|#|__________|#|__|#|_        /#####\        /#####\
+~~########################~~     ~~####################~~      ~~#######~~~~~~~~#######~~
+
+Shafts                           Great hall                       Keeps (left half)
+ ##########################      ##########################             _#_#_
+ ###   ####   ####     ####      ##                      ##             |   |
+ ##     ##     ##       ###      ##==                  ==##      _#     |===|
+ ##     __     ##   __  ###      ##=====            =====##      |#_____|   |
+ ##__####__________####__##      ##__________~~__________##     ~~###########~~~
+```
+
+Rules for every layout:
+
+- Works in every size, biome and sea depth, with 24 good starting spots.
+- Low ground always has a way up: walk, jump or rope. Steps on the main ground are at most 2 blocks.
+- Every Grotto layout keeps the unbreakable shell, so all of them are inside maps. No other style is roofed.
+- Twin forts stay mirrored. A ball can walk from the lowest room to the roof.
+- Every layout still has its style's own structures, apart from Grotto and Twin forts, which have none.
+
+### The map check
+
+A 2D map is drawn, checked, and drawn again if it fails, up to 6 times with the same layout. The best one is kept,
+so a match always gets a map. It fails when:
+
+- it has fewer than 24 good starting spots;
+- a starting spot is on a piece of walkable ground less than 10 columns wide; or
+- more than a fifth of its width is one level stretch (tops within 3 blocks of each other) with nothing standing on
+  it. The Lagoon's sea does not count.
+
+The redraws use fixed variations of the seed, so every player online gets the same map. Making a map must stay
+under 100 ms on the large size.
+
+### What stays the same
+
+- The practice range keeps today's layouts and skips the check, so saved ranges stay the same ground.
+- Saved maps hold their own blocks and do not change.
+- An old seed can give a different 2D map. Two recorded matches (`side`, `side-plain`) play on Spire field and are
+  recorded again on purpose; no other recording may change. The session splitting the big files is told first.
+
+## Part 2: new 3D maps
+
+Four new kinds, each with three layouts picked by the seed, in setup, online lobbies and the editor:
+
+| Kind | Layouts |
+|---|---|
+| **Volcano** | **Crater lake**: a cone with water inside the rim. **Breached**: one side has fallen open to the sea. **Twin craters**: two cones with a saddle between |
+| **Sky islands** | Floating islands over low ground. **Ring**: round an open middle. **Staircase**: climbing from low to high. **Mothership**: one big island with small ones round it |
+| **Hollow mountain** | Caves big enough to fight in. **Tunnel**: one wide way through. **Crossing**: two tunnels meeting in a hall. **Open top**: a hall with a hole in its roof |
+| **Lakeland** | One broad land cut by water. **Delta**: rivers fanning out to the sea. **Ring lake**: a lake round a central hill. **Chain**: lakes joined by fords and rock bridges |
+
+- **Random** joins the 3D map list and picks among all nine kinds, not country maps. The default stays Shattered
+  archipelago.
+- Each works in every size, biome and sea depth, with the same count of good starting spots as today's kinds.
+- Sky islands: there is always dry land below, so a fall is not always a drowning. Neighbouring islands are close
+  enough to rope across (30 blocks).
+- Hollow mountain: tunnels are at least 14 wide and 10 high, for the camera. Balls start outside or in the halls.
+- The map check runs on the new kinds: enough starting spots, and none on a piece of ground under 40 columns.
+- The five kinds of today do not change, seed for seed. Their outlines already vary, and the recorded matches and
+  shared seeds depend on them.
+
+## Left to the builder
+
+Exact sizes and noise inside each layout, how a layout is drawn, and the scoring that picks the best of 6 draws.
+
+## Non-goals
+
+New 2D styles; a layout picker; landmarks; new structures; changes to the five 3D kinds, country maps or forts maps;
+better computer players.
+
+## Risks
+
+- Computer players may be weak in caves and on sky islands. Whole computer matches are played on every layout; a
+  layout where they mostly drown or never hit is changed or dropped, and the owner is told.
+- The 3D camera inside Hollow mountain. It is looked at in the game before the rest of that kind is built.
+
+## Approaches
+
+- **Several layouts inside each style, picked by the seed (chosen).** The names stay few and each match differs.
+- More styles with one layout each. A longer list, and each name soon feels repetitive.
+- More noise in today's layouts. Little work, but the outline stays the same, and that is what looks alike.
+- For 3D: new layouts for the five kinds. This changes old seeds and recordings, for kinds that already vary.

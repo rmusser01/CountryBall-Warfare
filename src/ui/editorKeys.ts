@@ -29,7 +29,7 @@ export type EditorKeyAction =
   | { kind: 'toggleFly' }
   | { kind: 'fastFly' };
 
-/** One layout for both camera modes (mode-only keys like WASD/Space are handled elsewhere). */
+/** One layout for both camera modes (the flying keys are in `flyInput`). */
 export function editorKeyAction(code: string): EditorKeyAction | null {
   const m = /^Digit([0-9])$/.exec(code);
   if (m) {
@@ -58,7 +58,7 @@ export function editorKeyAction(code: string): EditorKeyAction | null {
       return { kind: 'flipObject' };
     case 'KeyP':
       return { kind: 'pick' };
-    case 'KeyX':
+    case 'KeyU':
       return { kind: 'xray' };
     case 'KeyL':
       return { kind: 'centreLine' };
@@ -78,6 +78,17 @@ export function editorKeyAction(code: string): EditorKeyAction | null {
     default:
       return null;
   }
+}
+
+/** Fly mode: WASD flies, Z goes up and X down. Space and Shift do the same as Z and X. */
+export function flyInput(held: ReadonlySet<string>): { forward: number; right: number; up: number } {
+  const axis = (plus: string[], minus: string[]): number =>
+    Number(plus.some((k) => held.has(k))) - Number(minus.some((k) => held.has(k)));
+  return {
+    forward: axis(['KeyW'], ['KeyS']),
+    right: axis(['KeyD'], ['KeyA']),
+    up: axis(['KeyZ', 'Space'], ['KeyX', 'ShiftLeft', 'ShiftRight']),
+  };
 }
 
 /** Key 5: Raise first, then on to Lower, Smooth and round again. */
@@ -128,9 +139,9 @@ export function editorControlsHint(fly: boolean, strip = false): string {
     return '1 Add · 2 Carve · 4 Paint · 5 Raise, Lower, Smooth · 6 Flatten · 7 Spawn · B Box · O Objects · G Move · Q/E Material · [ ] or Shift+Wheel Size · Left click Use tool · Middle/Shift+Drag Pan · WASD Pan · Wheel Zoom · P Pick · L Centre line · Del Pin · H Home · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
   }
   if (fly) {
-    return '1–7 Tools (5 again: Lower, Smooth) · 8–0 Forts · B Box · Q/E Material · [ ] or Wheel Size or Box height · WASD Fly · W×2 Sprint · Space/Shift Up/Down · F Fast · Left click Use tool · Right click Opposite of Add, Carve, Raise or Lower · Middle/P Pick · X X-ray · L Centre line · Del Pin · H Home · V Orbit · Esc Cursor · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
+    return '1–7 Tools (5 again: Lower, Smooth) · 8–0 Forts · B Box · Q/E Material · [ ] or Wheel Size or Box height · WASD Fly · W×2 Sprint · Z/X (or Space/Shift) Up/Down · F Fast · Left click Use tool · Right click Opposite of Add, Carve, Raise or Lower · Middle/P Pick · U X-ray · L Centre line · Del Pin · H Home · V Orbit · Esc Cursor · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
   }
-  return '1–7 Tools (5 again: Lower, Smooth) · 8–0 Forts · B Box · O Objects · G Move · Q/E Material · [ ] or Shift+Wheel Size or Box height · Left click Use tool · Right drag Orbit · Middle/Shift+Drag Pan · WASD Pan · Wheel Zoom · P Pick · X X-ray · L Centre line · C Square up · Del Pin · H Home · V Fly · M Mirror Forts · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
+  return '1–7 Tools (5 again: Lower, Smooth) · 8–0 Forts · B Box · O Objects · G Move · Q/E Material · [ ] or Shift+Wheel Size or Box height · Left click Use tool · Right drag Orbit · Middle/Shift+Drag Pan · WASD Pan · Wheel Zoom · P Pick · U X-ray · L Centre line · C Square up · Del Pin · H Home · V Fly · M Mirror Forts · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
 }
 
 const TOOL_HELP: Record<EditorToolId, string> = {
@@ -166,7 +177,7 @@ export function editorToolHelp(tool: EditorToolId, fly: boolean, strip = false, 
 
 /** How to move the view. */
 export function editorViewHelp(fly: boolean, strip = false): string {
-  if (fly) return 'WASD: fly · Space/Shift: up/down · F: fast · V: orbit view · Esc: cursor';
+  if (fly) return 'WASD: fly · Z/X: up/down · F: fast · V: orbit view · Esc: cursor';
   if (strip) return 'WASD: move · Wheel: zoom · H: whole map';
   return 'Right drag: turn · C: square up · WASD: move · Wheel: zoom · H: whole map · V: fly';
 }

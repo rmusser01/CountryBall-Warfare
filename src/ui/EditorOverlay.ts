@@ -981,14 +981,14 @@ export class EditorOverlay {
     centreLineSection.appendChild(this.centreLineBtn);
     rail.appendChild(centreLineSection);
 
-    // X-Ray [X] toggle (always visible in tool rail)
+    // X-Ray [U] toggle (always visible in tool rail)
     const xraySection = document.createElement('div');
     xraySection.className = 'editor-rail-section editor-xray-section';
     this.xrayBtn = document.createElement('button');
     this.xrayBtn.type = 'button';
     this.xrayBtn.className = 'pill-btn editor-toggle-btn editor-xray-btn';
-    this.xrayBtn.textContent = 'X-Ray [X]: OFF';
-    this.xrayBtn.title = 'Toggle translucent surface X-Ray to inspect tunnels and caves (Hotkey X)';
+    this.xrayBtn.textContent = 'X-Ray [U]: OFF';
+    this.xrayBtn.title = 'Toggle translucent surface X-Ray to inspect tunnels and caves (Hotkey U)';
     bindButtonClick(this.xrayBtn, () => this.callbacks.onToggleXray());
     xraySection.appendChild(this.xrayBtn);
     this.xraySectionEl = xraySection;
@@ -1712,7 +1712,7 @@ export class EditorOverlay {
     }
 
     this.xrayBtn.classList.toggle('active', xrayEnabled);
-    this.xrayBtn.textContent = xrayEnabled ? 'X-Ray [X]: ON' : 'X-Ray [X]: OFF';
+    this.xrayBtn.textContent = xrayEnabled ? 'X-Ray [U]: ON' : 'X-Ray [U]: OFF';
 
     // Right map panel: Map Size, Biome, Water Level, Spawn Pins
     for (const [id, btn] of this.mapSizeButtons) {

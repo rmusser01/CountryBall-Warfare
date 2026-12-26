@@ -181,9 +181,9 @@ describe('resolveStripStyle', () => {
     }
   });
 
-  it('covers all three styles over 60 seeds', () => {
+  it('covers every style but the Lagoon over 60 seeds', () => {
     const seen = new Set(Array.from({ length: 60 }, (_, i) => resolveStripStyle('random', `style-${i}`)));
-    expect([...seen].sort()).toEqual([...STYLES].sort());
+    expect([...seen].sort()).toEqual([...STYLES, 'stacks', 'islands', 'grotto', 'twin_forts'].sort());
   });
 
   it('labels the styles', () => {
@@ -192,6 +192,10 @@ describe('resolveStripStyle', () => {
       spires: 'Spire field',
       construction: 'Construction site',
       cavern: 'Cavern',
+      stacks: 'Sea stacks',
+      islands: 'Split islands',
+      grotto: 'Grotto',
+      twin_forts: 'Twin forts',
       lagoon: 'Lagoon',
     });
   });

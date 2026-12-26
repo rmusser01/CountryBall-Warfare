@@ -2200,7 +2200,7 @@ describe('Side View config', () => {
 
   it('accepts gameMode side and every strip style, rejects an unknown one', () => {
     expect(patch({ gameMode: 'side' }).ok).toBe(true);
-    for (const stripStyle of ['random', 'spires', 'construction', 'cavern']) {
+    for (const stripStyle of ['random', 'spires', 'construction', 'cavern', 'stacks', 'islands', 'grotto', 'twin_forts']) {
       const res = patch({ gameMode: 'side', stripStyle });
       expect(res.ok && res.msg.type === 'update_room_config' && res.msg.stripStyle).toBe(stripStyle);
     }

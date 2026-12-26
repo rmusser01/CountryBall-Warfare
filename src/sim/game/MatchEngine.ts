@@ -78,7 +78,7 @@ import {
   type WeaponId,
   fullHp,
 } from './Types';
-import { createFortsTeamAmmo, createInitialTeamAmmo, GUNS, SUPER_WEAPONS, TORPEDO_SPEED, WEAPON_ORDER, RETREAT_TIMING, ROPE_LATCHES, ROPE_REST_SECONDS, SKIPPING_WEAPONS, UNDERWATER_WEAPONS, WEAPONS } from './Weapons';
+import { createFortsTeamAmmo, createInitialTeamAmmo, GUNS, SKY_WEAPONS, SUPER_WEAPONS, TORPEDO_SPEED, WEAPON_ORDER, RETREAT_TIMING, ROPE_LATCHES, ROPE_REST_SECONDS, SKIPPING_WEAPONS, UNDERWATER_WEAPONS, WEAPONS } from './Weapons';
 
 const TURN_INTRO_DURATION = 1.2;
 const TURN_END_DURATION = 1.2;
@@ -516,6 +516,8 @@ export class MatchEngine implements MatchView {
   private resolveIdleTimer = 0;
   /** Whether the map started with ice on it: ice shoes are only given out where they do something. */
   private hasIce = false;
+  /** An inside map: see `SKY_WEAPONS`. */
+  private roofed = false;
 
   constructor(
     config: MatchConfig,
@@ -725,9 +727,11 @@ export class MatchEngine implements MatchView {
       for (const t of this.teams) Object.assign(t, { gunStep: 0, ammo: gunAmmo(0, t.ammo) });
     }
     this.hasIce = this.grid.rawData().includes(VoxelMaterial.ICE);
+    this.roofed = this.grid.roofed;
     for (const t of this.teams) {
       if (!this.hasIce) t.ammo.ice_shoes = 0;
       for (const [id, n] of ammoRules) t.ammo[id] = n === UNLIMITED ? Infinity : n;
+      if (this.roofed) for (const id of SKY_WEAPONS) t.ammo[id] = 0;
     }
 
     if (!config.fogOfWar) {
@@ -1415,7 +1419,11 @@ export class MatchEngine implements MatchView {
   /** What a weapon crate can hold in this match. */
   private crateWeaponPool(): WeaponId[] {
     const pool = this.config.fogOfWar ? CRATE_WEAPON_POOL : CRATE_WEAPON_POOL_NO_FOG;
-    return pool.filter((w) => w !== 'ice_shoes' || this.hasIce);
+    return this.usable(pool.filter((w) => w !== 'ice_shoes' || this.hasIce));
+  }
+
+  private usable(weapons: readonly WeaponId[]): WeaponId[] {
+    return weapons.filter((w) => !this.roofed || !SKY_WEAPONS.has(w));
   }
 
   private isActiveUnderWater(): boolean {
@@ -4880,15 +4888,22 @@ export class MatchEngine implements MatchView {
       }
     }
     const sp = spots[0];
+    let dropY = sp.y + CRATE_DROP_HEIGHT;
+    if (this.roofed) {
+      // lowered from the roof, however near it is
+      dropY = sp.y + CRATE_RADIUS;
+      while (dropY < sp.y + CRATE_DROP_HEIGHT && !this.grid.isSolid(sp.x, dropY + 2, sp.z)) dropY++;
+    }
 
     const isHealth = this.gunGame || this.rng() < 0.5; // a weapon crate would break the ladder
     let weaponId: WeaponId | undefined;
     if (!isHealth) {
       const superMode = this.config.superWeapons ?? 'crates';
       const pool = this.crateWeaponPool();
+      const supers = this.usable(SUPER_WEAPONS);
       weaponId =
         superMode !== 'off' && this.rng() < SUPER_WEAPON_CRATE_CHANCE
-          ? SUPER_WEAPONS[Math.floor(this.rng() * SUPER_WEAPONS.length)]
+          ? supers[Math.floor(this.rng() * supers.length)]
           : pool[Math.floor(this.rng() * pool.length)];
     }
 
@@ -4896,7 +4911,7 @@ export class MatchEngine implements MatchView {
       id: this.nextId('crate'),
       kind: isHealth ? 'health' : 'weapon',
       weaponId,
-      pos: { x: sp.x, y: sp.y + CRATE_DROP_HEIGHT, z: sp.z },
+      pos: { x: sp.x, y: dropY, z: sp.z },
       vel: { x: 0, y: -CRATE_PARACHUTE_SPEED, z: 0 },
       parachuting: true,
       grounded: false,

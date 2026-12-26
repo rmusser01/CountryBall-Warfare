@@ -3,17 +3,11 @@ import { ObjectLibrary } from './storage/ObjectLibrary';
 import { READY_MADE } from './sim/editor/ReadyMadeObjects';
 import type { MirrorKeep } from './sim/editor/MapMirror';
 import { lobbyPreviewKey, inferBoardSize } from './ui/lobbyPreview';
-import { clickToPlane, sideTeleportTarget } from './ui/sideControls';
 import { connectGamepad, type PadMode } from './ui/gamepad';
 import { TouchControls } from './ui/TouchControls';
 import { createTurnAlert } from './ui/turnAlert';
 import { fastForwardFactor } from './ui/fastForward';
-import {
-  dragAction,
-  isSuperStrikeWeapon,
-  isTabletopForcedWeapon,
-} from './ui/targetPan';
-import { snapYawToPlane } from './sim/voxel/StripPlane';
+import { dragAction } from './ui/targetPan';
 import * as THREE from 'three';
 import { SoundEngine, soundFileUrl } from './audio/SoundEngine';
 import {
@@ -45,7 +39,6 @@ import {
   validateCustomFortSlots,
 } from './sim/voxel/FortSlotGraph';
 import { isHillTool, type EditorToolId } from './sim/editor/VoxelBrush';
-import { BRIDGE_SHAPE_ORDER, validateBridgePlacement } from './sim/game/BridgeBuilder';
 import { FortSystem } from './sim/game/FortSystem';
 import { MatchEngine } from './sim/game/MatchEngine';
 import {
@@ -62,7 +55,6 @@ import {
   type GameMode,
   getMapSizePreset,
   STRIP_STYLE_LABELS,
-  type BridgeShape,
   type FortSlotDef,
   type MapSizeId,
   type MatchConfig,
@@ -72,7 +64,6 @@ import {
   type LoserSoundId,
   type Vec3,
   type VictorySoundId,
-  type WeaponId,
 } from './sim/game/Types';
 import { GUNS, WEAPONS } from './sim/game/Weapons';
 import { raycastUnits, raycastVoxels } from './sim/physics/VoxelRaycast';
@@ -105,11 +96,6 @@ import { strokeSamples } from './ui/strokeSamples';
 import { createEditorSaveFlow } from './ui/editorSaveFlow';
 import { EndOverlay } from './ui/EndOverlay';
 import { LobbyOverlay } from './ui/LobbyOverlay';
-import {
-  isFortBuildTargetValid,
-  pickFortTarget,
-  type FortPlacementMode,
-} from './ui/FortTargeting';
 import { formatMapSummary } from './ui/MapSelectorControl';
 import { practiceConfig } from './sim/game/Practice';
 import { playedTeams, recordFinishedMatch } from './storage/SkinProgress';
@@ -124,8 +110,7 @@ import { clamp, getAimDirection } from './sim/core/math';
 import {
   type App,
   type AppMode,
-  PLACEMENT_RAY_MAX_DIST,
-  type PlacementMode,
+  type PlacementRayHit,
   Pointer,
   pointerNdc,
   pointerRay,
@@ -133,6 +118,7 @@ import {
 } from './app/App';
 import { MapChoice } from './app/MapChoice';
 import { NetBanner } from './app/NetBanner';
+import { createPlacement } from './app/Placement';
 import { createPlayerControls } from './app/PlayerControls';
 
 const MAX_FRAME_DT = 0.1;
@@ -147,7 +133,6 @@ const DOUBLE_TAP_W_MS = 280;
 const EDITOR_MIN_CAMERA_DIST = 14;
 const DEFAULT_MIN_CAMERA_DIST = 16;
 const SPAWN_HOVER_RADIUS = 1.8;
-const AIRSTRIKE_ROTATE_STEP = Math.PI / 6;
 const SNIPER_RANGE_MAX_DIST = GUNS.sniper.range;
 const FPS_EYE_OFFSET_Y = 0.35;
 
@@ -286,13 +271,6 @@ const GAME_PREVENT_DEFAULT_CODES = new Set<string>([
   'ArrowRight',
   'Backspace',
 ]);
-
-interface PlacementRayHit {
-  point: Vec3;
-  normal: Vec3;
-  voxel?: Vec3;
-  fromSeaPlane?: boolean;
-}
 
 const RANDOM_SEED_WORDS = [
   'clay',
@@ -472,7 +450,7 @@ function bootstrap(): void {
   let suppressLobbyDisconnectNotice = false;
   let silentAutoRejoinInFlight = false;
 
-  // stand-ins until modes and placement get their own modules
+  // stand-ins until modes and match drawing get their own modules
   app.modes = {
     get mode() {
       return appMode;
@@ -483,23 +461,19 @@ function bootstrap(): void {
     get paused() {
       return paused;
     },
+    get elapsedTime() {
+      return elapsedTime;
+    },
   };
+  app.matchScene = {
+    handleEvents: (events) => processSimEvents(events),
+  };
+  app.placement = createPlacement(app);
   const playerControls = (app.controls = createPlayerControls(app));
 
   const unitVisuals = new Map<string, UnitVisual>();
   // Deaths handled this match (render-only): X eyes -> poof + grave drop -> thud + ghost
   const deathAnims = new Map<string, { t: number; drowned: boolean; poofed: boolean; pos: Vec3; viewer: number | null }>();
-
-  let airstrikeSweepYaw = 0;
-  let bridgeYaw = 0;
-  /** The sweep yaw as drawn and sent: Side View runs it along x. */
-  const sweepYawFor = (grid: VoxelGrid): number =>
-    grid.strip ? snapYawToPlane(airstrikeSweepYaw) : airstrikeSweepYaw;
-  let bridgeShapeIdx = 0;
-  const getCurrentBridgeShape = (): BridgeShape => BRIDGE_SHAPE_ORDER[bridgeShapeIdx];
-  let placementHoverHit: PlacementRayHit | null = null;
-  let fortPlacement: FortPlacementMode | null = null;
-  let hoveredFortBuildingId: string | null = null;
 
   app.drag = {
     active: false,
@@ -520,82 +494,6 @@ function bootstrap(): void {
   const renderInterp = (app.renderInterp = new RenderInterpolator());
   let elapsedTime = 0;
   let lastFrameMs = performance.now();
-
-  const isTabletopForced = (view: MatchView): boolean => {
-    return (
-      fortPlacement !== null ||
-      matchHud.isFortBuildTrayOpen() ||
-      isTabletopForcedWeapon(view.selectedWeapon, view.grid.strip)
-    );
-  };
-
-  // Strike weapons are only aimed from overhead; the camera may have been changed during another team's turn.
-  const forceTabletopIfNeeded = (view: MatchView): void => {
-    if (view.isLocalPlayerControllingTurn() && isTabletopForced(view) && hybridCamera.mode !== 'tabletop') {
-      hybridCamera.setMode('tabletop');
-    }
-  };
-
-  const clearFortPlacement = (): void => {
-    fortPlacement = null;
-    hoveredFortBuildingId = null;
-    fortRenderer.setBuildPreview(false, null, null, false, null);
-    matchHud.setFortPlacementMode(null);
-  };
-
-  const enterFortPlacement = (mode: FortPlacementMode): void => {
-    fortPlacement = mode;
-    hoveredFortBuildingId = null;
-    hybridCamera.setMode('tabletop');
-    matchHud.setFortPlacementMode(mode.mode, mode.mode === 'build' ? mode.kind : null);
-    if (app.pointer.at) {
-      placementHoverHit = raycastPlacementSurface(app.pointer.at.x, app.pointer.at.y, false);
-    }
-  };
-
-  const getPlacementMode = (): PlacementMode => {
-    if (fortPlacement !== null) return null;
-    const view = session?.view ?? null;
-    if (!playerControls.isHumanActing() || !view || view.activeTool !== null) return null;
-    if (view.selectedWeapon === 'airstrike') return 'airstrike';
-    if (view.selectedWeapon === 'napalm_strike') return 'napalm_strike';
-    if (isSuperStrikeWeapon(view.selectedWeapon)) return 'super_strike';
-    if (view.selectedWeapon === 'homing' || view.selectedWeapon === 'falcon') return 'homing';
-    if (view.selectedWeapon === 'teleport') return 'teleport';
-    if (view.selectedWeapon === 'girder' && !view.bridgeUsedThisTurn) return 'girder';
-    return null;
-  };
-
-  app.placement = {
-    mode: () => getPlacementMode(),
-    get fort() {
-      return fortPlacement;
-    },
-    clearFort: () => clearFortPlacement(),
-    clearHover: () => {
-      placementHoverHit = null;
-    },
-    turn: (dir) => {
-      const mode = getPlacementMode();
-      const onStrip = session?.view.grid.strip;
-      if (mode === 'airstrike' || mode === 'napalm_strike') {
-        // Side View: the run is along x, so R flips its direction
-        airstrikeSweepYaw = onStrip
-          ? -snapYawToPlane(airstrikeSweepYaw)
-          : airstrikeSweepYaw + dir * AIRSTRIKE_ROTATE_STEP;
-        return;
-      }
-      if (mode === 'girder') {
-        // Side View: the span lies along +x (0) or -x (pi)
-        bridgeYaw = onStrip ? (Math.cos(bridgeYaw) >= 0 ? Math.PI : 0) : bridgeYaw + dir * AIRSTRIKE_ROTATE_STEP;
-      }
-    },
-    cycleBridge: () => {
-      bridgeShapeIdx = (bridgeShapeIdx + 1) % BRIDGE_SHAPE_ORDER.length;
-    },
-    isTabletopForced: (view) => isTabletopForced(view),
-    applyPostWeaponSelect: (weaponId) => applyPostWeaponSelect(weaponId),
-  };
 
   const countedSessions = new WeakSet<object>();
   /** Counts the session's finished match toward skins, once; returns what it unlocked. */
@@ -1108,76 +1006,6 @@ function bootstrap(): void {
     }
   };
 
-  const raycastPlacementSurface = (
-    clientX: number,
-    clientY: number,
-    includeUnits: boolean,
-  ): PlacementRayHit | null => {
-    const view = session?.view ?? null;
-    if (!view) return null;
-    const rect = diorama.canvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
-
-    if (
-      clientX < rect.left ||
-      clientX > rect.right ||
-      clientY < rect.top ||
-      clientY > rect.bottom
-    ) {
-      return null;
-    }
-
-    pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-    pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-    raycaster.setFromCamera(pointerNdc, diorama.camera);
-
-    const origin: Vec3 = {
-      x: raycaster.ray.origin.x,
-      y: raycaster.ray.origin.y,
-      z: raycaster.ray.origin.z,
-    };
-    const dir: Vec3 = {
-      x: raycaster.ray.direction.x,
-      y: raycaster.ray.direction.y,
-      z: raycaster.ray.direction.z,
-    };
-
-    if (view.grid.strip) {
-      // Side View: every click target is a point on the strip's play plane
-      const planePoint = clickToPlane(origin, dir, view.grid.planeZ);
-      if (!planePoint) return null;
-      if (getPlacementMode() === 'teleport') {
-        return sideTeleportTarget(view.grid, planePoint);
-      }
-      return { point: planePoint, normal: { x: 0, y: 1, z: 0 } };
-    }
-
-    const voxelHit = raycastVoxels(view.grid, origin, dir, PLACEMENT_RAY_MAX_DIST);
-
-    if (includeUnits) {
-      const viewerTeam = view.getViewerTeamIndex();
-      const visibleUnits = view.units.filter(
-        (u) => u.alive && view.fog.isUnitVisibleToTeam(viewerTeam, u),
-      );
-      const maxUnitDist = voxelHit.hit ? voxelHit.distance : PLACEMENT_RAY_MAX_DIST;
-      const unitHit = raycastUnits(
-        visibleUnits,
-        origin,
-        dir,
-        maxUnitDist,
-        view.activeUnitId ?? undefined,
-      );
-      if (unitHit !== null) {
-        return {
-          point: unitHit.point,
-          normal: { x: 0, y: 1, z: 0 },
-        };
-      }
-    }
-
-    return voxelHit.hit ? { point: voxelHit.point, normal: voxelHit.normal } : null;
-  };
-
   const intersectHorizontalPlane = (
     origin: Vec3,
     dir: Vec3,
@@ -1596,24 +1424,6 @@ function bootstrap(): void {
     else if (draftSaveFailed && editorSession?.dirty) editorOverlay.showToast(DRAFT_FAILED_TOAST, true);
   });
 
-  const applyPostWeaponSelect = (weaponId?: WeaponId): void => {
-    clearFortPlacement();
-    matchHud.closeFortBuildTray();
-    const view = session?.view ?? null;
-    if (!view) return;
-    const targetWeapon = weaponId ?? view.selectedWeapon;
-    if (isTabletopForcedWeapon(targetWeapon, view.grid.strip)) {
-      hybridCamera.setMode('tabletop');
-      if (app.pointer.at) {
-        placementHoverHit = raycastPlacementSurface(
-          app.pointer.at.x,
-          app.pointer.at.y,
-          false,
-        );
-      }
-    }
-  };
-
   const isSimEventVisuallyRevealed = (ev: SimEvent, viewerTeam: number | null): boolean => {
     const view = session?.view ?? null;
     if (!view || viewerTeam === null) return true;
@@ -1736,14 +1546,13 @@ function bootstrap(): void {
 
       if (ev.type === 'TURN_STARTED') {
         wasCpuThinking = false;
-        placementHoverHit = null;
-        clearFortPlacement();
+        app.placement.clearHover();
+        app.placement.clearFort();
         matchHud.closeFortBuildTray();
         effects.setSuperStrikePreview(false, null, null);
-        bridgeYaw = 0;
-        bridgeShapeIdx = 0;
+        app.placement.resetBridge();
         playerControls.dropAimDelta();
-        if (view) forceTabletopIfNeeded(view);
+        if (view) app.placement.forceTabletopIfNeeded(view);
         continue;
       }
 
@@ -1918,7 +1727,7 @@ function bootstrap(): void {
     const view = session?.view ?? null;
     if (!session || !view || view.phase === 'MATCH_OVER' || endOverlay.isOpen()) return;
     paused = true;
-    clearFortPlacement();
+    app.placement.clearFort();
     matchHud.closeFortBuildTray();
     matchHud.closeArsenalDrawer();
     playerControls.reset();
@@ -2328,9 +2137,7 @@ function bootstrap(): void {
     paused = false;
     matchOverShown = false;
     wasCpuThinking = false;
-    airstrikeSweepYaw = 0;
-    bridgeYaw = 0;
-    bridgeShapeIdx = 0;
+    app.placement.resetForMatch();
     simAccumulator = 0;
     renderInterp.reset();
 
@@ -2385,7 +2192,7 @@ function bootstrap(): void {
       sound.isMuted(),
       false,
       null,
-      getCurrentBridgeShape(),
+      app.placement.getCurrentBridgeShape(),
       getCurrentNetStatus(),
     );
   };
@@ -2722,7 +2529,7 @@ function bootstrap(): void {
       if (drained.length > 0) {
         processSimEvents(drained);
       }
-      forceTabletopIfNeeded(onlineRemoteView);
+      app.placement.forceTabletopIfNeeded(onlineRemoteView);
       // Only server messages reach a hidden tab: the frame loop stops there.
       alertTurn(onlineRemoteView.phase === 'ACTING' && onlineRemoteView.isLocalPlayerControllingTurn());
     },
@@ -3510,14 +3317,14 @@ function bootstrap(): void {
       sound.unlock();
       if (!session || paused || endOverlay.isOpen() || !playerControls.isHumanTurn()) return;
       if (session.selectWeapon(weaponId)) {
-        applyPostWeaponSelect(weaponId);
+        app.placement.applyPostWeaponSelect(weaponId);
       }
     },
     onToggleCamera: () => {
       sound.unlock();
       const view = session?.view ?? null;
       if (!view || paused || endOverlay.isOpen()) return;
-      if (isTabletopForced(view)) {
+      if (app.placement.isTabletopForced(view)) {
         hybridCamera.setMode('tabletop');
         return;
       }
@@ -3527,7 +3334,7 @@ function bootstrap(): void {
       sound.unlock();
       const view = session?.view ?? null;
       if (!view || paused || endOverlay.isOpen()) return;
-      if (isTabletopForced(view)) {
+      if (app.placement.isTabletopForced(view)) {
         hybridCamera.setMode('tabletop');
         return;
       }
@@ -3590,7 +3397,7 @@ function bootstrap(): void {
       ) {
         return;
       }
-      enterFortPlacement({ mode: 'build', kind });
+      app.placement.enterFort({ mode: 'build', kind });
     },
     onFortSelectUpgrade: () => {
       sound.unlock();
@@ -3607,7 +3414,7 @@ function bootstrap(): void {
       ) {
         return;
       }
-      enterFortPlacement({ mode: 'upgrade' });
+      app.placement.enterFort({ mode: 'upgrade' });
     },
     onFortSelectRepair: () => {
       sound.unlock();
@@ -3624,16 +3431,16 @@ function bootstrap(): void {
       ) {
         return;
       }
-      enterFortPlacement({ mode: 'repair' });
+      app.placement.enterFort({ mode: 'repair' });
     },
     onFortCancelPlacement: () => {
-      clearFortPlacement();
+      app.placement.clearFort();
     },
     onFortTrayToggle: (open) => {
       if (open) {
         hybridCamera.setMode('tabletop');
       } else {
-        clearFortPlacement();
+        app.placement.clearFort();
       }
     },
   }));
@@ -3890,16 +3697,7 @@ function bootstrap(): void {
     app.drag.lastY = e.clientY;
     app.drag.totalDist = 0;
     app.drag.shift = e.shiftKey;
-    const placementMode = getPlacementMode();
-    if (fortPlacement !== null && playerControls.isHumanActing()) {
-      placementHoverHit = raycastPlacementSurface(e.clientX, e.clientY, false);
-    } else if (placementMode) {
-      placementHoverHit = raycastPlacementSurface(
-        e.clientX,
-        e.clientY,
-        placementMode === 'homing',
-      );
-    }
+    app.placement.hoverAt(e.clientX, e.clientY);
   });
 
   window.addEventListener('pointermove', (e) => {
@@ -3978,16 +3776,9 @@ function bootstrap(): void {
       return;
     }
 
-    const placementMode = getPlacementMode();
-    if (fortPlacement !== null && playerControls.isHumanActing()) {
-      placementHoverHit = raycastPlacementSurface(e.clientX, e.clientY, false);
-    } else if (placementMode) {
-      placementHoverHit = raycastPlacementSurface(
-        e.clientX,
-        e.clientY,
-        placementMode === 'homing',
-      );
-    }
+    app.placement.hoverAt(e.clientX, e.clientY);
+
+    const placementMode = app.placement.mode();
 
     if (!app.drag.active || (app.drag.pointerId !== -1 && e.pointerId !== app.drag.pointerId)) {
       return;
@@ -4003,7 +3794,7 @@ function bootstrap(): void {
       hybridCamera.mode === 'side' &&
       placementMode === null &&
       !playerControls.isAwaitingPick() &&
-      fortPlacement === null &&
+      app.placement.fort === null &&
       !app.drag.shift &&
       !e.shiftKey &&
       app.drag.button === 2;
@@ -4016,7 +3807,7 @@ function bootstrap(): void {
     }
 
     // Tabletop and Side View. While a spot is being picked a drag this short is still a click
-    const picking = fortPlacement !== null || playerControls.isAwaitingPick();
+    const picking = app.placement.fort !== null || playerControls.isAwaitingPick();
     const clickPx = e.pointerType === 'touch' ? PLACEMENT_TAP_DRAG_PX : PLACEMENT_CLICK_DRAG_PX;
     if (picking && app.drag.button === 0 && app.drag.totalDist <= clickPx) return;
     const shift = app.drag.shift || e.shiftKey;
@@ -4136,108 +3927,7 @@ function bootstrap(): void {
     app.drag.pointerId = -1;
     app.drag.button = -1;
 
-    const view = session?.view ?? null;
-    if (
-      wasShortLeftClick &&
-      fortPlacement !== null &&
-      playerControls.isHumanActing() &&
-      session &&
-      view &&
-      view.forts &&
-      !view.forts.fortActionUsedThisTurn &&
-      !playerControls.isShotgunMidBurst(view)
-    ) {
-      const hit = raycastPlacementSurface(e.clientX, e.clientY, false) ?? placementHoverHit;
-      const teamIndex = view.getLocalTeamIndex() ?? view.activeTeamIndex;
-      const pick = pickFortTarget(hit?.point ?? null, fortPlacement, view.forts, teamIndex);
-      let ok = false;
-      if (fortPlacement.mode === 'build' && pick?.kind === 'slot') {
-        if (!isFortBuildTargetValid(view, pick.slot, fortPlacement.kind, teamIndex)) {
-          return;
-        }
-        ok = session.fortBuild(pick.slot.id, fortPlacement.kind);
-      } else if (fortPlacement.mode === 'upgrade' && pick?.kind === 'building') {
-        ok = session.fortUpgrade(pick.building.id);
-      } else if (fortPlacement.mode === 'repair' && pick?.kind === 'building') {
-        ok = session.fortRepair(pick.building.id);
-      }
-      if (ok) {
-        if (session.mode === 'local') {
-          diorama.mesher.syncDirtyChunks(session.view.grid);
-        }
-        placementHoverHit = null;
-        clearFortPlacement();
-        matchHud.closeFortBuildTray();
-        const drained = session.drainEvents?.() ?? [];
-        if (drained.length > 0) {
-          processSimEvents(drained);
-        }
-      }
-      return;
-    }
-
-    const placementMode = getPlacementMode();
-    if (wasShortLeftClick && placementMode && session && view) {
-      const hit =
-        raycastPlacementSurface(e.clientX, e.clientY, placementMode === 'homing') ??
-        placementHoverHit;
-      if (hit) {
-        if (placementMode === 'airstrike' || placementMode === 'napalm_strike') {
-          const isNapalm = placementMode === 'napalm_strike';
-          const fired = isNapalm
-            ? session.fireNapalmStrike(hit.point, sweepYawFor(view.grid))
-            : session.fireAirstrike(hit.point, sweepYawFor(view.grid));
-          if (fired) {
-            placementHoverHit = null;
-            effects.setAirstrikePreview(
-              false,
-              null,
-              sweepYawFor(view.grid),
-              view.grid,
-              view.waterLevel,
-              isNapalm,
-            );
-            const drained = session.drainEvents?.() ?? [];
-            if (drained.length > 0) {
-              processSimEvents(drained);
-            }
-          }
-        } else if (placementMode === 'super_strike') {
-          const fired = session.fireSuperStrike(hit.point);
-          if (fired) {
-            placementHoverHit = null;
-            effects.setSuperStrikePreview(false, null, null);
-            const drained = session.drainEvents?.() ?? [];
-            if (drained.length > 0) {
-              processSimEvents(drained);
-            }
-          }
-        } else if (placementMode === 'homing') {
-          session.setHomingTarget(hit.point);
-        } else if (placementMode === 'teleport') {
-          const teleported = session.executeTeleport(hit.point, hit.normal);
-          if (teleported) {
-            placementHoverHit = null;
-            effects.setTeleportPreview(false, null, false);
-            const drained = session.drainEvents?.() ?? [];
-            if (drained.length > 0) {
-              processSimEvents(drained);
-            }
-          }
-        } else if (placementMode === 'girder') {
-          const placed = session.placeSteelBridge(hit.point, bridgeYaw, getCurrentBridgeShape());
-          if (placed) {
-            diorama.mesher.syncDirtyChunks(session.view.grid);
-            placementHoverHit = null;
-            effects.setBridgePreview(false, [], false);
-            const drained = session.drainEvents?.() ?? [];
-            if (drained.length > 0) {
-              processSimEvents(drained);
-            }
-          }
-        }
-      }
-    }
+    if (wasShortLeftClick) app.placement.click(e.clientX, e.clientY);
   });
 
   window.addEventListener('pointercancel', () => {
@@ -4462,8 +4152,8 @@ function bootstrap(): void {
     if (e.code === 'Escape' && !e.repeat) {
       if (hybridCamera.freeLook) {
         playerControls.setFreeLook(false);
-      } else if (fortPlacement !== null) {
-        clearFortPlacement();
+      } else if (app.placement.fort !== null) {
+        app.placement.clearFort();
       } else if (matchHud.closePhrases()) {
         // the list is shut: nothing else
       } else if (matchHud.isFortBuildTrayOpen()) {
@@ -4514,7 +4204,7 @@ function bootstrap(): void {
     const view = session?.view ?? null;
     if (appMode !== 'match' || !view || paused || endOverlay.isOpen() || view.phase === 'MATCH_OVER') return 'menu';
     if (matchHud.isArsenalDrawerOpen()) return 'menu';
-    return playerControls.isAwaitingPick() || fortPlacement !== null ? 'pick' : 'play';
+    return playerControls.isAwaitingPick() || app.placement.fort !== null ? 'pick' : 'play';
   };
   const pollGamepad = connectGamepad(
     diorama.canvas,
@@ -4692,179 +4382,7 @@ function bootstrap(): void {
       syncAllUnitVisuals(elapsedTime, activeUnitOpacity, hideActiveIndicators, viewerTeam);
       effects.syncEntities(view, elapsedTime, fpsActive, viewerTeam, hybridCamera.aimScale);
 
-      // Forts placement preview & hovered building badge illumination
-      if (
-        fortPlacement !== null &&
-        (!playerControls.isHumanActing() ||
-          view.forts === null ||
-          view.forts.fortActionUsedThisTurn ||
-          view.activeTool !== null ||
-          view.isCharging ||
-          playerControls.isShotgunMidBurst(view))
-      ) {
-        clearFortPlacement();
-      }
-      if (fortPlacement !== null && view.forts !== null) {
-        placementHoverHit = app.pointer.at
-          ? raycastPlacementSurface(app.pointer.at.x, app.pointer.at.y, false)
-          : null;
-        const fortTeam = view.getLocalTeamIndex() ?? view.activeTeamIndex;
-        const pick = pickFortTarget(
-          placementHoverHit?.point ?? null,
-          fortPlacement,
-          view.forts,
-          fortTeam,
-        );
-        if (fortPlacement.mode === 'build') {
-          hoveredFortBuildingId = null;
-          if (pick?.kind === 'slot') {
-            const valid = isFortBuildTargetValid(view, pick.slot, fortPlacement.kind, fortTeam);
-            fortRenderer.setBuildPreview(
-              true,
-              pick.slot,
-              fortPlacement.kind,
-              valid,
-              pick.bridgeTargetSlot,
-            );
-          } else {
-            fortRenderer.setBuildPreview(false, null, null, false, null);
-          }
-        } else {
-          fortRenderer.setBuildPreview(false, null, null, false, null);
-          hoveredFortBuildingId = pick?.kind === 'building' ? pick.building.id : null;
-        }
-      } else {
-        hoveredFortBuildingId = null;
-        fortRenderer.setBuildPreview(false, null, null, false, null);
-      }
-
-      fortRenderer.sync(view, elapsedTime, viewerTeam, hoveredFortBuildingId);
-
-      // Unified placement previews (Airstrike / Homing Beacon / Teleport Beam)
-      const placementMode = getPlacementMode();
-      if (placementMode === 'airstrike' || placementMode === 'napalm_strike') {
-        placementHoverHit = app.pointer.at
-          ? raycastPlacementSurface(app.pointer.at.x, app.pointer.at.y, false)
-          : null;
-        effects.setAirstrikePreview(
-          placementHoverHit !== null,
-          placementHoverHit?.point ?? null,
-          sweepYawFor(view.grid),
-          view.grid,
-          view.waterLevel,
-          placementMode === 'napalm_strike',
-        );
-      } else {
-        effects.setAirstrikePreview(
-          false,
-          null,
-          sweepYawFor(view.grid),
-          view.grid,
-          view.waterLevel,
-          false,
-        );
-      }
-
-      if (placementMode === 'teleport') {
-        placementHoverHit = app.pointer.at
-          ? raycastPlacementSurface(app.pointer.at.x, app.pointer.at.y, false)
-          : null;
-        if (placementHoverHit) {
-          const check = view.validateTeleportTarget(
-            placementHoverHit.point,
-            placementHoverHit.normal,
-            viewerTeam,
-          );
-          const previewPos = check.valid
-            ? {
-                x: check.landingPos.x,
-                y: check.landingPos.y - UNIT_COLLISION_RADIUS,
-                z: check.landingPos.z,
-              }
-            : placementHoverHit.point;
-          effects.setTeleportPreview(true, previewPos, check.valid);
-        } else {
-          effects.setTeleportPreview(false, null, false);
-        }
-      } else {
-        effects.setTeleportPreview(false, null, false);
-      }
-
-      if (placementMode === 'girder') {
-        placementHoverHit = app.pointer.at
-          ? raycastPlacementSurface(app.pointer.at.x, app.pointer.at.y, false)
-          : null;
-        if (placementHoverHit) {
-          const check = validateBridgePlacement(
-            placementHoverHit.point,
-            bridgeYaw,
-            getCurrentBridgeShape(),
-            view.grid,
-            view.waterLevel,
-            view.units,
-            view.fog,
-            view.getActiveUnit()?.teamIndex ?? null,
-          );
-          effects.setBridgePreview(true, check.voxels, check.valid);
-        } else {
-          effects.setBridgePreview(false, [], false);
-        }
-      } else {
-        effects.setBridgePreview(false, [], false);
-      }
-
-      if (placementMode === 'super_strike' && isSuperStrikeWeapon(view.selectedWeapon)) {
-        placementHoverHit = app.pointer.at
-          ? raycastPlacementSurface(app.pointer.at.x, app.pointer.at.y, false)
-          : null;
-        effects.setSuperStrikePreview(
-          placementHoverHit !== null,
-          view.selectedWeapon,
-          placementHoverHit?.point ?? null,
-          view.grid,
-        );
-      } else {
-        effects.setSuperStrikePreview(false, null, null);
-      }
-
-      if (placementMode === null && fortPlacement === null) {
-        placementHoverHit = null;
-      }
-
-      let homingBeaconPos: Vec3 | null = null;
-      if (
-        fortPlacement === null &&
-        playerControls.isHumanActing() &&
-        view.activeTool === null &&
-        (view.selectedWeapon === 'homing' || view.selectedWeapon === 'falcon') &&
-        view.homingTarget
-      ) {
-        homingBeaconPos = view.homingTarget;
-      } else if (playerControls.lockedTargetId() !== null && playerControls.isHumanActing()) {
-        homingBeaconPos = view.units.find((u) => u.id === playerControls.lockedTargetId())?.pos ?? null;
-      } else if (view.phase === 'RESOLVING') {
-        const homingProj = view.projectiles.find((p) => p.homingTarget);
-        if (
-          homingProj?.homingTarget &&
-          (viewerTeam === null || view.fog.isPointVisible(viewerTeam, homingProj.homingTarget))
-        ) {
-          homingBeaconPos = homingProj.homingTarget;
-        }
-        if (!homingBeaconPos) {
-          const falconCritter = view.activeCritters.find(
-            (c) => c.kind === 'falcon' && c.targetPos,
-          );
-          if (
-            falconCritter?.targetPos &&
-            (viewerTeam === null ||
-              falconCritter.ownerTeamIndex === viewerTeam ||
-              view.fog.isPointVisible(viewerTeam, falconCritter.targetPos))
-          ) {
-            homingBeaconPos = falconCritter.targetPos;
-          }
-        }
-      }
-      effects.setHomingBeacon(homingBeaconPos !== null, homingBeaconPos);
+      app.placement.drawPreviews(view, viewerTeam);
 
       const freezeVisuals = paused && activeSession.mode === 'local';
       effects.update(freezeVisuals ? 0 : frameDt);
@@ -4902,7 +4420,7 @@ function bootstrap(): void {
         sound.isMuted(),
         fpsActive,
         fpsTargetDistance,
-        getCurrentBridgeShape(),
+        app.placement.getCurrentBridgeShape(),
         getCurrentNetStatus(),
         hybridCamera.freeLook,
         hybridCamera.scopeZoom,

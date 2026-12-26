@@ -6,10 +6,61 @@ import type { WeaponId } from '../../src/sim/game/Types';
 import { WEAPONS } from '../../src/sim/game/Weapons';
 import { recordWeapon } from './record';
 
+/** What shows that a weapon did its job, as minimum counts. The rest explode. */
+const BUFF = { BUFF_ACTIVATED: 1 };
+const EFFECTS: Partial<Record<WeaponId, Record<string, number>>> = {
+  // More than one explosion: the parent split.
+  mortar: { EXPLOSION: 2 },
+  cluster: { EXPLOSION: 2 },
+  banana: { EXPLOSION: 2 },
+  airstrike: { EXPLOSION: 5 },
+  napalm_strike: { FIRE_SHATTER: 5 },
+  meteor_barrage: { EXPLOSION: 5 },
+  holy_grenade: { HOLY_CHOIR: 1, EXPLOSION: 1 },
+  poland_rocket: { POLAND_ROCKET_APEX: 1, EXPLOSION: 1 },
+  molotov: { FIRE_SHATTER: 1 },
+  mustard_gas: { GAS_RELEASE: 1 },
+  sticky_clay: { STICKY_ATTACH: 1, EXPLOSION: 1 },
+  hussar: { CRITTER_WING_DEPLOY: 1, EXPLOSION: 1 },
+  bison: { CRITTER_LAUNCH: 3, EXPLOSION: 1 },
+  mine: { MINE_TRIGGERED: 1, EXPLOSION: 1 },
+  shotgun: { SHOTGUN_TRACE: 2, 'UNIT_DAMAGED:shotgun': 1 },
+  sniper: { 'UNIT_DAMAGED:sniper': 1 },
+  smg: { 'UNIT_DAMAGED:smg': 1 },
+  bat: { 'UNIT_DAMAGED:bat': 1 },
+  uppercut: { 'UNIT_DAMAGED:uppercut': 1 },
+  poke: { MELEE_STRIKE: 1 }, // does no damage, only shoves
+  battle_axe: { 'UNIT_DAMAGED:battle_axe': 1 },
+  blowtorch: { 'UNIT_DAMAGED:blowtorch': 1, DUG: 1 },
+  drill: { DUG: 1 },
+  jetpack: { ROSE: 1 },
+  pogo: { JUMP: 2 },
+  rope: { ROPE_HELD: 1 }, // the latch sends no event
+  teleport: { TELEPORT: 1 },
+  girder: { BRIDGE_PLACED: 1 },
+  parachute: { CHUTE_DEPLOYED: 1 },
+  freeze: BUFF,
+  low_gravity: BUFF,
+  double_damage: BUFF,
+  radar: BUFF,
+  running_shoes: BUFF,
+  ice_shoes: BUFF,
+  water_shoes: BUFF,
+  climbing_shoes: BUFF,
+  obelisk: { OBELISK_SLAM: 1 },
+  orbital_laser: { LASER_TICK: 1 },
+  bomb_500kg: { BOMB_EMBEDDED: 1, EXPLOSION: 1 },
+  earthquake: { EARTHQUAKE_TICK: 1 },
+  nuke: { NUKE_DETONATED: 1 },
+};
+
 describe('recorded weapons', () => {
   it.each(Object.keys(WEAPONS) as WeaponId[])('%s fires and replays exactly', (id) => {
     const r = recordWeapon(id);
     expect(r.fired || id === 'teleport').toBe(true); // teleport reports its own event
+    for (const [what, min] of Object.entries(EFFECTS[id] ?? { EXPLOSION: 1 })) {
+      expect(r.seen[what] ?? 0, what).toBeGreaterThanOrEqual(min);
+    }
     expect(r.hash).toMatchSnapshot();
   }, 60_000);
 });

@@ -19,25 +19,30 @@ export function recordCpuMatch(cfg: MatchConfig): { hash: string; phase: TurnPha
   const engine = new MatchEngine(cfg);
   const session = new LocalMatchSession(engine);
   const hash = createHash('sha256');
+  const sample = () => {
+    const { phase, units, projectiles, mines, crates, wind, waterLevel } = engine;
+    hash.update(JSON.stringify([phase, units, projectiles, mines, crates, wind, waterLevel]));
+  };
 
   for (let i = 0; i < MATCH_STEPS && engine.phase !== 'MATCH_OVER'; i++) {
     const events = session.step(FIXED_DT, null);
     if (events.length) hash.update(JSON.stringify(events));
-    if (i % 30 === 0) {
-      const { phase, units, projectiles, mines, crates, wind, waterLevel } = engine;
-      hash.update(JSON.stringify([phase, units, projectiles, mines, crates, wind, waterLevel]));
-    }
+    if (i % 30 === 0) sample();
   }
+  sample();
   hash.update(engine.grid.rawData());
   return { hash: hash.digest('hex'), phase: engine.phase };
 }
 
 const IDLE: PlayerInput = { moveX: 0, moveZ: 0, jump: false, aimDeltaYaw: 0, aimDeltaPitch: 0, fireHeld: false };
 
-/** These only work on an enemy that is right there. */
+/** These only work on an enemy that is right there, or straight ahead. */
 const CLOSE_RANGE: readonly WeaponId[] = [
-  'bat', 'uppercut', 'poke', 'battle_axe', 'dynamite', 'mine', 'smg', 'shotgun', 'blowtorch',
+  'bat', 'uppercut', 'poke', 'battle_axe', 'dynamite', 'mine', 'smg', 'shotgun', 'sniper', 'blowtorch',
 ];
+
+/** More presses of fire: the shotgun's second shot; the hussar's wings, then its bang. */
+const PRESS_AGAIN: readonly WeaponId[] = ['shotgun', 'hussar'];
 
 const team = (name: string, color: string, nations: string[]): TeamConfig => ({
   name,
@@ -83,8 +88,12 @@ function useOnMap(engine: MatchEngine, id: WeaponId, target: Vec3): void {
   }
 }
 
-/** One turn in which a human picks the weapon, uses it, walks and jumps. */
-export function recordWeapon(id: WeaponId): { hash: string; fired: boolean } {
+/**
+ * One turn in which a human picks the weapon, aims at an enemy, uses it, walks and jumps.
+ * `seen` counts the events, damage also by its source (`UNIT_DAMAGED:bat`), and
+ * holds what no event reports: DUG (terrain changed), ROSE and ROPE_HELD.
+ */
+export function recordWeapon(id: WeaponId): { hash: string; fired: boolean; seen: Record<string, number> } {
   const engine = new MatchEngine({
     seed: 'sweep',
     preset: 'shattered_archipelago',
@@ -101,10 +110,16 @@ export function recordWeapon(id: WeaponId): { hash: string; fired: boolean } {
   });
   const hash = createHash('sha256');
   let fired = false;
+  const seen: Record<string, number> = {};
+  const count = (key: string) => (seen[key] = (seen[key] ?? 0) + 1);
   const step = (input: Partial<PlayerInput> = {}) => {
     engine.step({ ...IDLE, ...input });
     const events = engine.drainEvents();
-    if (events.some((e) => e.type === 'WEAPON_FIRED' && e.weaponId === id)) fired = true;
+    for (const e of events) {
+      count(e.type);
+      if (e.type === 'UNIT_DAMAGED') count(`${e.type}:${e.source}`);
+      if (e.type === 'WEAPON_FIRED' && e.weaponId === id) fired = true;
+    }
     if (events.length) hash.update(JSON.stringify(events));
   };
 
@@ -113,24 +128,40 @@ export function recordWeapon(id: WeaponId): { hash: string; fired: boolean } {
   const me = engine.getActiveUnit()!;
   const foe = engine.units.find((u) => u.teamIndex !== me.teamIndex)!;
   if (CLOSE_RANGE.includes(id)) {
-    foe.pos = { x: me.pos.x + Math.sin(me.aimYaw) * 1.9, y: me.pos.y, z: me.pos.z + Math.cos(me.aimYaw) * 1.9 };
+    // Any nearer and the shotgun's own blast ends the turn before the second shot.
+    const gap = id === 'shotgun' ? 4 : 1.9;
+    foe.pos = { x: me.pos.x + Math.sin(me.aimYaw) * gap, y: me.pos.y, z: me.pos.z + Math.cos(me.aimYaw) * gap };
   }
   engine.selectWeapon(id);
+  // A flat lob at the enemy lands on the island; straight ahead is mostly sea.
+  // The rope aims up instead, at something to hang from.
+  if (!CLOSE_RANGE.includes(id) && id !== 'rope') {
+    engine.setActiveAim(Math.atan2(foe.pos.x - me.pos.x, foe.pos.z - me.pos.z), 0.2);
+  }
+  const ground = engine.grid.rawData().slice();
   const turn = engine.turnCount;
   useOnMap(engine, id, { ...foe.pos });
   if (id === 'parachute') {
     me.pos.y += 14;
     me.grounded = false;
   }
-  if (id === 'rope') step({ aimDeltaPitch: 0.7 });
+  if (id === 'rope') engine.setActiveAim(-0.3, 0.45); // at the hill nearby
 
+  const startY = me.pos.y;
+  const sample = () => {
+    const { phase, units, projectiles, mines, activeTool, activeCritters } = engine;
+    hash.update(JSON.stringify([phase, units, projectiles, mines, activeTool, activeCritters]));
+  };
   for (let i = 0; i < TOOL_STEPS && engine.turnCount === turn; i++) {
-    step({ fireHeld: i >= 2 && i < 40, moveZ: i > 60 && i < 160 ? 1 : 0, jump: i === 100 });
-    if (i % 15 === 0) {
-      const { phase, units, projectiles, mines, activeTool, activeCritters } = engine;
-      hash.update(JSON.stringify([phase, units, projectiles, mines, activeTool, activeCritters]));
-    }
+    const fireHeld = (i >= 2 && i < 40) || (PRESS_AGAIN.includes(id) && ((i >= 50 && i < 52) || (i >= 70 && i < 72)));
+    step({ fireHeld, moveZ: i > 60 && i < 160 ? 1 : 0, jump: i === 100 });
+    if (me.pos.y > startY + 3) seen.ROSE = 1;
+    if (engine.activeTool?.kind === 'rope') seen.ROPE_HELD = 1;
+    if (i % 15 === 0) sample();
   }
-  hash.update(engine.grid.rawData());
-  return { hash: hash.digest('hex'), fired };
+  sample();
+  const after = engine.grid.rawData();
+  if (after.some((v, i) => v !== ground[i])) seen.DUG = 1;
+  hash.update(after);
+  return { hash: hash.digest('hex'), fired, seen };
 }

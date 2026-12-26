@@ -17,6 +17,10 @@ describe('recorded CPU matches', () => {
     ['fog', { ...base, seed: 'rec-2', gameMode: 'classic', fogOfWar: true }, 'MATCH_OVER'],
     ['side', { ...base, seed: 'rec-3', gameMode: 'side', stripStyle: 'spires' }, 'MATCH_OVER'],
     ['forts', { ...base, seed: 'rec-4', gameMode: 'forts', mapSize: 'medium', fortTemplate: 'twin_citadels' }, 'MATCH_OVER'],
+    // Without super weapons the CPU uses more of its arsenal; these seeds were picked for that.
+    ['classic-plain', { ...base, seed: 'rec-32', gameMode: 'classic', fogOfWar: false, superWeapons: 'off' }, 'MATCH_OVER'],
+    ['side-plain', { ...base, seed: 'rec-23', gameMode: 'side', stripStyle: 'spires', superWeapons: 'off' }, 'MATCH_OVER'],
+    ['forts-plain', { ...base, seed: 'rec-35', gameMode: 'forts', mapSize: 'medium', fortTemplate: 'twin_citadels', superWeapons: 'off' }, 'MATCH_OVER'],
     // Still being played when the recording stops.
     ['gun-game', { ...base, seed: 'rec-5', gameMode: 'classic', gunGame: true }, 'ACTING'],
   ])('%s match replays exactly', (_key, cfg, phase) => {

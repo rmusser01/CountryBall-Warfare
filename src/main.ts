@@ -651,7 +651,7 @@ function bootstrap(): void {
   const lookWithArrows = (dt: number): void => {
     if (paused || endOverlay.isOpen() || matchHud.isArsenalDrawerOpen() || arrowsAim()) return;
     if (isAwaitingPick()) return;
-    if (session && isHanging(session.view)) return; // up/down reel
+    if (session && isHanging(session.view)) return; // up/down climb
     const has = (c: string): number => (heldKeys.has(c) ? 1 : 0);
     const forward = has('ArrowUp') - has('ArrowDown');
     const right = has('ArrowRight') - has('ArrowLeft');
@@ -665,9 +665,10 @@ function bootstrap(): void {
     isHumanControlling() &&
     session?.view.activeTool?.kind !== 'critter_control';
 
-  /** Q/E turn the camera, on any turn. */
+  /** Q/E turn the camera, on any turn, except while they climb the rope. */
   const turnWithKeys = (dt: number): void => {
-    if (paused || endOverlay.isOpen() || matchHud.isArsenalDrawerOpen() || turnAims()) {
+    const climbing = session !== null && isHanging(session.view);
+    if (paused || endOverlay.isOpen() || matchHud.isArsenalDrawerOpen() || climbing || turnAims()) {
       cameraTurnSpeed = 0;
       return;
     }

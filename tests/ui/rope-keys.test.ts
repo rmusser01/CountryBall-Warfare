@@ -33,6 +33,17 @@ describe('JumpTaps', () => {
 });
 
 describe('reel keys', () => {
+  it('Q climbs and E goes down in every view, and they turn nothing meanwhile', () => {
+    for (const side of [false, true]) {
+      expect(reelInput(set('KeyQ'), side)).toBe(1);
+      expect(reelInput(set('KeyE'), side)).toBe(-1);
+      expect(reelInput(set('KeyQ', 'KeyE'), side)).toBe(0);
+      expect(reelInput(set('KeyQ', 'ArrowUp'), side)).toBe(1);
+    }
+    expect(aimKeys(set('KeyQ'), true, true, true).yaw).toBe(0);
+    expect(aimKeys(set('KeyE'), true, true, true).yaw).toBe(0);
+    expect(aimKeys(set('KeyQ'), true, false, true).yaw).toBe(1);
+  });
   it('in 3D, W and S never reel', () => {
     expect(reelInput(set('KeyW'), false)).toBe(0);
     expect(reelInput(set('KeyS'), false)).toBe(0);

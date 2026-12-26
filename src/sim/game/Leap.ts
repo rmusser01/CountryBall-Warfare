@@ -23,8 +23,10 @@ export interface Leap {
   face: { x: number; z: number };
   /** Horizontal velocity written to the ball every tick, so a wall only stalls it until it is over the edge. */
   push: { x: number; z: number } | null;
+  /** Where the hop onto a ledge comes down: the push starts above its edge and ends over this. */
+  spot?: Vec3;
   flipped: boolean;
-  /** A movement key was held when the flip started and hasn't been let go since. */
+  /** A movement key was held when the flip or the hop onto a ledge started and hasn't been let go since. */
   ignoreHeld: boolean;
   /** A long jump, flying at `speed` along `face`; `skid` is the time left once it has come down. */
   long?: { speed: number; landed: boolean; skid: number };
@@ -37,6 +39,8 @@ export function ignoresKeys(leap: Leap | null, unit: UnitState): boolean {
   // A leap outlives its landing or knock until the next step clears it; it holds nothing back by then.
   if (!leap || unit.moveState === 'knocked') return false;
   if (leap.long) return true; // committed until the skid is over
+  // The hop onto a ledge steers itself, and a swing key still down after it must not roll the ball off again.
+  if (leap.spot) return leap.ignoreHeld || (!unit.grounded && (unit.vel.y > 0 || unit.pos.y >= leap.spot.y));
   if (!leap.flipped || unit.grounded) return false;
   return unit.vel.y > 0 || leap.ignoreHeld;
 }
@@ -50,6 +54,26 @@ export function startLeap(unit: UnitState, move: { x: number; z: number }): Leap
     push: held(move) ? null : { x: face.x * speed, z: face.z * speed },
     flipped: false,
     ignoreHeld: false,
+  };
+}
+
+/** How far above a ledge the ball's hop onto it peaks. */
+const CLIMB_CLEARANCE = 0.4;
+
+/** The hop that ends a climb: up past the edge, then onto `spot`. */
+export function climbLeap(unit: UnitState, spot: Vec3, gravityScale: number): Leap {
+  const g = GRAVITY * gravityScale;
+  unit.vel = { x: 0, y: Math.sqrt(2 * g * (Math.max(0, spot.y - unit.pos.y) + CLIMB_CLEARANCE)), z: 0 };
+  const over = Math.sqrt((2 * CLIMB_CLEARANCE) / g); // half the time it spends above the edge
+  const push = { x: (spot.x - unit.pos.x) / over, z: (spot.z - unit.pos.z) / over };
+  const speed = Math.hypot(push.x, push.z) || 1;
+  return {
+    takeoff: { ...unit.pos },
+    face: { x: push.x / speed, z: push.z / speed },
+    push,
+    spot,
+    flipped: false,
+    ignoreHeld: true,
   };
 }
 
@@ -74,7 +98,7 @@ export function startLongJump(unit: UnitState, move: { x: number; z: number }): 
 
 /** Turns the leap into a backflip from wherever the ball is now. False if it already is one. */
 export function backflip(leap: Leap, unit: UnitState, keyHeld: boolean, gravityScale: number): boolean {
-  if (leap.flipped) return false;
+  if (leap.flipped || leap.spot) return false;
   const g = GRAVITY * gravityScale;
   const h = unit.pos.y - leap.takeoff.y;
   const vy = Math.sqrt(Math.max(0, 2 * GRAVITY * BACKFLIP_HEIGHT - 2 * g * h));
@@ -109,8 +133,12 @@ export function steerLeap(
     return move;
   }
   if (leap.push) {
-    unit.vel.x = leap.push.x;
-    unit.vel.z = leap.push.z;
+    const { push, spot } = leap;
+    // Onto a ledge: straight up past its edge, across, and down on the spot instead of flying past it.
+    const across =
+      !spot || (unit.pos.y >= spot.y && (spot.x - unit.pos.x) * push.x + (spot.z - unit.pos.z) * push.z > 0);
+    unit.vel.x = across ? push.x : 0;
+    unit.vel.z = across ? push.z : 0;
   }
   return deaf ? { x: 0, z: 0 } : move;
 }

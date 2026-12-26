@@ -72,6 +72,7 @@ const BEHIND_FADE_OPACITY = 0.35;
 
 const BEHIND_SIGHT_STEP = 0.05;
 const BEHIND_SIGHT_EASE = 12;
+const BEHIND_ROPE_EASE = 15;
 
 /** Level editor: travel over which the pivot takes up most of a change in ground height. */
 const GROUND_FOLLOW_BLOCKS = 8;
@@ -1252,11 +1253,13 @@ export class HybridCamera {
       this.behindElev = elev;
       const { dir: armDir, dist: desiredDist } = behindArm(grid, pivot, viewYaw, elev + this.behindLift);
 
-      // Snap inward immediately to prevent terrain clipping; ease smoothly outward
-      if (!this.wasBehindMode || desiredDist <= this.behindDist) {
+      // Snap inward immediately to prevent terrain clipping; ease smoothly outward.
+      // On a rope walls swing past all the time: there it glides in, for a moment through the rock.
+      const onRope = engine?.activeTool?.kind === 'rope';
+      if (!this.wasBehindMode || (desiredDist <= this.behindDist && !onRope)) {
         this.behindDist = desiredDist;
       } else {
-        const spring = 1 - Math.exp(-9.0 * safeDt);
+        const spring = 1 - Math.exp(-(desiredDist < this.behindDist ? BEHIND_ROPE_EASE : 9) * safeDt);
         this.behindDist += (desiredDist - this.behindDist) * spring;
       }
       this.wasBehindMode = true;

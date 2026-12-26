@@ -11,7 +11,7 @@ const axis = (held: ReadonlySet<string>, plus: string[], minus: string[]): Dir =
 /**
  * Keyboard aim: J/L turn (yaw, left positive) and I/K tilt. The arrows aim too only where the
  * camera cannot slide (behind-the-ball and first person); elsewhere they look around.
- * While the rope is attached ↑/↓ reel instead. `turnAims`: Q/E turn the camera, and the camera rides the aim.
+ * While the rope is attached ↑/↓ and Q/E climb instead. `turnAims`: Q/E turn the camera, and the camera rides the aim.
  */
 export function aimKeys(
   held: ReadonlySet<string>,
@@ -20,12 +20,13 @@ export function aimKeys(
   turnAims = false,
 ): { yaw: Dir; pitch: Dir } {
   const also = (code: string): string[] => (arrowsAim ? [code] : []);
+  const turn = (code: string): string[] => (turnAims && !hanging ? [code] : []);
   const upDown = (code: string): string[] => (hanging ? [] : also(code));
   return {
     yaw: axis(
       held,
-      ['KeyJ', ...also('ArrowLeft'), ...(turnAims ? ['KeyQ'] : [])],
-      ['KeyL', ...also('ArrowRight'), ...(turnAims ? ['KeyE'] : [])],
+      ['KeyJ', ...also('ArrowLeft'), ...turn('KeyQ')],
+      ['KeyL', ...also('ArrowRight'), ...turn('KeyE')],
     ),
     pitch: axis(held, ['KeyI', ...upDown('ArrowUp')], ['KeyK', ...upDown('ArrowDown')]),
   };

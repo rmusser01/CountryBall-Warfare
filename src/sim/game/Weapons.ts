@@ -826,7 +826,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     maxSpeed: 0,
     shotsPerTurn: 1,
     retreatSeconds: 0,
-    tip: 'Fire with [F] at rock above, swing, and let go with [Space]. 5 latches a turn.',
+    tip: '[F] fires at rock above. [WASD] swing, [Q/E] up / down, [Space] lets go.',
   },
   teleport: {
     id: 'teleport',

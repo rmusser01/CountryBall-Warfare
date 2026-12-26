@@ -21,9 +21,10 @@ export class JumpTaps {
   }
 }
 
-/** The keys that reel while the rope is attached: ↑/↓, plus W/S in Side View, where they don't walk. */
+/** The keys that climb while the rope is attached: Q/E or ↑/↓, plus W/S in Side View, where they don't swing. */
 export function reelKeys(side: boolean): readonly string[] {
-  return side ? ['ArrowUp', 'ArrowDown', 'KeyW', 'KeyS'] : ['ArrowUp', 'ArrowDown'];
+  const climb = ['KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown'];
+  return side ? [...climb, 'KeyW', 'KeyS'] : climb;
 }
 
 /** The held keys that go inert when the rope lets go. In Side View ←/→ swing on the rope but look around off it. */
@@ -31,11 +32,11 @@ export function releaseSpentKeys(side: boolean): readonly string[] {
   return side ? [...reelKeys(true), 'ArrowLeft', 'ArrowRight'] : reelKeys(false);
 }
 
-/** +1 reels in, -1 pays out. */
+/** +1 climbs, -1 goes down. */
 export function reelInput(held: ReadonlySet<string>, side: boolean): -1 | 0 | 1 {
   const has = (...codes: string[]): number =>
     (codes.some((c) => reelKeys(side).includes(c) && held.has(c)) ? 1 : 0);
-  return (has('ArrowUp', 'KeyW') - has('ArrowDown', 'KeyS')) as -1 | 0 | 1;
+  return (has('KeyQ', 'ArrowUp', 'KeyW') - has('KeyE', 'ArrowDown', 'KeyS')) as -1 | 0 | 1;
 }
 
 export function aimAtPoint(from: Vec3, to: Vec3): { yaw: number; pitch: number } {

@@ -1678,9 +1678,11 @@ describe('EffectsRenderer', () => {
       expectAt(ends(two[1])[1], active.pos);
       expectAt(rope.getObjectByName('rope-knob')!.position.clone(), pivots[0]);
 
-      // Drawn in the first-person view too.
+      // Drawn in the first-person view too, but it starts ahead of the eye instead of in it.
       fx.syncEntities(engine, 0.2, true, null);
       expect(rope.visible).toBe(true);
+      expectAt(ends(shownPieces(fx)[1])[0], pivots[1]);
+      expect(ends(shownPieces(fx)[1])[1].distanceTo(new THREE.Vector3(active.pos.x, active.pos.y, active.pos.z))).toBeCloseTo(1.5, 4);
 
       // The longest rope uses the whole pool; a shorter one hides the rest.
       engine.activeTool = ropeTool(Array.from({ length: 16 }, (_, i) => ({ x: 40 + i, y: 32, z: 40 })));

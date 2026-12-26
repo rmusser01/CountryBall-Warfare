@@ -163,6 +163,28 @@ describe('HybridCamera', () => {
     expect(occludedRes.activeUnitOpacity).toBe(0.35);
   });
 
+  it('behind view: on a rope the camera glides in front of a wall that swings past, instead of jumping there', () => {
+    const grid = createFlatGrid(14);
+    const engine = new MatchEngine(createTestConfig(), grid);
+    engine.phase = 'ACTING';
+    const active = engine.getActiveUnit()!;
+    Object.assign(active, { pos: { x: 64, y: 20, z: 64 }, aimYaw: 0, aimPitch: 0 });
+    engine.activeTool = { kind: 'rope' } as MatchEngine['activeTool'];
+    const cam = new THREE.PerspectiveCamera(44, 16 / 9, 0.5, 500);
+    const hybrid = new HybridCamera();
+    hybrid.toggleMode(); // 'behind'
+    hybrid.update(cam, engine, grid, 1 / 60);
+    for (let x = 60; x <= 68; x++) for (let y = 14; y <= 40; y++) grid.set(x, y, 61, VoxelMaterial.ROCK);
+    let most = 0;
+    for (let i = 0; i < 30; i++) {
+      const before = cam.position.clone();
+      hybrid.update(cam, engine, grid, 1 / 60);
+      most = Math.max(most, cam.position.distanceTo(before));
+    }
+    expect(most).toBeLessThan(2.5);
+    expect(cam.position.z).toBeGreaterThan(61.9);
+  });
+
   it('Action Follow-Cam tracks active projectiles during RESOLVING and applies decaying shake', () => {
     const grid = createFlatGrid(14);
     const engine = new MatchEngine(createTestConfig(), grid);

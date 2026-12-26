@@ -117,6 +117,9 @@ function getAimDirection(yaw: number, pitch: number): Vec3 {
   };
 }
 
+/** Blocks between the ball and where its rope starts in first person. */
+const FPS_ROPE_GAP = 1.5;
+
 /** Where the rope's ring shows: the hold under the aim of the local player now choosing a rope, else null. */
 export function ropeRingHold(engine: MatchView): { point: Vec3; normal: Vec3 } | null {
   const active = engine.getActiveUnit();
@@ -1135,7 +1138,7 @@ export class EffectsRenderer {
     this.syncCritters(engine, time, viewerTeamIndex);
     this.syncDisasters(engine, time, viewerTeamIndex);
     this.syncParachute(engine, time, fpsActive, viewerTeamIndex);
-    this.syncRope(engine, viewerTeamIndex);
+    this.syncRope(engine, fpsActive, viewerTeamIndex);
     this.syncAimIndicator(engine, time, fpsActive, viewerTeamIndex);
   }
 
@@ -1160,7 +1163,7 @@ export class EffectsRenderer {
   }
 
   /** The rope for everyone who sees the ball; the ring only for the player aiming it. */
-  private syncRope(engine: MatchView, viewerTeamIndex: number | null): void {
+  private syncRope(engine: MatchView, fpsActive: boolean, viewerTeamIndex: number | null): void {
     const active = engine.getActiveUnit();
     const seen =
       active !== null &&
@@ -1177,14 +1180,19 @@ export class EffectsRenderer {
         piece.visible = false;
         if (i >= pivots.length) continue;
         const from = pivots[i];
-        const to = i + 1 < pivots.length ? pivots[i + 1] : active.pos;
+        const last = i + 1 === pivots.length;
+        const to = last ? active.pos : pivots[i + 1];
         this.tmpDir.set(to.x - from.x, to.y - from.y, to.z - from.z);
-        const length = this.tmpDir.length();
-        if (length < 1e-6) continue;
+        const full = this.tmpDir.length();
+        if (full < 1e-6) continue;
+        this.tmpDir.divideScalar(full);
+        // In first person the rope starts ahead of the eye and thinner, or it would fill the screen
+        const length = last && fpsActive ? Math.max(full / 2, full - FPS_ROPE_GAP) : full;
+        const thick = fpsActive ? 0.5 : 1;
         piece.visible = true;
-        piece.position.set((from.x + to.x) / 2, (from.y + to.y) / 2, (from.z + to.z) / 2);
-        piece.quaternion.setFromUnitVectors(UP_AXIS, this.tmpDir.divideScalar(length));
-        piece.scale.set(1, length, 1);
+        piece.position.set(from.x, from.y, from.z).addScaledVector(this.tmpDir, length / 2);
+        piece.quaternion.setFromUnitVectors(UP_AXIS, this.tmpDir);
+        piece.scale.set(thick, length, thick);
       }
     }
 

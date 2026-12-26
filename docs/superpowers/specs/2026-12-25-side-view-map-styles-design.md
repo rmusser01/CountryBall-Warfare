@@ -35,6 +35,11 @@ lobbies and in the editor. Random includes them, so an old seed played on Random
 - Balls start on the cave floors, and crates come down from the roof.
 - The weapon panel says why such a weapon is missing; setup and the lobby say it when Grotto is picked.
 
+## Practice range
+
+It keeps the three styles it had, so a saved range is the same ground as before, its targets stand on level land,
+and every weapon still works there.
+
 ## Non-goals
 
 Fixed maps; 3D styles; inside maps drawn from nothing in the editor (its tools stop two rows below the top, so

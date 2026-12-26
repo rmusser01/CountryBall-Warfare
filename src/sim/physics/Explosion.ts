@@ -28,6 +28,8 @@ export interface ExplosionHit {
 export interface ExplosionOptions {
   /** Optional predicate protecting specific voxels from crater carving/charring/pruning. */
   isProtectedVoxel?: (x: number, y: number, z: number) => boolean;
+  /** Every block breaks as easily as dirt (super weapons). */
+  breaksAsUsual?: boolean;
   /** Optional per-unit incoming damage multiplier evaluated BEFORE crater carving (e.g. Bunker shelter). */
   getDamageMultiplier?: (unit: UnitState) => number;
 }
@@ -63,7 +65,7 @@ export function applyExplosion(
       )
     : null;
 
-  const { carvedCount, rubble } = grid.carveCrater(center, radius, options?.isProtectedVoxel);
+  const { carvedCount, rubble } = grid.carveCrater(center, radius, options?.isProtectedVoxel, options?.breaksAsUsual);
   const damageRadius = getExplosionDamageRadius(radius);
   const hits: ExplosionHit[] = [];
 

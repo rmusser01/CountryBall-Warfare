@@ -3,6 +3,18 @@ import { CHUNK_SIZE, GRID_X, GRID_Y, GRID_Z, Vec3, VoxelMaterial } from '../core
 const MAX_CARVE_RUBBLE = 24;
 const SPECK_PRUNE_PASSES = 2;
 
+/** How far a blast reaches into each block, next to its usual radius. Blocks not listed: 1. */
+export const BLAST_REACH: Partial<Record<VoxelMaterial, number>> = {
+  [VoxelMaterial.GLASS]: 1 / 0.75,
+  [VoxelMaterial.SAND]: 1 / 0.85,
+  [VoxelMaterial.SNOW]: 1 / 0.85,
+  [VoxelMaterial.ROCK]: 1 / 1.3,
+  [VoxelMaterial.BRICK]: 1 / 1.3,
+  [VoxelMaterial.CONCRETE]: 1 / 1.6,
+  [VoxelMaterial.STEEL]: 1 / 2,
+};
+const WIDEST_REACH = Math.max(...Object.values(BLAST_REACH));
+
 /**
  * 3D voxel terrain grid (default `128 × 64 × 128`, dynamically resizable) divided into
  * chunks of `16 × sizeY × 16`. Tracks per-chunk dirty flags with border padding for incremental meshing.
@@ -21,6 +33,9 @@ export class VoxelGrid {
 
   /** 1 per column (`z * sizeX + x`) a generated structure is in; spawns avoid them. Not saved in maps. */
   structureColumns: Uint8Array | null = null;
+
+  /** Blocks of Forts buildings: a blast reaches them as if they were dirt, whatever they are made of. */
+  isBuilding: ((x: number, y: number, z: number) => boolean) | null = null;
 
   private readonly data: Uint8Array;
   private readonly dirtyChunks: Uint8Array;
@@ -224,7 +239,8 @@ export class VoxelGrid {
   }
 
   /**
-   * Carves a spherical crater around `center` with `radius`, chars a `radius + 1.15` rim,
+   * Carves a spherical crater around `center`: `radius` in plain blocks, `BLAST_REACH` times that in the
+   * others (everywhere `radius` when `breaksAsUsual`, or in a building). Chars a 1.15 rim outside it,
    * prunes isolated 1–2 voxel fragments over 2 passes, and marks affected chunks dirty
    * with `+1` voxel border padding around the charred rim.
    * When `isProtectedVoxel` returns `true` for `(x, y, z)`, that voxel is skipped from
@@ -234,15 +250,16 @@ export class VoxelGrid {
     center: Vec3,
     radius: number,
     isProtectedVoxel?: (x: number, y: number, z: number) => boolean,
+    breaksAsUsual = false,
   ): { carvedCount: number; rubble: Vec3[] } {
-    const minX = Math.max(0, Math.floor(center.x - radius - 2));
-    const maxX = Math.min(this.sizeX - 1, Math.ceil(center.x + radius + 2));
-    const minY = Math.max(1, Math.floor(center.y - radius - 2));
-    const maxY = Math.min(this.sizeY - 1, Math.ceil(center.y + radius + 2));
-    const minZ = this.strip ? 0 : Math.max(0, Math.floor(center.z - radius - 2));
-    const maxZ = this.strip ? this.sizeZ - 1 : Math.min(this.sizeZ - 1, Math.ceil(center.z + radius + 2));
+    const widest = breaksAsUsual ? radius : radius * WIDEST_REACH;
+    const minX = Math.max(0, Math.floor(center.x - widest - 2));
+    const maxX = Math.min(this.sizeX - 1, Math.ceil(center.x + widest + 2));
+    const minY = Math.max(1, Math.floor(center.y - widest - 2));
+    const maxY = Math.min(this.sizeY - 1, Math.ceil(center.y + widest + 2));
+    const minZ = this.strip ? 0 : Math.max(0, Math.floor(center.z - widest - 2));
+    const maxZ = this.strip ? this.sizeZ - 1 : Math.min(this.sizeZ - 1, Math.ceil(center.z + widest + 2));
 
-    const charRadius = radius + 1.15;
     let carvedCount = 0;
     const carvedPositions: Vec3[] = [];
 
@@ -263,11 +280,12 @@ export class VoxelGrid {
           const dz = z + 0.5 - center.z;
           const d = this.strip ? Math.hypot(dx, dy) : Math.hypot(dx, dy, dz);
 
-          if (d <= radius) {
+          const reach = breaksAsUsual || this.isBuilding?.(x, y, z) ? radius : radius * (BLAST_REACH[mat] ?? 1);
+          if (d <= reach) {
             this.writeVoxel(idx, VoxelMaterial.AIR);
             carvedCount++;
             carvedPositions.push({ x: x + 0.5, y: y + 0.5, z: z + 0.5 });
-          } else if (d <= charRadius && mat !== VoxelMaterial.STEEL) {
+          } else if (d <= reach + 1.15 && mat !== VoxelMaterial.STEEL && mat !== VoxelMaterial.SAND) {
             this.writeVoxel(idx, VoxelMaterial.CHARRED);
           }
         }
@@ -285,14 +303,14 @@ export class VoxelGrid {
     }
 
     // Prune isolated 1–2 voxel specks in 2 synchronous passes
-    const pruneMinX = Math.max(0, Math.floor(center.x - radius - 3));
-    const pruneMaxX = Math.min(this.sizeX - 1, Math.ceil(center.x + radius + 3));
-    const pruneMinY = Math.max(1, Math.floor(center.y - radius - 3));
-    const pruneMaxY = Math.min(this.sizeY - 1, Math.ceil(center.y + radius + 3));
-    const pruneMinZ = this.strip ? 0 : Math.max(0, Math.floor(center.z - radius - 3));
+    const pruneMinX = Math.max(0, Math.floor(center.x - widest - 3));
+    const pruneMaxX = Math.min(this.sizeX - 1, Math.ceil(center.x + widest + 3));
+    const pruneMinY = Math.max(1, Math.floor(center.y - widest - 3));
+    const pruneMaxY = Math.min(this.sizeY - 1, Math.ceil(center.y + widest + 3));
+    const pruneMinZ = this.strip ? 0 : Math.max(0, Math.floor(center.z - widest - 3));
     const pruneMaxZ = this.strip
       ? this.sizeZ - 1
-      : Math.min(this.sizeZ - 1, Math.ceil(center.z + radius + 3));
+      : Math.min(this.sizeZ - 1, Math.ceil(center.z + widest + 3));
 
     for (let pass = 0; pass < SPECK_PRUNE_PASSES; pass++) {
       const toPrune: Array<{ x: number; y: number; z: number; idx: number }> = [];

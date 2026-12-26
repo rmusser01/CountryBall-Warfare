@@ -641,6 +641,9 @@ export class MatchEngine implements MatchView {
       }
     }
 
+    const forts = this.fortSystem;
+    if (forts) this.grid.isBuilding = (x, y, z) => forts.isBuildingVoxel(x, y, z);
+
     this.gunGame = Boolean(config.gunGame) && !isFortsMode && !config.practice;
     const ammoRules = this.gunGame ? [] : (Object.entries(config.ammo ?? {}) as Array<[WeaponId, number]>);
     this.teams = config.teams.map((tc, index) => ({
@@ -3285,7 +3288,7 @@ export class MatchEngine implements MatchView {
         y: active.pos.y + dir.y * BLOWTORCH_NOZZLE_OFFSET,
         z: active.pos.z + dir.z * BLOWTORCH_NOZZLE_OFFSET,
       };
-      const { carvedCount } = this.grid.carveCrater(nozzleCenter, BLOWTORCH_RADIUS);
+      const { carvedCount } = this.grid.carveCrater(nozzleCenter, BLOWTORCH_RADIUS, undefined, true);
 
       if (this.fortSystem && carvedCount > 0) {
         const dmg = Math.max(1, Math.round(FORT_DIG_TOOL_VOXEL_DAMAGE * this.damageMultiplier));
@@ -3430,7 +3433,7 @@ export class MatchEngine implements MatchView {
         y: Math.max(active.pos.y - 0.6, minCarveCenterY),
         z: active.pos.z,
       };
-      const { carvedCount } = this.grid.carveCrater(carveCenter, DRILL_RADIUS);
+      const { carvedCount } = this.grid.carveCrater(carveCenter, DRILL_RADIUS, undefined, true);
 
       if (this.fortSystem && carvedCount > 0) {
         const dmg = Math.max(1, Math.round(FORT_DIG_TOOL_VOXEL_DAMAGE * this.damageMultiplier));
@@ -4221,6 +4224,7 @@ export class MatchEngine implements MatchView {
       carvePos,
       UPPERCUT_CARVE_RADIUS,
       this.getProtectedKeepVoxelPredicate(),
+      true,
     );
     if (this.fortSystem) {
       const dmg = Math.round(def.maxDamage * this.damageMultiplier);
@@ -5631,12 +5635,13 @@ export class MatchEngine implements MatchView {
         effectiveMaxDamage,
         current.knockback,
         caps,
-        this.fortSystem
-          ? {
-              isProtectedVoxel: (x, y, z) => this.fortSystem!.isProtectedKeepVoxel(x, y, z),
-              getDamageMultiplier: (u) => this.fortSystem!.getBunkerDamageMultiplier(u, this.grid),
-            }
-          : undefined,
+        {
+          breaksAsUsual: WEAPONS[current.source as WeaponId]?.category === 'super',
+          ...(this.fortSystem && {
+            isProtectedVoxel: (x, y, z) => this.fortSystem!.isProtectedKeepVoxel(x, y, z),
+            getDamageMultiplier: (u) => this.fortSystem!.getBunkerDamageMultiplier(u, this.grid),
+          }),
+        },
       );
       caps = undefined;
 

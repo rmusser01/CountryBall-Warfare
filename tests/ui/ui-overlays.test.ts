@@ -1,3 +1,7 @@
+import { VoxelMaterial } from '../../src/sim/game/Types';
+import { GRASS_OVERLAY_TILE, GRASS_SIDE_TILE, TILE_BYTES, TILE_COUNT } from '../../src/render/LandTiles';
+import type { SavedLandPack } from '../../src/storage/LandPackStore';
+import type { LandTexturesDeps } from '../../src/ui/LandTexturesControl';
 import { practiceConfig } from '../../src/sim/game/Practice';
 import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -172,6 +176,10 @@ class FakeElement {
 
   blur(): void {
     this.blurCount++;
+  }
+
+  getContext(): null {
+    return null; // canvases draw nothing here
   }
 
   findAll(predicate: (el: FakeElement) => boolean): FakeElement[] {
@@ -4829,4 +4837,88 @@ describe('Online Multiplayer UI & MatchView adaptation', () => {
     });
   });
 
+});
+
+describe('Land textures in Custom Match', () => {
+  const originalDocument = (globalThis as { document?: unknown }).document;
+  beforeEach(() => {
+    (globalThis as { document?: unknown }).document = createFakeDocument();
+  });
+  afterEach(() => {
+    (globalThis as { document?: unknown }).document = originalDocument;
+  });
+
+  const tile = (v: number): Uint8Array => new Uint8Array(TILE_BYTES).fill(v);
+  function open(start: SavedLandPack = { name: '', pack: {} }, saves = true) {
+    let current = start;
+    const landTextures: LandTexturesDeps = {
+      get: () => current,
+      set: vi.fn((next: SavedLandPack) => {
+        current = next;
+        return saves;
+      }),
+      readPack: vi.fn(async () => ({ [VoxelMaterial.DIRT]: tile(1), [GRASS_SIDE_TILE]: tile(2), [GRASS_OVERLAY_TILE]: tile(3) })),
+      readPicture: vi.fn(async () => tile(4)),
+    };
+    const parent = new FakeElement('div');
+    new SetupOverlay(parent as unknown as HTMLElement, { onPreviewChange: vi.fn(), onStartMatch: vi.fn(), storage: null, landTextures });
+    const root = parent.find((el) => el.className === 'land-textures')!;
+    const button = (label: string) => root.find((el) => el.tagName === 'BUTTON' && (el.textContent === label || el.getAttribute('aria-label') === label))!;
+    const pick = async (opener: string, name: string): Promise<void> => {
+      const input = root.findAll((el) => el.type === 'file')[opener === 'Import pack…' ? 0 : 1];
+      input.click = () => {
+        input.files = [{ name } as never];
+        input.dispatch('change');
+      };
+      button(opener).click();
+      await new Promise((r) => setTimeout(r, 0));
+    };
+    const status = () => root.find((el) => el.getAttribute('role') === 'status')!.textContent;
+    return { landTextures, root, button, pick, status, current: () => current };
+  }
+
+  it('is left out where nobody passes it', () => {
+    const parent = new FakeElement('div');
+    new SetupOverlay(parent as unknown as HTMLElement, { onPreviewChange: vi.fn(), onStartMatch: vi.fn(), storage: null });
+    expect(parent.find((el) => el.className === 'land-textures')).toBeUndefined();
+  });
+
+  it('shows one tile per block type, imports a pack and resets it', async () => {
+    const ui = open();
+    expect(ui.root.findAll((el) => el.tagName === 'CANVAS')).toHaveLength(TILE_COUNT);
+    expect(ui.button('Reset').disabled).toBe(true);
+    await ui.pick('Import pack…', 'Faithful 32x.zip');
+    expect(ui.current().name).toBe('Faithful 32x');
+    expect(Object.keys(ui.current().pack)).toHaveLength(3);
+    expect(ui.status()).toContain('Faithful 32x');
+    ui.button('Reset').click();
+    expect(ui.current()).toEqual({ name: '', pack: {} });
+    expect(ui.button('Reset').disabled).toBe(true);
+  });
+
+  it('changes a single block, and a picture for the grass side drops the pack overlay', async () => {
+    const ui = open({ name: 'Faithful', pack: { [VoxelMaterial.DIRT]: tile(1), [GRASS_OVERLAY_TILE]: tile(3) } });
+    await ui.pick('Rock: choose a picture', 'me.jpg');
+    expect(ui.current().pack[VoxelMaterial.ROCK]).toEqual(tile(4));
+    expect(ui.current().pack[VoxelMaterial.DIRT]).toEqual(tile(1));
+    expect(ui.current().pack[GRASS_OVERLAY_TILE]).toEqual(tile(3));
+    await ui.pick('Grass side: choose a picture', 'me.jpg');
+    expect(ui.current().pack[GRASS_SIDE_TILE]).toEqual(tile(4));
+    expect(ui.current().pack[GRASS_OVERLAY_TILE]).toBeUndefined();
+  });
+
+  it('says what went wrong and keeps the old textures', async () => {
+    const ui = open({ name: 'Faithful', pack: { [VoxelMaterial.DIRT]: tile(1) } });
+    vi.mocked(ui.landTextures.readPack).mockRejectedValueOnce(new Error("That isn't a .zip file."));
+    await ui.pick('Import pack…', 'notes.txt');
+    expect(ui.status()).toBe("That isn't a .zip file.");
+    expect(ui.landTextures.set).not.toHaveBeenCalled();
+    expect(ui.button('Import pack…').disabled).toBe(false);
+  });
+
+  it('warns when the browser has no room to remember them', async () => {
+    const ui = open(undefined, false);
+    await ui.pick('Import pack…', 'big.zip');
+    expect(ui.status()).toContain('until you close the game');
+  });
 });

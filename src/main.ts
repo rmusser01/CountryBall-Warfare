@@ -100,6 +100,8 @@ import { registerCustomNations, setHiddenCustomFlags } from './sim/game/Roster';
 import { loadAudio, saveAudio } from './storage/SetupPrefs';
 import { prepareClip, recordClip, canRecord } from './audio/ClipPrep';
 import { preparePicture } from './ui/PicturePrep';
+import { packFromZip, pictureToTile } from './ui/ResourcePack';
+import { loadLandPack, saveLandPack, type SavedLandPack } from './storage/LandPackStore';
 import { loadPlayerName } from './storage/PlayerName';
 import { loadShowOthersMedia, saveShowOthersMedia } from './storage/MediaPrefs';
 import { loadShotGhost, saveShotGhost } from './storage/ShotGhostPrefs';
@@ -429,6 +431,14 @@ function bootstrap(): void {
 
   const editorRenderer = new EditorRenderer();
   diorama.scene.add(editorRenderer.group);
+
+  let landPack = loadLandPack();
+  const showLandPack = (next: SavedLandPack): void => {
+    landPack = next;
+    diorama.mesher.setPack(next.pack);
+    editorRenderer.setLandPack(next.pack);
+  };
+  showLandPack(landPack);
 
   const unitGroup = new THREE.Group();
   unitGroup.name = 'units-root';
@@ -3120,6 +3130,15 @@ function bootstrap(): void {
         return teamLibrary.save(Object.keys(customNations).length ? { ...t, customNations } : t, id);
       },
       remove: (id) => teamLibrary.remove(id),
+    },
+    landTextures: {
+      get: () => landPack,
+      set: (next) => {
+        showLandPack(next);
+        return saveLandPack(next);
+      },
+      readPack: (file) => packFromZip(file, pictureToTile),
+      readPicture: pictureToTile,
     },
     createCountryPreview,
     countryLibrary: {

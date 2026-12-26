@@ -1,5 +1,6 @@
 import { effectiveHp } from '../../src/sim/physics/Damage';
 import { describe, expect, it } from 'vitest';
+import { applyDirectDamage, triggerExplosion } from '../../src/sim/game/engine/Blasts';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
   FIXED_DT,
@@ -313,7 +314,7 @@ describe('Wave 4 super weapons — fireSuperStrike', () => {
 
   it('triggerExplosion skips UNIT_DAMAGED for zero-damage hits but still knocks back', () => {
     const { engine, enemy } = setupArena();
-    internals(engine).triggerExplosion({ ...enemy.pos }, 3, 50, 12, 0, 'obelisk', { [enemy.id]: 0 });
+    triggerExplosion(engine, { ...enemy.pos }, 3, 50, 12, 0, 'obelisk', { [enemy.id]: 0 });
     const events = engine.drainEvents();
     expect(enemy.hp).toBe(100);
     expect(Math.hypot(enemy.vel.x, enemy.vel.y, enemy.vel.z)).toBeGreaterThan(0);
@@ -324,13 +325,13 @@ describe('Wave 4 super weapons — fireSuperStrike', () => {
   it('UNIT_DAMAGED and damage stats count only the HP actually lost', () => {
     const { engine, active, enemy } = setupArena();
     enemy.hp = 7;
-    internals(engine).triggerExplosion({ ...enemy.pos }, 3, 50, 12, active.teamIndex, 'bazooka');
+    triggerExplosion(engine, { ...enemy.pos }, 3, 50, 12, active.teamIndex, 'bazooka');
     expect(engine.drainEvents().find((e) => e.type === 'UNIT_DAMAGED' && e.unitId === enemy.id)).toMatchObject({ damage: 7, killed: false });
     expect(engine.stats.totalDamageByTeam[active.teamIndex]).toBe(7);
     expect(engine.stats.biggestSingleHit.damage).toBe(7);
     const b = setupArena();
     b.enemy.hp = 10;
-    internals(b.engine).applyDirectDamage(b.enemy, 45, b.active.teamIndex, 'sniper');
+    applyDirectDamage(b.engine, b.enemy, 45, b.active.teamIndex, 'sniper');
     expect(b.engine.drainEvents().find((e) => e.type === 'UNIT_DAMAGED')).toMatchObject({ damage: 10, killed: false });
   });
 

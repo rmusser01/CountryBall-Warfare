@@ -142,6 +142,32 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
+const BUILDING_MATERIALS: ReadonlySet<VoxelMaterial> = new Set([
+  VoxelMaterial.STEEL,
+  VoxelMaterial.BRICK,
+  VoxelMaterial.CONCRETE,
+  VoxelMaterial.GLASS,
+  VoxelMaterial.WOOD,
+]);
+const GROUND_COVER: ReadonlySet<VoxelMaterial> = new Set([VoxelMaterial.GRASS, VoxelMaterial.SAND, VoxelMaterial.SNOW]);
+
+/**
+ * Whether a block belongs to something placed on the map rather than to the ground.
+ * ponytail: the map does not record what was placed, so this goes by material, and by rock standing
+ * 4 or more high on grass, sand or snow (a fort wall; natural caps on sand are up to 3). Rock on bare
+ * rock or dirt goes unnoticed; tag cells if it matters.
+ */
+function isBuilt(grid: VoxelGrid, x: number, y: number, z: number): boolean {
+  const material = grid.get(x, y, z);
+  if (material !== VoxelMaterial.ROCK) return BUILDING_MATERIALS.has(material);
+  let below = y - 1;
+  while (grid.get(x, below, z) === VoxelMaterial.ROCK) below--;
+  if (!GROUND_COVER.has(grid.get(x, below, z))) return false;
+  let top = y;
+  while (grid.get(x, top + 1, z) === VoxelMaterial.ROCK) top++;
+  return top - below >= 4;
+}
+
 function fillBlankOcean(grid: VoxelGrid): void {
   grid.structureColumns = null;
   const data = grid.rawData();
@@ -466,9 +492,10 @@ export class EditorSession {
 
   /**
    * Second corner, read on the plane at the pressed height. A box begun on a side face never grows
-   * back into it. A ray that misses the plane keeps the last corner.
+   * back into it. A ray that misses the plane keeps the last corner. `reach` caps how far off the
+   * corner may be: from close by the plane is seen edge on, and a small turn would cross the map.
    */
-  dragBox(origin: Vec3, dir: Vec3): void {
+  dragBox(origin: Vec3, dir: Vec3, reach = Infinity): void {
     const drag = this.boxDrag;
     if (!drag) return;
     if (this.grid.strip) {
@@ -478,7 +505,7 @@ export class EditorSession {
       return;
     }
     if (Math.abs(dir.y) < 1e-6) return;
-    const t = (drag.plane - origin.y) / dir.y;
+    const t = Math.min((drag.plane - origin.y) / dir.y, reach);
     if (t <= 0) return;
     const outside = (cell: number, first: number, normal: number): number =>
       normal > 0 ? Math.max(cell, first) : normal < 0 ? Math.min(cell, first) : cell;
@@ -690,6 +717,18 @@ export class EditorSession {
     const shape = this.placedShape;
     if (!shape) return c;
     return { x: c.x - Math.floor(shape.w / 2), y: c.y, z: this.grid.strip ? 0 : c.z - Math.floor(shape.d / 2) };
+  }
+
+  /** Whether a stamp here would run into something already built. The thing being moved does not count. */
+  stampOverlaps(hit: { point: Vec3; normal: Vec3 }): boolean {
+    const shape = this.placedShape;
+    if (!shape) return false;
+    const { aimGrid } = this;
+    let overlaps = false;
+    this.eachBlock(shape, this.stampOrigin(hit), (x, y, z) => {
+      overlaps ||= isBuilt(aimGrid, x, y, z);
+    });
+    return overlaps;
   }
 
   /** Every solid block of `shape` standing at `at`, cut to the editable area. */
@@ -1318,6 +1357,22 @@ export class EditorSession {
       }
     }
     return valid;
+  }
+
+  /** How many balls of each team would start without a pin, with the pins given out as a match does it. */
+  ballsWithoutPin(teamSizes: readonly number[]): number[] {
+    const valid = this.spawns.filter((pin) => this.validateSpawnPin(pin) === 'valid');
+    const own = teamSizes.map((_, t) => valid.filter((pin) => pin.teamIndex === t).length);
+    let anyTeam = valid.filter((pin) => pin.teamIndex === null).length;
+    const without = teamSizes.map(() => 0);
+    for (let slot = 0; slot < Math.max(0, ...teamSizes); slot++) {
+      for (let t = 0; t < teamSizes.length; t++) {
+        if (slot >= teamSizes[t] || slot < own[t]) continue;
+        if (anyTeam > 0) anyTeam--;
+        else without[t]++;
+      }
+    }
+    return without;
   }
 
   /**

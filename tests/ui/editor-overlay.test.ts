@@ -238,6 +238,7 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     const root = new FakeEl('DIV');
     const cbs = makeCallbacks();
     const overlay = new EditorOverlay(root as unknown as HTMLElement, cbs);
+    overlay.setTeamSizes([2, 2]);
     const session = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat', name: 'Fort Clay' });
 
     expect(overlay.isOpen()).toBe(false);
@@ -353,7 +354,10 @@ describe('EditorOverlay two-zone UI & debounced water slider', () => {
     // Status bar & toast
     const statusBar = findAll(root, (e) => e.className.includes('editor-status-bar'))[0];
     expect(statusBar.textContent).toContain('32');
-    expect(statusBar.textContent).toContain('1/1');
+    expect(statusBar.textContent).toContain('1/4 balls have a pin');
+    const missing = findAll(root, (e) => e.className.includes('editor-spawn-missing')).map((e) => e.textContent);
+    expect(missing).toHaveLength(2);
+    expect(missing.join()).toMatch(/T1: \d balls? ha(s|ve) no pin/);
     overlay.showToast('Map saved!', false);
     const toast = findAll(root, (e) => e.className.includes('editor-toast'))[0];
     expect(toast.textContent).toBe('Map saved!');

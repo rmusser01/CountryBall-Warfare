@@ -232,6 +232,13 @@ describe('box tool', () => {
     }
   });
 
+  it('from up close, looking level reaches no further than `reach`', () => {
+    const s = boxSession();
+    s.startBox({ point: { x: 40.5, y: 2, z: 40.5 }, normal: UP });
+    s.dragBox({ x: 30.5, y: 4, z: 40.5 }, { x: 1, y: -0.001, z: 0 }, 20);
+    expect(s.boxPreview).toMatchObject({ min: { x: 40, z: 40 }, max: { x: 50, z: 40 } });
+  });
+
   it('hollow makes four walls with no floor or roof', () => {
     const s = boxSession(3, true);
     box(s, 20, 30, 24, 34);

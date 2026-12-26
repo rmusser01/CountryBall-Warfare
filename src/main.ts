@@ -149,7 +149,7 @@ const NET_BANNER_AUTO_CLEAR_MS = 5000;
 
 /** Tools that only work in the orbit view. */
 function needsOrbitView(tool: EditorToolId): boolean {
-  return tool === 'box' || isStampTool(tool) || isFortEditorTool(tool);
+  return isStampTool(tool) || isFortEditorTool(tool);
 }
 
 /** Tools that show a thing on the pointer and place it with a click. */
@@ -473,6 +473,8 @@ function bootstrap(): void {
   let editorSculpting = false;
   let pointerOverCanvas = false;
   let editorCreativeFly = false;
+  /** What fly mode goes back to when the picked tool does not work in it. */
+  let lastFlyTool: EditorToolId = 'add';
   let editorReturnView: { session: EditorSession; view: OrbitView } | null = null;
   let editorFastFly = false;
   let wSprintActive = false;
@@ -999,12 +1001,13 @@ function bootstrap(): void {
     if (enabled) {
       editorSession.mirrorPicking = false;
       if (needsOrbitView(editorSession.tool)) {
-        editorSession.tool = 'add';
+        editorSession.tool = lastFlyTool;
       }
       editorCreativeFly = true;
       hybridCamera.setEditorFlyMode(true, editorSession.grid);
     } else {
       editorCreativeFly = false;
+      lastFlyTool = editorSession.tool;
       exitPointerLockSafe();
       hybridCamera.setEditorFlyMode(false);
       editorRenderer.updateBlockCursor(false, null, null, editorSession.material);
@@ -1577,6 +1580,7 @@ function bootstrap(): void {
     const supportsSeaLevelPlane =
       editorSession.tool === 'add' ||
       editorSession.tool === 'carve' ||
+      editorSession.tool === 'box' ||
       isHillTool(editorSession.tool) ||
       editorSession.tool === 'flatten';
     return raycastEditorFromNdc(0, 0, maxDist, supportsSeaLevelPlane);
@@ -2164,6 +2168,10 @@ function bootstrap(): void {
     }
   };
 
+  /** A match started from the Level Editor, whose map is still open behind it. */
+  const inTestMatch = (): boolean =>
+    returnToEditorAfterMatch && editorSession !== null && session !== null && session.mode !== 'online';
+
   const openPauseMenu = (): void => {
     const view = session?.view ?? null;
     if (!session || !view || view.phase === 'MATCH_OVER' || endOverlay.isOpen()) return;
@@ -2183,7 +2191,11 @@ function bootstrap(): void {
           activeCustomGridTemplate !== null ||
           editorSession !== null,
       );
-    endOverlay.showPause(sound.getVolume(), sound.isMuted(), isCustomMap, { isOnline, shotGhost: shotGhostOn });
+    endOverlay.showPause(sound.getVolume(), sound.isMuted(), isCustomMap, {
+      isOnline,
+      shotGhost: shotGhostOn,
+      testMatch: inTestMatch(),
+    });
   };
 
   const resumeMatch = (): void => {
@@ -2476,6 +2488,7 @@ function bootstrap(): void {
 
     const activeEditor = editorSession;
     returnToEditorAfterMatch = false;
+    editorOverlay.setTeamSizes(setupOverlay.getCurrentConfig().teams.map((t) => t.nations.length));
     appMode = 'editor';
     exitPointerLockSafe();
     editorHoverHit = null;
@@ -2622,7 +2635,7 @@ function bootstrap(): void {
     fortRenderer.sync(view, elapsedTime, viewerTeam, null);
     shotGhost.reset();
 
-    matchHud.show();
+    matchHud.show(inTestMatch());
     matchHud.update(
       view,
       hybridCamera.mode,
@@ -3752,6 +3765,7 @@ function bootstrap(): void {
       sound.unlock();
       openPauseMenu();
     },
+    onBackToEditor: () => enterEditorMode(),
     onToggleMute: () => {
       sound.unlock();
       sound.setMuted(!sound.isMuted());
@@ -4005,6 +4019,11 @@ function bootstrap(): void {
           editorHoverHit = hit;
           if (!hit || !flyClickTool(editorSession.tool, e.button)) return;
 
+          if (editorSession.tool === 'box') {
+            editorSession.startBox(hit); // follows the crosshair until the button is let go
+            return;
+          }
+
           if (editorSession.tool === 'spawn') {
             executeCreativeAction(e.button, true);
             return;
@@ -4122,6 +4141,7 @@ function bootstrap(): void {
         if (isPointerLocked()) {
           const { dx, dy } = lookDelta(e);
           hybridCamera.lookEditorFly(dx, dy);
+          if (editorSession.boxDragging && e.buttons & 2) cancelEditorModes(); // as in the orbit view
         }
         return;
       }
@@ -4259,6 +4279,9 @@ function bootstrap(): void {
   window.addEventListener('pointerup', (e) => {
     if (appMode === 'editor' && editorSession) {
       if (editorCreativeFly) {
+        if (e.button === 0 && editorSession.finishBox() > 0) {
+          diorama.mesher.syncDirtyChunks(editorSession.grid);
+        }
         if (creativeHoldButton === null || e.button === creativeHoldButton) {
           commitActiveEditorStroke();
         }
@@ -4703,6 +4726,11 @@ function bootstrap(): void {
       } else if (!endOverlay.isOpen() && view.phase !== 'MATCH_OVER') {
         openPauseMenu();
       }
+      return;
+    }
+
+    if (e.code === 'KeyM' && !e.repeat && !e.metaKey && !e.ctrlKey && inTestMatch()) {
+      enterEditorMode();
       return;
     }
 
@@ -5766,7 +5794,9 @@ function bootstrap(): void {
 
       // Box tool: the dragged box with its size, or the block the box would start at.
       // Re-aimed every frame, so moving the camera mid-drag moves the far corner too
-      if (sessionRef.boxDragging && lastPointerClient) {
+      if (sessionRef.boxDragging && editorCreativeFly) {
+        sessionRef.dragBox(diorama.camera.position, getEditorCameraDir(), CREATIVE_BRUSH_REACH);
+      } else if (sessionRef.boxDragging && lastPointerClient) {
         const ray = pointerRay(lastPointerClient.x, lastPointerClient.y);
         if (ray) sessionRef.dragBox(ray.origin, ray.dir);
       }
@@ -5775,17 +5805,20 @@ function bootstrap(): void {
         const { min, max } = boxRange;
         const across = `${max.x - min.x + 1} × ${max.y - min.y + 1}`;
         editorOverlay.setFortHoverHint(strip ? across : `${across} × ${max.z - min.z + 1}`);
-      } else if ((sessionRef.tool === 'box' || sessionRef.capturingObject) && !editorCreativeFly && !sessionRef.mirrorPicking && editorHoverHit) {
+      } else if ((sessionRef.tool === 'box' || sessionRef.capturingObject) && !sessionRef.mirrorPicking && editorHoverHit) {
         boxRange = sessionRef.boxHover(editorHoverHit);
       }
       // While something is carried, the outline stays on its old spot
       editorRenderer.updateBoxPreview(boxRange ?? sessionRef.carrying);
 
       const stampHit = isStampTool(sessionRef.tool) && !sessionRef.mirrorPicking ? editorHoverHit : null;
+      const stampOverlaps = stampHit !== null && sessionRef.stampOverlaps(stampHit);
+      if (stampOverlaps) editorOverlay.setFortHoverHint('Runs into something already here');
       editorRenderer.updateObjectPreview(
         stampHit ? sessionRef.placedShape : null,
         stampHit ? sessionRef.stampOrigin(stampHit) : null,
         sessionRef.biome,
+        stampOverlaps,
       );
       const keepHalf = sessionRef.mirrorPicking ? mirrorHalfAt(editorHoverHit?.point) : null;
       editorRenderer.updateMirrorGuide(

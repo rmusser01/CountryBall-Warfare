@@ -91,7 +91,7 @@ export class EndOverlay {
     volume: number,
     muted: boolean,
     isCustomMap = false,
-    opts?: { isOnline?: boolean; shotGhost?: boolean },
+    opts?: { isOnline?: boolean; shotGhost?: boolean; testMatch?: boolean },
   ): void {
     const isOnline = Boolean(opts?.isOnline);
     this.mode = 'pause';
@@ -183,9 +183,9 @@ export class EndOverlay {
         ),
       );
       if (isCustomMap) {
-        danger.appendChild(
-          makeConfirmButton('Edit Map', 'btn end-edit-map-btn', () => this.callbacks.onEditMap?.()),
-        );
+        // A test match from the Level Editor has nothing to lose, so one click ends it
+        const make = opts?.testMatch ? makeButton : makeConfirmButton;
+        danger.appendChild(make('Edit Map', 'btn end-edit-map-btn', () => this.callbacks.onEditMap?.()));
       } else {
         danger.appendChild(
           makeConfirmButton('New Random Island', 'btn', () => this.callbacks.onNewIsland()),

@@ -2953,6 +2953,11 @@ button.tp-head {
   font-weight: 700;
 }
 
+.editor-spawn-missing {
+  color: #fde68a;
+  border-color: rgba(253, 230, 138, 0.45);
+}
+
 .editor-spawn-team {
   display: inline-flex;
   align-items: center;

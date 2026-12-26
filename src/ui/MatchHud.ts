@@ -45,6 +45,8 @@ export interface MatchHudCallbacks {
   onToggleLook?: () => void;
   onSkipTurn: () => void;
   onOpenPause: () => void;
+  /** Test matches from the Level Editor only: end it and go back to the map. */
+  onBackToEditor?: () => void;
   onToggleMute: () => void;
   onDetachJetpack?: () => void;
   onDetachPogo?: () => void;
@@ -373,6 +375,7 @@ export class MatchHud {
   private skipBtn!: HTMLButtonElement;
   private muteAction!: ActionButton;
   private pauseBtn!: HTMLButtonElement;
+  private editorBtn!: HTMLButtonElement;
 
   constructor(parent: HTMLElement, callbacks: MatchHudCallbacks) {
     this.parent = parent;
@@ -574,6 +577,7 @@ export class MatchHud {
     this.netBannerEl.style.display = 'none';
 
     topRight.appendChild(this.buildSystemRow());
+    topRight.appendChild(this.editorBtn); // its own line: the row above has no room left beside the turn timer
     topRight.appendChild(this.netPillEl);
     topRight.appendChild(this.netBannerEl);
     topRight.appendChild(wind);
@@ -957,6 +961,11 @@ export class MatchHud {
     const pause = this.makeAction('☰', 'Menu', 'Esc', '', () => this.callbacks.onOpenPause());
     this.pauseBtn = pause.btn;
 
+    const editor = this.makeAction('✏️', 'Editor', 'M', 'hud-editor-btn hud-interactive', () => this.callbacks.onBackToEditor?.());
+    this.editorBtn = editor.btn;
+    this.editorBtn.title = 'Back to the Level Editor [M]';
+    this.editorBtn.style.display = 'none';
+
     row.appendChild(this.camAction.btn);
     row.appendChild(this.fpsAction.btn);
     row.appendChild(this.lookAction.btn);
@@ -1010,7 +1019,9 @@ export class MatchHud {
     return this.phrases?.pick(number) ?? false;
   }
 
-  show(): void {
+  /** `testMatch`: started from the Level Editor, so it offers the way back. */
+  show(testMatch = false): void {
+    this.editorBtn.style.display = testMatch ? '' : 'none';
     this.firstHints.start();
     this.root.style.display = 'block';
     this.phrases?.close();

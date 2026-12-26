@@ -1988,12 +1988,16 @@ describe('UI Overlays (Task 10)', () => {
         });
       }
 
+      const editorBtn = parent.find((el) => el.className.includes('hud-editor-btn'))!;
+      hud.show(true);
+      expect(editorBtn.style.display).toBe(''); // a test match from the Level Editor
       hud.show();
+      expect(editorBtn.style.display).toBe('none');
       hud.update(engine, 'tabletop', false);
 
       const initialButtons = parent.findAll((el) => el.tagName === 'BUTTON');
-      // 9 quick-bar slots + arsenal drawer items + Arsenal toggle + Build toggle + 6 Fort cards + Upgrade + Repair + [?] + Cam + FPS + Look + Skip + Mute + Menu + Skip hints + Close arsenal (touch)
-      expect(initialButtons.length).toBe(QUICK_BAR_WEAPONS.length + WEAPON_ORDER.length + 19);
+      // 9 quick-bar slots + arsenal drawer items + Arsenal toggle + Build toggle + 6 Fort cards + Upgrade + Repair + [?] + Cam + FPS + Look + Skip + Mute + Menu + Editor + Skip hints + Close arsenal (touch)
+      expect(initialButtons.length).toBe(QUICK_BAR_WEAPONS.length + WEAPON_ORDER.length + 20);
 
       // Update again — exact same button instances must remain
       hud.update(engine, 'behind', true);
@@ -3231,6 +3235,11 @@ describe('SetupOverlay Custom Maps & EndOverlay Edit Map controls', () => {
     expect(onEditMap).toHaveBeenCalledTimes(1);
     expect(pauseEditBtn.blurCount).toBe(2);
 
+    // A test match from the Level Editor goes back on the first click
+    overlay.showPause(0.8, false, true, { testMatch: true });
+    parent.findAll((el) => el.tagName === 'BUTTON' && el.textContent === 'Edit Map').at(-1)!.click();
+    expect(onEditMap).toHaveBeenCalledTimes(2);
+
     // Match Over on custom map
     const customEngine = new MatchEngine(
       makeTestConfig({
@@ -3261,7 +3270,7 @@ describe('SetupOverlay Custom Maps & EndOverlay Edit Map controls', () => {
     expect(rematchSameBtn.blurCount).toBe(1);
 
     endEditBtn.click();
-    expect(onEditMap).toHaveBeenCalledTimes(2);
+    expect(onEditMap).toHaveBeenCalledTimes(3);
     expect(endEditBtn.blurCount).toBe(1);
 
     backBtn.click();

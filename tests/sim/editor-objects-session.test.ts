@@ -177,3 +177,51 @@ describe('stamping an object', () => {
     expect(same(s.grid.rawData(), before)).toBe(true);
   });
 });
+
+describe('stampOverlaps', () => {
+  const { ROCK, GRASS, DIRT, SAND } = VoxelMaterial;
+  const column = (s: EditorSession, x: number, blocks: VoxelMaterial[]) => blocks.forEach((m, i) => s.grid.set(x, 2 + i, 40, m));
+
+  it('warns over a building or a rock wall, not over plain ground', () => {
+    const s = ocean();
+    s.stampShape = shape(3, 4, 3);
+    expect(s.stampOverlaps(ground(30.5, 30.5))).toBe(false);
+    expect(s.stampObject(ground(30.5, 30.5))).toBeGreaterThan(0);
+    expect(s.stampOverlaps(ground(32.5, 30.5))).toBe(true);
+    expect(s.stampOverlaps(ground(33.5, 30.5))).toBe(false); // side by side
+    expect(s.stampOverlaps(ground(30.5, 30.5, 6))).toBe(false); // on its roof
+
+    column(s, 50, [DIRT, DIRT, DIRT, GRASS]); // a slope beside the spot
+    column(s, 60, [SAND, ROCK, ROCK, ROCK]); // the rock cap of a desert hill
+    column(s, 70, [GRASS, ROCK, ROCK, ROCK, ROCK]); // a fort wall
+    expect([50.5, 60.5, 70.5].map((x) => s.stampOverlaps(ground(x, 40.5)))).toEqual([false, false, true]);
+  });
+
+  it('does not count the old spot of what the Move tool carries', () => {
+    const s = ocean();
+    hut(s);
+    s.tool = 'move';
+    s.startBox(ground(18.5, 18.5));
+    s.dragBox(...down(24.5, 24.5));
+    s.finishCapture();
+    expect(s.carrying).not.toBeNull();
+    expect(s.stampOverlaps(ground(22.5, 21.5))).toBe(false);
+  });
+});
+
+describe('ballsWithoutPin', () => {
+  it('counts team pins first, then shares any-team pins out as a match does', () => {
+    const s = new EditorSession({ mapSize: 'small', biome: 'temperate', starter: 'flat' });
+    const y = s.grid.getSurfaceY(64, 64) + 1;
+    const pins = (...teams: Array<number | null>) => {
+      s.spawns = teams.map((teamIndex, i) => ({ id: `p${i}`, x: 50.5 + i * 3, y, z: 64.5, teamIndex }));
+      return s.ballsWithoutPin([4, 4]);
+    };
+    expect(pins()).toEqual([4, 4]);
+    expect(pins(0, 0, 0, 0, 1, 1, 1)).toEqual([0, 1]);
+    expect(pins(0, 0, 0, 0, 0, 1)).toEqual([0, 3]); // a fifth pin helps nobody else
+    expect(pins(0, 0, null, null, null)).toEqual([1, 2]);
+    s.spawns = s.spawns.map((pin) => ({ ...pin, y: 1 }));
+    expect(s.ballsWithoutPin([4, 4])).toEqual([4, 4]); // under water
+  });
+});

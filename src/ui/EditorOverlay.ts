@@ -315,6 +315,7 @@ export class EditorOverlay {
   private squareUpBtn!: HTMLButtonElement;
   private playBtn!: HTMLButtonElement;
   private playtestFortsBtn!: HTMLButtonElement;
+  private teamSizes: readonly number[] = [];
   private hillGroupEl!: HTMLElement;
   private readonly hillButtons = new Map<EditorToolId, HTMLButtonElement>();
   private importFileInput!: HTMLInputElement;
@@ -1521,6 +1522,11 @@ export class EditorOverlay {
     return this.open;
   }
 
+  /** Balls in each team of the match a test play would start. */
+  setTeamSizes(sizes: readonly number[]): void {
+    this.teamSizes = sizes;
+  }
+
   /** Syncs the compact terrain selector to an external preset/country choice (e.g. from Setup). */
   setTerrainSelection(preset: IslandPreset, countryMap?: CountryMapConfig): void {
     this.mapSelector.setState(preset, countryMap);
@@ -1720,13 +1726,16 @@ export class EditorOverlay {
 
     // Spawn pins list & status counts
     const totalSpawns = session.spawns.length;
-    const validSpawns = session.getValidSpawnCount();
+    const badSpawns = totalSpawns - session.getValidSpawnCount();
+    const balls = this.teamSizes.reduce((sum, n) => sum + n, 0);
+    const withoutPin = session.ballsWithoutPin(this.teamSizes);
+    const pinned = `${balls - withoutPin.reduce((sum, n) => sum + n, 0)}/${balls}`;
     this.spawnListHeadingEl.textContent =
       totalSpawns > 0
-        ? `Spawn Pins (${validSpawns}/${totalSpawns} valid)`
+        ? `Spawn Pins (${pinned} balls)`
         : 'Spawn Pins (0)';
 
-    this.syncSpawnListDom(session);
+    this.syncSpawnListDom(session, withoutPin);
 
     // Bottom status bar
     if (cursorPos) {
@@ -1737,14 +1746,14 @@ export class EditorOverlay {
 
     this.statusSpawnsEl.textContent =
       totalSpawns > 0
-        ? `Spawns: ${validSpawns}/${totalSpawns} valid`
+        ? `Spawns: ${pinned} balls have a pin${badSpawns > 0 ? ` · ${badSpawns} bad` : ''}`
         : 'Spawns: 0 (auto)';
 
     this.dirtyBadgeEl.classList.toggle('unsaved', session.dirty);
     this.dirtyBadgeEl.textContent = session.dirty ? '● Unsaved' : 'Saved';
   }
 
-  private syncSpawnListDom(session: EditorSession): void {
+  private syncSpawnListDom(session: EditorSession, withoutPin: readonly number[]): void {
     const parts: string[] = [];
     const statuses: SpawnPinStatus[] = [];
 
@@ -1755,7 +1764,7 @@ export class EditorOverlay {
       parts.push(`${pin.id}:${Math.floor(pin.x)},${Math.round(pin.y)},${Math.floor(pin.z)}:${pin.teamIndex ?? 'a'}:${status}`);
     }
 
-    const sig = parts.join('|');
+    const sig = `${parts.join('|')}/${withoutPin.join()}`;
     if (sig === this.lastSpawnSignature && this.spawnListEl.children.length > 0) {
       return;
     }
@@ -1769,6 +1778,16 @@ export class EditorOverlay {
       this.spawnListEl.appendChild(empty);
       return;
     }
+
+    // On top, where a list long enough to scroll still shows them
+    withoutPin.forEach((count, t) => {
+      if (count === 0) return;
+      const row = document.createElement('div');
+      row.className = 'editor-spawn-row editor-spawn-missing';
+      row.textContent = `T${t + 1}: ${count} ${count === 1 ? 'ball has' : 'balls have'} no pin`;
+      row.title = 'The game picks a spot for a ball without a pin';
+      this.spawnListEl.appendChild(row);
+    });
 
     for (let i = 0; i < session.spawns.length; i++) {
       const pin = session.spawns[i];

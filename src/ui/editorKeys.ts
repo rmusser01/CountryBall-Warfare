@@ -128,7 +128,7 @@ export function editorControlsHint(fly: boolean, strip = false): string {
     return '1 Add · 2 Carve · 4 Paint · 5 Raise, Lower, Smooth · 6 Flatten · 7 Spawn · B Box · O Objects · G Move · Q/E Material · [ ] or Shift+Wheel Size · Left click Use tool · Middle/Shift+Drag Pan · WASD Pan · Wheel Zoom · P Pick · L Centre line · Del Pin · H Home · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
   }
   if (fly) {
-    return '1–7 Tools (5 again: Lower, Smooth) · 8–0 Forts · Q/E Material · [ ] or Wheel Size · WASD Fly · W×2 Sprint · Space/Shift Up/Down · F Fast · Left click Use tool · Right click Opposite of Add, Carve, Raise or Lower · Middle/P Pick · X X-ray · L Centre line · Del Pin · H Home · V Orbit · Esc Cursor · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
+    return '1–7 Tools (5 again: Lower, Smooth) · 8–0 Forts · B Box · Q/E Material · [ ] or Wheel Size or Box height · WASD Fly · W×2 Sprint · Space/Shift Up/Down · F Fast · Left click Use tool · Right click Opposite of Add, Carve, Raise or Lower · Middle/P Pick · X X-ray · L Centre line · Del Pin · H Home · V Orbit · Esc Cursor · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
   }
   return '1–7 Tools (5 again: Lower, Smooth) · 8–0 Forts · B Box · O Objects · G Move · Q/E Material · [ ] or Shift+Wheel Size or Box height · Left click Use tool · Right drag Orbit · Middle/Shift+Drag Pan · WASD Pan · Wheel Zoom · P Pick · X X-ray · L Centre line · C Square up · Del Pin · H Home · V Fly · M Mirror Forts · Ctrl+Z/Y Undo/Redo · Ctrl+S Save';
 }

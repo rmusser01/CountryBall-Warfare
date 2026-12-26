@@ -471,12 +471,13 @@ export class EditorRenderer {
     this.boxPreviewGroup.position.set((min.x + max.x + 1) / 2, (min.y + max.y + 1) / 2, (min.z + max.z + 1) / 2);
   }
 
-  /** Shows a saved object where a stamp would put it; re-meshes only for a different shape. */
-  updateObjectPreview(shape: ObjectShape | null, origin: Vec3 | null, biome: BiomeId): void {
+  /** Shows a saved object where a stamp would put it, red when `overlaps`; re-meshes only for a different shape. */
+  updateObjectPreview(shape: ObjectShape | null, origin: Vec3 | null, biome: BiomeId, overlaps = false): void {
     const preview = this.objectMesher.group;
     preview.visible = !this.disposed && shape !== null && origin !== null;
     if (this.disposed || !shape || !origin) return;
     preview.position.set(origin.x, origin.y, origin.z);
+    this.objectMesher.getMaterial().color.set(overlaps ? '#ff4d4d' : '#ffffff');
     if (shape === this.objectShape && biome === this.objectMesher.getBiome()) return;
     this.objectShape = shape;
     this.objectMesher.setBiome(biome);

@@ -123,7 +123,7 @@ npx vitest run tests/golden -u && npx vitest run tests/golden && npx vitest run 
   Expected: all pass, and the second and third runs write nothing. About 10 seconds a run.
 
 - [ ] **Step 4: Prove it catches a change.** Temporarily swap two `events.push` calls in `performPoke`; the `poke` weapon test must fail. Undo it.
-- [ ] **Step 5: Full check, commit** `test: pin game behaviour with recorded matches`. Confirm the hashes also pass on GitHub (Linux). If they differ only there, stop and report: the snapshots then need rounding before anything else is built on them.
+- [ ] **Step 5: Full check, commit** `test: pin game behaviour with recorded matches`. Confirm the hashes also pass on GitHub (Linux). **Result:** all 49 weapons and 6 of 8 matches agreed; `forts-plain` and `gun-game` did not (x64 against Apple silicon; three Node versions agree here). The owner chose to run whole matches on Apple silicon only (`describe.runIf`). GitHub therefore does not check them: every full check in this plan must run on this Mac, and Task 14's planner recording follows the same rule.
 
 ### Task 2: Browser smoke check
 

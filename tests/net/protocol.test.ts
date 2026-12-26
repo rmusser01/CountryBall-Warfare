@@ -474,6 +474,7 @@ describe('parseClientMessage — valid messages', () => {
         strafe: false,
         reel: 0,
         backflipPressed: false,
+        longJumpPressed: false,
       },
     });
   });
@@ -2240,6 +2241,12 @@ describe('rope on the wire', () => {
     for (const bad of [{ reel: 2 }, { reel: -1.1 }, { reel: '1' }, { reel: null }, { backflipPressed: 'yes' }]) {
       expect(input(bad).ok).toBe(false);
     }
+  });
+
+  it('accepts longJumpPressed and refuses a string', () => {
+    expect(input({})).toMatchObject({ ok: true, msg: { longJumpPressed: false } });
+    expect(input({ longJumpPressed: true })).toMatchObject({ ok: true, msg: { longJumpPressed: true } });
+    expect(input({ longJumpPressed: 'yes' }).ok).toBe(false);
   });
 
   const rope = {

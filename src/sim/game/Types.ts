@@ -531,6 +531,8 @@ export interface PlayerInput {
   jump: boolean;
   /** Second quick press of jump: turns the hop in flight into a backflip, else the same as `jump`. */
   backflip?: boolean;
+  /** With `jump` (Shift+Space): a long jump while walking, a backflip while standing. */
+  longJump?: boolean;
   /** Rope: above zero reels in, below zero pays out. */
   reel?: number;
   aimDeltaYaw: number;

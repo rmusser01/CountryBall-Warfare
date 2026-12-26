@@ -134,6 +134,7 @@ interface HumanInputState {
   latchedJumpPressed: boolean;
   latchedFirePressed: boolean;
   latchedBackflipPressed: boolean;
+  latchedLongJumpPressed: boolean;
   reel: number;
   /** Client-reported charge from a release input, held until the next tick consumes it. */
   latchedReleaseCharge: number | undefined;
@@ -172,6 +173,7 @@ function createEmptyHumanInput(): HumanInputState {
     latchedJumpPressed: false,
     latchedFirePressed: false,
     latchedBackflipPressed: false,
+    latchedLongJumpPressed: false,
     reel: 0,
     latchedReleaseCharge: undefined,
     aimMode: 'absolute',
@@ -1522,6 +1524,9 @@ export class GameRoom {
     if (msg.backflipPressed) {
       this.humanInput.latchedBackflipPressed = true;
     }
+    if (msg.longJumpPressed) {
+      this.humanInput.latchedLongJumpPressed = true;
+    }
     if (msg.jumpPressed) {
       this.humanInput.latchedJumpPressed = true;
     }
@@ -1858,6 +1863,8 @@ export class GameRoom {
     this.humanInput.latchedFirePressed = false;
     const backflip = this.humanInput.latchedBackflipPressed;
     this.humanInput.latchedBackflipPressed = false;
+    const longJump = this.humanInput.latchedLongJumpPressed;
+    this.humanInput.latchedLongJumpPressed = false;
     // Only meaningful on the tick that sees the release; cleared either way so it can't reach a later shot.
     const releaseCharge = fireHeld ? undefined : this.humanInput.latchedReleaseCharge;
     this.humanInput.latchedReleaseCharge = undefined;
@@ -1873,6 +1880,7 @@ export class GameRoom {
       strafe: this.humanInput.strafe,
       reel: this.humanInput.reel,
       backflip,
+      longJump,
     };
   }
 

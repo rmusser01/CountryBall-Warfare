@@ -10,7 +10,7 @@ export interface TouchControlsDeps {
 /** [label, key, extra class] per cluster: walk and aim, jump and fire, and the rarer ones. */
 const CLUSTERS: ReadonlyArray<[string, ReadonlyArray<[string, string, string?]>]> = [
   ['touch-move', [['▲', 'KeyW', 'up'], ['◀', 'KeyA', 'left'], ['▶', 'KeyD', 'right'], ['▼', 'KeyS', 'down']]],
-  ['touch-act', [['Jump', 'Space', 'jump'], ['Fire', 'KeyF', 'fire']]],
+  ['touch-act', [['Jump', 'Space', 'jump'], ['Fire', 'KeyF', 'fire'], ['Long', 'ShiftLeft+Space', 'long']]],
   ['touch-extra', [['Ball', 'KeyT'], ['Fuse', 'KeyG'], ['Flip', 'KeyR'], ['Drop', 'KeyX']]],
 ];
 
@@ -75,7 +75,7 @@ export class TouchControls {
       if (this.held.has(code)) return;
       button.setPointerCapture(e.pointerId); // the finger may slide off the button
       this.held.set(code, e.pointerId);
-      this.deps.key('keydown', code);
+      for (const key of code.split('+')) this.deps.key('keydown', key);
     });
     const lift = (e: PointerEvent): void => {
       if (this.held.get(code) === e.pointerId) this.release(code);
@@ -92,6 +92,6 @@ export class TouchControls {
 
   private release(code: string): void {
     this.held.delete(code);
-    this.deps.key('keyup', code);
+    for (const key of code.split('+').reverse()) this.deps.key('keyup', key);
   }
 }

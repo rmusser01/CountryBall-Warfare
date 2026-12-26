@@ -2,7 +2,7 @@ import { CUSTOM_WATER_MAX, CUSTOM_WATER_MIN } from '../core/Types';
 import { UNLIMITED } from './Rules';
 import { recomputeFortSlotNeighbors, validateCustomFortSlots } from '../voxel/FortSlotGraph';
 import { addPendingDamage, effectiveHp } from '../physics/Damage';
-import { applyKnockback, isSlippery, MOVE_SPEED, rangedPush, stepFallingObject, stepProjectile, stepUnitMovement, TORPEDO_SPEED } from '../physics/PhysicsStepper';
+import { applyKnockback, isSlippery, MOVE_SPEED, rangedPush, stepFallingObject, stepProjectile, TORPEDO_SPEED } from '../physics/PhysicsStepper';
 import { climbOut, FallingSand } from '../physics/FallingSand';
 import { raycastUnits, raycastVoxels } from '../physics/VoxelRaycast';
 import { resolveCountryMap } from '../voxel/CountryShapes';
@@ -24,10 +24,10 @@ import { DisasterSystem, type DisasterCallbacks } from './DisasterSystem';
 import { DEFAULT_FOG_VISION_RADIUS, FogOfWar } from './FogOfWar';
 import { FortSystem } from './FortSystem';
 import { bounceSpeed, landsOn, nextBounce, POGO_STEER_RATE, STOMP_LIFT, stompDamage } from './Pogo';
-import { backflip, climbLeap, held, ignoresKeys, startLeap, startLongJump, steerLeap, type Leap } from './Leap';
+import { climbLeap, held, type Leap } from './Leap';
 import { GAS_CLOUD_RADIUS, HazardSystem, type HazardStepCallbacks } from './HazardSystem';
 import { scanRadar } from './Radar';
-import { drowns, isShoes, isSubmerged, SHOES, shoeTurns, swims, wears } from '../physics/Shoes';
+import { drowns, isShoes, isSubmerged, SHOES, shoeTurns } from '../physics/Shoes';
 import { ballNames, pickQuip, resolveNation } from './Roster';
 import { attachRope, findRopeHold, ledgeAbove, stepRope } from '../physics/RopePhysics';
 import { holdOnPlane, planarDir, snapYawToPlane, STRIP_SEA_MARGIN } from '../voxel/StripPlane';
@@ -90,6 +90,15 @@ import {
   triggerChainReactions,
   triggerExplosion,
 } from './engine/Blasts';
+import {
+  LOW_GRAVITY_SCALE,
+  applyUnitLookAndHeading,
+  drownUnit,
+  keysTurnAim,
+  raiseWaterLevel,
+  stepAllUnits,
+  stepLeaping,
+} from './engine/Movement';
 import { clamp, wrapAngle, scale3, normalize3, getAimDirection, distance3, rotateDirectionToward } from '../core/math';
 export { getAimDirection };
 
@@ -98,7 +107,6 @@ const TURN_END_DURATION = 1.2;
 export const CHARGE_DURATION = 1.1;
 /** Online: a client-reported release charge counts only within this much hold time of the server's. */
 export const CHARGE_REPORT_WINDOW_SECONDS = 0.08;
-const EARLY_JUMP_SECONDS = 0.15;
 const SHOTGUN_RANGE = GUNS.shotgun.range;
 const SHOTGUN_LIFT = 0.35;
 const BAT_RANGE = 4.4;
@@ -197,7 +205,6 @@ const STICKY_SURFACE_OFFSET = 0.28;
 const MOLOTOV_EMBER_COUNT = 12;
 const NAPALM_EMBER_COUNT = 6;
 
-const LOW_GRAVITY_SCALE = 0.48;
 const PARACHUTE_MAX_FALL_SPEED = 2.5;
 const PARACHUTE_STEER_SPEED = 5.5;
 const PARACHUTE_WIND_FACTOR = 0.45;
@@ -311,8 +318,9 @@ export class MatchEngine implements MatchView {
   lowGravityUsedThisTurn = false;
   damageMultiplier = 1;
   doubleDamageUsedThisTurn = false;
+  // Used by engine/*. Not for UI, net or AI.
   /** The active ball's jump in flight; null on the ground, when knocked or with a tool out. */
-  private leap: Leap | null = null;
+  leap: Leap | null = null;
   radarScan: RadarScan | null = null;
   homingTarget: Vec3 | null = null;
   suddenDeathActive = false;
@@ -426,11 +434,12 @@ export class MatchEngine implements MatchView {
   private prevJump = false;
   /** Set on letting go of the rope: that Space press doesn't also hop or flip. */
   private jumpSuppressed = false;
+  // Used by engine/*. Not for UI, net or AI.
   /** Seconds a jump pressed in the air still counts: landing within them hops. */
-  private earlyJump = 0;
-  private earlyLong = false;
+  earlyJump = 0;
+  earlyLong = false;
   /** Off the rope and not landed yet: in 3D, movement keys don't turn the aim. */
-  private ropeFlight = false;
+  ropeFlight = false;
   ropeLatchesLeft = ROPE_LATCHES;
   private shotgunPendingSecondShot = false;
   // Used by engine/*. Not for UI, net or AI.
@@ -1352,7 +1361,7 @@ export class MatchEngine implements MatchView {
   private wearShoes(): void {
     const active = this.getActiveUnit();
     if (!active?.alive || !active.shoes || --active.shoes.turns > 0) return;
-    if (isSubmerged(active, this.waterLevel)) this.drownUnit(active);
+    if (isSubmerged(active, this.waterLevel)) drownUnit(this, active);
     active.shoes = undefined;
   }
 
@@ -1578,11 +1587,6 @@ export class MatchEngine implements MatchView {
     this.ropeFlight = true;
     this.jumpSuppressed = true;
     this.chargeSuppressed = true;
-  }
-
-  /** Whether movement keys may turn the active ball's facing and aim. */
-  private keysTurnAim(unit: UnitState): boolean {
-    return !ignoresKeys(this.leap, unit) && (Boolean(this.grid.strip) || !this.ropeFlight);
   }
 
   detachJetpack(): boolean {
@@ -1929,35 +1933,8 @@ export class MatchEngine implements MatchView {
     return true;
   }
 
-  /**
-   * Raise the ocean, drowning units and sinking mines/crates below it. When `cap` is given the level is
-   * clamped to it (never lowered); sudden death rises uncapped so long matches still end.
-   */
   raiseWaterLevel(delta: number, cap?: number): void {
-    const raised = this.waterLevel + delta;
-    this.waterLevel = cap === undefined ? raised : Math.max(this.waterLevel, Math.min(raised, cap));
-
-    // Simultaneous drowning check across all alive units
-    for (const unit of this.units) {
-      if (!unit.alive) continue;
-      if (drowns(unit, this.waterLevel)) {
-        this.drownUnit(unit);
-      }
-    }
-
-    // Remove submerged mines and crates
-    for (let i = this.mines.length - 1; i >= 0; i--) {
-      if (this.mines[i].pos.y < this.waterLevel) {
-        this.events.push({ type: 'SPLASH', pos: { ...this.mines[i].pos } });
-        this.mines.splice(i, 1);
-      }
-    }
-    for (let i = this.crates.length - 1; i >= 0; i--) {
-      if (this.crates[i].pos.y < this.waterLevel) {
-        this.events.push({ type: 'SPLASH', pos: { ...this.crates[i].pos } });
-        this.crates.splice(i, 1);
-      }
-    }
+    raiseWaterLevel(this, delta, cap);
   }
 
   get forts(): FortStateView | null {
@@ -2250,7 +2227,7 @@ export class MatchEngine implements MatchView {
       }
     }
 
-    this.stepAllUnits({ x: 0, z: 0 }, false, dt);
+    stepAllUnits(this, { x: 0, z: 0 }, false, dt);
 
     if (!anyParachuting || this.phaseTimer <= 0) {
       for (let i = this.crates.length - 1; i >= 0; i--) {
@@ -2273,7 +2250,7 @@ export class MatchEngine implements MatchView {
 
   private stepTurnIntro(dt: number): void {
     this.phaseTimer -= dt;
-    this.stepAllUnits({ x: 0, z: 0 }, false, dt);
+    stepAllUnits(this, { x: 0, z: 0 }, false, dt);
     this.stepMines(dt, false);
     this.stepCrates(dt);
 
@@ -2336,11 +2313,11 @@ export class MatchEngine implements MatchView {
     }
 
     // Aiming & motion heading
-    this.applyUnitLookAndHeading(active, input, dt, !this.isCharging && this.keysTurnAim(active));
+    applyUnitLookAndHeading(this, active, input, dt, !this.isCharging && keysTurnAim(this, active));
 
     // Step movement (hold still while charging a shot)
     const activeHpBefore = effectiveHp(active);
-    const unitStep = this.stepLeaping(active, input, dt);
+    const unitStep = stepLeaping(this, active, input, dt);
 
     // Step crates & pickups
     this.stepCrates(dt);
@@ -2418,39 +2395,6 @@ export class MatchEngine implements MatchView {
       unitId: active.id,
       pos: { ...active.pos },
     });
-  }
-
-  private applyUnitLookAndHeading(
-    unit: UnitState,
-    input: PlayerInput,
-    dt: number,
-    allowMoveHeading: boolean,
-  ): void {
-    if (this.grid.strip) {
-      // Side View: walking turns the unit straight round to ±x; yaw input and strafe are ignored.
-      const walking = allowMoveHeading && Math.abs(input.moveX) > 0.01;
-      unit.yaw = snapYawToPlane(walking ? Math.atan2(input.moveX, 0) : unit.yaw);
-      unit.aimYaw = unit.yaw;
-    } else {
-      if (allowMoveHeading && !input.strafe && Math.hypot(input.moveX, input.moveZ) > 0.01) {
-        const targetYaw = Math.atan2(input.moveX, input.moveZ);
-        const blend = Math.min(1, 12 * dt);
-        unit.yaw = wrapAngle(unit.yaw + wrapAngle(targetYaw - unit.yaw) * blend);
-        unit.aimYaw = wrapAngle(unit.aimYaw + wrapAngle(targetYaw - unit.aimYaw) * blend);
-      }
-
-      if (input.aimDeltaYaw !== 0) {
-        unit.aimYaw = wrapAngle(unit.aimYaw + input.aimDeltaYaw);
-        unit.yaw = unit.aimYaw;
-      }
-    }
-
-    const minPitch = aimPitchMinFor(this.grid.strip);
-    if (input.aimDeltaPitch !== 0) {
-      unit.aimPitch = clamp(unit.aimPitch + input.aimDeltaPitch, minPitch, AIM_PITCH_MAX);
-    } else {
-      unit.aimPitch = clamp(unit.aimPitch, minPitch, AIM_PITCH_MAX);
-    }
   }
 
   private putOnShoes(active: UnitState, team: TeamState, kind: ShoeId): void {
@@ -2894,7 +2838,7 @@ export class MatchEngine implements MatchView {
       const radiation = Math.min(NUKE_RADIATION_DAMAGE, Math.max(0, effectiveHp(unit) - 1));
       applyDirectDamage(this, unit, radiation, active.teamIndex, 'poison');
     }
-    this.raiseWaterLevel(NUKE_WATER_RISE, this.grid.sizeY * MAX_WATER_LEVEL_RATIO);
+    raiseWaterLevel(this, NUKE_WATER_RISE, this.grid.sizeY * MAX_WATER_LEVEL_RATIO);
 
     this.stats.shotsFired++;
     this.events.push({
@@ -2947,7 +2891,7 @@ export class MatchEngine implements MatchView {
   }
 
   private stepParachute(active: UnitState, input: PlayerInput, dt: number): void {
-    this.applyUnitLookAndHeading(active, input, dt, false);
+    applyUnitLookAndHeading(this, active, input, dt, false);
 
     const moveMag = Math.hypot(input.moveX, input.moveZ);
     const moveDirX = moveMag > 0.01 ? input.moveX / moveMag : 0;
@@ -2966,7 +2910,7 @@ export class MatchEngine implements MatchView {
     active.fallStartY = active.pos.y;
 
     const activeHpBefore = effectiveHp(active);
-    const unitStep = this.stepAllUnits({ x: 0, z: 0 }, false, dt);
+    const unitStep = stepAllUnits(this, { x: 0, z: 0 }, false, dt);
 
     if (active.alive) {
       if (active.vel.y < -PARACHUTE_MAX_FALL_SPEED) {
@@ -3023,7 +2967,7 @@ export class MatchEngine implements MatchView {
     dt: number,
   ): void {
     const activeHpBefore = effectiveHp(active);
-    const unitStep = this.stepAllUnits({ x: 0, z: 0 }, false, dt);
+    const unitStep = stepAllUnits(this, { x: 0, z: 0 }, false, dt);
     this.stepCrates(dt);
     this.checkCratePickups();
     this.stepMines(dt, true);
@@ -3065,10 +3009,10 @@ export class MatchEngine implements MatchView {
     input: PlayerInput,
     dt: number,
   ): void {
-    this.applyUnitLookAndHeading(active, input, dt, false);
+    applyUnitLookAndHeading(this, active, input, dt, false);
 
     const activeHpBefore = effectiveHp(active);
-    const unitStep = this.stepAllUnits({ x: 0, z: 0 }, false, dt);
+    const unitStep = stepAllUnits(this, { x: 0, z: 0 }, false, dt);
     this.stepCrates(dt);
     this.checkCratePickups();
     this.stepMines(dt, true);
@@ -3279,9 +3223,9 @@ export class MatchEngine implements MatchView {
     });
 
     if (this.torchCutting) {
-      this.stepAllUnits({ x: 0, z: 0 }, false, dt, true);
+      stepAllUnits(this, { x: 0, z: 0 }, false, dt, true);
     } else {
-      this.stepAllUnits({ x: dir.x, z: dir.z }, false, dt);
+      stepAllUnits(this, { x: dir.x, z: dir.z }, false, dt);
     }
     this.stepCrates(dt);
     this.checkCratePickups();
@@ -3289,7 +3233,7 @@ export class MatchEngine implements MatchView {
 
     if (active.alive && drowns(active, this.waterLevel)) {
       this.activeTool = null;
-      this.drownUnit(active);
+      drownUnit(this, active);
       this.enterResolving();
       return;
     }
@@ -3404,7 +3348,7 @@ export class MatchEngine implements MatchView {
       active: true,
     });
 
-    this.stepAllUnits({ x: 0, z: 0 }, false, dt, true);
+    stepAllUnits(this, { x: 0, z: 0 }, false, dt, true);
     this.stepCrates(dt);
     this.checkCratePickups();
     const mineTriggered = this.stepMines(dt, true);
@@ -3442,7 +3386,7 @@ export class MatchEngine implements MatchView {
     input: PlayerInput,
     dt: number,
   ): void {
-    this.applyUnitLookAndHeading(active, input, dt, this.keysTurnAim(active));
+    applyUnitLookAndHeading(this, active, input, dt, keysTurnAim(this, active));
 
     const thrusting = (input.fireHeld || input.jump) && tool.fuel > 0;
     tool.thrusting = thrusting;
@@ -3477,7 +3421,7 @@ export class MatchEngine implements MatchView {
     }
 
     const activeHpBefore = effectiveHp(active);
-    const unitStep = this.stepAllUnits({ x: 0, z: 0 }, false, dt);
+    const unitStep = stepAllUnits(this, { x: 0, z: 0 }, false, dt);
 
     if (active.alive && active.vel.y >= -4) {
       active.fallStartY = active.pos.y;
@@ -3545,7 +3489,7 @@ export class MatchEngine implements MatchView {
     input: PlayerInput,
     dt: number,
   ): void {
-    this.applyUnitLookAndHeading(active, input, dt, this.keysTurnAim(active));
+    applyUnitLookAndHeading(this, active, input, dt, keysTurnAim(this, active));
 
     const mag = Math.max(1e-6, Math.hypot(input.moveX, input.moveZ));
     const speed = mag > 0.01 ? MOVE_SPEED : 0;
@@ -3556,7 +3500,7 @@ export class MatchEngine implements MatchView {
     // The spring takes every landing, so a fall only counts once the ball is off the stick.
     active.fallStartY = active.pos.y;
     const hpBefore = effectiveHp(active);
-    const unitStep = this.stepAllUnits({ x: 0, z: 0 }, false, dt);
+    const unitStep = stepAllUnits(this, { x: 0, z: 0 }, false, dt);
     active.fallStartY = active.pos.y;
     tool.topY = Math.max(tool.topY, active.pos.y);
 
@@ -3644,10 +3588,10 @@ export class MatchEngine implements MatchView {
     dt: number,
   ): void {
     // Walking with the rope attached turns the ball as ever; swinging in 3D doesn't.
-    this.applyUnitLookAndHeading(active, input, dt, Boolean(this.grid.strip) || tool.standing);
+    applyUnitLookAndHeading(this, active, input, dt, Boolean(this.grid.strip) || tool.standing);
 
     const activeHpBefore = effectiveHp(active);
-    this.stepAllUnits({ x: 0, z: 0 }, false, dt, true);
+    stepAllUnits(this, { x: 0, z: 0 }, false, dt, true);
     const keys = { x: input.moveX, z: input.moveZ };
     const gravityScale = this.lowGravityActive ? LOW_GRAVITY_SCALE : 1.0;
     const { drowned, standing } = stepRope(
@@ -3660,7 +3604,7 @@ export class MatchEngine implements MatchView {
       dt,
       gravityScale,
     );
-    if (drowned) this.drownUnit(active);
+    if (drowned) drownUnit(this, active);
 
     this.stepCrates(dt);
     this.checkCratePickups();
@@ -4346,10 +4290,10 @@ export class MatchEngine implements MatchView {
 
     const activeHpBefore = active ? effectiveHp(active) : 0;
     if (active && active.alive) {
-      this.applyUnitLookAndHeading(active, input, dt, this.keysTurnAim(active));
+      applyUnitLookAndHeading(this, active, input, dt, keysTurnAim(this, active));
     }
 
-    const unitStep = this.stepLeaping(active, input, dt);
+    const unitStep = stepLeaping(this, active, input, dt);
     this.stepProjectiles(dt);
     this.stepHazards(dt);
     this.stepMines(dt, true);
@@ -4389,7 +4333,7 @@ export class MatchEngine implements MatchView {
     this.stepHazards(dt);
     this.stepMines(dt, true);
     this.stepCrates(dt);
-    this.stepAllUnits({ x: 0, z: 0 }, false, dt);
+    stepAllUnits(this, { x: 0, z: 0 }, false, dt);
     this.checkCratePickups();
 
     if (this.shotLanded && RETREAT_TIMING[this.selectedWeapon] === 'land' && this.canRetreat()) {
@@ -4637,7 +4581,7 @@ export class MatchEngine implements MatchView {
 
   private stepTurnEnd(dt: number): void {
     this.phaseTimer -= dt;
-    this.stepAllUnits({ x: 0, z: 0 }, false, dt);
+    stepAllUnits(this, { x: 0, z: 0 }, false, dt);
     this.stepMines(dt, false);
     this.stepCrates(dt);
     settleDamage(this); // a ball hurt during TURN_END itself (a fall, a mine)
@@ -4764,7 +4708,7 @@ export class MatchEngine implements MatchView {
       waterLevel: this.waterLevel + SUDDEN_DEATH_WATER_STEP,
       firstTrigger,
     });
-    this.raiseWaterLevel(SUDDEN_DEATH_WATER_STEP);
+    raiseWaterLevel(this, SUDDEN_DEATH_WATER_STEP);
   }
 
   private spawnParachuteCrate(): boolean {
@@ -4841,189 +4785,6 @@ export class MatchEngine implements MatchView {
     this.events.push({ type: 'MATCH_ENDED', winnerTeamIndex: winner, isDraw: this.isDraw });
     const victor = this.units.find((u) => u.alive && u.teamIndex === winner);
     if (victor) this.emitQuip(victor, 'victory');
-  }
-
-  /** `stepAllUnits` with the player's keys, plus the active ball's hop and backflip. */
-  private stepLeaping(
-    active: UnitState | null | undefined,
-    input: PlayerInput,
-    dt: number,
-  ): { activeDamaged: boolean } {
-    const keys = input.turnOnly ? { x: 0, z: 0 } : { x: input.moveX, z: input.moveZ };
-    // Hold still while charging a shot.
-    let move = this.isCharging ? { x: 0, z: 0 } : keys;
-    let jump = !this.isCharging && input.jump;
-    let flip = !this.isCharging && Boolean(input.backflip);
-    if (active?.alive && swims(active, this.waterLevel)) {
-      this.leap = null;
-      return this.stepAllUnits(move, false, dt, false, this.isCharging ? 0 : clamp(input.reel ?? 0, -1, 1));
-    }
-    if (!active?.alive) return this.stepAllUnits(move, jump, dt);
-
-    if (active.moveState === 'knocked') this.leap = null;
-    else if (this.leap?.long) {
-      const long = this.leap.long;
-      if (active.grounded) long.landed = true;
-      // Timed from touchdown, so a step down on the way doesn't cut it short.
-      if (long.landed) long.skid -= dt;
-      if (long.skid <= 0) this.leap = null;
-    } else if (active.grounded) {
-      // On a ledge just climbed the leap stays until the swing key is let go: see `ignoresKeys`.
-      if (!(this.leap?.spot && this.leap.ignoreHeld && held(keys))) this.leap = null;
-    }
-    // Nothing starts during a skid.
-    if (this.leap?.long?.landed) jump = flip = false;
-    let long = jump && Boolean(input.longJump);
-    // A backflip press with no hop left to turn is an ordinary jump press.
-    if (flip && (!this.leap || this.leap.flipped || this.leap.long)) {
-      jump = true;
-      flip = input.jump; // unless the hop it turns starts in this very step
-    }
-    if (jump && !active.grounded && active.moveState !== 'knocked') {
-      // Online the button can stay down a tick longer than the long-jump flag does.
-      this.earlyLong = long || (this.earlyJump > 0 && this.earlyLong);
-      this.earlyJump = EARLY_JUMP_SECONDS;
-    }
-    if (active.grounded && !this.leap?.long) {
-      if (this.earlyJump > 0 && !this.isCharging) {
-        jump = true;
-        long ||= this.earlyLong;
-      }
-      this.earlyJump = 0;
-    }
-    let longVy: number | null = null;
-    if (jump && active.grounded && active.moveState !== 'knocked') {
-      if (long && held(move)) {
-        const start = startLongJump(active, move);
-        this.leap = start.leap;
-        longVy = start.vy;
-      } else {
-        this.leap = startLeap(active, move);
-        if (long) flip = true; // Shift+Space standing still
-      }
-    }
-
-    if (this.leap) {
-      const { ignoreHeld } = this.leap;
-      move = steerLeap(this.leap, active, move);
-      // Charging zeroes the movement; that isn't the player letting go of the key.
-      if (this.isCharging) this.leap.ignoreHeld = ignoreHeld;
-    }
-    const result = this.stepAllUnits(move, jump, dt);
-
-    // Climbing shoes: a wall that takes most of a long jump's speed ends it, so the held key can climb.
-    const flying = this.leap?.long;
-    if (
-      flying &&
-      !flying.landed &&
-      wears(active, 'climbing_shoes') &&
-      Math.hypot(active.vel.x, active.vel.z) < 0.75 * flying.speed
-    ) {
-      this.leap = null;
-    }
-
-    // After the step, which has just given an ordinary jump's speed.
-    if (longVy !== null && !active.grounded) active.vel.y = longVy;
-    // The hop onto a ledge ends where it lands: against a wall, what is left of its push would fling the ball off.
-    if (this.leap?.spot && active.grounded && active.moveState !== 'knocked') active.vel.x = active.vel.z = 0;
-    // After the step, so a take-off and a flip in the same tick don't overwrite each other.
-    if (flip && this.leap && !this.leap.long && !active.grounded && active.moveState !== 'knocked') {
-      const gravityScale = this.lowGravityActive ? LOW_GRAVITY_SCALE : 1.0;
-      if (backflip(this.leap, active, held(keys), gravityScale)) {
-        this.events.push({ type: 'JUMP', pos: { ...active.pos }, flipUnitId: active.id });
-      }
-    }
-    return result;
-  }
-
-  private stepAllUnits(
-    activeMoveDir: { x: number; z: number },
-    activeJump: boolean,
-    dt: number,
-    skipActiveUnit = false,
-    activeUp = 0,
-  ): { activeDamaged: boolean } {
-    let activeDamaged = false;
-
-    for (const unit of this.units) {
-      if (!unit.alive) continue;
-      const isActive = unit.id === this.activeUnitId;
-      if (skipActiveUnit && isActive) continue;
-      const moveDir = isActive ? activeMoveDir : { x: 0, z: 0 };
-      const jump = isActive ? activeJump : false;
-      const gravityScale = this.lowGravityActive ? LOW_GRAVITY_SCALE : 1.0;
-
-      const res = stepUnitMovement(
-        this.grid,
-        unit,
-        moveDir,
-        jump,
-        this.waterLevel,
-        dt,
-        gravityScale,
-        isActive && this.activeTool === null,
-        isActive ? activeUp : 0,
-      );
-
-      if (res.jumped) {
-        this.events.push({ type: 'JUMP', pos: { ...unit.pos } });
-      }
-
-      if (res.drowned) {
-        this.drownUnit(unit);
-        if (isActive) activeDamaged = true;
-        continue;
-      }
-
-      if (res.fallDamage > 0) {
-        unit.hurtTimer = 1.0;
-        unit.eyeState = 'hurt';
-        if (res.fallDamage > this.stats.biggestSingleHit.damage) {
-          this.stats.biggestSingleHit = { unitName: unit.name, damage: res.fallDamage };
-        }
-        this.events.push({
-          type: 'UNIT_DAMAGED',
-          unitId: unit.id,
-          pos: { ...unit.pos },
-          damage: res.fallDamage,
-          killed: false,
-          source: 'fall',
-        });
-        this.emitQuip(unit, 'hurt');
-        if (isActive) activeDamaged = true;
-      }
-    }
-
-    return { activeDamaged };
-  }
-
-  private drownUnit(unit: UnitState): void {
-    unit.pendingDamage = 0;
-    unit.hp = 0;
-    unit.alive = false;
-    unit.frozen = false;
-    unit.shoes = undefined;
-    unit.settled = true;
-    unit.moveState = 'normal';
-    unit.grounded = false;
-    unit.vel = { x: 0, y: 0, z: 0 };
-    unit.eyeState = 'dead';
-    this.deathHoldTimer = DEATH_ANIM_SECONDS;
-    this.stats.drownings++;
-
-    this.events.push({
-      type: 'UNIT_DROWNED',
-      unitId: unit.id,
-      pos: { ...unit.pos },
-    });
-    this.events.push({
-      type: 'SPLASH',
-      pos: { x: unit.pos.x, y: this.waterLevel, z: unit.pos.z },
-    });
-    this.emitQuip(unit, 'drown');
-    if (unit.id === this.activeUnitId) {
-      this.activeUnitDamagedThisTurn = true;
-    }
   }
 
   private stepProjectiles(dt: number): void {

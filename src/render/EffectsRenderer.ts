@@ -34,6 +34,10 @@ const AIM_PREVIEW_DURATION = 0.7;
 const MAX_RUBBLE_PER_BLAST = 18;
 const MAX_TRANSIENT_EFFECTS = 220;
 const SPLASH_DROPLET_COUNT = 10;
+/** Seconds from a ball leaving the map to each firework burst. With FIREWORK_SECONDS, ends within DEATH_ANIM_SECONDS. */
+export const FIREWORK_DELAYS: readonly number[] = [0, 0.35, 0.7];
+const FIREWORK_SECONDS = 1.2;
+const FIREWORK_SPARKS = 140;
 const MAX_POOLED_GAS_CLOUDS = 12;
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
 const DOWN_AXIS = new THREE.Vector3(0, -1, 0);
@@ -3117,6 +3121,60 @@ export class EffectsRenderer {
       disposeResources: () => {
         for (const mat of confettiMats) mat.dispose();
       },
+    });
+  }
+
+  /** Bursts of flag-colored sparks, one after another, where a ball left the map. */
+  spawnFireworksVfx(pos: Vec3, colors: readonly string[]): void {
+    const palette = [...colors, '#ffd23f']; // some gold, so dark flags still read as fireworks
+    FIREWORK_DELAYS.forEach((delay, burst) => {
+      const at = new Float32Array(FIREWORK_SPARKS * 3);
+      const vel = new Float32Array(FIREWORK_SPARKS * 3);
+      const rgb = new Float32Array(FIREWORK_SPARKS * 3);
+      const dir = new THREE.Vector3();
+      const color = new THREE.Color();
+      for (let i = 0; i < FIREWORK_SPARKS; i++) {
+        dir.randomDirection().multiplyScalar(17 + Math.random() * 6).toArray(vel, i * 3);
+        color.set(palette[i % palette.length]).toArray(rgb, i * 3);
+      }
+      const geo = new THREE.BufferGeometry();
+      const position = new THREE.BufferAttribute(at, 3);
+      geo.setAttribute('position', position);
+      geo.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
+      const mat = new THREE.PointsMaterial({ size: 0.8, vertexColors: true, transparent: true, depthWrite: false });
+      const sparks = new THREE.Points(geo, mat);
+      sparks.name = 'firework-burst';
+      sparks.frustumCulled = false; // the sparks outgrow the bounds computed on the first frame
+      sparks.visible = false;
+      sparks.renderOrder = 5; // over the see-through water, like the fire particles
+      // The first goes off at the ball, the rest higher and to the sides
+      const side = Math.random() * Math.PI * 2;
+      const spread = burst === 0 ? 0 : 2.5;
+      sparks.position.set(pos.x + Math.cos(side) * spread, pos.y + 2 + burst * 2.5, pos.z + Math.sin(side) * spread);
+
+      let t = -delay;
+      this.addTransient({
+        object: sparks,
+        age: 0,
+        lifetime: delay + FIREWORK_SECONDS,
+        step: (dt) => {
+          t += dt;
+          if (t < 0) return;
+          sparks.visible = true;
+          const drag = Math.exp(-2.8 * dt);
+          for (let i = 0; i < at.length; i++) {
+            vel[i] *= drag;
+            if (i % 3 === 1) vel[i] -= GRAVITY * 0.2 * dt;
+            at[i] += vel[i] * dt;
+          }
+          position.needsUpdate = true;
+          mat.opacity = Math.min(1, Math.max(0, (1 - t / FIREWORK_SECONDS) * 2));
+        },
+        disposeResources: () => {
+          geo.dispose();
+          mat.dispose();
+        },
+      });
     });
   }
 

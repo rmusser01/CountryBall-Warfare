@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import * as THREE from 'three';
-import { EffectsRenderer, gasCloudOpacityScale } from '../../src/render/EffectsRenderer';
+import { EffectsRenderer, FIREWORK_DELAYS, gasCloudOpacityScale } from '../../src/render/EffectsRenderer';
 import { MatchEngine } from '../../src/sim/game/MatchEngine';
 import {
   GRID_X,
@@ -397,6 +397,35 @@ describe('EffectsRenderer', () => {
     expect(ghost.position.y).toBeGreaterThan(17);
     for (let i = 0; i < 10; i++) effects.update(0.1);
     expect(vfxGroup.children).toHaveLength(0);
+    effects.dispose();
+  });
+
+  it('fires staggered flag-colored fireworks above the ball and cleans them up', () => {
+    const effects = new EffectsRenderer();
+    const vfxGroup = effects.group.getObjectByName('transient-vfx') as THREE.Group;
+    effects.spawnFireworksVfx({ x: 64, y: 6, z: 64 }, ['#dc143c']);
+    const bursts = vfxGroup.children.filter((c) => c.name === 'firework-burst') as THREE.Points[];
+    expect(bursts).toHaveLength(FIREWORK_DELAYS.length);
+    const disposed = bursts.map((b) => vi.spyOn(b.geometry, 'dispose'));
+
+    effects.update(0.02);
+    expect(bursts.map((b) => b.visible)).toEqual([true, false, false]);
+    expect(bursts.every((b) => b.position.y > 6)).toBe(true);
+    const colors = bursts[0].geometry.getAttribute('color');
+    const red = new THREE.Color('#dc143c');
+    expect(colors.getX(0)).toBeCloseTo(red.r, 4);
+    expect(colors.getY(0)).toBeCloseTo(red.g, 4);
+    expect(colors.getY(1)).toBeCloseTo(new THREE.Color('#ffd23f').g, 4); // gold mixed in
+
+    for (let i = 0; i < 8; i++) effects.update(0.1);
+    expect(bursts.every((b) => b.visible)).toBe(true);
+    const at = bursts[0].geometry.getAttribute('position');
+    expect(Math.hypot(at.getX(0), at.getY(0), at.getZ(0))).toBeGreaterThan(1);
+
+    // Over before the next turn may start
+    for (let i = 0; i < 12; i++) effects.update(0.1);
+    expect(vfxGroup.children).toHaveLength(0);
+    for (const spy of disposed) expect(spy).toHaveBeenCalledTimes(1);
     effects.dispose();
   });
 

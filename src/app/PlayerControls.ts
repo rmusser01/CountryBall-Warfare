@@ -5,7 +5,7 @@ import { clamp } from '../sim/core/math';
 import { CHARGE_DURATION } from '../sim/game/MatchEngine';
 import { GunLock } from '../sim/game/GunLock';
 import { usesHeldJump } from '../sim/game/Pogo';
-import type { MatchView, PlayerInput } from '../sim/game/Types';
+import type { MatchView, PlayerInput, WeaponId } from '../sim/game/Types';
 import { GUNS, isGun, QUICK_BAR_WEAPONS, WEAPONS } from '../sim/game/Weapons';
 import { swims } from '../sim/physics/Shoes';
 import { raycastVoxels } from '../sim/physics/VoxelRaycast';
@@ -797,7 +797,80 @@ export function createPlayerControls(app: App) {
     pointerLockedAtMs = performance.now();
   };
 
+  // What the match HUD's buttons ask for
+  const selectWeapon = (weaponId: WeaponId): void => {
+    app.sound.unlock();
+    if (!app.modes.session || app.modes.paused || app.endOverlay.isOpen() || !isHumanTurn()) return;
+    if (app.modes.session.selectWeapon(weaponId)) {
+      app.placement.applyPostWeaponSelect(weaponId);
+    }
+  };
+
+  const toggleCamera = (): void => {
+    app.sound.unlock();
+    const view = app.modes.session?.view ?? null;
+    if (!view || app.modes.paused || app.endOverlay.isOpen()) return;
+    if (app.placement.isTabletopForced(view)) {
+      app.camera.setMode('tabletop');
+      return;
+    }
+    app.camera.toggleMode();
+  };
+
+  const toggleFps = (): void => {
+    app.sound.unlock();
+    const view = app.modes.session?.view ?? null;
+    if (!view || app.modes.paused || app.endOverlay.isOpen()) return;
+    if (app.placement.isTabletopForced(view)) {
+      app.camera.setMode('tabletop');
+      return;
+    }
+    app.camera.toggleFps();
+  };
+
+  const toggleLook = (): void => {
+    app.sound.unlock();
+    setFreeLook(!app.camera.freeLook);
+  };
+
+  const detachJetpack = (): void => {
+    app.sound.unlock();
+    const view = app.modes.session?.view ?? null;
+    if (!app.modes.session || !view || !isHumanActing()) return;
+    if (view.activeTool?.kind === 'jetpack') {
+      app.modes.session.detachJetpack();
+      holdFireUntilRelease();
+    }
+  };
+
+  const detachPogo = (): void => {
+    app.sound.unlock();
+    const view = app.modes.session?.view ?? null;
+    if (!app.modes.session || !view || !isHumanActing()) return;
+    if (view.activeTool?.kind === 'pogo') {
+      app.modes.session.detachPogo();
+      holdFireUntilRelease();
+    }
+  };
+
+  const detachParachute = (): void => {
+    app.sound.unlock();
+    const view = app.modes.session?.view ?? null;
+    if (!app.modes.session || !view || !isHumanActing()) return;
+    if (view.activeTool?.kind === 'parachute') {
+      app.modes.session.detachParachute();
+      holdFireUntilRelease();
+    }
+  };
+
   return {
+    selectWeapon,
+    toggleCamera,
+    toggleFps,
+    toggleLook,
+    detachJetpack,
+    detachPogo,
+    detachParachute,
     held: heldKeys as ReadonlySet<string>,
     keyDown,
     keyUp,

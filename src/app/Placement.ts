@@ -499,7 +499,36 @@ export function createPlacement(app: App) {
     app.effects.setHomingBeacon(homingBeaconPos !== null, homingBeaconPos);
   };
 
+  /** The Fort Build Tray's three kinds of card. */
+  const chooseFort = (action: FortPlacementMode): void => {
+    app.sound.unlock();
+    const view = app.modes.session?.view ?? null;
+    if (
+      !app.modes.session ||
+      !view ||
+      !app.controls.isHumanActing() ||
+      !view.forts ||
+      view.forts.fortActionUsedThisTurn ||
+      view.activeTool !== null ||
+      view.isCharging ||
+      app.controls.isShotgunMidBurst(view)
+    ) {
+      return;
+    }
+    enterFortPlacement(action);
+  };
+
+  const fortTray = (open: boolean): void => {
+    if (open) {
+      app.camera.setMode('tabletop');
+    } else {
+      clearFortPlacement();
+    }
+  };
+
   return {
+    chooseFort,
+    fortTray,
     mode: getPlacementMode,
     get fort(): FortPlacementMode | null {
       return fortPlacement;

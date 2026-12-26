@@ -1,6 +1,7 @@
 // What the app is made of. main.ts builds the one App and fills it in before the first frame;
 // modules read `app.x` when they are called, not when they are built.
 import * as THREE from 'three';
+import { clamp } from '../sim/core/math';
 import type { SoundEngine } from '../audio/SoundEngine';
 import type { DioramaScene } from '../render/DioramaScene';
 import type { EditorRenderer } from '../render/EditorRenderer';
@@ -59,7 +60,7 @@ export interface App {
   matchHud: MatchHud;
   endOverlay: EndOverlay;
   practicePanel: PracticePanel;
-  // modules, added by the task that creates each
+  // modules
   banner: NetBanner;
   mapChoice: MapChoice;
   pointer: Pointer;
@@ -131,6 +132,16 @@ export function pointerRay(diorama: DioramaScene, clientX: number, clientY: numb
   raycaster.setFromCamera(pointerNdc, diorama.camera);
   const { origin, direction } = raycaster.ray;
   return { origin: { x: origin.x, y: origin.y, z: origin.z }, dir: { x: direction.x, y: direction.y, z: direction.z } };
+}
+
+/** A wheel event's delta in pixels: some systems report lines or pages. */
+export function wheelPixels(e: WheelEvent, delta: number): number {
+  return delta * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
+}
+
+/** How far that zooms. A trackpad pinch (ctrlKey) sends finer deltas than a wheel or a two-finger scroll. */
+export function wheelZoomStep(pixels: number, pinch: boolean): number {
+  return clamp(pixels * (pinch ? 0.28 : 0.06), -16, 16);
 }
 
 /** Whether the keys belong to a text field right now. */

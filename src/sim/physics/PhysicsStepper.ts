@@ -176,6 +176,7 @@ function tryStepUp(
   targetZ: number,
   radius: number,
   canStepUp: boolean,
+  maxHeight = STEP_UP_MAX_HEIGHT,
 ): boolean {
   if (!canStepUp) return false;
 
@@ -215,7 +216,7 @@ function tryStepUp(
   if (maxBlockY === -Infinity) return false;
 
   const fullTopY = maxBlockY + 1 + radius;
-  if (fullTopY - pos.y > STEP_UP_MAX_HEIGHT || fullTopY <= pos.y) {
+  if (fullTopY - pos.y > maxHeight || fullTopY <= pos.y) {
     return false;
   }
 
@@ -383,6 +384,8 @@ function skid(unit: UnitState, n: Vec3, g: number, dt: number, mu: number): void
 const WATER_DRAG = 4;
 /** How fast a swimming ball takes up the keys' speed, or stops, per second. */
 const SWIM_BLEND = 8;
+/** From just under the surface it is 1.25 up to land level with the water. */
+const SWIM_STEP = 1.3;
 
 /**
  * One tick of a ball in scuba gear under water: no weight, the same speed every way, still when no key is
@@ -420,7 +423,7 @@ function swim(
       if (held) to[axis] = clamp(to[axis], radius, (axis === 'x' ? grid.sizeX : grid.sizeZ) - radius); // not off the board
       if (to[axis] === pos[axis]) continue;
       if (!overlapsSolid(grid, to.x, pos.y, to.z, radius)) pos[axis] = to[axis];
-      else if (!tryStepUp(grid, pos, to.x, to.z, radius, true)) vel[axis] = 0;
+      else if (!tryStepUp(grid, pos, to.x, to.z, radius, true, SWIM_STEP)) vel[axis] = 0;
     }
     let y = pos.y + vel.y * subDt;
     if (!knocked && vel.y > 0) y = Math.max(pos.y, Math.min(y, surface));

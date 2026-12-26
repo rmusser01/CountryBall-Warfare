@@ -9,6 +9,7 @@ export function withDeepSea<T>(grid: VoxelGrid, water: number, build: (shallow: 
   const shallow = new VoxelGrid(grid.sizeX, grid.sizeY - DEEP_SEA_ROOM, grid.sizeZ, { strip: grid.strip });
   const result = build(shallow, water - DEEP_SEA_LIFT);
   sinkSeabed(shallow, grid, water - DEEP_SEA_LIFT);
+  grid.structureColumns = shallow.structureColumns; // where no ball may start
   grid.markAllDirty();
   return result;
 }

@@ -116,6 +116,8 @@ const CLUSTER_BOMBLET_KNOCKBACK = 18;
 const RESOLVING_SAFETY_TIMEOUT = 15.0;
 const SUDDEN_DEATH_WATER_STEP = 2.5;
 export const DEFAULT_SAFETY_FUSE = 12.0;
+/** Seconds a Depth Charge let go under water waits on the bottom, as long as its retreat. */
+const DEPTH_CHARGE_WAIT = WEAPONS.depth_charge.retreatSeconds;
 const MAX_WIND_STRENGTH = 10.0;
 const CHAIN_REACTION_PADDING = 1.0;
 
@@ -2605,8 +2607,10 @@ export class MatchEngine implements MatchView {
 
     const firePressed = input.fireHeld && !this.prevFireHeld;
 
-    // A swimming ball just lets a Depth Charge go.
-    if (def.chargeable && !(weaponId === 'depth_charge' && this.isActiveUnderWater())) {
+    // Under water a ball just lets a Depth Charge go; a throw it was charging as it fell in is off.
+    const dropping = weaponId === 'depth_charge' && this.isActiveUnderWater();
+    if (dropping) this.cancelCharge();
+    if (def.chargeable && !dropping) {
       if (input.fireHeld && !this.chargeSuppressed) {
         this.isCharging = true;
         this.chargeRatio = Math.min(1, this.chargeRatio + dt / CHARGE_DURATION);
@@ -5327,6 +5331,8 @@ export class MatchEngine implements MatchView {
           this.detonateProjectile(proj, newlySpawned);
           continue;
         }
+      } else if (proj.weaponId === 'depth_charge' && proj.gravityScale === 0 && proj.age < DEPTH_CHARGE_WAIT && res.hit && !res.hitUnitId) {
+        // let go by a ball at the bottom: it lies there until that ball has had time to get away
       } else if (res.hit || proj.fuse <= 0) {
         this.detonateProjectile(proj, newlySpawned);
         continue;

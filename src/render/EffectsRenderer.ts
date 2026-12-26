@@ -1595,7 +1595,7 @@ export class EffectsRenderer {
       }
 
       case 'torpedo': {
-        const body = new THREE.Mesh(this.homingBodyGeo, this.matOlive);
+        const body = new THREE.Mesh(this.homingBodyGeo, this.matSparkYellow);
         const nose = new THREE.Mesh(this.bazNoseGeo, this.matRed);
         nose.scale.set(0.85, 1.15, 0.85);
         nose.position.y = 0.74;

@@ -118,6 +118,20 @@ describe('a match with a deep sea', () => {
     }
   });
 
+  it.each<Partial<MatchConfig>>([{}, { ropeAnchors: true }, { ropeAnchors: true, gameMode: 'side', stripStyle: 'lagoon' }])(
+    'starts no ball on a floating rock or a structure: %j',
+    (more) => {
+      let marked = 0;
+      for (let i = 0; i < 8; i++) {
+        const { grid, units } = new MatchEngine(config({ deepSea: true, seed: `seed${i}`, ...more }));
+        const marks = grid.structureColumns;
+        marked += marks?.reduce((n, m) => n + m, 0) ?? 0;
+        expect(units.filter((u) => marks?.[Math.floor(u.pos.z) * grid.sizeX + Math.floor(u.pos.x)])).toEqual([]);
+      }
+      expect(marked).toBeGreaterThan(0); // the marks came along
+    },
+  );
+
   it('leaves Forts and saved maps alone', () => {
     expect(isDeepSea(config({ deepSea: true, gameMode: 'forts' }))).toBe(false);
     expect(new MatchEngine(config({ deepSea: true, gameMode: 'forts' })).waterLevel).toBe(new MatchEngine(config({ gameMode: 'forts' })).waterLevel);

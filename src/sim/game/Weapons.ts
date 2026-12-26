@@ -592,7 +592,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     maxSpeed: 36,
     shotsPerTurn: 1,
     retreatSeconds: 0,
-    tip: 'Runs straight through water. From land, fire it into the sea: it levels out, deeper after a steeper dive.',
+    tip: 'Runs straight under water. From land, a steeper shot runs deeper.',
   },
   depth_charge: {
     id: 'depth_charge',
@@ -613,7 +613,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     maxSpeed: 30,
     shotsPerTurn: 1,
     retreatSeconds: 3,
-    tip: 'Throw it into the sea, or let it go while swimming: it sinks slowly and bursts on a ball or the bottom.',
+    tip: 'Throw it in or let it go. It sinks and bursts on a ball or the bottom.',
   },
   dynamite: {
     id: 'dynamite',
@@ -1139,7 +1139,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     shotsPerTurn: 1,
     retreatSeconds: 0,
     tip: 'Free action: walk straight up walls, for 2 of this ball\'s turns. Let go of the key and you drop.',
-  },  scuba: {
+  },
+  scuba: {
     id: 'scuba',
     category: 'utility',
     name: 'Scuba Tank & Flippers',
@@ -1160,7 +1161,6 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     retreatSeconds: 0,
     tip: 'Free action: swim freely under water, for 3 of this ball\'s turns. Space up, Shift down. Be ashore when the last one ends!',
   },
-
   obelisk: superWeapon('obelisk', 'Marble Obelisk', 'OBL', 6.0, 75, 30,
     'Crate-only super: click to drop a colossal marble obelisk that slams down repeatedly.'),
   earthquake: superWeapon('earthquake', 'Tectonic Tremor', 'EQK', 0, 0, 0,

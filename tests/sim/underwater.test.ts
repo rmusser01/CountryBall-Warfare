@@ -236,6 +236,13 @@ describe('a turn under water', () => {
     expect(engine.units.filter((o) => o.alive)).toEqual([u]);
   });
 
+  it.each(['classic', 'side'] as const)('climbs out where the land is level with the water and deep right up to it (%s)', (gameMode) => {
+    const { engine, u } = diver({ gameMode });
+    for (let x = 0; x < 90; x++) for (let z = 0; z < (gameMode === 'side' ? 1 : 40); z++) for (let y = 1; y < 63; y++) engine.grid.set(x, y, z, y < WATER ? ROCK : VoxelMaterial.AIR);
+    run(engine, seconds(3), { moveX: -1, reel: 1 });
+    expect([isSubmerged(u, WATER), u.pos.x < 88, u.pos.y]).toEqual([false, true, expect.closeTo(WATER + R, 1)]);
+  });
+
   it('Ball Select cannot leave a diver out of its turn', () => {
     const engine = match({ ballSelect: true });
     const u = engine.getActiveUnit()!;
@@ -435,6 +442,36 @@ describe('the Depth Charge', () => {
     expect(boom(events)!.y).toBeCloseTo(BED, 0);
     expect(u.pos.x).toBeGreaterThan(x + 7);
     expect(u.hp).toBe(100);
+  });
+
+  it('let go just above the bottom, it lies there until the ball has had its 3 seconds to get away', () => {
+    for (const [kind, h] of [['scuba', 0], ['scuba', 1], ['water_shoes', 0]] as const) {
+      const { engine, u } = diver();
+      u.shoes = { kind, turns: 2 };
+      if (kind === 'water_shoes') for (let x = 70; x < 128; x++) for (let z = 0; z < 40; z++) for (let y = BED; y < WATER - 5; y++) engine.grid.set(x, y, z, ROCK);
+      place(engine, u, { x: 95.5, y: (kind === 'scuba' ? BED : WATER - 5) + R + h, z: 20.5 });
+      use(engine, 'depth_charge');
+      let at = 0;
+      for (let i = 1; !at && i < seconds(6); i++) if (count(run(engine, 1, { moveX: 1, reel: kind === 'scuba' ? 1 : 0 }), 'EXPLOSION')) at = i * FIXED_DT;
+      expect(at, `${kind} ${h}`).toBeCloseTo(3, 1);
+      expect([u.alive, u.hp], `${kind} ${h}`).toEqual([true, 100]);
+    }
+  });
+
+  it('a throw being charged as the ball falls into the sea is called off', () => {
+    const { engine, u } = diver();
+    engine.selectWeapon('depth_charge');
+    place(engine, u, { x: 95.5, y: WATER + 4, z: 20.5 });
+    u.grounded = false;
+    run(engine, 5, { fireHeld: true });
+    expect(engine.isCharging).toBe(true);
+    run(engine, seconds(1.5), { fireHeld: true });
+    expect([engine.isCharging, engine.projectiles.length, isSubmerged(u, WATER)]).toEqual([false, 0, true]);
+    const x = u.pos.x;
+    run(engine, seconds(1), { moveX: 1 });
+    expect(u.pos.x).toBeGreaterThan(x + 5);
+    use(engine, 'depth_charge');
+    expect(engine.projectiles).toHaveLength(1);
   });
 
   it('bursts on a diver below, not on the ball that lets it go', () => {
